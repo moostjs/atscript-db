@@ -122,3 +122,23 @@ export interface ImplicitDefaultChild {
     @db.rel.to
     parent?: ImplicitDefault
 }
+
+// Self-referencing tree: a FROM chain of any depth reaches the same table.
+@db.table 'deep_tree'
+@db.depth.limit 2
+export interface DeepTree {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    label: string
+
+    @db.rel.FK 'up'
+    parentId?: DeepTree.id
+
+    @db.rel.to 'up'
+    parent?: DeepTree
+
+    @db.rel.from 'up'
+    children?: DeepTree[]
+}

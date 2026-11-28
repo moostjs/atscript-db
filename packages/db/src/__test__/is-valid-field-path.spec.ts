@@ -28,30 +28,22 @@ describe("AtscriptDbReadable.isValidFieldPath", () => {
     Comment = comment.Comment;
   });
 
-  // ── Upstream fix regression pin ──────────────────────────────────────────
+  // ── The flatten stops at navigation properties (since 0.1.198) ────────────
 
-  // Pre-@atscript/typescript@0.1.60, `flattenAnnotatedType`'s shared
-  // visitedIds cycle guard truncated sibling rel.to references to the same
-  // target type — `target.*` was missing from flatMap when `middle.target`
-  // was visited first. Fixed upstream; this test pins the fix.
-  it("flatMap expands rel.to descendants on both sibling paths (upstream 0.1.60 fix)", () => {
+  it("flatMap lists the nav fields, nothing below them (the target's paths are the target's)", () => {
     const db = new DbSpace(() => new MockAdapter());
     db.getTable(NoDepthMiddle);
     db.getTable(NoDepthTarget);
     const src = db.getTable(NoDepthSource);
-    expect(src.navFields.has("target")).toBe(true);
-    expect(src.flatMap.has("target.id")).toBe(true);
-    expect(src.flatMap.has("target.name")).toBe(true);
-    // The transitive path still expands too.
-    expect(src.flatMap.has("middle.target.name")).toBe(true);
+    expect([...src.navFields]).toEqual(["middle", "target"]);
+    expect([...src.flatMap.keys()].filter((p) => p.includes("."))).toEqual([]);
+    expect(src.flatMap.has("target")).toBe(true);
   });
 
   // ── isValidFieldPath contract ─────────────────────────────────────────────
 
-  // Post-upstream-fix this hits the fast path (flatMap.has). The method
-  // remains as defense-in-depth: real self-referential cycles still get
-  // truncated by atscript's path-local guard, so e.g. `parent.parent.parent.name`
-  // on a self-ref schema won't be in flatMap but should still validate.
+  // A path below a nav field resolves on the target table, any number of
+  // hops deep (`middle.target.name`).
   it("resolves rel.to nested paths via the validator method", () => {
     const db = new DbSpace(() => new MockAdapter());
     db.getTable(NoDepthMiddle);
@@ -60,6 +52,13 @@ describe("AtscriptDbReadable.isValidFieldPath", () => {
     expect(src.isValidFieldPath("target.id")).toBe(true);
     expect(src.isValidFieldPath("target.name")).toBe(true);
     expect(src.isValidFieldPath("target.score")).toBe(true);
+    expect(src.isValidFieldPath("middle.target.name")).toBe(true);
+  });
+
+  it("answers false below a nav field when the table has no table resolver", () => {
+    const src = new AtscriptDbTable(NoDepthSource, new MockAdapter());
+    expect(src.isValidFieldPath("target")).toBe(true);
+    expect(src.isValidFieldPath("target.name")).toBe(false);
   });
 
   it("rejects unknown subfields on a rel.to target — still fails loud", () => {
@@ -86,21 +85,20 @@ describe("AtscriptDbReadable.isValidFieldPath", () => {
     expect(src.isValidFieldPath("doesNotExist")).toBe(false);
   });
 
-  it("accepts nested rel.to paths that DID expand (fast path via flatMap)", () => {
+  it("accepts nested rel.to paths through the target table", () => {
     const db = new DbSpace(() => new MockAdapter());
     db.getTable(NoDepthTarget);
     const middle = db.getTable(NoDepthMiddle);
-    // Middle is a fresh starting point — its `target` expands normally.
-    expect(middle.flatMap.has("target.name")).toBe(true);
+    expect(middle.flatMap.has("target.name")).toBe(false);
     expect(middle.isValidFieldPath("target.name")).toBe(true);
   });
 
-  it("accepts rel.from nested paths (array refs expand unconditionally)", () => {
+  it("accepts rel.from nested paths through the target table", () => {
     const db = new DbSpace(() => new MockAdapter());
     db.getTable(Comment);
     db.getTable(Author);
     const post = db.getTable(Post);
-    expect(post.flatMap.has("comments.body")).toBe(true);
+    expect(post.flatMap.has("comments.body")).toBe(false);
     expect(post.isValidFieldPath("comments.body")).toBe(true);
   });
 

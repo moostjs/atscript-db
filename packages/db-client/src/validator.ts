@@ -62,7 +62,10 @@ export class ClientValidator {
   private _lenientWrites: boolean;
   private _translate?: ReturnType<typeof messagesTranslator>;
 
-  /** Flat map of dotted field paths to their annotated types. */
+  /**
+   * Flat map of dotted field paths to their annotated types: a navigation
+   * field is listed, nothing below it.
+   */
   readonly flatMap: Map<string, TAtscriptAnnotatedType>;
 
   /** Set of field paths that are navigation relations (TO/FROM/VIA). */

@@ -18,6 +18,7 @@ import { resolveDesignType, resolveDefaultFromMetadata } from "./db-readable";
 import { resolveViewSource } from "./view-source";
 import { DERIVED_INCOMPATIBLE, isJsonLeafType } from "../shared/derived-rules";
 import { mergeStrategyPaths } from "../shared/merge-paths";
+import { stopAtNav } from "../shared/nav-relation";
 import { findAncestorInSet, selfOrAncestor } from "../shared/object";
 import {
   ENCRYPTED_INCOMPATIBLE,
@@ -347,8 +348,8 @@ export class TableMetadata {
 
   /**
    * Non-ignored field descriptors keyed by logical path, excluding navigation
-   * relations and their descendants. Unlike `leafByLogical` (relational
-   * adapters only) this is built for every adapter, so the core path guard
+   * relations. Unlike `leafByLogical` (relational adapters only) this is
+   * built for every adapter, so the core path guard
    * (`guardPaths`) can answer "does this path have physical storage here?"
    * on nested-object adapters too.
    */
@@ -541,8 +542,9 @@ export class TableMetadata {
    *
    * Pipeline steps:
    * 1. `adapter.onBeforeFlatten(type)` — adapter hook
-   * 2. `flattenAnnotatedType()` — collect field tuples, detect nav fields eagerly
-   * 3. Replay non-nav-descendant tuples through annotation scanning + adapter.onFieldScanned
+   * 2. `flattenAnnotatedType()` — collect field tuples; it stops at navigation
+   *    properties (listed, nothing below: the target's paths are the target's)
+   * 3. Replay the tuples through annotation scanning + adapter.onFieldScanned
    * 4. Classify fields and build path maps (skipped for nested-objects adapters)
    * 5. `adapter.getMetadataOverrides()` → `_applyOverrides()` (PK/unique/inject adjustments)
    * 6. Build field descriptors (TDbFieldMeta[])
@@ -565,37 +567,24 @@ export class TableMetadata {
     this.mergePaths = mergeStrategyPaths(type);
 
     // Phase 1: Collect field tuples. flattenAnnotatedType fires onField
-    // post-order — children before parent — so nav fields (whose descendants
-    // Phase 2 skips) and union / tuple members are known only afterwards.
+    // post-order — children before parent — so union / tuple members are
+    // known only afterwards. The flatten stops at navigation properties: the
+    // nav field is listed, the target's paths belong to the target table.
     const collected: TCollectedField[] = [];
 
     this.flatMap = flattenAnnotatedType(type, {
       topLevelArrayTag: adapter.getTopLevelArrayTag?.() ?? "db.__topLevelArray",
       excludePhantomTypes: true,
+      stopAt: stopAtNav,
       onField: (path, fieldType, metadata) => {
         markComplexMembers(collected, path, fieldType);
         collected.push({ path, type: fieldType, metadata });
       },
     });
-    for (const entry of collected) {
-      if (!entry.member && isNavRelation(entry.metadata)) {
-        this.navFields.add(entry.path);
-      }
-    }
     this._dropMemberMetadata(collected);
 
-    // Phase 2: Scan only non-nav-descendant fields into metadata maps.
-    // Nav descendants remain in flatMap (validation needs them) but never
-    // pollute primaryKeys, defaults, indexes, foreignKeys, etc. They are the
-    // target's fields, never columns of this table: `ignored`, like the nav
-    // field itself, so a document adapter's descriptors (which keep the
-    // nested shape) leave them out of `columnDescriptors`, the snapshot and
-    // the plan — relational storage drops the subtree anyway.
+    // Phase 2: Scan the fields into metadata maps.
     for (const entry of collected) {
-      if (findAncestorInSet(entry.path, this.navFields) !== undefined) {
-        this.ignoredFields.add(entry.path);
-        continue;
-      }
       // A union / tuple member shares its prop's path but is no column of its
       // own: only the prop's annotations describe the column.
       if (entry.member) {
@@ -692,19 +681,18 @@ export class TableMetadata {
     this.adapterProblem = this._adapterProblem(adapter);
 
     // Build physical field list for UniquSelect exclusion inversion.
-    // Skip nav-relation fields and their descendants — they aren't selectable
-    // columns on this table, so they must not appear in an inverted SELECT list.
+    // Skip nav-relation fields — they aren't selectable columns on this
+    // table, so they must not appear in an inverted SELECT list.
     if (this.nestedObjects) {
-      // `columnDescriptors` is nav-free (nav fields and their descendants are
-      // `ignored`). A derived field is not stored on a document adapter — its
-      // source path is already listed, and it is filled from it after the read.
+      // `columnDescriptors` is nav-free (nav fields are `ignored`). A derived
+      // field is not stored on a document adapter — its source path is
+      // already listed, and it is filled from it after the read.
       for (const fd of this.columnDescriptors) {
         this.allPhysicalFields.push(fd.physicalName);
       }
     } else {
       for (const [path, physical] of this.pathToPhysical) {
         if (this.navFields.has(path)) continue;
-        if (findAncestorInSet(path, this.navFields) !== undefined) continue;
         this.allPhysicalFields.push(physical);
       }
     }
@@ -1457,9 +1445,10 @@ export class TableMetadata {
 
   /**
    * Indexes non-ignored descriptors by logical path and retains the JSON-parent
-   * sets (plus every descriptor's physical name). Navigation relations and their descendants are skipped even when the
-   * adapter keeps them as descriptors (nested-object adapters do) — they are
-   * loaded with `$with`, never addressed as columns of this table.
+   * sets (plus every descriptor's physical name). Navigation relations are
+   * skipped even when the adapter keeps them as descriptors (nested-object
+   * adapters do) — they are loaded with `$with`, never addressed as columns of
+   * this table.
    */
   private _buildGuardIndexes(): void {
     const jsonParents = new Set<string>();
@@ -1470,10 +1459,10 @@ export class TableMetadata {
       if (fd.ignored) {
         continue;
       }
-      // Nav props and their descendants are never columns of this table (nav
-      // descriptors are `ignored` on both adapter families, but the guard
-      // index is nav-free by construction, not by that invariant).
-      if (this.navFields.has(fd.path) || findAncestorInSet(fd.path, this.navFields) !== undefined) {
+      // Nav props are never columns of this table (nav descriptors are
+      // `ignored` on both adapter families, but the guard index is nav-free by
+      // construction, not by that invariant).
+      if (this.navFields.has(fd.path)) {
         continue;
       }
       this.descriptorByPath.set(fd.path, fd);
@@ -1650,7 +1639,9 @@ export class TableMetadata {
     const flatOf = (type: TAtscriptAnnotatedType): Map<string, TAtscriptAnnotatedType> => {
       let flat = flatCache.get(type);
       if (!flat) {
-        flat = flattenAnnotatedType(type as TAtscriptAnnotatedType<TAtscriptTypeObject>);
+        flat = flattenAnnotatedType(type as TAtscriptAnnotatedType<TAtscriptTypeObject>, {
+          stopAt: stopAtNav,
+        });
         flatCache.set(type, flat);
       }
       return flat;

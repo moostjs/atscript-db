@@ -15,6 +15,10 @@ import { MockAdapter, NestedMockAdapter, prepareFixtures } from "./test-utils";
 // Baseline computed with the 0.1.140 dist (scratch install), 2026-09-28.
 // Since 0.1.155 a required leaf of an optional object is a nullable column:
 // `sql:VsParity` (`meta?: { kind: string, … }`) moved from "-4a747fdf".
+// Since 0.1.198 a table's flatten stops at its navigation properties: a
+// document adapter's snapshot no longer lists the nav subfields, so
+// `nested:VsParity` (nav `region`) moved from "41daca85" — relational hashes
+// are unchanged.
 const PINS: Record<string, string> = {
   "sql:VsUser": "3fe6aee8",
   "sql:VsRegion": "73e1f897",
@@ -23,7 +27,7 @@ const PINS: Record<string, string> = {
   "nested:VsUser": "05b90501",
   "nested:VsRegion": "73e1f897",
   "nested:VsCountry": "7e8501dc",
-  "nested:VsParity": "41daca85",
+  "nested:VsParity": "6f43547e",
 };
 
 let fx: Record<string, any>;
@@ -52,16 +56,18 @@ describe("table hashes are unchanged for tables without derived columns (0.1.140
 
 // FK columns are snapshotted by PHYSICAL name since 0.1.147 (logical before).
 // `before` = the 0.1.146 hash (computed with the 0.1.146 code, 2026-10-03),
-// `now` = the current one: only a table with a `@db.column`-renamed FK column
+// `now` = the 0.1.147 one: only a table with a `@db.column`-renamed FK column
 // (local or referenced) changes and re-syncs once after the upgrade.
-const RENAMED_FK_PINS: Record<string, { before: string; now: string }> = {
+// `since198` = the current hash of a document-storage table with navigation
+// properties, whose snapshot lists no nav subfields since 0.1.198.
+const RENAMED_FK_PINS: Record<string, { before: string; now: string; since198?: string }> = {
   "sql:RkTeam": { before: "23312fbc", now: "23312fbc" },
   "sql:RkTag": { before: "41230dab", now: "41230dab" },
   "sql:RkBoard": { before: "-4aa533d7", now: "-4aa533d7" },
   "sql:RkPlain": { before: "-bfefa4b", now: "-bfefa4b" },
   "sql:RkItem": { before: "58a3e195", now: "-55ffee29" },
-  "nested:RkPlain": { before: "4c1dbcf3", now: "4c1dbcf3" },
-  "nested:RkItem": { before: "5eb81cf6", now: "-64c5a726" },
+  "nested:RkPlain": { before: "4c1dbcf3", now: "4c1dbcf3", since198: "-bfefa4b" },
+  "nested:RkItem": { before: "5eb81cf6", now: "-64c5a726", since198: "-55ffee29" },
 };
 
 describe("table hashes change only for tables with renamed FK columns (0.1.146 → 0.1.147)", () => {
@@ -78,7 +84,9 @@ describe("table hashes change only for tables with renamed FK columns (0.1.146 �
     const hash = computeTableHash(
       computeTableSnapshot(space.getTable(rk[name]), (f) => f.designType.toUpperCase()),
     );
-    expect(hash).toBe(pin.now);
+    expect(hash).toBe(pin.since198 ?? pin.now);
     expect(pin.before === pin.now).toBe(name !== "RkItem");
+    // the nav stop moves no relational hash
+    expect(pin.since198 === undefined).toBe(family === "sql");
   });
 });

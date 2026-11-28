@@ -5,7 +5,6 @@ import type {
   AtscriptQueryNode,
   AtscriptQueryFieldRef,
 } from "../query/query-tree";
-import { findAncestorInSet } from "../shared/object";
 import { fkColumns } from "./fk-diff";
 import type {
   TDbCollation,
@@ -168,30 +167,19 @@ export function viewSnapshotSources(snapshot: TViewSnapshot): string[] {
 // ── Shared helpers ────────────────────────────────────────────────────────
 
 /**
- * The descriptors a snapshot lists: the non-ignored ones — plus, on a
- * nested-object adapter, the subfields of navigation properties. Those are
- * `ignored` since 0.1.141 (never columns: out of the plan, the column diff
- * and every write), but earlier releases wrote them into a document
- * adapter's snapshot; they stay listed so the upgrade leaves every stored
- * hash unchanged. {@link snapshotToExistingColumns} (given the readable)
- * leaves them out when a stored snapshot stands in for the live columns.
+ * Extracts sorted field snapshots from a readable's non-ignored descriptors.
+ * Until 0.1.197 a nested-object adapter's snapshot also listed the subfields
+ * of navigation properties; since 0.1.198 a table's flatten stops at its
+ * navigation properties, so they are gone (one re-sync of such a table,
+ * nothing to change) — {@link snapshotToExistingColumns} leaves them out of a
+ * snapshot stored before.
  */
-function snapshotFields(readable: AtscriptDbReadable): readonly TDbFieldMeta[] {
-  const nav = readable.navFields;
-  if (!nav?.size || !readable.dbAdapter.supportsNestedObjects()) {
-    return readable.fieldDescriptors.filter((f) => !f.ignored);
-  }
-  return readable.fieldDescriptors.filter(
-    (f) => !f.ignored || findAncestorInSet(f.path, nav) !== undefined,
-  );
-}
-
-/** Extracts sorted field snapshots from a readable's {@link snapshotFields}. */
 function extractFieldSnapshots(
   readable: AtscriptDbReadable,
   typeMapper?: (field: TDbFieldMeta) => string,
 ): TFieldSnapshot[] {
-  return snapshotFields(readable)
+  return readable.fieldDescriptors
+    .filter((f) => !f.ignored)
     .map((f: TDbFieldMeta) => {
       const snap: TFieldSnapshot = {
         physicalName: f.physicalName,
@@ -489,9 +477,8 @@ export function computeTableHash(snapshot: TTableSnapshot | TViewSnapshot): stri
  * column would have the diff drop the source leaf.
  *
  * With `readable`, the subfields of its navigation properties are left out
- * too: a document adapter's snapshot lists them (for hash stability — see
- * `snapshotFields`) although nothing is stored under a nav field — they are
- * not columns to drop.
+ * too: a document adapter's snapshot stored until 0.1.197 lists them
+ * although nothing is stored under a nav field — they are not columns to drop.
  */
 export function snapshotToExistingColumns(
   snapshot: TTableSnapshot,

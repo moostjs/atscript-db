@@ -1,7 +1,8 @@
 export { createDbValidatorPlugin } from "./db-validator-plugin";
 export { DB_VALIDATOR_MESSAGES } from "./db-validator-messages";
 export type { TDbValidatorErrorCode } from "./db-validator-messages";
-export type { DbValidationContext } from "./db-validator-plugin";
+export { buildValidationContext } from "./db-validator-plugin";
+export type { DbValidationContext, ValidationContext } from "./db-validator-plugin";
 export { isDbFieldOp } from "./ops";
 export type { TDbFieldOp, TDbCas, TDbVersion } from "./ops";
 export { getKeyProps } from "./patch/patch-types";
@@ -22,9 +23,7 @@ export { SERVER_STAMPED_ON_UPDATE_KEYS, isServerStampedOnUpdate } from "./shared
 export { mergeStrategyPaths } from "./shared/merge-paths";
 export { isNavRelation } from "./shared/nav-relation";
 
-import { NAV_PROP_ANNOTATIONS } from "@atscript/core/nav";
 import {
-  flattenAnnotatedType,
   type TAtscriptAnnotatedType,
   type TAtscriptTypeObject,
   type TValidatorOptions,
@@ -134,38 +133,4 @@ export function forceNavNonOptional(type: TAtscriptAnnotatedType): TAtscriptAnno
   if (!type.optional) return type;
   if (isNavRelation(type)) return { ...type, optional: false };
   return type;
-}
-
-// ── Validation context ──────────────────────────────────────────────────────
-
-/** Result of {@link buildValidationContext}. */
-export interface ValidationContext {
-  /** Flat map of dotted field paths → annotated types (same shape the server builds). */
-  flatMap: Map<string, TAtscriptAnnotatedType>;
-  /** Set of field paths that are navigation relations (TO/FROM/VIA/STORE). */
-  navFields: ReadonlySet<string>;
-}
-
-/**
- * Builds a lightweight validation context from a deserialized Atscript type.
- *
- * This is the client-side equivalent of the server's `TableMetadata.build()`,
- * without any adapter-specific processing (physical columns, index resolution, etc.).
- *
- * @param type - A deserialized annotated type (from `deserializeAnnotatedType(meta.type)`).
- * @returns `flatMap` and `navFields` suitable for passing to `createDbValidatorPlugin` via `DbValidationContext`.
- */
-export function buildValidationContext(
-  type: TAtscriptAnnotatedType<TAtscriptTypeObject>,
-): ValidationContext {
-  const navFields = new Set<string>();
-  const flatMap = flattenAnnotatedType(type, {
-    topLevelArrayTag: "db.__topLevelArray",
-    onField: (path, _type, metadata) => {
-      if (NAV_PROP_ANNOTATIONS.some((key) => metadata.has(key))) {
-        navFields.add(path);
-      }
-    },
-  });
-  return { flatMap, navFields };
 }

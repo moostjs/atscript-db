@@ -739,7 +739,10 @@ export class AtscriptDbReadable<
     return this._type as TAtscriptAnnotatedType<TAtscriptTypeObject>;
   }
 
-  /** Lazily-built flat map of all fields (dot-notation paths → annotated types). */
+  /**
+   * Lazily-built flat map of the table's fields (dot-notation paths → annotated
+   * types): a navigation field is listed, nothing below it.
+   */
   public get flatMap(): Map<string, TAtscriptAnnotatedType> {
     this._ensureBuilt();
     return this._meta.flatMap;
@@ -1403,12 +1406,12 @@ export class AtscriptDbReadable<
 
   /**
    * Resolves whether `path` references a real field — directly via `flatMap`
-   * or transitively through a nav relation by recursing into the target
-   * table. Defense-in-depth for query-path validation: `flattenAnnotatedType`
-   * still truncates real self-referential cycles, so paths like
-   * `parent.parent.name` on a self-ref schema would miss `flatMap.has` but
-   * remain valid field references on the target — a path may cross the same
-   * relation any number of times (callers cap the depth).
+   * or through a nav relation by recursing into the target table: a table's
+   * flatten stops at its navigation properties (since 0.1.198), so
+   * `author.name` is the `name` of the table `author` leads to (wired by a
+   * `DbSpace`; without a table resolver a path below a nav is `false`). A
+   * path may cross the same relation any number of times
+   * (`parent.parent.name`; callers cap the depth).
    *
    * Terminates on cyclic schemas: every hop consumes one path segment.
    */

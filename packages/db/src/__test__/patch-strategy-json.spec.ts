@@ -29,6 +29,13 @@ describe("mergeStrategyPaths", () => {
       "maybe.theme",
     ]);
   });
+
+  it("does not enter a navigation property — the related table's paths are its own", async () => {
+    await prepareFixtures();
+    const { MnAuthor, MnPost } = await import("./fixtures/merge-nav.as");
+    expect([...mergeStrategyPaths(MnAuthor)]).toEqual(["prefs"]);
+    expect([...mergeStrategyPaths(MnPost)]).toEqual([]);
+  });
 });
 
 // ── Build errors ────────────────────────────────────────────────────────────

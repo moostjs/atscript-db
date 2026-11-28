@@ -1256,19 +1256,14 @@ export class AsDbReadableController<
     return undefined;
   }
 
-  /**
-   * `@db.writeOnly` paths of a `$with` target — its own fields only (its
-   * navigation descendants are sealed one level down, by their own target).
-   */
+  /** `@db.writeOnly` paths of a `$with` target — its own fields only. */
   private _writeOnlyOf(readable: AtscriptDbReadable<any>): ReadonlySet<string> {
     let set = this._targetWriteOnly.get(readable);
     if (!set) {
       const own = new Set<string>();
       const nav: ReadonlySet<string> = readable.navFields ?? new Set();
       for (const [path, entry] of readable.flatMap ?? []) {
-        if (!entry?.metadata?.has?.("db.writeOnly")) continue;
-        if (selfOrAncestor(path, nav) !== undefined) continue;
-        own.add(path);
+        if (entry?.metadata?.has?.("db.writeOnly") && !nav.has(path)) own.add(path);
       }
       set = own;
       this._targetWriteOnly.set(readable, set);
@@ -2840,9 +2835,7 @@ export class AsDbReadableController<
       for (const fd of readable.fieldDescriptors) if (fd.ignored) ignored.add(fd.path);
       leaves = paths.filter(
         (path) =>
-          !parents.has(path) &&
-          selfOrAncestor(path, nav) === undefined &&
-          selfOrAncestor(path, ignored) === undefined,
+          !parents.has(path) && !nav.has(path) && selfOrAncestor(path, ignored) === undefined,
       );
       this._targetLeaves.set(readable, leaves);
     }

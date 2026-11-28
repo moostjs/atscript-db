@@ -1,5 +1,6 @@
 import {
   createAnnotatedTypeNode,
+  flattenAnnotatedType,
   formatValidatorMessage,
   isPhantomType,
 } from "@atscript/typescript/utils";
@@ -12,18 +13,22 @@ import type {
   TValidatorPluginContext,
 } from "@atscript/typescript/utils";
 
-import { NAV_PROP_ANNOTATIONS } from "@atscript/core/nav";
-
 import { DepthLimitExceededError } from "./db-error";
 import { DB_VALIDATOR_MESSAGES, type TDbValidatorErrorCode } from "./db-validator-messages";
 import { getDbFieldOp } from "./ops";
 import { getKeyProps } from "./patch/patch-types";
 import { mergeStrategyPaths } from "./shared/merge-paths";
+import { isNavRelation, stopAtNav } from "./shared/nav-relation";
+import { findAncestorInSet } from "./shared/object";
 import { columnUnionBase, soleUnionMember } from "./shared/union-shape";
 
 export interface DbValidationContext {
   mode: "insert" | "replace" | "patch";
-  /** Flat map from the table — used to check if an array is a top-level array. */
+  /**
+   * Flat map from the table — used to check if an array is a top-level array.
+   * The table's own paths (the flatten stops at navigation properties): a
+   * path below a nav field is read in its target's own flat map.
+   */
   flatMap?: Map<string, TAtscriptAnnotatedType>;
   /**
    * The write picks its rows by a filter, not by the payload's primary key
@@ -34,15 +39,97 @@ export interface DbValidationContext {
   /** Precomputed nav field names — used to skip field-op validation inside TO/FROM/VIA/STORE relations. */
   navFields?: ReadonlySet<string>;
   /**
-   * Depth-limit enforcement bundle. Set only on the root write call; nested
-   * re-entries leave it unset so the root's check isn't repeated. `limit` is
-   * `@db.depth.limit N`; `fromDepthMap` maps normalized paths (no array
-   * indices) to from-chain depth.
+   * Depth-limit enforcement: `@db.depth.limit N` — a `@db.rel.from` nav
+   * reached through more than `N` unbroken `@db.rel.from` hops is refused.
+   * Set only on the root write call; nested re-entries leave it unset so the
+   * root's check isn't repeated.
    */
-  depthCheck?: {
-    limit: number;
-    fromDepthMap: ReadonlyMap<string, number>;
+  depthLimit?: number;
+}
+
+/** Result of {@link buildValidationContext}. */
+export interface ValidationContext {
+  /** Flat map of dotted field paths → annotated types (same shape the server builds). */
+  flatMap: Map<string, TAtscriptAnnotatedType>;
+  /** Set of field paths that are navigation relations (TO/FROM/VIA/STORE). */
+  navFields: ReadonlySet<string>;
+}
+
+/**
+ * Builds a lightweight validation context from a deserialized Atscript type.
+ *
+ * This is the client-side equivalent of the server's `TableMetadata.build()`,
+ * without any adapter-specific processing (physical columns, index resolution, etc.).
+ * Like it, the flatten stops at navigation properties (since 0.1.198): a nav
+ * field is listed, its target's paths are not.
+ *
+ * @param type - A deserialized annotated type (from `deserializeAnnotatedType(meta.type)`).
+ * @returns `flatMap` and `navFields` suitable for passing to `createDbValidatorPlugin` via `DbValidationContext`.
+ */
+export function buildValidationContext(
+  type: TAtscriptAnnotatedType<TAtscriptTypeObject>,
+): ValidationContext {
+  const navFields = new Set<string>();
+  const flatMap = flattenAnnotatedType(type, {
+    topLevelArrayTag: "db.__topLevelArray",
+    stopAt: stopAtNav,
+    onField: (path, fieldType) => {
+      if (isNavRelation(fieldType)) navFields.add(path);
+    },
+  });
+  return { flatMap, navFields };
+}
+
+/** The maps of one table a patch path is read in — see {@link pathTable}. */
+interface TPathTable {
+  flatMap: Map<string, TAtscriptAnnotatedType>;
+  navFields?: ReadonlySet<string>;
+  mergePaths: ReadonlySet<string>;
+}
+
+/** Each navigation target's {@link TPathTable}, built once per target object type. */
+const targetTables = new WeakMap<object, TPathTable>();
+
+/** The {@link TPathTable} of the table navigation field `def` leads to (a to-many one: its element's). */
+function navTargetTable(def: TAtscriptAnnotatedType | undefined): TPathTable | undefined {
+  const element = def?.type.kind === "array" ? (def.type as TAtscriptTypeArray).of : def;
+  if (element?.type.kind !== "object") return undefined;
+  let table = targetTables.get(element.type);
+  if (!table) {
+    const target = element as TAtscriptAnnotatedType<TAtscriptTypeObject>;
+    table = { ...buildValidationContext(target), mergePaths: mergeStrategyPaths(target) };
+    targetTables.set(element.type, table);
+  }
+  return table;
+}
+
+/**
+ * The table a patch path belongs to (since 0.1.198): its maps and the path
+ * relative to it. A table's flatten stops at its navigation properties, so a
+ * path below one is read in the table the nearest nav ancestor leads to (hop
+ * by hop: that table's own navs next); any other path in the root's
+ * `flatMap`. One answer for the server and db-client — nested TO data
+ * patches its own row (`author: { tags: { $insert: [...] } }`).
+ */
+function pathTable(
+  dbCtx: DbValidationContext,
+  root: TAtscriptAnnotatedType,
+  path: string,
+): TPathTable & { path: string } {
+  let table: TPathTable = {
+    flatMap: dbCtx.flatMap!,
+    navFields: dbCtx.navFields,
+    mergePaths: mergeStrategyPaths(root),
   };
+  let rel = path;
+  let nav: string | undefined;
+  while (table.navFields && (nav = findAncestorInSet(rel, table.navFields)) !== undefined) {
+    const target = navTargetTable(table.flatMap.get(nav));
+    if (!target) break;
+    table = target;
+    rel = rel.slice(nav.length + 1);
+  }
+  return { ...table, path: rel };
 }
 
 /**
@@ -232,7 +319,7 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
     }
 
     // ── Nav field handling ──────────────────────────────────────────────────
-    if (NAV_PROP_ANNOTATIONS.some((key) => def.metadata.has(key))) {
+    if (isNavRelation(def)) {
       // A store navigation is read by the store and never written: the one
       // refusal every write path, `validateRows`, db-client and forms share.
       if (def.metadata.has("db.rel.store")) {
@@ -315,10 +402,7 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
           return fail(ctx, "FIELD_OP_ON_DERIVED");
         }
         // Context check first: @db.json, non-merge objects, nav field passthrough
-        if (
-          dbCtx.flatMap &&
-          !isFieldOpAllowed(ctx.path, dbCtx.flatMap, mergeStrategyPaths(ctx.root), dbCtx.navFields)
-        ) {
+        if (dbCtx.flatMap && !isFieldOpAllowed(ctx.path, dbCtx, ctx.root)) {
           return fail(ctx, "FIELD_OP_CONTEXT");
         }
         // Type check: field ops only make sense on numeric scalar fields
@@ -338,13 +422,19 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
 
       // Top-level array patch handling
       if (def.type.kind === "array" && dbCtx.flatMap) {
-        const flatEntry = dbCtx.flatMap.get(ctx.path);
+        const at = pathTable(dbCtx, ctx.root, ctx.path);
+        const flatEntry = at.flatMap.get(at.path);
         if (flatEntry?.metadata?.has("db.json")) {
           // A JSON field is stored (and written) whole: array operators have
           // nothing to apply to — its own code, not a bare "Expected array".
           if (hasPatchOperator(value)) return fail(ctx, "ARRAY_OP_ON_JSON");
         } else if (flatEntry?.metadata?.has("db.__topLevelArray")) {
-          return handleArrayPatch(ctx, def as TAtscriptAnnotatedType<TAtscriptTypeArray>, value);
+          return handleArrayPatch(
+            ctx,
+            def as TAtscriptAnnotatedType<TAtscriptTypeArray>,
+            value,
+            at.mergePaths.has(at.path),
+          );
         }
       }
     }
@@ -355,33 +445,56 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
 }
 
 /**
- * Checks whether a field op is valid at `path`: not on a `@db.json` field,
- * and every proper prefix of the path is an object a patch reaches by its own
- * path with the merge strategy (`mergePaths`, see `mergeStrategyPaths`; a
- * path with an array / tuple index is never one). Anywhere else the object is
- * written whole, and the op would be stored verbatim.
+ * Checks whether a field op is valid at `path`: not on a `@db.json` field
+ * (read in the table the path belongs to, see {@link pathTable}), and every
+ * proper prefix of the path is an object a patch reaches by its own path with
+ * the merge strategy (`mergeStrategyPaths`; a path with an array / tuple index
+ * is never one). Anywhere else the object is written whole, and the op would
+ * be stored verbatim.
  *
- * Accepts when a prefix is a navigation field (TO/FROM/VIA) — the nested data
- * is extracted and validated against its own table separately.
+ * Accepts below a navigation field (TO/FROM/VIA) — the nested data is
+ * extracted and validated against its own table separately.
  */
 function isFieldOpAllowed(
   path: string,
-  flatMap: Map<string, TAtscriptAnnotatedType>,
-  mergePaths: ReadonlySet<string>,
-  navFields?: ReadonlySet<string>,
+  dbCtx: DbValidationContext,
+  root: TAtscriptAnnotatedType,
 ): boolean {
-  if (flatMap.get(path)?.metadata.has("db.json")) return false;
-  let allowed = true;
+  const at = pathTable(dbCtx, root, path);
+  if (at.flatMap.get(at.path)?.metadata.has("db.json")) return false;
+  if (at.path !== path) return true; // below a navigation field
   let pos = path.length;
   while ((pos = path.lastIndexOf(".", pos - 1)) !== -1) {
-    const ancestor = path.slice(0, pos);
-    if (navFields?.has(ancestor)) return true;
-    if (!mergePaths.has(ancestor)) allowed = false;
+    if (!at.mergePaths.has(path.slice(0, pos))) return false;
   }
-  return allowed;
+  return true;
 }
 
 // ── Nav field handler ─────────────────────────────────────────────────────────
+
+/**
+ * Per validation context: the `@db.rel.from` depth of each nav path the
+ * validator visited with a value — `undefined` once the chain crosses a TO /
+ * VIA / STORE nav. The validator visits a nav before the navs nested in its
+ * data, so a nav's nearest visited nav ancestor is known when it is reached.
+ */
+const navDepths = new WeakMap<DbValidationContext, Map<string, number | undefined>>();
+
+/**
+ * The FROM depth of the nav at `path` (see {@link navDepths}): its nearest
+ * visited nav ancestor's depth plus one for a FROM nav, `undefined` for any
+ * other nav or below one. Any nesting depth is answered, recursive chains
+ * included.
+ */
+function fromDepth(dbCtx: DbValidationContext, path: string, isFrom: boolean): number | undefined {
+  let depths = navDepths.get(dbCtx);
+  if (!depths) navDepths.set(dbCtx, (depths = new Map()));
+  const ancestor = findAncestorInSet(path, depths);
+  const parent = ancestor === undefined ? 0 : depths.get(ancestor);
+  const depth = isFrom && parent !== undefined ? parent + 1 : undefined;
+  depths.set(path, depth);
+  return depth;
+}
 
 function handleNavField(
   ctx: TValidatorPluginContext,
@@ -407,9 +520,9 @@ function handleNavField(
 
   // Enforce @db.depth.limit on FROM nav chains uniformly across insert/replace/patch.
   // Throws DepthLimitExceededError (a DbError → HTTP 400 via moost-db).
-  if (isFrom && dbCtx.depthCheck) {
-    const { limit, fromDepthMap } = dbCtx.depthCheck;
-    const depth = fromDepthMap.get(stripNumericSegments(ctx.path));
+  const limit = dbCtx.depthLimit;
+  if (limit !== undefined) {
+    const depth = fromDepth(dbCtx, ctx.path, isFrom);
     if (depth !== undefined && depth > limit) {
       throw new DepthLimitExceededError(dotPathToBracket(ctx.path), limit, depth);
     }
@@ -488,11 +601,15 @@ function validateNavPatchOps(
  * When the incoming value is:
  * - A plain array → falls through to default array validation ($replace semantics)
  * - A patch operator object → validates each operator's payload individually
+ *
+ * `isMerge`: the array's `@db.patch.strategy "merge"` applies (`$update`
+ * items are partial).
  */
 function handleArrayPatch(
   ctx: TValidatorPluginContext,
   def: TAtscriptAnnotatedType<TAtscriptTypeArray>,
   value: unknown,
+  isMerge: boolean,
 ): boolean | undefined {
   // Plain array → treat as $replace, fall through to default validation
   if (Array.isArray(value)) {
@@ -529,7 +646,6 @@ function handleArrayPatch(
   }
 
   // $update / $remove → validate each item (element type, key fields required)
-  const isMerge = mergeStrategyPaths(ctx.root).has(ctx.path);
   for (const op of ["$update", "$remove"] as const) {
     if (ops[op] !== undefined) {
       if (!validatePartialItems(ctx, def, ops[op], op, isMerge)) {
@@ -660,40 +776,7 @@ function validateAt(
   return ctx.validateAnnotatedType(wrapper, { [segment]: value });
 }
 
-// ── Path normalization helpers ────────────────────────────────────────────────
-
-/**
- * Returns `true` when every char in `[start, end)` is an ASCII digit.
- * Matches segments that represent array indices in dot-notation paths.
- */
-function isNumericSegment(path: string, start: number, end: number): boolean {
-  if (start >= end) return false;
-  for (let i = start; i < end; i++) {
-    const c = path.charCodeAt(i);
-    if (c < 48 || c > 57) return false;
-  }
-  return true;
-}
-
-/**
- * Strips numeric (array-index) segments from a dot-notation path.
- * `"children.0.grandchildren.10.foo"` → `"children.grandchildren.foo"`.
- */
-function stripNumericSegments(path: string): string {
-  if (!path) return path;
-  let out = "";
-  let segStart = 0;
-  for (let i = 0; i <= path.length; i++) {
-    if (i === path.length || path.charCodeAt(i) === 46 /* '.' */) {
-      if (!isNumericSegment(path, segStart, i)) {
-        if (out) out += ".";
-        out += path.slice(segStart, i);
-      }
-      segStart = i + 1;
-    }
-  }
-  return out;
-}
+// ── Path helpers ──────────────────────────────────────────────────────────────
 
 /**
  * Converts dot-notation array-index paths to bracket notation:

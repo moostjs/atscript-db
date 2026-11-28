@@ -5,13 +5,12 @@ import { computeTableSnapshot, snapshotToExistingColumns } from "../sync";
 
 import { MockAdapter, NestedMockAdapter, prepareFixtures } from "./test-utils";
 
-// A navigation property (`@db.rel.to` / `.from` / `.via`) and its subfields
-// are never columns of the table that declares it — on relational storage
-// (the subtree is flattened away) and on document storage (the descriptors
-// keep the nested shape, so they must be `ignored`). A document adapter's
-// snapshot still lists the subfields, as releases before 0.1.141 did, so the
-// upgrade changes no stored hash (schema-hash-pins.spec.ts); reading a stored
-// snapshot as existing columns leaves them out.
+// A navigation property (`@db.rel.to` / `.from` / `.via`) is never a column
+// of the table that declares it. Since 0.1.198 the table's flatten stops at
+// it: the nav field is listed (an `ignored` descriptor on document storage),
+// its subfields not at all — they are the target table's. A document
+// adapter's snapshot stored until 0.1.197 lists the subfields; reading it as
+// existing columns leaves them out.
 
 let fx: Record<string, any>;
 
@@ -20,30 +19,30 @@ beforeAll(async () => {
   fx = await import("./fixtures/test-relations.as");
 });
 
+/** A nav subfield as a snapshot stored until 0.1.197 lists it. */
+const subfield = (physicalName: string) => ({
+  physicalName,
+  designType: "string",
+  optional: false,
+  isPrimaryKey: false,
+  storage: "column" as const,
+});
+
 const navPaths = (paths: string[]) =>
   paths.filter((p) => p === "author" || p === "comments" || /^(author|comments)\./.test(p));
 
 describe("nav properties are not columns", () => {
-  it("document storage: nav subfields are ignored descriptors, out of columnDescriptors / storedDescriptors", () => {
+  it("document storage: nav fields are ignored descriptors, their subfields are not listed", () => {
     const space = new DbSpace(() => new NestedMockAdapter());
     const table = space.getTable(fx.Post);
     const under = table.fieldDescriptors.filter((fd) => navPaths([fd.path]).length > 0);
-    expect(under.map((fd) => fd.path)).toEqual(
-      expect.arrayContaining(["author", "author.id", "author.name", "comments", "comments.id"]),
-    );
+    expect(under.map((fd) => fd.path)).toEqual(["author", "comments"]);
     expect(under.every((fd) => fd.ignored)).toBe(true);
+    expect(navPaths([...table.flatMap.keys()])).toEqual(["author", "comments"]);
+    expect([...table.ignoredFields].filter((p) => p.includes("."))).toEqual([]);
     expect(navPaths(table.columnDescriptors.map((fd) => fd.path))).toEqual([]);
     expect(navPaths(table.storedDescriptors.map((fd) => fd.path))).toEqual([]);
-    expect(navPaths(table.ignoredFields.has("author.name") ? ["author.name"] : [])).toEqual([
-      "author.name",
-    ]);
-    // Hash compatibility: the snapshot keeps the subfields (never the nav field itself)
-    const snapshot = computeTableSnapshot(table);
-    expect(navPaths(snapshot.fields.map((f) => f.physicalName))).toEqual(
-      expect.arrayContaining(["author.id", "author.name", "comments.id"]),
-    );
-    expect(snapshot.fields.map((f) => f.physicalName)).not.toContain("author");
-    expect(snapshot.fields.map((f) => f.physicalName)).not.toContain("comments");
+    expect(navPaths(computeTableSnapshot(table).fields.map((f) => f.physicalName))).toEqual([]);
   });
 
   it("relational storage is unchanged: no nav descriptor reaches the columns or the snapshot", () => {
@@ -60,14 +59,23 @@ describe("nav properties are not columns", () => {
     ]);
   });
 
-  it("snapshotToExistingColumns(snapshot, readable) drops the nav subfields a snapshot lists", () => {
+  it("snapshotToExistingColumns(snapshot, readable) drops the nav subfields a 0.1.197 snapshot lists", () => {
     const space = new DbSpace(() => new NestedMockAdapter());
     const table = space.getTable(fx.Post);
-    const snapshot = computeTableSnapshot(table);
-    expect(snapshotToExistingColumns(snapshot).map((c) => c.name)).toEqual(
+    const current = computeTableSnapshot(table);
+    const legacy = {
+      ...current,
+      fields: [
+        ...current.fields,
+        subfield("author.id"),
+        subfield("author.name"),
+        subfield("comments.id"),
+      ],
+    };
+    expect(snapshotToExistingColumns(legacy).map((c) => c.name)).toEqual(
       expect.arrayContaining(["author.name", "comments.id"]),
     );
-    expect(snapshotToExistingColumns(snapshot, table).map((c) => c.name)).toEqual(
+    expect(snapshotToExistingColumns(legacy, table).map((c) => c.name)).toEqual(
       table.columnDescriptors.map((fd) => fd.physicalName).toSorted(),
     );
   });

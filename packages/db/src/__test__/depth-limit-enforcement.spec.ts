@@ -23,6 +23,7 @@ let DeepTwoGreatGrandchild: any;
 let DeepZeroChild: any;
 let ImplicitDefault: any;
 let ImplicitDefaultChild: any;
+let DeepTree: any;
 
 class InMemoryAdapter extends BaseDbAdapter {
   private _store: Array<Record<string, unknown>> = [];
@@ -92,6 +93,7 @@ describe("AtscriptDbTable — @db.depth.limit enforcement", () => {
     DeepTwoGreatGrandchild = mod.DeepTwoGreatGrandchild;
     ImplicitDefault = mod.ImplicitDefault;
     ImplicitDefaultChild = mod.ImplicitDefaultChild;
+    DeepTree = mod.DeepTree;
   });
 
   function newSpace(): DbSpace {
@@ -105,6 +107,7 @@ describe("AtscriptDbTable — @db.depth.limit enforcement", () => {
     space.getTable(DeepTwoGreatGrandchild);
     space.getTable(ImplicitDefault);
     space.getTable(ImplicitDefaultChild);
+    space.getTable(DeepTree);
     return space;
   }
 
@@ -310,5 +313,39 @@ describe("AtscriptDbTable — @db.depth.limit enforcement", () => {
       expect(e.declared).toBe(2);
       expect(e.actual).toBe(3);
     }
+  });
+
+  it("checks a self-referencing FROM chain at every depth", async () => {
+    const space = newSpace();
+    const tree = space.getTable(DeepTree) as AtscriptDbTable;
+    await expect(
+      tree.insertOne({ label: "a", children: [{ label: "b", children: [{ label: "c" }] }] }),
+    ).resolves.toBeDefined();
+    try {
+      await tree.insertOne({
+        label: "a",
+        children: [{ label: "b", children: [{ label: "c", children: [{ label: "d" }] }] }],
+      });
+      expect.unreachable("should have thrown");
+    } catch (err) {
+      expect(err).toBeInstanceOf(DepthLimitExceededError);
+      const e = err as DepthLimitExceededError;
+      expect(e.declared).toBe(2);
+      expect(e.actual).toBe(3);
+      expect(e.field).toBe("children[0].children[0].children");
+    }
+  });
+
+  it("counts the FROM hops nested in $update items", async () => {
+    const space = newSpace();
+    const two = space.getTable(DeepTwo) as AtscriptDbTable;
+    const update = (grandchild: Record<string, unknown>) =>
+      two.bulkUpdate([
+        { id: 1, children: { $update: [{ id: 5, grandchildren: { $insert: [grandchild] } }] } },
+      ]);
+    await expect(update({ label: "y" })).resolves.toBeDefined();
+    await expect(
+      update({ label: "y", greatgrandchildren: { $insert: [{ tag: "z" }] } }),
+    ).rejects.toMatchObject({ declared: 2, actual: 3 });
   });
 });

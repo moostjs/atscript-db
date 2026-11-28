@@ -89,7 +89,10 @@ describe.each(["sql", "nested"] as const)(
       const { table, controller } = bind(family, CapRow);
       const meta = await controller.meta();
       const unlisted = [...table.flatMap.keys()].filter((p) => p && !(p in meta.fields));
-      expect(unlisted).toEqual(expect.arrayContaining(["contact", "target", "target.name"]));
+      // A table's flatten stops at its navigation properties (since 0.1.198):
+      // `target` is listed in the flat map, `target.name` is the target's.
+      expect(unlisted).toEqual(expect.arrayContaining(["contact", "target"]));
+      expect(table.flatMap.has("target.name")).toBe(false);
       for (const path of unlisted) {
         expect(await accepted(() => controller.query(`?${path}=1`)), `filter "${path}"`).toBe(
           false,
@@ -120,6 +123,9 @@ describe.each(["sql", "nested"] as const)(
       expect(res).toBeInstanceOf(HttpError);
       expect((res as HttpError).message).toContain("$with=target");
       expect(errorsOf(res)[0].path).toBe("target.name");
+      for (const url of ["?target.name=1", "?$sort=target.name"]) {
+        expect(await accepted(() => controller.query(url)), url).toBe(false);
+      }
     });
 
     it("flags: indexed (PK + explicit index only), encrypted, geo, writeOnly", async () => {

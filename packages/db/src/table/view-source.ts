@@ -7,6 +7,7 @@ import { flattenAnnotatedType } from "@atscript/typescript/utils";
 
 import { tableNameOf } from "../rel/relation-helpers";
 import { aliasTargetOf } from "../shared/alias-target";
+import { stopAtNav } from "../shared/nav-relation";
 import { pathPresence } from "../shared/union-shape";
 import { resolveDesignType } from "./db-readable";
 import {
@@ -120,9 +121,9 @@ interface TSourceIndex {
 const indexCache = new WeakMap<TAtscriptAnnotatedType, TSourceIndex>();
 
 function sourceIndex(type: TAtscriptAnnotatedType): TSourceIndex {
-  let idx = indexCache.get(type);
-  if (idx) return idx;
-  idx = {
+  const cached = indexCache.get(type);
+  if (cached) return cached;
+  const idx: TSourceIndex = {
     flatMap: new Map(),
     columnMap: new Map(),
     documentColumnMap: new Map(),
@@ -133,42 +134,35 @@ function sourceIndex(type: TAtscriptAnnotatedType): TSourceIndex {
     derived: new Map(),
   };
   if (type.type.kind === "object") {
-    // `onField` runs children-first, so navigation relations are known only
-    // once flattening is done — collect, then skip their descendants (their
-    // annotations belong to the target table), as `TableMetadata.build` does.
-    const navFields = new Set<string>();
-    const collected: Array<[string, TAtscriptAnnotatedType, TMetadataMap<AtscriptMetadata>]> = [];
+    // Storage candidates, outer-first (sorted below): an encrypted or
+    // JSON-stored path inside another one is covered by the outer column.
+    const storage: Array<[path: string, json: boolean]> = [];
+    // The flatten stops at navigation relations, as `TableMetadata.build`'s
+    // does: the target's paths (and annotations) belong to the target table.
     idx.flatMap = flattenAnnotatedType(type as TAtscriptAnnotatedType<TAtscriptTypeObject>, {
       excludePhantomTypes: true,
+      stopAt: stopAtNav,
       onField: (path, fieldType, metadata) => {
-        if (isNavRelation(metadata)) navFields.add(path);
-        collected.push([path, fieldType, metadata]);
+        const column = metadata.get("db.column") as string | undefined;
+        if (column) {
+          idx.columnMap.set(path, column);
+          if (columnOverrideApplies(path, true)) idx.documentColumnMap.set(path, column);
+        }
+        if (metadata.has("db.ignore") || isNavRelation(metadata)) idx.unstored.add(path);
+        if (metadata.has("db.column.derived") && fieldType.ref?.field) {
+          idx.derived.set(path, fieldType.ref.field);
+        }
+        if (metadata.has("db.encrypted")) {
+          storage.push([path, false]);
+        } else if (
+          metadata.has("db.json") ||
+          resolveDesignType(fieldType) === "array" ||
+          isStructuredMixedUnion(fieldType)
+        ) {
+          storage.push([path, true]);
+        }
       },
     });
-    // Storage candidates, outer-first: an encrypted or JSON-stored path
-    // inside another one is covered by the outer column.
-    const storage: Array<[path: string, json: boolean]> = [];
-    for (const [path, fieldType, metadata] of collected) {
-      if (!path || findAncestorInSet(path, navFields) !== undefined) continue;
-      const column = metadata.get("db.column") as string | undefined;
-      if (column) {
-        idx.columnMap.set(path, column);
-        if (columnOverrideApplies(path, true)) idx.documentColumnMap.set(path, column);
-      }
-      if (metadata.has("db.ignore") || navFields.has(path)) idx.unstored.add(path);
-      if (metadata.has("db.column.derived") && fieldType.ref?.field) {
-        idx.derived.set(path, fieldType.ref.field);
-      }
-      if (metadata.has("db.encrypted")) {
-        storage.push([path, false]);
-      } else if (
-        metadata.has("db.json") ||
-        resolveDesignType(fieldType) === "array" ||
-        isStructuredMixedUnion(fieldType)
-      ) {
-        storage.push([path, true]);
-      }
-    }
     storage.sort(([a], [b]) => a.split(".").length - b.split(".").length);
     for (const [path, json] of storage) {
       if (
@@ -270,6 +264,14 @@ export function resolveViewSource(
       optional: true,
     };
   }
+  // Before the unknown-path answer: the flatten lists a navigation relation
+  // but nothing below it, so a path inside one has no node of its own.
+  const unstored = selfOrAncestor(logicalPath, idx.unstored);
+  if (unstored !== undefined) {
+    throw new Error(
+      `"${logicalPath}" has no column — "${unstored}" is @db.ignore or a navigation relation`,
+    );
+  }
   const jsonRoot = selfOrAncestor(logicalPath, idx.jsonRoots);
   const presence = pathPresence(sourceType, logicalPath);
   const optional =
@@ -280,12 +282,6 @@ export function resolveViewSource(
 
   if (!node) {
     return { column: logicalPath, designType: "unknown", optional };
-  }
-  const unstored = selfOrAncestor(logicalPath, idx.unstored);
-  if (unstored !== undefined) {
-    throw new Error(
-      `"${logicalPath}" has no column — "${unstored}" is @db.ignore or a navigation relation`,
-    );
   }
   const designType = resolveDesignType(node);
 

@@ -499,8 +499,6 @@ export class AtscriptDbTable<
 
   protected readonly validators = new Map<string, Validator<T, DataType>>();
 
-  private _fromDepthMap?: ReadonlyMap<string, number>;
-
   constructor(
     _type: T,
     adapter: A,
@@ -2933,48 +2931,13 @@ export class AtscriptDbTable<
   }
 
   /**
-   * Lazy — builds a `normalized-path → from-depth` map from `this._meta.flatMap`
-   * on first use. Only paths reachable through an unbroken chain of `db.rel.from`
-   * nav fields from the root are included (chains crossing `to`/`via`/`store` are excluded).
-   */
-  private _getFromDepthMap(): ReadonlyMap<string, number> {
-    if (!this._fromDepthMap) {
-      const out = new Map<string, number>();
-      for (const [path, def] of this._meta.flatMap) {
-        const md = def.metadata;
-        if (!md?.has("db.rel.from")) continue;
-        const segments = path.split(".");
-        let prefix = "";
-        let depth = 0;
-        let valid = true;
-        for (let i = 0; i < segments.length; i++) {
-          prefix = prefix ? `${prefix}.${segments[i]}` : segments[i]!;
-          const pdef = this._meta.flatMap.get(prefix);
-          const pmd = pdef?.metadata;
-          if (pmd?.has("db.rel.to") || pmd?.has("db.rel.via") || pmd?.has("db.rel.store")) {
-            valid = false;
-            break;
-          }
-          if (pmd?.has("db.rel.from")) depth++;
-        }
-        if (valid) out.set(path, depth);
-      }
-      this._fromDepthMap = out;
-    }
-    return this._fromDepthMap;
-  }
-
-  /**
-   * Populate the depth-limit bundle on a `DbValidationContext`. Only the root
-   * write call (`depth === 0`) enforces — nested re-entries leave `depthCheck`
+   * Populate the depth limit on a `DbValidationContext`. Only the root write
+   * call (`depth === 0`) enforces — nested re-entries leave `depthLimit`
    * unset so the full tree is validated once at the root.
    */
   private _applyDepthCtx(ctx: DbValidationContext, depth: number): void {
     if (depth !== 0 || this._meta.navFields.size === 0) return;
-    ctx.depthCheck = {
-      limit: (this.type.metadata.get("db.depth.limit") as number | undefined) ?? 0,
-      fromDepthMap: this._getFromDepthMap(),
-    };
+    ctx.depthLimit = (this.type.metadata.get("db.depth.limit") as number | undefined) ?? 0;
   }
 
   /**

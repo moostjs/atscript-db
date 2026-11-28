@@ -94,9 +94,7 @@ export function buildDecorationIndex(
     const prefix = `${path}.`;
     const below = [...(source.flatMap?.keys() ?? [])].filter((p) => p.startsWith(prefix));
     return below.filter(
-      (p) =>
-        selfOrAncestor(p, source.navFields) === undefined &&
-        !below.some((other) => other.startsWith(`${p}.`)),
+      (p) => !source.navFields.has(p) && !below.some((other) => other.startsWith(`${p}.`)),
     );
   };
   for (const key of keys) requires.set(key, []);

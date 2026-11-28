@@ -26,11 +26,15 @@ export function mapItems<T>(items: T[], fn: (item: T) => T): T[] {
 }
 
 /**
- * Finds the nearest ancestor of `path` that belongs to `set`.
+ * Finds the nearest ancestor of `path` that belongs to `set` (any keyed
+ * container: a `Set` or a `Map`).
  * Used by both the build pipeline (in `_classifyFields`) and
  * runtime reconstruction on the Readable.
  */
-export function findAncestorInSet(path: string, set: ReadonlySet<string>): string | undefined {
+export function findAncestorInSet(
+  path: string,
+  set: Pick<ReadonlySet<string>, "has">,
+): string | undefined {
   let pos = path.length;
   while ((pos = path.lastIndexOf(".", pos - 1)) !== -1) {
     const ancestor = path.slice(0, pos);

@@ -295,7 +295,8 @@ export interface TForeignKeyDiffOptions {
  *
  * Adapter authors can access all computed metadata through `this._table`:
  * - `this._table.tableName` — resolved table/collection/view name
- * - `this._table.flatMap` — all fields as dot-notation paths
+ * - `this._table.flatMap` — the table's fields as dot-notation paths (a
+ *   navigation field is listed, nothing below it)
  * - `this._table.indexes` — computed index definitions
  * - `this._table.primaryKeys` — primary key field names
  * - `this._table.columnMap` — logical → physical column mappings
@@ -1274,9 +1275,9 @@ export abstract class BaseDbAdapter {
   onBeforeFlatten?(type: TAtscriptAnnotatedType): void;
 
   /**
-   * Called for each non-nav-descendant field during the build pipeline.
-   * Fields nested under navigation relations (`@db.rel.to/from/via`) are
-   * never delivered to this callback — adapters do not need to filter them.
+   * Called for each field of the table during the build pipeline. The
+   * flatten stops at navigation relations (`@db.rel.to/from/via/store`): the
+   * nav field is delivered, the target's fields never are.
    *
    * Use to extract field-level adapter-specific annotations.
    * Example: MongoDB adapter extracts `@db.mongo.search.vector`, `@db.mongo.search.text`.
