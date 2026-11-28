@@ -460,7 +460,7 @@ await users.bulkReplace([
 See [Update & Patch](/api/update-patch) for the full operator catalog and per-payload options.
 
 ::: warning Nested writes need `@db.depth.limit`
-Insert / replace / patch payloads that nest into `@db.rel.from` or `@db.rel.via` children are rejected at the validator boundary unless the table declares [`@db.depth.limit N`](/relations/deep-operations) with `N >= 1`. The default — annotation absent — is `0`, which blocks every nested write. See [Relations — Deep Operations](/relations/deep-operations).
+Insert / replace / patch payloads that nest into `@db.rel.from` children, or create or change `@db.rel.via` rows, are rejected at the validator boundary unless the table declares [`@db.depth.limit N`](/relations/deep-operations#depth-limit) with `N >= 1`. The default — annotation absent — is `0`, which blocks every such nested write; linking existing `@db.rel.via` rows by key is not gated (since 0.1.199). See [Relations — Deep Operations](/relations/deep-operations).
 :::
 
 ## Write Guards {#write-guards}

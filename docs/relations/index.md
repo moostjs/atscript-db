@@ -173,7 +173,7 @@ export interface Task {
 The `projectId` FK is required (every task must belong to a project) with cascade delete. The `assigneeId` FK is optional and aliased, with set-null on delete. The `ownerId` FK on `Project` is a simple required FK with no explicit referential action.
 
 ::: warning Nested writes require `@db.depth.limit`
-If you plan to insert/replace/patch a parent together with its 1:N (`@db.rel.from`) or M:N (`@db.rel.via`) children in a single payload, you must add `@db.depth.limit N` on the parent table. Without it, nested writes are rejected with HTTP 400 (`DEPTH_EXCEEDED`). See [Deep Operations § `@db.depth.limit`](./deep-operations#depth-limit).
+If you plan to insert/replace/patch a parent together with its 1:N (`@db.rel.from`) children, or with M:N (`@db.rel.via`) rows it creates or changes, in a single payload, you must add `@db.depth.limit N` on the parent table. Without it, nested writes are rejected with HTTP 400 (`DEPTH_EXCEEDED`). Linking existing M:N rows by key needs no annotation (since 0.1.199). See [Deep Operations § `@db.depth.limit`](./deep-operations#depth-limit).
 :::
 
 ## Next Steps

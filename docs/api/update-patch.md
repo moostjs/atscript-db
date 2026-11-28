@@ -9,7 +9,7 @@ outline: deep
 This page covers fine-grained update operations on **single-table data** — embedded objects and embedded arrays stored directly on a record. For patching related records across foreign keys (FROM and VIA navigation properties), see [Relations — Relational Patches](/relations/patches).
 
 ::: warning Nested writes need `@db.depth.limit`
-`bulkUpdate`, `bulkReplace`, and `insertMany` validate nested-write depth against [`@db.depth.limit N`](/relations/deep-operations) on the target table. The default — annotation absent — is `0`, which rejects every payload that crosses a `@db.rel.from` / `@db.rel.via` relation. Opt in explicitly when you want the server to accept deep writes.
+`bulkUpdate`, `bulkReplace`, and `insertMany` validate nested-write depth against [`@db.depth.limit N`](/relations/deep-operations) on the target table. The default — annotation absent — is `0`, which rejects every payload that writes rows through a `@db.rel.from` relation, or creates or changes rows through a `@db.rel.via` one (linking existing rows by key is not gated, since 0.1.199). Opt in explicitly when you want the server to accept deep writes.
 :::
 
 ## Simple Updates
@@ -612,7 +612,7 @@ await users.bulkUpdate(payloads, { maxDepth: 5 });
 
 - The default is `3` — enough for typical "user → profile → address" chains.
 - This is a **runtime** cap on recursion; it sits below `@db.depth.limit`, which is the **declarative** server-boundary check. Both have to allow the depth for a deep write to succeed.
-- Setting `maxDepth` lower than your payload's depth raises a `DepthLimitExceededError` (`DEPTH_EXCEEDED`) before any database write.
+- Setting `maxDepth` lower than your payload's depth raises a `DEPTH_EXCEEDED` error (HTTP 400; a `DepthLimitExceededError` at the root's own relations) before any database write (since 0.1.199; before, a plain `Error`).
 
 ## What This Page Does NOT Cover
 

@@ -143,18 +143,31 @@ Fields tagged `@db.json` are serialized to a single JSON column (or native `JSON
 
 ## `@db.depth.limit N` — security guard on nested writes
 
-Controls whether writes (insert / replace / patch) may traverse `@db.rel.from` navigation relations to create/replace/patch related records. Purely a write-acceptance control; has no effect on `/meta` shape.
+Caps how many nested levels a write (insert / replace / patch) may reach through navigation relations; checked at the root before any database access → `DbError('DEPTH_EXCEEDED')` (`DepthLimitExceededError`, `field` = the relation path where the limit is crossed, e.g. `comments[0].tags`) → HTTP 400. Purely a write-acceptance control; has no effect on `/meta` shape.
 
 | Value        | Effect                                                                           |
 | ------------ | -------------------------------------------------------------------------------- |
-| absent / `0` | Server rejects any nested-write payload with HTTP 400.                           |
+| absent / `0` | Server rejects every payload with a nested level (HTTP 400).                     |
 | `N ≥ 1`      | Accept nesting up to depth `N`. Payloads deeper than `N` rejected with HTTP 400. |
+
+What is a level (one rule, every mode):
+
+| #   | Rule                                                                                                                                                                                                                                                                                                                                                                |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | A `@db.rel.from` relation in the payload = one level below its row.                                                                                                                                                                                                                                                                                                 |
+| 2   | A `@db.rel.via` relation = one level only when an entry **creates or changes** a target row (0.1.199; ≤ 0.1.198 VIA was never counted). Creates/changes: an entry without the target's PK (insert, PUT array, `$insert`, `$replace`, `$upsert`), a PUT / `$replace` entry with the PK + other fields (replaced), every `$update` / keyed `$upsert` entry (patched). |
+| 3   | Link-only entries are not a level: an insert / `$insert` entry carrying the target's PK (its other fields are NOT written), a PUT / `$replace` entry carrying only the PK, every `$remove` entry. → link-by-id works on a table WITHOUT `@db.depth.limit`. The PK is the target table's own `primaryKeys`.                                                          |
+| 4   | Levels add up: `comments → tags` (a comment creating a tag) = 2; a created tag carrying `notes` = 2. On insert / replace a created / changed VIA row is validated with the root payload, before any write (0.1.199).                                                                                                                                                |
+| 5   | `@db.rel.to` is never a level and ends the count (nothing below a TO object is counted); so does a VIA relation whose entries only link.                                                                                                                                                                                                                            |
+| 6   | Past the call's `maxDepth` (default 3, controller writes too) → the same `DEPTH_EXCEEDED` (a `DepthLimitExceededError` with `declared` = `maxDepth` at the root's own relations, a plain `DbError` with the code below them; message `Nested data in '<nav>' exceeds maxDepth (N)…`), before any write (0.1.199; was a plain `Error` → HTTP 500).                   |
 
 ```atscript
 @db.table 'authors'
 @db.depth.limit 2
 interface Author { ... }
 ```
+
+Deep dive: docs `relations/deep-operations#depth-levels`.
 
 ## MongoDB `CollectionPatcher`
 

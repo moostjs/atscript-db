@@ -99,8 +99,9 @@ Moost HTTP transforms both into:
 ## Navigation & FK gates
 
 - **Nav props are stripped from inserts.** Declaring `@db.rel.to author: User` doesn't make `author` writable — the server expects the FK (`authorId`), not the nested target. Nested writes require `@db.depth.limit N`.
+- **Nav values have one shape.** Insert / replace: a `@db.rel.from` / `@db.rel.via` value must be an array → else `TYPE_ARRAY` (VIA since 0.1.199; before, a non-array VIA value was silently dropped). Patch: an operator object → else `NAV_PATCH_PLAIN_VALUE`.
 - **`@db.rel.FK` without a target.** Server runs an FK existence check through the integrity strategy — application-level `SELECT COUNT(*)` for non-native adapters, database constraint for native.
-- **`@db.depth.limit N`.** Write payloads (insert / replace / patch) nested beyond depth `N` → `DbError('DEPTH_EXCEEDED')` (`DepthLimitExceededError`) → HTTP 400.
+- **`@db.depth.limit N`.** Write payloads (insert / replace / patch) nested beyond depth `N` → `DbError('DEPTH_EXCEEDED')` (`DepthLimitExceededError`) → HTTP 400. A VIA relation counts only when an entry creates or changes a target row; link-by-PK entries don't (0.1.199) — [patch.md § `@db.depth.limit N`](patch.md#dbdepthlimit-n--security-guard-on-nested-writes).
 
 ## Field ops
 

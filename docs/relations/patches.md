@@ -11,7 +11,7 @@ When using `updateOne` or `bulkUpdate` (PATCH), FROM and VIA navigation properti
 For single-table patch operations and embedded array patches, see [Update & Patch](/api/update-patch).
 
 ::: warning Requires `@db.depth.limit` on the parent table
-Relational patches on `@db.rel.from` and `@db.rel.via` are nested writes — the parent table **must** declare `@db.depth.limit N`. Otherwise the patch is rejected with HTTP 400 (`DEPTH_EXCEEDED`). See [Deep Operations § `@db.depth.limit`](./deep-operations#depth-limit) for the gate, and [§ Depth Control § `maxDepth`](./deep-operations#depth-control) for the runtime cap.
+Relational patches that write related rows are nested writes — every `@db.rel.from` operator, and a `@db.rel.via` operator entry that creates or changes a target row. For them the parent table **must** declare `@db.depth.limit N`; otherwise the patch is rejected with HTTP 400 (`DEPTH_EXCEEDED`). Linking an existing target by key (`$insert: [{ id: 5 }]`, a key-only `$replace` entry) and `$remove` are not gated (since 0.1.199). See [Deep Operations § `@db.depth.limit`](./deep-operations#depth-limit) for the gate, and [§ Depth Control § `maxDepth`](./deep-operations#depth-control) for the runtime cap.
 :::
 
 ## Where Relational Patches Apply
@@ -132,6 +132,7 @@ import { Tag } from './tag'
 import { TaskTag } from './task-tag'
 
 @db.table 'tasks'
+@db.depth.limit 1     // needed for the entries that create or change a tag
 export interface Task {
     @meta.id
     @db.default.increment
@@ -194,7 +195,7 @@ For items with a PK: the target record is updated. Since 0.1.143 it must already
 await tasks.updateOne({ id: 1, tags: { $replace: [{ name: "only-tag" }] } });
 ```
 
-Clears all existing junction entries for this parent, then creates new ones. Target records with a PK are updated in place; target records without a PK are inserted as new rows.
+Clears all existing junction entries for this parent, then creates new ones. An entry carrying the target's PK and other fields replaces that target record, one carrying only the PK links it, and an entry without a PK is inserted as a new row.
 
 ## TO Relation Patches
 
@@ -213,24 +214,24 @@ The nested object always patches the record the **stored** foreign key reference
 - a payload that changes the FK (`projectId: 3`) **and** carries a nested object for the same relation. Re-point first, then patch in a second call. Sending the unchanged FK value is fine.
 - a nested object whose own key (`project: { id: 3 }`) names a record other than the referenced one.
 
-::: warning Nested FROM inside TO
-Patching a TO parent's FROM children in a single call is not supported. The nested relation data exceeds the allowed depth and returns a `400` error:
+::: info Relations of a TO object
+A TO object's own relations are written by the related table, with its rules: `project: { tasks: { $insert: [...] } }` inserts a task under the project the stored foreign key references. Its `@db.rel.from` / `@db.rel.via` data takes patch operators, as on the root — a plain array answers `NAV_PATCH_PLAIN_VALUE` (HTTP 400). `@db.depth.limit` counts no level below a `@db.rel.to` object; the call's [`maxDepth`](./deep-operations#depth-control) caps them.
 
 ```typescript
-// NOT SUPPORTED — will error
 await tasks.updateOne({
   id: 1,
   project: { id: 2, tasks: { $insert: [{ title: "New" }] } },
 });
+// inserts a task with projectId 2 — the project task 1 references
 ```
 
-Update the parent and its children in separate calls instead.
 :::
 
 ## Nested Write Rules {#nested-write-rules}
 
 These rules apply to every nested write, whether PATCH, PUT, or insert:
 
+- **A `@db.rel.from` / `@db.rel.via` value is an array on insert and replace, an operator object on patch.** Anything else is a validation error: `TYPE_ARRAY` on insert / replace (for `@db.rel.via` since 0.1.199 — before, such a value was dropped silently), `NAV_PATCH_PLAIN_VALUE` on patch. Relation data inside a row that a patch's operator creates (a `$insert`, unkeyed `$upsert` or `$replace` item of a `@db.rel.from` relation) cannot be written in either form: the row's own insert refuses it, after the root row's patch — use a separate write for those related rows.
 - **Nested phases run only for rows the main write matched.** A patch or replace that matches nothing writes no related rows: a missing record, or a stale `$cas` version. This covers TO, FROM and VIA alike.
 - **A nested write only touches rows related to the record being written.** FROM operators only reach this record's children. VIA `$update` / `$upsert` only reach linked targets. A TO patch only reaches the currently referenced record. Violations are rejected (see the sections above) and roll the whole call back on transactional adapters.
 - **Nested re-entries get no guard, check or field-visibility predicate.** The `guard`, `check` and `isFieldVisible` [write options](/api/crud#write-guards) apply to the root call only. The related tables' rows are written with the table's own integrity rules. A permission layer that must authorize related tables should reject nested payloads up front.

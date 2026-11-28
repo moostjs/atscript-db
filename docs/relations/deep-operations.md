@@ -31,6 +31,7 @@ export interface Project {
 }
 
 @db.table 'tasks'
+@db.depth.limit 1     // nested writes one level deep — see Depth Control
 export interface Task {
     @meta.id
     @db.default.increment
@@ -166,7 +167,7 @@ Partial updates support relations, but with important constraints:
 
 - **TO relations**: Send changed fields — the record the stored FK references is partially updated (a payload that also changes that FK is rejected, see [TO Relation Patches](./patches#to-relation-patches))
 - **FROM and VIA relations**: You **must** use patch operators (`$insert`, `$remove`, `$update`, `$upsert`, `$replace`) — plain arrays are rejected with a `400` error
-- **Nested FROM inside TO**: Not supported — you cannot patch a TO parent's FROM children in a single call. This returns a `400` error.
+- **Relations of a TO object**: written by the related table with the same rules — `project: { tasks: { $insert: [...] } }` inserts a task under the referenced project (see [Relations of a TO object](./patches#to-relation-patches))
 
 The reason for requiring operators is straightforward: a partial update cannot infer intent from a plain array. Should `comments: [{ body: 'Hi' }]` add a comment, replace all comments, or something else? Patch operators make your intent explicit.
 
@@ -194,7 +195,7 @@ Nested writes are gated by **two independent limits**: the `@db.depth.limit` ann
 
 ### `@db.depth.limit` — Required to Allow Nested Writes {#depth-limit}
 
-By default, **no nested writes through 1:N (`@db.rel.from`) or M:N (`@db.rel.via`) navigation are allowed**. Any payload containing such nested data on a parent without `@db.depth.limit` is rejected with `DEPTH_EXCEEDED` (HTTP 400):
+By default, **no nested writes through 1:N (`@db.rel.from`) or M:N (`@db.rel.via`) navigation are allowed**. A payload that writes related rows through such a relation on a parent without `@db.depth.limit` is rejected with `DEPTH_EXCEEDED` (HTTP 400) before anything is written:
 
 ```atscript
 // No @db.depth.limit — nested writes through `comments` are rejected.
@@ -209,7 +210,7 @@ export interface Task {
 }
 ```
 
-Add `@db.depth.limit N` on the parent table to allow nested writes up to N levels of `@db.rel.from` / `@db.rel.via` chaining:
+Add `@db.depth.limit N` on the parent table to allow nested writes up to N levels deep:
 
 ```atscript
 @db.table 'tasks'
@@ -224,8 +225,29 @@ export interface Task {
 }
 ```
 
+#### What counts as a level {#depth-levels}
+
+- **A `@db.rel.from` relation in the payload is one level** below the row that carries it.
+- **A `@db.rel.via` relation is one level when one of its entries creates or changes a row of the related table** (since 0.1.199 — before, `@db.rel.via` writes were not counted). An entry that only links an existing row by its primary key, or unlinks one, is not a level. Linking existing tags therefore works on a table without `@db.depth.limit`:
+
+```typescript
+// `tasks` declares no @db.depth.limit
+await taskTable.insertOne({ title: "Ship", tags: [{ id: 5 }, { id: 7 }] }); // links only — accepted
+await taskTable.insertOne({ title: "Ship", tags: [{ name: "urgent" }] }); // creates a tag — DEPTH_EXCEEDED
+```
+
+| `@db.rel.via` entry in…             | Only links / unlinks (not a level)                                                   | Creates or changes a row (a level)                                     |
+| ----------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| an insert's array, `$insert`        | an entry carrying the related table's primary key (its other fields are not written) | an entry without it — inserted                                         |
+| a replace's array (PUT), `$replace` | an entry carrying only the primary key                                               | an entry without it (inserted), or with it and other fields (replaced) |
+| `$update`, `$upsert`                | —                                                                                    | every entry — patched, or inserted (`$upsert` without a key)           |
+| `$remove`                           | every entry — the link is removed                                                    | —                                                                      |
+
+- **Levels add up along the payload.** A comment that creates a tag (`comments → tags`) is two levels deep, and so is a created tag carrying its own `notes`: the rows below a created or changed M:N row are counted like the rows below a 1:N child. On insert and replace such an M:N row is validated with the rest of the payload, before anything is written (since 0.1.199; before, it was validated when its own insert ran). The error names the relation where the limit is crossed (`comments[0].tags`).
+- **The count stops at a `@db.rel.to` relation** and at a `@db.rel.via` relation whose entries only link: what lies below them is not counted.
+
 ::: info Why FROM/VIA and not TO?
-Forward references (`@db.rel.to`) point to a single parent record and don't fan out — they aren't subject to the `@db.depth.limit` gate. The gate exists to prevent unbounded child-tree writes from a single payload (e.g. a deeply nested `posts → comments → replies` chain).
+Forward references (`@db.rel.to`) point to a single record and don't fan out — they aren't subject to the `@db.depth.limit` gate. The gate exists to prevent unbounded child-tree writes from a single payload (e.g. a deeply nested `posts → comments → replies` chain). Linking an existing M:N row by key writes only the junction row, so it is not gated either.
 :::
 
 ### `maxDepth` — Runtime Per-Call Cap
@@ -236,10 +258,10 @@ Independently of `@db.depth.limit`, you can cap the runtime cost of a single nes
 await taskTable.insertOne(data, { maxDepth: 5 });
 ```
 
-The default is **3**. `maxDepth` only lowers the ceiling for one call — it does **not** override the schema-level `@db.depth.limit` gate. If the payload exceeds `maxDepth`:
+The default is **3**. `maxDepth` only lowers the ceiling for one call — it does **not** override the schema-level `@db.depth.limit` gate. A payload that nests past `maxDepth` is refused before anything is written with a `DbError` coded `DEPTH_EXCEEDED` (HTTP 400 — since 0.1.199; before, a plain `Error`, HTTP 500): a `DepthLimitExceededError` when the root's own relation is past the cap, else a `DbError` whose path names the relations through `@db.rel.from` levels (`comments.replies`); below a `@db.rel.via` or `@db.rel.to` level the path is the related table's own (`notes`). For example:
 
 ```
-Error: Nested data in 'comments' exceeds maxDepth (1).
+DepthLimitExceededError [DEPTH_EXCEEDED]: Nested data in 'comments' exceeds maxDepth (1).
 Increase maxDepth or strip nested data before writing.
 ```
 

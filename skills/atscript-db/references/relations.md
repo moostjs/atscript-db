@@ -150,7 +150,7 @@ ticket?: Ticket
 
 ## Nested writes (depth-gated)
 
-`@db.depth.limit N` on the **host table** enables nested inserts/replaces/patches into navigation arrays. Without it, nested payloads error out with HTTP 400.
+`@db.depth.limit N` on the **host table** enables nested inserts/replaces/patches into navigation arrays. Without it, nested FROM payloads and VIA entries that create or change a target row error out with HTTP 400; VIA entries that only link an existing row by PK pass (0.1.199). Counting rules → [patch.md § `@db.depth.limit N`](patch.md#dbdepthlimit-n--security-guard-on-nested-writes).
 
 ```atscript
 @db.table 'posts'
