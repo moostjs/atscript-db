@@ -6,7 +6,7 @@ import { Inherit, formatMessage, getMoostInfact, setTranslator } from "moost";
 
 import { AsDbController } from "../as-db.controller";
 import { TableController } from "../decorators";
-import { MOOST_DB_MESSAGES } from "../http-errors";
+import { MOOST_DB_MESSAGES, versionMismatchError } from "../http-errors";
 import { bootHttp, prepareFixtures, type THttpSend } from "./test-utils";
 
 /**
@@ -205,6 +205,25 @@ describe("coded error envelopes", () => {
       kind: "version_mismatch",
       message: "version_mismatch",
       currentVersion: version,
+    });
+  });
+
+  it("versionMismatchError(currentVersion) is the answer of a stale write", async () => {
+    const { version } = (await send("GET", `/${prefix}/one/1`)).body;
+    const res = await send("PUT", `/${prefix}`, { id: 1, title: "b", $cas: { version: 99 } });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual(versionMismatchError(version).body);
+  });
+
+  it("versionMismatchError builds the 409 body", () => {
+    expect(versionMismatchError("tok-2").body).toEqual({
+      statusCode: 409,
+      error: "Conflict",
+      message: "version_mismatch",
+      code: "VERSION_MISMATCH",
+      params: { currentVersion: "tok-2" },
+      kind: "version_mismatch",
+      currentVersion: "tok-2",
     });
   });
 });

@@ -57,6 +57,7 @@ export {
   notFoundError,
   unknownFieldError,
   unknownRelationError,
+  versionMismatchError,
 } from "./http-errors";
 // HTTP client budget for relational predicates (since 0.1.147).
 export { REL_FILTER_CLIENT_MAX_DEPTH, REL_FILTER_CLIENT_MAX_NODES } from "./relation-predicates";

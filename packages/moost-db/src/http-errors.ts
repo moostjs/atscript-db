@@ -1,3 +1,4 @@
+import type { TDbVersion } from "@atscript/db";
 import { ValidatorError } from "@atscript/typescript/utils";
 import { HttpError } from "@moostjs/event-http";
 import { registerMessages } from "moost";
@@ -106,6 +107,31 @@ registerMessages(MOOST_DB_MESSAGES);
  */
 export function notFoundError(): HttpError {
   return new HttpError(404, { message: MOOST_DB_MESSAGES.NOT_FOUND, code: "NOT_FOUND" });
+}
+
+/**
+ * The 409 a stale `$cas` / `If-Match` write answers (since 0.1.198):
+ * `{ statusCode: 409, code: "VERSION_MISMATCH", message: "version_mismatch",
+ * params: { currentVersion }, kind: "version_mismatch", currentVersion }` —
+ * db-client turns it into a `VersionMismatchError` carrying `currentVersion`.
+ *
+ * Throw it from a custom write path (or a controller over an adapter-backed
+ * table) whose store refused a stale precondition: read the row again — gone
+ * → {@link notFoundError}, present → this, with the row's current version (a
+ * string on a `@db.column.version.token` table).
+ */
+export function versionMismatchError(currentVersion: TDbVersion): HttpError {
+  // Wooks' `HttpError.body` sets `error` to the status text ("Conflict"), so
+  // the proposal's `error: "version_mismatch"` travels as `message` / `kind`;
+  // clients discriminate on `code` (since 0.1.175; `kind` for older clients).
+  return new HttpError(409, {
+    message: "version_mismatch",
+    statusCode: 409,
+    code: "VERSION_MISMATCH",
+    params: { currentVersion },
+    kind: "version_mismatch",
+    currentVersion,
+  });
 }
 
 /** One entry of the structured error envelope's `errors` array. */

@@ -33,7 +33,7 @@ import { current, Inherit, Inject, Moost, Optional, Param } from "moost";
 
 import { AsDbReadableController } from "./as-db-readable.controller";
 import { TABLE_DEF } from "./decorators";
-import { badRequest, invalidQuery, notFoundError } from "./http-errors";
+import { badRequest, invalidQuery, notFoundError, versionMismatchError } from "./http-errors";
 import { dbErrorToHttp } from "./validation-interceptor";
 
 const SHAPE_MESSAGE = "Expected an object";
@@ -531,8 +531,8 @@ export class AsDbController<
 
   /**
    * Disambiguates a `matchedCount === 0` result on a CAS-protected write:
-   * returns 404 when the row is genuinely missing, 409 with
-   * `{ error: "version_mismatch", currentVersion: N }` when it's present
+   * returns {@link notFoundError} when the row is genuinely missing,
+   * {@link versionMismatchError} with its current version when it is present
    * but the supplied version is stale (§6.3). Callers throw the result.
    *
    * The row is the one the write targeted (since 0.1.143): the table's
@@ -560,26 +560,8 @@ export class AsDbController<
     if (row === null) {
       return notFoundError();
     }
-    // NOTE: VERSION_PROPOSAL.md §6.3 specifies `{ error: "version_mismatch",
-    // currentVersion: N }`. The Wooks `HttpError.body` getter forcibly
-    // overrides `error` with the canonical HTTP status text ("Conflict") and
-    // `statusCode` with the constructor's code, so we can't ship the proposal's
-    // exact `error` key. The rendered body becomes
-    // `{ statusCode: 409, message: "version_mismatch", error: "Conflict",
-    //   code: "VERSION_MISMATCH", kind: "version_mismatch", currentVersion: N }`.
-    // Clients discriminate on `code` (since 0.1.175; `kind` kept for older
-    // clients) plus `currentVersion`. The framework constraint is upstream of
-    // this package.
     // a string on a `@db.column.version.token` table (since 0.1.196)
-    const currentVersion = row[versionColumn] as TDbVersion;
-    return new HttpError(409, {
-      message: "version_mismatch",
-      statusCode: 409,
-      code: "VERSION_MISMATCH",
-      params: { currentVersion },
-      kind: "version_mismatch",
-      currentVersion,
-    });
+    return versionMismatchError(row[versionColumn] as TDbVersion);
   }
 
   /**
