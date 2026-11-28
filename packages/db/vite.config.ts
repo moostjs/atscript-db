@@ -14,6 +14,7 @@ export default defineConfig({
       "src/shared.ts",
       "src/ops.ts",
       "src/validator.ts",
+      "src/meta.ts",
     ],
     dts: true,
     format: ["esm", "cjs"],

@@ -65,6 +65,11 @@
       "import": "./dist/validator.mjs",
       "require": "./dist/validator.cjs"
     },
+    "./meta": {
+      "types": "./dist/meta.d.mts",
+      "import": "./dist/meta.mjs",
+      "require": "./dist/meta.cjs"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

@@ -43,8 +43,9 @@ export {
   type TCapabilityVerdict,
   type TGateOp,
 } from "./meta/field-capabilities";
-export { applyTerminalRefs, resolveTerminalRef, resolveProp } from "./meta/terminal-ref";
-export type { TTerminalRef } from "./meta/terminal-ref";
+// Terminal refs live in the core since 0.1.197 (`@atscript/db/meta`, browser-safe).
+export { applyTerminalRefs, resolveTerminalRef, resolveProp } from "@atscript/db";
+export type { TTerminalRef } from "@atscript/db";
 // The structural query walker and its op / refs types live in the core (one
 // walker for the HTTP gate and the core backstop) — re-exported for convenience.
 export { collectQueryPaths } from "@atscript/db";

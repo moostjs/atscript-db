@@ -20,6 +20,7 @@ export { normalizeWritePayload } from "./shared/normalize-write";
 export { SERVER_STAMPED_ON_UPDATE_KEYS, isServerStampedOnUpdate } from "./shared/server-stamped";
 // Where a patch may send a partial object (`@db.patch.strategy "merge"`), since 0.1.184
 export { mergeStrategyPaths } from "./shared/merge-paths";
+export { isNavRelation } from "./shared/nav-relation";
 
 import { NAV_PROP_ANNOTATIONS } from "@atscript/core/nav";
 import {
@@ -33,6 +34,7 @@ import {
 
 import { createDbValidatorPlugin } from "./db-validator-plugin";
 import { mergeStrategyPaths } from "./shared/merge-paths";
+import { isNavRelation } from "./shared/nav-relation";
 
 /** Write operation mode for validator configuration. */
 export type ValidatorMode = "insert" | "patch" | "replace";
@@ -123,14 +125,6 @@ function collectNavRoots(type: TAtscriptAnnotatedType): ReadonlySet<string> {
 }
 
 // ── Shared validator option helpers ─────────────────────────────────────────
-
-/**
- * Returns true if the annotated type is a navigation relation (TO / FROM /
- * VIA / STORE — `NAV_PROP_ANNOTATIONS` of `@atscript/core/nav`).
- */
-export function isNavRelation(type: TAtscriptAnnotatedType): boolean {
-  return !!type.metadata && NAV_PROP_ANNOTATIONS.some((key) => type.metadata.has(key));
-}
 
 /**
  * Forces nav fields non-optional so the plugin handles null/undefined checks.

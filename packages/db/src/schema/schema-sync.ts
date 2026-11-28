@@ -1,7 +1,7 @@
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 
 import { AtscriptDbView } from "../table/db-view";
-import { aliasTargetOf } from "../table/view-source";
+import { aliasTargetOf } from "../shared/alias-target";
 import type { AtscriptDbReadable } from "../table/db-readable";
 import type { BaseDbAdapter } from "../base-adapter";
 import type { DbSpace } from "../table/db-space";

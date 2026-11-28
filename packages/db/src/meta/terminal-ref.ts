@@ -1,4 +1,3 @@
-import { aliasTargetOf, isNavRelation, soleUnionMember } from "@atscript/db";
 import {
   serializeAnnotatedType,
   type TAtscriptAnnotatedType,
@@ -8,9 +7,13 @@ import {
   type TSerializedAnnotatedTypeInner,
 } from "@atscript/typescript/utils";
 
+import { aliasTargetOf } from "../shared/alias-target";
+import { isNavRelation } from "../shared/nav-relation";
+import { soleUnionMember } from "../shared/union-shape";
+
 /**
  * Terminal-reference resolution for `/meta` and `/meta/form/:name`
- * (since 0.1.128).
+ * (since 0.1.128; in `@atscript/db` since 0.1.197 — moost-db re-exports it).
  *
  * A prop declared through a reference chain — a view field `code: Issue.code`
  * where `Issue.code: Dict.code` carries `@db.rel.FK` — serializes with

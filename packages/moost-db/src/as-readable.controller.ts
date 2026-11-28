@@ -1,10 +1,9 @@
-import {
-  serializeAnnotatedType,
-  type TSerializeOptions,
-  type TSerializedAnnotatedType,
-  type Validator,
-  type TAtscriptAnnotatedType,
-  type TAtscriptDataType,
+import type {
+  TSerializeOptions,
+  TSerializedAnnotatedType,
+  Validator,
+  TAtscriptAnnotatedType,
+  TAtscriptDataType,
 } from "@atscript/typescript/utils";
 import type {
   FilterExpr,
@@ -14,7 +13,7 @@ import type {
   Uniquery,
   WithRelation,
 } from "@atscript/db";
-import { nestDottedWith } from "@atscript/db";
+import { metaSerializeOptions, nestDottedWith, serializeMetaType } from "@atscript/db";
 import { Get, HttpError, prerenderJson } from "@moostjs/event-http";
 import { tryGetCurrent } from "@wooksjs/event-core";
 import {
@@ -45,7 +44,6 @@ import {
 } from "./dto/controls.dto.as";
 import { discoverActions, getControllerFormType } from "./actions/discover";
 import { readRequestContext } from "./relation-predicates";
-import { applyTerminalRefs } from "./meta/terminal-ref";
 import { localizeForm, localizeMeta } from "./meta/meta-i18n";
 import {
   freezeShared,
@@ -224,7 +222,7 @@ export abstract class AsReadableController<
   protected app: Moost;
 
   /** Cached serialized type definition (lazy, computed on first access). */
-  private _serializedType?: ReturnType<typeof serializeAnnotatedType>;
+  private _serializedType?: TSerializedAnnotatedType;
   /** App scope every cache below was built for; a different scope drops them all ({@link enterScope}). */
   private _cacheScope?: THttpPathScope;
 
@@ -328,14 +326,13 @@ export abstract class AsReadableController<
 
   /**
    * Serializes a type for the meta surfaces (`/meta`, `/meta/form/:name`)
-   * with {@link getSerializeOptions}, then re-points every reference chain to
-   * its terminal field and inherits the `db.rel.FK` value-help marker through
-   * the chain (since 0.1.128; see `meta/terminal-ref.ts`). Direct references
-   * serialize exactly as before.
+   * with {@link getSerializeOptions}: `serializeMetaType` of `@atscript/db`,
+   * which re-points every reference chain to its terminal field and inherits
+   * the `db.rel.FK` value-help marker through the chain (since 0.1.128).
+   * Direct references serialize exactly as before.
    */
   protected serializeForMeta(type: TAtscriptAnnotatedType): TSerializedAnnotatedType {
-    const options = this._effectiveSerializeOptions();
-    return applyTerminalRefs(serializeAnnotatedType(type, options), type, options);
+    return serializeMetaType(type, this._effectiveSerializeOptions());
   }
 
   /**
@@ -365,73 +362,15 @@ export abstract class AsReadableController<
   }
 
   /**
-   * Returns serialization options for the `/meta` endpoint's type field.
-   *
-   * `refDepth: 0.5` is intentionally static — independent of `@db.depth.limit`
-   * (which is a security guard on nested writes, not a serialization policy).
-   * The shallow shape emits `{ field, type: { id, metadata } }` for every FK,
-   * which carries the target's `db.http.path` so clients can resolve value-help
-   * URLs and lazy-fetch target `/meta` when deeper structure is needed. Nav
-   * props (`@db.rel.from` / `@db.rel.to` / `@db.rel.via`) carry only a plain
-   * `ref` (`field: ""`) and their bodies always expand fully regardless of
-   * `refDepth` — the write-payload shape clients need is unaffected.
-   *
-   * Annotation whitelist: keeps every non-`db.*` key (`meta.*`, `expect.*`,
-   * `normalize.*` — db-client's preflight normalizes with it), `db.rel.*`, the `db.*`
-   * keys the shared db validator plugin reads in db-client (`db.json`, `db.encrypted`,
-   * `db.patch.strategy`, `db.default*`, `db.onUpdate.now` / `.inc`, `db.column.version`
-   * and `.token`, `db.column.derived`) and the client-facing `db.http.path` /
-   * `db.writeOnly` / `db.sort.nulls` and the quantity keys a UI formats a number with
-   * (`db.amount.currency` / `.ref`, `db.unit` / `.ref`, `db.column.precision`); strips
-   * every other `db.*` (table, column, index, etc.).
-   * Override in subclass to customise — keep the validator keys, or client
+   * Returns serialization options for the `/meta` endpoint's type field (and
+   * `/meta/form/:name`). Default: `metaSerializeOptions()` of `@atscript/db`
+   * — `refDepth: 0.5` and the annotation whitelist (see there for which keys
+   * survive and why). Override in subclass to customise, best by composing
+   * from `metaSerializeOptions()` — keep the validator keys, or client
    * preflight diverges from the server.
    */
   protected getSerializeOptions(): TSerializeOptions {
-    return {
-      refDepth: 0.5,
-      processAnnotation: ({ key, value }) => {
-        if (key.startsWith("meta.") || key.startsWith("expect.") || key.startsWith("db.rel.")) {
-          return { key, value };
-        }
-        if (
-          key === "db.json" ||
-          // Where the merge strategy applies (`mergeStrategyPaths`): an
-          // encrypted field, like a JSON one, is written as one value.
-          key === "db.encrypted" ||
-          key === "db.patch.strategy" ||
-          key.startsWith("db.default") ||
-          key === "db.onUpdate.now" ||
-          key === "db.onUpdate.inc" ||
-          key === "db.http.path" ||
-          // Clients need the write-only marker: forms render set-only inputs,
-          // validators accept the field in writes and never expect it in reads.
-          key === "db.writeOnly" ||
-          // Server-managed: the db-client validator lets insert/replace omit
-          // them (and rejects $inc/$dec/$mul on a derived one) only when it
-          // can see the annotation.
-          key === "db.column.version" ||
-          // (since 0.1.196) a client lifts a string version only on a token column
-          key === "db.column.version.token" ||
-          key === "db.column.derived" ||
-          // A field's default NULL placement in sorts: UIs show it next to the sort.
-          key === "db.sort.nulls" ||
-          // What a UI formats a number with: its currency, its unit of measure
-          // (a literal, or the sibling field holding it) and its decimal scale.
-          key === "db.amount.currency" ||
-          key === "db.amount.currency.ref" ||
-          key === "db.unit" ||
-          key === "db.unit.ref" ||
-          key === "db.column.precision"
-        ) {
-          return { key, value };
-        }
-        if (key.startsWith("db.")) {
-          return undefined;
-        }
-        return { key, value };
-      },
-    };
+    return metaSerializeOptions();
   }
 
   // ── Lazily built validators ────────────────────────────────────────────

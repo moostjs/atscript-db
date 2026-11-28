@@ -7,7 +7,6 @@ import {
 
 import { AsDbReadableController } from "../as-db-readable.controller";
 import { AsReadableController } from "../as-readable.controller";
-import { resolveTerminalRef } from "../meta/terminal-ref";
 import {
   fakeOverview,
   idMate,
@@ -58,22 +57,6 @@ beforeAll(async () => {
     await import("./fixtures/meta-ref-chain.as"));
   // Simulate the dictionary controller having stamped its public path.
   Dict.metadata.set("db.http.path", "/dicts");
-});
-
-describe("resolveTerminalRef", () => {
-  it("walks the chain to the terminal prop and reports FK inheritance", () => {
-    const viewCode = (IssueView.type.props as Map<string, TAtscriptAnnotatedType>).get("code")!;
-    const t = resolveTerminalRef(viewCode)!;
-    expect(t.type).toBe(Dict);
-    expect(t.field).toBe("code");
-    expect(t.fk).toBe(true);
-    const deepX = (Deep.type.props as Map<string, TAtscriptAnnotatedType>).get("x")!;
-    expect(resolveTerminalRef(deepX)).toMatchObject({ type: Dict, field: "code", fk: true });
-    const plainNote = (Plain.type.props as Map<string, TAtscriptAnnotatedType>).get("note")!;
-    expect(resolveTerminalRef(plainNote)).toMatchObject({ type: Issue, field: "title", fk: false });
-    const selfParent = (Self.type.props as Map<string, TAtscriptAnnotatedType>).get("parentId")!;
-    expect(resolveTerminalRef(selfParent)).toMatchObject({ type: Self, field: "id", fk: true });
-  });
 });
 
 describe("/meta — terminal refs", () => {

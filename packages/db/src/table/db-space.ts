@@ -4,7 +4,7 @@ import { fkLookupTargetOf } from "./fk-lookup";
 import { AtscriptDbTable } from "./db-table";
 import { AtscriptDbView, isViewType } from "./db-view";
 import type { AtscriptDbReadable } from "./db-readable";
-import { aliasTargetOf } from "./view-source";
+import { aliasTargetOf } from "../shared/alias-target";
 import type { BaseDbAdapter } from "../base-adapter";
 import { aggregateFailure, spaceClosedError } from "../db-error";
 import { DbEncryption, type TDbEncryptionOptions } from "../encryption";

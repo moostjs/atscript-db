@@ -127,7 +127,7 @@ export {
 } from "./query/query-tree";
 export { tableNameOf } from "./rel/relation-helpers";
 // ── Since 0.1.141 ────────────────────────────────────────────────────────────
-export { aliasTargetOf } from "./table/view-source";
+export { aliasTargetOf } from "./shared/alias-target";
 export { isDbEntityType } from "./table/db-entity";
 export type {
   TViewPlan,
@@ -139,6 +139,15 @@ export type {
   AtscriptExprNode,
   AtscriptOrderItem,
 } from "./query/query-tree";
+// ── Since 0.1.197: the `/meta` type (browser-safe, also `@atscript/db/meta`) ──
+export {
+  metaSerializeOptions,
+  serializeMetaType,
+  applyTerminalRefs,
+  resolveTerminalRef,
+  resolveProp,
+} from "./meta";
+export type { TTerminalRef } from "./meta";
 export type {
   DbQuery,
   DbControls,
