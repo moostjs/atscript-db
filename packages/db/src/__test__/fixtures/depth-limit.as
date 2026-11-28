@@ -142,3 +142,112 @@ export interface DeepTree {
     @db.rel.from 'up'
     children?: DeepTree[]
 }
+
+// M:N (since 0.1.199): an entry that creates or changes a target row is a
+// level, an entry that only links an existing row by its key is not.
+@db.table 'deep_tag'
+export interface DeepTag {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    label: string
+
+    @db.rel.from
+    notes?: DeepTagNote[]
+}
+
+@db.table 'deep_tag_note'
+export interface DeepTagNote {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    body: string
+
+    @db.rel.FK
+    tagId: DeepTag.id
+}
+
+// No @db.depth.limit: limit 0
+@db.table 'deep_via'
+export interface DeepVia {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    name: string
+
+    @db.rel.via DeepViaTag
+    tags?: DeepTag[]
+}
+
+@db.table 'deep_via_tag'
+export interface DeepViaTag {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    @db.rel.FK
+    ownerId: DeepVia.id
+
+    @db.rel.FK
+    tagId: DeepTag.id
+}
+
+@db.table 'deep_via_one'
+@db.depth.limit 1
+export interface DeepViaOne {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    name: string
+
+    @db.rel.via DeepViaOneTag
+    tags?: DeepTag[]
+
+    @db.rel.from
+    comments?: DeepViaOneComment[]
+}
+
+@db.table 'deep_via_one_tag'
+export interface DeepViaOneTag {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    @db.rel.FK
+    ownerId: DeepViaOne.id
+
+    @db.rel.FK
+    tagId: DeepTag.id
+}
+
+@db.table 'deep_via_one_comment'
+export interface DeepViaOneComment {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    body: string
+
+    @db.rel.FK
+    ownerId: DeepViaOne.id
+
+    @db.rel.via DeepViaOneCommentTag
+    tags?: DeepTag[]
+}
+
+@db.table 'deep_via_one_comment_tag'
+export interface DeepViaOneCommentTag {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    @db.rel.FK
+    commentId: DeepViaOneComment.id
+
+    @db.rel.FK
+    tagId: DeepTag.id
+}

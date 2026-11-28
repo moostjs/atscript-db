@@ -19,8 +19,9 @@ import { getDbFieldOp } from "./ops";
 import { getKeyProps } from "./patch/patch-types";
 import { mergeStrategyPaths } from "./shared/merge-paths";
 import { isNavRelation, stopAtNav } from "./shared/nav-relation";
-import { findAncestorInSet } from "./shared/object";
+import { findAncestorInSet, isPlainObject } from "./shared/object";
 import { columnUnionBase, soleUnionMember } from "./shared/union-shape";
+import { type TViaEntryOp, VIA_ENTRY_OPS, viaEntryWrite } from "./shared/via-entry";
 
 export interface DbValidationContext {
   mode: "insert" | "replace" | "patch";
@@ -39,12 +40,20 @@ export interface DbValidationContext {
   /** Precomputed nav field names — used to skip field-op validation inside TO/FROM/VIA/STORE relations. */
   navFields?: ReadonlySet<string>;
   /**
-   * Depth-limit enforcement: `@db.depth.limit N` — a `@db.rel.from` nav
-   * reached through more than `N` unbroken `@db.rel.from` hops is refused.
-   * Set only on the root write call; nested re-entries leave it unset so the
-   * root's check isn't repeated.
+   * Depth-limit enforcement: `@db.depth.limit N` — a nested level reached
+   * through more than `N` unbroken levels is refused. A `@db.rel.from` nav is
+   * a level; a `@db.rel.via` nav is one when its entries create or change a
+   * target row (since 0.1.199 — an entry that only links an existing row by
+   * its key is not, see `viaEntryWrite`). Set only on the root write call;
+   * nested re-entries leave it unset so the root's check isn't repeated.
    */
   depthLimit?: number;
+  /**
+   * The primary key of the table a `@db.rel.via` nav field leads to — what
+   * the depth gate tells a link-by-key entry by (since 0.1.199). Set with
+   * {@link depthLimit}; without it every VIA entry counts as writing a row.
+   */
+  viaTargetKeys?: (nav: TAtscriptAnnotatedType) => readonly string[] | undefined;
 }
 
 /** Result of {@link buildValidationContext}. */
@@ -473,27 +482,57 @@ function isFieldOpAllowed(
 // ── Nav field handler ─────────────────────────────────────────────────────────
 
 /**
- * Per validation context: the `@db.rel.from` depth of each nav path the
- * validator visited with a value — `undefined` once the chain crosses a TO /
- * VIA / STORE nav. The validator visits a nav before the navs nested in its
- * data, so a nav's nearest visited nav ancestor is known when it is reached.
+ * Per validation context: the nesting depth of each nav path the validator
+ * visited with a value — `undefined` once the chain ends: at a TO / STORE
+ * nav, at a VIA nav whose entries only link (or unlink) existing rows, and
+ * below them. The validator visits a nav before the navs nested in its data,
+ * so a nav's nearest visited nav ancestor is known when it is reached.
  */
 const navDepths = new WeakMap<DbValidationContext, Map<string, number | undefined>>();
 
 /**
- * The FROM depth of the nav at `path` (see {@link navDepths}): its nearest
- * visited nav ancestor's depth plus one for a FROM nav, `undefined` for any
- * other nav or below one. Any nesting depth is answered, recursive chains
- * included.
+ * The depth of the nav at `path` (see {@link navDepths}): its nearest visited
+ * nav ancestor's depth plus one for a nav that is a level (`counts`),
+ * `undefined` for any other nav or below one. Any nesting depth is answered,
+ * recursive chains included.
  */
-function fromDepth(dbCtx: DbValidationContext, path: string, isFrom: boolean): number | undefined {
+function navDepth(dbCtx: DbValidationContext, path: string, counts: boolean): number | undefined {
   let depths = navDepths.get(dbCtx);
   if (!depths) navDepths.set(dbCtx, (depths = new Map()));
   const ancestor = findAncestorInSet(path, depths);
   const parent = ancestor === undefined ? 0 : depths.get(ancestor);
-  const depth = isFrom && parent !== undefined ? parent + 1 : undefined;
+  const depth = counts && parent !== undefined ? parent + 1 : undefined;
   depths.set(path, depth);
   return depth;
+}
+
+/**
+ * The entries of `@db.rel.via` value `value` that write a target row
+ * ({@link viaEntryWrite}), each with its index in its list. The lists are
+ * those the nested writer applies: an insert's array (`insert`), a replace's
+ * (`replace` — a patch's plain array, which validation refuses, reads the
+ * same), a patch's operator lists; anything else writes no entry. An entry
+ * that is not an object links nothing: it counts as writing one (and
+ * validation refuses it).
+ */
+function viaRowEntries(
+  value: unknown,
+  mode: DbValidationContext["mode"],
+  targetPK: readonly string[],
+): Array<[number, unknown]> {
+  const lists: Array<[TViaEntryOp, unknown]> = Array.isArray(value)
+    ? [[mode === "insert" ? "insert" : "replace", value]]
+    : mode === "patch" && isPatchOperatorObject(value)
+      ? VIA_ENTRY_OPS.map((op) => [op, value[`$${op}`]])
+      : [];
+  const rows: Array<[number, unknown]> = [];
+  for (const [op, entries] of lists) {
+    if (!Array.isArray(entries)) continue;
+    entries.forEach((entry, i) => {
+      if (!isPlainObject(entry) || viaEntryWrite(op, entry, targetPK)) rows.push([i, entry]);
+    });
+  }
+  return rows;
 }
 
 function handleNavField(
@@ -518,11 +557,16 @@ function handleNavField(
     return true;
   }
 
-  // Enforce @db.depth.limit on FROM nav chains uniformly across insert/replace/patch.
-  // Throws DepthLimitExceededError (a DbError → HTTP 400 via moost-db).
+  // Enforce @db.depth.limit on FROM / VIA nav chains uniformly across
+  // insert/replace/patch: a FROM nav is a level, a VIA nav when one of its
+  // entries creates or changes a target row (entries linking existing rows by
+  // key only are not). Throws DepthLimitExceededError (a DbError → HTTP 400 via moost-db).
   const limit = dbCtx.depthLimit;
+  let depth: number | undefined;
+  let viaRows: Array<[number, unknown]> = [];
   if (limit !== undefined) {
-    const depth = fromDepth(dbCtx, ctx.path, isFrom);
+    if (isVia) viaRows = viaRowEntries(value, dbCtx.mode, dbCtx.viaTargetKeys?.(def) ?? []);
+    depth = navDepth(dbCtx, ctx.path, isFrom || viaRows.length > 0);
     if (depth !== undefined && depth > limit) {
       throw new DepthLimitExceededError(dotPathToBracket(ctx.path), limit, depth);
     }
@@ -544,8 +588,20 @@ function handleNavField(
     // TO in patch: fall through → validates nested data with deep partial
   }
 
-  // VIA items can be references (ID only) or new objects — skip validation
+  // VIA items can be references (ID only) or new objects — validated by
+  // their own table. Where the depth gate counts this level, the entries that
+  // write a row are validated here as rows, like FROM children: the levels
+  // below them are counted too (since 0.1.199). Link-only entries are not.
   if (isVia) {
+    if (def.type.kind !== "array") return true;
+    // Only an array is written: anything else is validated as the array it
+    // must be (`TYPE_ARRAY`), never dropped (since 0.1.199).
+    if (!Array.isArray(value)) return undefined;
+    if (depth === undefined) return true;
+    const element = (def.type as TAtscriptTypeArray).of;
+    for (const [i, entry] of viaRows) {
+      if (!validateAt(ctx, String(i), element, entry)) return false;
+    }
     return true;
   }
 

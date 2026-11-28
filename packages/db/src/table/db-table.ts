@@ -109,6 +109,7 @@ import {
   sameKey,
   uniqueKeyTuple,
 } from "../shared/keys";
+import { navTargetType } from "../shared/nav-relation";
 import { soleUnionMember } from "../shared/union-shape";
 import { findAncestorInSet, isEmptyObject, isPlainObject, mapItems } from "../shared/object";
 
@@ -2938,7 +2939,16 @@ export class AtscriptDbTable<
   private _applyDepthCtx(ctx: DbValidationContext, depth: number): void {
     if (depth !== 0 || this._meta.navFields.size === 0) return;
     ctx.depthLimit = (this.type.metadata.get("db.depth.limit") as number | undefined) ?? 0;
+    ctx.viaTargetKeys = this._viaTargetKeys;
   }
+
+  /**
+   * The primary key of the table a `@db.rel.via` nav field leads to, as the
+   * nested writer resolves it (`relation.targetType()` → the write table
+   * resolver → `primaryKeys`) — the depth gate's link-by-key test.
+   */
+  private readonly _viaTargetKeys = (nav: TAtscriptAnnotatedType): readonly string[] | undefined =>
+    this._writeTableResolver?.(navTargetType(nav))?.primaryKeys;
 
   /**
    * Pre-validate items (type validation + FK constraints) without inserting them.

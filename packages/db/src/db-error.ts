@@ -310,8 +310,9 @@ export function aggregateFailure(label: string, errors: unknown[]): AggregateErr
 }
 
 /**
- * Thrown when a write payload nests deeper than the table's
- * declared `@db.depth.limit N`. Surfaced as HTTP 400 in moost-db.
+ * Thrown when a write payload nests deeper than the table's declared
+ * `@db.depth.limit N`, or (since 0.1.199) deeper than the call's `maxDepth`
+ * (`declared` is then that `maxDepth`). Surfaced as HTTP 400 in moost-db.
  */
 export class DepthLimitExceededError extends DbError {
   name = "DepthLimitExceededError";
@@ -320,8 +321,8 @@ export class DepthLimitExceededError extends DbError {
     public readonly field: string,
     public readonly declared: number,
     public readonly actual: number,
+    message = `Nested write depth ${actual} exceeds declared @db.depth.limit ${declared} at '${field}'`,
   ) {
-    const message = `Nested write depth ${actual} exceeds declared @db.depth.limit ${declared} at '${field}'`;
     super("DEPTH_EXCEEDED", [{ path: field, message }], message);
   }
 }

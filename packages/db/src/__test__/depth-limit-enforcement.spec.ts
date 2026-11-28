@@ -24,6 +24,13 @@ let DeepZeroChild: any;
 let ImplicitDefault: any;
 let ImplicitDefaultChild: any;
 let DeepTree: any;
+let DeepVia: any;
+let DeepViaOne: any;
+
+/** A row of `DeepViaOne` carrying `over`. */
+const row = (over: Record<string, unknown>) => ({ id: 1, name: "a", ...over });
+/** A `DeepViaOne` row with one comment carrying `tags`. */
+const commentRow = (tags: unknown) => row({ comments: [{ body: "c", tags }] });
 
 class InMemoryAdapter extends BaseDbAdapter {
   private _store: Array<Record<string, unknown>> = [];
@@ -94,6 +101,8 @@ describe("AtscriptDbTable — @db.depth.limit enforcement", () => {
     ImplicitDefault = mod.ImplicitDefault;
     ImplicitDefaultChild = mod.ImplicitDefaultChild;
     DeepTree = mod.DeepTree;
+    DeepVia = mod.DeepVia;
+    DeepViaOne = mod.DeepViaOne;
   });
 
   function newSpace(): DbSpace {
@@ -347,5 +356,107 @@ describe("AtscriptDbTable — @db.depth.limit enforcement", () => {
     await expect(
       update({ label: "y", greatgrandchildren: { $insert: [{ tag: "z" }] } }),
     ).rejects.toMatchObject({ declared: 2, actual: 3 });
+  });
+
+  // ── maxDepth overflow (since 0.1.199): the gate's coded error, never a plain Error ──
+  it("nested data past maxDepth is DEPTH_EXCEEDED (a DbError, HTTP 400)", async () => {
+    const two = newSpace().getTable(DeepTwo) as AtscriptDbTable;
+    const error = (await two
+      .insertOne({ name: "a", children: [{ title: "x" }] }, { maxDepth: 0 })
+      .catch((e: unknown) => e)) as DepthLimitExceededError;
+    expect(error).toBeInstanceOf(DepthLimitExceededError);
+    expect(error).toMatchObject({
+      code: "DEPTH_EXCEEDED",
+      field: "children",
+      declared: 0,
+      actual: 1,
+    });
+    expect(error.message).toBe(
+      "Nested data in 'children' exceeds maxDepth (0). Increase maxDepth or strip nested data before writing.",
+    );
+    // a level below the root: refused before any write, the path names the relations
+    const deeper = (await two
+      .insertOne(
+        { name: "a", children: [{ title: "x", grandchildren: [{ label: "y" }] }] },
+        { maxDepth: 1 },
+      )
+      .catch((e: unknown) => e)) as DbError;
+    expect(deeper).toBeInstanceOf(DbError);
+    expect(deeper.code).toBe("DEPTH_EXCEEDED");
+    expect(deeper.errors[0]?.path).toBe("children.grandchildren");
+    expect(await two.count({ filter: {} })).toBe(0);
+  });
+
+  // ── M:N (since 0.1.199): an entry that creates or changes a target row is
+  // a level; an entry that only links (or unlinks) an existing row by key is not.
+  describe("@db.rel.via entries", () => {
+    const depthRefusals = async (
+      type: unknown,
+      mode: "insert" | "replace" | "patch",
+      row: Record<string, unknown>,
+    ) =>
+      (await (newSpace().getTable(type as never) as AtscriptDbTable).validateRows([row], mode)).map(
+        (e) => (e.code === "DEPTH_EXCEEDED" ? e.path : `${e.code}:${e.path}`),
+      );
+
+    it.each([
+      ["insert", [{ label: "new" }], ["tags"]],
+      ["insert", [{ id: 1 }], []],
+      ["insert", [{ id: 1, label: "not written" }], []],
+      ["insert", [], []],
+      ["replace", [{ label: "new" }], ["tags"]],
+      ["replace", [{ id: 1, label: "renamed" }], ["tags"]],
+      ["replace", [{ id: 1 }], []],
+      ["patch", { $insert: [{ label: "new" }] }, ["tags"]],
+      ["patch", { $insert: [{ id: 1 }] }, []],
+      ["patch", { $remove: [{ id: 1 }] }, []],
+      ["patch", { $replace: [{ id: 1 }] }, []],
+      ["patch", { $replace: [{ id: 1, label: "renamed" }] }, ["tags"]],
+      ["patch", { $update: [{ id: 1, label: "renamed" }] }, ["tags"]],
+      ["patch", { $upsert: [{ id: 1, label: "renamed" }] }, ["tags"]],
+      ["patch", { $upsert: [{ label: "new" }] }, ["tags"]],
+      ["patch", { $remove: [{ id: 1 }], $insert: [{ id: 2 }, { label: "new" }] }, ["tags"]],
+    ] as const)("limit 0, %s %j → %j", async (mode, tags, expected) => {
+      expect(await depthRefusals(DeepVia, mode, { id: 1, name: "a", tags })).toEqual(expected);
+    });
+
+    it("limit 1: one created level passes, a level below it is counted", async () => {
+      expect(await depthRefusals(DeepViaOne, "insert", row({ tags: [{ label: "new" }] }))).toEqual(
+        [],
+      );
+      expect(
+        await depthRefusals(
+          DeepViaOne,
+          "insert",
+          row({ tags: [{ label: "new", notes: [{ body: "n" }] }] }),
+        ),
+      ).toEqual(["tags[0].notes"]);
+      expect(
+        await depthRefusals(
+          DeepViaOne,
+          "patch",
+          row({ tags: { $update: [{ id: 1, notes: { $insert: [{ body: "n" }] } }] } }),
+        ),
+      ).toEqual(["tags.$update[0].notes"]);
+    });
+
+    it("limit 1: a FROM → VIA chain counts both levels unless the entries only link", async () => {
+      expect(await depthRefusals(DeepViaOne, "insert", commentRow([{ label: "new" }]))).toEqual([
+        "comments[0].tags",
+      ]);
+      expect(await depthRefusals(DeepViaOne, "insert", commentRow([{ id: 1 }]))).toEqual([]);
+      expect(
+        await depthRefusals(DeepViaOne, "replace", commentRow([{ id: 1, label: "x" }])),
+      ).toEqual(["comments[0].tags"]);
+    });
+
+    it("a created M:N row is validated as a row where the gate counts it; a link is not", async () => {
+      expect(await depthRefusals(DeepViaOne, "insert", { name: "a", tags: [{}] })).toEqual([
+        "TYPE:tags.0.label",
+      ]);
+      expect(await depthRefusals(DeepViaOne, "insert", { name: "a", tags: [{ id: 1 }] })).toEqual(
+        [],
+      );
+    });
   });
 });

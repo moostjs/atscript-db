@@ -13,6 +13,7 @@ import type {
 } from "../types";
 import type { TableMetadata } from "../table/table-metadata";
 import { insertedIdPart, keyString, pkTupleKey, sameKey } from "../shared/keys";
+import { isExistingTarget, VIA_ENTRY_OPS, viaEntryWrite } from "../shared/via-entry";
 import { resolveRelationTargetTable, tableNameOf } from "./relation-helpers";
 import { wrapNestedError } from "../table/error-utils";
 
@@ -243,11 +244,6 @@ function requireKey(value: unknown, navField: string, field: string): unknown {
 /** Resolved link values of existing VIA targets, by entry object — see {@link resolveViaLinkValues}. */
 export type TViaLinkValues = Map<object, unknown>;
 
-/** Whether a VIA entry names an EXISTING target: it carries the target's whole primary key. */
-function isExistingTarget(rec: Record<string, unknown>, targetPK: readonly string[]): boolean {
-  return targetPK.every((f) => rec[f] !== undefined && rec[f] !== null);
-}
-
 /** The table name of a related table (an `AtscriptDbTable`). */
 function writableTableName(table: TWritableTable): string {
   return (table as unknown as { tableName: string }).tableName;
@@ -426,8 +422,10 @@ function nestedToObjects(
 // ── Exported: validation helpers ────────────────────────────────────────────
 
 /**
- * Checks if any payload contains navigational data that would be silently
- * dropped because maxDepth is 0. A `@db.rel.store` navigation is skipped:
+ * Refuses navigational data a write could not process — past the call's
+ * `maxDepth` (or without a table resolver) it would be silently dropped:
+ * `DEPTH_EXCEEDED` (a {@link DepthLimitExceededError}, HTTP 400 — since
+ * 0.1.199; a plain `Error` before). A `@db.rel.store` navigation is skipped:
  * the validator refuses any value in it.
  */
 export function checkDepthOverflow(
@@ -442,7 +440,10 @@ export function checkDepthOverflow(
     for (const navField of meta.navFields) {
       if (meta.relations.get(navField)?.direction === "store") continue;
       if (payload[navField] !== undefined) {
-        throw new Error(
+        throw new DepthLimitExceededError(
+          navField,
+          maxDepth,
+          maxDepth + 1,
           `Nested data in '${navField}' exceeds maxDepth (${maxDepth}). ` +
             `Increase maxDepth or strip nested data before writing.`,
         );
@@ -1050,8 +1051,8 @@ function records(entries: unknown[] | undefined): Array<Record<string, unknown>>
  * — the split its apply phases make: TO objects are written in `mode`; FROM
  * children carrying their primary key are replaced (`$replace`, PUT) or
  * patched (`$update`, `$upsert`), the rest inserted (every child of an
- * insert, `$insert`); VIA targets likewise, except that an entry naming an
- * existing target is only linked (replaced when it carries other fields).
+ * insert, `$insert`); VIA targets as {@link viaEntryWrite} classifies them
+ * (an entry that only links an existing target is not written).
  */
 function nestedLevelSets(
   host: TNestedWriterHost,
@@ -1077,13 +1078,11 @@ function nestedLevelSets(
       continue;
     }
     const pk = table.primaryKeys;
-    const keyed = (rec: Record<string, unknown>) =>
-      direction === "from" ? isKeyed(rec, pk) : isExistingTarget(rec, pk);
     // A keyed FROM child the plan did not find under its parent is inserted
     // (see fromReplace); without a plan (a deeper level) it counts as stored.
-    const ownedKeys = direction === "from" ? owned?.get(navField) : undefined;
+    const ownedKeys = owned?.get(navField);
     const stored = (rec: Record<string, unknown>) =>
-      direction !== "from" || owned === undefined || (ownedKeys?.has(pkTupleKey(rec, pk)) ?? false);
+      owned === undefined || (ownedKeys?.has(pkTupleKey(rec, pk)) ?? false);
     for (const original of originals) {
       const value = original[navField];
       if (value === undefined || value === null) continue;
@@ -1091,18 +1090,22 @@ function nestedLevelSets(
         mode === "insert" && Array.isArray(value)
           ? { insert: value as unknown[] }
           : extractNavPatchOps(value);
-      for (const rec of records(ops.replace)) {
-        if (!keyed(rec) || !stored(rec)) set.insert.push(rec);
-        else if (direction === "from" || Object.keys(rec).some((k) => !pk.includes(k))) {
-          set.replace.push(rec);
+      if (direction === "via") {
+        for (const op of VIA_ENTRY_OPS) {
+          for (const rec of records(ops[op])) {
+            const write = viaEntryWrite(op, rec, pk);
+            if (write) set[write].push(rec);
+          }
         }
+        continue;
       }
-      for (const rec of records(ops.insert)) {
-        if (direction === "from" || !keyed(rec)) set.insert.push(rec);
+      for (const rec of records(ops.replace)) {
+        (isKeyed(rec, pk) && stored(rec) ? set.replace : set.insert).push(rec);
       }
+      set.insert.push(...records(ops.insert));
       set.patch.push(...records(ops.update));
       for (const rec of records(ops.upsert)) {
-        (keyed(rec) && stored(rec) ? set.patch : set.insert).push(rec);
+        (isKeyed(rec, pk) && stored(rec) ? set.patch : set.insert).push(rec);
       }
     }
   }
@@ -1529,7 +1532,7 @@ export async function batchPatchNestedVia(
     }
     const via = requireViaRelation(host, relation, navField, originals);
     if (!via) continue;
-    const { targetTable, junctionTable, fkToThis, fkToTarget, targetPKField } = via;
+    const { targetTable, junctionTable, fkToThis, fkToTarget, targetPK, targetPKField } = via;
 
     for (const original of originals) {
       const navValue = original[navField];
@@ -1569,8 +1572,7 @@ export async function batchPatchNestedVia(
         const toInsert: Array<Record<string, unknown>> = [];
         for (const target of ops.upsert) {
           const rec = { ...(target as Record<string, unknown>) };
-          const pk = rec[targetPKField];
-          (pk !== undefined && pk !== null ? toUpdate : toInsert).push(rec);
+          (viaEntryWrite("upsert", rec, targetPK) === "patch" ? toUpdate : toInsert).push(rec);
         }
 
         // Keyed entries update targets already linked to this parent (since
@@ -1772,7 +1774,7 @@ async function checkViaLinks(
   parentPKField: string,
   navField: string,
 ): Promise<void> {
-  const { junctionTable, fkToThis, fkToTarget, targetPKField } = via;
+  const { junctionTable, fkToThis, fkToTarget, targetPK, targetPKField } = via;
   const claims: Array<{ parentPK: unknown; targetPK: unknown; op: string }> = [];
   for (const original of originals) {
     const parentPK = original[parentPKField];
@@ -1792,9 +1794,9 @@ async function checkViaLinks(
       }
     }
     for (const t of ops.upsert ?? []) {
-      const targetPK = (t as Record<string, unknown>)[targetPKField];
-      if (targetPK !== undefined && targetPK !== null) {
-        claims.push({ parentPK, targetPK, op: "$upsert" });
+      const rec = t as Record<string, unknown>;
+      if (viaEntryWrite("upsert", rec, targetPK) === "patch") {
+        claims.push({ parentPK, targetPK: rec[targetPKField], op: "$upsert" });
       }
     }
   }
@@ -2091,16 +2093,13 @@ async function viaReplace(
   navField: string,
   resolved?: TViaLinkValues,
 ): Promise<void> {
-  const { targetTable, junctionTable, fkToThis, targetPKField } = via;
+  const { targetTable, junctionTable, fkToThis, targetPK } = via;
   await junctionTable.deleteMany({ [fkToThis]: parentPK });
 
   const toReplace: Array<Record<string, unknown>> = [];
   for (const t of targets) {
     const rec = t as Record<string, unknown>;
-    const pk = rec[targetPKField];
-    if (pk !== undefined && pk !== null && Object.keys(rec).some((k) => k !== targetPKField)) {
-      toReplace.push({ ...rec });
-    }
+    if (viaEntryWrite("replace", rec, targetPK) === "replace") toReplace.push({ ...rec });
   }
   if (toReplace.length > 0) {
     await targetTable.bulkReplace(toReplace, { maxDepth, _depth: depth + 1 });

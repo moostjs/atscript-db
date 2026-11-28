@@ -18,7 +18,7 @@ import { resolveDesignType, resolveDefaultFromMetadata } from "./db-readable";
 import { resolveViewSource } from "./view-source";
 import { DERIVED_INCOMPATIBLE, isJsonLeafType } from "../shared/derived-rules";
 import { mergeStrategyPaths } from "../shared/merge-paths";
-import { stopAtNav } from "../shared/nav-relation";
+import { navTargetType, stopAtNav } from "../shared/nav-relation";
 import { findAncestorInSet, selfOrAncestor } from "../shared/object";
 import {
   ENCRYPTED_INCOMPATIBLE,
@@ -905,15 +905,11 @@ export class TableMetadata {
         | string
         | undefined;
       const isArr = fieldType.type.kind === "array";
-      const elementType = isArr
-        ? (fieldType.type as unknown as { of: TAtscriptAnnotatedType }).of
-        : fieldType;
-      const resolveTarget = () => elementType?.ref?.type() ?? elementType;
       const relFilter = metadata.get("db.rel.filter") as AtscriptQueryNode | undefined;
       this.relations.set(fieldName, {
         direction,
         alias,
-        targetType: resolveTarget,
+        targetType: () => navTargetType(fieldType),
         isArray: isArr,
         ...(direction === "via" ? { viaType: raw as () => TAtscriptAnnotatedType } : {}),
         ...(metadata.has("db.rel.filterable") ? { filterable: true } : {}),
