@@ -203,6 +203,8 @@ export interface PageResult<T> {
 
 /**
  * Per-call options of the `Client` read / write methods (since 0.1.165).
+ * A `ClientLike` implementation with options of its own extends this
+ * interface and passes it as the third type parameter (since 0.1.199).
  */
 export interface TClientCallOptions {
   /**
@@ -374,9 +376,16 @@ export interface TDbQueryTarget<T = AtscriptClientShape> {
  * (`createClientValidator(await this.meta())`), `invalidateMeta`, `metaEtag` (may return
  * `undefined`) and `metaStore` (may be `undefined`); answers "none" from `availableActions`,
  * `getActionForm` (`null`) and `getActionFormTexts` (`undefined`); and rejects the rest.
+ *
+ * `O` (since 0.1.199) is the per-call options the read / write methods take: an implementation
+ * with options of its own declares them as `O`, an interface extending {@link TClientCallOptions}
+ * (`ClientLike<T, D, MyCallOptions>`), instead of augmenting `TClientCallOptions` — which would
+ * let a plain `Client` accept them too and ignore them. `Client` itself reads only `signal`
+ * (and `insert`'s `onConflict` / `returning`).
  * @since 0.1.196
  */
 export type ClientLike<
   T extends AtscriptClientShape = AtscriptClientShape,
   D extends object = Record<never, never>,
-> = Pick<Client<T, D>, keyof Client<T, D>>;
+  O extends TClientCallOptions = TClientCallOptions,
+> = Pick<Client<T, D, O>, keyof Client<T, D, O>>;

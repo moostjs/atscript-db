@@ -138,6 +138,31 @@ An implementation that builds its own `/meta` serves the `type` moost-db would w
 
 The types the methods' signatures name are exported for such implementations: `ReadRow<T, Q, D>` (a `query()` / `pages()` row), `DecoratedRow<T, Q, D>`, `InsertedRow<T, D>` (the row `insert(row, { returning: true })` answers), `SingleInsertOf<T>`, `AggregateCheck<T, Q>` and `AggregateRows<T, Q>`.
 
+An implementation whose methods take per-call options of their own declares them as the third type parameter (since 0.1.199): an interface extending `TClientCallOptions`. `ClientLike<T, D, O>` types the last argument of `query`, `count`, `aggregate`, `pages`, `geoSearch`, `geoPages`, `one`, `insert` (with `onConflict` / `returning` added), `update`, `replace` and `remove` as `O`. Do not augment `TClientCallOptions` for this: the augmentation is global, so a plain `Client` would accept the option too and ignore it. Code typed `ClientLike<T>` still accepts such an implementation.
+
+```typescript
+import { Client } from "@atscript/db-client";
+import type { AtscriptClientShape, ClientLike, TClientCallOptions } from "@atscript/db-client";
+
+interface BatchCallOptions extends TClientCallOptions {
+  /** Sends the call as part of a server-side batch. */
+  batch?: string;
+}
+
+function createBatchClient<T extends AtscriptClientShape>(
+  path: string,
+): ClientLike<T, Record<never, never>, BatchCallOptions> {
+  /* … */
+}
+
+const orders = createBatchClient<typeof Order>("/orders");
+await orders.update({ id: 1, status: "shipped" }, { batch: "nightly" });
+
+// A plain `Client` takes only its own options
+const plain = new Client<typeof Order>("/api/orders");
+await plain.update({ id: 1, status: "shipped" }, { batch: "nightly" }); // ✗ type error
+```
+
 ## Querying
 
 All query methods accept a [Uniquery](./query-syntax) object with `filter` and `controls`.

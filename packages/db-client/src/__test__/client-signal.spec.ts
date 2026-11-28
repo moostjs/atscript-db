@@ -75,6 +75,20 @@ describe("db-client per-call signal", () => {
     expect(signalOf(fetch)).toBe(signal);
   });
 
+  it("writes read only the options the client knows (since 0.1.199)", async () => {
+    const fetch = okFetch({});
+    const c = new Client("/api/t", { fetch });
+    // Another implementation's options (`ClientLike`'s `O`) reaching a plain client at run time.
+    const foreign = { headers: { "X-Foreign": "1" }, allowEmpty: true } as never;
+    const headersOf = () => (fetch.mock.calls.at(-1)![1] as RequestInit).headers;
+    await c.update({ id: 1, name: "b" }, foreign);
+    expect(headersOf()).not.toHaveProperty("X-Foreign");
+    await c.replace({ id: 1, name: "b", status: "x" }, foreign);
+    expect(headersOf()).not.toHaveProperty("X-Foreign");
+    await c.remove(1, foreign);
+    expect(headersOf()).not.toHaveProperty("X-Foreign");
+  });
+
   it("an aborted request is a TransportError with aborted === true", async () => {
     const abort = new DOMException("The operation was aborted.", "AbortError");
     const c = new Client("/api/t", { fetch: vi.fn().mockRejectedValue(abort) });
