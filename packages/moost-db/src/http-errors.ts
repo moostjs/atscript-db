@@ -57,6 +57,16 @@ import type { TCapabilityVerdict } from "./meta/field-capabilities";
  *   unsupported control or combination, unknown search index, …). Also the
  *   top-level code of the core's query errors, whose entries carry the
  *   field codes above.
+ *
+ * Since 0.1.197 the answers to a failing backing store are coded too — the
+ * adapter's `DbError` code, on the envelope and on each entry without one of
+ * its own. The English `message` is the adapter's; entry `params` pass through:
+ *
+ * - `STORE_FAILED` — the 502 of a store that failed to answer, could not be
+ *   reached or refused the adapter's access;
+ * - `STORE_TIMEOUT` — the 504 of a store that did not answer in time;
+ * - `STORE_THROTTLED` — the 429 of a store that refused the call for its
+ *   rate limits (`Retry-After` when the entry names `retryAfter` seconds).
  */
 export const MOOST_DB_MESSAGES = {
   NOT_FOUND: "Not found",
@@ -78,6 +88,9 @@ export const MOOST_DB_MESSAGES = {
     'The open transaction does not satisfy isolation "{requested}" — set the level on the outermost call',
   NOT_SUPPORTED: "Not supported by this data source",
   INVALID_QUERY: "Invalid query",
+  STORE_FAILED: "The data store failed to answer",
+  STORE_TIMEOUT: "The data store did not answer in time",
+  STORE_THROTTLED: "The data store is busy — try again later",
 } as const;
 
 /** A code of {@link MOOST_DB_MESSAGES}. */

@@ -157,6 +157,7 @@ import {
   validatorErrorToHttp,
   verdictError,
 } from "./http-errors";
+import { logServerFault } from "./server-fault";
 import { dbErrorToHttp } from "./validation-interceptor";
 import { controllerOf } from "./actions/controller-access";
 
@@ -4264,7 +4265,11 @@ export class AsDbReadableController<
         if (!ran && !outcome.ran) throw outcome.error;
         const reason = errorMessage(outcome.error);
         for (const id of outcome.pending ?? []) summary.failed.push({ id, reason });
-        summary.aborted = { status: errorStatus(outcome.error), message: reason };
+        const status = errorStatus(outcome.error);
+        summary.aborted = { status, message: reason };
+        // The request answers 201, so nothing else logs a source's own failure
+        // (an `HttpError` is an answer the source chose or already logged).
+        if (!(outcome.error instanceof HttpError)) logServerFault(current(), outcome.error, status);
       }
       for (const id of queue.slice(start + batchSize)) {
         summary.failed.push({ id, reason: "not run" });

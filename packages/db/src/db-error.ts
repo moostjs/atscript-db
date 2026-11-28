@@ -123,7 +123,31 @@ export type DbErrorCode =
    * any level on a MongoDB without transactions, or an adapter whose
    * `isolationLevels()` lacks it.
    */
-  | "ISOLATION_NOT_SUPPORTED";
+  | "ISOLATION_NOT_SUPPORTED"
+  // ── The backing store failed (since 0.1.197) ──
+  // An adapter over a remote store reports the store's failure as
+  // `new DbError(code, [{ path: "", message, params? }], undefined, { cause: storeError })`.
+  // `message` reaches HTTP clients: keep it generic — the store's own error
+  // belongs in `cause` (moost-db logs it). None of the three is `retryable`:
+  // that flag means "retry the whole transaction", which a store failure
+  // does not promise to fix.
+  /**
+   * The backing store failed to answer the call, could not be reached, or
+   * refused the adapter's own access (its credentials or session) —
+   * moost-db: 502. @since 0.1.197
+   */
+  | "STORE_FAILED"
+  /**
+   * The backing store did not answer in time — moost-db: 504. A timed-out
+   * write may still have been applied. @since 0.1.197
+   */
+  | "STORE_TIMEOUT"
+  /**
+   * The backing store refused the call for its rate limits — moost-db: 429,
+   * with `Retry-After` when the error's entry carries `params.retryAfter`
+   * (seconds, a positive number). @since 0.1.197
+   */
+  | "STORE_THROTTLED";
 
 /** Codes whose operation may succeed when the whole transaction is retried. */
 const RETRYABLE_CODES: ReadonlySet<DbErrorCode> = new Set<DbErrorCode>([

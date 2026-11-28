@@ -1,8 +1,10 @@
 import { DbError } from "@atscript/db";
-import type { HttpError } from "@moostjs/event-http";
-import { defineInterceptor, Intercept, TInterceptorPriority, useLogger } from "moost";
+import { httpKind, type HttpError } from "@moostjs/event-http";
+import { tryGetCurrent, type EventContext } from "@wooksjs/event-core";
+import { defineInterceptor, Intercept, TInterceptorPriority } from "moost";
 
 import { errorEnvelope, validatorErrorToHttp } from "./http-errors";
+import { logServerFault } from "./server-fault";
 
 export { badRequest, errorEnvelope } from "./http-errors";
 export type { THttpErrorEntry } from "./http-errors";
@@ -30,21 +32,39 @@ const dbErrorCodeToStatus: Record<string, number> = {
   // (e.g. MongoDB) — a capability gap of the store, not a bad request.
   LOCK_NOT_SUPPORTED: 501,
   ISOLATION_NOT_SUPPORTED: 501,
+  // The store behind the adapter failed, timed out or throttled the call
+  // (since 0.1.197) — gateway answers: the fault lies upstream of this
+  // server. A throttled call may name its wait in `params.retryAfter`.
+  STORE_FAILED: 502,
+  STORE_TIMEOUT: 504,
+  STORE_THROTTLED: 429,
 };
+
+/**
+ * `DbError` codes whose entries left without a code carry the error's, so a
+ * translator never receives the bare English sentence (see {@link dbErrorToHttp}).
+ */
+const ENTRY_CODE_FALLBACK: ReadonlySet<string> = new Set([
+  "INVALID_QUERY", // since 0.1.175
+  // since 0.1.196 — answered the default 400: the request can avoid what the
+  // adapter cannot perform
+  "NOT_SUPPORTED",
+  // since 0.1.197
+  "STORE_FAILED",
+  "STORE_TIMEOUT",
+  "STORE_THROTTLED",
+]);
 
 /**
  * The HTTP answer of a `DbError` — what a request gets when the core throws it.
  * A permission layer answering "like the core would" builds the same `DbError`
- * and returns this, so the two answers cannot drift apart.
+ * and returns this, so the two answers cannot drift apart. Pure: the
+ * `Retry-After` header of a `STORE_THROTTLED` 429 (since 0.1.197) is set by
+ * the validation interceptor, not here.
  */
 export function dbErrorToHttp(error: DbError): HttpError {
   // The engine text an entry keeps in `details` stays server-side (since 0.1.165).
-  // An `INVALID_QUERY` (since 0.1.175) or `NOT_SUPPORTED` (since 0.1.196) entry
-  // the core left without a code carries its error's, so a translator never
-  // receives the bare English sentence. `NOT_SUPPORTED` answers the default
-  // 400: the request can avoid what the adapter cannot perform.
-  const fallback =
-    error.code === "INVALID_QUERY" || error.code === "NOT_SUPPORTED" ? error.code : undefined;
+  const fallback = ENTRY_CODE_FALLBACK.has(error.code) ? error.code : undefined;
   const errors = error.errors.map(({ path, message, code = fallback, params }) => ({
     path,
     message,
@@ -69,10 +89,29 @@ function transformValidationError(error: unknown, reply: (response: unknown) => 
     reply(validation);
   } else if (error instanceof DbError) {
     const http = dbErrorToHttp(error);
-    // A 500 is a fault of the server's code, and an `HttpError` reply is not
-    // logged by the HTTP layer — without this line it would leave no trace.
-    if (http.body.statusCode === 500) useLogger("moost-db").error(error.message, error);
+    const status: number = http.body.statusCode;
+    // No event on a direct call of the hook: nothing to log to or set a header on.
+    const ctx = tryGetCurrent();
+    if (ctx) {
+      // An `HttpError` reply is not logged by the HTTP layer — without this
+      // line a 5xx would leave no trace.
+      logServerFault(ctx, error, status);
+      if (status === 429) setRetryAfter(ctx, error.errors[0]?.params?.retryAfter);
+    }
     reply(http);
+  }
+}
+
+/** `Retry-After` of a throttled answer, when its entry names a wait (seconds). */
+function setRetryAfter(ctx: EventContext, seconds: unknown): void {
+  if (typeof seconds !== "number" || seconds <= 0) return;
+  // Whole seconds; a value too large to print as digits is no valid header.
+  const whole = Math.ceil(seconds);
+  if (!Number.isSafeInteger(whole)) return;
+  // Headers set before an error reply are kept (only representation and
+  // caching headers are replaced).
+  if (ctx.has(httpKind.keys.response)) {
+    ctx.get(httpKind.keys.response)?.setHeader("retry-after", String(whole));
   }
 }
 

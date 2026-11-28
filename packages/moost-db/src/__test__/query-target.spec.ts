@@ -68,7 +68,10 @@ interface TBoot {
   denySearch?: boolean;
   /** The streamed handler throws on this batch (0-based). */
   failOnBatch?: number;
-  /** What the handler throws on `failOnBatch` (default: an `HttpError` 503). */
+  /**
+   * What the handler throws on `failOnBatch` — when the key is absent, an
+   * `HttpError` 503; present, its value even if `undefined`.
+   */
   failWith?: unknown;
   /** Collects the `prepareRequest` contexts of READ (`query`) requests. */
   readContexts?: TDbRequestContext[];
@@ -169,7 +172,9 @@ async function boot(opts: TBoot = {}) {
       for await (const { ids, rows } of target.batches()) {
         handled.push({ action: "stream", ids: rows.map((r) => r.id) });
         if (ids.some((id) => id.id === 2)) target.fail({ id: 2 }, "locked");
-        if (opts.failOnBatch === batch) throw opts.failWith ?? new HttpError(503, "backend down");
+        if (opts.failOnBatch === batch) {
+          throw "failWith" in opts ? opts.failWith : new HttpError(503, "backend down");
+        }
         await opts.onBatch?.(batch, issues);
         batch++;
       }
@@ -619,6 +624,8 @@ describe("query targets — a streamed handler failing mid-run", () => {
   it.each([
     ["a unique-index conflict", new DbError("CONFLICT", [{ path: "sku", message: "taken" }]), 409],
     ["lock contention", new DbError("LOCK_TIMEOUT", [{ path: "", message: "busy" }]), 503],
+    // since 0.1.197
+    ["a store failure", new DbError("STORE_FAILED", [{ path: "", message: "down" }]), 502],
     ["a rejected query", new DbError("INVALID_QUERY", [{ path: "", message: "bad" }]), 400],
     [
       "a validation error",
@@ -631,6 +638,44 @@ describe("query targets — a streamed handler failing mid-run", () => {
     const res = await query("stream", "status=open");
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body.aborted.status).toBe(status);
+  });
+
+  // since 0.1.197: logging the abort must not break it, whatever was thrown
+  it("a handler throwing undefined mid-run still answers its partial summary", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { query } = await boot({ failOnBatch: 0, failWith: undefined });
+      const res = await query("stream", "status=open");
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      expect(res.body.aborted.status).toBe(500);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  // since 0.1.197: the request answers 201, so nothing else would log the failure
+  it("a run aborted with a 5xx is logged with its cause; a 4xx abort is not", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const cause = new Error("upstream answered: maintenance window");
+      const failWith = new DbError("STORE_FAILED", [{ path: "", message: "down" }], undefined, {
+        cause,
+      });
+      const failed = await boot({ failOnBatch: 0, failWith });
+      expect((await failed.query("stream", "status=open")).body.aborted.status).toBe(502);
+      expect(logged).toHaveBeenCalledTimes(1);
+      const line = String(logged.mock.calls[0][0]);
+      expect(line).toContain("moost-db");
+      expect(line).toContain("upstream answered: maintenance window");
+
+      logged.mockClear();
+      const conflict = new DbError("CONFLICT", [{ path: "sku", message: "taken" }]);
+      const refused = await boot({ failOnBatch: 0, failWith: conflict });
+      expect((await refused.query("stream", "status=open")).body.aborted.status).toBe(409);
+      expect(logged).not.toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("an error before any batch reached the handler stays an error", async () => {

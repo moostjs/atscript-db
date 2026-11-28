@@ -21,6 +21,7 @@ import {
 } from "./query-target";
 import { asFetchTable, dbActionRowsSlot, seedActionFields } from "./row-cache";
 import { applyActionScope, dbActionOverlaySlot } from "./row-scope";
+import { logServerFault } from "../server-fault";
 import { errorMessage, errorStatus } from "./action-target-error";
 import { actionHandlerStarted } from "./handler-start";
 import { findRowsByIds, identityKey, type TRequestedId } from "./rows-by-id";
@@ -369,6 +370,8 @@ export function abortStreamedTarget(
   if (!(target instanceof StreamedTarget) || target.processed === 0) return undefined;
   const summary = target.abort(error);
   ctx.set(dbActionAbortedKey, summary);
+  // The request answers a partial summary, so nothing else logs the failure.
+  if (summary.aborted) logServerFault(ctx, error, summary.aborted.status);
   return summary;
 }
 

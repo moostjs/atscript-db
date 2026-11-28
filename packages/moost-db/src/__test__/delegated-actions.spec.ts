@@ -86,6 +86,8 @@ interface TSourceOpts {
   handlerRefuses?: number;
   /** The close handler throws a 500 for this id. */
   handlerFails?: number;
+  /** `handlerFails` throws a plain `Error`, not an `HttpError`. */
+  plainFailure?: boolean;
   /** Called by the close handler with its ids (after it ran). */
   onClose?: (ids: number[]) => Promise<void>;
   /** The close handler records how many DI scopes are live. */
@@ -196,7 +198,10 @@ function defineSource(issues: unknown, prefix: string, opts: TSourceOpts, log: u
         if (id === opts.handlerRefuses) {
           throw new ActionDisabledError("close", undefined, [{ id }], ["busy"]);
         }
-        if (id === opts.handlerFails) throw new HttpError(500, `cannot close ${id}`);
+        if (id === opts.handlerFails) {
+          if (opts.plainFailure) throw new Error(`cannot close ${id}`);
+          throw new HttpError(500, `cannot close ${id}`);
+        }
         await (this.table as any).updateOne({ id, status: "closed" });
       }
       await opts.onClose?.(ids.map((i) => i.id));
@@ -889,6 +894,30 @@ describe("@DbActionsFrom — delegated runs: failures, exclusions, visibility (r
     });
     // the first batch stays applied
     expect(((await issues.findOne({ filter: { id: 1 } } as never)) as any)?.status).toBe("closed");
+  });
+
+  // since 0.1.197: the view answers 201, so nothing else would log a source's own failure
+  it("M4: a source's plain error after a batch ran is logged; its HttpError is not", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const plain = await boot({ handlerFails: 4, plainFailure: true });
+      const res = await plain.send("POST", `${plain.board}/delegated-actions/close`, {
+        query: { q: "teamId=a" },
+      });
+      expect(res.body.aborted).toEqual({ status: 500, message: "cannot close 4" });
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(String(logged.mock.calls[0][0])).toContain("cannot close 4");
+
+      logged.mockClear();
+      const http = await boot({ handlerFails: 4 });
+      const answered = await http.send("POST", `${http.board}/delegated-actions/close`, {
+        query: { q: "teamId=a" },
+      });
+      expect(answered.body.aborted).toEqual({ status: 500, message: "cannot close 4" });
+      expect(logged).not.toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("M4: a failure before anything ran stays the request's error", async () => {
