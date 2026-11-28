@@ -266,6 +266,52 @@ The filter operators your adapter executes on a field, when that is fewer than i
 
 An object-null filter (`{ address: null }` on a stored object) is not checked against the lists of the object's fields; your adapter answers it.
 
+## Reporting store failures — since 0.1.197 {#store-failures}
+
+An adapter over a remote store (a service behind HTTP, a hosted database) reports a failure of the store itself with one of three `DbError` codes. A plain `Error` is a fault of the server's code (HTTP 500); these codes say that the store behind the adapter failed:
+
+| Code              | When                                                                                                                                                             | moost-db |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `STORE_FAILED`    | The store failed to answer the call, could not be reached, or refused the adapter's own access (its credentials or session).                                     | 502      |
+| `STORE_TIMEOUT`   | The store did not answer in time. A timed-out write may still have been applied.                                                                                 | 504      |
+| `STORE_THROTTLED` | The store refused the call for its rate limits. Put the wait in `params.retryAfter` (seconds, a positive number): moost-db then sends `Retry-After`, rounded up. | 429      |
+
+```typescript
+import { DbError, type DbErrorCode } from "@atscript/db";
+
+function storeError(code: DbErrorCode, message: string, cause: unknown, retryAfter?: number) {
+  const params = retryAfter ? { retryAfter } : undefined;
+  return new DbError(code, [{ path: "", message, params }], undefined, { cause });
+}
+
+async function send(url: string, init: RequestInit): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
+  } catch (error) {
+    const code = (error as Error).name === "TimeoutError" ? "STORE_TIMEOUT" : "STORE_FAILED";
+    throw storeError(code, "The data store did not answer", error);
+  }
+  if (res.status === 429) {
+    const wait = Number(res.headers.get("retry-after"));
+    throw storeError(
+      "STORE_THROTTLED",
+      "The data store is busy",
+      await res.text(),
+      wait > 0 ? wait : undefined,
+    );
+  }
+  if (res.status >= 500 || res.status === 401 || res.status === 403) {
+    throw storeError("STORE_FAILED", "The data store failed to answer", await res.text());
+  }
+  return res;
+}
+```
+
+- **Keep `message` generic.** It reaches HTTP clients as the error's message. The store's own error — its text, URL, status — belongs in `cause`: moost-db logs every 5xx `DbError` with its `cause` and never sends it.
+- **Answers about the data keep their codes.** A duplicate key is still `CONFLICT` ([constraint errors](/api/crud#constraint-errors)), an operation the store does not offer `NOT_SUPPORTED`. The store codes are for the store failing, not for what it says about the request.
+- **Not `retryable`.** `DbError.retryable` promises that re-running the whole transaction may succeed (lock contention); a store failure makes no such promise. A caller that retries decides itself, and waits `retryAfter` first.
+
 ## Transaction Support
 
 Override three protected methods to enable transactions:

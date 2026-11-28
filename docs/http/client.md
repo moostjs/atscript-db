@@ -134,6 +134,8 @@ function renderTable<T extends AtscriptClientShape>(client: ClientLike<T>) {
 
 Every member is required: a member added to `Client` is at once required of every implementation. An implementation that cannot perform an operation rejects with a `ClientError` of status 400 and `body.code: "NOT_SUPPORTED"`, as moost-db answers, and leaves the operation out of its `/meta` (`crud`, `actions`, `aggregateFns`, `geoSearchable`). A read-only implementation needs working `meta`, `query`, `pages`, `one`, `count`, `getValidator` (`createClientValidator(await this.meta())`), `invalidateMeta`, `metaEtag` (may return `undefined`) and `metaStore` (may be `undefined`); it answers "none" from `availableActions` (`{ actions: [] }`), `getActionForm` (`null`) and `getActionFormTexts` (`undefined`), and rejects the rest.
 
+An implementation that builds its own `/meta` serves the `type` moost-db would with `serializeMetaType(type)` from `@atscript/db/meta` (since 0.1.197): the same annotations and reference shape (chains re-pointed to their terminal field), browser-safe. Its options default to `metaSerializeOptions()`, the same entry's starting point for a custom list.
+
 The types the methods' signatures name are exported for such implementations: `ReadRow<T, Q, D>` (a `query()` / `pages()` row), `DecoratedRow<T, Q, D>`, `InsertedRow<T, D>` (the row `insert(row, { returning: true })` answers), `SingleInsertOf<T>`, `AggregateCheck<T, Q>` and `AggregateRows<T, Q>`.
 
 ## Querying

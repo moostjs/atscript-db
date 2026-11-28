@@ -6,6 +6,21 @@ outline: deep
 
 Changes that need action or attention when you upgrade. Each entry links to the page that documents the current behavior.
 
+## 0.1.197 {#v0-1-197}
+
+### New
+
+- **Store-failure codes: `STORE_FAILED`, `STORE_TIMEOUT`, `STORE_THROTTLED`.** An adapter over a remote store throws them when the store fails to answer (or refuses the adapter's own access), does not answer in time, or refuses the call for its rate limits: `new DbError(code, [{ path: "", message, params? }], undefined, { cause: storeError })`, with a generic `message` and the store's error as `cause`. moost-db answers 502, 504 and 429 under the code (a plain `Error` stays 500); a `STORE_THROTTLED` entry with `params.retryAfter` (seconds) adds `Retry-After`. `MOOST_DB_MESSAGES` holds their templates. None is `retryable`. See [Reporting store failures](/adapters/creating-adapters#store-failures).
+- **`@atscript/db/meta`: the `/meta` type, built the server's way.** `serializeMetaType(type, options?)` returns the `type` moost-db's `/meta` and `/meta/form/:name` serve; `metaSerializeOptions()` is its default options (shallow references and the annotation list). The entry is browser-safe, so a client that builds `/meta` itself — a [`ClientLike`](/http/client#client-like) implementation — matches the server. `applyTerminalRefs`, `resolveTerminalRef`, `resolveProp` and `TTerminalRef` moved here from moost-db, which still re-exports them; all are exported from `@atscript/db` too. See [getSerializeOptions](/http/customization#getserializeoptions).
+
+### Changes
+
+- **moost-db logs every `DbError` it answers with a 5xx, with its `cause`.** A 503 (lock contention, a busy SQLite database, a closed space) is logged as a warning, every other 5xx as an error. Before, only the 500 was logged; the 501 and 503 answers were not. A query-target run that stops part-way with a 5xx status is logged too, since its request answers 201. **Affected:** log volume and alerting on those answers.
+
+### Types
+
+- **`DbErrorCode` gains `STORE_FAILED`, `STORE_TIMEOUT` and `STORE_THROTTLED`.** **Affected:** code that switches over it exhaustively — add a branch.
+
 ## 0.1.196 {#v0-1-196}
 
 ### New

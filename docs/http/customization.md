@@ -14,33 +14,34 @@ This page is about **intercepting existing CRUD**. For exposing **new domain ope
 
 All hooks are protected methods with sensible defaults (pass-through or no-op). Override only the ones you need.
 
-| Hook                                    | Available On                          | Called When                                    | Purpose                                                            |
-| --------------------------------------- | ------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------ |
-| `prepareRequest(ctx)`                   | Both                                  | First, on every endpoint                       | Resolve per-request policy asynchronously (since 0.1.143)          |
-| `transformFilter(filter)`               | Both                                  | Before `/query` / `/pages` reads               | Modify filters (add tenant, soft-delete)                           |
-| `transformOne(filter)`                  | Both                                  | Before `/one` / `/one/:id` reads               | Filter overlay for id-based reads (defaults to `transformFilter`)  |
-| `transformRelationFilter(path, filter)` | Both                                  | Each client `$some` / `$none`                  | Row overlay of the related table (since 0.1.147)                   |
-| `transformProjection(projection)`       | Both                                  | Before every read                              | Restrict visible fields                                            |
-| `hasField(path)`                        | Both                                  | Every field a request references               | Hide fields per request — answered as `Unknown field`              |
-| `validateInsights(insights)`            | Both                                  | After query parsing                            | Field-level access control                                         |
-| `computeEmbedding(search, fieldName?)`  | Both                                  | When `$vector` is present                      | Convert text to embedding vector                                   |
-| `decorateRows(rows, ctx)`               | Both                                  | After every row read                           | Attach computed `$`-keys, or `@DbDecorations` columns, to rows     |
-| `resolveRowIds(ids, ctx)`               | Both (`"remove"` on `AsDbController`) | Before any id-addressed read, delete or action | Map stale / alias ids to the row's current id (since 0.1.148)      |
-| `actionRowScope(action, ctx)`           | Both                                  | Action gate, `$actions` reads                  | Rows an action may run on (0.1.145; candidates in `ctx` 0.1.147)   |
-| `queryTargetScope(action)`              | Both                                  | Resolving a query target                       | Read scope "all matching rows" resolve under (since 0.1.147)       |
-| `onWrite(action, data)`                 | AsDbController                        | Before insert/replace/update                   | Transform or reject write data (untrusted body, outside any tx)    |
-| `onRemove(id)`                          | AsDbController                        | Before delete                                  | Allow or prevent deletion                                          |
-| `guardWrite(ctx)`                       | AsDbController                        | Inside the table's tx, validated               | Validated-stage checks / enrichment (since 0.1.128)                |
-| `guardRemove(ctx)`                      | AsDbController                        | Inside the table's tx, id known                | Validated-stage delete checks (since 0.1.128)                      |
-| `checkWrite(ctx)`                       | AsDbController                        | Inside the table's tx, after it                | Post-write "WITH CHECK" on the written rows (since 0.1.143)        |
-| `withTransaction(fn)`                   | AsDbController                        | Called by you                                  | One transaction across several table ops in a custom route         |
-| `meta()`                                | Both                                  | On `GET /meta` request                         | Enrich the metadata response (cached)                              |
-| `applyMetaOverlay(meta)`                | Both                                  | Per request, after `meta()`                    | Per-principal `crud` / `actions` filtering (returns a clone)       |
-| `metaHttpCaching()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`         | `ETag` / `Cache-Control` / `Vary` of `/meta`, or `false` (0.1.151) |
-| `metaTranslation()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`         | `false`: source texts ([i18n](./i18n#meta-translation), 0.1.170)   |
-| `allowedActions(names)`                 | Both                                  | `$actions`, `/meta/actions`                    | Row-level actions the caller may run (0.1.145)                     |
-| `authorizeForm(name, actionNames)`      | Both                                  | On `GET /meta/form/:name`                      | Refuse a form per request — answered as an unknown form (0.1.143)  |
-| `init()`                                | Both                                  | On controller construction                     | One-time setup                                                     |
+| Hook                                    | Available On                          | Called When                                     | Purpose                                                            |
+| --------------------------------------- | ------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------ |
+| `prepareRequest(ctx)`                   | Both                                  | First, on every endpoint                        | Resolve per-request policy asynchronously (since 0.1.143)          |
+| `transformFilter(filter)`               | Both                                  | Before `/query` / `/pages` reads                | Modify filters (add tenant, soft-delete)                           |
+| `transformOne(filter)`                  | Both                                  | Before `/one` / `/one/:id` reads                | Filter overlay for id-based reads (defaults to `transformFilter`)  |
+| `transformRelationFilter(path, filter)` | Both                                  | Each client `$some` / `$none`                   | Row overlay of the related table (since 0.1.147)                   |
+| `transformProjection(projection)`       | Both                                  | Before every read                               | Restrict visible fields                                            |
+| `hasField(path)`                        | Both                                  | Every field a request references                | Hide fields per request — answered as `Unknown field`              |
+| `validateInsights(insights)`            | Both                                  | After query parsing                             | Field-level access control                                         |
+| `computeEmbedding(search, fieldName?)`  | Both                                  | When `$vector` is present                       | Convert text to embedding vector                                   |
+| `decorateRows(rows, ctx)`               | Both                                  | After every row read                            | Attach computed `$`-keys, or `@DbDecorations` columns, to rows     |
+| `resolveRowIds(ids, ctx)`               | Both (`"remove"` on `AsDbController`) | Before any id-addressed read, delete or action  | Map stale / alias ids to the row's current id (since 0.1.148)      |
+| `actionRowScope(action, ctx)`           | Both                                  | Action gate, `$actions` reads                   | Rows an action may run on (0.1.145; candidates in `ctx` 0.1.147)   |
+| `queryTargetScope(action)`              | Both                                  | Resolving a query target                        | Read scope "all matching rows" resolve under (since 0.1.147)       |
+| `onWrite(action, data)`                 | AsDbController                        | Before insert/replace/update                    | Transform or reject write data (untrusted body, outside any tx)    |
+| `onRemove(id)`                          | AsDbController                        | Before delete                                   | Allow or prevent deletion                                          |
+| `guardWrite(ctx)`                       | AsDbController                        | Inside the table's tx, validated                | Validated-stage checks / enrichment (since 0.1.128)                |
+| `guardRemove(ctx)`                      | AsDbController                        | Inside the table's tx, id known                 | Validated-stage delete checks (since 0.1.128)                      |
+| `checkWrite(ctx)`                       | AsDbController                        | Inside the table's tx, after it                 | Post-write "WITH CHECK" on the written rows (since 0.1.143)        |
+| `withTransaction(fn)`                   | AsDbController                        | Called by you                                   | One transaction across several table ops in a custom route         |
+| `meta()`                                | Both                                  | On `GET /meta` request                          | Enrich the metadata response (cached)                              |
+| `getSerializeOptions()`                 | Both                                  | Serializing the `/meta` `type` and form schemas | Change the annotations served (default `metaSerializeOptions()`)   |
+| `applyMetaOverlay(meta)`                | Both                                  | Per request, after `meta()`                     | Per-principal `crud` / `actions` filtering (returns a clone)       |
+| `metaHttpCaching()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `ETag` / `Cache-Control` / `Vary` of `/meta`, or `false` (0.1.151) |
+| `metaTranslation()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `false`: source texts ([i18n](./i18n#meta-translation), 0.1.170)   |
+| `allowedActions(names)`                 | Both                                  | `$actions`, `/meta/actions`                     | Row-level actions the caller may run (0.1.145)                     |
+| `authorizeForm(name, actionNames)`      | Both                                  | On `GET /meta/form/:name`                       | Refuse a form per request — answered as an unknown form (0.1.143)  |
+| `init()`                                | Both                                  | On controller construction                      | One-time setup                                                     |
 
 ::: info Deprecated hook
 `checkGates(parsed)` still runs after the field capability gate but is deprecated since 0.1.128: the gate derived from `/meta.fields` already rejects every unlisted or non-sortable / non-filterable path before it. Override the read hooks above, or the table-level `guard` options, instead.
@@ -895,6 +896,27 @@ protected async meta() {
 ```
 
 The base implementation caches its own result. Subclasses overriding with async enrichment should cache their own computation if they need per-request dedup. Never mutate the object `super.meta()` returns — it is the shared cached envelope; build a new one as above. An overridden `meta()` is sent with the caching headers but serialized per request, without an [ETag](./crud#meta-caching). Use `meta()` for **static** enrichment that is the same for every caller. For **per-principal** filtering of `crud` / `actions`, override `applyMetaOverlay()` instead — it runs after caching, on every request.
+
+### getSerializeOptions {#getserializeoptions}
+
+Returns the options the `type` of `/meta` and every `/meta/form/:name` schema are serialized with (both cached). The default is `metaSerializeOptions()` from `@atscript/db` (since 0.1.197): shallow references (`refDepth: 0.5`) and the [annotations `/meta` keeps](./crud#get-meta). Override it to serve more or fewer annotations, composed from the default rather than rewritten:
+
+```typescript
+import { metaSerializeOptions } from "@atscript/db";
+import type { TSerializeOptions } from "@atscript/typescript/utils";
+
+protected override getSerializeOptions(): TSerializeOptions {
+  const base = metaSerializeOptions();
+  return {
+    ...base,
+    // Your own `app.*` annotations stay on the server.
+    processAnnotation: (entry) =>
+      entry.key.startsWith("app.") ? undefined : base.processAnnotation!(entry),
+  };
+}
+```
+
+Keep the `db.*` keys db-client's validator reads (`db.json`, `db.encrypted`, `db.patch.strategy`, `db.default*`, `db.onUpdate.*`, `db.column.version*`, `db.column.derived`, `db.writeOnly`), or [client preflight](./client#validation) diverges from the server. To build the same `type` without a controller — a client that serves `/meta` itself — call `serializeMetaType(type, options?)` from `@atscript/db/meta` (browser-safe, since 0.1.197).
 
 ### applyMetaOverlay {#applymetaoverlay}
 

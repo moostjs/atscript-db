@@ -332,6 +332,18 @@ With `supportsRelationFilters(mode) === true`, translated filters may hold `{ <n
 
 Implement a `SqlDialect` for your engine, then delegate to the shared builders. **Do not hand-roll filter translation.**
 
+## Store failures (remote store, 0.1.197)
+
+The store behind the adapter fails (not the request) → throw one of three codes, never a plain `Error` (500): `new DbError(code, [{ path: "", message, params? }], undefined, { cause: storeError })`.
+
+| #   | Rule                                                                                                                                                                                  |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `STORE_FAILED` (moost-db 502) — no answer, unreachable, or the store refused the ADAPTER's own access (its credentials / session).                                                    |
+| 2   | `STORE_TIMEOUT` (504) — no answer in time; a timed-out write may still have applied.                                                                                                  |
+| 3   | `STORE_THROTTLED` (429) — rate-limited; `params.retryAfter` = seconds (positive number) → moost-db sends `Retry-After` (rounded up).                                                  |
+| 4   | `message` is sent to HTTP clients — keep it generic; the store's text / URL / status go in `cause` (moost-db logs every 5xx `DbError` with it, never sends it).                       |
+| 5   | NOT `retryable` (that flag = "retry the whole transaction"). Data answers keep their codes: duplicate key → `CONFLICT` (`constraintViolation`), missing capability → `NOT_SUPPORTED`. |
+
 ## Optional runtime hooks
 
 - **`prepareId(id, fieldType)`** — transform an inbound ID before driver calls. Override when the storage type differs from the wire type (Mongo: `string` → `ObjectId`; SQL adapters: identity, except PostgreSQL's range check below). Used by `findOne`/`insertOne`/`updateOne`/`deleteOne` whenever the PK is hit by value. Gets key parts already checked against the field's type (0.1.194: impossible values never arrive; booleans arrive as booleans; numbers may arrive as numeric TEXT) — a strict-comparison store converts by `resolveDesignType(fieldType)` (`T | null` → `T`, number literals → `"number"`), never by the leaf `designType` (a union has none). Insert prepares the PK with it too: key written and matched as one type. THROW = "no value of this column": by-id lookups (`findById`, `/one`, `deleteOne(id)`) match nothing without a read; a write keyed by the value (insert, `updateOne` / `replaceOne` by key fields) fails with the thrown error. Mongo throws for non-ObjectId text; PostgreSQL (0.1.195) throws `numericOutOfRangeError()` (`INVALID_QUERY`) for an integer outside its key column's `SMALLINT` / `INTEGER` / `BIGINT` range.
@@ -356,4 +368,5 @@ Return adapter-specific validators from `getValidatorPlugins(): TValidatorPlugin
 - Translates `$exists` as "holds a value" on EVERY column kind, JSON included (`null` ≡ missing ≡ absent).
 - Either keeps `supportsRelationFilters` `false` or implements `relation` on every `walkFilter` visitor (§ Relational predicates).
 - Refuses what the engine cannot do with a `DbError`, never a plain `Error` (500): the specific code where one exists (`AGG_FN_NOT_SUPPORTED`, `REL_FILTER_NOT_SUPPORTED`, `GEO_NOT_SUPPORTED`, …), else `new DbError("NOT_SUPPORTED", [{ path, message }])` (0.1.196, moost-db 400) with the capability in the message. Base defaults `vectorSearch()` / `vectorSearchWithCount()` / `aggregate()` throw `NOT_SUPPORTED` (0.1.196; plain `Error` before).
+- A remote store's own failure → `STORE_FAILED` / `STORE_TIMEOUT` / `STORE_THROTTLED` with the store error as `cause` (§ Store failures, 0.1.197).
 - Publishes a plugin (`TAtscriptPlugin`) that registers annotations + primitives consumers write in `.as`.
