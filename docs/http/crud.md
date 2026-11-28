@@ -502,7 +502,7 @@ curl -X PATCH http://localhost:3000/tasks/ \
 # Row is now { …, status: "done", version: 5 }.
 ```
 
-### 409 Conflict — version mismatch
+### 409 Conflict — version mismatch {#version-mismatch}
 
 When the row's stored version no longer matches what the client submitted, the controller returns `409 Conflict`:
 
@@ -527,6 +527,16 @@ Clients should test `code === "VERSION_MISMATCH"` (or `kind === "version_mismatc
 :::
 
 Clients using `@atscript/db-client` get a typed `VersionMismatchError` subclass thrown automatically — no need to inspect `body.kind`. See the [client doc](./client#writes) for the pattern.
+
+A custom write path answers the same 409 (since 0.1.198): when your own endpoint — or a controller over a store that checks the version itself — learns that a versioned write matched nothing, read the row again and throw `notFoundError()` when it is gone, `versionMismatchError(row.version)` from `@atscript/moost-db` when it is there. db-client turns the latter into a `VersionMismatchError` carrying `currentVersion`.
+
+```typescript
+import { notFoundError, versionMismatchError } from "@atscript/moost-db";
+
+const row = await orders.findById(id);
+if (!row) throw notFoundError();
+throw versionMismatchError(row.version);
+```
 
 Clients on `409` typically:
 

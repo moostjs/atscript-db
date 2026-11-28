@@ -322,6 +322,8 @@ When CAS misses on a row that exists, the controller does a disambiguation `find
 
 Discriminate on `code === "VERSION_MISMATCH"` (0.1.175; `params: { currentVersion }`) or `kind === "version_mismatch"`, plus `currentVersion`. The Wooks framework owns the `error` field and overrides whatever the controller sets — that's why the discriminator lives on `kind`. Client side (`VersionMismatchError`, raw `fetch`): [versioning.md § Handling 409](versioning.md#handling-409).
 
+Custom write path / adapter-backed store that refused a stale precondition → re-read the row: missing → `throw notFoundError()`, present → `throw versionMismatchError(currentVersion)` (0.1.198, exported from `@atscript/moost-db`; exactly the body above; db-client → `VersionMismatchError`).
+
 ### 404 body — `NOT_FOUND` (0.1.173)
 
 EVERY moost-db 404 (`/one/:id`, `/one?…`, `DELETE`, CAS write on a missing row, `'row'` action, value-help `/one`, unknown / refused `/meta/form/:name`, unknown delegated action) = ONE body: `{ message: "Not found", statusCode: 404, code: "NOT_FOUND", error: "Not Found" }`. Missing row ≡ out-of-scope row byte for byte (no existence oracle). `NOT_FOUND` → `"Not found"` is in `MOOST_DB_MESSAGES` (registered with moost on import → translated by code, served in `$i18n`; the same neutral id other libraries' 404s use). A permission layer refusing a row throws `notFoundError()` (exported). Branch on the status or `code`, never on the message.

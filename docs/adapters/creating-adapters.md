@@ -1044,7 +1044,7 @@ Inside your adapter, `this._table` provides access to all computed metadata:
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `this._table.tableName`            | Resolved table/collection name                                                                                                                 |
 | `this._table.schema`               | Database schema (if applicable)                                                                                                                |
-| `this._table.flatMap`              | All fields after flattening (dot-notation paths)                                                                                               |
+| `this._table.flatMap`              | The table's fields after flattening (dot-notation paths) — a navigation field is listed, nothing below it (since 0.1.198)                      |
 | `this._table.primaryKeys`          | Set of primary key field names                                                                                                                 |
 | `this._table.columnMap`            | Logical field name to physical column name mappings                                                                                            |
 | `this._table.indexes`              | Computed index definitions from `@db.index` annotations                                                                                        |

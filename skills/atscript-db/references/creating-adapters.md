@@ -79,7 +79,7 @@ this._table.tableName;
 this._table.schema;
 this._table.primaryKeys;
 this._table.columnMap; // logical → physical
-this._table.flatMap; // all fields as dot-paths
+this._table.flatMap; // the table's fields as dot-paths — a nav field listed, nothing below it (0.1.198)
 this._table.indexes;
 this._table.foreignKeys; // fields / targetFields LOGICAL; DDL + FK sync use physicalFields / physicalTargetFields (0.1.147)
 this._table.relations;
