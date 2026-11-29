@@ -538,6 +538,22 @@ if (!row) throw notFoundError();
 throw versionMismatchError(row.version);
 ```
 
+Inside a controller, call the protected `_disambiguateMismatch(data, versionColumn)` instead — on `AsDbReadableController` since 0.1.200, so a readable controller whose own action or store refused a stale write has it too (`AsDbController`'s `PUT` / `PATCH` use it). It reads the row the write targeted the way the write resolved it (the table's `recordFilter`, primary key first; a view resolves the id through `resolveRowFilter`) and returns the coded 404 when it is gone, else the 409 with its current version. Throw what it returns.
+
+The re-read ignores the row overlay (`transformOne` / `transformFilter`). Call it only for a row the caller was allowed to write — after your own scope check, or behind an action gate that already applied it. Called for any other row, it reveals whether the row exists and its `currentVersion`.
+
+```typescript
+@Post("actions/rename")
+@DbAction<Order>("rename", { label: "Rename" })
+async rename(@DbActionID() id: { id: string }, @InputForm(RenameForm) input: RenameForm) {
+  // the action gate already checked the row is in the caller's scope;
+  // the store applies the write only while the row still has `input.version`
+  const { matchedCount } = await this.orderStore.rename(id.id, input.name, input.version);
+  if (matchedCount === 0) throw await this._disambiguateMismatch(id, "version");
+  return { ok: true };
+}
+```
+
 Clients on `409` typically:
 
 1. Re-read the row via `GET /one/:id` (or use `currentVersion` directly if they have the rest of the row cached).

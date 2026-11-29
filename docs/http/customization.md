@@ -39,6 +39,7 @@ All hooks are protected methods with sensible defaults (pass-through or no-op). 
 | `applyMetaOverlay(meta)`                | Both                                  | Per request, after `meta()`                     | Per-principal `crud` / `actions` filtering (returns a clone)       |
 | `metaHttpCaching()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `ETag` / `Cache-Control` / `Vary` of `/meta`, or `false` (0.1.151) |
 | `metaTranslation()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `false`: source texts ([i18n](./i18n#meta-translation), 0.1.170)   |
+| `buildActions()`                        | Both                                  | Building the cached `/meta` envelope            | The actions listed at all — on every action list (0.1.200)         |
 | `allowedActions(names)`                 | Both                                  | `$actions`, `/meta/actions`                     | Row-level actions the caller may run (0.1.145)                     |
 | `authorizeForm(name, actionNames)`      | Both                                  | On `GET /meta/form/:name`                       | Refuse a form per request — answered as an unknown form (0.1.143)  |
 | `init()`                                | Both                                  | On controller construction                      | One-time setup                                                     |
@@ -986,9 +987,24 @@ A request with `If-None-Match: *` gets `304` whatever `metaHttpCaching()` return
 
 `TDbMetaHttpCaching` is exported from `@atscript/moost-db`. Keep `Vary` covering whatever identifies the caller (an API-key header, a tenant header). An after-interceptor that replaces the response body turns the ETag off for that response.
 
+### buildActions {#buildactions}
+
+`buildActions()` returns the controller's discovered actions, the list `/meta.actions` is built from. Since 0.1.200 it is the one list **every** action surface starts from: `/meta.actions`, the [`$actions`](./actions#actions-augmentation) row decoration, [`GET /meta/actions/:id` / `?…`](./actions#available-actions), and the entries a view lists through [`@DbActionsFrom`](./view-actions). An action whose name it leaves out is listed nowhere; the per-request hooks (`applyMetaOverlay`, [`allowedActions`](#allowedactions)) then narrow what remains.
+
+```typescript
+protected override buildActions() {
+  // run by an operator script, never offered in a UI
+  return super.buildActions().filter((action) => action.name !== "reindex");
+}
+```
+
+- It runs when the cached `/meta` envelope is built — on first use, and again whenever `metaCacheKey()` or the app's `db.http.path` scope changes — never per request. Every list follows that build. Hide actions per caller in `applyMetaOverlay` or `allowedActions`.
+- It controls what is **listed**. The hidden action's own route still runs — guard it like any route. A view's [delegated query target](./view-actions#query-targets-on-delegated-actions) for it answers 403, since that route requires the source to list the action.
+- Before 0.1.200 a hidden row action still showed in `$actions` and `/meta/actions` unless `allowedActions` dropped it too.
+
 ### allowedActions {#allowedactions}
 
-Since 0.1.145. `allowedActions(names)` returns the subset of the row-level action `names` the caller may run. `$actions` and `GET /meta/actions/:id` list only those. The default keeps the names that survive `applyMetaOverlay`, and returns every name without calling anything when `applyMetaOverlay` is not overridden. Override it when your permission layer can answer per action. `$actions` reads then skip building the whole `/meta` overlay (field pruning and so on) on every request:
+Since 0.1.145. `allowedActions(names)` returns the subset of the row-level action `names` the caller may run. `$actions` and `GET /meta/actions/:id` list only those. `names` holds only the actions [`buildActions()`](#buildactions) lists (since 0.1.200). The default keeps the names that survive `applyMetaOverlay`, and returns every name without calling anything when `applyMetaOverlay` is not overridden. Override it when your permission layer can answer per action. `$actions` reads then skip building the whole `/meta` overlay (field pruning and so on) on every request:
 
 ```typescript
 protected override allowedActions(names: readonly string[]) {

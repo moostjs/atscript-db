@@ -1221,7 +1221,7 @@ Since 0.1.145, a row lists an action only when it lies inside that action's [`ac
 
 For each request that sets `$actions=true` on a controller extending `AsDbReadableController`:
 
-1. Discover row/rows-level action envelopes (memoized per controller ctor).
+1. Discover row/rows-level action envelopes (memoized per controller ctor) and keep those the cached `/meta` envelope lists — the [`buildActions()`](./customization#buildactions) names of its build (since 0.1.200).
 2. Filter through [`allowedActions(names)`](./customization#allowedactions) (since 0.1.145), which defaults to the per-request `applyMetaOverlay()` hook — actions stripped by the overlay are absent from `$actions`. The `meta()` call is skipped when `applyMetaOverlay` is the default no-op. When [`actionRowScope`](#action-row-scope) is overridden, start resolving the row overlay alongside the read.
 3. Pre-widen `$select` to union all `requiredFields` across the surviving envelopes (only when the caller restricted projection).
 4. Run the underlying read (find / pages / search / vector / findById).
@@ -1239,7 +1239,7 @@ GET /orders/meta/actions?tenantId=t1&orderNo=42   # composite key, the /one?… 
 ```
 
 - The id forms are those of [`/one/:id` and `/one?…`](./crud#get-one); a query that matches no identification is a 400.
-- The answer is exactly what calling each `'row'` / `'rows'` action would do. The id resolves once, like `/one/:id`, under the [row overlay](#row-scoping). An action is then listed when it is in [`allowedActions`](./customization#allowedactions), which defaults to the `applyMetaOverlay()` set, the row lies inside its [`actionRowScope`](#action-row-scope), and its `disabled` rule passes on the columns its gate loads.
+- The answer is exactly what calling each `'row'` / `'rows'` action would do. The id resolves once, like `/one/:id`, under the [row overlay](#row-scoping). An action is then listed when [`buildActions()`](./customization#buildactions) lists it (since 0.1.200), it is in [`allowedActions`](./customization#allowedactions), which defaults to the `applyMetaOverlay()` set, the row lies inside its [`actionRowScope`](#action-row-scope), and its `disabled` rule passes on the columns its gate loads.
 - The answer is per row and per caller. Unlike `/meta`, a cache or CDN must not share it across rows or callers. Since 0.1.172 it is sent with `Cache-Control: private, no-store`, unless your app already set a `Cache-Control` on the response. Its headers never depend on the row: with a [translator](./i18n) registered, every answer carries `Vary: Accept-Language`.
 - An unknown id and an out-of-scope id both answer `200 { "actions": [] }`, with the same headers, so the route never reveals whether a row exists. A row outside the `actionRowScope` of every action counts as out of scope. An action's `disabled` rule runs only when the row is inside that action's scope. Before 0.1.172, with a [translator](./i18n) registered, such a row got a `Vary: Accept-Language` header that an unknown id did not.
 - [`prepareRequest`](./customization#preparerequest) runs first with `endpoint: "availableActions"`, so a permission layer can authorize the route. [`getDbEndpoint`](./customization#getdbendpoint) reports that endpoint for both handlers, so an authorization interceptor can let them through without naming them. `transformOne` / `transformFilter` then run in this request exactly as they do for the action itself.

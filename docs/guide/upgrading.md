@@ -6,6 +6,24 @@ outline: deep
 
 Changes that need action or attention when you upgrade. Each entry links to the page that documents the current behavior.
 
+## 0.1.200 {#v0-1-200}
+
+### New
+
+- **`fail(id, error)`: a failed row carries its error's status and code.** `TDbActionTarget.fail(id, reason)` (`@DbActionTarget()` / `useDbActionTarget()`) also takes the caught error. Its `failed` entry is then `{ id, reason, status, code? }` — what the request itself would answer if the handler threw that error: an `HttpError`'s own status, body message and body `code`; a `DbError`'s coded answer (`CONFLICT` 409, `STORE_THROTTLED` 429, `STORE_FAILED` 502, contention 503, …); a validation error 400; anything else — also an `Error` carrying a `body` of its own, such as a db-client `ClientError` — 500 with its message. `reason` is the error's own English message, before any translation or `transformErrorBody` rewrite; translate by `code`, or pass a string when raw messages must not reach a summary. A string reason is unchanged; no reason (`undefined` / `null`) answers `{ id }`. A 5xx error is logged (topic `moost-db`) once per distinct answer per run. A view's delegated run (`@DbActionsFrom`) passes the source's entries through. See [Failing a row with an error](/http/query-targets#fail).
+- **`_disambiguateMismatch(data, versionColumn)` on every readable controller.** The protected method `AsDbController`'s `PUT` / `PATCH` answer a stale `$cas` write with moved to `AsDbReadableController`, so a readable controller whose own action or store refused a versioned write throws the same answer: it reads the targeted row again and returns the coded 404 when it is gone, else the 409 `VERSION_MISMATCH` with its current version. The re-read ignores the row overlay — call it only for a row the caller was allowed to write. `AsDbController` is unchanged. See [409 Conflict](/http/crud#version-mismatch).
+
+### Changes
+
+- **Every action list follows `buildActions()`.** `$actions`, `GET /meta/actions/:id` / `?…` and a view's `@DbActionsFrom` entries list only the actions the cached `/meta` envelope lists — the names the controller's `buildActions()` returned when it was built, rebuilt with it on a new `metaCacheKey()` — before `applyMetaOverlay` / `allowedActions` narrow them, and `allowedActions` is asked about those names only. Until 0.1.199 an action a subclass left out of `buildActions()` was missing from `/meta` but still listed on rows and in `/meta/actions` unless `allowedActions` dropped it too. An action's own route still runs; a view's delegated query target for an action its source hides answers 403, as for any action the source does not list. **Affected:** controllers that hide actions in `buildActions()` and still expect them in `$actions` / `/meta/actions`. See [`buildActions`](/http/customization#buildactions).
+- **The rows an aborted run held carry the error's `status` / `code`.** When a `@DbActionTarget()` handler throws mid-run, the rows of the batch it held — and, on a view's delegated run, the ids of the batch whose source handler threw — get the error's `status` and `code` next to `reason` (the same message as before). **Affected:** checks that compare those `failed` entries exactly. See [A handler that throws mid-run](/http/query-targets#aborted).
+- **`aborted.status` of a run that threw an `Error` carrying a `body` is 500.** It was read off any error's `body`; only an `HttpError` (and a `DbError` / validation error, through their coded answers) has its own status now, as at the request level. **Affected:** handlers that let a db-client `ClientError` (or a similar error) escape mid-run.
+
+### Types
+
+- **`TDbActionTargetSummary.failed[]` entries gain `status?: number` and `code?: string`** (`@atscript/db`, re-exported by `@atscript/db-client`).
+- **`TDbActionTarget.fail(id, reason)` takes `reason: unknown`** (was `string`). **Affected:** your own implementations of `TDbActionTarget`, which must accept it.
+
 ## 0.1.199 {#v0-1-199}
 
 ### New

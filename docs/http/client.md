@@ -734,7 +734,7 @@ Since 0.1.147. Run a `'rows'` action whose `/meta` entry carries `queryTarget` o
 const target = { filter: { teamId: "a" }, search: "login", exclude: [{ id: 7 }] };
 const { matched } = await issues.countActionTarget("close", target); // dry run
 const summary = await issues.actionOnQuery("close", { ...target, expectCount: matched });
-// → { matched, processed, skipped: [{ id, reason? }], failed: [{ id, reason }], aborted?, messages?, message? }
+// → { matched, processed, skipped: [{ id, reason? }], failed: [{ id, reason, status?, code? }], aborted?, messages?, message? }
 ```
 
 - The target is `{ filter?, search?, index?, exclude?, expectCount?, maxRows? }` (`TDbQueryTarget<T>`); the client sends `{ query: { q, … }, input? }` with `q` built from `filter` / `search` / `index`.
@@ -743,6 +743,7 @@ const summary = await issues.actionOnQuery("close", { ...target, expectCount: ma
 - Server refusals throw `ActionTargetError` with `code` (`TARGET_INVALID`, `TARGET_TOO_LARGE`, `TARGET_CHANGED`), `cap` and `matched`. On `TARGET_CHANGED`, re-confirm with the new `matched` and retry.
 - The return type defaults to `TDbActionTargetSummary`; pass a type argument when the handler returns something else.
 - A run that stopped part-way answers normally (no throw) with `aborted: { status, message }`; the batches before it stayed applied and `failed` lists the rest. Show it as a partial result, not a success.
+- A `failed` entry an error caused carries that error's `status` and `code` (since 0.1.200 — e.g. `429` / `STORE_THROTTLED` for a row worth retrying later); a text reason and `"not run"` have neither. See [Failing a row with an error](./query-targets#fail).
 - A delegated run passes on the source handler's `message`: `messages` per batch, `message` the distinct ones joined by newlines.
 
 ### Client-side validation

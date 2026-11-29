@@ -101,10 +101,45 @@ The target is a **snapshot** of the ids matching at phase 1. Each row is checked
 | `kind`          | `"ids"` or `"query"`.                                                                                                               |
 | `matched`       | Rows the target resolved to (after `exclude`, before the per-batch gate).                                                           |
 | `batches()`     | `for await (const { ids, rows } of target.batches())` — single pass. `rows` carry the id fields and the visible `requiredFields`.   |
-| `fail(id, why)` | Report a row the handler could not process.                                                                                         |
+| `fail(id, why)` | Report a row the handler could not process — `why` is a text or the error that failed the row ([below](#fail)).                     |
 | `summary()`     | `{ matched, processed, skipped, failed }` (`TDbActionTargetSummary` from `@atscript/db`). Returning it is the recommended response. |
 
-A `@DbActionTarget()` handler that throws **after it received a batch** answers its partial summary instead of the bare error: `aborted: { status, message }` (the status the error would get as the request's answer: an `HttpError`'s own; a `DbError`'s or a validation error's — such as `409` for a conflict, `503` for contention, `400` for a validation error — since 0.1.180, `500` before; `500` for anything else), the batch it was on in `failed` with the error's message (it may be half-applied), and every row not reached in `failed` as `"not run"`. Earlier batches stay counted in `processed`. An abort whose status is 5xx is logged on the server (topic `moost-db`) with the error and its `cause`, since the request itself answers 201 (since 0.1.197). An error before the first batch reached the handler — or before the handler started at all, such as an `@InputForm` 400 or a refusing interceptor — stays the request's error.
+### Failing a row with an error {#fail}
+
+Since 0.1.200 `fail(id, why)` also takes the error that failed the row — catch it and pass it on. The entry then carries what the request itself would answer for that error:
+
+```typescript
+async push(@DbActionTarget() target: TDbActionTarget<Issue>) {
+  for await (const { rows } of target.batches()) {
+    for (const row of rows) {
+      try {
+        await remoteStore.save(row);
+      } catch (error) {
+        target.fail({ id: row.id }, error);
+      }
+    }
+  }
+  return target.summary();
+  // failed: [{ id: { id: 7 }, reason: "rate limited", status: 429, code: "STORE_THROTTLED" }]
+}
+```
+
+| `why`                         | The `failed` entry                                                                                                                                                    |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A string                      | `{ id, reason }`, as before                                                                                                                                           |
+| Nothing (`undefined`, `null`) | `{ id }`, as before                                                                                                                                                   |
+| An `HttpError`                | its body `message` as `reason`, its `status`, its body `code` when set                                                                                                |
+| A `DbError`                   | its message and coded answer — `CONFLICT` 409, `STORE_THROTTLED` 429, `STORE_FAILED` 502, contention 503…                                                             |
+| A validation error            | its message, `status: 400`                                                                                                                                            |
+| Anything else (an `Error`…)   | its message, `status: 500` — also an error that carries a `body` of its own but is no `HttpError`, such as a db-client `ClientError` relaying another server's answer |
+
+The status and code are exactly what the request would answer if the handler threw that error. `reason` is the error's own English message — the text before any translation or `transformErrorBody` rewrite of the request's error bodies. Clients translate by `code`. If your app rewrites 5xx bodies and raw messages must not reach a summary, pass a string instead.
+
+The first report of a row stands; a second `fail()` of the same row is ignored. A 5xx error is logged on the server (topic `moost-db`) with its `cause`, since the request itself answers 201. The log has one line per distinct answer (status, code, message) per run, so a store outage failing every row of a batch logs one line, whether you pass one error object or a fresh one per row.
+
+### A handler that throws mid-run {#aborted}
+
+A `@DbActionTarget()` handler that throws **after it received a batch** answers its partial summary instead of the bare error: `aborted: { status, message }` (the status the error would get as the request's answer: an `HttpError`'s own; a `DbError`'s or a validation error's — such as `409` for a conflict, `503` for contention, `400` for a validation error — since 0.1.180, `500` before; `500` for anything else), the batch it was on in `failed` with the error's message (it may be half-applied) — and, since 0.1.200, its `status` and `code` as for [`fail(id, error)`](#fail) — and every row not reached in `failed` as `"not run"`. Earlier batches stay counted in `processed`. An abort whose status is 5xx is logged on the server (topic `moost-db`) with the error and its `cause`, since the request itself answers 201 (since 0.1.197). An error before the first batch reached the handler — or before the handler started at all, such as an `@InputForm` 400 or a refusing interceptor — stays the request's error.
 
 ### Reading the summary in a materialized handler {#summary}
 
@@ -204,7 +239,7 @@ The errors are the ones a query target answers (`ActionTargetError`, plus 403 fr
 
 - **Do** confirm with a dry run first and pass its `matched` as `expectCount` — the run then fails instead of acting on a different set.
 - **Do** return `target.summary()` (or include it) so the UI can report skipped and failed rows.
-- **Do** catch per-row failures in a `@DbActionTarget()` handler and `target.fail()` them — a thrown error aborts the rest of the run.
+- **Do** catch per-row failures in a `@DbActionTarget()` handler and `target.fail(id, error)` them — a thrown error aborts the rest of the run, and passing the error keeps its `status` and `code` for the UI.
 - **Don't** rely on rows being processed in one transaction — batches commit independently.
 - **Don't** set `onDisabledRows: "reject"` on a `@DbActionTarget()` action — it is ignored (and warned about).
 - **Don't** expect a delegated action (from [`@DbActionsFrom`](./view-actions)) to take a query on the owner's route — it takes it on the view's `queryTarget.url`.
