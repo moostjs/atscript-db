@@ -92,6 +92,8 @@ interface TSourceOpts {
   onClose?: (ids: number[]) => Promise<void>;
   /** The close handler records how many DI scopes are live. */
   scopeSizes?: number[];
+  /** Actions the source's `buildActions()` leaves out. */
+  hide?: readonly string[];
 }
 
 /** A per-request principal — `FOR_EVENT`, resolved by the source's prepareRequest. */
@@ -168,6 +170,10 @@ function defineSource(issues: unknown, prefix: string, opts: TSourceOpts, log: u
   class IssueCtrl extends AsDbController {
     protected override init() {
       constructed++;
+    }
+
+    protected override buildActions() {
+      return super.buildActions().filter((a) => !opts.hide?.includes(a.name));
     }
 
     protected async prepareRequest(ctx: TDbRequestContext) {
@@ -352,6 +358,24 @@ describe("@DbActionsFrom — /meta", () => {
   it("the source decides: a caller its prepareRequest refuses gets no delegated entries", async () => {
     const { get, board } = await boot({ deny: ["availableActions"] });
     expect((await get(`${board}/meta`)).actions.map((a: any) => a.name)).toEqual(["pin"]);
+  });
+
+  it("an action the source's buildActions() hides is not delegated anywhere (since 0.1.200)", async () => {
+    const { get, send, board, source } = await boot({ hide: ["close"] });
+    expect((await get(`${source}/meta`)).actions.map((a: any) => a.name)).toEqual([
+      "comment",
+      "purge",
+    ]);
+    expect((await get(`${board}/meta`)).actions.map((a: any) => a.name)).toEqual([
+      "pin",
+      "comment",
+    ]);
+    const rows = await get(`${board}/query?$actions=true`);
+    expect(actionsByRow(rows)[10]).toEqual(["pin", "comment"]);
+    expect(await get(`${board}/meta/actions?issueId=1`)).toEqual({ actions: ["comment"] });
+    // the delegated query target requires the source to list the action
+    const res = await send("POST", `${board}/delegated-actions/close`, { query: { q: "" } });
+    expect(res.status).toBe(403);
   });
 
   it("the view's applyMetaOverlay never sees (or prunes) delegated entries", async () => {
@@ -653,6 +677,49 @@ describe("@DbActionsFrom — query targets onto a @DbActionTarget source, many b
     expect(res.body.skipped).toEqual(
       extra.filter((id) => id % 5 === 0).map((id) => ({ id: { id }, reason: "already closed" })),
     );
+  });
+});
+
+describe("@DbActionsFrom — a source's fail(id, error) entries (since 0.1.200)", () => {
+  it("reach the view's summary with their status and code", async () => {
+    getMoostInfact()._cleanup();
+    const { issues, board } = await space();
+    const n = ++SEQ;
+    @TableController(issues as never, `fissues${n}`)
+    class FailingSource extends AsDbController {
+      @Post("actions/touch")
+      @DbAction("touch", { label: "Touch", queryTarget: { batchSize: 2 } })
+      async touch(@DbActionTarget() target: TDbActionTarget<{ id: number }>) {
+        for await (const { ids } of target.batches()) {
+          if (ids.some((id) => id.id === 2)) {
+            target.fail(
+              { id: 2 },
+              new HttpError(409, { message: "Row is locked", code: "ROW_LOCKED" }),
+            );
+          }
+        }
+        return target.summary();
+      }
+    }
+    @TableController(board as never, `fboard${n}`)
+    @DbActionsFrom(() => FailingSource, { idMap: { id: "issueId" } })
+    class FailingBoard extends AsDbReadableController {}
+    const { send } = await bootApp(FailingSource, FailingBoard);
+    const res = await send("POST", `/fboard${n}/delegated-actions/touch`, {
+      query: { q: "teamId=b" },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.failed).toEqual([
+      { id: { id: 2 }, reason: "Row is locked", status: 409, code: "ROW_LOCKED" },
+    ]);
+  });
+
+  it("a source handler's error after a batch ran fails the batch's ids with its status", async () => {
+    const { send, board } = await boot({ handlerFails: 4 });
+    const res = await send("POST", `${board}/delegated-actions/close`, {
+      query: { q: "teamId=a" },
+    });
+    expect(res.body.failed).toEqual([{ id: { id: 4 }, reason: "cannot close 4", status: 500 }]);
   });
 });
 

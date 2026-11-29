@@ -1,4 +1,4 @@
-import { DbError } from "@atscript/db";
+import { DbError, type TDbActionTargetSummary } from "@atscript/db";
 import { HttpError } from "@moostjs/event-http";
 
 import { validatorErrorToHttp } from "../http-errors";
@@ -60,22 +60,35 @@ export function targetInvalid(action: string, message: string): ActionTargetErro
   return new ActionTargetError("TARGET_INVALID", action, message);
 }
 
-/** The message of an error a target batch failed with — an HTTP error's body message first. */
-export function errorMessage(error: unknown): string {
-  const message = (error as { body?: { message?: unknown } } | null)?.body?.message;
-  if (typeof message === "string") return message;
-  return error instanceof Error ? error.message : String(error);
-}
+/** One `failed` entry of a target summary. */
+export type TFailedRow = TDbActionTargetSummary["failed"][number];
+
+/** The fields of a `failed` entry an error fills — all but `id`. */
+export type TErrorFailure = Omit<TFailedRow, "id"> & { status: number };
 
 /**
- * The HTTP status of an error a target batch failed with: an HTTP error's own;
- * a `DbError` or validation error's as the request itself would be answered
+ * What a request failing with `error` would answer (since 0.1.200), as a
+ * `failed` entry's `reason` (the message, untranslated), `status` and
+ * `code`: an `HttpError`'s own status, body message and body `code`; a
+ * `DbError`'s or validation error's as the validation interceptor renders it
  * (since 0.1.180 — a unique-index conflict is 409, contention 503; both were
- * 500 before); 500 for anything else.
+ * 500 before); anything else — any other `Error`, even one carrying a `body`
+ * of its own (a client error relaying a remote answer) — 500 with its
+ * message, exactly as the HTTP layer answers it. `aborted` of a run takes
+ * its `status` and `reason`.
  */
-export function errorStatus(error: unknown): number {
+export function errorEntry(error: unknown): TErrorFailure {
   const http =
     error instanceof DbError ? dbErrorToHttp(error) : (validatorErrorToHttp(error) ?? error);
-  const status = (http as { body?: { statusCode?: unknown } } | null)?.body?.statusCode;
-  return typeof status === "number" ? status : 500;
+  if (!(http instanceof HttpError)) {
+    return { reason: error instanceof Error ? error.message : String(error), status: 500 };
+  }
+  const { statusCode, message, code } = http.body as {
+    statusCode: number;
+    message: string;
+    code?: unknown;
+  };
+  return typeof code === "string"
+    ? { reason: message, status: statusCode, code }
+    : { reason: message, status: statusCode };
 }

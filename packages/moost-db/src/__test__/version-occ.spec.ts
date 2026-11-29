@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
+import { DbError } from "@atscript/db";
 import { HttpError } from "@moostjs/event-http";
 
 import { AsDbController } from "../as-db.controller";
+import { AsDbReadableController } from "../as-db-readable.controller";
 import { createMockReadable } from "./test-utils";
 
 // ── Mock table (mirrors as-db.controller.spec.ts shape) ─────────────────────
@@ -416,5 +418,54 @@ describe("AsDbController OCC with a version token (@db.column.version.token)", (
       key: "db.column.version.token",
       value: true,
     });
+  });
+});
+
+// A readable controller whose own write path (an action over a store behind
+// an adapter) was refused as stale calls the same disambiguation (since 0.1.200).
+describe("AsDbReadableController._disambiguateMismatch", () => {
+  class StoreBacked extends AsDbReadableController {
+    staleWrite(data: Record<string, unknown>) {
+      return this._disambiguateMismatch(data, "version");
+    }
+  }
+
+  it("an existing row → 409 VERSION_MISMATCH with its current version", async () => {
+    const table = createMockTable();
+    table.findOne.mockResolvedValue({ id: "u1", name: "Ada", version: 6 });
+    const err = await new StoreBacked(createMockApp(), table).staleWrite({ id: "u1", version: 4 });
+    expect(err).toBeInstanceOf(HttpError);
+    expect(err.body).toMatchObject({
+      statusCode: 409,
+      code: "VERSION_MISMATCH",
+      kind: "version_mismatch",
+      params: { currentVersion: 6 },
+      currentVersion: 6,
+    });
+    expect(table.findOne).toHaveBeenCalledWith(expect.objectContaining({ filter: { id: "u1" } }));
+  });
+
+  it("a missing row → the coded 404", async () => {
+    const table = createMockTable();
+    table.findOne.mockResolvedValue(null);
+    const err = await new StoreBacked(createMockApp(), table).staleWrite({ id: "u1", version: 4 });
+    expect(err.body).toMatchObject({ statusCode: 404, code: "NOT_FOUND", message: "Not found" });
+  });
+
+  it("reads the row the table's recordFilter targets; no identifying field → 404 without a read", async () => {
+    const recordFilter = vi.fn((payload: Record<string, unknown>) => {
+      if (payload.id === undefined) throw new DbError("NOT_FOUND", [{ path: "", message: "none" }]);
+      return { id: payload.id };
+    });
+    const table = createMockTable({ recordFilter });
+    table.findOne.mockResolvedValue({ id: "u1", version: 2 });
+    const ctrl = new StoreBacked(createMockApp(), table);
+    expect((await ctrl.staleWrite({ id: "u1", version: 1 })).body).toMatchObject({
+      currentVersion: 2,
+    });
+    expect(table.findOne).toHaveBeenCalledWith(expect.objectContaining({ filter: { id: "u1" } }));
+    table.findOne.mockClear();
+    expect((await ctrl.staleWrite({ name: "Ada" })).body.statusCode).toBe(404);
+    expect(table.findOne).not.toHaveBeenCalled();
   });
 });

@@ -9,6 +9,7 @@ import type { EventContext } from "@wooksjs/event-core";
 import { withControllerContext, type Moost, type TConsoleBase, type TIsolatedSlot } from "moost";
 
 import { getAtscriptDbMate } from "../mate";
+import type { TFailedRow } from "./action-target-error";
 import { boundTableKey } from "./controller-access";
 import { isAsDbReadableControllerSubclass } from "./controller-registry";
 import { maxIdsOfOpts } from "./current-action";
@@ -389,7 +390,8 @@ export function mapToSourceIds(
 export interface TSourceBatchOutcome {
   processed: number;
   skipped: TSkippedRow[];
-  failed: { id: Record<string, unknown>; reason: string }[];
+  /** The source's own entries, as its summary reported them (`status` / `code` included). */
+  failed: TFailedRow[];
   /**
    * The source's handler started — every argument resolved (its guards, gate,
    * `@InputForm` validation and other pipes passed); it may have changed rows.

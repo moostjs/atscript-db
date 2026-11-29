@@ -7,7 +7,6 @@ import type {
   TDbInsertResult,
   TDbRemoveGuardContext,
   TDbUpdateResult,
-  TDbVersion,
   TDbWriteAction,
   TDbWriteCheckContext,
   TDbWriteGuardContext,
@@ -33,7 +32,7 @@ import { current, Inherit, Inject, Moost, Optional, Param } from "moost";
 
 import { AsDbReadableController } from "./as-db-readable.controller";
 import { TABLE_DEF } from "./decorators";
-import { badRequest, invalidQuery, notFoundError, versionMismatchError } from "./http-errors";
+import { badRequest, invalidQuery, notFoundError } from "./http-errors";
 import { dbErrorToHttp } from "./validation-interceptor";
 
 const SHAPE_MESSAGE = "Expected an object";
@@ -527,41 +526,6 @@ export class AsDbController<
       throw await this._disambiguateMismatch(row, versionColumn!);
     }
     return result;
-  }
-
-  /**
-   * Disambiguates a `matchedCount === 0` result on a CAS-protected write:
-   * returns {@link notFoundError} when the row is genuinely missing,
-   * {@link versionMismatchError} with its current version when it is present
-   * but the supplied version is stale (§6.3). Callers throw the result.
-   *
-   * The row is the one the write targeted (since 0.1.143): the table's
-   * `recordFilter` — the write's own resolution, primary key first — so a
-   * payload carrying the full primary key addresses that row only, never a
-   * different row that merely shares a unique value with the payload.
-   * Tables without it (partial mocks) resolve through {@link resolveRowFilter}.
-   */
-  protected async _disambiguateMismatch(data: unknown, versionColumn: string): Promise<HttpError> {
-    const table = this.table;
-    let filter: FilterExpr | null;
-    if (typeof (table as Partial<typeof table>).recordFilter === "function") {
-      try {
-        filter = table.recordFilter(data as Record<string, unknown>, this._idOpts);
-      } catch (error) {
-        if (!(error instanceof DbError) || error.code === "SPACE_CLOSED") throw error;
-        filter = null; // no identifying fields → nothing to report but a 404
-      }
-    } else {
-      filter = await this.resolveRowFilter(data);
-    }
-    const row = filter
-      ? ((await table.findOne({ filter, controls: {} } as any)) as Record<string, unknown> | null)
-      : null;
-    if (row === null) {
-      return notFoundError();
-    }
-    // a string on a `@db.column.version.token` table (since 0.1.196)
-    return versionMismatchError(row[versionColumn] as TDbVersion);
   }
 
   /**

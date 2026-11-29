@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-extraneous-class -- decorated test containers */
 import { describe, it, expect, beforeAll } from "vite-plus/test";
 import { createAdapter } from "@atscript/db-memory";
-import { Post } from "@moostjs/event-http";
+import { HttpError, Post } from "@moostjs/event-http";
 import { Inherit, getMoostInfact } from "moost";
 
 import { AsDbController } from "../as-db.controller";
@@ -37,7 +37,7 @@ type Hook = ((ids: any[]) => any[]) | undefined;
 
 async function boot(
   hook: Hook,
-  opts: { overlay?: object; throwFirst?: boolean; throwAt?: number } = {},
+  opts: { overlay?: object; throwFirst?: boolean; throwAt?: number; failWith?: unknown } = {},
 ) {
   getMoostInfact()._cleanup();
   const tickets = createAdapter().getTable(RidTicket);
@@ -87,7 +87,7 @@ async function boot(
       for await (const batch of target.batches()) {
         for (const id of batch.ids) {
           if (id.code === "T-NEW") {
-            target.fail(id, "nope");
+            target.fail(id, opts.failWith ?? "nope");
             target.fail(id, "nope again");
           }
         }
@@ -215,6 +215,22 @@ describe("fail() bookkeeping", () => {
       processed: 1,
       skipped: [],
       failed: [{ id: { code: "T-NEW" }, reason: "nope" }],
+    });
+  });
+
+  it("with aliases: an error's entry (status, code) is echoed per request id (since 0.1.200)", async () => {
+    const failWith = new HttpError(409, { message: "Row is locked", code: "ROW_LOCKED" });
+    const send = await boot(aliasTo("T-NEW"), { failWith });
+    const res = await send("actions/failer", { ids: c("ALIAS-1", "T-HOLD", "ALIAS-2") });
+    const entry = { reason: "Row is locked", status: 409, code: "ROW_LOCKED" };
+    expect(res.body).toEqual({
+      matched: 3,
+      processed: 1,
+      skipped: [],
+      failed: [
+        { id: { code: "ALIAS-1" }, ...entry },
+        { id: { code: "ALIAS-2" }, ...entry },
+      ],
     });
   });
 

@@ -807,6 +807,17 @@ export abstract class AsReadableController<
    * @since 0.1.143
    */
   protected resolveMeta(): TMetaResponse | Promise<TMetaResponse> {
+    return this._builtMeta().then((meta) => this.applyMetaOverlay(meta));
+  }
+
+  /**
+   * @internal The cached `/meta` envelope BEFORE {@link applyMetaOverlay} —
+   * built from {@link buildMetaResponse} on first use and rebuilt when
+   * {@link metaCacheKey} or the app's `db.http.path` scope changes. Every
+   * surface that must agree with `/meta` (the DB controller's action lists)
+   * reads it here.
+   */
+  protected _builtMeta(): Promise<TMetaResponse> {
     return this.currentApp().then((app) => {
       ensurePublished(app);
       const scope = httpPathScopeFor(app);
@@ -818,7 +829,7 @@ export abstract class AsReadableController<
         );
         this._metaResponseKey = key;
       }
-      return this.applyMetaOverlay(this._metaResponse);
+      return this._metaResponse;
     });
   }
 
@@ -912,6 +923,16 @@ export abstract class AsReadableController<
    * Discovers `@DbAction*` and `@DbActions`-style class metadata on this
    * controller and produces the `actions` array. Returns `[]` for value-help
    * controllers — see {@link AsValueHelpController#buildMetaResponse}.
+   *
+   * THE list of discoverable actions (since 0.1.200): `/meta.actions`,
+   * `$actions`, `GET /meta/actions…` and a view's `@DbActionsFrom` entries
+   * list only actions whose name it returns, then narrow them per request
+   * (`applyMetaOverlay` / `allowedActions`). Override it to hide an action
+   * from every list at once. It runs when the cached `/meta` envelope is
+   * built — on first use, and again whenever {@link metaCacheKey} or the
+   * app's `db.http.path` scope changes — never per request, and every list
+   * follows that build. Listing only — an action hidden here still runs on
+   * its own route (guard it there).
    */
   protected buildActions(): TDbActionInfo[] {
     return discoverActions(this.constructor as Function, this.app, this.logger).map((e) => e.info);

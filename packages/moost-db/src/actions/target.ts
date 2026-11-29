@@ -22,7 +22,7 @@ import {
 import { asFetchTable, dbActionRowsSlot, seedActionFields } from "./row-cache";
 import { applyActionScope, dbActionOverlaySlot } from "./row-scope";
 import { logServerFault } from "../server-fault";
-import { errorMessage, errorStatus } from "./action-target-error";
+import { errorEntry, type TErrorFailure, type TFailedRow } from "./action-target-error";
 import { actionHandlerStarted } from "./handler-start";
 import { findRowsByIds, identityKey, type TRequestedId } from "./rows-by-id";
 import { judgeRows, useVerdictReason, type TDisabledFn } from "./verdict";
@@ -47,8 +47,21 @@ export interface TDbActionTarget<Row = Record<string, unknown>> {
    * `requiredFields`. Single pass.
    */
   batches(): AsyncIterable<{ ids: Record<string, unknown>[]; rows: Row[] }>;
-  /** Reports a row the handler could not process — listed in {@link summary}. */
-  fail(id: Record<string, unknown>, reason: string): void;
+  /**
+   * Reports a row the handler could not process — listed in {@link summary}'s
+   * `failed`; the first report of an identity stands. `reason` is the text to
+   * report, or (since 0.1.200) the error that failed the row: the entry then
+   * carries the `status`, `code` and message the request itself would be
+   * answered with for that error — an `HttpError` its own status, body
+   * `code` and message; a `DbError` its coded answer (`STORE_THROTTLED` 429,
+   * `CONFLICT` 409, …); any other error 500 with its message. That message
+   * is the error's own English text, never translated or rewritten (a
+   * `transformErrorBody` does not apply): pass a string when raw messages
+   * must not reach a summary; clients translate by `code`. A 5xx error is
+   * logged (topic `moost-db`), once per distinct answer (status, code,
+   * message) and run. No `reason` (`undefined` / `null`) → `{ id }`.
+   */
+  fail(id: Record<string, unknown>, reason: unknown): void;
   /** What happened so far: matched, processed, skipped (by the gate) and failed rows. */
   summary(): TDbActionTargetSummary;
 }
@@ -110,11 +123,13 @@ export function DbActionTarget(): ParameterDecorator {
 /** Shared bookkeeping of both target flavours. */
 class TargetBase {
   readonly skipped: TSkippedRow[] = [];
-  readonly failed: { id: Record<string, unknown>; reason: string }[] = [];
+  readonly failed: TFailedRow[] = [];
   processed = 0;
   /** Identities of every id handed to the handler so far. */
   protected readonly handedKeys = new Set<string>();
   private readonly failedKeys = new Set<string>();
+  /** The 5xx answers (status, code, message) this run logged — see {@link failureOf}. */
+  private readonly loggedFaults = new Set<string>();
 
   constructor(
     readonly kind: "ids" | "query",
@@ -128,13 +143,35 @@ class TargetBase {
    * second `fail()` of the same identity is ignored (the first reason stands),
    * so `failed` and `processed` agree in both modes.
    */
-  fail(id: Record<string, unknown>, reason: string): void {
+  fail(id: Record<string, unknown>, reason: unknown): void {
     const k = identityKey(id);
     if (k !== undefined) {
       if (this.failedKeys.has(k)) return;
       this.failedKeys.add(k);
     }
-    this.failed.push({ id, reason });
+    if (typeof reason === "string") this.failed.push({ id, reason });
+    // No reason given: the entry names the row only (as before 0.1.200).
+    else if (reason === undefined || reason === null) this.failed.push({ id } as TFailedRow);
+    else this.failed.push({ id, ...this.failureOf(reason) });
+  }
+
+  /**
+   * {@link errorEntry} of `error`, logged ({@link logServerFault}, 5xx only)
+   * once per distinct answer of this run: rows failed by the same store
+   * outage — one error object or a fresh one per row — then perhaps the
+   * run's abort, log one line. The request answers a summary, so nothing
+   * else logs it. Only the answer's key is kept, never the error.
+   */
+  protected failureOf(error: unknown): TErrorFailure {
+    const failure = errorEntry(error);
+    if (failure.status >= 500) {
+      const key = JSON.stringify([failure.status, failure.code ?? null, failure.reason]);
+      if (!this.loggedFaults.has(key)) {
+        this.loggedFaults.add(key);
+        logServerFault(this.ctx, error, failure.status);
+      }
+    }
+    return failure;
   }
 
   /**
@@ -260,12 +297,13 @@ class StreamedTarget extends TargetBase implements TDbActionTarget {
    * exactly as the same request of distinct rows would be:
    * - at or after the position the run stopped at: `failed` as `"not run"`;
    * - before it, a row the handler failed itself: its reason;
-   * - before it, the batch the handler held (uncertain): the error's message;
+   * - before it, the batch the handler held (uncertain): the error's entry
+   *   (its message, `status` and `code`);
    * - before it, a row the gate skipped: `skipped`; a row that ran: `processed`.
-   * `aborted` is set.
+   * `aborted` is set; the error is logged as {@link failureOf} does.
    */
   abort(error: unknown): TDbActionTargetSummary {
-    const message = errorMessage(error);
+    const heldFailure = this.failureOf(error);
     const ids = this.source.ids;
     const requests: readonly TRequestedId[] = this.ctx.has(dbActionRequestIdsKey)
       ? this.ctx.get(dbActionRequestIdsKey)
@@ -288,15 +326,15 @@ class StreamedTarget extends TargetBase implements TDbActionTarget {
       const k = identityKey(row.id);
       if (!skippedBy.has(k)) skippedBy.set(k, row);
     }
-    const failed: { id: Record<string, unknown>; reason: string }[] = [];
+    const failed: TFailedRow[] = [];
     const skipped: TSkippedRow[] = [];
     let processed = 0;
     requests.forEach((r, i) => {
       const own = failedBy.get(r.key);
       const skip = skippedBy.get(r.key);
       if (i >= cutoff) failed.push({ id: r.id, reason: "not run" });
-      else if (own) failed.push({ id: r.id, reason: own.reason });
-      else if (held.has(r.key)) failed.push({ id: r.id, reason: message });
+      else if (own) failed.push({ ...own, id: r.id });
+      else if (held.has(r.key)) failed.push({ id: r.id, ...heldFailure });
       else if (skip) skipped.push({ ...skip, id: r.id });
       else if (this.handedKeys.has(r.key)) processed++;
     });
@@ -305,7 +343,7 @@ class StreamedTarget extends TargetBase implements TDbActionTarget {
       processed,
       skipped,
       failed,
-      aborted: { status: errorStatus(error), message },
+      aborted: { status: heldFailure.status, message: heldFailure.reason },
     };
   }
 
@@ -370,8 +408,6 @@ export function abortStreamedTarget(
   if (!(target instanceof StreamedTarget) || target.processed === 0) return undefined;
   const summary = target.abort(error);
   ctx.set(dbActionAbortedKey, summary);
-  // The request answers a partial summary, so nothing else logs the failure.
-  if (summary.aborted) logServerFault(ctx, error, summary.aborted.status);
   return summary;
 }
 

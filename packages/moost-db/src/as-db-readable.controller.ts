@@ -11,6 +11,7 @@ import type {
   TDbActionInfo,
   TDbActionTargetSummary,
   TDbAvailableActions,
+  TDbVersion,
   TFieldMeta,
   TIdResolveOptions,
   TMetaResponse,
@@ -53,12 +54,7 @@ import { registerAsDbReadableController } from "./actions/controller-registry";
 import type { IdValidationSource } from "./actions/id-validation";
 import { discoverRowLevelActions, type TDbActionEnvelope } from "./actions/discover";
 import { augmentRowsWithActions, getCandidate } from "./actions/list-augmenter";
-import {
-  targetInvalid,
-  ActionTargetError,
-  errorMessage,
-  errorStatus,
-} from "./actions/action-target-error";
+import { targetInvalid, ActionTargetError, errorEntry } from "./actions/action-target-error";
 import {
   ACTION_VERDICTS,
   ALLOWED_ACTIONS,
@@ -136,6 +132,7 @@ import {
   notFoundError,
   unknownInsight,
   unknownRelationError,
+  versionMismatchError,
 } from "./http-errors";
 import {
   RelationPredicateGate,
@@ -563,6 +560,8 @@ export class AsDbReadableController<
   private readonly _gateFieldsMemo = new WeakMap<TDbActionEnvelope, ReadonlySet<string>>();
   /** `true` when a subclass overrides {@link allowedActions}. */
   private readonly _hasAllowedActions: boolean;
+  /** Per cached `/meta` envelope, the row / rows-level envelopes it lists — see {@link _listedRowLevelActions}. */
+  private readonly _listedRowLevel = new WeakMap<TMetaResponse, readonly TDbActionEnvelope[]>();
   /** The class's validated `@DbDecorations` (since 0.1.148), `undefined` when none is declared. */
   private readonly _decorations: TDecorationIndex | undefined;
   /** The decoration plumbing of {@link _decorations} — see `DecorationPlanner`. */
@@ -1722,13 +1721,15 @@ export class AsDbReadableController<
 
   /**
    * The subset of the row-level action `names` the caller may run (since
-   * 0.1.145) — what `$actions` and `GET /meta/actions/:id` list from. The
-   * default keeps the names present in the per-request `/meta` envelope
-   * (`applyMetaOverlay` over the cached one), or all of them when
-   * `applyMetaOverlay` is not overridden (no call). Override it to answer
-   * from per-action permission checks without building the whole `/meta`
-   * overlay on every `$actions` read. Runs after {@link prepareRequest}.
-   * Names it returns that are not in `names` are ignored.
+   * 0.1.145) — what `$actions` and `GET /meta/actions/:id` list from.
+   * `names` holds only actions {@link buildActions} lists (since 0.1.200): an
+   * action hidden there is in no action list. The default keeps the names
+   * present in the per-request `/meta` envelope (`applyMetaOverlay` over the
+   * cached one), or all of them when `applyMetaOverlay` is not overridden
+   * (no call). Override it to answer from per-action permission checks
+   * without building the whole `/meta` overlay on every `$actions` read.
+   * Runs after {@link prepareRequest}. Names it returns that are not in
+   * `names` are ignored.
    *
    * @since 0.1.145
    */
@@ -2076,13 +2077,36 @@ export class AsDbReadableController<
     );
   }
 
-  /** Row/rows envelopes narrowed to {@link allowedActions}; no hook call when neither it nor `applyMetaOverlay` is overridden. */
+  /**
+   * The row / rows-level actions this controller lists at all (since
+   * 0.1.200): those the cached `/meta` envelope lists — the names
+   * {@link buildActions} returned when it was built — in `/meta.actions`
+   * order. `$actions`, `GET /meta/actions…` and a view delegating to this
+   * controller start from it, so they always agree with the current
+   * `/meta.actions` (rebuilt with it, never per request).
+   */
+  private async _listedRowLevelActions(
+    rowLevel: readonly TDbActionEnvelope[],
+  ): Promise<readonly TDbActionEnvelope[]> {
+    const meta = await this._builtMeta();
+    let listed = this._listedRowLevel.get(meta);
+    if (!listed) {
+      const names = new Set(meta.actions.map((a) => a.name));
+      listed = rowLevel.filter((e) => names.has(e.info.name));
+      this._listedRowLevel.set(meta, listed);
+    }
+    return listed;
+  }
+
+  /**
+   * The {@link _listedRowLevelActions} narrowed to {@link allowedActions}; no
+   * hook call when neither it nor `applyMetaOverlay` is overridden.
+   */
   private async _resolveAugmentEnvelopes(): Promise<readonly TDbActionEnvelope[] | null> {
-    const rowLevelEnvelopes = discoverRowLevelActions(
-      this.constructor as Function,
-      this.app,
-      this.logger,
-    );
+    const discovered = discoverRowLevelActions(this.constructor as Function, this.app, this.logger);
+    // No row action at all: nothing to list, and no `/meta` build needed to tell.
+    if (discovered.length === 0) return null;
+    const rowLevelEnvelopes = await this._listedRowLevelActions(discovered);
     if (rowLevelEnvelopes.length === 0) return null;
     this._warnScopeWithoutIdentity();
     if (this._overlayIsNoOp && !this._hasAllowedActions) return rowLevelEnvelopes;
@@ -3455,6 +3479,49 @@ export class AsDbReadableController<
   }
 
   /**
+   * The answer to a versioned write that matched no row (since 0.1.200 on
+   * every readable controller; `AsDbController`'s `PUT` / `PATCH` answer
+   * their stale `$cas` writes with it). Call it after a write of your own
+   * (an action, a custom route, a store behind an adapter) was refused as
+   * stale — `matchedCount === 0` under a version precondition — and throw
+   * what it returns: it reads the targeted row again and answers
+   * {@link notFoundError} (the coded 404) when the row is gone, else
+   * {@link versionMismatchError} (409 `VERSION_MISMATCH`) with the row's
+   * current `versionColumn` value as `currentVersion` (a string on a
+   * `@db.column.version.token` table).
+   *
+   * The row is the one the write targeted: a table's `recordFilter` — the
+   * write's own resolution, primary key first — so a payload carrying the
+   * full primary key addresses that row only, never a different row that
+   * merely shares a unique value with the payload; a payload without
+   * identifying fields answers the 404. A readable without `recordFilter` (a
+   * view, a partial mock) resolves the row through {@link resolveRowFilter}.
+   *
+   * The re-read applies no row overlay: call it only for a row the caller
+   * was allowed to write (after your own scope check, or behind the action
+   * gate) — for any other row it reveals whether the row exists and its
+   * current version.
+   */
+  protected async _disambiguateMismatch(data: unknown, versionColumn: string): Promise<HttpError> {
+    const readable = this.readable;
+    const table = readable as Partial<AtscriptDbTable<T>>;
+    let filter: FilterExpr | null;
+    if (typeof table.recordFilter === "function") {
+      try {
+        filter = table.recordFilter(data as Record<string, unknown>, this._idOpts);
+      } catch (error) {
+        if (!(error instanceof DbError) || error.code === "SPACE_CLOSED") throw error;
+        filter = null; // no identifying fields → nothing to report but a 404
+      }
+    } else {
+      filter = await this.resolveRowFilter(data);
+    }
+    const query = { filter, controls: {} } as Uniquery<any, any>;
+    const row = filter ? ((await readable.findOne(query)) as Record<string, unknown> | null) : null;
+    return row === null ? notFoundError() : versionMismatchError(row[versionColumn] as TDbVersion);
+  }
+
+  /**
    * The ONE row `id` addresses, read with `controls`. A hidden unique key is
    * not an identification (since 0.1.134): the id resolves as if that index
    * did not exist. Since 0.1.143 it resolves primary key first, counting
@@ -4256,13 +4323,14 @@ export class AsDbReadableController<
       } else {
         // No source handler started yet: the request fails as the source failed it.
         if (!ran && !outcome.ran) throw outcome.error;
-        const reason = errorMessage(outcome.error);
-        for (const id of outcome.pending ?? []) summary.failed.push({ id, reason });
-        const status = errorStatus(outcome.error);
-        summary.aborted = { status, message: reason };
+        const failure = errorEntry(outcome.error);
+        for (const id of outcome.pending ?? []) summary.failed.push({ id, ...failure });
+        summary.aborted = { status: failure.status, message: failure.reason };
         // The request answers 201, so nothing else logs a source's own failure
         // (an `HttpError` is an answer the source chose or already logged).
-        if (!(outcome.error instanceof HttpError)) logServerFault(current(), outcome.error, status);
+        if (!(outcome.error instanceof HttpError)) {
+          logServerFault(current(), outcome.error, failure.status);
+        }
       }
       for (const id of queue.slice(start + batchSize)) {
         summary.failed.push({ id, reason: "not run" });

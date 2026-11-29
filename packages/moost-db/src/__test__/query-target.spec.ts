@@ -44,6 +44,15 @@ const ISSUES = [
   { id: 5, ticketKey: "T3", status: "open", title: "gamma five", secret: "z" },
 ];
 
+/** A client error relaying a remote answer: an `Error` with an HTTP-like `body`, but no `HttpError`. */
+const remoteError = () =>
+  Object.assign(new Error("Request failed"), {
+    body: { statusCode: 401, message: "Unauthorized", code: "NO_TOKEN" },
+  });
+
+/** A fresh error object per call, all with the same answer (a store outage). */
+const storeOutage = () => new DbError("STORE_FAILED", [{ path: "", message: "down" }]);
+
 const closedRows = (rows: Array<{ status?: string }>) =>
   rows.map((r) => (r.status === "closed" ? "already closed" : false));
 
@@ -73,6 +82,10 @@ interface TBoot {
    * `HttpError` 503; present, its value even if `undefined`.
    */
   failWith?: unknown;
+  /** What the streamed handler reports for row 2 with `fail()` — `"locked"` when the key is absent. */
+  failRow?: unknown;
+  /** The streamed handler fails every row it gets, each with a fresh value from this factory. */
+  failEach?: () => unknown;
   /** Collects the `prepareRequest` contexts of READ (`query`) requests. */
   readContexts?: TDbRequestContext[];
 }
@@ -171,7 +184,10 @@ async function boot(opts: TBoot = {}) {
       let batch = 0;
       for await (const { ids, rows } of target.batches()) {
         handled.push({ action: "stream", ids: rows.map((r) => r.id) });
-        if (ids.some((id) => id.id === 2)) target.fail({ id: 2 }, "locked");
+        if (opts.failEach) for (const id of ids) target.fail(id, opts.failEach());
+        if (ids.some((id) => id.id === 2)) {
+          target.fail({ id: 2 }, "failRow" in opts ? opts.failRow : "locked");
+        }
         if (opts.failOnBatch === batch) {
           throw "failWith" in opts ? opts.failWith : new HttpError(503, "backend down");
         }
@@ -497,6 +513,114 @@ describe("query targets — @DbActionTarget (streamed)", () => {
   });
 });
 
+describe("query targets — fail(id, error) (since 0.1.200)", () => {
+  // The entry carries what the request itself would answer for the error.
+  it.each([
+    [
+      "an HttpError with a code",
+      new HttpError(409, { message: "Row is locked", code: "ROW_LOCKED" }),
+      { reason: "Row is locked", status: 409, code: "ROW_LOCKED" },
+    ],
+    ["an HttpError without one", new HttpError(423, "locked"), { reason: "locked", status: 423 }],
+    [
+      "a throttled store",
+      new DbError("STORE_THROTTLED", [{ path: "", message: "slow down" }]),
+      { reason: "slow down", status: 429, code: "STORE_THROTTLED" },
+    ],
+    [
+      "a unique-index conflict",
+      new DbError("CONFLICT", [{ path: "sku", message: "taken" }]),
+      { reason: "taken", status: 409, code: "CONFLICT" },
+    ],
+    [
+      "a validation error",
+      new ValidatorError([{ path: "qty", message: "Expected number", code: "TYPE" }]),
+      { reason: "qty: Expected number", status: 400 },
+    ],
+    // the message, as the request's own 500 answers it
+    ["any other error", new Error("boom"), { reason: "boom", status: 500 }],
+    // a client error relaying a remote answer is no HttpError: the request
+    // itself would answer it 500 — its `body` is not this server's answer
+    ["an Error carrying a remote body", remoteError(), { reason: "Request failed", status: 500 }],
+  ])("%s", async (_name, failRow, entry) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { query } = await boot({ failRow });
+      const res = await query("stream", "");
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      expect(res.body.processed).toBe(3);
+      expect(res.body.failed).toEqual([{ id: { id: 2 }, ...entry }]);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("a text reason stays as it is — no status, no code", async () => {
+    const { query } = await boot({ failRow: "locked" });
+    expect((await query("stream", "")).body.failed).toEqual([{ id: { id: 2 }, reason: "locked" }]);
+  });
+
+  it.each([undefined, null])(
+    "no reason (%s) names the row only — no 500, no log",
+    async (failRow) => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const { query } = await boot({ failRow });
+        const res = await query("stream", "");
+        expect(res.body.processed).toBe(3);
+        expect(res.body.failed).toEqual([{ id: { id: 2 } }]);
+        expect(Object.keys(res.body.failed[0])).toEqual(["id"]);
+        expect(logged).not.toHaveBeenCalled();
+      } finally {
+        logged.mockRestore();
+      }
+    },
+  );
+
+  it("one log line per distinct 5xx answer, however many error objects carry it", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { send } = await boot({ failEach: storeOutage });
+      const res = await send("stream", { ids: [{ id: 1 }, { id: 2 }, { id: 4 }] });
+      expect(res.body.failed).toEqual(
+        [1, 2, 4].map((id) => ({ id: { id }, reason: "down", status: 502, code: "STORE_FAILED" })),
+      );
+      expect(logged).toHaveBeenCalledTimes(1);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  // The request answers 201, so nothing else would log the error.
+  it("a 5xx error failing a row and then aborting the run logs once; a 4xx one is not", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const cause = new Error("upstream answered: maintenance window");
+      const down = new DbError("STORE_FAILED", [{ path: "", message: "down" }], undefined, {
+        cause,
+      });
+      // the same error fails row 2 and aborts the run on the next batch
+      const failed = await boot({ failRow: down, failOnBatch: 1, failWith: down });
+      const res = await failed.query("stream", "status=open");
+      expect(res.body.failed[0]).toEqual({
+        id: { id: 2 },
+        reason: "down",
+        status: 502,
+        code: "STORE_FAILED",
+      });
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(String(logged.mock.calls[0][0])).toContain("upstream answered: maintenance window");
+
+      logged.mockClear();
+      const refused = await boot({ failRow: new HttpError(409, "taken") });
+      expect((await refused.query("stream", "")).body.failed[0].status).toBe(409);
+      expect(logged).not.toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+});
+
 describe("query targets — discovery", () => {
   it("@DbActionTarget mixed with @DbActionIDs is dropped; queryTarget on a row action is dropped", async () => {
     getMoostInfact()._cleanup();
@@ -600,10 +724,30 @@ describe("query targets — a streamed handler failing mid-run", () => {
       skipped: [],
       failed: [
         { id: { id: 2 }, reason: "locked" },
-        { id: { id: 4 }, reason: "backend down" },
-        { id: { id: 5 }, reason: "backend down" },
+        // the held batch carries the error's answer (since 0.1.200)
+        { id: { id: 4 }, reason: "backend down", status: 503 },
+        { id: { id: 5 }, reason: "backend down", status: 503 },
       ],
       aborted: { status: 503, message: "backend down" },
+    });
+  });
+
+  it("the held batch's entries carry the error's code; an earlier fail(id, error) keeps its own", async () => {
+    const throttled = new DbError("STORE_THROTTLED", [{ path: "", message: "slow down" }]);
+    const { query } = await boot({
+      failOnBatch: 1,
+      failWith: throttled,
+      failRow: new HttpError(409, { message: "Row is locked", code: "ROW_LOCKED" }),
+    });
+    const res = await query("stream", "status=open");
+    expect(res.body).toMatchObject({
+      processed: 1,
+      failed: [
+        { id: { id: 2 }, reason: "Row is locked", status: 409, code: "ROW_LOCKED" },
+        { id: { id: 4 }, reason: "slow down", status: 429, code: "STORE_THROTTLED" },
+        { id: { id: 5 }, reason: "slow down", status: 429, code: "STORE_THROTTLED" },
+      ],
+      aborted: { status: 429, message: "slow down" },
     });
   });
 
@@ -633,6 +777,8 @@ describe("query targets — a streamed handler failing mid-run", () => {
       400,
     ],
     ["any other error", new Error("boom"), 500],
+    // not an HttpError: its remote `body` is not this request's answer (since 0.1.200)
+    ["an Error carrying a remote body", remoteError(), 500],
   ])("aborted.status of %s", async (_name, failWith, status) => {
     const { query } = await boot({ failOnBatch: 0, failWith });
     const res = await query("stream", "status=open");
