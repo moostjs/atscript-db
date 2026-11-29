@@ -5,6 +5,7 @@ import type {
   TDbActionLevel,
   TDbActionIntent,
   TDbActionProcessor,
+  TDbActionTargetSummary,
   TMetaResponse,
 } from "../index";
 
@@ -51,5 +52,21 @@ describe("@atscript/db action types — public surface", () => {
     expectTypeOf<TDbActionInfo["promptText"]>().toEqualTypeOf<
       string | [string, string] | undefined
     >();
+  });
+
+  it("TDbActionTargetSummary.failed entries narrow by `status` without a cast", () => {
+    const entries: TDbActionTargetSummary["failed"] = [
+      { id: { id: 1 } },
+      { id: { id: 1 }, reason: "not run" },
+      { id: { id: 1 }, reason: "busy", status: 429, code: "STORE_THROTTLED" },
+      // @ts-expect-error — an entry with a `status` always carries its `reason`
+      { id: { id: 1 }, status: 500 },
+    ];
+    for (const e of entries) {
+      if (e.status !== undefined) {
+        expectTypeOf(e).toMatchTypeOf<{ reason: string; status: number }>();
+        expectTypeOf(e.code).toEqualTypeOf<string | undefined>();
+      } else expectTypeOf(e.reason).toEqualTypeOf<string | undefined>();
+    }
   });
 });

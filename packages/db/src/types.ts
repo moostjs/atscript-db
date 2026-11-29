@@ -563,22 +563,26 @@ export interface TDbActionTargetSummary {
   matched: number;
   processed: number;
   skipped: { id: Record<string, unknown>; reason?: string }[];
-  failed: {
-    id: Record<string, unknown>;
-    reason: string;
-    /**
-     * The row was failed by an error (since 0.1.200) — one the handler passed
-     * to `fail()`, or the error that aborted the run while the handler held
-     * the row: the HTTP status a request failing with it would answer (an
-     * `HttpError`'s own; a `DbError`'s or validation error's coded answer;
-     * 500 for any other error), and that answer's machine code
-     * (`STORE_THROTTLED`, `CONFLICT`, …) when it has one. `reason` is then
-     * the error's own (English) message — translate by `code`. Absent for a
-     * text reason and for `"not run"`.
-     */
-    status?: number;
-    code?: string;
-  }[];
+  failed: (
+    | { id: Record<string, unknown>; reason?: string; status?: undefined; code?: undefined }
+    | {
+        id: Record<string, unknown>;
+        reason: string;
+        /**
+         * The row was failed by an error (since 0.1.200) — one the handler passed
+         * to `fail()`, or the error that aborted the run while the handler held
+         * the row: the HTTP status a request failing with it would answer (an
+         * `HttpError`'s own; a `DbError`'s or validation error's coded answer;
+         * 500 for any other error), and that answer's machine code
+         * (`STORE_THROTTLED`, `CONFLICT`, …) when it has one. `reason` is then
+         * the error's own (English) message — translate by `code`. A text
+         * reason, no reason and `"not run"` are the other member, without it:
+         * `status !== undefined` tells them apart.
+         */
+        status: number;
+        code?: string;
+      }
+  )[];
   /**
    * The run stopped early: a batch failed after an earlier batch had run
    * (those stay applied). Its ids, and every id not reached, are in

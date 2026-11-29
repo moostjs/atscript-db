@@ -151,7 +151,7 @@ class TargetBase {
     }
     if (typeof reason === "string") this.failed.push({ id, reason });
     // No reason given: the entry names the row only (as before 0.1.200).
-    else if (reason === undefined || reason === null) this.failed.push({ id } as TFailedRow);
+    else if (reason === undefined || reason === null) this.failed.push({ id });
     else this.failed.push({ id, ...this.failureOf(reason) });
   }
 

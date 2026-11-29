@@ -16,7 +16,7 @@ import { DbAction, DbActionTarget, perRow, type TDbActionTarget } from "@atscrip
 })
 async close(@DbActionTarget() target: TDbActionTarget<Issue>) {
   for await (const { ids } of target.batches()) await closeAll(ids);
-  return target.summary(); // { matched, processed, skipped[{id,reason?}], failed[{id,reason,status?,code?}] }
+  return target.summary(); // { matched, processed, skipped[{id,reason?}], failed[{id,reason?} | {id,reason,status,code?}] }
 }
 ```
 

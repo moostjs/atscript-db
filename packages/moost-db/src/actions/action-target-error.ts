@@ -64,7 +64,7 @@ export function targetInvalid(action: string, message: string): ActionTargetErro
 export type TFailedRow = TDbActionTargetSummary["failed"][number];
 
 /** The fields of a `failed` entry an error fills — all but `id`. */
-export type TErrorFailure = Omit<TFailedRow, "id"> & { status: number };
+export type TErrorFailure = Omit<Extract<TFailedRow, { status: number }>, "id">;
 
 /**
  * What a request failing with `error` would answer (since 0.1.200), as a

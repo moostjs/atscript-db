@@ -6,6 +6,12 @@ outline: deep
 
 Changes that need action or attention when you upgrade. Each entry links to the page that documents the current behavior.
 
+## 0.1.201 {#v0-1-201}
+
+### Types
+
+- **`TDbActionTargetSummary.failed[]` entries are a union** (`@atscript/db`, re-exported by `@atscript/db-client`): `{ id; reason?: string }` for a text reason, no reason or `"not run"`, and `{ id; reason: string; status: number; code?: string }` for a row failed by an error. `if (entry.status !== undefined)` narrows to the second, with `reason` a `string`, without a cast. `reason` was typed as always present, although `fail(id, undefined)` (or `null`) answers `{ id }`. **Affected:** code that reads `entry.reason` as a `string` without checking it. See [Query targets](/http/client#query-targets).
+
 ## 0.1.200 {#v0-1-200}
 
 ### New
