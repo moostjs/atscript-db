@@ -988,6 +988,13 @@ export interface TDbFieldMeta {
    * `priority = x * 100 + rank` would otherwise give back a hidden `rank`).
    */
   computed?: { operands: readonly string[]; via: readonly string[] };
+  /**
+   * A host-computed view field (`@db.compute.host`, since 0.1.205): no
+   * column (`ignored` is `true`) — the host serving the view fills it after
+   * the read. `inputs` are the view fields it reads (empty for a bare
+   * marker), which list every field whose data the value may reveal.
+   */
+  hostComputed?: { inputs: readonly string[] };
 }
 
 // ── Value Formatters ─────────────────────────────────────────────────────

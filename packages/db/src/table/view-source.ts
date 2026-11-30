@@ -103,7 +103,7 @@ interface TSourceIndex {
   columnMap: Map<string, string>;
   /** The overrides a document applies — top-level only ({@link columnOverrideApplies}). */
   documentColumnMap: Map<string, string>;
-  /** Paths without storage: `@db.ignore` fields and navigation relations. */
+  /** Paths without storage: `@db.ignore` and `@db.compute.host` fields, navigation relations. */
   unstored: Set<string>;
   /**
    * Outermost JSON-stored paths (`@db.json` objects and arrays) — arrays and
@@ -148,7 +148,13 @@ function sourceIndex(type: TAtscriptAnnotatedType): TSourceIndex {
           idx.columnMap.set(path, column);
           if (columnOverrideApplies(path, true)) idx.documentColumnMap.set(path, column);
         }
-        if (metadata.has("db.ignore") || isNavRelation(metadata)) idx.unstored.add(path);
+        if (
+          metadata.has("db.ignore") ||
+          metadata.has("db.compute.host") ||
+          isNavRelation(metadata)
+        ) {
+          idx.unstored.add(path);
+        }
         if (metadata.has("db.column.derived") && fieldType.ref?.field) {
           idx.derived.set(path, fieldType.ref.field);
         }
@@ -243,7 +249,7 @@ export function sourceFieldMetadata(
  *
  * A path the type does not declare resolves to itself — the database
  * reports the unknown column, as before.
- * @throws for a path without storage (`@db.ignore`, a navigation relation,
+ * @throws for a path without storage (`@db.ignore`, `@db.compute.host`, a navigation relation,
  *   or inside one), and — relational — for a path inside an `@db.encrypted` field.
  */
 export function resolveViewSource(
@@ -269,7 +275,7 @@ export function resolveViewSource(
   const unstored = selfOrAncestor(logicalPath, idx.unstored);
   if (unstored !== undefined) {
     throw new Error(
-      `"${logicalPath}" has no column — "${unstored}" is @db.ignore or a navigation relation`,
+      `"${logicalPath}" has no column — "${unstored}" is @db.ignore, host-computed or a navigation relation`,
     );
   }
   const jsonRoot = selfOrAncestor(logicalPath, idx.jsonRoots);

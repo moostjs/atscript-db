@@ -1,6 +1,8 @@
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 
 import { AtscriptDbView } from "../table/db-view";
+import { readsThrough, readThroughRefusal } from "../table/view-read-through";
+import { isViewType } from "../rel/relation-helpers";
 import { aliasTargetOf } from "../shared/alias-target";
 import type { AtscriptDbReadable } from "../table/db-readable";
 import type { BaseDbAdapter } from "../base-adapter";
@@ -556,7 +558,10 @@ export class SchemaSync {
       // A @db.alias type names a join scope inside view definitions — never
       // an object to sync (a namespace of models may list it).
       if (aliasTargetOf(type)) continue;
-      const readable = this.space.get(type);
+      // A view the space refuses to read through stays in: pre-flight reports it
+      const readable = isViewType(type)
+        ? this.space._getViewUnchecked(type)
+        : this.space.getTable(type);
       if (readable.isView) {
         const view = readable as AtscriptDbView;
         if (view.isExternal) {
@@ -1076,8 +1081,13 @@ export class SchemaSync {
       // A tracked view is recreated with what the run changes under it — a
       // managed view it recreates, or (since 0.1.205) a table it rebuilds or
       // retypes a read column of: its snapshot embeds no upstream definition,
-      // this rule does
-      if (trackedNames.has(view.tableName) && !plan.isRenamed && !plan.definitionChanged) {
+      // this rule does. A view read through its entry has no object to recreate.
+      if (
+        trackedNames.has(view.tableName) &&
+        !plan.isRenamed &&
+        !plan.definitionChanged &&
+        !readsThrough(view)
+      ) {
         const sources = viewSources.get(view.tableName)!;
         const upstream = viewCascadeSources(view, sources, recreatedViews, rebuilt);
         if (upstream.length > 0) plan.upstreamRecreated = upstream;
@@ -1663,20 +1673,26 @@ export class SchemaSync {
           `A physical table "${view.tableName}" exists where managed view "${view.tableName}" is declared — drop or rename it`,
         );
       }
-      // An aggregate the adapter does not render (`aggregateFns()`)
-      const fns = view.dbAdapter.aggregateFns();
-      for (const col of view.getViewColumnMappings()) {
-        if (col.aggFn && !fns.has(col.aggFn as TDbAggregateFn)) {
-          addRefusal(
-            refusals,
-            view.tableName,
-            `View "${view.tableName}" field "${col.viewPath}": aggregate "${col.aggFn}" is not supported by this adapter (aggregateFns())`,
-          );
+      if (readsThrough(view)) {
+        // No native views: read through the entry table — projection views only
+        const refusal = readThroughRefusal(view);
+        if (refusal !== undefined) addRefusal(refusals, view.tableName, refusal);
+      } else {
+        // An aggregate the adapter does not render (`aggregateFns()`)
+        const fns = view.dbAdapter.aggregateFns();
+        for (const col of view.getViewColumnMappings()) {
+          if (col.aggFn && !fns.has(col.aggFn as TDbAggregateFn)) {
+            addRefusal(
+              refusals,
+              view.tableName,
+              `View "${view.tableName}" field "${col.viewPath}": aggregate "${col.aggFn}" is not supported by this adapter (aggregateFns())`,
+            );
+          }
         }
-      }
-      // A computed column / first-row join the adapter does not render (`viewCapabilities()`)
-      for (const problem of view.viewCapabilityProblems()) {
-        addRefusal(refusals, view.tableName, problem);
+        // A computed column / first-row join the adapter does not render (`viewCapabilities()`)
+        for (const problem of view.viewCapabilityProblems()) {
+          addRefusal(refusals, view.tableName, problem);
+        }
       }
       // A source that is neither in the inventory nor in the database
       for (const source of viewSourceRefs(view).keys()) {

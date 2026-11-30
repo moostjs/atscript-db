@@ -55,20 +55,24 @@ describe("MemoryAdapter — schema sync drops and existence", () => {
     expect(seq.insertedId).toBe(1);
   });
 
-  it("drops a removed view and recreates it", async () => {
+  // Since 0.1.205 a managed view is read through its entry table: sync tracks
+  // it (and untracks it when removed) but has no object to create or drop.
+  it("tracks a read-through view in and out without creating or dropping an object", async () => {
     const db = createTestSpace();
     const sync = new SchemaSync(db);
     const first = await sync.run([User, AdultUser], { force: true });
-    expect(first.entries.find((e) => e.name === "adult_users")?.status).toBe("create");
-    expect(await db.getAdapter(AdultUser).tableExists!()).toBe(true);
+    expect(first.entries.find((e) => e.name === "adult_users")?.status).toBe("in-sync");
+    await db.getTable(User).insertMany([user({ id: "a", age: 30 }), user({ id: "k", age: 9 })]);
+    expect(await db.getView(AdultUser).findMany({ filter: {}, controls: {} })).toEqual([
+      { id: "a", name: "N" },
+    ]);
 
     const removed = await sync.run([User], { force: true });
     expect(removed.entries.find((e) => e.name === "adult_users")?.status).toBe("drop");
-    expect(await db.getAdapter(AdultUser).tableExists!()).toBe(false);
 
     const readded = await sync.run([User, AdultUser], { force: true });
-    expect(readded.entries.find((e) => e.name === "adult_users")?.status).toBe("create");
-    expect(await db.getAdapter(AdultUser).tableExists!()).toBe(true);
+    expect(readded.entries.find((e) => e.name === "adult_users")?.status).toBe("in-sync");
+    expect(await db.getAdapter(User).getObjectKind!("adult_users")).toBeUndefined();
   });
 
   it("every adapter of a space serves one table per name; separate spaces do not share", async () => {
@@ -87,12 +91,8 @@ describe("MemoryAdapter — schema sync drops and existence", () => {
     await db.dropTableByName("never_created");
     await db.dropViewByName("never_created");
     await db.getAdapter(User).ensureTable();
-    await db.getAdapter(AdultUser).ensureTable();
     await expect(db.dropViewByName("users")).rejects.toThrow(
       'Cannot drop view "users": it is a table',
-    );
-    await expect(db.dropTableByName("adult_users")).rejects.toThrow(
-      'Cannot drop table "adult_users": it is a view',
     );
   });
 

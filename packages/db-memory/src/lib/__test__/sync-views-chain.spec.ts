@@ -1,76 +1,51 @@
-import { DbSpace } from "@atscript/db";
 import { SchemaSync } from "@atscript/db/sync";
 import { describe, it, expect, beforeAll } from "vite-plus/test";
 
-import { MemoryAdapter } from "../memory-adapter";
-import { prepareFixtures } from "./test-utils";
+import { createTestSpace, prepareFixtures } from "./test-utils";
 
-// Views over views on the memory adapter (since 0.1.141): views hold no rows
-// here, but schema sync orders them upstream-first, tracks their sources and
-// drops dependents first — the same plan every adapter gets.
+// Views over views, join aliases and renamed columns on the memory adapter:
+// memory has no native views (since 0.1.205) — it reads a projection view
+// through its entry table and refuses every other view, in sync pre-flight
+// and when the space hands it out, with one message. (Before, sync created
+// them and every read returned no rows.)
 
 let fx: Record<string, any>;
-
-class SpyAdapter extends MemoryAdapter {
-  static drops: string[] = [];
-  override async dropViewByName(name: string): Promise<void> {
-    SpyAdapter.drops.push(name);
-    return super.dropViewByName(name);
-  }
-}
 
 beforeAll(async () => {
   await prepareFixtures();
   fx = await import("./fixtures/view-chain.as");
 });
 
-describe("MemoryAdapter — views over views", () => {
-  it("creates views upstream-first, records them as views and lists view sources in dependsOn", async () => {
-    const db = new DbSpace(() => new SpyAdapter());
+const refusal = (view: string, problem: string) =>
+  `View "${view}": MemoryAdapter has no native views, so the view is read through its entry table — that works for projection views only (no joins, aggregates, computed columns or renamed fields): ${problem}`;
+
+describe("MemoryAdapter — views that need a view engine", () => {
+  it("sync pre-flight refuses each with the read-through message, and creates nothing", async () => {
+    const db = createTestSpace();
     const result = await new SchemaSync(db).run(
       [fx.VcParisPeople, fx.VcPeopleDepts, fx.VcStaff, fx.VcPeople, fx.VcDepartment, fx.VcEmployee],
-      { force: true },
+      { force: true, onError: "silent" },
     );
-    expect(result.status).toBe("synced");
-    expect(result.entries.filter((e) => e.viewType).map((e) => e.name)).toEqual([
-      "vc_people",
-      "vc_people_depts",
-      "vc_paris_people",
-      "vc_staff",
+    expect(result.status).toBe("refused");
+    const errors = (name: string) => result.entries.find((e) => e.name === name)!.errors;
+    expect(errors("vc_people")).toEqual([
+      refusal("vc_people", `"name" is a renamed field — it reads "vc_employees.full_name"`),
     ]);
-    const entry = (name: string) => result.entries.find((e) => e.name === name)!;
-    expect(entry("vc_people_depts").dependsOn).toEqual(["vc_departments", "vc_people"]);
-    expect(entry("vc_paris_people").dependsOn).toEqual(["vc_people_depts"]);
-    expect(entry("vc_staff").dependsOn).toEqual(["vc_departments", "vc_employees"]);
-    expect(await db.getAdapter(fx.VcParisPeople).getObjectKind!("vc_paris_people")).toBe("view");
-    expect(await db.getAdapter(fx.VcParisPeople).getObjectKind!("vc_people")).toBe("view");
+    expect(errors("vc_people_depts")).toEqual([
+      refusal("vc_people_depts", `its entry "vc_people" is a view, not a table`),
+    ]);
+    expect(errors("vc_paris_people")).toEqual([
+      refusal("vc_paris_people", `its entry "vc_people_depts" is a view, not a table`),
+    ]);
+    expect(errors("vc_staff")).toEqual([refusal("vc_staff", `it joins "VcManager"`)]);
+    expect(await db.getAdapter(fx.VcEmployee).tableExists!()).toBe(false);
   });
 
-  it("refuses a view whose source view left the inventory, and drops removed views dependents-first", async () => {
-    const db = new DbSpace(() => new SpyAdapter());
-    const sync = new SchemaSync(db);
-    await sync.run(
-      [fx.VcEmployee, fx.VcDepartment, fx.VcPeople, fx.VcPeopleDepts, fx.VcParisPeople],
-      {
-        force: true,
-      },
+  it("the space refuses them when first got, with the same message", () => {
+    const db = createTestSpace();
+    expect(() => db.getView(fx.VcStaff)).toThrow(refusal("vc_staff", `it joins "VcManager"`));
+    expect(() => db.get(fx.VcCityCounts)).toThrow(
+      refusal("vc_city_counts", `"people" is an aggregate (@db.agg.count)`),
     );
-
-    const refused = await sync.run(
-      [fx.VcEmployee, fx.VcDepartment, fx.VcPeopleDepts, fx.VcParisPeople],
-      {
-        force: true,
-      },
-    );
-    expect(refused.status).toBe("refused");
-    expect(refused.entries.find((e) => e.name === "vc_people")!.errors[0]).toContain(
-      'Cannot drop view "vc_people": it is still referenced by view "vc_people_depts"',
-    );
-
-    SpyAdapter.drops = [];
-    const dropped = await sync.run([fx.VcEmployee, fx.VcDepartment], { force: true });
-    expect(dropped.status).toBe("synced");
-    expect(SpyAdapter.drops).toEqual(["vc_paris_people", "vc_people_depts", "vc_people"]);
-    expect(await db.getAdapter(fx.VcEmployee).getObjectKind!("vc_people")).toBeUndefined();
   });
 });

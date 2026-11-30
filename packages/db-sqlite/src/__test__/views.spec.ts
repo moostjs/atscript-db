@@ -66,6 +66,15 @@ async function rows(type: unknown): Promise<Array<Record<string, unknown>>> {
   return found as Array<Record<string, unknown>>;
 }
 
+describe("SQLite views — native view objects", () => {
+  // Since 0.1.205 a backend without native views reads a managed view
+  // through its entry table; SQLite keeps its own `CREATE VIEW` objects.
+  it("supports native views, so each view keeps its own adapter (no read-through)", () => {
+    expect(new SqliteAdapter(driver).supportsNativeViews()).toBe(true);
+    expect(space.getView(fx.SvOrdersLeft).dbAdapter).toBeInstanceOf(SqliteAdapter);
+  });
+});
+
 describe("SQLite views — physical source columns", () => {
   it("reads flattened and renamed source columns, and expands an object field", async () => {
     expect(await rows(fx.SvCustomerList)).toEqual([

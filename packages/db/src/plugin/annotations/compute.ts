@@ -1,4 +1,4 @@
-import { AnnotationSpec, isPrimitive, isRef, annotationExample } from "@atscript/core";
+import { AnnotationSpec, isPrimitive, isProp, isRef, annotationExample } from "@atscript/core";
 import type {
   AtscriptDoc,
   SemanticExprItemNode,
@@ -10,14 +10,18 @@ import type {
 
 import {
   annotationTarget,
+  effectiveAnnotationNames,
   getDbTableOwner,
   getTypeFields,
+  isViewField,
   primitiveBaseType,
   validateExclusiveWith,
 } from "../../shared/annotation-utils";
+import { NUMBER_FORMAT_DB_KEYS } from "../../shared/consts";
 import { AGG_ANNOTATIONS } from "../../query/aggregate-fns";
 import { numericTypeProblem } from "../../shared/numeric-operand";
 import { validateQueryScope } from "../../shared/validation-utils";
+import { isNavProp, viewFieldSeals } from "../../shared/view-validation";
 import { fieldScopes, viewHavingScope } from "../lsp-scopes";
 
 /** What a `@db.compute` field cannot also carry (VC1). */
@@ -45,6 +49,7 @@ function isPlainNumber(prop: SemanticNode, doc: AtscriptDoc): boolean {
  */
 function operandProblem(prop: SemanticNode, doc: AtscriptDoc): string | undefined {
   if (prop.countAnnotations("db.ignore") > 0) return "is @db.ignore'd";
+  if (prop.countAnnotations("db.compute.host") > 0) return "is host-computed (no column)";
   if (computeArg(prop)) return undefined; // typed `number` by its own @db.compute
   const def = prop.getDefinition();
   // resolved where it is written — an inherited operand may be another file
@@ -173,31 +178,179 @@ function validateCompute(token: Token, args: Token[], doc: AtscriptDoc): TMessag
   return errors;
 }
 
+/**
+ * The `db.*` keys a host-computed field may carry besides its own (H4): what
+ * a UI formats the value with. Every other `db.*` and `@meta.id` describe a
+ * column, which the field does not have.
+ */
+const HOST_DISPLAY_KEYS: ReadonlySet<string> = new Set([
+  "db.compute.host",
+  ...NUMBER_FORMAT_DB_KEYS,
+]);
+
+/**
+ * Why `path` cannot be an input of a host-computed field of `view`, or
+ * `undefined` when it can (H5): a field path of the view (inherited fields
+ * included) with a column the host can read — not host-computed, not
+ * `@db.ignore`, not a navigation field, not `@db.writeOnly` (its own or the
+ * seal of the source it reads), not inside a value stored as one column (a
+ * `@db.json` or `@db.encrypted` object): the whole field is the input. (A path
+ * through an array does not resolve — "not a field".)
+ */
+function hostInputProblem(view: SemanticNode, path: string, doc: AtscriptDoc): string | undefined {
+  const segments = path.split(".");
+  const field = getTypeFields(view, doc)?.get(segments[0]);
+  if (!field || (segments.length > 1 && !doc.unwindType(view.id!, segments))) {
+    return `is not a field of "${view.id}"`;
+  }
+  for (let i = 1; i <= segments.length; i++) {
+    const node = i === 1 ? field : doc.unwindType(view.id!, segments.slice(0, i))?.node;
+    if (!node || !isProp(node)) continue;
+    if (node.countAnnotations("db.compute.host") > 0) return "is host-computed itself";
+    if (node.countAnnotations("db.ignore") > 0) return "is @db.ignore'd (no column)";
+    if (isNavProp(node)) return "is a navigation field";
+    const seals = i === 1 ? viewFieldSeals(node, doc.declaringDoc(node, doc)) : undefined;
+    if (node.countAnnotations("db.writeOnly") > 0 || seals?.writeOnly) {
+      return "is @db.writeOnly (a sealed value cannot be read)";
+    }
+    if (i === segments.length) break;
+    // An ancestor stored as one value has no column per leaf
+    const stored =
+      node.countAnnotations("db.json") > 0
+        ? "@db.json"
+        : node.countAnnotations("db.encrypted") > 0 || seals?.encrypted
+          ? "@db.encrypted"
+          : undefined;
+    if (stored) {
+      const whole = segments.slice(0, i).join(".");
+      return `is inside the ${stored} field "${whole}", stored as one value; name the whole field ('${whole}')`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * H1–H6 of one `@db.compute.host` line (see the spec's description); H7, a
+ * view field reading an upstream view's host field, is `validateViewInterface`'s.
+ */
+function validateComputeHost(token: Token, args: Token[], doc: AtscriptDoc): TMessages {
+  const errors: TMessages = [];
+  const prop = annotationTarget(token, doc);
+  if (!prop) return errors;
+  const field = prop.id ?? "field";
+  const error = (message: string, range = token.range) =>
+    errors.push({ message, severity: 1, range });
+
+  // H1: a top-level field of a view interface — not a table, not a nested object
+  if (!isViewField(prop)) {
+    error("@db.compute.host is only valid on a top-level field of a @db.view");
+    return errors;
+  }
+  const view = getDbTableOwner(token, doc)!;
+  const lines = (prop.annotations ?? []).filter((a) => a.name === "db.compute.host");
+  const at = lines.findIndex((a) => a.token === token);
+  // Reported once per field, by its first line
+  if (at <= 0) {
+    // H2: optional — rows from the database never carry it
+    if (!prop.has("optional")) {
+      error(
+        `Field "${field}" is host-computed and must be optional (${field}?: …) — the database never returns it`,
+      );
+    }
+    // H4: display annotations only (H3 — no column — is implied)
+    for (const name of effectiveAnnotationNames(prop, doc)) {
+      if (name === "meta.id" || (name.startsWith("db.") && !HOST_DISPLAY_KEYS.has(name))) {
+        error(
+          `@db.compute.host cannot coexist with @${name} — a host-computed field has no column`,
+        );
+      }
+    }
+  }
+  const input = args[0];
+  if (!input) {
+    // H6: a bare line declares no inputs — it stands alone
+    if (lines.length > 1) {
+      error("A bare @db.compute.host declares no inputs — it cannot be combined with inputs");
+    }
+    return errors;
+  }
+  // H6: no input repeated
+  if (lines.slice(0, Math.max(at, 0)).some((a) => a.args[0]?.text === input.text)) {
+    error(`@db.compute.host input '${input.text}' is listed twice`, input.range);
+    return errors;
+  }
+  // H5: an own column-backed field of the view
+  const why = hostInputProblem(view, input.text, doc);
+  if (why) {
+    error(
+      `@db.compute.host input '${input.text}' ${why} — inputs are column-backed fields of this view`,
+      input.range,
+    );
+  }
+  return errors;
+}
+
 export const dbComputeAnnotations: TAnnotationsTree = {
-  compute: new AnnotationSpec({
-    description: annotationExample(
-      "Declares a **computed view column** (since 0.1.147): closed arithmetic over the view's own " +
-        "fields — dimensions, aggregates, first-row-join fields and other computed fields — " +
-        "evaluated by the database, so the column sorts, filters and pages like any other.\n\n" +
-        "Grammar: `+ - * /`, unary `-`, parentheses, numeric literals, `coalesce(a, b, …)`. " +
-        "Every value is a double (`7 / 2 = 3.5`); a NULL operand yields NULL; division by zero " +
-        "yields NULL — so an expression with `/` or an optional operand needs an optional field.",
-      "@db.agg.count 'id', `Issue.status = 'open'`",
-      "openCount: Issue.id",
-      "",
-      "@db.compute `openCount * 10 + coalesce(oldestSeverity, 0)`",
-      "rank: number",
-    ),
-    nodeType: ["prop"],
-    passedWhenReferred: false,
-    argument: {
-      name: "expression",
-      type: "expr",
-      description:
-        "Arithmetic over the view's own fields (unqualified): `+ - * /`, unary `-`, parentheses, " +
-        "numbers, `coalesce(a, b, …)`.",
-      fieldScope: fieldScopes.compute,
-    },
-    validate: validateCompute,
-  }),
+  compute: {
+    $self: new AnnotationSpec({
+      description: annotationExample(
+        "Declares a **computed view column** (since 0.1.147): closed arithmetic over the view's own " +
+          "fields — dimensions, aggregates, first-row-join fields and other computed fields — " +
+          "evaluated by the database, so the column sorts, filters and pages like any other.\n\n" +
+          "Grammar: `+ - * /`, unary `-`, parentheses, numeric literals, `coalesce(a, b, …)`. " +
+          "Every value is a double (`7 / 2 = 3.5`); a NULL operand yields NULL; division by zero " +
+          "yields NULL — so an expression with `/` or an optional operand needs an optional field.",
+        "@db.agg.count 'id', `Issue.status = 'open'`",
+        "openCount: Issue.id",
+        "",
+        "@db.compute `openCount * 10 + coalesce(oldestSeverity, 0)`",
+        "rank: number",
+      ),
+      nodeType: ["prop"],
+      passedWhenReferred: false,
+      argument: {
+        name: "expression",
+        type: "expr",
+        description:
+          "Arithmetic over the view's own fields (unqualified): `+ - * /`, unary `-`, parentheses, " +
+          "numbers, `coalesce(a, b, …)`.",
+        fieldScope: fieldScopes.compute,
+      },
+      validate: validateCompute,
+    }),
+    host: new AnnotationSpec({
+      description: annotationExample(
+        "Declares a **host-computed view field** (since 0.1.205): the database has no column " +
+          "for it — the host serving the view fills it after each read (a moost-db controller's " +
+          "`computeHost(rows, ctx)`, a browser client, any runtime serving the model). Every " +
+          "host of the view must compute it.\n\n" +
+          "Each line names one **input**: a field of this view the host reads. **Inputs list " +
+          "every field whose data the value may reveal** — the value is served only while every " +
+          "input is visible to the caller, and selecting the field reads its inputs. A bare " +
+          "`@db.compute.host` has no inputs.\n\n" +
+          "Only on a top-level, optional field of a `@db.view`. It cannot be filtered, sorted, " +
+          "grouped or aggregated (it exists only after the read). Display annotations " +
+          "(`@meta.*`, `@ui.*`, `@db.amount.currency`, `@db.unit`, `@db.column.precision`) are " +
+          "allowed; other `@db.*` describe a column and are not.",
+        "@db.compute.host 'ownerId'",
+        "@db.compute.host 'status'",
+        "ownerLabel?: string",
+      ),
+      nodeType: ["prop"],
+      multiple: true,
+      mergeStrategy: "append",
+      // A chain ref to a host field gets no column and no host-ness (H7 refuses it)
+      passedWhenReferred: false,
+      argument: {
+        name: "input",
+        type: "string",
+        optional: true,
+        description:
+          "A field of this view the host reads to compute the value — list every field whose " +
+          "data the value may reveal.",
+        fieldScope: fieldScopes.compute,
+      },
+      validate: validateComputeHost,
+    }),
+  },
 };

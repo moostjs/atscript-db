@@ -1,6 +1,7 @@
 import { DbError } from "../db-error";
 import type { AtscriptDbReadable } from "../table/db-readable";
 import type { AtscriptDbView } from "../table/db-view";
+import { readsThrough } from "../table/view-read-through";
 import type { BaseDbAdapter } from "../base-adapter";
 import type { DbSpace } from "../table/db-space";
 import type { TGenericLogger } from "../logger";
@@ -676,7 +677,13 @@ export function viewRecreated(plan: TViewSyncPlan): boolean {
   return plan.definitionChanged || (plan.upstreamRecreated?.length ?? 0) > 0;
 }
 
-/** Determines whether a view's predecessor (on rename) or stale definition must be dropped. */
+/**
+ * Determines whether a view's predecessor (on rename) or stale definition
+ * must be dropped. A view read through its entry table has no object of its
+ * own, but its snapshot records that (`readThrough`): when an adapter changes
+ * sides over a kept store, the change drops the stale object by name (or
+ * creates the native one).
+ */
 export async function planViewSync(
   view: AtscriptDbView,
   trackedNames: Set<string>,
@@ -710,7 +717,8 @@ export function viewPlanStatus(
   if (plan.isRenamed || viewRecreated(plan)) {
     return "alter";
   }
-  return trackedNames.has(view.tableName) ? "in-sync" : "create";
+  // Read through its entry table: nothing to create
+  return trackedNames.has(view.tableName) || readsThrough(view) ? "in-sync" : "create";
 }
 
 /**

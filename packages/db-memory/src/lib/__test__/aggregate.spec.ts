@@ -176,11 +176,12 @@ describe("MemoryAdapter aggregate (grouping engine)", () => {
     ]);
   });
 
-  // WHY: managed views hold no rows on memory, so models declaring computed
-  // columns / first-row joins must still sync — both capabilities are
-  // accepted like every aggregate function. Since 0.1.147.
-  it("accepts every view capability (computed columns, first-row joins)", () => {
-    expect([...new MemoryAdapter().viewCapabilities()]).toEqual(["compute", "firstJoin"]);
+  // WHY: memory has no native views (since 0.1.205) — a managed projection
+  // view reads its entry table, any view needing computed columns or
+  // first-row joins is refused, so the adapter renders no view feature.
+  it("has no native views, so it claims no view rendering capability", () => {
+    expect(new MemoryAdapter().supportsNativeViews()).toBe(false);
+    expect([...new MemoryAdapter().viewCapabilities()]).toEqual([]);
   });
 
   // WHY: countDistinct counts distinct NON-NULL values (SQL COUNT(DISTINCT)),

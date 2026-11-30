@@ -17,13 +17,16 @@ describe("MemoryAdapter — getObjectKind and the pre-flight checks it enables",
     ({ AdultUser, AdultUsersTable, UserNote } = await import("./fixtures/views.as"));
   });
 
-  it("reports table, view, or undefined", async () => {
+  // A managed view is read through its entry table (since 0.1.205): nothing
+  // is stored under its name, neither by sync nor by `ensureTable()`.
+  it("reports table or undefined — a managed view stores no object", async () => {
     const db = createTestSpace();
     const sync = new SchemaSync(db);
     await sync.run([User, AdultUser], { force: true });
+    await db.getAdapter(AdultUser).ensureTable();
     const adapter = db.getAdapter(User);
     expect(await adapter.getObjectKind!("users")).toBe("table");
-    expect(await adapter.getObjectKind!("adult_users")).toBe("view");
+    expect(await adapter.getObjectKind!("adult_users")).toBeUndefined();
     expect(await adapter.getObjectKind!("missing")).toBeUndefined();
   });
 
@@ -39,17 +42,6 @@ describe("MemoryAdapter — getObjectKind and the pre-flight checks it enables",
       'A physical table "adult_users" exists where managed view "adult_users" is declared',
     );
     expect(await db.getTable(AdultUsersTable).count()).toBe(1);
-  });
-
-  it("refuses a table declared where a view sits", async () => {
-    const db = createTestSpace();
-    await db.getAdapter(AdultUser).ensureTable();
-    const result = await new SchemaSync(db).run([AdultUsersTable], {
-      force: true,
-      onError: "silent",
-    });
-    expect(result.status).toBe("refused");
-    expect(await db.getAdapter(AdultUser).getObjectKind!("adult_users")).toBe("view");
   });
 
   it("refuses an FK to a table that is neither synced nor present", async () => {

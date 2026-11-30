@@ -1,5 +1,6 @@
 import type { AtscriptDbReadable } from "../table/db-readable";
 import type { AtscriptDbView } from "../table/db-view";
+import { readsThrough } from "../table/view-read-through";
 import type {
   AtscriptExprNode,
   AtscriptQueryNode,
@@ -150,6 +151,12 @@ export interface TViewSnapshot {
    * the adapter defines one (managed views only).
    */
   renderRevision?: string;
+  /**
+   * @since 0.1.205 — `true` for a view read through its entry table (an
+   * adapter without native views), absent otherwise: a store that changes
+   * sides recreates the view (or drops its stale object).
+   */
+  readThrough?: true;
   fields: TFieldSnapshot[];
 }
 
@@ -329,7 +336,7 @@ export function computeViewSnapshot(view: AtscriptDbView): TViewSnapshot {
 
   // Key order is part of the hash: tableName, viewType, entryTable,
   // joinTables, columns, filterHash, havingHash, materialized,
-  // renderRevision, fields. Optional keys are omitted when unset, so an
+  // renderRevision, readThrough, fields. Optional keys are omitted when unset, so an
   // adapter without a render revision hashes exactly as before 0.1.137, and
   // a view without aliased joins or view sources exactly as before 0.1.141
   // (an upstream view's own definition is NOT embedded — sync recreates
@@ -367,6 +374,9 @@ export function computeViewSnapshot(view: AtscriptDbView): TViewSnapshot {
   const renderRevision = view.dbAdapter.viewRenderRevision();
   if (renderRevision !== undefined) {
     result.renderRevision = renderRevision;
+  }
+  if (readsThrough(view)) {
+    result.readThrough = true;
   }
   return { ...result, fields };
 }

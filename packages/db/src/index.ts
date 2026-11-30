@@ -146,8 +146,15 @@ export {
   applyTerminalRefs,
   resolveTerminalRef,
   resolveProp,
+  planHostSelect,
 } from "./meta";
-export type { TTerminalRef } from "./meta";
+export type {
+  TTerminalRef,
+  THostSelectSource,
+  THostSelectPlan,
+  THostComputeContext,
+  THostComputeFn,
+} from "./meta";
 export type {
   DbQuery,
   DbControls,

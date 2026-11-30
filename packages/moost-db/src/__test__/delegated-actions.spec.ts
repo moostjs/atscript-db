@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeAll, vi } from "vite-plus/test";
 import type { FilterExpr, TMetaResponse } from "@atscript/db";
 import { createAdapter } from "@atscript/db-memory";
+import { createAdapter as createSqlite } from "@atscript/db-sqlite";
 import { HttpError, MoostHttp, Post } from "@moostjs/event-http";
 import { EventContext, cached, current, key, run } from "@wooksjs/event-core";
 import { useBody } from "@wooksjs/http-body";
@@ -152,6 +153,14 @@ async function bootApp(...controllers: Function[]) {
   };
   return { app, send };
 }
+
+/**
+ * A view over the issue table from a SQLite `:memory:` space: these views
+ * join, rename and aggregate, and memory reads projection views only (since
+ * 0.1.205). Delegation derives the id map from the view's column mappings
+ * (table and column names), so the view needs no rows of the source's space.
+ */
+const sqliteView = (type: unknown) => createSqlite(":memory:").getView(type as never);
 
 async function space() {
   const db = createAdapter();
@@ -726,10 +735,10 @@ describe("@DbActionsFrom — a source's fail(id, error) entries (since 0.1.200)"
 describe("@DbActionsFrom — over a real view (derived idMap)", () => {
   it("derives id ← IssueBoard.id; $actions follow the source", async () => {
     getMoostInfact()._cleanup();
-    const { db, issues } = await space();
+    const { issues } = await space();
     const n = ++SEQ;
     const { IssueCtrl } = defineSource(issues, `vissues${n}`, {}, []);
-    const view = db.getView(fx.FwIssueBoard);
+    const view = sqliteView(fx.FwIssueBoard);
     vi.spyOn(view, "findMany").mockImplementation(
       async () =>
         ISSUES.map((i) => ({
@@ -785,10 +794,10 @@ describe("@DbActionsFrom — configuration errors", () => {
     viewType?: any,
   ) {
     getMoostInfact()._cleanup();
-    const { db, issues, board } = await space();
+    const { issues, board } = await space();
     const n = ++SEQ;
     const { IssueCtrl } = defineSource(issues, `eissues${n}`, {}, []);
-    const readable = viewType ? db.getView(viewType) : board;
+    const readable = viewType ? sqliteView(viewType) : board;
     @TableController(readable as never, `eboard${n}`)
     @DbActionsFrom(() => IssueCtrl, meta)
     class Ctrl extends AsDbReadableController {
@@ -1157,8 +1166,7 @@ describe("@DbActionsFrom — the delegated route and discovery (regressions)", (
 
   it("item 1: no 'no primary key' warning for a scoped controller without own row actions", async () => {
     getMoostInfact()._cleanup();
-    const db = createAdapter();
-    const view = db.getView(fx.FwIssueBoard);
+    const view = sqliteView(fx.FwIssueBoard);
     vi.spyOn(view, "findMany").mockResolvedValue([] as never);
     const n = ++SEQ;
     @ViewController(view as never, `wview${n}`)

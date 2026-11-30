@@ -38,6 +38,7 @@ import {
   type TRowPreservingHost,
   type TViewReadPlan,
 } from "./view-read-plan";
+import { readThroughProblems } from "./view-read-through";
 import { isJsonLeafType } from "../shared/derived-rules";
 import { inheritedFromEntry, viewEntryType } from "../shared/view-entry";
 import { isViewType, tableNameOf } from "../rel/relation-helpers";
@@ -315,6 +316,7 @@ export class AtscriptDbView<
   private _columnMappings?: TViewColumnMapping[];
   private _readPlanner?: ViewReadPlanner;
   private _rowPreserving?: readonly string[];
+  private _readThroughProblems?: readonly string[];
 
   override get isView(): boolean {
     return true;
@@ -704,6 +706,17 @@ export class AtscriptDbView<
       }
     }
     return problems;
+  }
+
+  /**
+   * Why this view cannot be read through its entry table — empty for a
+   * projection view (rules T1–T6 of `view-read-through`), the only kind a
+   * backend without native views serves (`BaseDbAdapter.supportsNativeViews()`).
+   * Computed once.
+   * @since 0.1.205
+   */
+  readThroughProblems(): readonly string[] {
+    return (this._readThroughProblems ??= readThroughProblems(this));
   }
 
   private _buildColumnMappings(): TViewColumnMapping[] {

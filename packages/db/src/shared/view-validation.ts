@@ -486,6 +486,9 @@ function isConditionalSum(prop: SemanticNode): boolean {
  *   (`COALESCE(…, 0)`, since 0.1.205) are exempt.
  * - VW8 — a chain ref through a `@db.json` or array node must end at a
  *   primitive string / number / boolean leaf.
+ * - H7 — a field reading an upstream view's `@db.compute.host` field (by
+ *   chain ref or by name) is an error: it has no column (since 0.1.205).
+ *   A host-computed field of this view reads nothing and is skipped.
  *
  * The view's fields include the ones it inherits (`extends`); those are
  * written in the base, so their problems are reported on `token` (the
@@ -517,6 +520,8 @@ export function validateViewInterface(
 
   for (const [fieldName, prop] of props) {
     if (entryFields?.get(fieldName) === prop) continue;
+    // A host-computed field reads no column (a chain ref only lends it a type)
+    if (prop.countAnnotations("db.compute.host") > 0) continue;
     // A field another db entity brings is reported once, by viewBaseProblems
     const declaring = prop.ownerNode?.ownerNode;
     if (declaring && declaring !== owner && isDbSourceDecl(declaring)) continue;
@@ -533,13 +538,22 @@ export function validateViewInterface(
       continue;
     }
 
-    const decl = ref.id && doc.refOrigin(ref).getDeclarationOwnerNode(ref.id)?.node;
+    const origin = doc.refOrigin(ref);
+    const decl = ref.id && origin.getDeclarationOwnerNode(ref.id)?.node;
     if (scope && decl && !scope.has(decl)) {
       errors.push({
         message: `Field "${fieldName}" reads "${ref.id}", which the view does not join — add \`@db.view.joins ${ref.id}, …\``,
         severity: 1,
         range,
       });
+      continue;
+    }
+
+    // H7: an upstream view's host field has no column to read
+    const chain = (ref as SemanticRefNode).chain.map((t) => t.text);
+    const read = ref.id ? origin.unwindType(ref.id, chain)?.node : undefined;
+    if (read && isProp(read) && read.countAnnotations("db.compute.host") > 0) {
+      errors.push(hostReadProblem(fieldName, `${ref.id}.${chain.join(".")}`, range));
       continue;
     }
 
@@ -557,7 +571,7 @@ export function validateViewInterface(
       });
     }
 
-    errors.push(...validateJsonChain(fieldName, ref, doc.refOrigin(ref), range));
+    errors.push(...validateJsonChain(fieldName, ref, origin, range));
   }
 
   return errors;
@@ -655,10 +669,27 @@ export function validateWritableView(
 }
 
 /**
+ * H7 of `@db.compute.host` (since 0.1.205): a view field reading an upstream
+ * view's host-computed field, which has no column.
+ */
+function hostReadProblem(
+  fieldName: string,
+  source: string,
+  range: TMessages[number]["range"],
+): TMessages[number] {
+  return {
+    message: `Field "${fieldName}" reads "${source}", which is host-computed and has no column — declare it on this view with @db.compute.host`,
+    severity: 1,
+    range,
+  };
+}
+
+/**
  * A view field without a chain ref reads its entry's field of the same name:
  * an error when the entry has none, a warning when the primitive types
- * differ. Aggregates (their own field), computed and ignored fields read no
- * same-named field — written on the field or landed by an `annotate` block.
+ * differ. Aggregates (their own field), computed, host-computed and ignored
+ * fields read no same-named field — written on the field or landed by an
+ * `annotate` block.
  */
 function sameNameProblems(
   owner: SemanticNode,
@@ -681,6 +712,7 @@ function sameNameProblems(
   }
   if (
     names.has("db.compute") ||
+    names.has("db.compute.host") ||
     names.has("db.ignore") ||
     AGG_ANNOTATIONS.some((name) => names.has(name))
   ) {
@@ -695,6 +727,10 @@ function sameNameProblems(
         range,
       },
     ];
+  }
+  // H7: an entry view's host field has no column to read
+  if (source.countAnnotations("db.compute.host") > 0) {
+    return [hostReadProblem(fieldName, `${entryName}.${fieldName}`, range)];
   }
   const own = propBaseType(prop, doc);
   const read = propBaseType(source, doc);

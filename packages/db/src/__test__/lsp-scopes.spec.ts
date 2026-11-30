@@ -168,6 +168,16 @@ export interface LsRanked {
     score: number
 }
 
+@db.view 'ls_host_rows'
+@db.view.for LsOrder
+export interface LsHostRows {
+    id: LsOrder.id
+    state: LsOrder.status
+
+    @db.compute.host 'state'
+    stateLabel?: string
+}
+
 export interface LsPricedBase {
     @meta.id
     id: number
@@ -398,6 +408,47 @@ describe("db plugin editor scopes", () => {
       const def = posOf("firstAmount?: LsFirstOrder.amount");
       const usages = doc.getUsageListAt(def.line, def.character);
       expect(usages?.map((u) => u.range.start)).toContainEqual(posOf("firstAmount, 0)"));
+    });
+  });
+
+  describe("@db.compute.host (since 0.1.205)", () => {
+    it("completion: an input offers the view's own fields, unqualified (the @db.compute scope)", () => {
+      const [input] = argsOf("db.compute.host");
+      const scope = getFieldPathCompletionScope(input, doc, input.range.start.character + 2)!;
+      expect(scope.typeName).toBe("LsHostRows");
+      expect(scope.chain).toEqual([]);
+      expect(scope.fields.map((p) => p.id)).toEqual(["id", "state", "stateLabel"]);
+    });
+
+    it("go-to-definition and find-references: an input resolves to the view field it names", () => {
+      const [input] = argsOf("db.compute.host");
+      const ref = resolveFieldRefAt(input, doc);
+      expect(ref?.typeName).toBe("LsHostRows");
+      expect(ref?.prop.id).toBe("state");
+      const def = posOf("state: LsOrder.status");
+      const usages = doc.getUsageListAt(def.line, def.character);
+      expect(usages?.map((u) => u.range.start)).toContainEqual(posOf("'state'", 1));
+    });
+
+    it("hover: the docs state the contract; repeatable, not passed through a chain ref", () => {
+      const token = tokenAt("@db.compute.host", 1);
+      expect(token.text).toBe("@db.compute.host");
+      expect(doc.resolveAnnotation(token.text.slice(1))?.renderDocs(token.text)).toContain(
+        "Inputs list every field whose data the value may reveal",
+      );
+      const compute = (doc.config.annotations!.db as TAnnotationsTree).compute as TAnnotationsTree;
+      const spec = compute.host;
+      expect(isAnnotationSpec(spec)).toBe(true);
+      if (!isAnnotationSpec(spec)) return;
+      expect(spec.config).toMatchObject({
+        nodeType: ["prop"],
+        multiple: true,
+        mergeStrategy: "append",
+        passedWhenReferred: false,
+      });
+      expect(spec.arguments.map((a) => [a.name, a.type, a.optional])).toEqual([
+        ["input", "string", true],
+      ]);
     });
   });
 

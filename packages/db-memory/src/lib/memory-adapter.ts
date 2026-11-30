@@ -2,7 +2,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import {
   ALL_AGGREGATE_FNS,
-  ALL_VIEW_CAPABILITIES,
   ALL_BUCKET_UNITS,
   ALL_ISOLATION_LEVELS,
   BaseDbAdapter,
@@ -49,13 +48,7 @@ import {
   type RecordedUniqueIndex,
 } from "./memory-unique";
 import { aggregateRows } from "./memory-aggregate";
-import type {
-  AggregateFn,
-  BucketUnit,
-  NullsPlacement,
-  TViewCapability,
-  UniquSelect,
-} from "@atscript/db";
+import type { AggregateFn, BucketUnit, NullsPlacement, UniquSelect } from "@atscript/db";
 
 /**
  * The exclusive lock of one `withTransaction` scope of the in-memory adapter
@@ -1188,9 +1181,15 @@ export class MemoryAdapter extends BaseDbAdapter {
     return "serializable";
   }
 
-  /** Managed views render nothing (non-goal) — both are accepted like `aggregateFns()`. */
-  override viewCapabilities(): ReadonlySet<TViewCapability> {
-    return ALL_VIEW_CAPABILITIES;
+  /**
+   * No native views (since 0.1.205): `DbSpace` reads a managed projection
+   * view through its entry table and refuses any other (joins, aggregates,
+   * computed columns, renamed fields) — memory is not a view engine. Use
+   * SQLite `:memory:` for full view semantics. External views stay this
+   * adapter's own (provider-backed) objects.
+   */
+  override supportsNativeViews(): boolean {
+    return false;
   }
 
   // ── Batch operations ──────────────────────────────────────────────────────

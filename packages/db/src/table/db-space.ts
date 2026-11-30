@@ -3,7 +3,9 @@ import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import { fkLookupTargetOf } from "./fk-lookup";
 import { AtscriptDbTable } from "./db-table";
 import { AtscriptDbView } from "./db-view";
+import { readThroughRefusal, ViewReadThroughAdapter } from "./view-read-through";
 import { isViewType } from "../rel/relation-helpers";
+import { viewEntryType } from "../shared/view-entry";
 import type { AtscriptDbReadable } from "./db-readable";
 import { aliasTargetOf } from "../shared/alias-target";
 import type { BaseDbAdapter } from "../base-adapter";
@@ -183,16 +185,32 @@ export class DbSpace implements AsyncDisposable {
   /**
    * Returns the view for the given annotated type.
    * Creates the view + adapter on first access, caches for subsequent calls.
+   * On an adapter without native views (`supportsNativeViews()`, since
+   * 0.1.205) a managed view reads through its entry table; one that is not a
+   * projection view (`AtscriptDbView.readThroughProblems`) throws, every call.
    */
   getView<T extends TAtscriptAnnotatedType>(type: T, logger?: TGenericLogger): AtscriptDbView<T> {
+    const view = this._getViewUnchecked(type, logger);
+    const refusal = readThroughRefusal(view as AtscriptDbView);
+    if (refusal !== undefined) throw new Error(refusal);
+    return view;
+  }
+
+  /**
+   * @internal {@link getView} without its read-through refusal — schema sync
+   * reports that refusal in its pre-flight, with the view's other problems.
+   */
+  _getViewUnchecked<T extends TAtscriptAnnotatedType>(
+    type: T,
+    logger?: TGenericLogger,
+  ): AtscriptDbView<T> {
     this._assertOpen();
     let readable = this._readables.get(type) as AtscriptDbView<T> | undefined;
     if (!readable) {
       assertNotAlias(type);
-      const adapter = this._createAdapter();
       readable = new AtscriptDbView<T>(
         type,
-        adapter as any,
+        this._viewAdapter(type) as any,
         logger || this.logger,
         (t) => this.get(t) as any,
       );
@@ -201,6 +219,19 @@ export class DbSpace implements AsyncDisposable {
       this._handles.add(readable as AtscriptDbReadable);
     }
     return readable as AtscriptDbView<T>;
+  }
+
+  /**
+   * A view's adapter: a factory-fresh one, unless it has no native views
+   * (`supportsNativeViews()`) — then a managed view over a table reads
+   * through that table's adapter ({@link ViewReadThroughAdapter}).
+   */
+  private _viewAdapter(type: TAtscriptAnnotatedType): BaseDbAdapter {
+    const adapter = this._createAdapter();
+    if (adapter.supportsNativeViews()) return adapter;
+    const entry = viewEntryType(type);
+    if (!entry || isViewType(entry) || aliasTargetOf(entry)) return adapter;
+    return new ViewReadThroughAdapter(this.getTable(entry).dbAdapter);
   }
 
   /**

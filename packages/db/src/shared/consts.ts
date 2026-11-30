@@ -7,3 +7,16 @@ export const DEFAULT_DB_SPACE = "default";
 
 /** `reason` of a `$groupBy` / bucket rejection for a field outside a strict aggregate table's dimensions. */
 export const NOT_DIMENSION_REASON = "not a dimension";
+
+/**
+ * The `db.*` keys a UI formats a number with: its currency, its unit of
+ * measure (a literal, or the sibling field holding it) and its decimal scale.
+ * `/meta` serves them; a host-computed view field may carry them.
+ */
+export const NUMBER_FORMAT_DB_KEYS = [
+  "db.amount.currency",
+  "db.amount.currency.ref",
+  "db.unit",
+  "db.unit.ref",
+  "db.column.precision",
+] as const;

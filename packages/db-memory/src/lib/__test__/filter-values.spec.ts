@@ -7,9 +7,10 @@ import { prepareFixtures } from "./test-utils";
 
 // Filter values checked against the column type (since 0.1.147): a value
 // that cannot denote the type is INVALID_QUERY with the field as path — on
-// tables, view aggregate / computed columns, relational predicate operands,
-// $having and mutation filters — and every valid form still answers.
-// Memory views hold no rows: the view checks run, the view reads answer [].
+// tables, relational predicate operands, $having and mutation filters — and
+// every valid form still answers.
+// The view-column checks need an aggregate / computed view, which memory
+// refuses (no native views, since 0.1.205) — db-sqlite's spec runs them.
 
 let fx: Record<string, any>;
 let space: DbSpace;
@@ -35,9 +36,7 @@ beforeAll(async () => {
   await prepareFixtures();
   fx = await import("./fixtures/typefix.as");
   space = new DbSpace(() => new MemoryAdapter());
-  const result = await new SchemaSync(space).run([fx.TfTicket, fx.TfIssue, fx.TfTicketStats], {
-    force: true,
-  });
+  const result = await new SchemaSync(space).run([fx.TfTicket, fx.TfIssue], { force: true });
   expect(result.status).toBe("synced");
   await t(fx.TfTicket).insertMany([
     { id: 1, title: "A" },
@@ -59,15 +58,6 @@ describe("[memory] filter values checked against the column type", () => {
     await invalid(issues.findMany({ filter: { ts: { $gt: 1500.5 } } }), "ts");
     await invalid(issues.findMany({ filter: { flag: "yes" } }), "flag");
     await invalid(issues.findMany({ filter: { price: "abc" } }), "price");
-  });
-
-  it("view aggregate and computed columns", async () => {
-    const stats = t(fx.TfTicketStats);
-    await invalid(stats.findMany({ filter: { total: "x" } }), "total");
-    await invalid(stats.findMany({ filter: { rank: { $gte: "abc" } } }), "rank");
-    await invalid(stats.findMany({ filter: { issueCount: "x" } }), "issueCount");
-    // A count is an integer column (PostgreSQL: `invalid input syntax for type bigint`).
-    await invalid(stats.findMany({ filter: { issueCount: { $gt: 0.5 } } }), "issueCount");
   });
 
   it("relational predicate operands, $having and mutation filters", async () => {
@@ -104,7 +94,5 @@ describe("[memory] filter values checked against the column type", () => {
     expect(await ids(fx.TfIssue, { label: "b" })).toEqual([2]);
     expect(await ids(fx.TfIssue, { price: "12.50" })).toEqual([2]);
     expect(await ids(fx.TfTicket, { issues: { $some: { n: { $gte: 5 } } } })).toEqual([1]);
-    expect(await ids(fx.TfTicketStats, { rank: 20 })).toEqual([]);
-    expect(await ids(fx.TfTicketStats, { total: { $gte: 5 }, issueCount: 0 })).toEqual([]);
   });
 });

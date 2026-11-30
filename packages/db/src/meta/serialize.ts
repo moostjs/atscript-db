@@ -5,6 +5,8 @@ import {
   type TSerializedAnnotatedType,
 } from "@atscript/typescript/utils";
 
+import { hostComputeInputs } from "../query/host-select";
+import { NUMBER_FORMAT_DB_KEYS } from "../shared/consts";
 import { applyTerminalRefs } from "./terminal-ref";
 
 /**
@@ -27,8 +29,10 @@ import { applyTerminalRefs } from "./terminal-ref";
  * `db.patch.strategy`, `db.default*`, `db.onUpdate.now` / `.inc`, `db.column.version`
  * and `.token`, `db.column.derived`) and the client-facing `db.http.path` /
  * `db.writeOnly` / `db.sort.nulls` and the quantity keys a UI formats a number with
- * (`db.amount.currency` / `.ref`, `db.unit` / `.ref`, `db.column.precision`); strips
- * every other `db.*` (table, column, index, etc.). A custom whitelist composed
+ * (`db.amount.currency` / `.ref`, `db.unit` / `.ref`, `db.column.precision`), and
+ * the computed-view-field markers (`db.compute` as `true`, `db.compute.host` as
+ * its input list, since 0.1.205); strips every other `db.*` (table, column,
+ * index, etc.). A custom whitelist composed
  * from these options must keep the validator keys, or client preflight
  * diverges from the server.
  *
@@ -60,26 +64,27 @@ const META_DB_KEYS: ReadonlySet<string> = new Set([
   "db.column.derived",
   // A field's default NULL placement in sorts: UIs show it next to the sort.
   "db.sort.nulls",
-  // What a UI formats a number with: its currency, its unit of measure
-  // (a literal, or the sibling field holding it) and its decimal scale.
-  "db.amount.currency",
-  "db.amount.currency.ref",
-  "db.unit",
-  "db.unit.ref",
-  "db.column.precision",
+  ...NUMBER_FORMAT_DB_KEYS,
 ]);
 
 /**
  * The `/meta` annotation whitelist of {@link metaSerializeOptions}: keeps every
- * non-`db.*` key, `db.rel.*`, `db.default*` and {@link META_DB_KEYS}.
+ * non-`db.*` key, `db.rel.*`, `db.default*` and {@link META_DB_KEYS}, plus a
+ * computed view column's marker (since 0.1.205): `db.compute` as `true` (no
+ * expression tree on the wire), `db.compute.host` as its input list (`[]` for
+ * a bare marker) — a host of the served view (a browser client included)
+ * computes the field from it.
  */
-const metaAnnotation: NonNullable<TSerializeOptions["processAnnotation"]> = ({ key, value }) =>
-  !key.startsWith("db.") ||
-  key.startsWith("db.rel.") ||
-  key.startsWith("db.default") ||
-  META_DB_KEYS.has(key)
+const metaAnnotation: NonNullable<TSerializeOptions["processAnnotation"]> = ({ key, value }) => {
+  if (key === "db.compute") return { key, value: true };
+  if (key === "db.compute.host") return { key, value: [...hostComputeInputs(value)] };
+  return !key.startsWith("db.") ||
+    key.startsWith("db.rel.") ||
+    key.startsWith("db.default") ||
+    META_DB_KEYS.has(key)
     ? { key, value }
     : undefined;
+};
 
 /**
  * The serialized type `/meta` and `/meta/form/:name` serve for `type`:

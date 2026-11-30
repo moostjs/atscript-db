@@ -101,6 +101,7 @@ import {
   type TRelGuardState,
 } from "../query/relation-filter";
 import { resolveComputedSelect, type TComputedSelect } from "../query/buckets";
+import { planHostSelect } from "../query/host-select";
 import {
   checkAggregateControls,
   checkOuterBucketSources,
@@ -589,7 +590,36 @@ export class AtscriptDbReadable<
   public _translateForAdapter(query: Uniquery): ReturnType<FieldMappingStrategy["translateQuery"]> {
     this._ensureBuilt();
     this._guardQuery(query);
-    return this._fieldMapper.translateQuery(this._withStableSort(query), this._meta);
+    return this._fieldMapper.translateQuery(
+      this._withStableSort(this._withHostSelect(query)),
+      this._meta,
+    );
+  }
+
+  /**
+   * `query` with a `$select` naming a `@db.compute.host` field planned by
+   * {@link planHostSelect}: the host fields removed, their inputs added — a
+   * host field never reaches the adapter (since 0.1.205). Any other
+   * `$select` is kept as written; the db layer never fills nor strips.
+   */
+  private _withHostSelect(query: Uniquery): Uniquery {
+    const hosts = this._meta.hostComputed;
+    const raw = (query.controls as UniqueryControls | undefined)?.$select as unknown;
+    if (hosts.size === 0 || !raw) return query;
+    const names = Array.isArray(raw) ? raw : Object.keys(raw);
+    if (!names.some((name) => typeof name === "string" && hosts.has(name))) return query;
+    const controls: Record<string, unknown> = { ...query.controls };
+    const { select } = planHostSelect(
+      {
+        hostComputedFields: hosts,
+        preferredId: this._meta.preferredId,
+        fallbackField: this._meta.columnDescriptors[0]?.path,
+      },
+      raw,
+    );
+    if (select === undefined) delete controls.$select;
+    else controls.$select = select;
+    return { ...query, controls } as Uniquery;
   }
 
   /**
@@ -970,10 +1000,20 @@ export class AtscriptDbReadable<
     return this._meta.defaults;
   }
 
-  /** Fields excluded from DB via `@db.ignore`. */
+  /** Fields excluded from DB via `@db.ignore` (and the `@db.compute.host` fields). */
   public get ignoredFields(): ReadonlySet<string> {
     this._ensureBuilt();
     return this._meta.ignoredFields;
+  }
+
+  /**
+   * The view's `@db.compute.host` fields → the fields each reads (its
+   * inputs; empty for a bare marker). No column: the host serving the view
+   * fills them after the read — see `planHostSelect`. Since 0.1.205.
+   */
+  public get hostComputedFields(): ReadonlyMap<string, readonly string[]> {
+    this._ensureBuilt();
+    return this._meta.hostComputed;
   }
 
   /**
@@ -1110,10 +1150,11 @@ export class AtscriptDbReadable<
    * FROM / VIA relation is looked up by — is widened with it for the read
    * (since 0.1.143), and {@link _finishRead} strips it again once the
    * relations are loaded: the joined object never reads `null` just because
-   * its key was not selected.
+   * its key was not selected. A `$select` naming a `@db.compute.host` field
+   * is planned first ({@link _withHostSelect}, since 0.1.205).
    */
   private _translateRead(query: Uniquery | undefined): TReadPlan {
-    let readQuery = (query ?? {}) as Uniquery;
+    let readQuery = this._withHostSelect((query ?? {}) as Uniquery);
     let controls = readQuery.controls as UniqueryControls | undefined;
     let withRelations = controls?.$with as WithRelation[] | undefined;
     if (withRelations?.length) {

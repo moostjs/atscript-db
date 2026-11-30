@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from "vite-plus/test";
 import { createAdapter } from "@atscript/db-memory";
+import { createAdapter as createSqlite } from "@atscript/db-sqlite";
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 
 import { AsDbController } from "../as-db.controller";
@@ -53,7 +54,8 @@ describe("ref-valued annotations in /meta", () => {
   });
 
   it("a binding declared on a @db.view's own column reaches the view's /meta", async () => {
-    const view = createAdapter().getView(VhItemBoundView);
+    // `tint` renames `size` — memory reads projection views only (since 0.1.205)
+    const view = createSqlite(":memory:").getView(VhItemBoundView);
     const meta = await new AsDbController(createMockApp(), view as any).meta();
     const binding = bindingOf(meta.type, "tint");
     expect(binding.field).toBe("value");

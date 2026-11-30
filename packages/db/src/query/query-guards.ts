@@ -250,7 +250,8 @@ export interface TGuardedQuery {
  * A query-path rejection: one entry for `path` with its own machine-readable
  * `reason` (since 0.1.175) — `UNKNOWN_FIELD` `{ field }`, `NOT_A_RELATION`
  * `{ field }`, `NAVIGATION_PATH` / `FIELD_NOT_PERMITTED` /
- * `FIELD_NESTED_OBJECT` / `FIELD_ENCRYPTED` `{ field, op }`, `FIELD_IN_JSON`
+ * `FIELD_NESTED_OBJECT` / `FIELD_ENCRYPTED` / `FIELD_HOST_COMPUTED` (since
+ * 0.1.205) `{ field, op }`, `FIELD_IN_JSON`
  * `{ field, column, op }`, or `INVALID_QUERY` — the same codes moost-db's
  * HTTP gate answers with, under the error's own `code`.
  */
@@ -821,6 +822,8 @@ export type TQueryPathKind =
   | "jsonDescendant"
   /** A descendant of an `@db.encrypted` field (the ciphertext column covers the subtree). */
   | "encryptedDescendant"
+  /** A `@db.compute.host` field: no column — the host fills it after the read (since 0.1.205). */
+  | "host"
   /** Unknown to this table. */
   | "unknown";
 
@@ -833,6 +836,8 @@ export interface TQueryPathSource {
   objectParents: { has(path: string): boolean };
   jsonParents: ReadonlySet<string>;
   encryptedFields: ReadonlySet<string>;
+  /** `@db.compute.host` fields (since 0.1.205; absent: none). */
+  hostComputed?: { has(path: string): boolean };
 }
 
 /**
@@ -841,11 +846,12 @@ export interface TQueryPathSource {
  *
  * 1. navigation relations (and anything under them) — `parent` is the nav
  *    head when the path is a descendant;
- * 2. a stored leaf;
- * 3. a nested-object parent;
- * 4. a descendant of a JSON-stored column — `parent` names the column;
- * 5. a descendant of an `@db.encrypted` field — `parent` names the field;
- * 6. unknown.
+ * 2. a `@db.compute.host` field (the field itself, top-level);
+ * 3. a stored leaf;
+ * 4. a nested-object parent;
+ * 5. a descendant of a JSON-stored column — `parent` names the column;
+ * 6. a descendant of an `@db.encrypted` field — `parent` names the field;
+ * 7. unknown.
  */
 export function classifyQueryPath(
   source: TQueryPathSource,
@@ -857,6 +863,9 @@ export function classifyQueryPath(
   const navHead = findAncestorInSet(path, source.navFields);
   if (navHead !== undefined) {
     return { kind: "nav", parent: navHead };
+  }
+  if (source.hostComputed?.has(path)) {
+    return { kind: "host" };
   }
   if (source.leaves.has(path)) {
     return { kind: "leaf" };
@@ -883,6 +892,7 @@ function pathSourceOf(meta: TableMetadata): TQueryPathSource {
     objectParents: meta.flattenedParents,
     jsonParents: meta.jsonParents,
     encryptedFields: meta.encryptedFields,
+    hostComputed: meta.hostComputed,
   };
 }
 
@@ -896,6 +906,8 @@ function pathSourceOf(meta: TableMetadata): TQueryPathSource {
  *   for `$groupBy` / `$having` / aggregate `$field`s; `$select` always passes);
  *   a calendar-bucket source must pass `bucketSourceVerdict` (the rules
  *   moost-db's capability index applies too);
+ * - a `@db.compute.host` field → only `$select` (`FIELD_HOST_COMPUTED`
+ *   anywhere else: it exists only after the read);
  * - a nested-object parent → only `$select`, and only when it expands to
  *   leaf columns (`selectExpansion`);
  * - everything else is rejected.
@@ -1008,6 +1020,15 @@ export function guardPath(
           ? `Cannot select "${path}" — inside encrypted field "${parent}"; select "${parent}" instead`
           : `Cannot ${verb} encrypted field "${path}"`,
         fieldReason("FIELD_ENCRYPTED", path, op),
+      );
+    case "host":
+      // Selected: the read plans its inputs (`planHostSelect`); nothing else
+      // can address a value that exists only after the read.
+      if (op === "select") return;
+      throw pathError(
+        path,
+        `Cannot ${verb} "${path}" — it is computed by the host after the read`,
+        fieldReason("FIELD_HOST_COMPUTED", path, op),
       );
     default:
       throw pathError(path, `Unknown field "${path}"`, {

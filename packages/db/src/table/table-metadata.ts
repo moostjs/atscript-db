@@ -12,6 +12,7 @@ import type { BaseDbAdapter } from "../base-adapter";
 import type { TRelationFilterHost } from "../query/relation-filter";
 import type { TGenericLogger } from "../logger";
 import { isJsonValueField } from "../query/buckets";
+import { hostComputeInputs } from "../query/host-select";
 import { computedOperands } from "../query/query-tree";
 import { tableNameOf } from "../rel/relation-helpers";
 import { resolveDesignType, resolveDefaultFromMetadata } from "./db-readable";
@@ -284,6 +285,13 @@ export class TableMetadata {
   relations = new Map<string, TDbRelation>();
   navFields = new Set<string>();
   ignoredFields = new Set<string>();
+  /**
+   * `@db.compute.host` fields → the fields of the view the host reads to
+   * compute each (its inputs; `[]` for a bare marker). Ignored fields too —
+   * no column, SELECT, hash or sync; the host fills them after the read.
+   * @since 0.1.205
+   */
+  hostComputed = new Map<string, readonly string[]>();
   uniqueProps = new Set<string>();
   /** Adapter-contributed multi-field unique keys (logical paths) — see `TMetadataOverrides.addUniqueKeys`. */
   uniqueKeys: string[][] = [];
@@ -713,8 +721,9 @@ export class TableMetadata {
     this.adapterProblem = this._adapterProblem(adapter);
 
     // Build physical field list for UniquSelect exclusion inversion.
-    // Skip nav-relation fields — they aren't selectable columns on this
-    // table, so they must not appear in an inverted SELECT list.
+    // Skip nav-relation and ignored fields (`@db.ignore`, `@db.compute.host`)
+    // — they aren't selectable columns on this table, so they must not
+    // appear in an inverted SELECT list.
     if (this.nestedObjects) {
       // `columnDescriptors` is nav-free (nav fields are `ignored`). A derived
       // field is not stored on a document adapter — its source path is
@@ -724,7 +733,7 @@ export class TableMetadata {
       }
     } else {
       for (const [path, physical] of this.pathToPhysical) {
-        if (this.navFields.has(path)) continue;
+        if (this.navFields.has(path) || this.ignoredFields.has(path)) continue;
         this.allPhysicalFields.push(physical);
       }
     }
@@ -918,6 +927,13 @@ export class TableMetadata {
     // @db.ignore
     if (metadata.has("db.ignore")) {
       this.ignoredFields.add(fieldName);
+    }
+
+    // @db.compute.host — no column either; the host fills it after the read
+    const host = metadata.get("db.compute.host");
+    if (host !== undefined) {
+      this.ignoredFields.add(fieldName);
+      this.hostComputed.set(fieldName, hostComputeInputs(host));
     }
 
     // @db.rel.to / .from / .via / .store → navigational field, not a stored column
@@ -1632,6 +1648,7 @@ export class TableMetadata {
       if (quantityRef) {
         this.quantityRefByField.set(path, quantityRef);
       }
+      const hostInputs = this.hostComputed.get(path);
 
       descriptors.push({
         path,
@@ -1657,6 +1674,7 @@ export class TableMetadata {
         isGeoPoint: isGeoPointType(colType) || undefined,
         derived: this.derivedFields.get(path),
         computed: computedMeta(rootType, path),
+        hostComputed: hostInputs && { inputs: hostInputs },
         insertOnly: this.insertOnly.has(path) || undefined,
       });
     }

@@ -1002,6 +1002,21 @@ export abstract class BaseDbAdapter {
   }
 
   /**
+   * Whether this adapter creates and reads managed views as objects of its
+   * own store (a SQL `VIEW`, a MongoDB view). `false` for a backend without
+   * them (the memory adapter): `DbSpace` then reads a managed view through
+   * its entry table — projection views only (`AtscriptDbView.readThroughProblems`),
+   * any other is refused when the view is first got and in sync pre-flight —
+   * and schema sync creates nothing for it. External views are unaffected.
+   * Default `true`.
+   *
+   * @since 0.1.205
+   */
+  supportsNativeViews(): boolean {
+    return true;
+  }
+
+  /**
    * Whether reads of a managed view drop the LEFT joins the query does not
    * need (`AtscriptDbView.readPlan`) — reading through an inline, pruned
    * definition instead of the stored view. Only adapters that implement it

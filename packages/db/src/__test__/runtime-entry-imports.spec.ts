@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { builtinModules } from "node:module";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -86,15 +87,18 @@ const loadsCompiler = (spec: string) =>
   ((spec.startsWith("@atscript/") && !RUNTIME_SAFE.has(spec)) ||
     /^(rolldown|unplugin-)/.test(spec));
 
-/** The import chain from `entry` to a module importing the compiler, or `undefined`. */
-function chainToCompiler(entry: string): string[] | undefined {
+/** The import chain from `entry` to a module importing what `loads` flags (the compiler), or `undefined`. */
+function chainToCompiler(
+  entry: string,
+  loads: (spec: string) => boolean = loadsCompiler,
+): string[] | undefined {
   const parent = new Map<string, string | undefined>([[entry, undefined]]);
   const queue = [entry];
   for (const file of queue) {
     // An `.as` model compiles to a module importing `@atscript/typescript/utils` only.
     if (!file.endsWith(".ts")) continue;
     for (const spec of runtimeSpecifiers(file)) {
-      if (loadsCompiler(spec)) {
+      if (loads(spec)) {
         const chain: string[] = [];
         for (let at: string | undefined = file; at; at = parent.get(at)) {
           chain.unshift(relative(PACKAGES, at));
@@ -120,5 +124,21 @@ describe("runtime entries never load the Atscript compiler", () => {
 
   it.each(RUNTIME)("%s", (_entry, file) => {
     expect(chainToCompiler(file)).toBeUndefined();
+  });
+});
+
+/**
+ * Entries a browser client loads (`@atscript/db/meta`: the served `/meta`
+ * type and `planHostSelect`, since 0.1.205) — no Node built-in either.
+ */
+const BROWSER = ["@atscript/db/meta"];
+const loadsNode = (spec: string) =>
+  spec.startsWith("node:") || builtinModules.includes(spec.split("/")[0]!);
+
+describe("browser entries never load a Node built-in", () => {
+  it.each(BROWSER)("%s", (entry) => {
+    const file = ENTRIES.get(entry);
+    expect(file, entry).toBeDefined();
+    expect(chainToCompiler(file!, loadsNode)).toBeUndefined();
   });
 });
