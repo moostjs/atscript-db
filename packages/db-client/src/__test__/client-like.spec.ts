@@ -1,5 +1,5 @@
 /**
- * `ClientLike<T, D>` (since 0.1.196): the public surface of `Client`, derived
+ * `ClientLike<T, W>` (since 0.1.196): the public surface of `Client`, derived
  * from the class. A class-free object literal stands in for a `Client`; a
  * member missing from it is a type error. The helper aliases `Client`'s
  * signatures name are exported for such implementations. Since 0.1.199 the
@@ -102,8 +102,8 @@ describe("ClientLike", () => {
   it("keeps the signatures: overloads and typed rows", () => {
     type Items = ClientLike<typeof Item>;
     expectTypeOf<Awaited<ReturnType<Items["count"]>>>().toEqualTypeOf<number>();
-    expectTypeOf<ReadRow<typeof Item, {}, {}>>().toHaveProperty("name");
-    expectTypeOf<InsertedRow<typeof Item, {}>>().toHaveProperty("id");
+    expectTypeOf<ReadRow<typeof Item, {}>>().toHaveProperty("name");
+    expectTypeOf<InsertedRow<typeof Item>>().toHaveProperty("id");
     expectTypeOf<SingleInsertOf<typeof Item>>().toHaveProperty("name");
     expectTypeOf<
       AggregateRows<{ name: string }, { controls: { $groupBy: ["name"]; $select: ["name"] } }>
@@ -117,7 +117,9 @@ interface BatchOptions extends TClientCallOptions {
 }
 
 /** {@link readOnlyItems} whose reads and writes record the `batch` option they were called with. */
-function batchedItems(seen: Array<string | undefined>): ClientLike<typeof Item, {}, BatchOptions> {
+function batchedItems(
+  seen: Array<string | undefined>,
+): ClientLike<typeof Item, typeof Item, BatchOptions> {
   const record = (opts?: BatchOptions) => {
     seen.push(opts?.batch);
     return Promise.resolve(undefined as never);
@@ -162,7 +164,7 @@ describe("ClientLike with its own per-call options (O)", () => {
   });
 
   it("types every per-call option parameter as O, the insert overloads included", () => {
-    type Batched = ClientLike<typeof Item, {}, BatchOptions>;
+    type Batched = ClientLike<typeof Item, typeof Item, BatchOptions>;
     expectTypeOf<Parameters<Batched["query"]>[1]>().toEqualTypeOf<BatchOptions | undefined>();
     expectTypeOf<Parameters<Batched["update"]>[1]>().toEqualTypeOf<BatchOptions | undefined>();
     expectTypeOf<Parameters<Batched["remove"]>[1]>().toEqualTypeOf<BatchOptions | undefined>();

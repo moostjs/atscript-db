@@ -34,6 +34,36 @@ declare class Tag {
   id: number;
   label: string;
 }
+// A table and a writable view over it (`ownerName` is the view's own, host-computed).
+declare class Ticket {
+  id: number;
+  title: string;
+  ownerId?: number;
+  version: number;
+  static __is_atscript_annotated_type: true;
+  static type: { __dataType?: Ticket };
+  static __ownProps: { id: number; title: string; ownerId?: number; version: number };
+  static __navProps: Record<never, never>;
+  static __pk: number;
+}
+declare class TicketRow {
+  id: number;
+  title: string;
+  ownerId?: number;
+  version: number;
+  ownerName?: string;
+  static __is_atscript_annotated_type: true;
+  static type: { __dataType?: TicketRow };
+  static __ownProps: {
+    id: number;
+    title: string;
+    ownerId?: number;
+    version: number;
+    ownerName?: string;
+  };
+  static __navProps: Record<never, never>;
+  static __pk: number;
+}
 
 describe("Client<T> — generic typing (compile-only assertions)", () => {
   it("query() narrows the response type by the literal $with array", () => {
@@ -190,48 +220,67 @@ describe("Client<T> — generic typing (compile-only assertions)", () => {
     }
   });
 
-  it("Client<T, D>: $select accepts the declared decorations; rows carry them as optional (since 0.1.148)", () => {
+  it("literal $sort / $with / $limit keep their types — an index-signature Omit erased them (U6)", () => {
     if (!shouldRun()) {
-      interface PostDecorations {
-        unreadCount?: number;
-        ownerName?: string;
-      }
-      const c = new Client<typeof Post, PostDecorations>("/api/posts");
-      void c.query({ controls: { $select: ["title", "ownerName"] } });
-      void c.query({ controls: { $select: { unreadCount: 1, title: 1 } } });
-      void c.pages({ controls: { $select: ["unreadCount"] } }, 1, 5);
-      void c.one(1, { controls: { $select: ["ownerName"] } });
-      void c.geoSearch([0, 0], { controls: { $select: ["unreadCount"] } });
-      // @ts-expect-error — neither an own field nor a declared decoration
+      const c = new Client<typeof Post>("/api/posts");
+      void c.query({ controls: { $sort: { title: 1 }, $limit: 5, $with: [{ name: "author" }] } });
+      void c.pages({ controls: { $sort: { id: -1 }, $with: ["tags"] } }, 1, 5);
+      void c.one(1, { controls: { $with: [{ name: "author", controls: { $select: ["name"] } }] } });
+      // @ts-expect-error — `titel` is not a field
+      void c.query({ controls: { $sort: { titel: 1 } } });
+      // @ts-expect-error — `autor` is not a relation
+      void c.query({ controls: { $with: [{ name: "autor" }] } });
+      // @ts-expect-error — `$limit` is a number
+      void c.pages({ controls: { $limit: "5" } });
+      // @ts-expect-error — `one()` checks its controls the same way
+      void c.one(1, { controls: { $with: [{ name: "autor" }] } });
+      // @ts-expect-error — `$select` names fields of `T` only
       void c.query({ controls: { $select: ["nope"] } });
-      // filters stay over the own fields: a decoration is display-only
-      // @ts-expect-error — `unreadCount` is not an own field
-      void c.query({ filter: { unreadCount: 1 } });
-
-      const rows = c.query({ controls: { $select: ["ownerName"] } });
-      type Row = Awaited<typeof rows>[number];
-      expectTypeOf<Row["ownerName"]>().toEqualTypeOf<string | undefined>();
-      expectTypeOf<Row["unreadCount"]>().toEqualTypeOf<number | undefined>();
-      expectTypeOf<Row>().toHaveProperty("title");
-
-      const one = c.one(1);
-      type OneRow = NonNullable<Awaited<typeof one>>;
-      expectTypeOf<OneRow["ownerName"]>().toEqualTypeOf<string | undefined>();
-
-      // Without D nothing changes: no decoration keys.
-      const plain = new Client<typeof Post>("/api/posts");
-      // @ts-expect-error — no declared decorations
-      void plain.query({ controls: { $select: ["ownerName"] } });
     }
   });
 
-  it("meta() carries the declared decorations (since 0.1.148)", () => {
+  it("Client<T, W>: reads are typed by T (the view), writes by W (its table) (since 0.1.205)", () => {
+    if (!shouldRun()) {
+      const tickets = new Client<typeof TicketRow, typeof Ticket>("/api/tickets");
+      // reads: the view's fields, its host-computed `ownerName` included
+      const rows = tickets.query({ controls: { $select: ["title", "ownerName"] } });
+      expectTypeOf<Awaited<typeof rows>[number]["ownerName"]>().toEqualTypeOf<string | undefined>();
+      const one = tickets.one(1);
+      expectTypeOf<NonNullable<Awaited<typeof one>>>().toHaveProperty("ownerName");
+      // the row an insert answers is the view's
+      const inserted = tickets.insert({ title: "t", ownerId: 2 }, { returning: true });
+      expectTypeOf<NonNullable<Awaited<typeof inserted>["row"]>>().toHaveProperty("ownerName");
+      // writes: the table's columns
+      void tickets.insert({ title: "t", ownerId: 2 });
+      void tickets.insert([{ title: "t" }]);
+      void tickets.update({ id: 1, title: "renamed" });
+      void tickets.replace({ id: 1, title: "t", ownerId: 2, version: 3 });
+      void tickets.remove(1);
+      // @ts-expect-error — `ownerName` is no column of the table
+      void tickets.insert({ title: "t", ownerName: "x" });
+      // @ts-expect-error — nor in a bulk insert
+      void tickets.insert([{ title: "t", ownerName: "x" }]);
+      // @ts-expect-error — nor in a patch
+      void tickets.update({ id: 1, ownerName: "x" });
+      // @ts-expect-error — nor in a replace
+      void tickets.replace({ id: 1, title: "t", ownerId: 2, version: 3, ownerName: "x" });
+      // @ts-expect-error — the table's primary key type
+      void tickets.remove("1");
+
+      // W defaults to T: one model reads and writes
+      const plain = new Client<typeof TicketRow>("/api/ticket-rows");
+      void plain.update({ id: 1, ownerName: "x" });
+    }
+  });
+
+  it("meta() fields flag host-computed fields; there is no decorations envelope (since 0.1.205)", () => {
     if (!shouldRun()) {
       const c = new Client<typeof Post>("/api/posts");
       const meta = c.meta();
       type Meta = Awaited<typeof meta>;
-      expectTypeOf<Meta["decorations"]>().not.toEqualTypeOf<never>();
-      expectTypeOf<NonNullable<Meta["fields"][string]["decoration"]>>().toEqualTypeOf<true>();
+      expectTypeOf<NonNullable<Meta["fields"][string]["hostComputed"]>>().toEqualTypeOf<true>();
+      expectTypeOf<Meta>().not.toHaveProperty("decorations");
+      expectTypeOf<Meta["fields"][string]>().not.toHaveProperty("decoration");
     }
   });
 });

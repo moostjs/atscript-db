@@ -81,10 +81,3 @@ export interface HpScoped {
 export interface HpAction {
     note: string
 }
-
-// Display-only decoration whose field points at a served model
-export interface HpTicketDecorations {
-    @meta.label 'Related'
-    @db.rel.FK
-    related?: HpTicket.id
-}

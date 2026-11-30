@@ -13,6 +13,8 @@ import type {
   TDbAvailableActions,
   TDbVersion,
   TFieldMeta,
+  THostComputeContext,
+  THostSelectSource,
   TIdResolveOptions,
   TMetaResponse,
   TQueryPathOp,
@@ -25,6 +27,7 @@ import {
   DbError,
   andFilters,
   checkHavingKeys,
+  classifyQueryPath,
   collectQueryPaths,
   holdsNumbers,
   geoIndexNotFoundMessage,
@@ -112,17 +115,14 @@ import { judgeRowsWhere, useVerdictReason } from "./actions/verdict";
 import { defaultCacheControl, readHttpResponse } from "./http-response";
 import { AsReadableController, type TDbControlsType } from "./as-readable.controller";
 import { DbEndpoint } from "./db-endpoint";
-import { buildDecorationIndex, type TDecorationIndex } from "./decorations/decoration-index";
 import {
-  DecorationPlanner,
-  NO_DECORATIONS,
-  stripDecorations,
-  stripsNothing,
-  type TDecorationPlan,
-  type TDecorationRead,
-} from "./decorations/decoration-planner";
+  planHostRead,
+  serveHost,
+  stripHostRead,
+  withoutHostFields,
+  type THostRead,
+} from "./host-fields";
 import { mapShape, selectShape } from "./select-shape";
-import { getAtscriptDbMate } from "./mate";
 import { READABLE_DEF, resolveBoundReadable } from "./decorators";
 import { FieldCapabilityIndex, writeOnlyVerdict, type TGateOp } from "./meta/field-capabilities";
 import { bits, freezeShared, identityId, metaVariant } from "./meta/meta-cache";
@@ -184,7 +184,10 @@ export interface TDbResolveQueryOpts<K extends string = string> {
   scope?: FilterExpr;
 }
 
-/** Read endpoint a {@link AsDbReadableController.decorateRows} call serves. */
+/**
+ * Read endpoint a {@link AsDbReadableController.computeHost} /
+ * {@link AsDbReadableController.decorateRows} call serves.
+ */
 export type TDbDecorateEndpoint = "query" | "pages" | "geo" | "one";
 
 /**
@@ -204,16 +207,20 @@ export interface TDbDecorateContext {
   projection: UniqueryControls["$select"] | undefined;
   /** The request's parsed controls (`$select`, `$with`, `$actions`, …). Read-only by convention. */
   controls: Record<string, unknown>;
-  /**
-   * The declared decoration keys ([`@DbDecorations`](./decorations/db-decorations.decorator.ts))
-   * this response must carry — the ones the client asked for (all of them
-   * without a `$select`) whose sources are visible and kept by
-   * `transformProjection`. Compute only these; a declared key not listed is
-   * removed from the rows after the hook. Empty when none is declared.
-   * Undeclared (`$`-prefixed) keys are not affected. Since 0.1.148.
-   */
-  decorations: ReadonlySet<string>;
 }
+
+/**
+ * Context passed to {@link AsDbReadableController.computeHost}: the neutral
+ * `THostComputeContext` of `@atscript/db` — `fields`, the host fields this
+ * response serves — plus the read's endpoint, projection and controls.
+ *
+ * @since 0.1.205
+ */
+export type TDbComputeHostContext<V = Record<string, unknown>> = THostComputeContext<V> &
+  TDbDecorateContext;
+
+/** The row type of a controller bound to `DataType` (`Record<string, unknown>` when untyped). */
+type THostRowOf<DataType> = unknown extends DataType ? Record<string, unknown> : DataType;
 
 /**
  * One text / vector / geo index of the bound readable with the LOGICAL field
@@ -255,7 +262,9 @@ export interface TDbFieldVisibility {
    * field of the bound readable only while its source path is visible too
    * (a derived copy must not outlive a hidden source), a computed view
    * column (`@db.compute`, since 0.1.147) only while every operand and every
-   * intermediate computed field it reads through is.
+   * intermediate computed field it reads through is, a host-computed field
+   * (`@db.compute.host`, since 0.1.205) only while every input — an object
+   * input: its whole subtree — is.
    */
   readonly isVisible: (path: string) => boolean;
   /**
@@ -346,21 +355,14 @@ type TSealedControls = Record<string, unknown> & {
   $select: UniqueryControls["$select"] | undefined;
 };
 
-/**
- * Validated `@DbDecorations` per readable and controller class — a
- * `FOR_EVENT` controller is constructed per event, and must not re-validate
- * (nor re-serialize) its declaration each time.
- */
-const decorationIndexes = new WeakMap<object, Map<Function, TDecorationIndex>>();
-
 /** A read's projection once the final `$select` is known — see `AsDbReadableController._projectRead`. */
 interface TProjectedRead {
   /** The final `$select` (sealed, widened by the preferred id). */
   readonly select: UniqueryControls["$select"] | undefined;
   /** The paths the final projection keeps (`null` = every field); resolved once, on first use. */
   kept(): string[] | null;
-  /** The decoration step; `undefined` without `@DbDecorations`. */
-  readonly read: TDecorationRead | undefined;
+  /** The host-field step; `undefined` when the bound readable has no `@db.compute.host` field. */
+  readonly host: THostRead | undefined;
 }
 
 /**
@@ -471,11 +473,7 @@ export class AsDbReadableController<
       this._capabilityInputs = inputs;
       return current;
     }
-    const index = new FieldCapabilityIndex(
-      readable,
-      this._writeOnlySet,
-      this._decorations?.visibleOn,
-    );
+    const index = new FieldCapabilityIndex(readable, this._writeOnlySet);
     this._capabilities = index;
     this._capabilityInputs = inputs;
     return index;
@@ -562,10 +560,10 @@ export class AsDbReadableController<
   private readonly _hasAllowedActions: boolean;
   /** Per cached `/meta` envelope, the row / rows-level envelopes it lists — see {@link _listedRowLevelActions}. */
   private readonly _listedRowLevel = new WeakMap<TMetaResponse, readonly TDbActionEnvelope[]>();
-  /** The class's validated `@DbDecorations` (since 0.1.148), `undefined` when none is declared. */
-  private readonly _decorations: TDecorationIndex | undefined;
-  /** The decoration plumbing of {@link _decorations} — see `DecorationPlanner`. */
-  private readonly _planner: DecorationPlanner | undefined;
+  /** The bound view's `@db.compute.host` fields → their inputs (since 0.1.205); filled by {@link computeHost}. */
+  private readonly _hostFields: ReadonlyMap<string, readonly string[]>;
+  /** What `planHostSelect` reads of the bound readable (its fallback field is the request's first visible one). */
+  private readonly _hostSource: THostSelectSource;
   /** `true` when a subclass overrides {@link actionRowScope} (the gate, `$actions` and `/meta/actions` apply it). */
   private readonly _hasActionRowScope: boolean;
   /** @internal `true` when a subclass overrides {@link resolveRowIds} (every id-addressed endpoint calls it; since 0.1.148). */
@@ -607,8 +605,13 @@ export class AsDbReadableController<
     this._derivedSource = this._derivedSourcesOf(resolved);
     this._invertibleFields = this._collectInvertibleFields();
     this._decorates = typeof this.decorateRows === "function";
-    // Before the first `capabilities` read: the decorations are virtual entries of the index.
-    this._decorations = this._resolveDecorations(new.target);
+    this._hostFields = resolved.hostComputedFields ?? new Map();
+    if (this._hostFields.size > 0 && typeof this.computeHost !== "function") {
+      throw new Error(
+        `[moost-db] ${new.target.name}: "${resolved.tableName}" declares @db.compute.host fields ` +
+          `(${[...this._hostFields.keys()].join(", ")}) — implement computeHost(rows, ctx) to fill them`,
+      );
+    }
     this._searchFallbackFields = this._collectSearchFallbackFields();
     this._preferredIdSet = new Set(resolved.preferredId ?? []);
     this._quantityRefByPath = this._collectQuantityRefs();
@@ -637,44 +640,15 @@ export class AsDbReadableController<
       sealedFor: (readable, prefix = "") => this._sealedFor(readable, prefix),
     };
     this._idOpts = scoped ? { isFieldVisible: isVisible } : undefined;
-    this._planner =
-      this._decorations &&
-      new DecorationPlanner(this._decorations, {
-        isVisible,
-        metaVariants: this._metaVariants,
-        preferred: this._preferredIdSet,
-        capabilities: () => this.capabilities,
-        firstVisibleField: () => this._invertibleFields.find((path) => isVisible(path)),
-      });
-  }
-
-  /**
-   * The class's `@DbDecorations`, validated against the bound readable once
-   * per class and readable (a `[moost-db]` error when invalid); warns once
-   * when `decorateRows` is not implemented.
-   */
-  private _resolveDecorations(ctor: Function): TDecorationIndex | undefined {
-    const meta = getAtscriptDbMate().read(ctor)?.atscript_db_decorations;
-    if (!meta) return undefined;
-    let perCtor = decorationIndexes.get(this.readable);
-    if (!perCtor) decorationIndexes.set(this.readable, (perCtor = new Map()));
-    let index = perCtor.get(ctor);
-    if (!index) {
-      index = buildDecorationIndex(ctor.name, meta, {
-        flatMap: this.readable.flatMap,
-        relations: this.readable.relations,
-        navFields: FieldCapabilityIndex.navPathsOf(this.readable),
-        ownPaths: new Set(this._invertibleFields),
-        writeOnly: this._writeOnlySet,
-      });
-      perCtor.set(ctor, index);
-      if (!this._decorates) {
-        this.logger.warn(
-          `@DbDecorations declares ${index.keys.join(", ")} but ${ctor.name} does not implement decorateRows() — the keys are never filled`,
-        );
-      }
-    }
-    return index;
+    const invertible = this._invertibleFields;
+    this._hostSource = {
+      hostComputedFields: this._hostFields,
+      preferredId: resolved.preferredId ?? [],
+      // read only when an inclusion is left with nothing to read
+      get fallbackField() {
+        return invertible.find((path) => isVisible(path));
+      },
+    };
   }
 
   /**
@@ -722,8 +696,9 @@ export class AsDbReadableController<
   }
 
   /**
-   * `readable`'s `@db.column.derived` path → source path and `@db.compute`
-   * path → operand paths map, collected once per readable.
+   * `readable`'s `@db.column.derived` path → source path, `@db.compute`
+   * path → operand paths and `@db.compute.host` path → input paths (an
+   * object input with every own leaf below it) map, collected once per readable.
    */
   private _derivedSourcesOf(
     readable: AtscriptDbReadable<any>,
@@ -735,6 +710,13 @@ export class AsDbReadableController<
         if (fd.derived?.sourcePath) out.set(fd.path, [fd.derived.sourcePath]);
         // a computed field also depends on the computed fields it reads through
         if (fd.computed) out.set(fd.path, [...fd.computed.operands, ...fd.computed.via]);
+        // a host field is visible only while every input — an object input:
+        // its whole subtree — is (since 0.1.205)
+        if (fd.hostComputed) {
+          const { inputs } = fd.hostComputed;
+          const below = inputs.flatMap((input) => this._leavesBelow(readable, input));
+          out.set(fd.path, [...inputs, ...below]);
+        }
       }
       map = out;
       this._derivedSources.set(readable, map);
@@ -771,7 +753,9 @@ export class AsDbReadableController<
    * and one whose source is hidden is sealed out of every read projection
    * for the request, like a `@db.writeOnly` field. The same holds for a
    * computed view column (`@db.compute`) and each of its operands, including
-   * the intermediate computed fields it reads through.
+   * the intermediate computed fields it reads through, and for a view's
+   * `@db.compute.host` field and its inputs (since 0.1.205; it is then not
+   * served, and `/meta` drops it).
    */
   protected hasField(path: string): boolean {
     // Guarded for the partial-mock readables in *.spec.ts that omit
@@ -1274,6 +1258,8 @@ export class AsDbReadableController<
   private _sealedFor(readable: AtscriptDbReadable<any>, prefix: string): ReadonlySet<string> {
     const writeOnly = readable === this.readable ? this._writeOnlySet : this._writeOnlyOf(readable);
     if (!this._hasFieldOverridden) return writeOnly;
+    // A host field has no column to seal: the served set drops it (since 0.1.205)
+    const hosts = readable.hostComputedFields as ReadonlyMap<string, unknown> | undefined;
     let out: Set<string> | undefined;
     // Computed fields share operands — ask `hasField` once per source path
     const visible = new Map<string, boolean>();
@@ -1283,7 +1269,7 @@ export class AsDbReadableController<
       return v;
     };
     for (const [path, sources] of this._derivedSourcesOf(readable)) {
-      if (writeOnly.has(path) || sources.every(sourceVisible)) continue;
+      if (writeOnly.has(path) || hosts?.has(path) || sources.every(sourceVisible)) continue;
       (out ??= new Set(writeOnly)).add(path);
     }
     return out ?? writeOnly;
@@ -1846,28 +1832,31 @@ export class AsDbReadableController<
     return projection;
   }
 
-  // ── Declared decorations (@DbDecorations, since 0.1.148) ───────────────
+  // ── Host-computed view fields (@db.compute.host, since 0.1.205) ───────
 
   /**
    * The shared projection step of `/query`, `/pages`, `/geo` and `/one`:
-   * splits the declared decoration keys out of the wire `$select`
-   * ({@link DecorationPlanner.plan}), runs {@link transformProjection} on the
-   * rest (decoration keys never reach it — a permission layer needs no
-   * change; their `requires` paths are added so the hook's inputs are read),
-   * then seals every projection level. `finish` completes it once the
-   * endpoint is past its own checks: the preferred-id widening (an
-   * `HttpError` for a mixed `$select`) and the decoration step — what every
-   * read endpoint then passes to {@link _runReadWithActions}.
+   * plans the bound view's host fields out of the wire `$select` (core
+   * `planHostSelect` under {@link fieldVisibility}: host fields removed, the
+   * requested ones' inputs added), runs {@link transformProjection} on the
+   * result (host fields never reach it, nor the db: a host field it names is
+   * dropped again), then seals every projection level. `finish` completes it
+   * once the endpoint is past its own checks: the preferred-id widening (an
+   * `HttpError` for a mixed `$select`) and the host step — what every read
+   * endpoint then passes to {@link _runReadWithActions}.
    */
   private async _projectRead(controls: Record<string, unknown>): Promise<{
     sealed: TSealedControls;
     finish: () => TProjectedRead | HttpError;
   }> {
-    const plan: TDecorationPlan | undefined = this._planner?.plan(controls.$select);
-    const transformed = await this.transformProjection(
-      plan ? plan.select : (controls.$select as UniqueryControls["$select"]),
-    );
-    const sealed = this._sealControls(controls, transformed);
+    const raw = controls.$select as UniqueryControls["$select"];
+    let plan =
+      this._hostFields.size > 0
+        ? planHostRead(this._hostSource, raw, this.fieldVisibility.isVisible)
+        : undefined;
+    const transformed = await this.transformProjection(plan ? plan.select : raw);
+    if (plan) plan = withoutHostFields(this._hostSource, plan, transformed);
+    const sealed = this._sealControls(controls, plan ? plan.select : transformed);
     const finish = (): TProjectedRead | HttpError => {
       const select = this._widenSealed(sealed.$select);
       if (select instanceof HttpError) return select;
@@ -1877,7 +1866,11 @@ export class AsDbReadableController<
       return {
         select,
         kept: keptPaths,
-        read: plan && this._planner!.serve(plan, keptPaths()),
+        host:
+          plan &&
+          serveHost(this._hostSource, plan, keptPaths(), (path) =>
+            this._leavesBelow(this.readable, path),
+          ),
       };
     };
     return { sealed, finish };
@@ -2140,8 +2133,9 @@ export class AsDbReadableController<
   /**
    * Returns a widened `$select` only when at least one `requiredFields` entry
    * is missing; `null` means "no widening needed". A field the request may
-   * not see (`hasField`, derived source) is never added (since 0.1.143) —
-   * the action predicate sees it as `undefined`.
+   * not see (`hasField`, derived source) is never added (since 0.1.143), nor
+   * a host field (no column; since 0.1.205) — the action predicate sees it as
+   * `undefined`.
    */
   private _widenSelectForActions(
     envelopes: readonly TDbActionEnvelope[],
@@ -2152,7 +2146,7 @@ export class AsDbReadableController<
     for (const e of envelopes) {
       for (const f of requiredFieldsOf(e.raw)) {
         const present = resultSet ? resultSet.has(f) : baseSelect.includes(f);
-        if (present || !this.fieldVisibility.isVisible(f)) continue;
+        if (present || this._hostFields.has(f) || !this.fieldVisibility.isVisible(f)) continue;
         if (resultSet === null) {
           resultSet = new Set(baseSelect);
           result = [...baseSelect];
@@ -2522,13 +2516,11 @@ export class AsDbReadableController<
           throw validatorErrorToHttp(error) ?? error;
         }
       }
-      const nav = FieldCapabilityIndex.navPathsOf(this.readable);
       for (const path of spec.selectGate ?? []) {
-        // A declared decoration is display-only (computed by a hook, not a
-        // column) and a navigation path is no column here: neither can be read.
-        if (this.capabilities.decorationCap(path) || selfOrAncestor(path, nav) !== undefined) {
-          throw unknownFieldError(path);
-        }
+        // A host field (filled by `computeHost`, not a column) and a
+        // navigation path (no column here) cannot be read.
+        const { kind } = classifyQueryPath(this.capabilities, path);
+        if (kind === "host" || kind === "nav") throw unknownFieldError(path);
         // Visibility first: a hidden write-only field is just unknown.
         const verdict = this.capabilities.check(path, "select", this.fieldVisibility.isVisible);
         if (verdict) throw verdictError(verdict);
@@ -2538,8 +2530,7 @@ export class AsDbReadableController<
           });
         }
         // An object parent stands for its leaves: it needs one a caller may read.
-        const prefix = `${path}.`;
-        const leaves = this._leavesOf(this.readable).filter((leaf) => leaf.startsWith(prefix));
+        const leaves = this._leavesBelow(this.readable, path);
         if (leaves.length > 0 && !leaves.some((leaf) => readableLeaf(leaf))) {
           throw unknownFieldError(path);
         }
@@ -2660,7 +2651,7 @@ export class AsDbReadableController<
    * Rows are ordered by identity (`preferredId`, else the primary key) and
    * carry the identity fields plus `opts.select` (gated like `/query`
    * `$select`; `transformProjection` is not applied — hide fields with
-   * {@link hasField}; decoration keys and navigation paths are refused). An
+   * {@link hasField}; host fields and navigation paths are refused). An
    * identity-less readable is ordered by `select` (each path sortable, else
    * `TARGET_INVALID`). More than `opts.cap` (default 1000) rows → 400
    * `TARGET_TOO_LARGE`; a count other than `expectCount` → 409
@@ -2818,8 +2809,8 @@ export class AsDbReadableController<
         }
       }
       if (!parent) return [path];
-      return this._leavesOf(readable).filter(
-        (leaf) => leaf.startsWith(prefix) && selfOrAncestor(leaf, writeOnly) === undefined,
+      return this._leavesBelow(readable, path).filter(
+        (leaf) => selfOrAncestor(leaf, writeOnly) === undefined,
       );
     };
     if (Array.isArray(select)) {
@@ -2841,6 +2832,12 @@ export class AsDbReadableController<
     const out: Record<string, 0 | 1> = { ...(select as Record<string, 0 | 1>) };
     for (const f of writeOnly) out[f] = 0;
     return out as UniqueryControls["$select"];
+  }
+
+  /** The own leaves (see {@link _leavesOf}) strictly below `path` — empty for a leaf. */
+  private _leavesBelow(readable: AtscriptDbReadable<any>, path: string): string[] {
+    const prefix = `${path}.`;
+    return this._leavesOf(readable).filter((leaf) => leaf.startsWith(prefix));
   }
 
   /** Own leaf field paths (no navigation, no ignored field) of `readable`, once per readable. */
@@ -3021,27 +3018,59 @@ export class AsDbReadableController<
   }
 
   /**
-   * Post-read row decoration hook. Not implemented by
-   * default — defining it in a subclass switches it on. Runs once per
-   * response on `/query`, `/pages`, `/geo` and `/one` (`/one/:id` and the
-   * composite form), after `$actions` augmentation, with the final top-level
-   * rows. Mutate the rows in place; the return value is ignored. May be async.
+   * Fills the bound view's `@db.compute.host` fields (since 0.1.205) — the
+   * view fields the `.as` model declares and the host serving it computes.
+   * REQUIRED when the bound view declares any: a controller without it fails
+   * to construct, naming the fields. Runs once per response on `/query`,
+   * `/pages`, `/geo`, `/one` and the insert read-back, after `$actions`
+   * augmentation and before {@link decorateRows}, with the final top-level
+   * rows — only when the response serves a host field. Mutate the rows in
+   * place; may be async.
+   *
+   * `ctx.fields` is the served set: the host fields the client asked for (all
+   * of them without a `$select`; an exclusion `$select`: all but the
+   * excluded ones) while the field and every input are visible
+   * ({@link hasField}) and kept by {@link transformProjection}. Fill only
+   * those; any other host field is removed from the rows afterwards. Each
+   * field's inputs are read for the hook and stripped again unless the client
+   * selected them. A host field is never filtered, sorted, grouped or
+   * aggregated (400 `FIELD_HOST_COMPUTED`). Not called for `$count`,
+   * `$groupBy` aggregates, nested `$with` rows or a `/one` 404.
+   *
+   * ```ts
+   * protected async computeHost(rows: Partial<TicketRow>[], ctx: TDbComputeHostContext<TicketRow>) {
+   *   if (!ctx.fields.has("unread")) return
+   *   const unread = await countUnread(rows.map((r) => r.id!)) // `id` is the declared input
+   *   for (const row of rows) row.unread = unread.get(row.id!) ?? 0
+   * }
+   * ```
+   *
+   * @since 0.1.205
+   */
+  protected computeHost?(
+    rows: Partial<THostRowOf<DataType>>[],
+    ctx: TDbComputeHostContext<THostRowOf<DataType>>,
+  ): void | Promise<void>;
+
+  /**
+   * Post-read row decoration hook for ad-hoc `$`-prefixed keys. Not
+   * implemented by default — defining it in a subclass switches it on. Runs
+   * once per response on `/query`, `/pages`, `/geo` and `/one` (`/one/:id`
+   * and the composite form), after `$actions` augmentation and
+   * {@link computeHost}, with the final top-level rows. Mutate the rows in
+   * place; the return value is ignored. May be async.
    *
    * Not called for `$count`, `$groupBy` aggregates, nested `$with` rows
    * (reach them through the parent row), a `/one` 404, or value-help
    * controllers.
    *
-   * Two kinds of keys. **Undeclared** keys: name them with a `$` prefix, so
-   * they can never collide with a field; they are always kept and a client
-   * cannot select them. **Declared** keys
-   * ({@link DbDecorations}, since 0.1.148): list them with `@DbDecorations`,
-   * and a client may name them in `$select`; compute only `ctx.decorations`,
-   * read your inputs from the columns `requires` names, and any declared key
-   * not in `ctx.decorations` — and every column added only for the hook — is
-   * removed from the rows afterwards. Do not overwrite or reuse the built-in
-   * row keys `$actions`, `$disabledReasons`, `$distance` and `$score`. Without `@DbDecorations`, columns the hook needs but
-   * the client did not select must be added in {@link transformProjection} —
-   * they are then part of the response.
+   * Name the keys with a `$` prefix, so they can never collide with a field;
+   * they are always kept and a client cannot select them. A value a client
+   * should select is a `@db.compute.host` field of a view, filled by
+   * {@link computeHost}. Do not overwrite or reuse the built-in row keys
+   * `$actions`, `$disabledReasons`, `$distance` and `$score`. Columns the
+   * hook needs but the client did not select must be added in
+   * {@link transformProjection} — they are then part of the response.
    *
    * ```ts
    * protected async decorateRows(rows: Record<string, unknown>[], ctx: TDbDecorateContext) {
@@ -3060,19 +3089,20 @@ export class AsDbReadableController<
   /**
    * Finishes a read's top-level rows in place: `$actions` augmentation (when
    * the request asked for it — `prep`; minus actions whose
-   * {@link actionRowScope} a row misses), then {@link decorateRows} when a
-   * subclass implements it. Returns the hook's result — `undefined`, with no
-   * promise or microtask, when there is no hook or it is synchronous.
+   * {@link actionRowScope} a row misses), then {@link computeHost} (when the
+   * read serves a host field) and {@link decorateRows} (when a subclass
+   * implements it), then the host strip. `undefined`, with no promise or
+   * microtask, when every step is synchronous.
    */
   private _finishRows(
     rows: Record<string, unknown>[],
     prep: TAugmentationPrep | null,
     ctx: TDbDecorateContext,
-    read?: TDecorationRead,
+    host?: THostRead,
   ): void | Promise<void> {
     const overlay = prep?.scopeOverlay;
     if (!prep || (!overlay && prep.delegations.length === 0)) {
-      return this._augmentAndDecorate(rows, prep, ctx, read);
+      return this._augmentAndDecorate(rows, prep, ctx, host);
     }
     return (async () => {
       const names = prep.envelopes.map((e) => e.info.name);
@@ -3080,20 +3110,20 @@ export class AsDbReadableController<
         overlay ? this._scopeMasks(rows, names, "rows", overlay) : undefined,
         Promise.all(prep.delegations.map((d) => this._delegatedRowVerdicts(rows, d))),
       ]);
-      await this._augmentAndDecorate(rows, prep, ctx, read, masks, delegated);
+      await this._augmentAndDecorate(rows, prep, ctx, host, masks, delegated);
     })();
   }
 
   /**
    * `$actions` augmentation (when `prep`) — own actions, then the delegated
-   * ones (`delegated`: per delegation, per row) — then {@link decorateRows}
-   * when implemented.
+   * ones (`delegated`: per delegation, per row) — then {@link computeHost},
+   * {@link decorateRows} and the host strip (see {@link _finishRows}).
    */
   private _augmentAndDecorate(
     rows: Record<string, unknown>[],
     prep: TAugmentationPrep | null,
     ctx: TDbDecorateContext,
-    read: TDecorationRead | undefined,
+    host: THostRead | undefined,
     outOfScope?: ReadonlyMap<string, readonly boolean[]>,
     delegated?: ReadonlyArray<ReadonlyArray<TDbAvailableActions | undefined>>,
   ): void | Promise<void> {
@@ -3107,11 +3137,15 @@ export class AsDbReadableController<
       });
       if (prep.delegations.length > 0) mergeDelegatedActions(rows, delegated ?? []);
     }
-    const decorated = this._decorates ? this.decorateRows!(rows, ctx) : undefined;
-    if (!read || stripsNothing(read)) return decorated;
-    const strip = (): void => stripDecorations(rows, read);
-    if (decorated === undefined) return strip();
-    return Promise.resolve(decorated).then(strip);
+    let pending =
+      host && host.served.size > 0
+        ? this.computeHost!(rows as never, { ...ctx, fields: host.served } as never)
+        : undefined;
+    if (this._decorates) pending = afterPending(pending, () => this.decorateRows!(rows, ctx));
+    if (host && (host.dropKeys.length > 0 || host.dropPaths.length > 0)) {
+      pending = afterPending(pending, () => stripHostRead(rows, host));
+    }
+    return pending;
   }
 
   // ── @DbActionsFrom (since 0.1.147) ─────────────────────────────────────
@@ -3199,21 +3233,20 @@ export class AsDbReadableController<
    * since 0.1.147 — the `@DbActionsFrom` actions the caller may run as their
    * source decides (`allowedActions` of the source, evaluated as itself) and,
    * under an overridden {@link hasField}, the search surface narrowed to the
-   * indexes the request may use (the index gate's rule). Delegated entries
-   * never pass this controller's own `applyMetaOverlay`.
+   * indexes the request may use (the index gate's rule) and the host fields
+   * the request cannot be served dropped from `fields` and `type` (since
+   * 0.1.205). Delegated entries never pass this controller's own
+   * `applyMetaOverlay`.
    */
   protected override resolveMeta(): TMetaResponse | Promise<TMetaResponse> {
     const own = super.resolveMeta();
-    if (!this._hasDelegations && !this._hasFieldOverridden && !this._planner) return own;
+    if (!this._hasDelegations && !this._hasFieldOverridden) return own;
     return (async () => {
       const [overlaid, delegated] = await Promise.all([
         own,
         this._hasDelegations ? this._delegatedInfos() : [],
       ]);
-      // After `applyMetaOverlay`: an overlay never sees the decoration `fields`
-      // entries, so a pruning-by-visibility one cannot drop them.
-      const meta = this._planner ? this._planner.meta(overlaid) : overlaid;
-      const visible = this._applyIndexVisibility(meta);
+      const visible = this._applyIndexVisibility(this._pruneHiddenHostFields(overlaid));
       if (delegated.length === 0) return visible;
       // The delegated infos are discovered once per app: their identities key the variant.
       return metaVariant(
@@ -3223,6 +3256,30 @@ export class AsDbReadableController<
         () => ({ ...visible, actions: [...visible.actions, ...delegated] }),
       );
     })();
+  }
+
+  /**
+   * `meta` without the host fields the request cannot be served (the field
+   * or an input hidden by {@link hasField}): out of `fields`, and out of
+   * `type` — the `db.compute.host` input list it serves would name a hidden
+   * field. After `applyMetaOverlay`; memoized per visibility.
+   */
+  private _pruneHiddenHostFields(meta: TMetaResponse): TMetaResponse {
+    if (this._hostFields.size === 0 || !this._hasFieldOverridden) return meta;
+    const keys = [...this._hostFields.keys()];
+    const visible = keys.map((key) => this.fieldVisibility.isVisible(key));
+    if (!visible.includes(false)) return meta;
+    return metaVariant(this._metaVariants, meta, `h:${bits(visible)}`, () => {
+      const hidden = keys.filter((_, i) => !visible[i]);
+      const fields = { ...meta.fields };
+      const def = meta.type.type as { props?: Record<string, unknown> };
+      const props = { ...def.props };
+      for (const key of hidden) {
+        delete fields[key];
+        delete props[key];
+      }
+      return { ...meta, fields, type: { ...meta.type, type: { ...def, props } as never } };
+    });
   }
 
   /**
@@ -3346,9 +3403,8 @@ export class AsDbReadableController<
         endpoint,
         projection: projected.select,
         controls,
-        decorations: projected.read?.served ?? NO_DECORATIONS,
       },
-      projected.read,
+      projected.host,
     );
     if (pending) await pending;
     return result;
@@ -4071,9 +4127,8 @@ export class AsDbReadableController<
         endpoint: "one",
         projection: projected.select,
         controls,
-        decorations: projected.read?.served ?? NO_DECORATIONS,
       },
-      projected.read,
+      projected.host,
     );
     if (pending) await pending;
     return rows[0] as unknown as DataType;
@@ -4574,6 +4629,10 @@ export class AsDbReadableController<
       }
       fields[path] = entry;
     }
+    // A view's @db.compute.host fields: no column — selectable only (since 0.1.205)
+    for (const path of this._hostFields.keys()) {
+      fields[path] = { sortable: false, filterable: false, hostComputed: true };
+    }
 
     return {
       // Native search OR the @db.column.searchable fallback — either way the
@@ -4589,12 +4648,6 @@ export class AsDbReadableController<
       relations,
       fields,
       type: this.getSerializedType(),
-      // Declared display-only fields (since 0.1.148) — not part of `type`.
-      ...(this._decorations && {
-        decorations: this._planner!.serialized(this._buildScope, () =>
-          this.serializeForMeta(this._decorations!.type),
-        ),
-      }),
       actions: this.buildActions(),
       crud: this.buildCrud(),
       // OCC pointer (§6.1 of VERSION_PROPOSAL.md). `undefined` for tables
@@ -4667,6 +4720,14 @@ function mergeDelegatedActions(
     row.$actions = actions;
     if (reasons) row.$disabledReasons = reasons;
   }
+}
+
+/** Runs `next` once `pending` settles — at once, with no promise or microtask, when there is none. */
+function afterPending(
+  pending: void | Promise<void>,
+  next: () => void | Promise<void>,
+): void | Promise<void> {
+  return pending === undefined ? next() : Promise.resolve(pending).then(next);
 }
 
 // Self-register so action discovery's static check

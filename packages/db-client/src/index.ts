@@ -6,14 +6,7 @@ export {
   formatIdentifierField,
 } from "./client";
 // The types `Client`'s signatures name (since 0.1.196), for `ClientLike` implementers.
-export type {
-  DecoratedRow,
-  ReadRow,
-  InsertedRow,
-  SingleInsertOf,
-  AggregateCheck,
-  AggregateRows,
-} from "./client";
+export type { ReadRow, InsertedRow, SingleInsertOf, AggregateCheck, AggregateRows } from "./client";
 export { MetaStore, clearMetaStore, defaultMetaStore } from "./meta-store";
 export type { MetaStoreOptions } from "./meta-store";
 export {
@@ -61,6 +54,8 @@ export type {
   NavOf,
   IdOf,
   ClientResponse,
+  ReadControls,
+  ReadQuery,
   InsertOf,
   PatchOf,
   RowOf,

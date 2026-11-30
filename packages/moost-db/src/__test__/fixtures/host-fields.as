@@ -1,0 +1,70 @@
+// `@db.compute.host` view fields over HTTP (host-fields*.spec.ts, since
+// 0.1.205): the controller fills them through `computeHost`.
+
+@db.table 'hf_tickets'
+export interface HfTicket {
+    @meta.id
+    id: number
+
+    title: string
+
+    ownerId: number
+
+    status: string
+
+    @db.writeOnly
+    secret: string
+}
+
+@db.view 'hf_ticket_rows'
+@db.view.for HfTicket
+export interface HfTicketRow extends HfTicket {
+    @meta.label 'Unread'
+    @db.compute.host
+    unreadCount?: number.int
+
+    @meta.label 'Owner'
+    @db.compute.host 'ownerId'
+    ownerName?: string
+}
+
+// Object, nested-leaf and JSON-array inputs.
+@db.table 'hf_nested'
+export interface HfNested {
+    @meta.id
+    id: number
+
+    title: string
+
+    secret: {
+        hash: string
+        salt: string
+    }
+
+    contact: {
+        phone: string
+        email: string
+    }
+
+    @db.json
+    items: {
+        sku: string
+        qty: number
+    }[]
+}
+
+@db.view 'hf_nested_rows'
+@db.view.for HfNested
+export interface HfNestedRow extends HfNested {
+    @db.compute.host 'secret'
+    secretDigest?: string
+
+    @db.compute.host 'contact'
+    contactDigest?: string
+
+    @db.compute.host 'contact.phone'
+    phoneDigest?: string
+
+    @db.compute.host 'items'
+    itemsDigest?: string
+}

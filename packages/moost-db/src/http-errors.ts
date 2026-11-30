@@ -31,8 +31,8 @@ import type { TCapabilityVerdict } from "./meta/field-capabilities";
  * - `FIELD_NOT_PERMITTED` `{ field, op }` — the field exists but may not be
  *   used in that position (no `@db.column.filterable` / `sortable`, the
  *   adapter cannot, …);
- * - `FIELD_DISPLAY_ONLY` `{ field, op }` — a computed display field outside
- *   `$select`;
+ * - `FIELD_HOST_COMPUTED` `{ field, op }` — a view's `@db.compute.host` field
+ *   outside `$select` (since 0.1.205);
  * - `FIELD_NESTED_OBJECT` `{ field, op }` — a nested object where a leaf is
  *   needed;
  * - `FIELD_IN_JSON` `{ field, column, op }` — a path inside a JSON-stored
@@ -76,7 +76,7 @@ export const MOOST_DB_MESSAGES = {
   NOT_A_RELATION: '"{field}" is not a relation',
   NAVIGATION_PATH: '"{field}" is a navigation property — load it with $with',
   FIELD_NOT_PERMITTED: 'Field "{field}" is not permitted here',
-  FIELD_DISPLAY_ONLY: 'Field "{field}" is display-only',
+  FIELD_HOST_COMPUTED: 'Field "{field}" is computed by the host after the read',
   FIELD_NESTED_OBJECT: '"{field}" is a nested object — use one of its fields',
   FIELD_IN_JSON: '"{field}" is inside JSON-stored field "{column}"',
   FIELD_ENCRYPTED: 'Field "{field}" is encrypted',

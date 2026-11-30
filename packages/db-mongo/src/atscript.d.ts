@@ -105,6 +105,7 @@ declare global {
     "db.agg.min": { field: string, condition?: import("@atscript/typescript/utils").AtscriptQueryNode }
     "db.agg.max": { field: string, condition?: import("@atscript/typescript/utils").AtscriptQueryNode }
     "db.compute": import("@atscript/typescript/utils").AtscriptExprNode
+    "db.compute.host": (string | true)[]
     "db.search.vector": { dimensions: number, similarity?: string, indexName?: string }
     "db.search.vector.threshold": number
     "db.search.filter": (string)[]

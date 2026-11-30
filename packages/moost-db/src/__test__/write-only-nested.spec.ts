@@ -6,25 +6,22 @@ import type { DbSpace } from "@atscript/db";
 import { HttpError } from "@moostjs/event-http";
 
 import { AsDbController } from "../as-db.controller";
-import { DbDecorations } from "../decorations/db-decorations.decorator";
 import { createMockApp, prepareFixtures } from "./test-utils";
 
 /**
  * A `@db.writeOnly` leaf of a nested object stays sealed when the client
  * selects the PARENT (`$select=secret`): the parent stands for its unsealed
- * leaves — on `/query`, `/pages`, `/one` and every `$with` level — and a
- * `@DbDecorations` `requires` naming a parent with a write-only leaf is
- * refused at boot, on every adapter.
+ * leaves — on `/query`, `/pages`, `/one` and every `$with` level — on every
+ * adapter.
  */
 
 let WoNestedOwner: any;
 let WoNestedChild: any;
-let WoNestedDecorations: any;
 let WoNestedGrandchild: any;
 
 beforeAll(async () => {
   await prepareFixtures();
-  ({ WoNestedOwner, WoNestedChild, WoNestedDecorations, WoNestedGrandchild } =
+  ({ WoNestedOwner, WoNestedChild, WoNestedGrandchild } =
     await import("./fixtures/write-only-nested.as"));
 });
 
@@ -125,23 +122,5 @@ describe.each([
         },
       },
     ]);
-  });
-
-  it("a parent `requires` naming a write-only descendant is refused at boot", async () => {
-    const space = create();
-    spaces.push(space);
-    const owners = space.getTable(WoNestedOwner);
-    @DbDecorations(WoNestedDecorations, { requires: { digest: ["secret"] } } as never)
-    class Ctrl extends AsDbController {}
-    expect(() => new Ctrl(createMockApp(), owners as any)).toThrow(/write-?only/i);
-  });
-
-  it("a `requires` naming only the unsealed leaf still boots", async () => {
-    const space = create();
-    spaces.push(space);
-    const owners = space.getTable(WoNestedOwner);
-    @DbDecorations(WoNestedDecorations, { requires: { digest: ["secret.salt"] } } as never)
-    class Ctrl extends AsDbController {}
-    expect(() => new Ctrl(createMockApp(), owners as any)).not.toThrow();
   });
 });

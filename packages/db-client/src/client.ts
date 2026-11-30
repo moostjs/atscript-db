@@ -41,8 +41,6 @@ import type {
   AtscriptClientShape,
   ClientOptions,
   ClientResponse,
-  DecoratedControls,
-  DecoratedQuery,
   IdOf,
   InsertOf,
   MetaResponse,
@@ -50,6 +48,8 @@ import type {
   OwnOf,
   PageResult,
   PatchOf,
+  ReadControls,
+  ReadQuery,
   RowOf,
   TClientCallOptions,
   TDbQueryTarget,
@@ -59,13 +59,11 @@ type Own<T> = OwnOf<T>;
 type Nav<T> = NavOf<T>;
 type Id<T> = IdOf<T>;
 type Response<T, Q> = ClientResponse<T, Q>;
-/** A read row: the response over the own fields plus the declared decorations `D`, each optional. */
-export type DecoratedRow<T, Q, D> = Response<T, Q> & Partial<D>;
 /**
- * A `query()` / `pages()` row: {@link DecoratedRow}, plus `$score` on a vector read
+ * A `query()` / `pages()` row: the response over `T`, plus `$score` on a vector read
  * (`$search` with `$vector`, since 0.1.183): higher = closer, on the scale of `$threshold`.
  */
-export type ReadRow<T, Q, D> = DecoratedRow<T, Q, D> &
+export type ReadRow<T, Q> = Response<T, Q> &
   (Q extends { controls: { $search: string; $vector: string } } ? { $score: number } : unknown);
 type THttpMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 /** Per-request transport options of the private request helpers. */
@@ -82,8 +80,8 @@ type TRequestOptions = {
 export type SingleInsertOf<T> = [keyof InsertOf<T>] extends [never]
   ? Record<string, any> & { readonly [Symbol.iterator]?: never }
   : InsertOf<T>;
-/** The stored row `insert(row, { returning: true })` answers: the `one()` row shape. */
-export type InsertedRow<T, D> = DecoratedRow<T, Record<never, never>, D>;
+/** The stored row `insert(row, { returning: true })` answers: the `one()` row shape (over the read model `T`). */
+export type InsertedRow<T> = Response<T, Record<never, never>>;
 /** A two-level aggregate query: one with `controls.$from`. */
 type NestedShape = { controls: { $from: object } };
 /** The compile-time check an aggregate query must pass: two-level or flat. */
@@ -125,15 +123,16 @@ interface TLoadedForm {
  * const page = await users.pages({ filter: { active: true } }, 1, 20)
  * ```
  *
- * `D` (since 0.1.148) types the display-only fields the controller declares
- * with `@DbDecorations`: `$select` of the read methods accepts their keys and
- * rows carry them as optional properties. Filter and sort stay over `T`'s own
- * fields — a decoration is never filterable or sortable.
+ * `W` (since 0.1.205; before: the display-only fields `D`) is the write model,
+ * `T` by default: `insert`, `update`, `replace` and `remove` are typed by `W`,
+ * every read — rows, `$select`, filter, sort, `$groupBy`, `one()`, action ids,
+ * the row `insert(…, { returning: true })` answers — by `T`. A writable view
+ * reads through the view and writes its table:
  *
  * ```typescript
- * const tickets = new Client<typeof Ticket, TicketDecorations>('/api/tickets')
+ * const tickets = new Client<typeof TicketRow, typeof Ticket>('/api/tickets')
  * const rows = await tickets.query({ controls: { $select: ['title', 'ownerName'] } })
- * rows[0].ownerName // string | undefined
+ * await tickets.update({ id: 1, title: 'Renamed' }) // typed by Ticket
  * ```
  *
  * `O` (since 0.1.199) types the per-call options the read / write methods
@@ -144,7 +143,7 @@ interface TLoadedForm {
  */
 export class Client<
   T extends AtscriptClientShape = AtscriptClientShape,
-  D extends object = Record<never, never>,
+  W extends AtscriptClientShape = T,
   O extends TClientCallOptions = TClientCallOptions,
 > {
   private readonly _path: string;
@@ -186,11 +185,11 @@ export class Client<
    * relations not listed in `$with` are stripped from the row type. A vector
    * read (`controls: { $search, $vector }`) types `$score` on every row.
    */
-  async query<const Q extends DecoratedQuery<T, D> = DecoratedQuery<T, D>>(
+  async query<const Q extends ReadQuery<T> = ReadQuery<T>>(
     query?: Q,
     opts?: O,
-  ): Promise<ReadRow<T, Q, D>[]> {
-    return this._get("query", query as Uniquery, opts?.signal) as Promise<ReadRow<T, Q, D>[]>;
+  ): Promise<ReadRow<T, Q>[]> {
+    return this._get("query", query as Uniquery, opts?.signal) as Promise<ReadRow<T, Q>[]>;
   }
 
   // ── GET /query ($count) ────────────────────────────────────────────────────
@@ -250,17 +249,17 @@ export class Client<
    * Response rows narrow by the literal `$with` array — same algebra as
    * {@link query}, `$score` on a vector read included.
    */
-  async pages<const Q extends DecoratedQuery<T, D> = DecoratedQuery<T, D>>(
+  async pages<const Q extends ReadQuery<T> = ReadQuery<T>>(
     query?: Q,
     page = 1,
     size = 10,
     opts?: O,
-  ): Promise<PageResult<ReadRow<T, Q, D>>> {
+  ): Promise<PageResult<ReadRow<T, Q>>> {
     return this._get(
       "pages",
       { ...query, controls: { ...query?.controls, $page: page, $size: size } } as Uniquery,
       opts?.signal,
-    ) as Promise<PageResult<ReadRow<T, Q, D>>>;
+    ) as Promise<PageResult<ReadRow<T, Q>>>;
   }
 
   // ── GET /geo ───────────────────────────────────────────────────────────────
@@ -274,28 +273,28 @@ export class Client<
    * in `query.controls`; filter / `$select` / `$with` / `$skip` / `$limit`
    * compose as usual.
    */
-  async geoSearch<const Q extends DecoratedQuery<T, D> = DecoratedQuery<T, D>>(
+  async geoSearch<const Q extends ReadQuery<T> = ReadQuery<T>>(
     point: [number, number],
     query?: Q,
     opts?: O,
-  ): Promise<Array<DecoratedRow<T, Q, D> & { $distance: number }>> {
+  ): Promise<Array<Response<T, Q> & { $distance: number }>> {
     return this._get(
       "geo",
       { ...query, controls: { ...query?.controls, $center: point.join(",") } } as Uniquery,
       opts?.signal,
-    ) as Promise<Array<DecoratedRow<T, Q, D> & { $distance: number }>>;
+    ) as Promise<Array<Response<T, Q> & { $distance: number }>>;
   }
 
   /**
    * `GET /geo` with `$page` / `$size` — paginated distance-ranked search.
    */
-  async geoPages<const Q extends DecoratedQuery<T, D> = DecoratedQuery<T, D>>(
+  async geoPages<const Q extends ReadQuery<T> = ReadQuery<T>>(
     point: [number, number],
     query?: Q,
     page = 1,
     size = 10,
     opts?: O,
-  ): Promise<PageResult<DecoratedRow<T, Q, D> & { $distance: number }>> {
+  ): Promise<PageResult<Response<T, Q> & { $distance: number }>> {
     return this._get(
       "geo",
       {
@@ -303,7 +302,7 @@ export class Client<
         controls: { ...query?.controls, $center: point.join(","), $page: page, $size: size },
       } as Uniquery,
       opts?.signal,
-    ) as Promise<PageResult<DecoratedRow<T, Q, D> & { $distance: number }>>;
+    ) as Promise<PageResult<Response<T, Q> & { $distance: number }>>;
   }
 
   // ── GET /one/:id ───────────────────────────────────────────────────────────
@@ -315,17 +314,14 @@ export class Client<
    * `query.controls` — same algebra as {@link query}.
    */
   async one<
-    const Q extends { controls?: DecoratedControls<T, D> } = {
-      controls?: DecoratedControls<T, D>;
+    const Q extends { controls?: ReadControls<T> } = {
+      controls?: ReadControls<T>;
     },
-  >(id: Id<T>, query?: Q, opts?: O): Promise<DecoratedRow<T, Q, D> | null> {
+  >(id: Id<T>, query?: Q, opts?: O): Promise<Response<T, Q> | null> {
     const controlStr = query?.controls
       ? buildUrl({ controls: query.controls as UniqueryControls })
       : "";
-    return this._getOrNull<Q>(
-      this._idUrl("one", id, controlStr),
-      opts?.signal,
-    ) as Promise<DecoratedRow<T, Q, D> | null>;
+    return this._getOrNull<Q>(this._idUrl("one", id, controlStr), opts?.signal);
   }
 
   // ── POST / ─────────────────────────────────────────────────────────────────
@@ -335,13 +331,13 @@ export class Client<
   /**
    * `POST /` — insert many records.
    */
-  async insert(data: InsertOf<T>[], opts?: O): Promise<TDbInsertManyResult>;
+  async insert(data: InsertOf<W>[], opts?: O): Promise<TDbInsertManyResult>;
   /**
    * `POST /?$onConflict=ignore` — insert many records, skipping the ones that
    * collide; the result reports inserted and skipped input indices (since 0.1.148).
    */
   async insert(
-    data: InsertOf<T>[],
+    data: InsertOf<W>[],
     opts: O & { onConflict: "ignore" },
   ): Promise<TDbInsertManyIgnoreResult>;
   /**
@@ -352,32 +348,32 @@ export class Client<
    * row, or a skipped conflict).
    */
   async insert(
-    data: SingleInsertOf<T>,
+    data: SingleInsertOf<W>,
     opts: O & { returning: true },
-  ): Promise<TDbInsertResult & { row?: InsertedRow<T, D> }>;
+  ): Promise<TDbInsertResult & { row?: InsertedRow<T> }>;
   /**
    * `POST /?$onConflict=ignore` with `Prefer: return=representation` — as
    * above; a skipped row answers `{ conflict: true }` without `row`.
    */
   async insert(
-    data: SingleInsertOf<T>,
+    data: SingleInsertOf<W>,
     opts: O & { returning: true; onConflict: "ignore" },
-  ): Promise<TDbInsertIgnoreResult & { row?: InsertedRow<T, D> }>;
+  ): Promise<TDbInsertIgnoreResult & { row?: InsertedRow<T> }>;
   /**
    * `POST /` — insert one record. The version column (if any) is optional —
    * the server initialises it; `$cas` is rejected (no meaning on insert).
    */
-  async insert(data: InsertOf<T>, opts?: O): Promise<TDbInsertResult>;
+  async insert(data: InsertOf<W>, opts?: O): Promise<TDbInsertResult>;
   /**
    * `POST /?$onConflict=ignore` — insert one record, skipping it when it
    * collides on the primary key or a unique index (since 0.1.148).
    */
   async insert(
-    data: InsertOf<T>,
+    data: InsertOf<W>,
     opts: O & { onConflict: "ignore" },
   ): Promise<TDbInsertIgnoreResult>;
   async insert(
-    data: InsertOf<T> | InsertOf<T>[],
+    data: InsertOf<W> | InsertOf<W>[],
     opts?: O & { onConflict?: "ignore"; returning?: true },
   ): Promise<unknown> {
     const query = opts?.onConflict === "ignore" ? "?$onConflict=ignore" : "";
@@ -399,7 +395,7 @@ export class Client<
    * {@link VersionMismatchError}; a PK-only body with a version is a real
    * write (the server bumps the version).
    */
-  async update(data: PatchOf<T> | PatchOf<T>[], opts?: O): Promise<TDbUpdateResult> {
+  async update(data: PatchOf<W> | PatchOf<W>[], opts?: O): Promise<TDbUpdateResult> {
     return this._request("PATCH", "", await this._prepareWrite(data, "patch"), {
       signal: opts?.signal,
     }) as Promise<TDbUpdateResult>;
@@ -411,7 +407,7 @@ export class Client<
    * `PUT /` — full replace one or many records by primary key. Same OCC
    * shapes as {@link update}; the version column itself is optional.
    */
-  async replace(data: RowOf<T> | RowOf<T>[], opts?: O): Promise<TDbUpdateResult> {
+  async replace(data: RowOf<W> | RowOf<W>[], opts?: O): Promise<TDbUpdateResult> {
     return this._request("PUT", "", await this._prepareWrite(data, "replace"), {
       signal: opts?.signal,
     }) as Promise<TDbUpdateResult>;
@@ -422,7 +418,7 @@ export class Client<
   /**
    * `DELETE /:id` or `DELETE /?k1=v1&k2=v2` — remove a record by primary key.
    */
-  async remove(id: Id<T>, opts?: O): Promise<TDbDeleteResult> {
+  async remove(id: Id<W>, opts?: O): Promise<TDbDeleteResult> {
     return this._request("DELETE", this._idUrl("", id), undefined, {
       signal: opts?.signal,
     }) as Promise<TDbDeleteResult>;

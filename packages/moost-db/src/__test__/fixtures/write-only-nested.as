@@ -28,10 +28,6 @@ export interface WoNestedChild {
     owner?: WoNestedOwner
 }
 
-export interface WoNestedDecorations {
-    digest?: string
-}
-
 // Two hops to the sealed leaf — a dotted `$with` (`child.owner`, since 0.1.165).
 @db.table 'wo_nested_grandchildren'
 export interface WoNestedGrandchild {

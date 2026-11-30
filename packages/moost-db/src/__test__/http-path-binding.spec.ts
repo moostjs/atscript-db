@@ -18,7 +18,6 @@ import { AsJsonValueHelpController } from "../as-json-value-help.controller";
 import { assertExposed } from "../assert-exposed";
 import { clearDbSpaces } from "../db-space-registry";
 import { TableController } from "../decorators";
-import { DbDecorations } from "../decorations/db-decorations.decorator";
 import { designTimeHttpPath } from "../http-path-design-time";
 import { provideTestDbSpace } from "../testing";
 import { publishDbHttpPaths } from "../http-path";
@@ -32,17 +31,8 @@ import { createMockApp, createMockReadable, prepareFixtures } from "./test-utils
  */
 
 await prepareFixtures();
-const {
-  HpTicket,
-  HpPath,
-  HpMembership,
-  HpIssue,
-  HpDoc,
-  HpTag,
-  HpTagUse,
-  HpScoped,
-  HpTicketDecorations,
-} = (await import("./fixtures/http-path.as")) as Record<string, any>;
+const { HpTicket, HpPath, HpMembership, HpIssue, HpDoc, HpTag, HpTagUse, HpScoped } =
+  (await import("./fixtures/http-path.as")) as Record<string, any>;
 const ALL = [HpTicket, HpPath, HpMembership, HpIssue, HpDoc, HpTag, HpTagUse, HpScoped];
 const KEY = "db.http.path";
 
@@ -420,7 +410,7 @@ describe("apps", () => {
 });
 
 describe("caches follow the scope they were built for", () => {
-  it("/meta, /meta/form and decorations rebuild when the app scope changes", async () => {
+  it("/meta and /meta/form rebuild when the app scope changes", async () => {
     const { makeApp, fakeOverview } = await import("./actions-test-utils");
     const { createMockReadable } = await import("./test-utils");
     const type = HpTicket;
@@ -449,44 +439,6 @@ describe("caches follow the scope they were built for", () => {
       ) as never,
     );
     expect((await ctrl.meta()).type.metadata?.[KEY]).toBe("/p2");
-  });
-});
-
-describe("decorations are never served stale", () => {
-  it("a decoration serialized before publish or under another scope is rebuilt", async () => {
-    const { makeApp, fakeOverview } = await import("./actions-test-utils");
-    @DbDecorations(HpTicketDecorations, { requires: {} } as never)
-    class D extends AsDbController {
-      serving?: Moost;
-      protected override async currentApp() {
-        return this.serving ?? this.app;
-      }
-    }
-    const relatedPath = (meta: any) => meta.decorations.type.props.related.ref.type.metadata[KEY];
-    const ctx = makeApp();
-    const overview = (prefix: string) => ({
-      ...(fakeOverview(D, []) as object),
-      computedPrefix: prefix,
-    });
-    ctx.setOverview([overview("pre")]);
-    const ctrl = new D(
-      ctx.app,
-      createMockReadable(
-        { tableName: "t", type: HpTicket, fieldDescriptors: [] },
-        { fields: [] },
-      ) as never,
-    );
-    // built lazily, before any publish
-    expect(relatedPath(await ctrl.meta())).toBe("/pre");
-    // the mount changes and the app publishes: no pre-binding URL survives
-    ctx.setOverview([overview("post")]);
-    publishDbHttpPaths(ctx.app);
-    expect(relatedPath(await ctrl.meta())).toBe("/post");
-    // another app's scope rebuilds the shared decoration memo too
-    const other = makeApp();
-    other.setOverview([overview("other")]);
-    ctrl.serving = other.app;
-    expect(relatedPath(await ctrl.meta())).toBe("/other");
   });
 });
 

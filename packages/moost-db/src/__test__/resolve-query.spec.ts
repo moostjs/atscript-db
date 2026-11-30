@@ -19,7 +19,6 @@ import {
 import { AsDbController } from "../as-db.controller";
 import type { TDbRequestContext } from "../as-readable.controller";
 import { TableController } from "../decorators";
-import { DbDecorations } from "../decorations/db-decorations.decorator";
 import { DbAction } from "../actions/db-action.decorator";
 import { bootHttp, prepareFixtures } from "./test-utils";
 
@@ -33,7 +32,6 @@ let ResolveIssue: any;
 let ResolveNote: any;
 let ResolveRef: any;
 let ResolveOwner: any;
-let ResolveIssueDecorations: any;
 let ResolveLine: any;
 let ResolveLoose: any;
 let ResolveKeyed: any;
@@ -89,7 +87,6 @@ async function boot(opts: TBoot = {}) {
 
   @TableController(issues, opts.tenantPrefix ? `${prefix}/:tenant` : prefix)
   @Inherit()
-  @DbDecorations(ResolveIssueDecorations)
   class Target extends AsDbController {
     protected async prepareRequest(ctx: TDbRequestContext) {
       if (opts.deny && ctx.endpoint === "query") throw new HttpError(403, "no read grant");
@@ -202,7 +199,6 @@ beforeAll(async () => {
     ResolveNote,
     ResolveRef,
     ResolveOwner,
-    ResolveIssueDecorations,
     ResolveLine,
     ResolveLoose,
     ResolveKeyed,
@@ -265,7 +261,6 @@ describe("resolveQuery — gates", () => {
       ["nope=1", undefined],
       ["", { select: ["title"] }],
       ["", { select: ["nope"] }],
-      ["", { select: ["unreadCount"] }], // a @DbDecorations key
       ["", { select: ["owner"] }], // a navigation path
     ] as const) {
       const res = await run(q, o);

@@ -42,12 +42,6 @@ export interface ResolveIssue {
     owner?: ResolveOwner
 }
 
-// A plain interface — display-only fields for `@DbDecorations`.
-export interface ResolveIssueDecorations {
-    @meta.label 'Unread'
-    unreadCount?: number.int
-}
-
 // No searchable column, no native search: a `$search` has nothing to apply to.
 @db.table 'resolve_notes'
 export interface ResolveNote {

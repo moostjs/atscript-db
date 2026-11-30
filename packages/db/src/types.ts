@@ -310,13 +310,13 @@ export interface TFieldMeta {
    */
   groupable?: true;
   /**
-   * Present (true) for a declared display-only decoration (`@DbDecorations`):
-   * a value the controller computes (`decorateRows`) and attaches to rows. Name
-   * it in `$select` to receive it; it is never filterable, sortable or
-   * groupable, and its column definition is in {@link TMetaResponse.decorations}
-   * (not in `type`). Since 0.1.148.
+   * Present (true) for a view's host-computed field (`@db.compute.host`): no
+   * column — the host serving the view fills it after each read. Name it in
+   * `$select` to receive it; it is never filterable, sortable or groupable
+   * (`FIELD_HOST_COMPUTED`). Its definition is in `type`, where
+   * `db.compute.host` lists the fields it reads. Since 0.1.205.
    */
-  decoration?: true;
+  hostComputed?: true;
 }
 
 /** Built-in CRUD operation names; map 1:1 to public method names. */
@@ -350,14 +350,6 @@ export interface TMetaResponse {
   relations: TRelationInfo[];
   fields: Record<string, TFieldMeta>;
   type: TSerializedAnnotatedType;
-  /**
-   * The declared display-only fields (`@DbDecorations`): an object type whose
-   * props are the decorations (with their `@meta.*`, `@expect.*` and `@ui.*`
-   * annotations), each also listed in {@link fields} with `decoration: true`.
-   * Absent when none is declared (or none is visible to the caller). Not part
-   * of {@link type}, so forms and write validation never see it. Since 0.1.148.
-   */
-  decorations?: TSerializedAnnotatedType;
   actions: TDbActionInfo[];
   crud: TCrudPermissions;
   /**

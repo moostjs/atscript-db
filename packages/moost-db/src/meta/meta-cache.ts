@@ -18,7 +18,7 @@ const stable = new WeakSet<object>();
 
 /**
  * Most memoized variants derived from one root envelope, over all chained
- * layers (planner → index visibility → delegated actions → own path); past it
+ * layers (host fields → index visibility → delegated actions → own path); past it
  * a variant is computed per request (and is not stable).
  */
 const MAX_VARIANTS_PER_ROOT = 128;

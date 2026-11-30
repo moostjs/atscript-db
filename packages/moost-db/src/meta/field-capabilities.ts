@@ -104,7 +104,7 @@ export interface TFieldCapability {
  * One rejected path: `path` is the offending logical path, `message` the
  * full sentence, `code` / `params` (since 0.1.175) its machine-readable
  * reason — `UNKNOWN_FIELD`, `NAVIGATION_PATH`, `FIELD_NOT_PERMITTED`,
- * `FIELD_DISPLAY_ONLY`, `FIELD_NESTED_OBJECT`, `FIELD_IN_JSON`,
+ * `FIELD_HOST_COMPUTED`, `FIELD_NESTED_OBJECT`, `FIELD_IN_JSON`,
  * `FIELD_ENCRYPTED` or `FIELD_WRITE_ONLY` (see `MOOST_DB_MESSAGES`), with
  * `{ field, op }` (`{ field }` for `UNKNOWN_FIELD`, plus `column` for
  * `FIELD_IN_JSON`).
@@ -119,12 +119,12 @@ export interface TCapabilityVerdict {
 /**
  * The positions {@link FieldCapabilityIndex.check} judges: the core's path
  * positions plus the `$select` of an aggregate query (`groupedSelect`), where
- * a plain field must be a `$groupBy` key — a display-only decoration never is.
+ * a plain field must be a `$groupBy` key — a host-computed field never is.
  */
 export type TGateOp = TQueryPathOp | "groupedSelect";
 
-/** The display-only refusal clause per position. */
-const DISPLAY_ONLY_POSITION: Record<Exclude<TGateOp, "select">, string> = {
+/** The host-computed refusal clause per position. */
+const HOST_COMPUTED_POSITION: Record<Exclude<TGateOp, "select">, string> = {
   filter: "a filter",
   sort: "$sort",
   groupedSelect: "a grouped $select",
@@ -132,17 +132,6 @@ const DISPLAY_ONLY_POSITION: Record<Exclude<TGateOp, "select">, string> = {
   having: "$having",
   aggregate: "an aggregate",
   bucket: "a calendar bucket",
-};
-
-/** The capability of a declared decoration: selectable, nothing else. */
-const DECORATION_CAP: Readonly<TFieldCapability> = {
-  filterable: false,
-  sortable: false,
-  selectable: true,
-  indexed: false,
-  bucketable: false,
-  groupable: false,
-  numeric: false,
 };
 
 /** The readable members the index reads. */
@@ -163,8 +152,9 @@ export type TCapabilityReadable = Pick<
   | "dimensions"
   | "measures"
 > &
-  // Optional: a readable without it has no operator lists (since 0.1.196).
-  Partial<Pick<AtscriptDbReadable, "filterOps">>;
+  // Optional: a readable without it has no operator lists (since 0.1.196),
+  // without `hostComputedFields` no host field (since 0.1.205).
+  Partial<Pick<AtscriptDbReadable, "filterOps" | "hostComputedFields">>;
 
 interface TEntry {
   fd: TDbFieldMeta;
@@ -369,11 +359,11 @@ export class FieldCapabilityIndex implements TQueryPathSource {
 
   private readonly _entries = new Map<string, TEntry>();
   /**
-   * Declared display-only decorations (`@DbDecorations`, since 0.1.148) —
-   * virtual entries: key → the readable paths it `requires`. Selectable only;
-   * visible while every required path is.
+   * The `@db.compute.host` fields of a view (since 0.1.205) → their inputs:
+   * no column, selectable only (`FIELD_HOST_COMPUTED` anywhere else) — the
+   * {@link TQueryPathSource} view for `classifyQueryPath`.
    */
-  private readonly _decorations: ReadonlyMap<string, readonly string[]>;
+  readonly hostComputed: ReadonlyMap<string, readonly string[]>;
   /** Nested-object parents (never listed, always selectable) → their listed leaves. */
   private readonly _objectParents = new Map<string, string[]>();
   /** What `bucketSourceVerdict` reads of the table (JSON-value parents, dimensions, measures). */
@@ -389,16 +379,12 @@ export class FieldCapabilityIndex implements TQueryPathSource {
     return this._objectParents;
   }
 
-  constructor(
-    source: TCapabilityReadable,
-    writeOnly: ReadonlySet<string>,
-    decorations: ReadonlyMap<string, readonly string[]> = new Map(),
-  ) {
-    this._decorations = decorations;
+  constructor(source: TCapabilityReadable, writeOnly: ReadonlySet<string>) {
     const tableMeta = source.type.metadata;
     this.filterableManual = tableMeta.get("db.table.filterable") === "manual";
     this.sortableManual = tableMeta.get("db.table.sortable") === "manual";
     this.writeOnly = writeOnly;
+    this.hostComputed = source.hostComputedFields ?? new Map();
     this.signature = FieldCapabilityIndex.adapterSignature(source);
     const units = source.calendarBucketUnits();
     this.bucketUnits = BUCKET_UNITS.filter((unit) => units.has(unit));
@@ -576,21 +562,6 @@ export class FieldCapabilityIndex implements TQueryPathSource {
     }
   }
 
-  /** The declared decoration keys, in declaration order. */
-  get decorationKeys(): IterableIterator<string> {
-    return this._decorations.keys();
-  }
-
-  /** The capability of the declared decoration `key` (selectable only), `undefined` when `key` is none. */
-  decorationCap(key: string): Readonly<TFieldCapability> | undefined {
-    return this._decorations.has(key) ? DECORATION_CAP : undefined;
-  }
-
-  /** The decoration `key` is visible: every path it `requires` passes `exists` (the hidden-field hook). */
-  decorationVisible(key: string, exists: (path: string) => boolean): boolean {
-    return this._decorations.get(key)?.every(exists) === true;
-  }
-
   /** Physical filter capability (adapter ∧ ¬writeOnly ∧ ¬encrypted) — ignores the manual-mode policy. */
   isPhysicallyFilterable(path: string): boolean {
     return this._entries.get(path)?.physicalFilterable === true;
@@ -616,10 +587,10 @@ export class FieldCapabilityIndex implements TQueryPathSource {
    * JSON-stored column" — clients pin that wording, so do not "align" it
    * with the core backstop's text.
    *
-   * A declared decoration (`@DbDecorations`) is a virtual entry: `select` while
-   * every path it requires passes `exists`, any other position a display-only
-   * refusal (`groupedSelect` is a `$select` of an aggregate query), and hidden
-   * sources answer `Unknown field` like a nonexistent path.
+   * A `@db.compute.host` field (since 0.1.205) passes `select` only — any
+   * other position (`groupedSelect`, a `$select` of an aggregate query,
+   * included) is a `FIELD_HOST_COMPUTED` refusal. Whether it exists is
+   * `exists`'s: the controller's visibility hides it while an input is hidden.
    *
    * `predicate` is a filter entry's class (`collectQueryPaths` records it per
    * occurrence); it only matters for `op === "filter"` on a listed leaf, and so
@@ -647,26 +618,22 @@ export class FieldCapabilityIndex implements TQueryPathSource {
   ): TCapabilityVerdict | undefined {
     // Messages name the prefixed path; `exists` / classification use the local one.
     const path = prefix + local;
-    // A declared decoration (this controller's own level only): selectable while
-    // its sources are visible — anywhere else display-only; hidden sources answer
-    // like any unknown field.
-    const requires = prefix === "" ? this._decorations.get(local) : undefined;
-    if (requires) {
-      if (!requires.every(exists)) return unknownField(path);
-      if (gateOp === "select") return undefined;
-      return refused(
-        path,
-        gateOp,
-        "FIELD_DISPLAY_ONLY",
-        `Field "${path}" is display-only and cannot be used in ${DISPLAY_ONLY_POSITION[gateOp]}`,
-      );
-    }
-    // Past the decoration rule `groupedSelect` is a plain `$select`.
-    const op: TQueryPathOp = gateOp === "groupedSelect" ? "select" : gateOp;
     if (!exists(local)) {
       return unknownField(path);
     }
     const { kind, parent: localParent } = classifyQueryPath(this, local);
+    if (kind === "host") {
+      // No column: the host fills it after the read — selectable, nothing else.
+      if (gateOp === "select") return undefined;
+      return refused(
+        path,
+        gateOp,
+        "FIELD_HOST_COMPUTED",
+        `Field "${path}" is computed by the host after the read and cannot be used in ${HOST_COMPUTED_POSITION[gateOp]}`,
+      );
+    }
+    // Past the host rule `groupedSelect` is a plain `$select`.
+    const op: TQueryPathOp = gateOp === "groupedSelect" ? "select" : gateOp;
     const parent = localParent === undefined ? undefined : prefix + localParent;
     if (kind === "nav") {
       return refused(

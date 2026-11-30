@@ -10,7 +10,6 @@ export { stableMeta } from "./meta/meta-cache";
 export { getDbEndpoint } from "./db-endpoint";
 export * from "./validation-interceptor";
 export * from "./actions";
-export { DbDecorations, type TDbDecorationsOpts } from "./decorations/db-decorations.decorator";
 export {
   type AtscriptDbMate,
   type AtscriptDbMeta,

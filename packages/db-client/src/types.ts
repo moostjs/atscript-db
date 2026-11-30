@@ -284,12 +284,21 @@ export type ResponseDataOf<T> = T extends { type: { __dataType?: infer D } }
   : Record<string, unknown>;
 
 /**
- * `$select` controls of a read over `T` whose controller declares the display-only
- * fields `D` (`@DbDecorations`): `$select` also accepts `keyof D`; filter, sort
- * and every other control stay over the own fields. Since 0.1.148.
+ * `X` without the keys `K`, its literal keys kept: `Omit` over a type with an
+ * index signature (`UniqueryControls`' `$`-keyword pass-through) keeps only
+ * the signature, which erased `$sort` / `$with` / `$limit`.
  */
-export type DecoratedControls<T, D> = Omit<UniqueryControls<OwnOf<T>, NavOf<T>>, "$select"> & {
-  $select?: SelectExpr<OwnOf<T> & D>;
+type OmitKeys<X, K extends PropertyKey> = { [P in keyof X as P extends K ? never : P]: X[P] };
+
+/**
+ * The controls of a read over `T` — `query()`, `pages()`, `one()`, the geo
+ * reads (since 0.1.205; before: `DecoratedControls`): `$select`, `$sort`,
+ * `$with`, … typed by `T`'s fields (a view's `@db.compute.host` fields are
+ * among them: selectable, never filtered or sorted — the server answers 400).
+ */
+export type ReadControls<T> = OmitKeys<UniqueryControls<OwnOf<T>, NavOf<T>>, "$with"> & {
+  /** Relations to load; a readonly list (`as const`) too. */
+  $with?: readonly TypedWithRelation<NavOf<T>>[];
   /**
    * `false` — a `$search` read computes no relevance score: rows come in
    * `$sort` order, or primary-key order without one. A `$vector` read refuses
@@ -298,9 +307,9 @@ export type DecoratedControls<T, D> = Omit<UniqueryControls<OwnOf<T>, NavOf<T>>,
   $rank?: boolean;
 };
 
-/** A read query over `T` — {@link DecoratedControls} for the controls. Since 0.1.148. */
-export type DecoratedQuery<T, D> = Omit<Uniquery<OwnOf<T>, NavOf<T>>, "controls"> & {
-  controls?: DecoratedControls<T, D>;
+/** A read query over `T` — {@link ReadControls} for the controls. Since 0.1.205. */
+export type ReadQuery<T> = Omit<Uniquery<OwnOf<T>, NavOf<T>>, "controls"> & {
+  controls?: ReadControls<T>;
 };
 
 /** Extract own (non-nav) properties from an Atscript annotated type. */
@@ -377,15 +386,19 @@ export interface TDbQueryTarget<T = AtscriptClientShape> {
  * `undefined`) and `metaStore` (may be `undefined`); answers "none" from `availableActions`,
  * `getActionForm` (`null`) and `getActionFormTexts` (`undefined`); and rejects the rest.
  *
+ * `W` (since 0.1.205; before: the display-only fields `D`) is the write model: `insert`,
+ * `update`, `replace` and `remove` are typed by it, every read by `T` — `ClientLike<typeof
+ * TicketRow, typeof Ticket>` for a writable view over its table. Defaults to `T`.
+ *
  * `O` (since 0.1.199) is the per-call options the read / write methods take: an implementation
  * with options of its own declares them as `O`, an interface extending {@link TClientCallOptions}
- * (`ClientLike<T, D, MyCallOptions>`), instead of augmenting `TClientCallOptions` — which would
+ * (`ClientLike<T, T, MyCallOptions>`), instead of augmenting `TClientCallOptions` — which would
  * let a plain `Client` accept them too and ignore them. `Client` itself reads only `signal`
  * (and `insert`'s `onConflict` / `returning`).
  * @since 0.1.196
  */
 export type ClientLike<
   T extends AtscriptClientShape = AtscriptClientShape,
-  D extends object = Record<never, never>,
+  W extends AtscriptClientShape = T,
   O extends TClientCallOptions = TClientCallOptions,
-> = Pick<Client<T, D, O>, keyof Client<T, D, O>>;
+> = Pick<Client<T, W, O>, keyof Client<T, W, O>>;

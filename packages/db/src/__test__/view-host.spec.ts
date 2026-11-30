@@ -181,6 +181,87 @@ export interface HcList {
     ]);
   });
 
+  it("H5: an object holding a @db.writeOnly field is refused, own or through its source — the seal narrows it, so the host would never get it whole", async () => {
+    expect(
+      await diagnostics(`@db.table 'hc_keys'
+export interface HcKey {
+    @meta.id
+    id: number
+
+    secret: {
+        @db.writeOnly
+        hash: string
+
+        salt: string
+
+        algo: {
+            name: string
+
+            @db.writeOnly
+            pepper: string
+        }
+    }
+
+    vault: {
+        inner: {
+            @db.writeOnly
+            code: string
+        }
+    }
+
+    plain: {
+        a: string
+        b: string
+    }
+}
+
+@db.view 'hc_key_rows'
+@db.view.for HcKey
+export interface HcKeyRows extends HcKey {
+    @db.compute.host 'secret'
+    a?: string
+
+    @db.compute.host 'secret.algo'
+    b?: string
+
+    @db.compute.host 'vault'
+    c?: string
+
+    @db.compute.host 'secret.salt'
+    @db.compute.host 'secret.algo.name'
+    @db.compute.host 'plain'
+    d?: string
+}
+
+@db.view 'hc_key_list'
+@db.view.for HcKey
+export interface HcKeyList {
+    id: HcKey.id
+    box: HcKey.secret
+
+    @db.compute.host 'box'
+    e?: string
+}`),
+    ).toEqual([
+      input(
+        "secret",
+        `holds the @db.writeOnly field "secret.hash" (a sealed value cannot be read); name its readable fields instead ('secret.salt', 'secret.algo.name')`,
+      ),
+      input(
+        "secret.algo",
+        `holds the @db.writeOnly field "secret.algo.pepper" (a sealed value cannot be read); name its readable fields instead ('secret.algo.name')`,
+      ),
+      input(
+        "vault",
+        `holds the @db.writeOnly field "vault.inner.code" (a sealed value cannot be read); it has no readable field`,
+      ),
+      input(
+        "box",
+        `holds the @db.writeOnly field "box.hash" (a sealed value cannot be read); name its readable fields instead ('box.salt', 'box.algo.name')`,
+      ),
+    ]);
+  });
+
   it("H5: an input inside a value stored as one column (@db.json, @db.encrypted) is refused — the whole field is the input; a path through an array does not resolve", async () => {
     expect(
       await diagnostics(`@db.table 'hc_docs'

@@ -107,7 +107,7 @@ function withI18n(
 }
 
 /**
- * `/meta` in the request's language: `type` and `decorations` translated,
+ * `/meta` in the request's language: `type` translated,
  * the actions' `label` / `description` / `promptText` translated, and
  * `type.$i18n` holding the translated registered templates and the expression
  * texts (`{}` when only texts were translated). The envelope itself when nothing changes.
@@ -115,23 +115,10 @@ function withI18n(
 export function localizeMeta(meta: TMetaResponse, translation: TTranslation): TMetaResponse {
   return localized(meta, translation, () => {
     const type = served(meta.type, translation);
-    const decorations = meta.decorations && served(meta.decorations, translation);
     const actions = translateActions(meta.actions, textTranslator(translation));
-    const i18n = i18nOf(
-      translation,
-      decorations ? { ...type.texts, ...decorations.texts } : type.texts,
-    );
-    if (
-      !i18n &&
-      type.value === meta.type &&
-      decorations?.value === meta.decorations &&
-      actions === meta.actions
-    ) {
-      return meta;
-    }
-    const out: TMetaResponse = { ...meta, type: withI18n(type.value, i18n), actions };
-    if (decorations) out.decorations = decorations.value;
-    return out;
+    const i18n = i18nOf(translation, type.texts);
+    if (!i18n && type.value === meta.type && actions === meta.actions) return meta;
+    return { ...meta, type: withI18n(type.value, i18n), actions };
   });
 }
 

@@ -239,7 +239,7 @@ export abstract class AsReadableController<
 
   /**
    * @internal Memoized `/meta` variants of this controller (own mount path,
-   * index visibility, decorations, delegated actions) — per input object, then
+   * host fields, index visibility, delegated actions) — per input object, then
    * per layer-prefixed key; see `meta/meta-cache.ts`.
    */
   protected readonly _metaVariants: TMetaVariants = new WeakMap();

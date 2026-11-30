@@ -189,11 +189,38 @@ const HOST_DISPLAY_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The fields below input `path` of `view` (inherited and chain-ref types
+ * resolved): the `@db.writeOnly` ones, and the readable leaves (those not
+ * under one).
+ */
+function fieldsBelow(
+  view: SemanticNode,
+  path: string,
+  doc: AtscriptDoc,
+): { sealed: string[]; readable: string[] } {
+  const sealed = new Set<string>();
+  const readable = new Set<string>();
+  const walk = (segments: string[], depth: number): void => {
+    const members = depth > 8 ? [] : doc.pathMembers(view.id!, segments).filter(isProp);
+    if (members.length === 0 && depth > 0) readable.add(segments.join("."));
+    for (const member of members) {
+      const next = [...segments, member.id!];
+      if (member.countAnnotations("db.writeOnly") > 0) sealed.add(next.join("."));
+      else walk(next, depth + 1);
+    }
+  };
+  walk(path.split("."), 0);
+  return { sealed: [...sealed], readable: [...readable] };
+}
+
+/**
  * Why `path` cannot be an input of a host-computed field of `view`, or
  * `undefined` when it can (H5): a field path of the view (inherited fields
  * included) with a column the host can read — not host-computed, not
  * `@db.ignore`, not a navigation field, not `@db.writeOnly` (its own or the
- * seal of the source it reads), not inside a value stored as one column (a
+ * seal of the source it reads), not an object holding a `@db.writeOnly`
+ * field (the seal narrows it, so the host would never get it whole: its
+ * readable leaves are the inputs), not inside a value stored as one column (a
  * `@db.json` or `@db.encrypted` object): the whole field is the input. (A path
  * through an array does not resolve — "not a field".)
  */
@@ -226,7 +253,13 @@ function hostInputProblem(view: SemanticNode, path: string, doc: AtscriptDoc): s
       return `is inside the ${stored} field "${whole}", stored as one value; name the whole field ('${whole}')`;
     }
   }
-  return undefined;
+  const { sealed, readable } = fieldsBelow(view, path, doc);
+  if (sealed.length === 0) return undefined;
+  const instead =
+    readable.length > 0
+      ? `name its readable fields instead (${readable.map((leaf) => `'${leaf}'`).join(", ")})`
+      : "it has no readable field";
+  return `holds the @db.writeOnly field "${sealed[0]}" (a sealed value cannot be read); ${instead}`;
 }
 
 /**
