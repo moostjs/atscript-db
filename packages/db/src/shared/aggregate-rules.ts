@@ -2,9 +2,6 @@ import type { AtscriptDoc, SemanticStructureNode } from "@atscript/core";
 
 import { getTypeFields } from "./annotation-utils";
 
-/** `reason` of a `$groupBy` / bucket rejection for a field outside a strict aggregate table's dimensions. */
-export const NOT_DIMENSION_REASON = "not a dimension";
-
 /**
  * Editor-time twin of the runtime `isStrictTable`: a table whose structure
  * declares any `@db.column.dimension` or `@db.column.measure` is strict —

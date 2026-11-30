@@ -20,7 +20,7 @@ import {
 import { checkAggregateExprs, entryFields, rowOrderKeys } from "./aggregate-expr";
 import { findAncestorInSet, isGeoPointType, type TableMetadata } from "../table/table-metadata";
 import type { TDbFieldMeta } from "../types";
-import { NOT_DIMENSION_REASON } from "../shared/aggregate-rules";
+import { NOT_DIMENSION_REASON } from "../shared/consts";
 import { isPlainObject } from "../shared/object";
 import { hasRelationOp, relGuardState, type TRelGuardState } from "./relation-filter";
 import { guardFilterValues, guardHavingValues } from "./filter-values";

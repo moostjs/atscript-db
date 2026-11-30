@@ -6,6 +6,12 @@ outline: deep
 
 Changes that need action or attention when you upgrade. Each entry links to the page that documents the current behavior.
 
+## 0.1.204 {#v0-1-204}
+
+### Changes
+
+- **The runtime entries no longer load the Atscript compiler.** From 0.1.192 to 0.1.203, `@atscript/db` and `@atscript/db/sync` — and through them every adapter and `@atscript/moost-db` — imported `@atscript/core`, which loads rolldown, whose native binding does not load from a bundled server. The `ssr.external` workaround for `@atscript/core` can be removed (with `@aooth/arbac-moost`, from its 0.2.39). `@atscript/db/plugin` and `@atscript/db/shared` still import it: they are for Atscript plugins, not runtime code.
+
 ## 0.1.201 {#v0-1-201}
 
 ### Types
