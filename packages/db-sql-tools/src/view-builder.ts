@@ -144,6 +144,26 @@ function firstRowOn(
 }
 
 /**
+ * A view's source in `FROM` / `JOIN`: `"table"`; addressed by `scope` —
+ * `"table" AS "Alias"` for a `@db.alias` target, and (since 0.1.205)
+ * `"schema"."table" AS "table"` for a source in a `@db.schema` on a
+ * {@link SqlDialect.schemaQualified} dialect, so column refs keep their
+ * bare `"table"."column"` form.
+ */
+function viewSource(
+  dialect: SqlDialect,
+  table: string,
+  schema: string | undefined,
+  scope: string,
+): string {
+  const qualified = schema !== undefined && dialect.schemaQualified === true;
+  const name = qualified
+    ? `${dialect.quoteIdentifier(schema)}.${dialect.quoteIdentifier(table)}`
+    : dialect.quoteIdentifier(table);
+  return qualified || scope !== table ? `${name} AS ${dialect.quoteIdentifier(scope)}` : name;
+}
+
+/**
  * Builds a CREATE VIEW statement from a view plan and column mappings:
  * `<dialect.createViewPrefix> <view> AS <buildViewSelect(…)>`.
  */
@@ -196,16 +216,13 @@ export function buildViewSelect(
     .join(", ");
 
   // FROM entry table
-  let sql = `SELECT ${selectCols} FROM ${dialect.quoteIdentifier(plan.entryTable)}`;
+  let sql = `SELECT ${selectCols} FROM ${viewSource(dialect, plan.entryTable, plan.entrySchema, plan.entryTable)}`;
 
   // JOINs — declaration order; a later join may reference an earlier one
   for (const join of plan.joins) {
     const condition = queryNodeToSql(join.condition, resolveFieldRef, dialect.stringLiteral);
     const keyword = join.kind === "left" ? "LEFT JOIN" : "JOIN";
-    const target =
-      join.scope === join.targetTable
-        ? dialect.quoteIdentifier(join.targetTable)
-        : `${dialect.quoteIdentifier(join.targetTable)} AS ${dialect.quoteIdentifier(join.scope)}`;
+    const target = viewSource(dialect, join.targetTable, join.targetSchema, join.scope);
     const onClause = join.first
       ? firstRowOn(dialect, join, target, condition, resolveFieldRef)
       : condition;

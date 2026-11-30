@@ -19,6 +19,7 @@ import { resolveViewSource } from "./view-source";
 import { DERIVED_INCOMPATIBLE, isJsonLeafType } from "../shared/derived-rules";
 import { mergeStrategyPaths } from "../shared/merge-paths";
 import { navTargetType, stopAtNav } from "../shared/nav-relation";
+import { inheritedFromEntry, viewEntryType } from "../shared/view-entry";
 import { findAncestorInSet, selfOrAncestor } from "../shared/object";
 import {
   ENCRYPTED_INCOMPATIBLE,
@@ -189,6 +190,26 @@ interface TCollectedField {
   metadata: TMetadataMap<AtscriptMetadata>;
   /** A union / tuple / intersection member fired at its prop's path. */
   member?: boolean;
+}
+
+/**
+ * An index or search-index annotation key: `db.index.*`, `db.search.*`, or an
+ * adapter's own `db.<adapter>.index.*` / `db.<adapter>.search.*` (MongoDB's
+ * Atlas Search `db.mongo.search.*`).
+ */
+const INDEX_KEY = /^db\.(?:[a-z]+\.)?(?:index|search)\./;
+
+/**
+ * A field's annotations without its index and search-index ones — how the
+ * fields a view inherits from its entry table (`extends`) are scanned, by the
+ * core and by the adapter's `onFieldScanned` (since 0.1.205): they share the
+ * table's annotations, and those indexes are the table's.
+ */
+function withoutIndexes(metadata: TMetadataMap<AtscriptMetadata>): TMetadataMap<AtscriptMetadata> {
+  const kept = [...metadata].filter(([key]) => !INDEX_KEY.test(key as string));
+  return kept.length === metadata.size
+    ? metadata
+    : (new Map(kept) as unknown as TMetadataMap<AtscriptMetadata>);
 }
 
 /**
@@ -583,22 +604,33 @@ export class TableMetadata {
     });
     this._dropMemberMetadata(collected);
 
-    // Phase 2: Scan the fields into metadata maps.
+    // Phase 2: Scan the fields into metadata maps. A field a view inherits
+    // from its entry table (`extends`), and everything below it, is scanned
+    // without its index / search-index annotations — those indexes are the
+    // table's. A view's own fields keep theirs.
+    const viewEntry = viewEntryType(type);
+    const inherited = new Set<string>();
+    for (const [name, prop] of viewEntry ? type.type.props : []) {
+      if (inheritedFromEntry(viewEntry, name, prop)) inherited.add(name);
+    }
     for (const entry of collected) {
       // A union / tuple member shares its prop's path but is no column of its
       // own: only the prop's annotations describe the column.
       if (entry.member) {
         continue;
       }
-      this._scanGenericAnnotations(entry.path, entry.type, entry.metadata, logger);
+      const metadata = inherited.has(entry.path.split(".", 1)[0])
+        ? withoutIndexes(entry.metadata)
+        : entry.metadata;
+      this._scanGenericAnnotations(entry.path, entry.type, metadata, logger);
       // @db.column.derived — a scalar computed from a JSON leaf of the same row
-      if (entry.metadata.has("db.column.derived")) {
+      if (metadata.has("db.column.derived")) {
         this.derivedFields.set(
           entry.path,
-          this._validateDerivedField(entry.path, entry.type, entry.metadata, type),
+          this._validateDerivedField(entry.path, entry.type, metadata, type),
         );
       }
-      adapter.onFieldScanned?.(entry.path, entry.type, entry.metadata);
+      adapter.onFieldScanned?.(entry.path, entry.type, metadata);
     }
 
     // Drop encrypted entries nested under another encrypted field — the

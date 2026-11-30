@@ -588,6 +588,7 @@ describe("AtscriptDbTable — Relations", () => {
       authors.getMetadata();
       const host = {
         tableName: authors.tableName,
+        relationTableName: authors.tableName,
         _meta: authors._meta,
         _tableResolver: () => plain,
         adapter: authors.adapter,

@@ -186,9 +186,10 @@ export interface TSyncEntryInit {
    */
   refused?: boolean;
   /**
-   * Managed views this view reads whose recreate forces this view's own
-   * drop-and-recreate (its definition is unchanged). Printed as
-   * `· upstream view "x" recreated`.
+   * What this view reads that the run changes under it, forcing the view's
+   * own drop-and-recreate (its definition is unchanged): managed views the
+   * run recreates and (since 0.1.205) tables it rebuilds or retypes. Printed
+   * as `· upstream "x" changed`.
    * @since 0.1.141
    */
   cascadeFrom?: string[];
@@ -518,9 +519,9 @@ export class SyncEntry {
     return [`      ${c.dim(`· after: ${this.dependsOn.join(", ")}`)}`];
   }
 
-  /** `· upstream view "x" recreated` — why an unchanged view is recreated. */
+  /** `· upstream "x" changed` — why an unchanged view is recreated. */
   private printCascade(c: TSyncColors): string[] {
-    return this.cascadeFrom.map((name) => `      ${c.dim(`· upstream view "${name}" recreated`)}`);
+    return this.cascadeFrom.map((name) => `      ${c.dim(`· upstream "${name}" changed`)}`);
   }
 
   private printDropGroup(c: TSyncColors): string[] {

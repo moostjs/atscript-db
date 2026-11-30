@@ -1,6 +1,7 @@
 import type {
   AtscriptDoc,
   SemanticNode,
+  SemanticPropNode,
   SemanticRefNode,
   TAnnotationSpecConfig,
   Token,
@@ -23,7 +24,7 @@ import {
 } from "./annotation-utils";
 import { JSON_LEAF_TYPES } from "./derived-rules";
 import { ENCRYPTED_SEARCH_FEATURES } from "./search-fields";
-import { viewJoins } from "./validation-utils";
+import { isDbSourceDecl, viewJoins, viewScopeTypes } from "./validation-utils";
 
 /** `@db.agg.*` annotations that are never NULL (the counts: 0 over no value). */
 const NULL_SAFE_AGG_ANNOTATIONS = SUPPORTED_AGGREGATE_FNS.filter(
@@ -114,7 +115,9 @@ export interface TViewFieldSeals {
  * The source is the chain ref (`pin?: Account.pin`), or else the entry table's
  * same-named field (or an aggregate's field) of a `@db.view.for` view. A source
  * field that is itself a view field passes on its own seals. Computed fields
- * and fields of anything but a view report no seal.
+ * and fields of anything but a view report no seal — a field a view inherits
+ * from its entry (`extends`) included: it IS the entry's field and carries
+ * its own seals.
  * @since 0.1.162
  */
 export function viewFieldSeals(field: SemanticNode, doc: AtscriptDoc, depth = 0): TViewFieldSeals {
@@ -129,7 +132,7 @@ export function viewFieldSeals(field: SemanticNode, doc: AtscriptDoc, depth = 0)
   } else {
     const view = field.ownerNode!.ownerNode!;
     typeName = getAnnotationAlias(view, "db.view.for");
-    const agg = field.annotations?.find((a) => (AGG_ANNOTATIONS as string[]).includes(a.name));
+    const agg = aggAnnotationOf(field);
     const aggField = agg?.args[0]?.text;
     if (agg && (!aggField || aggField === "*")) return seals; // COUNT(*) reads no field
     path = (aggField ?? field.id ?? "").split(".");
@@ -400,11 +403,87 @@ function validateJsonChain(
 }
 
 /**
+ * The fields of a view's `@db.view.for` entry by name, inherited ones
+ * included ({@link getTypeFields}). A view that `extends` its entry shares
+ * these prop nodes, so `viewEntryFields(view, doc)?.get(name) === prop` tells
+ * a field the view inherits from its entry — which IS the entry's field: it
+ * reads the entry's own column under its own name. `undefined` without an
+ * entry, or when it does not resolve.
+ * @since 0.1.205
+ */
+function viewEntryFields(
+  owner: SemanticNode,
+  doc: AtscriptDoc,
+): ReadonlyMap<string, SemanticPropNode> | undefined {
+  const entry = getAnnotationAlias(owner, "db.view.for");
+  const decl = entry ? doc.getDeclarationOwnerNode(entry) : undefined;
+  return decl?.node ? getTypeFields(decl.node, decl.doc) : undefined;
+}
+
+/**
+ * A view inherits fields (`extends`) from its entry or from plain interfaces
+ * only: a field another `@db.table` / `@db.view` declares would read a table
+ * the view does not read. One error per `extends` name bringing such a field
+ * (`entryFields`: {@link viewEntryFields}, `undefined` for an external view).
+ * @since 0.1.205
+ */
+export function viewBaseProblems(
+  owner: SemanticNode,
+  doc: AtscriptDoc,
+  entryFields: ReadonlyMap<string, SemanticPropNode> | undefined,
+): TMessages {
+  if (!isInterface(owner) || !owner.hasExtends) return [];
+  const errors: TMessages = [];
+  for (const ext of owner.extendsTokens) {
+    const base = doc.unwindType(ext.text);
+    const fields = base && getTypeFields(base.def, base.doc);
+    for (const [name, prop] of fields ?? []) {
+      if (entryFields?.get(name) === prop) continue;
+      const declaring = prop.ownerNode?.ownerNode;
+      if (!declaring || !isDbSourceDecl(declaring)) continue;
+      errors.push({
+        message: `A view extends only its @db.view.for entry or plain interfaces — "${ext.text}" brings the fields of "${declaring.id}"`,
+        severity: 1,
+        range: ext.range,
+      });
+      break;
+    }
+  }
+  return errors;
+}
+
+/** The base type of a prop's definition when it is a primitive (`string`, `number`, …). */
+function propBaseType(prop: SemanticNode, doc: AtscriptDoc): string | undefined {
+  const def = prop.getDefinition();
+  return primitiveBaseType(def && isRef(def) ? doc.unwindRef(def)?.def : def);
+}
+
+/** The field's own `@db.agg.*` annotation, if any. */
+function aggAnnotationOf(prop: SemanticNode) {
+  return prop.annotations?.find((a) => (AGG_ANNOTATIONS as string[]).includes(a.name));
+}
+
+/** Whether the field holds a conditional `@db.agg.sum` (a 2nd argument): `COALESCE(…, 0)`, never NULL. */
+function isConditionalSum(prop: SemanticNode): boolean {
+  return (prop.annotations ?? []).some((a) => a.name === "db.agg.sum" && a.args.length > 1);
+}
+
+/**
  * Whole-view checks, run once per `@db.view.for` interface:
  *
+ * - a field the view inherits from its entry (`extends`) IS the entry's
+ *   field ({@link viewEntryFields}) — no rule below applies to it; fields
+ *   inherited from another `@db.table` / `@db.view` are refused
+ *   ({@link viewBaseProblems});
+ * - a chain ref reads the entry or a joined type — any other type is not in
+ *   the view's FROM clause (since 0.1.205);
+ * - a field without a chain ref (no aggregate, computed or ignored field)
+ *   reads the entry's field of the same name: an error when the entry has
+ *   none, a warning when their primitive types differ (since 0.1.205);
  * - VW7 — a field reading from a left-joined table must be optional (the
  *   join yields NULL for unmatched rows); `@db.agg.count` / `countDistinct`
- *   fields are exempt (they count 0, never NULL).
+ *   fields (they count 0, never NULL) and a conditional `@db.agg.sum`
+ *   (`COALESCE(…, 0)`, since 0.1.205) are exempt.
  * - VW8 — a chain ref through a `@db.json` or array node must end at a
  *   primitive string / number / boolean leaf.
  *
@@ -418,9 +497,11 @@ export function validateViewInterface(
   doc: AtscriptDoc,
   token: Token,
 ): TMessages {
-  const errors: TMessages = [];
   const props = getTypeFields(owner, doc);
-  if (!props) return errors;
+  if (!props) return [];
+  const entryName = getAnnotationAlias(owner, "db.view.for");
+  const entryFields = viewEntryFields(owner, doc);
+  const errors: TMessages = viewBaseProblems(owner, doc, entryFields);
 
   const leftJoined = new Set<string>();
   for (const join of viewJoins(owner)) {
@@ -429,22 +510,45 @@ export function validateViewInterface(
       leftJoined.add(target);
     }
   }
+  // The declarations a chain ref may read: the entry and every join target
+  // (unchecked while one does not resolve — an import not loaded yet)
+  const scopeDecls = viewScopeTypes(owner).map((name) => doc.getDeclarationOwnerNode(name)?.node);
+  const scope = scopeDecls.every(Boolean) ? new Set(scopeDecls) : undefined;
 
   for (const [fieldName, prop] of props) {
+    if (entryFields?.get(fieldName) === prop) continue;
+    // A field another db entity brings is reported once, by viewBaseProblems
+    const declaring = prop.ownerNode?.ownerNode;
+    if (declaring && declaring !== owner && isDbSourceDecl(declaring)) continue;
     const def = prop.getDefinition();
-    if (!def || !isRef(def)) continue;
-    const ref = def as SemanticRefNode;
     const range =
-      prop.ownerNode?.ownerNode === owner
-        ? (prop.token("identifier") ?? ref.token("identifier"))?.range
+      declaring === owner
+        ? (prop.token("identifier") ?? def?.token("identifier"))?.range
         : token.range;
     if (!range) continue;
+    const ref = def && isRef(def) && (def as SemanticRefNode).hasChain ? def : undefined;
+
+    if (!ref) {
+      errors.push(...sameNameProblems(owner, fieldName, prop, doc, entryName, entryFields, range));
+      continue;
+    }
+
+    const decl = ref.id && doc.refOrigin(ref).getDeclarationOwnerNode(ref.id)?.node;
+    if (scope && decl && !scope.has(decl)) {
+      errors.push({
+        message: `Field "${fieldName}" reads "${ref.id}", which the view does not join — add \`@db.view.joins ${ref.id}, …\``,
+        severity: 1,
+        range,
+      });
+      continue;
+    }
 
     if (
       ref.id &&
       leftJoined.has(ref.id) &&
       !prop.has("optional") &&
-      !NULL_SAFE_AGG_ANNOTATIONS.some((name) => prop.countAnnotations(name) > 0)
+      !NULL_SAFE_AGG_ANNOTATIONS.some((name) => prop.countAnnotations(name) > 0) &&
+      !isConditionalSum(prop)
     ) {
       errors.push({
         message: `Field "${fieldName}" reads from left-joined "${ref.id}" and must be optional (${fieldName}?: …)`,
@@ -457,4 +561,150 @@ export function validateViewInterface(
   }
 
   return errors;
+}
+
+/**
+ * The structure of a `@db.view.writable` view — a view whose rows stay 1:1
+ * with its entry table's, so a controller can read through it and write to
+ * the table (the boot check `AtscriptDbView.rowPreservingProblems` runs the
+ * exact rule, unique keys of the joins included):
+ *
+ * - `@db.view.for` names a `@db.table`, and the view `extends` it — every
+ *   field of the table is a field of the view (the same prop), its primary
+ *   key included; a field the view declares is no `@meta.id`;
+ * - not `@db.view.materialized`;
+ * - no `@db.agg.*`, no `@db.view.having`;
+ * - no `@db.view.filter`: writes go to the table, past the filter;
+ * - every `@db.view.joins` is `'left'`.
+ *
+ * Each problem is reported on the annotation that causes it when the view
+ * declares it, else on `token` (the `@db.view.writable`).
+ * @since 0.1.205
+ */
+export function validateWritableView(
+  owner: SemanticNode,
+  doc: AtscriptDoc,
+  token: Token,
+): TMessages {
+  const errors: TMessages = [];
+  const fail = (message: string, range = token.range) =>
+    errors.push({ message: `@db.view.writable: ${message}`, severity: 1, range });
+  const rangeOf = (name: string) =>
+    owner.annotations?.find((a) => a.name === name)?.token.range ?? token.range;
+
+  const entryName = getAnnotationAlias(owner, "db.view.for");
+  if (!entryName) {
+    fail("the view needs @db.view.for naming the @db.table it writes to");
+    return errors;
+  }
+  const entry = doc.getDeclarationOwnerNode(entryName)?.node;
+  const entryFields = viewEntryFields(owner, doc);
+  const props = getTypeFields(owner, doc);
+  if (!entry || !entryFields || !props) return errors; // reported by @db.view.for
+  const extendsEntry = [...entryFields].every(([name, prop]) => props.get(name) === prop);
+  if (entry.countAnnotations("db.table") === 0) {
+    fail(
+      `the entry "${entryName}" must be a @db.table — the view writes to it`,
+      rangeOf("db.view.for"),
+    );
+  } else if (!extendsEntry) {
+    fail(
+      `the view must extend its table — \`export interface ${owner.id} extends ${entryName} { … }\``,
+    );
+  }
+  const refused: [annotation: string, message: string][] = [
+    ["db.view.materialized", "a materialized view lags behind the writes"],
+    ["db.view.having", "@db.view.having groups rows — a writable view has no aggregates"],
+    [
+      "db.view.filter",
+      "@db.view.filter would hide rows that writes still reach (writes go to the table, past the filter) — " +
+        "scope the rows with a transformFilter override or an ARBAC scope instead",
+    ],
+  ];
+  for (const [annotation, message] of refused) {
+    if (owner.countAnnotations(annotation) > 0) fail(message, rangeOf(annotation));
+  }
+  for (const join of viewJoins(owner)) {
+    if (join.args[2]?.text !== "left") {
+      fail(
+        `the join on "${join.args[0]?.text ?? "?"}" must be 'left' — an inner join drops table rows from the view`,
+        join.token.range,
+      );
+    }
+  }
+  for (const [name, prop] of props) {
+    if (entryFields.get(name) === prop) continue;
+    const own = prop.ownerNode?.ownerNode === owner;
+    const agg = aggAnnotationOf(prop);
+    if (agg) {
+      fail(
+        `"${name}" is an aggregate (@${agg.name}) — groups are not table rows`,
+        own ? agg.token.range : undefined,
+      );
+    }
+    // (without `extends` the key is not the table's anyway — reported above)
+    const id = extendsEntry ? prop.annotations?.find((a) => a.name === "meta.id") : undefined;
+    if (id) {
+      fail(
+        `"${name}" is @meta.id — the primary key of a writable view is its table's`,
+        own ? id.token.range : undefined,
+      );
+    }
+  }
+  return errors;
+}
+
+/**
+ * A view field without a chain ref reads its entry's field of the same name:
+ * an error when the entry has none, a warning when the primitive types
+ * differ. Aggregates (their own field), computed and ignored fields read no
+ * same-named field — written on the field or landed by an `annotate` block.
+ */
+function sameNameProblems(
+  owner: SemanticNode,
+  fieldName: string,
+  prop: SemanticNode,
+  doc: AtscriptDoc,
+  entryName: string | undefined,
+  entryFields: ReadonlyMap<string, SemanticPropNode> | undefined,
+  range: NonNullable<ReturnType<SemanticNode["token"]>>["range"],
+): TMessages {
+  if (!entryName || !entryFields || isNavProp(prop)) return [];
+  // The field's own annotations and the ones `annotate View { … }` blocks land on it
+  const names = new Set((prop.annotations ?? []).map((a) => a.name));
+  for (const block of doc.structure().blocksOn(owner)) {
+    if (!block.rank) continue; // `annotate View as Copy` writes into the copy
+    for (const entry of block.entries) {
+      if (entry.names.length !== 1 || entry.names[0] !== fieldName) continue;
+      for (const a of entry.ref.annotations ?? []) names.add(a.name);
+    }
+  }
+  if (
+    names.has("db.compute") ||
+    names.has("db.ignore") ||
+    AGG_ANNOTATIONS.some((name) => names.has(name))
+  ) {
+    return [];
+  }
+  const source = entryFields.get(fieldName);
+  if (!source) {
+    return [
+      {
+        message: `Field "${fieldName}" reads "${entryName}.${fieldName}", which does not exist — type it with a chain ref (\`${fieldName}: Type.field\`) or mark it @db.ignore`,
+        severity: 1,
+        range,
+      },
+    ];
+  }
+  const own = propBaseType(prop, doc);
+  const read = propBaseType(source, doc);
+  return own && read && own !== read
+    ? [
+        {
+          message: `Field "${fieldName}" is a ${own}, but "${entryName}.${fieldName}" it reads is a ${read}`,
+          severity: 2,
+          range,
+        },
+      ]
+    : [];
 }

@@ -729,6 +729,17 @@ export class AtscriptDbReadable<
     return false;
   }
 
+  /**
+   * The table name other tables' foreign keys give this readable's rows —
+   * how a `@db.rel.from` / `@db.rel.via` relation finds its foreign key: the
+   * readable's own name; a managed view's, its entry table's (the relations
+   * of a view are the ones it inherits from its entry).
+   * @since 0.1.205
+   */
+  public get relationTableName(): string {
+    return this.tableName;
+  }
+
   /** Returns the underlying adapter with its concrete type preserved. */
   public getAdapter(): A {
     return this.adapter;
@@ -1338,7 +1349,7 @@ export class AtscriptDbReadable<
           remote &&
           this._findRemoteFK(
             remote,
-            this.tableName,
+            this.relationTableName,
             relation.direction === "from" ? relation.alias : undefined,
           );
         keys = fk?.targetFields ?? [];

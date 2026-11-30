@@ -276,13 +276,74 @@ describe("PostgresAdapter — administrative adapter (no registered readable)", 
     expect(colDriver.calls.map((c) => c.params)).toEqual([["parents", null]]);
   });
 
+  it("drops and probes a removed object in the @db.schema schema sync names (since 0.1.205)", async () => {
+    const driver = createMockDriver({ allResult: [] });
+    const adapter = new PostgresAdapter(driver);
+    await adapter.dropViewByName("v", "app");
+    await adapter.dropTableByName("parents", "app");
+    await adapter.dropTablesByName(["cycle_a", "cycle_b"], ["app", undefined]);
+    await adapter.getReferencingForeignKeys("parents", "app");
+    expect(driver.calls.filter((c) => c.method === "exec").map((c) => c.sql)).toEqual([
+      'DROP VIEW IF EXISTS "app"."v"',
+      'DROP TABLE IF EXISTS "app"."parents"',
+      'DROP TABLE IF EXISTS "app"."cycle_a", "cycle_b"',
+    ]);
+    expect(driver.calls.filter((c) => c.method !== "exec").map((c) => c.params)).toEqual([
+      ["v", "app"],
+      ["parents", "app"],
+    ]);
+  });
+
+  it("dropTable() and recreateTable() of a table in a @db.schema stay there — qualified once", async () => {
+    const { SchemaItemsTable } = await import("./fixtures/schema-table.as");
+    const driver = createMockDriver({
+      allResult: (sql) =>
+        sql.includes("information_schema.columns") ? [colRow("id", "integer")] : [],
+    });
+    const adapter = new DbSpace(() => new PostgresAdapter(driver)).getTable(
+      SchemaItemsTable,
+    ).dbAdapter;
+    await adapter.dropTable!();
+    await adapter.recreateTable!();
+    const ddl = driver.calls.filter((c) => c.method === "exec").map((c) => c.sql);
+    expect(ddl[0]).toBe('DROP TABLE IF EXISTS "app"."schema_items"');
+    expect(ddl.filter((sql) => sql.includes('"app"."app')).length).toBe(0);
+    expect(ddl.find((sql) => sql.startsWith("CREATE TABLE"))).toMatch(
+      /^CREATE TABLE IF NOT EXISTS "app"\."schema_items__tmp_\d+"/,
+    );
+    // The recreate drops the original in its schema too (ddl[0] is dropTable's)
+    expect(ddl.lastIndexOf('DROP TABLE IF EXISTS "app"."schema_items"')).toBeGreaterThan(0);
+  });
+
+  it("probes an object's kind in the schema it names", async () => {
+    const driver = createMockDriver();
+    await new PostgresAdapter(driver).getObjectKind("rep_totals", "reporting");
+    expect(driver.calls[0].params).toEqual(["rep_totals", "reporting"]);
+  });
+
+  it("renames a table in its @db.schema: the old name is qualified too (since 0.1.205)", async () => {
+    const { SchemaItemsTable } = await import("./fixtures/schema-table.as");
+    const driver = createMockDriver({
+      getResult: (sql, params) =>
+        sql.includes("relkind") && params?.[0] === "old_items" ? { relkind: "r" } : null,
+    });
+    await new DbSpace(() => new PostgresAdapter(driver)).getTable(SchemaItemsTable).dbAdapter
+      .renameTable!("old_items");
+    expect(driver.calls.filter((c) => c.method === "exec").map((c) => c.sql)).toEqual([
+      'ALTER TABLE "app"."old_items" RENAME TO "schema_items"',
+    ]);
+  });
+
   it("drops by name without a readable: unqualified, no CASCADE, a cycle in one statement", async () => {
     const driver = createMockDriver();
     const adapter = new PostgresAdapter(driver);
     await adapter.dropViewByName("v");
     await adapter.dropTableByName("parents");
     await adapter.dropTablesByName(["cycle_a", "cycle_b"]);
-    expect(driver.calls.map((c) => c.sql)).toEqual([
+    // The view's live kind is probed first (a materialized view drops with
+    // its own statement, since 0.1.205) — unqualified as well
+    expect(driver.calls[0]).toMatchObject({ method: "get", params: ["v", null] });
+    expect(driver.calls.filter((c) => c.method === "exec").map((c) => c.sql)).toEqual([
       'DROP VIEW IF EXISTS "v"',
       'DROP TABLE IF EXISTS "parents"',
       'DROP TABLE IF EXISTS "cycle_a", "cycle_b"',

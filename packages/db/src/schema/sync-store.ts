@@ -5,6 +5,17 @@ import type { AtscriptDbReadable } from "../table/db-readable";
 import type { DbSpace } from "../table/db-space";
 import type { TTableSnapshot, TViewSnapshot } from "./schema-hash";
 
+/**
+ * One object of the tracked list. `schema` — its `@db.schema` (since
+ * 0.1.205, present only when declared), so a removed view is dropped in it.
+ */
+export interface TTrackedObject {
+  name: string;
+  isView: boolean;
+  viewType?: "V" | "M" | "E";
+  schema?: string;
+}
+
 // ── SyncStore ────────────────────────────────────────────────────────────
 
 export class SyncStore {
@@ -171,9 +182,7 @@ export class SyncStore {
 
   // ── Table tracking ────────────────────────────────────────────────────
 
-  async readTrackedList(): Promise<
-    Array<{ name: string; isView: boolean; viewType?: "V" | "M" | "E" }>
-  > {
+  async readTrackedList(): Promise<TTrackedObject[]> {
     const value = await this.readControlValue("synced_tables");
     if (!value) {
       return [];
@@ -184,7 +193,7 @@ export class SyncStore {
       return (parsed as string[]).map((name) => ({ name, isView: false }));
     }
     // Entries without viewType default to 'V' for views
-    const entries = parsed as Array<{ name: string; isView: boolean; viewType?: "V" | "M" | "E" }>;
+    const entries = parsed as TTrackedObject[];
     for (const e of entries) {
       e.viewType ??= e.isView ? "V" : undefined;
     }
@@ -200,21 +209,27 @@ export class SyncStore {
    */
   async writeTrackedList(
     readables: AtscriptDbReadable[],
-    retained: Array<{ name: string; isView: boolean; viewType?: "V" | "M" | "E" }> = [],
+    retained: TTrackedObject[] = [],
   ): Promise<void> {
-    const entries = readables.map((r) => {
+    const entries = readables.map((r): TTrackedObject => {
       const isView = r.isView;
       let viewType: "V" | "M" | "E" | undefined;
       if (isView) {
         const view = r as AtscriptDbView;
         viewType = view.isExternal ? "E" : view.viewPlan.materialized ? "M" : "V";
       }
-      return { name: r.tableName, isView, viewType };
+      // No schema: no key in the stored JSON, so the list is as before
+      return { name: r.tableName, isView, viewType, schema: r.schema || undefined };
     });
     const current = new Set(entries.map((e) => e.name));
     for (const e of retained) {
       if (!current.has(e.name)) {
-        entries.push({ name: e.name, isView: e.isView, viewType: e.viewType });
+        entries.push({
+          name: e.name,
+          isView: e.isView,
+          viewType: e.viewType,
+          schema: e.schema || undefined,
+        });
         current.add(e.name);
       }
     }

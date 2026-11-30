@@ -16,6 +16,8 @@ import {
   buildUpdate,
   buildDelete,
   buildCreateView,
+  buildDropView,
+  buildRefreshView,
 } from "../sql-builder";
 import type { TDbFieldMeta } from "@atscript/db";
 import { finalizeParams } from "@atscript/db-sql-tools";
@@ -453,5 +455,39 @@ describe("pgDialect.jsonExtract", () => {
     expect(sql).toBe(
       `CREATE OR REPLACE VIEW "v" AS SELECT ${tagSql} AS "tag", SUM(${scoreSql}) AS "total" FROM "items" GROUP BY ${tagSql} HAVING ${tagSql} != 'x'`,
     );
+  });
+});
+
+// ── Materialized views (since 0.1.205) ─────────────────────────────────────
+
+describe("materialized views", () => {
+  const plan = (materialized: boolean) => ({
+    entryType: () => ({}) as never,
+    entryTable: "orders",
+    joins: [],
+    materialized,
+  });
+  const columns = [{ viewColumn: "id", viewPath: "id", sourceTable: "orders", sourceColumn: "id" }];
+  const ref = (r: { field: string }) => `"orders"."${r.field}"`;
+
+  it("creates a @db.view.materialized view as a native one, IF NOT EXISTS (no OR REPLACE form)", () => {
+    expect(buildCreateView("big_orders", plan(true), columns, ref)).toBe(
+      `CREATE MATERIALIZED VIEW IF NOT EXISTS "big_orders" AS SELECT "orders"."id" AS "id" FROM "orders"`,
+    );
+    expect(buildCreateView("big_orders", plan(false), columns, ref)).toBe(
+      `CREATE OR REPLACE VIEW "big_orders" AS SELECT "orders"."id" AS "id" FROM "orders"`,
+    );
+  });
+
+  it("drops each kind with its own statement, never CASCADE", () => {
+    expect(buildDropView("big_orders", true)).toBe(`DROP MATERIALIZED VIEW IF EXISTS "big_orders"`);
+    expect(buildDropView("big_orders", false)).toBe(`DROP VIEW IF EXISTS "big_orders"`);
+    expect(buildDropView("app.big_orders", true)).toBe(
+      `DROP MATERIALIZED VIEW IF EXISTS "app"."big_orders"`,
+    );
+  });
+
+  it("refreshes a materialized view", () => {
+    expect(buildRefreshView("app.big_orders")).toBe(`REFRESH MATERIALIZED VIEW "app"."big_orders"`);
   });
 });

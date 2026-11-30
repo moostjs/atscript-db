@@ -213,7 +213,7 @@ describe("SchemaSync — views over views", () => {
       cascadeFrom: ["vc_people_depts"],
     });
     expect(planned.get("vc_people_depts")!.print("plan")).toContain(
-      '      · upstream view "vc_people" recreated',
+      '      · upstream "vc_people" changed',
     );
 
     ddl = [];
@@ -225,7 +225,7 @@ describe("SchemaSync — views over views", () => {
       cascadeFrom: ["vc_people_depts"],
     });
     expect(ran.get("vc_paris_people")!.print("result")).toContain(
-      '      · upstream view "vc_people_depts" recreated',
+      '      · upstream "vc_people_depts" changed',
     );
     expect(viewDdl()).toEqual([
       "drop view vc_paris_people",

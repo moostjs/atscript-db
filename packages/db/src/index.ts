@@ -96,7 +96,7 @@ export type { TSearchMemberKind } from "./shared/search-fields";
 export type { DbResponse } from "./table/db-readable";
 export { AtscriptDbTable } from "./table/db-table";
 export type { MutationFilter } from "./table/db-table";
-export { AtscriptDbView, isAtscriptDbView, isViewType } from "./table/db-view";
+export { AtscriptDbView, isAtscriptDbView } from "./table/db-view";
 export type { TViewColumnMapping, TViewJsonType } from "./table/db-view";
 // ── Since 0.1.153: view read pruning ─────────────────────────────────────────
 export type { TViewReadPlan } from "./table/view-read-plan";
@@ -125,7 +125,7 @@ export {
   assertExprArity,
   assertExprTreeArity,
 } from "./query/query-tree";
-export { tableNameOf } from "./rel/relation-helpers";
+export { isViewType, tableNameOf } from "./rel/relation-helpers";
 // ── Since 0.1.141 ────────────────────────────────────────────────────────────
 export { aliasTargetOf } from "./shared/alias-target";
 export { isDbEntityType } from "./table/db-entity";

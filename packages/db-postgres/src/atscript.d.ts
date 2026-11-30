@@ -94,6 +94,7 @@ declare global {
     "db.view.joins": ({ target: import("@atscript/typescript/utils").AtscriptRef, condition: import("@atscript/typescript/utils").AtscriptQueryNode, kind?: string, order?: import("@atscript/typescript/utils").AtscriptOrderItem[] })[]
     "db.view.filter": import("@atscript/typescript/utils").AtscriptQueryNode
     "db.view.materialized": boolean
+    "db.view.writable": boolean
     "db.view.renamed": string
     "db.view.having": import("@atscript/typescript/utils").AtscriptQueryNode
     "db.alias": import("@atscript/typescript/utils").AtscriptRef

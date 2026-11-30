@@ -188,6 +188,8 @@ export interface Order {
     id: string
     amount: number
     status: string
+    // what the bare view (left by \`annotate … as\`) reads under the same name
+    doubled: number
 }
 @db.view.for Order
 export interface OrderStats {
@@ -377,6 +379,8 @@ export interface Order {
     id: string
     amount: number
     status: string
+    // what the bare view (left by \`annotate … as\`) reads under the same name
+    top: number
 }
 @db.view.for Order
 export interface OrderStats {

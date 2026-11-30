@@ -30,7 +30,11 @@ import { sortStages } from "./mongo-sort";
  * the physical → logical row conversion.
  */
 export interface TMongoRelationReadable {
-  readonly tableName: string;
+  /**
+   * The name other tables' foreign keys give this readable's rows — a view's
+   * is its entry table's (`AtscriptDbReadable.relationTableName`).
+   */
+  readonly relationTableName: string;
   readonly primaryKeys: readonly string[];
   readonly foreignKeys: ReadonlyMap<string, TDbForeignKey>;
   getMetadata(): TableMetadata;
@@ -304,7 +308,7 @@ function buildFromLookup(
   withRel: WithRelation,
   relation: TDbRelation,
 ): { stages: Document[]; isArray: boolean; readControls: TReadControls } | undefined {
-  const remoteFK = findRemoteFK(target, source.tableName, relation.alias);
+  const remoteFK = findRemoteFK(target, source.relationTableName, relation.alias);
   return remoteFK
     ? directLookup(
         source,
@@ -370,7 +374,7 @@ function buildViaLookup(
     return undefined;
   }
 
-  const fkToThis = findRemoteFK(junction, source.tableName);
+  const fkToThis = findRemoteFK(junction, source.relationTableName);
   if (!fkToThis) {
     return undefined;
   }

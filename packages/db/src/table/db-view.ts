@@ -31,9 +31,16 @@ import {
   viewSourceOf,
   type TViewSource,
 } from "./view-source";
-import { ViewReadPlanner, type TViewReadPlan } from "./view-read-plan";
+import type { AtscriptDbTable } from "./db-table";
+import {
+  rowPreservingProblems,
+  ViewReadPlanner,
+  type TRowPreservingHost,
+  type TViewReadPlan,
+} from "./view-read-plan";
 import { isJsonLeafType } from "../shared/derived-rules";
-import { tableNameOf } from "../rel/relation-helpers";
+import { inheritedFromEntry, viewEntryType } from "../shared/view-entry";
+import { isViewType, tableNameOf } from "../rel/relation-helpers";
 import type { TViewJsonType } from "../types";
 
 // Since 0.1.141 the primitive JSON-leaf type lives in `types.ts` (derived
@@ -155,20 +162,25 @@ function refType(ref: AtscriptRef): () => TAtscriptAnnotatedType {
 }
 
 /**
- * Where a view field reads from: its chain ref, else — on the entry table —
- * the aggregate's field, else the same-named field. `sourceType` is
- * `undefined` for an external view's untyped field (no entry table).
+ * Where a view field reads from: a field inherited from the entry
+ * ({@link inheritedFromEntry}) its own column, else its chain ref, else — on
+ * the entry table — the aggregate's field, else the same-named field.
+ * `sourceType` is `undefined` for an external view's untyped field (no entry
+ * table).
  */
 function viewFieldSource(
   fieldName: string,
   fieldType: TAtscriptAnnotatedType,
-  entryType: (() => TAtscriptAnnotatedType) | undefined,
+  entry: TAtscriptAnnotatedType | undefined,
 ): {
   agg?: TViewAgg;
   chained: boolean;
   sourceType?: TAtscriptAnnotatedType;
   sourcePath: string;
 } {
+  if (inheritedFromEntry(entry, fieldName, fieldType)) {
+    return { chained: false, sourceType: entry, sourcePath: fieldName };
+  }
   const agg = readViewAgg(fieldType.metadata);
   // A plain ref (a field typed with a named type, `status: OrderStatus`) is no
   // chain: it reads the entry table's same-named column like an untyped field.
@@ -180,7 +192,7 @@ function viewFieldSource(
   return {
     agg,
     chained: false,
-    sourceType: entryType?.(),
+    sourceType: entry,
     sourcePath: aggField && aggField !== "*" ? aggField : fieldName,
   };
 }
@@ -206,15 +218,6 @@ const COMPARE_TABLE_KEYS = ["db.mysql.charset", "db.mysql.collate"] as const;
 const sealedViews = new WeakSet<TAtscriptAnnotatedType>();
 
 /**
- * Whether `type` declares a view (managed `@db.view.for` or external
- * `@db.view`) — how `DbSpace.get` tells views from tables.
- * @since 0.1.143
- */
-export function isViewType(type: TAtscriptAnnotatedType): boolean {
-  return type.metadata.has("db.view") || type.metadata.has("db.view.for");
-}
-
-/**
  * Carries the read seals of each view column's source field onto the view
  * type's own field metadata (since 0.1.143), so a view never exposes a value
  * differently from the table it reads:
@@ -229,18 +232,22 @@ export function isViewType(type: TAtscriptAnnotatedType): boolean {
  *
  * The source is resolved exactly like {@link AtscriptDbView.getViewColumnMappings}
  * does ({@link viewFieldSource}); a source that is itself a view is sealed
- * first. Runs once per view type, when a view over it is first built.
+ * first. A field inherited from the entry ({@link inheritedFromEntry}) is the
+ * source itself — its metadata is the entry's, never written here. Runs once
+ * per view type, when a view over it is first built.
  */
 function inheritViewFieldSeals(viewType: TAtscriptAnnotatedType): void {
   if (sealedViews.has(viewType) || viewType.type.kind !== "object") return;
   sealedViews.add(viewType);
   try {
-    const forRef = viewType.metadata.get("db.view.for") as AtscriptRef | undefined;
-    const entryType = forRef && refType(forRef);
+    const entry = viewEntryType(viewType);
+    // A view entry's own fields carry their seals before this view shares them
+    if (entry && isViewType(entry)) inheritViewFieldSeals(entry);
     const props = viewType.type.props;
     for (const [fieldName, fieldType] of props.entries()) {
       if (computeOf(fieldType) !== undefined) continue; // second pass
-      const { agg, sourceType, sourcePath } = viewFieldSource(fieldName, fieldType, entryType);
+      if (inheritedFromEntry(entry, fieldName, fieldType)) continue;
+      const { agg, sourceType, sourcePath } = viewFieldSource(fieldName, fieldType, entry);
       // COUNT(*) reads no field; an external view's untyped field has no source.
       if (agg?.aggField === "*" || !sourceType) continue;
       const source = viewSourceOf(sourceType).type;
@@ -260,6 +267,7 @@ function inheritViewFieldSeals(viewType: TAtscriptAnnotatedType): void {
     // intermediate computed field included); an encrypted operand is
     // rejected — ciphertext cannot be computed.
     for (const [fieldName, fieldType] of props.entries()) {
+      if (inheritedFromEntry(entry, fieldName, fieldType)) continue;
       const computed = computedOperands(viewType, fieldName);
       if (!computed) continue;
       const { operands, via } = computed;
@@ -306,6 +314,7 @@ export class AtscriptDbView<
   private _viewPlan?: TViewPlan;
   private _columnMappings?: TViewColumnMapping[];
   private _readPlanner?: ViewReadPlanner;
+  private _rowPreserving?: readonly string[];
 
   override get isView(): boolean {
     return true;
@@ -328,6 +337,21 @@ export class AtscriptDbView<
    */
   get isExternal(): boolean {
     return !this._type.metadata.has("db.view.for");
+  }
+
+  /**
+   * Re-runs a `@db.view.materialized` view's query, so its rows reflect its
+   * sources again (PostgreSQL: `REFRESH MATERIALIZED VIEW`; until then it
+   * returns the rows of its creation or last refresh). A no-op where the view
+   * is live: a plain view, or an adapter without native materialized views
+   * (`BaseDbAdapter.refreshView`).
+   *
+   * @since 0.1.205
+   */
+  async refresh(): Promise<void> {
+    if (!this.isExternal && this.viewPlan.materialized) {
+      await this.adapter.refreshView?.();
+    }
   }
 
   /**
@@ -361,6 +385,7 @@ export class AtscriptDbView<
       );
     }
     const entryTable = entry.table;
+    const entrySchema = entry.type.metadata.get("db.schema") as string | undefined;
 
     // Resolve joins from @db.view.joins (array of { target: AtscriptRef, condition: AtscriptQueryNode })
     const rawJoins = metadata.get("db.view.joins") as
@@ -384,6 +409,8 @@ export class AtscriptDbView<
           condition: join.condition,
           kind: join.kind === "left" ? "left" : "inner",
         };
+        const targetSchema = target.type.metadata.get("db.schema") as string | undefined;
+        if (targetSchema) viewJoin.targetSchema = targetSchema;
         if (join.order?.length) {
           // A first-row join: keys are fields of the target (qualified with
           // it), the primary key appended as the final tie-break
@@ -420,6 +447,7 @@ export class AtscriptDbView<
     this._viewPlan = {
       entryType,
       entryTable,
+      ...(entrySchema ? { entrySchema } : {}),
       joins,
       filter,
       having,
@@ -525,18 +553,34 @@ export class AtscriptDbView<
    */
   readPlan(needed: Iterable<string> | undefined): TViewReadPlan | undefined {
     if (this.isExternal) return undefined;
-    this._readPlanner ??= new ViewReadPlanner({
+    this._readPlanner ??= new ViewReadPlanner(this._planHost());
+    return this._readPlanner.plan(needed);
+  }
+
+  /** A readable of this view's DbSpace for `type` (`undefined` without a resolver). */
+  private _resolve(
+    type: TAtscriptAnnotatedType,
+  ): AtscriptDbReadable<any, any, any, any, any, any, any> | undefined {
+    return this._tableResolver?.(type) as unknown as
+      | AtscriptDbReadable<any, any, any, any, any, any, any>
+      | undefined;
+  }
+
+  /** What the join pruner and the row-preserving rule read of this managed view. */
+  private _planHost(): TRowPreservingHost {
+    return {
       viewPlan: this.viewPlan,
       nested: this._nested,
       getViewColumnMappings: () => this.getViewColumnMappings(),
       resolveRefSource: (ref) => this.resolveRefSource(ref),
       uniqueKeySets: (targetType) => {
-        const source = viewSourceOf(targetType).type;
-        if (isViewType(source) || !this._tableResolver) return undefined;
-        const target = this._tableResolver(source) as unknown as
-          | AtscriptDbReadable<any, any, any, any, any, any, any>
-          | undefined;
-        return target && !target.isView ? target.uniqueKeySets : undefined;
+        const target = this._resolve(viewSourceOf(targetType).type);
+        if (!target?.isView) return target?.uniqueKeySets;
+        // A grouped managed view: its GROUP BY columns are unique per row
+        const view = target as AtscriptDbView;
+        const columns = view.isExternal ? [] : view.getViewColumnMappings();
+        if (!columns.some((c) => c.aggFn)) return undefined;
+        return [columns.filter((c) => !c.aggFn && c.expr === undefined).map((c) => c.viewColumn)];
       },
       fieldTraits: (ref) => {
         const source = viewSourceOf(ref.type ? ref.type() : this.viewPlan.entryType()).type;
@@ -551,8 +595,82 @@ export class AtscriptDbView<
           encrypted: field?.has("db.encrypted") === true,
         };
       },
-    });
-    return this._readPlanner.plan(needed);
+      primaryKeys: () => this.primaryKeys,
+      entryPrimaryKeys: () => this._entryReadable()?.primaryKeys,
+    };
+  }
+
+  /** The `@db.view.for` entry's readable in this view's DbSpace ({@link _resolve}). */
+  private _entryReadable(): AtscriptDbReadable<any, any, any, any, any, any, any> | undefined {
+    return this._resolve(this.viewPlan.entryType());
+  }
+
+  /**
+   * Whether the view is marked `@db.view.writable`: its table's read model —
+   * a controller reads through the view and writes to {@link entryTable}.
+   * The marker does not prove the rule; {@link assertRowPreserving} does.
+   * @since 0.1.205
+   */
+  get isWritable(): boolean {
+    return this._type.metadata.has("db.view.writable");
+  }
+
+  /**
+   * The `@db.view.for` table of this managed view, from the view's DbSpace —
+   * where the writes of a `@db.view.writable` view go.
+   * @throws for an external view, an entry that is a view, or a view built
+   *   outside a DbSpace.
+   * @since 0.1.205
+   */
+  get entryTable(): AtscriptDbTable {
+    const table = this._entryReadable();
+    if (!table || table.isView) {
+      throw new Error(
+        `View "${this.tableName}": its entry "${this.viewPlan.entryTable}" is not a table of its DbSpace`,
+      );
+    }
+    return table as unknown as AtscriptDbTable;
+  }
+
+  /**
+   * A managed view's relations are the ones it inherits from its entry
+   * (`extends`), so other tables' foreign keys name its entry table — the
+   * entry's own answer, through views over views. An external view answers
+   * its own name.
+   * @since 0.1.205
+   */
+  override get relationTableName(): string {
+    if (this.isExternal) return this.tableName;
+    return this._entryReadable()?.relationTableName ?? this.viewPlan.entryTable;
+  }
+
+  /**
+   * Why this view's rows are not 1:1 with its entry table's rows — empty when
+   * they are, so a controller may read through the view and write to the
+   * table (the rule: {@link rowPreservingProblems} of `view-read-plan`).
+   * Computed once.
+   * @since 0.1.205
+   */
+  rowPreservingProblems(): readonly string[] {
+    this._rowPreserving ??= this.isExternal
+      ? ["it is an external view — its definition is unknown"]
+      : rowPreservingProblems(this._planHost());
+    return this._rowPreserving;
+  }
+
+  /**
+   * Throws, naming the first of {@link rowPreservingProblems}, unless the
+   * view's rows are 1:1 with its entry table's — the boot check of a
+   * controller serving a `@db.view.writable` view.
+   * @since 0.1.205
+   */
+  assertRowPreserving(): void {
+    const [problem] = this.rowPreservingProblems();
+    if (problem !== undefined) {
+      throw new Error(
+        `View "${this.tableName}" cannot be its table's read model (@db.view.writable): ${problem}`,
+      );
+    }
   }
 
   /**
@@ -608,12 +726,18 @@ export class AtscriptDbView<
       throw new Error(`View "${this.tableName}" field "${field}": ${message}`);
     };
     const leftJoined = new Set(plan.joins.filter((j) => j.kind === "left").map((j) => j.scope));
+    const scopes = new Set([plan.entryTable, ...plan.joins.map((j) => j.scope)]);
+    const entry = plan.entryType();
 
     for (const [fieldName, fieldType] of this._type.type.props.entries()) {
       if (ignored.has(fieldName)) {
         continue;
       }
-      const expr = computeOf(fieldType);
+      // A field inherited from the entry reads the entry's column, even one
+      // the entry (a view) computes
+      const expr = inheritedFromEntry(entry, fieldName, fieldType)
+        ? undefined
+        : computeOf(fieldType);
       if (expr !== undefined) {
         // A computed column reads no source column (validated below)
         mappings.push({
@@ -625,12 +749,9 @@ export class AtscriptDbView<
         });
         continue;
       }
-      // Source: the chain ref, else the aggregate's field, else the same name on the entry table
-      const { agg, chained, sourceType, sourcePath } = viewFieldSource(
-        fieldName,
-        fieldType,
-        plan.entryType,
-      );
+      // Source: an inherited field's own column, else the chain ref, else the
+      // aggregate's field, else the same name on the entry table
+      const { agg, chained, sourceType, sourcePath } = viewFieldSource(fieldName, fieldType, entry);
       const aggField = agg?.aggField;
       // The one runtime check of the aggregate rules (the compiler reports
       // them too) — renderers rely on it.
@@ -639,7 +760,16 @@ export class AtscriptDbView<
       }
       const src = viewSourceOf(sourceType!);
       const sourceTable = src.name;
-      const joinNullable = leftJoined.has(sourceTable);
+      // Runtime twin of the compiler's scope rule: a chain ref outside the
+      // FROM clause would render a column of a table the view never reads
+      if (!scopes.has(sourceTable)) {
+        fail(
+          fieldName,
+          `reads "${sourceType!.id ?? sourceTable}", which is neither the view's entry nor one of its joins — add @db.view.joins`,
+        );
+      }
+      // A conditional sum is `COALESCE(…, 0)`: never NULL, left join or not
+      const joinNullable = leftJoined.has(sourceTable) && !(agg?.aggFn === "sum" && agg.aggFilter);
 
       if (aggField === "*" && !chained) {
         mappings.push({

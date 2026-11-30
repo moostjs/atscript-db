@@ -282,7 +282,8 @@ export interface TRelationFilterHost {
 
 /** The readable surface the host needs (`AtscriptDbReadable` provides it). */
 export interface TRelationFilterOwner {
-  readonly tableName: string;
+  /** The name other tables' foreign keys give this table's rows (`AtscriptDbReadable.relationTableName`). */
+  readonly relationTableName: string;
   getAdapter(): BaseDbAdapter;
   getMetadata(): TableMetadata;
   /** Guard an operand against THIS table (filter guard + path guard), `state` at its level. */
@@ -485,7 +486,7 @@ export function createRelationFilterHost(
         pairs: zip(fk.fields, fk.targetFields, "source", "target"),
       };
     } else if (relation.direction === "from") {
-      const fk = findRemoteFK(target.getMetadata(), owner.tableName, relation.alias);
+      const fk = findRemoteFK(target.getMetadata(), owner.relationTableName, relation.alias);
       if (!fk) throw invalidQuery(path, `Relation "${nav}" has no foreign key to filter by`);
       plan = {
         kind: "from",
@@ -504,7 +505,10 @@ export function createRelationFilterHost(
       }
       sameAdapter(junction, path, "junction");
       const junctionMeta = junction.getMetadata();
-      const fkToThis: TDbForeignKey | undefined = findRemoteFK(junctionMeta, owner.tableName);
+      const fkToThis: TDbForeignKey | undefined = findRemoteFK(
+        junctionMeta,
+        owner.relationTableName,
+      );
       const fkToTarget = findRemoteFK(junctionMeta, tableNameOf(relation.targetType()));
       if (!fkToThis || !fkToTarget) {
         throw invalidQuery(path, `Relation "${nav}" has no junction foreign keys to filter by`);

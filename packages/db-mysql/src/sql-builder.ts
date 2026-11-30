@@ -479,6 +479,8 @@ export const mysqlDialect: SqlDialect = {
   countDistinctColumns: (columns, when) =>
     `COUNT(DISTINCT ${columns.map((c) => (when ? `CASE WHEN ${when} THEN ${c} END` : c)).join(", ")})`,
   createViewPrefix: "CREATE OR REPLACE VIEW",
+  // `@db.schema` qualifies a view's sources (since 0.1.205)
+  schemaQualified: true,
 };
 
 // ── JSON leaf extraction (views) ────────────────────────────────────────────

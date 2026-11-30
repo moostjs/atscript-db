@@ -212,6 +212,13 @@ export interface SqlDialect {
   nullsPlacementSyntax?: boolean;
   /** e.g. 'CREATE VIEW IF NOT EXISTS' or 'CREATE OR REPLACE VIEW' */
   createViewPrefix: string;
+  /**
+   * `true` when a table's `@db.schema` qualifies its name (PostgreSQL
+   * schemas, MySQL databases): a managed view then reads a source in one as
+   * `"schema"."table" AS "table"`. SQLite ignores `@db.schema`.
+   * @since 0.1.205
+   */
+  schemaQualified?: boolean;
   /** Returns a parameter placeholder for the given 1-based index. When absent, '?' is used. */
   paramPlaceholder?: (index: number) => string;
 }

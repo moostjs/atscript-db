@@ -2,7 +2,8 @@ import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 
 import { fkLookupTargetOf } from "./fk-lookup";
 import { AtscriptDbTable } from "./db-table";
-import { AtscriptDbView, isViewType } from "./db-view";
+import { AtscriptDbView } from "./db-view";
+import { isViewType } from "../rel/relation-helpers";
 import type { AtscriptDbReadable } from "./db-readable";
 import { aliasTargetOf } from "../shared/alias-target";
 import type { BaseDbAdapter } from "../base-adapter";
@@ -216,18 +217,19 @@ export class DbSpace implements AsyncDisposable {
    * Drops a table by name. Used by schema sync to remove tables no longer in the schema.
    * See `BaseDbAdapter.dropTableByName` for an adapter that does not support it.
    */
-  async dropTableByName(tableName: string): Promise<void> {
+  async dropTableByName(tableName: string, schema?: string): Promise<void> {
     this._assertOpen();
-    await this._getAdminAdapter().dropTableByName(tableName);
+    await this._getAdminAdapter().dropTableByName(tableName, schema);
   }
 
   /**
    * Drops a view by name. Used by schema sync to remove views no longer in the schema.
+   * `schema` — the view's `@db.schema`, when it declares one (since 0.1.205).
    * See `BaseDbAdapter.dropViewByName` for an adapter that does not support it.
    */
-  async dropViewByName(viewName: string): Promise<void> {
+  async dropViewByName(viewName: string, schema?: string): Promise<void> {
     this._assertOpen();
-    await this._getAdminAdapter().dropViewByName(viewName);
+    await this._getAdminAdapter().dropViewByName(viewName, schema);
   }
 
   /**
@@ -235,9 +237,12 @@ export class DbSpace implements AsyncDisposable {
    * Used by schema sync to remove a foreign-key cycle no longer in the schema.
    * @since 0.1.128
    */
-  async dropTablesByName(tableNames: string[]): Promise<void> {
+  async dropTablesByName(
+    tableNames: string[],
+    schemas?: ReadonlyArray<string | undefined>,
+  ): Promise<void> {
     this._assertOpen();
-    await this._getAdminAdapter().dropTablesByName(tableNames);
+    await this._getAdminAdapter().dropTablesByName(tableNames, schemas);
   }
 
   /**
@@ -248,10 +253,26 @@ export class DbSpace implements AsyncDisposable {
    */
   async getReferencingForeignKeys(
     tableName: string,
+    schema?: string,
   ): Promise<TReferencingForeignKey[] | undefined> {
     this._assertOpen();
     const adapter = this._getAdminAdapter();
-    return adapter.getReferencingForeignKeys?.(tableName);
+    return adapter.getReferencingForeignKeys?.(tableName, schema);
+  }
+
+  /**
+   * Whether an object (table or view) named `name` exists — in `schema`, else
+   * the connection's default — or `undefined` when the adapter cannot tell
+   * (no `getObjectKind`). Used by schema sync for view sources and FK targets
+   * outside the inventory.
+   * @since 0.1.205
+   */
+  async objectExists(name: string, schema?: string): Promise<boolean | undefined> {
+    this._assertOpen();
+    const adapter = this._getAdminAdapter();
+    return adapter.getObjectKind
+      ? (await adapter.getObjectKind(name, schema)) !== undefined
+      : undefined;
   }
 
   /**

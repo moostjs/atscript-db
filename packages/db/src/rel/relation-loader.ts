@@ -20,6 +20,8 @@ import { type TWithPlanEntry, planWith } from "./with-plan";
 /** Host interface for the relation loader — matches AtscriptDbReadable property names. */
 export interface TRelationLoaderHost {
   readonly tableName: string;
+  /** The name other tables' foreign keys give this table's rows (`AtscriptDbReadable.relationTableName`). */
+  readonly relationTableName: string;
   readonly _meta: {
     readonly relations: ReadonlyMap<string, TDbRelation>;
     readonly foreignKeys: ReadonlyMap<string, TDbForeignKey>;
@@ -172,7 +174,7 @@ async function loadFromRelation(
   host: TRelationLoaderHost,
 ): Promise<void> {
   const { relName, relation, targetTable, relQuery } = opts;
-  const remoteFK = findRemoteFK(targetTable, host.tableName, relation.alias);
+  const remoteFK = findRemoteFK(targetTable, host.relationTableName, relation.alias);
   if (!remoteFK) {
     host.logger.warn(`Could not find FK on target table for relation "${relName}"`);
     return;
@@ -228,10 +230,10 @@ async function loadViaRelation(
   }
 
   // Find FK on junction that points to THIS table
-  const fkToThis = findRemoteFK(junctionTable, host.tableName);
+  const fkToThis = findRemoteFK(junctionTable, host.relationTableName);
   if (!fkToThis) {
     host.logger.warn(
-      `Could not find FK on junction table pointing to "${host.tableName}" for via relation "${relName}"`,
+      `Could not find FK on junction table pointing to "${host.relationTableName}" for via relation "${relName}"`,
     );
     return;
   }

@@ -4,7 +4,14 @@ import type {
   TAtscriptAnnotatedType,
 } from "@atscript/typescript/utils";
 
-import { isFieldRef, walkViewExpr, type TViewJoin, type TViewPlan } from "../query/query-tree";
+import {
+  isFieldRef,
+  walkQueryRefs,
+  walkViewExpr,
+  type TViewJoin,
+  type TViewPlan,
+} from "../query/query-tree";
+import { isViewType } from "../rel/relation-helpers";
 import type { TViewSource } from "./view-source";
 import type { TViewColumnMapping } from "./db-view";
 
@@ -35,7 +42,8 @@ export interface TViewPrunerHost {
   readonly nested: boolean;
   /**
    * The unique column sets (physical, the primary key included) of a joined
-   * BASE table, or `undefined` when the target is a view or cannot be resolved.
+   * BASE table — of a grouped managed view, its GROUP BY columns — or
+   * `undefined` when the target is another view or cannot be resolved.
    */
   uniqueKeySets(targetType: TAtscriptAnnotatedType): readonly (readonly string[])[] | undefined;
   /**
@@ -45,6 +53,17 @@ export interface TViewPrunerHost {
    * when it stores ciphertext.
    */
   fieldTraits(ref: AtscriptQueryFieldRef): { compare: string; encrypted: boolean };
+}
+
+/**
+ * What {@link rowPreservingProblems} reads beyond the pruner's host.
+ * @since 0.1.205
+ */
+export interface TRowPreservingHost extends TViewPrunerHost {
+  /** The view's primary-key fields. */
+  primaryKeys(): readonly string[];
+  /** The entry table's primary-key fields, `undefined` when it cannot be resolved. */
+  entryPrimaryKeys(): readonly string[] | undefined;
 }
 
 /** Design types whose `=` compares one scalar to one scalar on every engine. */
@@ -72,17 +91,7 @@ function predicateScopes(
   node: AtscriptQueryNode,
   out: Set<string>,
 ): Set<string> {
-  if ("$and" in node || "$or" in node) {
-    const children = node as { $and?: AtscriptQueryNode[]; $or?: AtscriptQueryNode[] };
-    for (const child of children.$and ?? children.$or ?? []) predicateScopes(host, child, out);
-    return out;
-  }
-  if ("$not" in node) {
-    return predicateScopes(host, (node as { $not: AtscriptQueryNode }).$not, out);
-  }
-  const comp = node as { left: AtscriptQueryFieldRef; right?: unknown };
-  out.add(host.resolveRefSource(comp.left).table);
-  if (isFieldRef(comp.right)) out.add(host.resolveRefSource(comp.right).table);
+  walkQueryRefs(node, (ref) => out.add(host.resolveRefSource(ref).table));
   return out;
 }
 
@@ -112,10 +121,12 @@ function literalMatches(value: unknown, designType: string): boolean {
  *   table charset), or a literal of that type.
  *   Other conjuncts only narrow the match.
  *
- * Never for an inner join (it filters), a target that is a view (its
- * uniqueness is unknown), or a predicate with `$or` / `$not`. On a document
- * store every pinned key field must also be required: a unique index over an
- * optional field is partial there, and a missing value would match many.
+ * Never for an inner join (it filters), a target that is a view without a
+ * known key — a grouped managed view's key is its GROUP BY columns (since
+ * 0.1.205), any other view's uniqueness is unknown — or a predicate with
+ * `$or` / `$not`. On a document store every pinned key field must also be
+ * required: a unique index over an optional field is partial there, and a
+ * missing value would match many.
  */
 function atMostOneMatch(host: TViewPrunerHost, join: TViewJoin): boolean {
   if (join.kind !== "left") return false;
@@ -158,6 +169,88 @@ function atMostOneMatch(host: TViewPrunerHost, join: TViewJoin): boolean {
     pinned.add(source.column);
   }
   return keySets.some((set) => set.length > 0 && set.every((column) => pinned.has(column)));
+}
+
+/**
+ * Why a managed view's rows are NOT 1:1 with its entry table's rows — empty
+ * when they are, so writes by primary key through the table reach exactly
+ * the rows the view shows (the rule of `@db.view.writable`):
+ *
+ * - R1 not `@db.view.materialized` (its rows lag behind writes);
+ * - R2 the entry is a table, not a view;
+ * - R3 no `@db.agg.*` / `@db.view.having` (groups are not rows);
+ * - R4 no `@db.view.filter` (a written row could vanish from reads);
+ * - R5 every join is left and matches at most one row ({@link atMostOneMatch});
+ * - R6 the view's primary key is the entry's, under the same names, each
+ *   reading the entry's own column.
+ *
+ * Computed columns, JSON leaves and first-row joins are fine. An external
+ * view is the caller's to refuse (it has no plan).
+ * @since 0.1.205
+ */
+export function rowPreservingProblems(host: TRowPreservingHost): string[] {
+  const plan = host.viewPlan;
+  const problems: string[] = [];
+  if (plan.materialized) {
+    problems.push("it is @db.view.materialized — its rows lag behind the writes");
+  }
+  const entryIsTable = !isViewType(plan.entryType());
+  if (!entryIsTable) {
+    problems.push(`its entry "${plan.entryTable}" is a view, not a table`);
+  }
+  const columns = host.getViewColumnMappings();
+  const agg = columns.find((c) => c.aggFn);
+  if (agg) {
+    problems.push(
+      `"${agg.viewPath}" is an aggregate (@db.agg.${agg.aggFn}) — groups are not table rows`,
+    );
+  } else if (plan.having) {
+    problems.push("it has a @db.view.having — groups are not table rows");
+  }
+  if (plan.filter) {
+    problems.push(
+      "it has a @db.view.filter — rows written through the table could vanish from its reads",
+    );
+  }
+  for (const join of plan.joins) {
+    if (join.kind !== "left") {
+      problems.push(`the join on "${join.scope}" is inner — it drops table rows without a match`);
+    } else if (!atMostOneMatch(host, join)) {
+      problems.push(
+        `the join on "${join.scope}" may match several rows — join on every column of a primary / unique key of a table, or make it a first-row join`,
+      );
+    }
+  }
+  if (entryIsTable) problems.push(...primaryKeyProblems(host, columns));
+  return problems;
+}
+
+/** R6 of {@link rowPreservingProblems}: the view's primary key is its entry table's. */
+function primaryKeyProblems(host: TRowPreservingHost, columns: TViewColumnMapping[]): string[] {
+  const plan = host.viewPlan;
+  const entryKeys = host.entryPrimaryKeys();
+  if (!entryKeys) return [`its entry "${plan.entryTable}" is not a table of its DbSpace`];
+  const keys = host.primaryKeys();
+  if (keys.length !== entryKeys.length || keys.some((k, i) => k !== entryKeys[i])) {
+    return [
+      `its primary key [${keys.join(", ")}] is not its table's [${entryKeys.join(", ")}] — extend the table (\`extends\`) so its key is the view's`,
+    ];
+  }
+  for (const key of entryKeys) {
+    const column = columns.find((c) => c.viewPath === key);
+    const own = host.resolveRefSource({ field: key } as AtscriptQueryFieldRef).source.column;
+    if (
+      !column ||
+      column.sourceTable !== plan.entryTable ||
+      column.sourceColumn !== own ||
+      column.expr !== undefined ||
+      column.json !== undefined ||
+      column.aggFn !== undefined
+    ) {
+      return [`its key "${key}" does not read the column "${key}" of "${plan.entryTable}"`];
+    }
+  }
+  return [];
 }
 
 /** The precomputed, query-independent part of a view's pruning. */

@@ -31,7 +31,7 @@ import { planJsonColumnMigration } from "./json-column-copy";
 import { computeForeignKeyDiff, fkColumns, hasForeignKeyChanges, fkKey } from "./fk-diff";
 import { computeTableOptionDiff } from "./table-option-diff";
 import { topoOrder, reachable, stableTopo, type TDependencyEdge } from "./dependency-order";
-import { SyncStore } from "./sync-store";
+import { SyncStore, type TTrackedObject } from "./sync-store";
 import { quoteList, SyncEntry, type TSyncEntryInit, type TSyncSkippedWork } from "./sync-entry";
 import {
   executeSyncTable,
@@ -55,6 +55,8 @@ import {
   describeNullableDefaults,
   describeForeignKeyChanges,
   runRecreatesTable,
+  rebuiltUnderViews,
+  viewCascadeSources,
   mergeLiveForeignKeyChanges,
   plannedIndexOptions,
   columnDiffOptions,
@@ -241,8 +243,6 @@ export interface TSyncResult {
 
 // ── Internal discovery types ──────────────────────────────────────────────
 
-type TTrackedEntry = { name: string; isView: boolean; viewType?: "V" | "M" | "E" };
-
 /** The inventory after `resolveAndHash`: categorised readables + schema hash. */
 interface TResolvedInventory {
   tables: AtscriptDbReadable[];
@@ -252,7 +252,7 @@ interface TResolvedInventory {
 }
 
 /** A tracked entry that is no longer in the inventory. */
-interface TRemovedFacts extends TTrackedEntry {
+interface TRemovedFacts extends TTrackedObject {
   /** Live inbound FKs (tables only) — probed only when ≥ 2 tables are removed. */
   inbound?: TReferencingForeignKey[];
   snapshot: TTableSnapshot | TViewSnapshot | null;
@@ -307,7 +307,11 @@ interface TDiscovery {
   lateDropOrder: string[][];
   /** FK parents of each table, plus the tables dropped right before it. */
   tableDependsOn: Map<string, string[]>;
-  /** FK targets outside the inventory → present in the DB? (`undefined` = not checkable). */
+  /**
+   * FK targets and view sources outside the inventory, by {@link targetKey}
+   * (`schema.name` in a `@db.schema`) → present in the DB? (`undefined` =
+   * not checkable).
+   */
   externalTargets: Map<string, boolean | undefined>;
 }
 
@@ -329,7 +333,7 @@ type TOrderedStep =
 interface TDropGroupContext {
   d: TDiscovery;
   /** Removed entries that were NOT dropped — they stay tracked (I2). */
-  retained: TTrackedEntry[];
+  retained: TTrackedObject[];
   droppedNames: Set<string>;
 }
 
@@ -339,6 +343,24 @@ function retain(group: string[], ctx: Pick<TDropGroupContext, "d" | "retained">)
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────
+
+/** A view source's or FK target's key: `schema.name` in a `@db.schema`, else `name`. */
+function targetKey(name: string, schema: string | undefined): string {
+  return schema ? `${schema}.${name}` : name;
+}
+
+/** A physical object by name, in its `@db.schema`. */
+type TObjectRef = { name: string; schema?: string };
+
+/** The physical sources of a managed view by {@link targetKey} — the entry, then each join target, once. */
+function viewSourceRefs(view: AtscriptDbView): Map<string, TObjectRef> {
+  const { entryTable, entrySchema, joins } = view.viewPlan;
+  const refs: TObjectRef[] = [
+    { name: entryTable, schema: entrySchema },
+    ...joins.map((j) => ({ name: j.targetTable, schema: j.targetSchema })),
+  ];
+  return new Map(refs.map((r) => [targetKey(r.name, r.schema), r]));
+}
 
 function sortedUnique(names: Iterable<string>): string[] {
   return [...new Set(names)].toSorted();
@@ -623,8 +645,8 @@ export class SchemaSync {
    */
   private detectRemoved(
     currentReadables: AtscriptDbReadable[],
-    previous: TTrackedEntry[],
-  ): TTrackedEntry[] {
+    previous: TTrackedObject[],
+  ): TTrackedObject[] {
     const currentSet = new Set(currentReadables.map((t) => t.tableName));
     // Build set of old names that are being renamed (not dropped)
     const renameFromSet = new Set(currentReadables.map((r) => r.renamedFrom).filter(Boolean));
@@ -751,6 +773,42 @@ export class SchemaSync {
   }
 
   /**
+   * Fills in the `@db.schema` of the tracked objects whose entries predate it
+   * (written before 0.1.205) from the model that still declares it, so that
+   * dropping one after it leaves the model targets its schema. The tracked
+   * list is otherwise written only by a run that executes — this runs on an
+   * up-to-date sync too. Free for a model without `@db.schema`; otherwise one
+   * read, and a write under the sync lock only when an entry lacks its schema
+   * (skipped while a peer holds the lock — a later sync fills it in).
+   * @since 0.1.205
+   */
+  private async backfillTrackedSchemas(
+    resolved: TResolvedInventory,
+    podId: string,
+    lockTtlMs: number,
+  ): Promise<void> {
+    const declared = new Map<string, string>();
+    for (const r of [...resolved.tables, ...resolved.views, ...resolved.externalViews]) {
+      if (r.schema) declared.set(r.tableName, r.schema);
+    }
+    if (declared.size === 0) return;
+    const lacking = (list: TTrackedObject[]) => list.some((e) => !e.schema && declared.has(e.name));
+    if (!lacking(await this.store.readTrackedList())) return;
+    if (!(await this.store.tryAcquireLock(podId, lockTtlMs))) return;
+    try {
+      // Re-read under the lock: a run that executed meanwhile wrote its own list
+      const list = await this.store.readTrackedList();
+      if (!lacking(list)) return;
+      await this.store.writeTrackedList(
+        [],
+        list.map((e) => (e.schema ? e : { ...e, schema: declared.get(e.name) })),
+      );
+    } finally {
+      await this.releaseLock(podId);
+    }
+  }
+
+  /**
    * Releases the lock without masking the run's outcome: a failed release is
    * logged (the row expires after `lockTtlMs`, blocking peers until then).
    */
@@ -862,6 +920,7 @@ export class SchemaSync {
       if (storedHash === hash) {
         const pending = await this.pendingDataSteps(steps);
         if (pending.length === 0) {
+          await this.backfillTrackedSchemas(resolved, podId, lockTtlMs);
           return withSteps({ status: "up-to-date", schemaHash: hash, entries: [] }, steps);
         }
       }
@@ -967,17 +1026,28 @@ export class SchemaSync {
     const tableByName = new Map(tableFacts.map((t) => [t.name, t]));
     const tableByDbName = new Map(tableFacts.map((t) => [t.dbName, t]));
 
+    // Safe mode keeps the removed tables: a type change over a column one of
+    // them references waits for the run that drops them (since 0.1.173).
+    const removedTableSet = new Set(removedTracked.filter((r) => !r.isView).map((r) => r.name));
+    if (safe) {
+      for (const t of tableFacts) deferRetainedRetypes(t, removedTableSet);
+    }
+    /** What the run rebuilds of each table — the managed views in its way are recreated. */
+    const rebuilt = new Map<string, "table" | ReadonlySet<string>>();
+    for (const t of tableFacts) {
+      const work = rebuiltUnderViews(t, safe);
+      if (work) rebuilt.set(t.name, work);
+    }
+
     // Managed views — a view may read other managed views (since 0.1.141):
     // order them upstream-first (inventory order otherwise), so creates run
     // in that order and drops in the reverse. A cycle is refused in pre-flight.
-    const viewNames = new Set(inventoryViews.map((v) => v.tableName));
-    const externalViewNames = new Set(externalViews.map((v) => v.tableName));
+    const inventoryNames = new Set(allReadables.map((r) => r.tableName));
     const viewSources = new Map<string, string[]>();
     for (const view of inventoryViews) {
-      const plan = view.viewPlan;
       viewSources.set(
         view.tableName,
-        sortedUnique([plan.entryTable, ...plan.joins.map((j) => j.targetTable)]),
+        sortedUnique([...viewSourceRefs(view).values()].map((s) => s.name)),
       );
     }
     const viewTopo = stableTopo(
@@ -1003,18 +1073,14 @@ export class SchemaSync {
     const recreatedViews = new Set<string>();
     for (const [i, view] of views.entries()) {
       const { plan, kind } = viewFacts[i];
-      // A tracked view whose upstream managed view is recreated is recreated
-      // with it (its snapshot embeds no upstream definition — this rule does)
-      const upstreamRecreated = viewSources
-        .get(view.tableName)!
-        .filter((n) => recreatedViews.has(n));
-      if (
-        upstreamRecreated.length > 0 &&
-        trackedNames.has(view.tableName) &&
-        !plan.isRenamed &&
-        !plan.definitionChanged
-      ) {
-        plan.upstreamRecreated = upstreamRecreated;
+      // A tracked view is recreated with what the run changes under it — a
+      // managed view it recreates, or (since 0.1.205) a table it rebuilds or
+      // retypes a read column of: its snapshot embeds no upstream definition,
+      // this rule does
+      if (trackedNames.has(view.tableName) && !plan.isRenamed && !plan.definitionChanged) {
+        const sources = viewSources.get(view.tableName)!;
+        const upstream = viewCascadeSources(view, sources, recreatedViews, rebuilt);
+        if (upstream.length > 0) plan.upstreamRecreated = upstream;
       }
       if (plan.isRenamed || viewRecreated(plan)) {
         recreatedViews.add(view.tableName);
@@ -1031,9 +1097,7 @@ export class SchemaSync {
           cascadeFrom: plan.upstreamRecreated,
           definitionChanged: plan.definitionChanged || undefined,
           // Every inventory source — tables, managed views and external views
-          dependsOn: viewSources
-            .get(view.tableName)!
-            .filter((n) => tableNames.has(n) || viewNames.has(n) || externalViewNames.has(n)),
+          dependsOn: viewSources.get(view.tableName)!.filter((n) => inventoryNames.has(n)),
         }),
       );
     }
@@ -1051,33 +1115,37 @@ export class SchemaSync {
         snapshot: await this.store.readTableSnapshot(entry.name),
         inbound:
           probeInbound && !entry.isView
-            ? await this.space.getReferencingForeignKeys(entry.name)
+            ? await this.space.getReferencingForeignKeys(entry.name, entry.schema)
             : undefined,
       })),
     );
     const removedByName = new Map(removed.map((r) => [r.name, r]));
 
     // FK targets and view sources outside the inventory — do they exist in
-    // the database? (A view may read an external view, or one synced elsewhere.)
-    const externalTargetAdapters = new Map<string, BaseDbAdapter>();
+    // the database, in their `@db.schema` (since 0.1.205)? A view may read an
+    // external view or one synced elsewhere; an external view of the
+    // inventory is checked by `checkExternalView` instead.
+    const probes = new Map<string, TObjectRef>();
     for (const t of tableFacts) {
       for (const fk of t.readable.foreignKeys.values()) {
         if (fk.targetTable !== t.name && !tableNames.has(fk.targetTable)) {
-          externalTargetAdapters.set(fk.targetTable, t.readable.dbAdapter);
+          probes.set(targetKey(fk.targetTable, fk.targetSchema), {
+            name: fk.targetTable,
+            schema: fk.targetSchema,
+          });
         }
       }
     }
     for (const view of views) {
-      for (const source of viewSources.get(view.tableName)!) {
-        if (!tableNames.has(source) && !viewNames.has(source)) {
-          externalTargetAdapters.set(source, view.dbAdapter);
-        }
+      for (const [key, source] of viewSourceRefs(view)) {
+        if (!inventoryNames.has(source.name)) probes.set(key, source);
       }
     }
     const externalTargets = new Map(
       await Promise.all(
-        [...externalTargetAdapters].map(
-          async ([target, adapter]) => [target, await this.objectPresent(adapter, target)] as const,
+        [...probes].map(
+          async ([key, { name, schema }]) =>
+            [key, await this.space.objectExists(name, schema)] as const,
         ),
       ),
     );
@@ -1099,7 +1167,6 @@ export class SchemaSync {
 
     // Dependency graph — removed tables (child → parent), dropped children first
     const removedTables = removed.filter((r) => !r.isView);
-    const removedTableSet = new Set(removedTables.map((r) => r.name));
     const dropEdges: TDependencyEdge[] = [];
     for (const r of removedTables) {
       if (r.inbound) {
@@ -1117,12 +1184,6 @@ export class SchemaSync {
       }
     }
     const dropOrder = topoOrder(removedTableSet, dropEdges).toReversed();
-
-    // Safe mode keeps the removed tables: a type change over a column one of
-    // them references waits for the run that drops them (since 0.1.173).
-    if (safe) {
-      for (const t of tableFacts) deferRetainedRetypes(t, removedTableSet);
-    }
 
     // A table the run drops never blocks an operation it depends on: the
     // removed tables that reference a table whose execution drops its
@@ -1217,11 +1278,6 @@ export class SchemaSync {
       tableDependsOn,
       externalTargets,
     };
-  }
-
-  /** Whether an object named `name` exists, or `undefined` when the adapter cannot tell. */
-  private async objectPresent(adapter: BaseDbAdapter, name: string): Promise<boolean | undefined> {
-    return adapter.getObjectKind ? (await adapter.getObjectKind(name)) !== undefined : undefined;
   }
 
   /**
@@ -1576,11 +1632,12 @@ export class SchemaSync {
         if (fk.targetTable === t.name || d.tableByName.has(fk.targetTable)) {
           continue;
         }
-        if (d.externalTargets.get(fk.targetTable) === false) {
+        const target = targetKey(fk.targetTable, fk.targetSchema);
+        if (d.externalTargets.get(target) === false) {
           addRefusal(
             refusals,
             t.name,
-            `FK ${t.name}.${fk.fields.join(",")} references "${fk.targetTable}" which is neither in the sync inventory nor present in the database`,
+            `FK ${t.name}.${fk.fields.join(",")} references "${target}" which is neither in the sync inventory nor present in the database`,
           );
         }
       }
@@ -1622,7 +1679,7 @@ export class SchemaSync {
         addRefusal(refusals, view.tableName, problem);
       }
       // A source that is neither in the inventory nor in the database
-      for (const source of d.viewSources.get(view.tableName)!) {
+      for (const source of viewSourceRefs(view).keys()) {
         if (d.externalTargets.get(source) === false) {
           addRefusal(
             refusals,
@@ -1759,14 +1816,16 @@ export class SchemaSync {
     const deps = this.buildExecutorDeps();
     const entries: SyncEntry[] = [];
     /** Removed entries that were NOT dropped — they stay tracked (I2). */
-    const retained: TTrackedEntry[] = [];
+    const retained: TTrackedObject[] = [];
     const droppedNames = new Set<string>();
 
     // 1. Drop removed views, then tracked views whose definition changed (or
-    //    that are being renamed, or that read a recreated view) BEFORE table
-    //    ops — their old definitions may reference columns the table sync is
-    //    about to drop (SQLite and Postgres refuse DROP COLUMN while a view
-    //    depends on the column). Dependents go first (removed views may read
+    //    that are being renamed, or that read a recreated view or a table the
+    //    run rebuilds or retypes) BEFORE table ops — their old definitions may
+    //    reference columns the table sync is about to drop or retype, or the
+    //    table it is about to drop (SQLite and Postgres refuse DROP COLUMN
+    //    while a view depends on the column, Postgres a DROP TABLE or ALTER
+    //    COLUMN TYPE too). Dependents go first (removed views may read
     //    stale managed views; managed views drop in reverse creation order):
     //    PostgreSQL refuses to drop a view another view depends on, and sync
     //    never drops with CASCADE. Removed-view outcomes are reported at their
@@ -1783,7 +1842,7 @@ export class SchemaSync {
      * tracked there and keeps its old-name snapshot — the next run sees the
      * rename as pending again. Keyed by the readable's (new) name.
      */
-    const stillUnderOldName = new Map<string, TTrackedEntry>();
+    const stillUnderOldName = new Map<string, TTrackedObject>();
     const droppedViewEntries = new Map<string, SyncEntry>();
     for (const name of d.removedViewOrder) {
       const r = d.removedByName.get(name)!;
@@ -1792,7 +1851,7 @@ export class SchemaSync {
         continue;
       }
       try {
-        await this.space.dropViewByName(r.name);
+        await this.space.dropViewByName(r.name, r.schema);
         droppedViewEntries.set(r.name, d.dropEntries.get(r.name)!);
         droppedNames.add(r.name);
       } catch (error) {
@@ -1816,6 +1875,7 @@ export class SchemaSync {
             name: view.renamedFrom!,
             isView: true,
             viewType: view.viewPlan.materialized ? "M" : "V",
+            schema: view.schema,
           });
         }
       }
@@ -1925,7 +1985,11 @@ export class SchemaSync {
           // plan entry carries the pending rename whether or not it ran.
           const renamed = t.planEntry.status !== "error" && entry.renamedFrom !== undefined;
           if (t.pendingRename && !renamed) {
-            stillUnderOldName.set(t.name, { name: t.pendingRename, isView: false });
+            stillUnderOldName.set(t.name, {
+              name: t.pendingRename,
+              isView: false,
+              schema: t.readable.schema,
+            });
           }
           if (step.cycle && !constraintWork) {
             deferred.push({ readable: t.readable, index });
@@ -2101,8 +2165,10 @@ export class SchemaSync {
       });
     };
 
+    // Each in its `@db.schema`, as tracked (since 0.1.205)
+    const schemas = group.map((name) => d.removedByName.get(name)?.schema);
     const inbounds = await Promise.all(
-      group.map((name) => this.space.getReferencingForeignKeys(name)),
+      group.map((name, i) => this.space.getReferencingForeignKeys(name, schemas[i])),
     );
     const blockers: string[] = [];
     for (const [i, name] of group.entries()) {
@@ -2120,9 +2186,9 @@ export class SchemaSync {
     }
     try {
       if (group.length === 1) {
-        await this.space.dropTableByName(group[0]);
+        await this.space.dropTableByName(group[0], schemas[0]);
       } else {
-        await this.space.dropTablesByName(group);
+        await this.space.dropTablesByName(group, schemas);
       }
     } catch (error) {
       return failed((name) => `Drop of "${name}" failed: ${(error as Error).message}`);

@@ -21,7 +21,11 @@ import {
   viewHavingScope,
   viewJoinScope,
 } from "../lsp-scopes";
-import { validateViewInterface } from "../../shared/view-validation";
+import {
+  validateViewInterface,
+  validateWritableView,
+  viewBaseProblems,
+} from "../../shared/view-validation";
 import { VIEW_SOURCE_ARGUMENT } from "./alias";
 
 /**
@@ -120,6 +124,11 @@ export const dbViewAnnotations: TAnnotationsTree = {
             severity: 1,
             range: token.range,
           });
+        }
+        // An external view (no entry) extends plain interfaces only — a
+        // managed view's bases are checked by its @db.view.for
+        if (owner.countAnnotations("db.view.for") === 0) {
+          errors.push(...viewBaseProblems(owner, doc, undefined));
         }
         return errors;
       },
@@ -378,9 +387,9 @@ export const dbViewAnnotations: TAnnotationsTree = {
     materialized: new AnnotationSpec({
       description: annotationExample(
         "Marks a view as materialized (precomputed, stored on disk). " +
-          "Supported by PostgreSQL, CockroachDB, Oracle, SQL Server (indexed views), Snowflake. " +
-          "MongoDB supports on-demand materialized views via $merge/$out. " +
-          "Not applicable to MySQL or SQLite.",
+          "PostgreSQL creates a native materialized view: its rows are those of its creation " +
+          "until `await view.refresh()` re-runs the query. " +
+          "Other adapters (MongoDB, MySQL, SQLite) create a plain view, always live.",
         "@db.view.materialized",
         "@db.view.for User",
         "@db.view.filter `User.status = 'active'`",
@@ -403,6 +412,33 @@ export const dbViewAnnotations: TAnnotationsTree = {
         }
 
         return errors;
+      },
+    }),
+
+    writable: new AnnotationSpec({
+      description: annotationExample(
+        "Marks a managed view as its table's **read model**: a controller reads through the view " +
+          "and writes to its `@db.view.for` table. The view `extends` that table — the fields it " +
+          "inherits ARE the table's fields (writable, primary key included); the fields it declares " +
+          "(join columns, `@db.compute`) are read-only.\n\n" +
+          "Its rows stay 1:1 with the table's rows: not `@db.view.materialized`, no `@db.agg.*` / " +
+          "`@db.view.having`, no `@db.view.filter` (writes go to the table past the filter — scope " +
+          "rows with a `transformFilter` override or an ARBAC scope), and every join is `'left'` " +
+          "and matches at most one row (a first-row join, or an ON that pins a primary / unique key " +
+          "of a table — checked when the view is first used).",
+        "@db.view 'task_rows'",
+        "@db.view.for Task",
+        "@db.view.joins Customer, `Customer.id = Task.customerId`, 'left'",
+        "@db.view.writable",
+        "export interface TaskRow extends Task {",
+        "    customerName?: Customer.name",
+        "}",
+      ),
+      nodeType: ["interface"],
+      passedWhenReferred: false,
+      validate(token, _args, doc) {
+        const owner = annotationTarget(token, doc);
+        return owner ? validateWritableView(owner, doc, token) : [];
       },
     }),
 

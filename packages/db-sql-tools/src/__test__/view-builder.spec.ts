@@ -488,3 +488,51 @@ describe("buildCreateView — computed columns and first-row joins", () => {
     );
   });
 });
+
+// ── Sources in a @db.schema (since 0.1.205) ─────────────────────────────────
+
+describe("buildCreateView — sources in a @db.schema", () => {
+  const plan: TViewPlan = {
+    entryType: () => ({}) as never,
+    entryTable: "orders",
+    entrySchema: "sales",
+    joins: [
+      {
+        targetType: () => ({}) as never,
+        targetTable: "customers",
+        targetSchema: "crm",
+        scope: "customers",
+        condition: eq(ref("customers", "id"), ref("orders", "customerId")) as never,
+        kind: "inner",
+      },
+      {
+        targetType: () => ({}) as never,
+        targetTable: "employees",
+        targetSchema: "hr",
+        scope: "Owner",
+        condition: eq(ref("Owner", "id"), ref("orders", "ownerId")) as never,
+        kind: "left",
+      },
+    ],
+    materialized: false,
+  };
+  const columns = [col("id", "orders"), col("name", "customers"), col("owner", "Owner", "name")];
+
+  it("qualifies each source with its schema, addressed by its bare name or alias", () => {
+    expect(
+      buildCreateView({ ...base, schemaQualified: true }, "v", plan, columns, resolve as never),
+    ).toBe(
+      "CREATE VIEW [v] AS SELECT [orders].[id] AS [id], [customers].[name] AS [name], [Owner].[name] AS [owner] " +
+        "FROM [sales].[orders] AS [orders] JOIN [crm].[customers] AS [customers] ON [customers].[id] = [orders].[customerId] " +
+        "LEFT JOIN [hr].[employees] AS [Owner] ON [Owner].[id] = [orders].[ownerId]",
+    );
+  });
+
+  it("leaves the sources unqualified on a dialect without schemas (SQLite)", () => {
+    expect(buildCreateView(base, "v", plan, columns, resolve as never)).toBe(
+      "CREATE VIEW [v] AS SELECT [orders].[id] AS [id], [customers].[name] AS [name], [Owner].[name] AS [owner] " +
+        "FROM [orders] JOIN [customers] ON [customers].[id] = [orders].[customerId] " +
+        "LEFT JOIN [employees] AS [Owner] ON [Owner].[id] = [orders].[ownerId]",
+    );
+  });
+});

@@ -15,6 +15,7 @@ import {
   buildUpdate as _buildUpdate,
   buildDelete as _buildDelete,
   buildCreateView as _buildCreateView,
+  buildViewSelect,
   buildAggregateSelect as _buildAggregateSelect,
   buildAggregateCount as _buildAggregateCount,
   sqlStringLiteral,
@@ -234,6 +235,8 @@ export const pgDialect: SqlDialect = {
   nullsSortLargest: true,
   nullsPlacementSyntax: true,
   createViewPrefix: "CREATE OR REPLACE VIEW",
+  // `@db.schema` qualifies a view's sources (since 0.1.205)
+  schemaQualified: true,
   paramPlaceholder(index: number) {
     return `$${index}`;
   },
@@ -408,13 +411,32 @@ export function buildDelete(table: string, where: TSqlFragment, limit?: number):
   return _buildDelete(pgDialect, table, where, limit);
 }
 
+/**
+ * `CREATE OR REPLACE VIEW`, or — for `@db.view.materialized`, since 0.1.205 —
+ * `CREATE MATERIALIZED VIEW IF NOT EXISTS`, populated on creation. It has no
+ * `OR REPLACE` form: schema sync drops a changed one first, and an existing
+ * one keeps its rows until {@link buildRefreshView}.
+ */
 export function buildCreateView(
   viewName: string,
   plan: TViewPlan,
   columns: TViewColumnMapping[],
   resolveFieldRef: (ref: AtscriptQueryFieldRef) => string,
 ): string {
-  return _buildCreateView(pgDialect, viewName, plan, columns, resolveFieldRef);
+  if (!plan.materialized) {
+    return _buildCreateView(pgDialect, viewName, plan, columns, resolveFieldRef);
+  }
+  return `CREATE MATERIALIZED VIEW IF NOT EXISTS ${quoteTableName(viewName)} AS ${buildViewSelect(pgDialect, plan, columns, resolveFieldRef)}`;
+}
+
+/** `DROP VIEW` or `DROP MATERIALIZED VIEW` (each kind drops only with its own), `IF EXISTS`, no CASCADE. */
+export function buildDropView(viewName: string, materialized: boolean): string {
+  return `DROP ${materialized ? "MATERIALIZED VIEW" : "VIEW"} IF EXISTS ${quoteTableName(viewName)}`;
+}
+
+/** `REFRESH MATERIALIZED VIEW` — re-runs a materialized view's query (since 0.1.205). */
+export function buildRefreshView(viewName: string): string {
+  return `REFRESH MATERIALIZED VIEW ${quoteTableName(viewName)}`;
 }
 
 export function buildAggregateSelect(

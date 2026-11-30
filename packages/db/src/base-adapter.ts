@@ -978,6 +978,17 @@ export abstract class BaseDbAdapter {
   }
 
   /**
+   * Re-runs the query of the bound `@db.view.materialized` view, so its
+   * stored rows reflect its sources again (PostgreSQL: `REFRESH MATERIALIZED
+   * VIEW`). `AtscriptDbView.refresh()` calls it for a materialized view only.
+   * Optional — an adapter without native materialized views renders them as
+   * plain, always-live views and leaves it out.
+   *
+   * @since 0.1.205
+   */
+  refreshView?(): Promise<void>;
+
+  /**
    * The managed-view features this adapter renders: `compute` — computed
    * columns (`@db.compute`); `firstJoin` — first-row joins (the ordered 4th
    * argument of `@db.view.joins`). Schema sync refuses a view using a feature
@@ -2050,8 +2061,10 @@ export abstract class BaseDbAdapter {
    * schema sync then reports the removed table as an `error` entry and keeps
    * it tracked. Since 0.1.137; before, the method was optional and a drop the
    * adapter lacked was skipped silently while sync reported it done.
+   * `schema` — the table's `@db.schema` (since 0.1.205, passed when it
+   * declared one); an adapter without schemas ignores it.
    */
-  async dropTableByName(tableName: string): Promise<void> {
+  async dropTableByName(tableName: string, _schema?: string): Promise<void> {
     throw new Error(
       `Cannot drop table "${tableName}": dropTableByName is not supported by this adapter`,
     );
@@ -2062,8 +2075,10 @@ export abstract class BaseDbAdapter {
    * Used by schema sync to remove views no longer in the schema, and to drop
    * a managed view before recreating it. A missing view is not an error. The
    * default throws, with the same history as {@link dropTableByName}.
+   * `schema` — the view's `@db.schema` (since 0.1.205, passed when it declares
+   * one); an adapter without schemas ignores it.
    */
-  async dropViewByName(viewName: string): Promise<void> {
+  async dropViewByName(viewName: string, _schema?: string): Promise<void> {
     throw new Error(
       `Cannot drop view "${viewName}": dropViewByName is not supported by this adapter`,
     );
@@ -2075,12 +2090,16 @@ export abstract class BaseDbAdapter {
    * ALL being removed. Default: {@link dropTableByName} in the given order —
    * enough for engines that tolerate it (SQLite with FK checks off, MySQL with
    * FOREIGN_KEY_CHECKS=0); PostgreSQL overrides it with one multi-table
-   * `DROP TABLE a, b` statement.
+   * `DROP TABLE a, b` statement. `schemas` — each table's `@db.schema`, by
+   * index (since 0.1.205).
    * @since 0.1.128
    */
-  async dropTablesByName(tableNames: string[]): Promise<void> {
-    for (const name of tableNames) {
-      await this.dropTableByName(name);
+  async dropTablesByName(
+    tableNames: string[],
+    schemas?: ReadonlyArray<string | undefined>,
+  ): Promise<void> {
+    for (const [i, name] of tableNames.entries()) {
+      await this.dropTableByName(name, schemas?.[i]);
     }
   }
 
@@ -2111,20 +2130,24 @@ export abstract class BaseDbAdapter {
    * the sync inventory. Schema sync uses it to order drops (children before
    * parents), to refuse dropping a table that an unmanaged table still
    * references, and to refuse a primary-key change that a live FK depends on.
-   * Optional — engines without physical foreign keys omit it.
+   * Optional — engines without physical foreign keys omit it. `schema` — the
+   * table's `@db.schema` (since 0.1.205, passed for a removed table that
+   * declared one), else the bound table's.
    * @since 0.1.128
    */
-  getReferencingForeignKeys?(tableName: string): Promise<TReferencingForeignKey[]>;
+  getReferencingForeignKeys?(tableName: string, schema?: string): Promise<TReferencingForeignKey[]>;
 
   /**
    * Kind of the physical object stored under `name`, or `undefined` when
    * nothing exists. Schema sync refuses a run when a physical table sits
    * where a managed view is declared (or a view where a table is declared)
-   * instead of silently creating/skipping over it.
+   * instead of silently creating/skipping over it. `schema` — the object's
+   * `@db.schema` (since 0.1.205: a view source or FK target outside the
+   * inventory), else the bound table's.
    * Optional — adapters without the method skip the check.
    * @since 0.1.128
    */
-  getObjectKind?(name: string): Promise<TDbObjectKind | undefined>;
+  getObjectKind?(name: string, schema?: string): Promise<TDbObjectKind | undefined>;
 
   /**
    * Rewrites the table's primary key from `change.from` to `change.to`.

@@ -32,6 +32,11 @@ import type { TForeignKeyDiff } from "./fk-diff";
 import type { TTableSnapshot } from "./schema-hash";
 import { snapshotToExistingColumns, computeTableHash, computeViewSnapshot } from "./schema-hash";
 import {
+  walkQueryRefs,
+  type AtscriptQueryFieldRef,
+  type AtscriptQueryNode,
+} from "../query/query-tree";
+import {
   applyJsonColumnMigration,
   diffAfterJsonCopy,
   planJsonColumnMigration,
@@ -348,7 +353,7 @@ export async function executeSyncTable(
           phase = "Column sync";
         }
         // FK changes on adapters without syncForeignKeys (SQLite) require table recreation
-        if (hasFkChanges && !adapter.syncForeignKeys && adapter.recreateTable) {
+        if (fkChangeRecreates(facts)) {
           await recreateKeepingRenames(adapter, diff, init);
           if (diff.primaryKeyChanged) {
             // The recreated table already carries the new key.
@@ -656,9 +661,11 @@ export interface TViewSyncPlan {
   isRenamed: boolean;
   definitionChanged: boolean;
   /**
-   * Managed views this view reads (directly) that the run drops and
-   * recreates — the view is recreated with them, its own definition
-   * unchanged. Set by `SchemaSync` after every view's plan is known.
+   * What this view reads (directly) that the run changes under it — managed
+   * views it drops and recreates, and (since 0.1.205) tables it rebuilds or
+   * retypes ({@link rebuiltUnderViews}): the view is recreated with them, its
+   * own definition unchanged. Set by `SchemaSync` after every view's plan is
+   * known.
    * @since 0.1.141
    */
   upstreamRecreated?: string[];
@@ -681,16 +688,16 @@ export async function planViewSync(
   return { isRenamed, definitionChanged };
 }
 
-/** Drops the stale view a plan identified — views don't support ALTER VIEW. */
+/** Drops the stale view a plan identified (in its `@db.schema`) — views don't support ALTER VIEW. */
 export async function dropOutdatedView(
   view: AtscriptDbView,
   plan: TViewSyncPlan,
   space: DbSpace,
 ): Promise<void> {
   if (plan.isRenamed) {
-    await space.dropViewByName(view.renamedFrom!);
+    await space.dropViewByName(view.renamedFrom!, view.schema);
   } else if (viewRecreated(plan)) {
-    await space.dropViewByName(view.tableName);
+    await space.dropViewByName(view.tableName, view.schema);
   }
 }
 
@@ -798,19 +805,38 @@ function markSkipped(init: TSyncEntryInit, kind: TSyncSkippedWork): void {
 }
 
 /**
+ * Whether an FK change recreates this table (even in safe mode, carrying
+ * every other change of it): a live-introspected adapter without
+ * `syncForeignKeys` (SQLite) — the executor's Path A rule. MongoDB keeps its
+ * foreign keys in the generic layer and rebuilds nothing. One rule for the
+ * plan, the index prediction, the view cascade and safe mode (since 0.1.205).
+ */
+export function fkChangeRecreates(facts: TTableFacts): boolean {
+  const adapter = facts.readable.dbAdapter;
+  return (
+    !!facts.fkDiff &&
+    hasForeignKeyChanges(facts.fkDiff) &&
+    !adapter.syncForeignKeys &&
+    !!adapter.recreateTable &&
+    !!adapter.getExistingColumns &&
+    !!adapter.syncColumns
+  );
+}
+
+/**
  * Whether the run (without safe mode) recreates this existing table — an FK
- * change on an adapter without `syncForeignKeys`, a `'drop'` / `'recreate'`
- * type change, nullable / default DDL through `recreateTable`, or a key
- * rebuild without `rebuildPrimaryKey`. The plan predicts no index work for
- * such a table: the recreate rebuilds every index.
+ * change that does ({@link fkChangeRecreates}), a `'drop'` / `'recreate'` type change,
+ * nullable / default DDL through `recreateTable`, or a key rebuild without
+ * `rebuildPrimaryKey`. The plan predicts no index work for such a table: the
+ * recreate rebuilds every index.
  */
 export function runRecreatesTable(facts: TTableFacts, safe = false): boolean {
-  const { readable, fkDiff } = facts;
+  const { readable } = facts;
   const adapter = readable.dbAdapter;
   if (!adapter.recreateTable) {
     return false;
   }
-  if (fkDiff && hasForeignKeyChanges(fkDiff) && !adapter.syncForeignKeys) {
+  if (fkChangeRecreates(facts)) {
     return true;
   }
   const diff = facts.diff;
@@ -835,6 +861,131 @@ export function runRecreatesTable(facts: TTableFacts, safe = false): boolean {
     return true;
   }
   return !!diff.primaryKeyChanged && !adapter.rebuildPrimaryKey;
+}
+
+/**
+ * What the run rebuilds of this existing table under the managed views that
+ * read it. PostgreSQL refuses a DROP TABLE under any dependent view, an
+ * ALTER COLUMN TYPE or DROP COLUMN only under a view reading that column,
+ * and sync never CASCADEs — so the views in the way are recreated with the
+ * table (dropped before the table ops, created after them):
+ * - `"table"` — the run drops the physical table (`dropsTable`: a
+ *   drop-and-recreate or a key rebuild) or recreates it
+ *   ({@link runRecreatesTable}, a destructive option change's `'recreate'`):
+ *   every view reading the table;
+ * - the physical columns it retypes in place or rebuilds (derived): the
+ *   views reading one of them ({@link viewColumnReads});
+ * - `undefined` — nothing.
+ * One rule for every adapter — the recreate is cheap where nothing refuses.
+ *
+ * @since 0.1.205
+ */
+export function rebuiltUnderViews(
+  facts: TTableFacts,
+  safe: boolean,
+): "table" | ReadonlySet<string> | undefined {
+  const { planEntry, diff } = facts;
+  // A created table has no view over it yet; an errored one issues no DDL
+  if (planEntry.status === "create" || planEntry.status === "error") {
+    return undefined;
+  }
+  // Safe mode skips the drops, key rebuilds and option recreates
+  if (
+    runRecreatesTable(facts, safe) ||
+    (!safe && (facts.dropsTable || !!facts.optionDiff?.changed.some((c) => c.destructive)))
+  ) {
+    return "table";
+  }
+  const columns = new Set<string>();
+  if (
+    diff &&
+    diff.typeChanged.length > 0 &&
+    typeChangeStrategy(facts.readable, diff) === "modify"
+  ) {
+    for (const tc of diff.typeChanged) columns.add(tc.field.physicalName);
+  }
+  // Safe mode skips the derived rebuilds
+  if (!safe) {
+    for (const dc of diff?.derivedChanged ?? []) columns.add(dc.field.physicalName);
+  }
+  return columns.size > 0 ? columns : undefined;
+}
+
+/**
+ * The physical columns `view` reads, by physical table: its column sources,
+ * join conditions and first-row orders, filter, having and conditional
+ * aggregate predicates (an aliased join's under its table). `undefined` when
+ * a ref does not resolve — callers then treat the view as reading every
+ * column, so a missed ref fails loudly at the engine, never silently.
+ *
+ * @since 0.1.205
+ */
+function viewColumnReads(view: AtscriptDbView): Map<string, Set<string>> | undefined {
+  try {
+    const plan = view.viewPlan;
+    const tableOf = new Map<string, string>([[plan.entryTable, plan.entryTable]]);
+    for (const join of plan.joins) tableOf.set(join.scope, join.targetTable);
+    const mappings = view.getViewColumnMappings();
+    const viewPaths = new Set(mappings.map((m) => m.viewPath));
+    const reads = new Map<string, Set<string>>();
+    const read = (scope: string, column: string) => {
+      const table = tableOf.get(scope);
+      if (table === undefined) throw new Error(`"${scope}" is not a source of the view`);
+      let columns = reads.get(table);
+      if (!columns) reads.set(table, (columns = new Set()));
+      columns.add(column);
+    };
+    const readRef = (ref: AtscriptQueryFieldRef) => {
+      const { table, source } = view.resolveRefSource(ref);
+      read(table, source.column);
+    };
+    // `@db.view.having` names the view's own fields unqualified: read through their mappings
+    const readNode = (node: AtscriptQueryNode, ownFields = false) =>
+      walkQueryRefs(node, (ref) => {
+        if (!(ownFields && !ref.type && viewPaths.has(ref.field))) readRef(ref);
+      });
+    for (const m of mappings) {
+      // A computed column reads the view's own fields; COUNT(*) reads none
+      if (m.expr === undefined && m.sourceColumn !== "*") read(m.sourceTable, m.sourceColumn);
+      if (m.aggFilter) readNode(m.aggFilter);
+    }
+    for (const join of plan.joins) {
+      readNode(join.condition);
+      for (const { ref } of join.first?.order ?? []) readRef(ref);
+    }
+    if (plan.filter) readNode(plan.filter);
+    if (plan.having) readNode(plan.having, true);
+    return reads;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The sources of `view` the run changes under it — the view is recreated
+ * with them, its own definition unchanged: a managed view the run recreates
+ * (`recreatedViews`), or a table it rebuilds ({@link rebuiltUnderViews}) as
+ * a whole or in a column the view reads ({@link viewColumnReads}; unresolved
+ * reads count as every column). PostgreSQL refuses each under a dependent
+ * view.
+ * @since 0.1.205
+ */
+export function viewCascadeSources(
+  view: AtscriptDbView,
+  sources: readonly string[],
+  recreatedViews: ReadonlySet<string>,
+  rebuilt: ReadonlyMap<string, "table" | ReadonlySet<string>>,
+): string[] {
+  let reads: Map<string, Set<string>> | undefined | null = null; // null: not read yet
+  const readsAny = (source: string, columns: ReadonlySet<string>) => {
+    if (reads === null) reads = viewColumnReads(view);
+    const read = reads?.get(source);
+    return !reads || [...columns].some((c) => read?.has(c));
+  };
+  return sources.filter((source) => {
+    const work = rebuilt.get(source);
+    return recreatedViews.has(source) || work === "table" || (!!work && readsAny(source, work));
+  });
 }
 
 /**
@@ -897,14 +1048,14 @@ function keptIndexes(init: TSyncEntryInit): TSyncIndexesOptions | undefined {
  * DDL either way.
  */
 export function safeModeSkips(facts: TTableFacts): TSyncSkippedWork[] {
-  const { readable, optionDiff, fkDiff } = facts;
+  const { readable, optionDiff } = facts;
   const diff = afterJsonCopy(facts);
   const adapter = readable.dbAdapter;
   const out: TSyncSkippedWork[] = [];
   if (facts.planEntry.status === "error") {
     return out;
   }
-  if (fkDiff && hasForeignKeyChanges(fkDiff) && !adapter.syncForeignKeys && adapter.recreateTable) {
+  if (fkChangeRecreates(facts)) {
     return out;
   }
   const strategy =
@@ -951,11 +1102,10 @@ export function safeModeSkips(facts: TTableFacts): TSyncSkippedWork[] {
  * @since 0.1.173
  */
 export function deferRetainedRetypes(facts: TTableFacts, removedTables: ReadonlySet<string>): void {
-  const { readable, fkDiff, diff } = facts;
+  const { readable, diff } = facts;
   const blockers = facts.retypedInboundFks?.filter((fk) => removedTables.has(fk.table));
   if (!diff || !blockers?.length || facts.planEntry.status === "error") return;
-  const adapter = readable.dbAdapter;
-  if (fkDiff && hasForeignKeyChanges(fkDiff) && !adapter.syncForeignKeys && adapter.recreateTable) {
+  if (fkChangeRecreates(facts)) {
     return;
   }
   const strategy = typeChangeStrategy(readable, diff);
@@ -1102,10 +1252,12 @@ export function describeNullableDefaults(
 
 /**
  * `dropTable()` + `ensureTable()` for `@db.sync.method "drop"` and destructive
- * option changes. Sync-owned drops never CASCADE: when something outside the
- * sync inventory (a user view, an unmanaged FK) still depends on the table the
- * engine refuses — rethrown as `Drop of "<table>" failed: <cause>` for the
- * executor's phase catch, which makes it the table's error entry.
+ * option changes. Sync-owned drops never CASCADE: the managed views reading
+ * the table were dropped before the table ops ({@link rebuiltUnderViews}), so
+ * only something outside the sync inventory (a user view, an unmanaged FK)
+ * can still depend on it — the engine then refuses, rethrown as
+ * `Drop of "<table>" failed: <cause>` for the executor's phase catch, which
+ * makes it the table's error entry.
  */
 async function dropAndRecreate(
   adapter: BaseDbAdapter,

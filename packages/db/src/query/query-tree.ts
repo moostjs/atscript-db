@@ -32,6 +32,12 @@ export interface TViewJoin {
   /** Physical table (or view) joined. */
   targetTable: string;
   /**
+   * `@db.schema` of {@link targetTable} — schema-qualifying dialects render
+   * `"schema"."table" AS <scope>`.
+   * @since 0.1.205
+   */
+  targetSchema?: string;
+  /**
    * The name the join is addressed by in conditions, filters and column
    * mappings: {@link targetTable} for a plain target, the alias's type name
    * for a `@db.alias` target (`JOIN "employees" AS "Manager"`).
@@ -64,6 +70,12 @@ export interface TViewJoin {
 export interface TViewPlan {
   entryType: () => TAtscriptAnnotatedType;
   entryTable: string;
+  /**
+   * `@db.schema` of {@link entryTable} — schema-qualifying dialects render
+   * `"schema"."table" AS "table"`.
+   * @since 0.1.205
+   */
+  entrySchema?: string;
   joins: TViewJoin[];
   filter?: AtscriptQueryNode;
   having?: AtscriptQueryNode;
@@ -132,6 +144,23 @@ export function walkViewExpr(expr: AtscriptExprNode, leaf: (path: string) => voi
   }
   for (const arg of expr.args) {
     walkViewExpr(arg, leaf);
+  }
+}
+
+/** Calls `visit` with every field ref of a query-tree predicate (both sides of a field-to-field comparison), in source order. */
+export function walkQueryRefs(
+  node: AtscriptQueryNode,
+  visit: (ref: AtscriptQueryFieldRef) => void,
+): void {
+  if ("$and" in node) {
+    for (const child of node.$and) walkQueryRefs(child, visit);
+  } else if ("$or" in node) {
+    for (const child of node.$or) walkQueryRefs(child, visit);
+  } else if ("$not" in node) {
+    walkQueryRefs(node.$not, visit);
+  } else {
+    visit(node.left);
+    if (isFieldRef(node.right)) visit(node.right);
   }
 }
 

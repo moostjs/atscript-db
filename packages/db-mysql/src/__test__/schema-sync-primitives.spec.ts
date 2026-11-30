@@ -333,6 +333,111 @@ describe("MysqlAdapter — sync primitives", () => {
   });
 });
 
+describe("MysqlAdapter — @db.schema (a database) qualifies names (since 0.1.205)", () => {
+  let sv: Record<string, any>;
+  beforeAll(async () => {
+    sv = await import("./fixtures/schema-view.as");
+  });
+
+  it("a view reads its source in the source's database, addressed by its bare name", async () => {
+    const driver = createDriver();
+    await new DbSpace(() => new MysqlAdapter(driver)).getView(sv.SvLabels).dbAdapter.ensureTable();
+    expect(execSql(driver).find((sql) => sql.includes("VIEW"))).toBe(
+      "CREATE OR REPLACE VIEW `sales`.`sv_labels` AS SELECT `sv_items`.`id` AS `id`, `sv_items`.`label` AS `label` FROM `sales`.`sv_items` AS `sv_items`",
+    );
+  });
+
+  it("drops and probes a removed object in the database schema sync names", async () => {
+    const driver = createDriver();
+    const adapter = new MysqlAdapter(driver);
+    await adapter.dropViewByName("sv_labels", "sales");
+    await adapter.dropTableByName("sv_items", "sales");
+    await adapter.getReferencingForeignKeys("sv_items", "sales");
+    const ddl = execSql(driver);
+    expect(ddl).toContain("DROP VIEW IF EXISTS `sales`.`sv_labels`");
+    expect(ddl).toContain("DROP TABLE IF EXISTS `sales`.`sv_items`");
+    expect(driver.calls.find((c) => c.method === "all")!.params).toEqual(["sv_items", "sales"]);
+  });
+
+  it("dropTable() of a table in a database drops it there — qualified once", async () => {
+    const driver = createDriver();
+    await new DbSpace(() => new MysqlAdapter(driver)).getTable(sv.SvItem).dbAdapter.dropTable!();
+    expect(execSql(driver)).toContain("DROP TABLE IF EXISTS `sales`.`sv_items`");
+  });
+
+  it("probes an object's kind in the database it names", async () => {
+    const driver = createDriver();
+    await new MysqlAdapter(driver).getObjectKind("rep_totals", "reporting");
+    expect(driver.calls.find((c) => c.method === "get")!.params).toEqual([
+      "rep_totals",
+      "reporting",
+    ]);
+  });
+
+  describe("recreateTable of a table in a database keeps its temp table there", () => {
+    const columns = (): Array<[string, unknown[]]> => [
+      [
+        "INFORMATION_SCHEMA.COLUMNS",
+        [
+          {
+            COLUMN_NAME: "id",
+            COLUMN_TYPE: "double",
+            IS_NULLABLE: "NO",
+            COLUMN_DEFAULT: null,
+            IS_PK: 1,
+          },
+          {
+            COLUMN_NAME: "label",
+            COLUMN_TYPE: "varchar(255)",
+            IS_NULLABLE: "NO",
+            COLUMN_DEFAULT: null,
+            IS_PK: 0,
+          },
+        ],
+      ],
+    ];
+    const recreate = async (driver: ReturnType<typeof createDriver>) =>
+      new DbSpace(() => new MysqlAdapter(driver)).getTable(sv.SvItem).dbAdapter.recreateTable!();
+
+    it("creates, fills and renames it in the table's database", async () => {
+      const driver = createDriver({ all: columns() });
+      await recreate(driver);
+      const ddl = execSql(driver);
+      const temp = /`sales`\.`(sv_items__tmp_\d+)`/.exec(ddl.join("\n"))![1];
+      expect(ddl.find((sql) => sql.startsWith("CREATE TABLE"))).toContain(
+        `CREATE TABLE IF NOT EXISTS \`sales\`.\`${temp}\``,
+      );
+      expect(ddl.find((sql) => sql.startsWith("INSERT INTO"))).toMatch(
+        new RegExp(`^INSERT INTO \`sales\`\\.\`${temp}\` .* FROM \`sales\`\\.\`sv_items\`$`),
+      );
+      expect(ddl).toContain("DROP TABLE IF EXISTS `sales`.`sv_items`");
+      expect(ddl).toContain(`RENAME TABLE \`sales\`.\`${temp}\` TO \`sales\`.\`sv_items\``);
+    });
+
+    it("drops it there when the copy fails", async () => {
+      const driver = createDriver({
+        all: columns(),
+        execError: (sql) => (sql.startsWith("INSERT INTO") ? new Error("boom") : undefined),
+      });
+      await expect(recreate(driver)).rejects.toThrow("boom");
+      const ddl = execSql(driver);
+      const temp = /`sales`\.`(sv_items__tmp_\d+)`/.exec(ddl.join("\n"))![1];
+      expect(ddl).toContain(`DROP TABLE IF EXISTS \`sales\`.\`${temp}\``);
+      expect(ddl).not.toContain("DROP TABLE IF EXISTS `sales`.`sv_items`");
+    });
+  });
+
+  it("renames a table in its database: the old name is qualified too", async () => {
+    const driver = createDriver({
+      get: [["INFORMATION_SCHEMA.TABLES", { TABLE_TYPE: "BASE TABLE" }]],
+    });
+    await new DbSpace(() => new MysqlAdapter(driver)).getTable(sv.SvItem).dbAdapter.renameTable!(
+      "sv_old_items",
+    );
+    expect(execSql(driver)).toEqual(["RENAME TABLE `sales`.`sv_old_items` TO `sales`.`sv_items`"]);
+  });
+});
+
 // ── Views ─────────────────────────────────────────────────────────────────
 
 describe("MysqlAdapter — views", () => {

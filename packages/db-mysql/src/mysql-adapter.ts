@@ -551,6 +551,11 @@ export class MysqlAdapter extends BaseDbAdapter {
     return this._table?.schema ?? null;
   }
 
+  /** `name`, quoted and qualified with `schema` (default: the bound table's `@db.schema`, its database). */
+  private _qualify(name: string, schema: string | null = this._schema): string {
+    return quoteTableName(schema ? `${schema}.${name}` : name);
+  }
+
   constructor(
     protected readonly driver: TMysqlDriver,
     options?: TMysqlAdapterOptions,
@@ -2023,13 +2028,7 @@ export class MysqlAdapter extends BaseDbAdapter {
 
   /** The quoted table `tableName` of the adapter's schema, or the adapter's own. */
   private _quotedTable(tableName?: string): string {
-    return quoteTableName(
-      tableName
-        ? this._schema
-          ? `${this._schema}.${tableName}`
-          : tableName
-        : this.resolveTableName(),
-    );
+    return tableName ? this._qualify(tableName) : quoteTableName(this.resolveTableName());
   }
 
   async hasRows(tableName?: string): Promise<boolean> {
@@ -2047,7 +2046,10 @@ export class MysqlAdapter extends BaseDbAdapter {
   }
 
   /** Live foreign keys referencing `tableName` (any table of the schema). */
-  async getReferencingForeignKeys(tableName: string): Promise<TReferencingForeignKey[]> {
+  async getReferencingForeignKeys(
+    tableName: string,
+    schema?: string,
+  ): Promise<TReferencingForeignKey[]> {
     const rows = await this._exec().all<{
       TABLE_NAME: string;
       CONSTRAINT_NAME: string;
@@ -2058,7 +2060,7 @@ export class MysqlAdapter extends BaseDbAdapter {
        FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
        WHERE REFERENCED_TABLE_NAME = ? AND REFERENCED_TABLE_SCHEMA = COALESCE(?, DATABASE())
        ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION`,
-      [tableName, this._schema],
+      [tableName, schema ?? this._schema],
     );
     const byConstraint = new Map<string, TReferencingForeignKey>();
     for (const r of rows) {
@@ -2074,11 +2076,11 @@ export class MysqlAdapter extends BaseDbAdapter {
     return [...byConstraint.values()];
   }
 
-  async getObjectKind(name: string): Promise<TDbObjectKind | undefined> {
+  async getObjectKind(name: string, schema?: string): Promise<TDbObjectKind | undefined> {
     const row = await this._exec().get<{ TABLE_TYPE: string }>(
       `SELECT TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES
        WHERE TABLE_NAME = ? AND TABLE_SCHEMA = COALESCE(?, DATABASE())`,
-      [name, this._schema],
+      [name, schema ?? this._schema],
     );
     if (!row) {
       return undefined;
@@ -2791,7 +2793,8 @@ export class MysqlAdapter extends BaseDbAdapter {
 
   async recreateTable(): Promise<void> {
     const tableName = this.resolveTableName();
-    const tempName = `${this._table.tableName}__tmp_${Date.now()}`;
+    // In the table's database, like the table itself (since 0.1.205)
+    const tempTable = `${tableName}__tmp_${Date.now()}`;
 
     // `SET FOREIGN_KEY_CHECKS` and `sql_mode` are session-scoped: every
     // statement of the recreate runs on the SAME connection (the pool would
@@ -2807,7 +2810,7 @@ export class MysqlAdapter extends BaseDbAdapter {
         try {
           // 1. Create new table with temp name
           const createSql = buildCreateTable(
-            tempName,
+            tempTable,
             this._table.fieldDescriptors,
             this._table.foreignKeys,
             this._tableOptions(),
@@ -2844,7 +2847,7 @@ export class MysqlAdapter extends BaseDbAdapter {
                 return qi(c);
               })
               .join(", ");
-            const copySql = `INSERT INTO ${qi(tempName)} (${colNames}) SELECT ${selectExprs} FROM ${quoteTableName(tableName)}`;
+            const copySql = `INSERT INTO ${quoteTableName(tempTable)} (${colNames}) SELECT ${selectExprs} FROM ${quoteTableName(tableName)}`;
             this._log(copySql);
             await conn.exec(copySql);
           }
@@ -2853,15 +2856,19 @@ export class MysqlAdapter extends BaseDbAdapter {
           //    InnoDB would re-point other tables' foreign keys at the renamed original.
           await conn.exec(`DROP TABLE IF EXISTS ${quoteTableName(tableName)}`);
           originalDropped = true;
-          await conn.exec(`RENAME TABLE ${qi(tempName)} TO ${quoteTableName(tableName)}`);
+          await conn.exec(
+            `RENAME TABLE ${quoteTableName(tempTable)} TO ${quoteTableName(tableName)}`,
+          );
         } catch (error) {
           if (originalDropped) {
             throw new Error(
-              `Recreate of "${tableName}" failed after the original table was dropped; its rows are in "${tempName}"`,
+              `Recreate of "${tableName}" failed after the original table was dropped; its rows are in "${tempTable}"`,
               { cause: error },
             );
           }
-          await conn.exec(`DROP TABLE IF EXISTS ${qi(tempName)}`).catch(() => undefined);
+          await conn
+            .exec(`DROP TABLE IF EXISTS ${quoteTableName(tempTable)}`)
+            .catch(() => undefined);
           throw error;
         }
       });
@@ -2869,7 +2876,8 @@ export class MysqlAdapter extends BaseDbAdapter {
   }
 
   async dropTable(): Promise<void> {
-    return this.dropTableByName(this.resolveTableName());
+    // The bare name: `dropTableByName` qualifies it with the table's database
+    return this.dropTableByName(this._table.tableName);
   }
 
   async copyFromJsonColumn(source: string, targets: readonly TJsonCopyTarget[]): Promise<void> {
@@ -2914,8 +2922,9 @@ export class MysqlAdapter extends BaseDbAdapter {
     for (const row of rows) await this._dropIndex(row.name);
   }
 
-  override async dropTableByName(tableName: string): Promise<void> {
-    const ddl = `DROP TABLE IF EXISTS ${quoteTableName(tableName)}`;
+  /** In `schema` — its database (since 0.1.205) — else the bound table's, else `DATABASE()`. */
+  override async dropTableByName(tableName: string, schema?: string): Promise<void> {
+    const ddl = `DROP TABLE IF EXISTS ${this._qualify(tableName, schema)}`;
     this._log(ddl);
     // Every failure hands the connection back (since 0.1.178: a failing
     // `SET … = 0` or restore leaked it); the first error wins. A failing
@@ -2934,8 +2943,9 @@ export class MysqlAdapter extends BaseDbAdapter {
     }
   }
 
-  override async dropViewByName(viewName: string): Promise<void> {
-    const ddl = `DROP VIEW IF EXISTS ${quoteTableName(viewName)}`;
+  /** In `schema` — its database (since 0.1.205) — else the bound table's, else `DATABASE()`. */
+  override async dropViewByName(viewName: string, schema?: string): Promise<void> {
+    const ddl = `DROP VIEW IF EXISTS ${this._qualify(viewName, schema)}`;
     this._log(ddl);
     await this._exec().exec(ddl);
   }
@@ -2946,7 +2956,8 @@ export class MysqlAdapter extends BaseDbAdapter {
     if (!(await this.getObjectKind(oldName)) && (await this.getObjectKind(this._table.tableName))) {
       return;
     }
-    const ddl = `RENAME TABLE ${quoteTableName(oldName)} TO ${quoteTableName(newName)}`;
+    // The old name lives in the table's `@db.schema` too (since 0.1.205)
+    const ddl = `RENAME TABLE ${this._qualify(oldName)} TO ${quoteTableName(newName)}`;
     this._log(ddl);
     await this._exec().exec(ddl);
   }

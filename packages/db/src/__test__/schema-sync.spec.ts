@@ -26,6 +26,12 @@ import type {
   TDbObjectKind,
 } from "../types";
 
+import {
+  fkChangeRecreates,
+  runRecreatesTable,
+  safeModeSkips,
+  type TTableFacts,
+} from "../schema/sync-executor";
 import { deleteRowsWhere, prepareFixtures, updateRowsWhere } from "./test-utils";
 
 let UsersTable: any;
@@ -4694,5 +4700,399 @@ describe("SchemaSync — inbound FKs over a retyped column", () => {
     expect(ddlIndex("dropTableByName rk_refs")).toBeGreaterThanOrEqual(0);
     expect(ddlIndex("dropTableByName rk_refs")).toBeLessThan(ddlIndex("syncColumns rk_cats"));
     expect((space.get(Rk.RkCat).dbAdapter as ModifyMockAdapter).typeModified).toEqual(["slug"]);
+  });
+});
+
+describe("SchemaSync — a managed view over a table the run rebuilds or retypes (0.1.205)", () => {
+  // PostgreSQL refuses a DROP TABLE (2BP01) under any dependent view, an ALTER
+  // COLUMN TYPE only under a view reading the column, and sync never
+  // CASCADEs: the unchanged views in the way are dropped before the table ops
+  // and created after them — every view of a dropped or recreated table, the
+  // views reading a column retyped in place.
+  let Svc: Record<string, any>;
+  beforeAll(async () => {
+    Svc = await import("./fixtures/sync-view-cascade.as");
+  });
+
+  /** In-place retypes (`supportsColumnModify`), `recreateTable` and `dropTable`, each recorded. */
+  class RebuildAdapter extends ModifyMockAdapter {
+    override async recreateTable(): Promise<void> {
+      sharedDdl.push(`recreateTable ${this._table.tableName}`);
+      await super.recreateTable();
+    }
+  }
+
+  const tablesOf = () => [Svc.SvcModify, Svc.SvcRecreate, Svc.SvcDrop];
+  const VIEWS = [
+    "svc_modify_view",
+    "svc_modify_qty_view",
+    "svc_modify_filtered_view",
+    "svc_recreate_view",
+    "svc_drop_view",
+  ];
+  const inventory = () => [
+    ...tablesOf(),
+    Svc.SvcModifyView,
+    Svc.SvcModifyQtyView,
+    Svc.SvcModifyFilteredView,
+    Svc.SvcRecreateView,
+    Svc.SvcDropView,
+  ];
+  /** The live columns of every table — `qty` with `qtyType`, `note` only when `withNote`. */
+  const liveColumns = (qtyType = "REAL", withNote = true): TExistingColumn[] => [
+    { name: "id", type: "REAL", notnull: true, pk: true },
+    { name: "label", type: "TEXT", notnull: true, pk: false },
+    { name: "qty", type: qtyType, notnull: true, pk: false },
+    ...(withNote ? [{ name: "note", type: "TEXT", notnull: false, pk: false }] : []),
+  ];
+
+  /** Synced once; every table live and in sync except `changed`, whose columns are `cols`. */
+  async function syncedWith(changed: string, cols: TExistingColumn[]) {
+    const space = createSpaceOf(() => new RebuildAdapter());
+    const sync = new SchemaSync(space);
+    expect((await sync.run(inventory(), { force: true })).status).toBe("synced");
+    for (const type of tablesOf()) {
+      const table = space.get(type);
+      (table.dbAdapter as MockAdapter).setExistingColumns(
+        table.tableName === changed ? cols : liveColumns(),
+      );
+    }
+    sharedDdl = [];
+    return sync;
+  }
+
+  /** Plan and run of a `qty` retype of `table`: `cascaded` recreated around `tableOp`, the other views untouched. */
+  async function expectCascade(table: string, tableOp: string, cascaded: string[]) {
+    const sync = await syncedWith(table, liveColumns("TEXT"));
+    const cascade = { status: "alter", recreated: true, cascadeFrom: [table] };
+    const unchanged = { status: "in-sync", recreated: false, cascadeFrom: [] };
+
+    const plan = await sync.plan(inventory(), { force: true });
+    for (const view of VIEWS) {
+      expect(
+        plan.entries.find((e) => e.name === view),
+        view,
+      ).toMatchObject(cascaded.includes(view) ? cascade : unchanged);
+    }
+    expect(plan.entries.find((e) => e.name === cascaded[0])!.print("plan")).toContain(
+      `      · upstream "${table}" changed`,
+    );
+    expect(sharedDdl).toEqual([]);
+
+    const result = await sync.run(inventory(), { force: true });
+    expect(result.status).toBe("synced");
+    for (const view of VIEWS) {
+      expect(
+        result.entries.find((e) => e.name === view),
+        view,
+      ).toMatchObject(cascaded.includes(view) ? cascade : unchanged);
+    }
+    for (const view of cascaded) {
+      expect(ddlIndex(`dropViewByName ${view}`)).toBeGreaterThanOrEqual(0);
+      expect(ddlIndex(`dropViewByName ${view}`)).toBeLessThan(ddlIndex(tableOp));
+      expect(ddlIndex(tableOp)).toBeLessThan(ddlIndex(`ensureTable ${view}`));
+    }
+    expect(sharedDdl.filter((d) => d.startsWith("dropViewByName")).toSorted()).toEqual(
+      cascaded.map((view) => `dropViewByName ${view}`).toSorted(),
+    );
+  }
+
+  it.each([
+    ["'recreate'", "svc_recreate", "recreateTable svc_recreate"],
+    ["'drop'", "svc_drop", "dropTable svc_drop"],
+  ])(
+    "a %s retype recreates every view over the table: dropped before the table op, created after (plan = run)",
+    (_, table, tableOp) => expectCascade(table, tableOp, [`${table}_view`]),
+  );
+
+  it("an in-place retype recreates only the views reading the column — selected or filtered on (plan = run)", () =>
+    expectCascade("svc_modify", "syncColumns svc_modify", [
+      "svc_modify_qty_view",
+      "svc_modify_filtered_view",
+    ]));
+
+  it("an added column does not recreate the view", async () => {
+    const sync = await syncedWith("svc_modify", liveColumns("REAL", false));
+    const result = await sync.run(inventory(), { force: true });
+    expect(result.status).toBe("synced");
+    expect(result.entries.find((e) => e.name === "svc_modify")!.columnsAdded).toEqual(["note"]);
+    expect(result.entries.find((e) => e.name === "svc_modify_view")).toMatchObject({
+      status: "in-sync",
+      cascadeFrom: [],
+    });
+    expect(sharedDdl.some((d) => d.startsWith("dropViewByName"))).toBe(false);
+  });
+
+  it("safe mode: a skipped 'drop' retype leaves the view alone", async () => {
+    const sync = await syncedWith("svc_drop", liveColumns("TEXT"));
+    const result = await sync.run(inventory(), { force: true, safe: true });
+    expect(result.entries.find((e) => e.name === "svc_drop")!.skipped).toEqual(["recreate"]);
+    expect(result.entries.find((e) => e.name === "svc_drop_view")).toMatchObject({
+      status: "in-sync",
+      cascadeFrom: [],
+    });
+    expect(sharedDdl.some((d) => d.startsWith("dropViewByName") || d.startsWith("dropTable"))).toBe(
+      false,
+    );
+  });
+
+  describe("an FK-only change", () => {
+    it("one FK-recreate rule for the plan, the cascade and safe mode: live-introspected adapters only", () => {
+      // An FK change plus a key change, on each adapter shape (neither has syncForeignKeys)
+      const facts = (adapter: object) =>
+        ({
+          readable: { dbAdapter: adapter, tableName: "t" },
+          name: "t",
+          dbName: "t",
+          storedSnapshot: null,
+          dropsTable: false,
+          fkDiff: {
+            added: [{ fields: ["parentId"], targetTable: "p", targetFields: ["id"] }],
+            removed: [],
+            changed: [],
+          },
+          diff: {
+            added: [],
+            removed: [],
+            renamed: [],
+            typeChanged: [],
+            nullableChanged: [],
+            defaultChanged: [],
+            conflicts: [],
+            primaryKeyChanged: { from: ["id"], to: ["code"] },
+          },
+          planEntry: { name: "t", status: "alter" },
+        }) as unknown as TTableFacts;
+      const noop = async () => {};
+      const sqliteLike = facts({
+        recreateTable: noop,
+        syncColumns: noop,
+        getExistingColumns: noop,
+      });
+      const mongoLike = facts({ recreateTable: noop, syncColumns: noop });
+      // SQLite: the recreate carries every change, even in safe mode
+      expect([fkChangeRecreates(sqliteLike), runRecreatesTable(sqliteLike, true)]).toEqual([
+        true,
+        true,
+      ]);
+      expect(safeModeSkips(sqliteLike)).toEqual([]);
+      // MongoDB rebuilds nothing for its FKs: safe mode still skips the key rebuild
+      expect([fkChangeRecreates(mongoLike), runRecreatesTable(mongoLike, true)]).toEqual([
+        false,
+        false,
+      ]);
+      expect(safeModeSkips(mongoLike)).toEqual(["pk-rebuild"]);
+    });
+
+    const run = (sync: SchemaSync, child: unknown) =>
+      sync.run([Svc.SvcParent, child as never, Svc.SvcChildLabels], { force: true });
+
+    it("on a snapshot-diffed adapter without syncForeignKeys (MongoDB) rebuilds nothing — the view stays", async () => {
+      const drops: string[] = [];
+      const recreated: string[] = [];
+      /** MongoDB's shape: snapshot diffing, `recreateTable`, no `syncForeignKeys`. */
+      class MongoLikeAdapter extends SnapshotMockAdapter {
+        async recreateTable(): Promise<void> {
+          recreated.push(this._table.tableName);
+        }
+        override async dropViewByName(viewName: string): Promise<void> {
+          drops.push(viewName);
+          await super.dropViewByName(viewName);
+        }
+      }
+      const tables = new Map<string, Array<Record<string, unknown>>>();
+      const collections = new Set<string>();
+      const sync = new SchemaSync(
+        new DbSpace(() => {
+          const adapter = new MongoLikeAdapter();
+          adapter.tables = tables;
+          adapter.collections = collections;
+          return adapter;
+        }),
+      );
+      expect((await run(sync, Svc.SvcChildV1)).status).toBe("synced");
+      const result = await run(sync, Svc.SvcChildV2);
+      expect(result.status).toBe("synced");
+      expect(result.entries.find((e) => e.name === "svc_children")!.fkAdded).toHaveLength(1);
+      expect(result.entries.find((e) => e.name === "svc_child_labels")).toMatchObject({
+        status: "in-sync",
+        cascadeFrom: [],
+      });
+      expect([drops, recreated]).toEqual([[], []]);
+    });
+
+    it("on a live-introspected adapter without syncForeignKeys (SQLite) recreates the table — and the view", async () => {
+      class RecreatingFkAdapter extends RebuildAdapter {
+        constructor() {
+          super();
+          (this as { syncForeignKeys?: unknown }).syncForeignKeys = undefined;
+        }
+      }
+      const space = createSpaceOf(() => new RecreatingFkAdapter());
+      const sync = new SchemaSync(space);
+      expect((await run(sync, Svc.SvcChildV1)).status).toBe("synced");
+      (space.get(Svc.SvcParent).dbAdapter as MockAdapter).setExistingColumns([
+        { name: "id", type: "REAL", notnull: true, pk: true },
+        { name: "code", type: "TEXT", notnull: true, pk: false },
+      ]);
+      (space.get(Svc.SvcChildV2).dbAdapter as MockAdapter).setExistingColumns([
+        { name: "id", type: "REAL", notnull: true, pk: true },
+        { name: "parentId", type: "REAL", notnull: true, pk: false },
+        { name: "label", type: "TEXT", notnull: true, pk: false },
+      ]);
+      sharedDdl = [];
+      const result = await run(sync, Svc.SvcChildV2);
+      expect(result.status).toBe("synced");
+      expect(result.entries.find((e) => e.name === "svc_child_labels")).toMatchObject({
+        status: "alter",
+        cascadeFrom: ["svc_children"],
+      });
+      expect(ddlIndex("dropViewByName svc_child_labels")).toBeLessThan(
+        ddlIndex("recreateTable svc_children"),
+      );
+    });
+  });
+});
+
+/** `schema.name` when a schema is named, else `name`. */
+const qualified = (name: string, schema?: string) => (schema ? `${schema}.${name}` : name);
+
+describe("SchemaSync — views and tables in a @db.schema (0.1.205)", () => {
+  // A view's drop names its schema — a changed, a renamed and a removed one
+  // (the tracked list remembers the schema of a view no longer declared).
+  let Svs: Record<string, any>;
+  let X: Record<string, any>;
+  beforeAll(async () => {
+    Svs = await import("./fixtures/sync-view-schema.as");
+    X = await import("./fixtures/sync-cross-schema.as");
+  });
+
+  /** Records the schema each drop and inbound-FK probe names. */
+  class SchemaDropAdapter extends MockAdapter {
+    override async dropViewByName(viewName: string, schema?: string): Promise<void> {
+      await super.dropViewByName(qualified(viewName, schema));
+    }
+    override async dropTableByName(tableName: string, schema?: string): Promise<void> {
+      await super.dropTableByName(qualified(tableName, schema));
+    }
+    override async getReferencingForeignKeys(
+      tableName: string,
+      schema?: string,
+    ): Promise<TReferencingForeignKey[]> {
+      sharedDdl.push(`getReferencingForeignKeys ${qualified(tableName, schema)}`);
+      return super.getReferencingForeignKeys(tableName);
+    }
+    /** A probe naming a schema (the admin adapter's) reads `schema.name`. */
+    override async getObjectKind(
+      name: string,
+      schema?: string,
+    ): Promise<TDbObjectKind | undefined> {
+      if (schema) sharedDdl.push(`getObjectKind ${qualified(name, schema)}`);
+      return super.getObjectKind(qualified(name, schema));
+    }
+  }
+
+  it("the view plan names the schema of its sources", () => {
+    const space = createSpaceOf(() => new SchemaDropAdapter());
+    expect(space.getView(Svs.SvsLabels).viewPlan.entrySchema).toBe("app");
+    expect(space.getView(ActiveUsersView).viewPlan.entrySchema).toBe("auth");
+  });
+
+  it("probes and drops a removed table in its schema", async () => {
+    const space = createSpaceOf(() => new SchemaDropAdapter());
+    const sync = new SchemaSync(space);
+    expect((await sync.run([Svs.SvsItem, UsersTable], { force: true })).status).toBe("synced");
+    sharedDdl = [];
+    expect((await sync.run([UsersTable], { force: true })).status).toBe("synced");
+    expect(sharedDdl.filter((d) => /svs_items/.test(d))).toEqual([
+      "getReferencingForeignKeys app.svs_items",
+      "dropTableByName app.svs_items",
+    ]);
+  });
+
+  it("drops a changed, a renamed and a removed view in its schema", async () => {
+    const space = createSpaceOf(() => new SchemaDropAdapter());
+    const sync = new SchemaSync(space);
+    const drops = () => sharedDdl.filter((d) => d.startsWith("dropViewByName"));
+    expect((await sync.run([Svs.SvsItem, Svs.SvsLabels], { force: true })).status).toBe("synced");
+    expect(JSON.parse(controlValueOf("synced_tables")!)).toEqual([
+      { name: "svs_items", isView: false, schema: "app" },
+      { name: "svs_labels", isView: true, viewType: "V", schema: "app" },
+    ]);
+
+    sharedDdl = [];
+    expect((await sync.run([Svs.SvsItem, Svs.SvsLabelsV2], { force: true })).status).toBe("synced");
+    expect(drops()).toEqual(["dropViewByName app.svs_labels"]);
+
+    sharedDdl = [];
+    expect((await sync.run([Svs.SvsItem, Svs.SvsNames], { force: true })).status).toBe("synced");
+    expect(drops()).toEqual(["dropViewByName app.svs_labels"]);
+
+    sharedDdl = [];
+    expect((await sync.run([Svs.SvsItem], { force: true })).status).toBe("synced");
+    expect(drops()).toEqual(["dropViewByName app.svs_names"]);
+  });
+
+  it("probes a view source and an FK target outside the inventory in their schema", async () => {
+    const space = createSpaceOf(() => new SchemaDropAdapter());
+    const sync = new SchemaSync(space);
+    const model = [X.CsxTotals, X.CsxChild];
+    // Neither exists: both refused, named in their schema
+    const refused = await sync.run(model, { force: true, onError: "silent" });
+    expect(refused.status).toBe("refused");
+    expect(refused.entries.find((e) => e.name === "csx_totals")!.errors).toEqual([
+      'View "csx_totals" reads "reporting.rep_totals" which is neither in the sync inventory nor present in the database',
+    ]);
+    expect(refused.entries.find((e) => e.name === "csx_children")!.errors).toEqual([
+      'FK csx_children.parentId references "ref.csx_parents" which is neither in the sync inventory nor present in the database',
+    ]);
+    // Present in their schemas (created outside sync): allowed
+    sharedKinds.set("reporting.rep_totals", "view");
+    sharedKinds.set("ref.csx_parents", "table");
+    sharedDdl = [];
+    expect((await sync.run(model, { force: true })).status).toBe("synced");
+    expect(sharedDdl.filter((d) => d.startsWith("getObjectKind")).toSorted()).toEqual([
+      "getObjectKind ref.csx_parents",
+      "getObjectKind reporting.rep_totals",
+    ]);
+  });
+
+  it("leaves an external view of the inventory to the external-view check (no pre-flight probe)", async () => {
+    const space = createSpaceOf(() => new SchemaDropAdapter());
+    (space.get(X.RepTotals).dbAdapter as MockAdapter).setExistingColumns([
+      { name: "id", type: "TEXT", notnull: true, pk: false },
+      { name: "total", type: "TEXT", notnull: true, pk: false },
+    ]);
+    const result = await new SchemaSync(space).run([X.RepTotals, X.CsxTotals], { force: true });
+    expect(result.status).toBe("synced");
+    expect(sharedDdl.some((d) => d.startsWith("getObjectKind"))).toBe(false);
+  });
+
+  it("an up-to-date run fills in the schema of entries tracked before 0.1.205 — a later removal drops there", async () => {
+    const space = createSpaceOf(() => new SchemaDropAdapter());
+    const sync = new SchemaSync(space);
+    const model = [Svs.SvsItem, Svs.SvsLabels];
+    expect((await sync.run(model)).status).toBe("synced");
+    // The tracked list as 0.1.204 wrote it: no schema
+    const row = sharedTables.get("__atscript_control")!.find((r) => r._id === "synced_tables")!;
+    row.value = JSON.stringify(
+      (JSON.parse(row.value as string) as Array<Record<string, unknown>>).map(
+        ({ schema: _schema, ...entry }) => entry,
+      ),
+    );
+
+    expect((await sync.run(model)).status).toBe("up-to-date");
+    expect(JSON.parse(controlValueOf("synced_tables")!)).toEqual([
+      { name: "svs_items", isView: false, schema: "app" },
+      { name: "svs_labels", isView: true, viewType: "V", schema: "app" },
+    ]);
+    // The lock is released
+    expect(sharedTables.get("__atscript_control")!.some((r) => r._id === "sync_lock")).toBe(false);
+
+    sharedDdl = [];
+    expect((await sync.run([Svs.SvsItem])).status).toBe("synced");
+    expect(sharedDdl.filter((d) => d.startsWith("dropViewByName"))).toEqual([
+      "dropViewByName app.svs_labels",
+    ]);
   });
 });

@@ -98,6 +98,8 @@ import { buildWhere } from "./filter-builder";
 import {
   buildCreateTable,
   buildCreateView,
+  buildDropView,
+  buildRefreshView,
   buildDelete,
   buildInsert,
   buildInsertMany,
@@ -729,6 +731,19 @@ export class PostgresAdapter extends BaseDbAdapter {
   /** Computed view columns and first-row joins. */
   override viewCapabilities(): ReadonlySet<TViewCapability> {
     return ALL_VIEW_CAPABILITIES;
+  }
+
+  /**
+   * See BaseDbAdapter.viewRenderRevision. "1" = 0.1.205: a
+   * `@db.view.materialized` view is a native materialized view (it was a plain
+   * view) — only those views carry it, so the next sync recreates them once
+   * and leaves the plain views as they are. BUMP (for every view) whenever
+   * `buildCreateView` output changes for an unchanged view definition.
+   */
+  override viewRenderRevision(): string | undefined {
+    return this._table?.isView && (this._table as AtscriptDbView).viewPlan.materialized
+      ? "1"
+      : undefined;
   }
 
   // ── Annotation hooks ──────────────────────────────────────────────────────
@@ -1462,9 +1477,9 @@ export class PostgresAdapter extends BaseDbAdapter {
 
   // ── Schema sync primitives (since 0.1.128) ─────────────────────────────
 
-  /** `schema.name` when the adapter targets a named schema. */
-  private _qualify(name: string): string {
-    return quoteTableName(this._schema ? `${this._schema}.${name}` : name);
+  /** `name`, quoted and qualified with `schema` (default: the bound table's `@db.schema`). */
+  private _qualify(name: string, schema: string | null = this._schema): string {
+    return quoteTableName(schema ? `${schema}.${name}` : name);
   }
 
   async hasRows(tableName?: string): Promise<boolean> {
@@ -1488,7 +1503,10 @@ export class PostgresAdapter extends BaseDbAdapter {
    * composite keys (`conkey`/`confkey` are positionally aligned, unlike the
    * `key_column_usage` ordinal join).
    */
-  async getReferencingForeignKeys(tableName: string): Promise<TReferencingForeignKey[]> {
+  async getReferencingForeignKeys(
+    tableName: string,
+    schema?: string,
+  ): Promise<TReferencingForeignKey[]> {
     const rows = await this._exec().all<{
       table_name: string;
       constraint_name: string;
@@ -1508,7 +1526,7 @@ export class PostgresAdapter extends BaseDbAdapter {
        JOIN pg_namespace rn ON rn.oid = rcl.relnamespace
        WHERE c.contype = 'f' AND rcl.relname = $1 AND rn.nspname = COALESCE($2, current_schema())
        ORDER BY cl.relname, c.conname`,
-      [tableName, this._schema],
+      [tableName, schema ?? this._schema],
     );
     return rows.map((r) => ({
       table: r.table_name,
@@ -1517,13 +1535,13 @@ export class PostgresAdapter extends BaseDbAdapter {
     }));
   }
 
-  async getObjectKind(name: string): Promise<TDbObjectKind | undefined> {
+  async getObjectKind(name: string, schema?: string): Promise<TDbObjectKind | undefined> {
     const row = await this._exec().get<{ relkind: string }>(
       `SELECT c.relkind FROM pg_class c
        JOIN pg_namespace n ON n.oid = c.relnamespace
        WHERE c.relname = $1 AND n.nspname = COALESCE($2, current_schema())
          AND c.relkind IN ('r', 'p', 'v', 'm')`,
-      [name, this._schema],
+      [name, schema ?? this._schema],
     );
     switch (row?.relkind) {
       case "r":
@@ -1542,12 +1560,19 @@ export class PostgresAdapter extends BaseDbAdapter {
     }
   }
 
-  /** One multi-table `DROP TABLE a, b` — PostgreSQL resolves the mutual FKs inside the set. No CASCADE. */
-  override async dropTablesByName(tableNames: string[]): Promise<void> {
+  /**
+   * One multi-table `DROP TABLE a, b` — PostgreSQL resolves the mutual FKs
+   * inside the set. No CASCADE. Each in its `schemas[i]` (since 0.1.205),
+   * else the bound table's.
+   */
+  override async dropTablesByName(
+    tableNames: string[],
+    schemas?: ReadonlyArray<string | undefined>,
+  ): Promise<void> {
     if (tableNames.length === 0) {
       return;
     }
-    const ddl = `DROP TABLE IF EXISTS ${tableNames.map((n) => this._qualify(n)).join(", ")}`;
+    const ddl = `DROP TABLE IF EXISTS ${tableNames.map((n, i) => this._qualify(n, schemas?.[i])).join(", ")}`;
     this._log(ddl);
     await this._exec().exec(ddl);
   }
@@ -1637,6 +1662,10 @@ export class PostgresAdapter extends BaseDbAdapter {
        ORDER BY c.ordinal_position`,
       [tableName, schema],
     );
+    // Only a view can be one over a materialized view (tables keep `[]`)
+    if (rows.length === 0 && this._table?.isView) {
+      return this._readMaterializedViewColumns(exec, tableName, schema);
+    }
 
     return rows.map((r) => {
       const column: TExistingColumn = {
@@ -1658,6 +1687,35 @@ export class PostgresAdapter extends BaseDbAdapter {
       }
       return column;
     });
+  }
+
+  /**
+   * The columns of a materialized view named `tableName` (`[]` when none is):
+   * `information_schema.columns` leaves materialized views out, so an external
+   * `@db.view` over one is checked against `pg_attribute` (since 0.1.205). The
+   * type is `format_type()`'s; a materialized view has no constraints.
+   */
+  private async _readMaterializedViewColumns(
+    exec: Pick<TPgDriver, "all">,
+    tableName: string,
+    schema: string | null,
+  ): Promise<TExistingColumn[]> {
+    const rows = await exec.all<{ name: string; type: string }>(
+      `SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type
+       FROM pg_attribute a
+       JOIN pg_class c ON c.oid = a.attrelid
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE c.relname = $1 AND n.nspname = COALESCE($2, current_schema())
+         AND c.relkind = 'm' AND a.attnum > 0 AND NOT a.attisdropped
+       ORDER BY a.attnum`,
+      [tableName, schema],
+    );
+    return rows.map((r) => ({
+      name: r.name,
+      type: r.type.toUpperCase(),
+      notnull: false,
+      pk: false,
+    }));
   }
 
   async syncColumns(diff: TColumnDiff): Promise<TSyncColumnResult> {
@@ -2180,14 +2238,29 @@ export class PostgresAdapter extends BaseDbAdapter {
     }
   }
 
-  override async dropTableByName(tableName: string): Promise<void> {
-    const ddl = `DROP TABLE IF EXISTS ${quoteTableName(tableName)}`;
+  /** In `schema` (since 0.1.205), else the bound table's, else `current_schema()`. No CASCADE. */
+  override async dropTableByName(tableName: string, schema?: string): Promise<void> {
+    const ddl = `DROP TABLE IF EXISTS ${this._qualify(tableName, schema)}`;
     this._log(ddl);
     await this._exec().exec(ddl);
   }
 
-  override async dropViewByName(viewName: string): Promise<void> {
-    const ddl = `DROP VIEW IF EXISTS ${quoteTableName(viewName)}`;
+  /**
+   * `DROP VIEW`, or `DROP MATERIALIZED VIEW` when that is what lives under the
+   * name — in `schema` (the view's `@db.schema`), else the bound table's, else
+   * `current_schema()` (both since 0.1.205).
+   */
+  override async dropViewByName(viewName: string, schema?: string): Promise<void> {
+    const kind = await this.getObjectKind(viewName, schema);
+    const ns = schema ?? this._schema;
+    const ddl = buildDropView(ns ? `${ns}.${viewName}` : viewName, kind === "materialized");
+    this._log(ddl);
+    await this._exec().exec(ddl);
+  }
+
+  /** `REFRESH MATERIALIZED VIEW` of the bound `@db.view.materialized` view (since 0.1.205). */
+  async refreshView(): Promise<void> {
+    const ddl = buildRefreshView(this.resolveTableName());
     this._log(ddl);
     await this._exec().exec(ddl);
   }
@@ -2196,7 +2269,8 @@ export class PostgresAdapter extends BaseDbAdapter {
     const newName = this._table.tableName;
     // Already renamed by an earlier run that stopped before recording it.
     if (!(await this.getObjectKind(oldName)) && (await this.getObjectKind(newName))) return;
-    const ddl = `ALTER TABLE ${quoteTableName(oldName)} RENAME TO ${qi(newName)}`;
+    // The old name lives in the table's `@db.schema` too (since 0.1.205)
+    const ddl = `ALTER TABLE ${this._qualify(oldName)} RENAME TO ${qi(newName)}`;
     this._log(ddl);
     await this._exec().exec(ddl);
   }
