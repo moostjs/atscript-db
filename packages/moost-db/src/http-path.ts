@@ -1,3 +1,4 @@
+import { viewEntryType } from "@atscript/db";
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import type { Moost } from "moost";
 
@@ -101,6 +102,18 @@ interface TMount {
   canonical: boolean | undefined;
   fromAnnotation: boolean;
   parametric: boolean;
+  /** A writable view's controller, mounted for its entry table (see {@link resolveCanonical}). */
+  readModel?: true;
+}
+
+function addMount(
+  mounts: Map<TAtscriptAnnotatedType, TMount[]>,
+  model: TAtscriptAnnotatedType,
+  mount: TMount,
+): void {
+  const list = mounts.get(model);
+  if (list) list.push(mount);
+  else mounts.set(model, [mount]);
 }
 
 const idOf = (type: TAtscriptAnnotatedType): string =>
@@ -159,15 +172,21 @@ function buildScope(app: Moost, s: TAppState): THttpPathScope {
       binding?.prefixSource === "annotation" &&
       ownPrefix === binding.prefix &&
       endsWithSegments(path, binding.prefix ?? "");
-    const list = mounts.get(model) ?? [];
-    list.push({
+    const mount: TMount = {
       ctor,
       path,
       canonical: binding?.canonical ?? recordedCanonical,
       fromAnnotation,
       parametric: isParametricPath(path),
-    });
-    mounts.set(model, list);
+    };
+    addMount(mounts, model, mount);
+    // A `@db.view.writable` view's controller serves its table's rows too
+    // (since 0.1.205): its route is also a read-model mount of the table, for
+    // value help into the table (an FK picker, another table's `$with`).
+    if (model.metadata.has("db.view.writable")) {
+      const entry = viewEntryType(model);
+      if (entry) addMount(mounts, entry, { ...mount, fromAnnotation: false, readModel: true });
+    }
   }
 
   const paths = new Map<TAtscriptAnnotatedType, string | null>();
@@ -179,13 +198,22 @@ function buildScope(app: Moost, s: TAppState): THttpPathScope {
 
 const distinct = (list: readonly TMount[]): string[] => [...new Set(list.map((m) => m.path))];
 
+/**
+ * The one published path of `model` among its mounts. A table's own
+ * controllers come before read-model mounts (a writable view's controller):
+ * the read model publishes the table's path only when no candidate controller
+ * serves the table itself. Within the winning group: a single `canonical:
+ * true` mount, else the only path, else the model's own `@db.http.path`
+ * mount, else ambiguous (warning, unset).
+ */
 function resolveCanonical(
   app: Moost,
   s: TAppState,
   model: TAtscriptAnnotatedType,
   list: readonly TMount[],
 ): string | null {
-  const cands = list.filter((m) => !m.parametric && m.canonical !== false);
+  let cands = list.filter((m) => !m.parametric && m.canonical !== false);
+  if (cands.some((m) => !m.readModel)) cands = cands.filter((m) => !m.readModel);
   const marked = distinct(cands.filter((m) => m.canonical === true));
   if (marked.length === 1) return marked[0];
   if (marked.length > 1) return ambiguous(app, s, model, cands, "has several canonical mounts");

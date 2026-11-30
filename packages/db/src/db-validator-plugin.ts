@@ -365,8 +365,10 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
       // Server-managed fields: defaulted columns (`@db.default.store`, since
       // 0.1.196: filled by the store, never by the SDK), the OCC version column
       // (adapter-initialised to 0 on insert, auto-bumped on every write),
-      // derived columns (computed from the row; a payload value is dropped)
-      // and, in a replace, `@db.onUpdate.now` columns (set by the write),
+      // derived columns (computed from the row; a payload value is dropped),
+      // a view's `@db.compute` columns (a write through a `@db.view.writable`
+      // view drops them — db-client validates against the served view, since
+      // 0.1.205) and, in a replace, `@db.onUpdate.now` columns (set by the write),
       // `@db.onUpdate.inc` counters (0 on insert, incremented by the write) —
       // single source of truth for both the server validators and db-client.
       // The two `onUpdate` keys stay explicit (not `isServerStampedOnUpdate`):
@@ -380,6 +382,7 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
         has("db.default.store") ||
         (dbCtx.mode === "replace" && has("db.onUpdate.now")) ||
         meta.has("db.column.version") ||
+        meta.has("db.compute") ||
         meta.has("db.onUpdate.inc") ||
         meta.has("db.column.derived");
       const hasFK = meta.has("db.rel.FK");

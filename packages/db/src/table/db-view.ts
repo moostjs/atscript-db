@@ -13,7 +13,7 @@ import type {
 } from "@atscript/typescript/utils";
 
 import type { BaseDbAdapter } from "../base-adapter";
-import type { NullableOptional } from "../types";
+import type { NullableOptional, TIdentification, TIdResolveOptions } from "../types";
 import { AtscriptDbReadable } from "./db-readable";
 import {
   computeOf,
@@ -610,7 +610,8 @@ export class AtscriptDbView<
   /**
    * Whether the view is marked `@db.view.writable`: its table's read model —
    * a controller reads through the view and writes to {@link entryTable}.
-   * The marker does not prove the rule; {@link assertRowPreserving} does.
+   * The space refuses a marked view whose rows are not 1:1 with the table's
+   * ({@link writableRefusal}).
    * @since 0.1.205
    */
   get isWritable(): boolean {
@@ -647,6 +648,39 @@ export class AtscriptDbView<
   }
 
   /**
+   * A `@db.view.writable` view's row identity is its table's: its rows are
+   * the table's rows, so every key of the table is unique on the view too
+   * (the view collects no indexes over the fields it inherits). Its
+   * identifications and `preferredId` are the table's — `/one?code=…` and
+   * `DELETE ?code=…` address the view's rows like the table's. `undefined`
+   * for any other view.
+   */
+  private _identityTable(): AtscriptDbReadable<any, any, any, any, any, any, any> | undefined {
+    const entry = this.isWritable ? this._entryReadable() : undefined;
+    return entry?.isView ? undefined : entry;
+  }
+
+  /** The table's on a `@db.view.writable` view ({@link _identityTable}). Since 0.1.205. */
+  override get identifications(): readonly TIdentification[] {
+    return this._identityTable()?.identifications ?? super.identifications;
+  }
+
+  /** The table's on a `@db.view.writable` view ({@link _identityTable}). Since 0.1.205. */
+  override identificationsVisibleTo(
+    isFieldVisible?: TIdResolveOptions["isFieldVisible"],
+  ): readonly TIdentification[] {
+    return (
+      this._identityTable()?.identificationsVisibleTo(isFieldVisible) ??
+      super.identificationsVisibleTo(isFieldVisible)
+    );
+  }
+
+  /** The table's on a `@db.view.writable` view ({@link _identityTable}). Since 0.1.205. */
+  override get preferredId(): readonly string[] {
+    return this._identityTable()?.preferredId ?? super.preferredId;
+  }
+
+  /**
    * Why this view's rows are not 1:1 with its entry table's rows — empty when
    * they are, so a controller may read through the view and write to the
    * table (the rule: {@link rowPreservingProblems} of `view-read-plan`).
@@ -661,18 +695,18 @@ export class AtscriptDbView<
   }
 
   /**
-   * Throws, naming the first of {@link rowPreservingProblems}, unless the
-   * view's rows are 1:1 with its entry table's — the boot check of a
-   * controller serving a `@db.view.writable` view.
+   * The refusal of a `@db.view.writable` view whose rows are not 1:1 with its
+   * entry table's (the first of {@link rowPreservingProblems}) — the message
+   * `DbSpace.getView` throws and schema sync's pre-flight reports. `undefined`
+   * for any other view.
    * @since 0.1.205
    */
-  assertRowPreserving(): void {
+  writableRefusal(): string | undefined {
+    if (!this.isWritable) return undefined;
     const [problem] = this.rowPreservingProblems();
-    if (problem !== undefined) {
-      throw new Error(
-        `View "${this.tableName}" cannot be its table's read model (@db.view.writable): ${problem}`,
-      );
-    }
+    return problem === undefined
+      ? undefined
+      : `View "${this.tableName}" cannot be its table's read model (@db.view.writable): ${problem}`;
   }
 
   /**

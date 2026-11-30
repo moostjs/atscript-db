@@ -15,7 +15,13 @@ import type {
   TWriteOptions,
   ValidatorMode,
 } from "@atscript/db";
-import { DbError, isEmptyObject, isPlainObject, reconcileCas } from "@atscript/db";
+import {
+  DbError,
+  isEmptyObject,
+  isPlainObject,
+  reconcileCas,
+  writableViewReadOnlyFields,
+} from "@atscript/db";
 import {
   Body,
   Delete,
@@ -30,12 +36,16 @@ import {
 } from "@moostjs/event-http";
 import { current, Inherit, Inject, Moost, Optional, Param } from "moost";
 
+import { omitKeys } from "./actions/rows-by-id";
 import { AsDbReadableController } from "./as-db-readable.controller";
 import { TABLE_DEF } from "./decorators";
 import { badRequest, invalidQuery, notFoundError } from "./http-errors";
 import { dbErrorToHttp } from "./validation-interceptor";
+import { assertWritableBinding, isWritableView, rowSourceOf } from "./writable-view";
 
 const SHAPE_MESSAGE = "Expected an object";
+
+const NO_FIELDS: ReadonlySet<string> = new Set();
 
 const RETURN_REPRESENTATION = /^return\s*=\s*"?representation"?$/i;
 
@@ -87,6 +97,19 @@ function hasWriteShape(data: unknown, many: boolean): boolean {
  * export class UsersController extends AsDbController<typeof UserModel> {}
  * ```
  *
+ * ### A table's read model (since 0.1.205)
+ *
+ * Bound to a `@db.view.writable` view (which `extends` its `@db.view.for`
+ * table), the controller reads through the view and writes to the table:
+ * {@link table} is the entry table, every read endpoint answers view rows
+ * (join columns, `@db.compute` and `@db.compute.host` fields included), and
+ * writes drop the view's own fields from each body item. The row overlay
+ * ({@link transformFilter}) is written in the view's terms; write-side
+ * policies run against the TABLE and must name table fields (`checkWrite`'s
+ * `ctx.count`, `guardWrite` / `guardRemove`'s `current()`). Boot fails when
+ * the view's rows are not 1:1 with the table's (`AtscriptDbView.writableRefusal`).
+ * Any other view is a boot error — serve it with {@link AsDbReadableController}.
+ *
  * ### Write pipeline (since 0.1.128)
  *
  * ```
@@ -120,6 +143,10 @@ export class AsDbController<
     table?: AtscriptDbTable<T>,
   ) {
     super(app, table);
+    assertWritableBinding(this.readable, new.target.name);
+    this._readOnlyFields = this.readable.isView
+      ? writableViewReadOnlyFields(this.readable.type)
+      : NO_FIELDS;
     const proto = AsDbController.prototype as AsDbController;
     this._writeArgs = this._hookArgs<TWriteOptions<any>>(
       this.guardWrite !== proto.guardWrite
@@ -141,7 +168,7 @@ export class AsDbController<
       ...super.buildCrud(),
       // `insert` lists the POST controls: `onConflict` (`?$onConflict=ignore`,
       // since 0.1.148) when the adapter implements `insertManyIgnore`.
-      insert: this.readable.dbAdapter?.supportsInsertIgnore() ? ["onConflict"] : [],
+      insert: rowSourceOf(this.readable).dbAdapter?.supportsInsertIgnore() ? ["onConflict"] : [],
       update: [],
       replace: [],
       remove: [],
@@ -205,7 +232,8 @@ export class AsDbController<
    * filter. A missing row still reaches the guard — `ctx.current()` resolves
    * to `null` and the 404 comes after the guard; only an id that cannot be
    * resolved to a filter at all (malformed for the key type) is a 404 before
-   * the guard.
+   * the guard — and, on a `@db.view.writable` view with a row overlay, a row
+   * the view does not show inside it (since 0.1.205).
    */
   protected guardRemove(_ctx: TDbRemoveGuardContext<DataType>): void | Promise<void> {}
 
@@ -255,6 +283,12 @@ export class AsDbController<
   // same type by default but independent generics, so the options are typed
   // loosely here and narrowed at the guard signature.
 
+  /**
+   * A `@db.view.writable` view's own fields (join columns, `@db.compute`,
+   * `@db.compute.host`) — read-only: {@link _writeBody} drops them. Empty on
+   * a table.
+   */
+  private readonly _readOnlyFields: ReadonlySet<string>;
   /** The table write call's trailing options — see {@link _hookArgs}. */
   private readonly _writeArgs: [] | [TWriteOptions<any>];
   /** `deleteOne`'s trailing options — see {@link _hookArgs}. */
@@ -292,7 +326,9 @@ export class AsDbController<
   /**
    * Runs `onWrite` on the body as the write will store it (`@normalize.*`
    * applied, since 0.1.173) and re-applies the shape gate to its output (a
-   * non-object is a 500 "Not saved").
+   * non-object is a 500 "Not saved"). A `@db.view.writable` view's read-only
+   * fields are dropped from each item first (since 0.1.205), so a full view
+   * row writes back; any other unknown key still fails the table's validator.
    */
   private async _writeBody(
     action: TDbWriteAction,
@@ -300,7 +336,7 @@ export class AsDbController<
     many: boolean,
   ): Promise<Record<string, unknown> | Array<Record<string, unknown>>> {
     const body = this.table.normalizePayload(
-      payload as Record<string, unknown> | Array<Record<string, unknown>>,
+      this._writable(payload as Record<string, unknown> | Array<Record<string, unknown>>),
       WRITE_MODE[action],
     );
     const data = await this._checkHook(this.onWrite(action, body), "Not saved");
@@ -308,6 +344,17 @@ export class AsDbController<
       throw new HttpError(500, "Not saved");
     }
     return data as Record<string, unknown> | Array<Record<string, unknown>>;
+  }
+
+  /** Each item of `payload` without {@link _readOnlyFields} (`omitKeys`: a copy only when it carries one). */
+  private _writable(
+    payload: Record<string, unknown> | Array<Record<string, unknown>>,
+  ): Record<string, unknown> | Array<Record<string, unknown>> {
+    const readOnly = this._readOnlyFields;
+    if (readOnly.size === 0) return payload;
+    return Array.isArray(payload)
+      ? payload.map((item) => omitKeys(item, readOnly))
+      : omitKeys(payload, readOnly);
   }
 
   /**
@@ -369,8 +416,25 @@ export class AsDbController<
    * the delete's `scope`: the id is pinned among in-scope rows inside the
    * table's transaction and an out-of-scope row is not deleted — a 404,
    * exactly like a missing one.
+   *
+   * On a `@db.view.writable` view (since 0.1.205) the overlay is written in
+   * the view's terms — it may name a join column or a `@db.compute` field
+   * the table lacks — so the id is resolved through the view inside it first
+   * (no row: the 404, before the guard), and the table deletes the row the id
+   * addresses only while it holds that view row's primary key.
    */
-  private async _deleteOrThrow(id: unknown, scope: FilterExpr | undefined): Promise<unknown> {
+  private async _deleteOrThrow(id: unknown, overlay: FilterExpr | undefined): Promise<unknown> {
+    let scope = overlay;
+    if (overlay && isWritableView(this.readable)) {
+      const keys = this.table.primaryKeys;
+      const row = (await this.readable.findOneByRow(id, {
+        ...this._idOpts,
+        scope: overlay,
+        controls: { $select: [...keys] },
+      })) as Record<string, unknown> | null;
+      if (!row) throw notFoundError();
+      scope = Object.fromEntries(keys.map((key) => [key, row[key]])) as FilterExpr;
+    }
     const args: [] | [TDeleteOptions<any>] = scope
       ? [{ ...this._removeArgs[0], scope }]
       : this._removeArgs;

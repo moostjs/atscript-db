@@ -5,7 +5,9 @@ import { build } from "@atscript/core";
 import { tsPlugin } from "@atscript/typescript";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { AtscriptDbView, DbSpace } from "../index";
+import { AtscriptDbView, DbSpace, writableViewReadOnlyFields } from "../index";
+import { serializeMetaType } from "../meta";
+import { planSchema } from "../sync";
 import dbPlugin from "../plugin";
 import { MockAdapter, NestedMockAdapter, prepareFixtures } from "./test-utils";
 
@@ -181,6 +183,52 @@ export interface WcRows extends WcTask {
       `[1] ${AFTER + 6}: @db.view.writable: "customerName" is @meta.id — the primary key of a writable view is its table's`,
     ]);
   });
+
+  it("a field the view declares is optional — a write is the table's row and never carries it", async () => {
+    expect(
+      await diagnostics(`${tables}
+@db.view 'wc_rows'
+@db.view.for WcTask
+@db.view.joins WcCustomer, \`WcCustomer.id = WcTask.customerId\`, 'left'
+@db.view.writable
+export interface WcRows extends WcTask {
+    label: WcTask.title
+    state?: WcTask.status
+    customerName: WcCustomer.name
+    @db.compute \`id * 2\`
+    double: number
+    @db.compute.host 'id'
+    badge: string
+}`),
+    ).toEqual([
+      // a join column and a host field: reported once, by VW7 and H2
+      `[1] ${AFTER + 11}: Field "badge" is host-computed and must be optional (badge?: …) — the database never returns it`,
+      `[1] ${AFTER + 8}: Field "customerName" reads from left-joined "WcCustomer" and must be optional (customerName?: …)`,
+      `[1] ${AFTER + 6}: @db.view.writable: "label" must be optional (label?: …) — writes go to the table and never carry the view's own fields`,
+    ]);
+  });
+
+  it("so is a field reading a JSON leaf of the table", async () => {
+    expect(
+      await diagnostics(`@db.table 'wc_docs'
+export interface WcDoc {
+    @meta.id
+    id: number
+    @db.json
+    meta: { priority: number }
+}
+
+@db.view 'wc_doc_rows'
+@db.view.for WcDoc
+@db.view.writable
+export interface WcDocRows extends WcDoc {
+    priority: WcDoc.meta.priority
+    rank?: WcDoc.meta.priority
+}`),
+    ).toEqual([
+      `[1] 12: @db.view.writable: "priority" must be optional (priority?: …) — writes go to the table and never carry the view's own fields`,
+    ]);
+  });
 });
 
 describe("rowPreservingProblems — the view's rows are 1:1 with its table's", () => {
@@ -237,6 +285,12 @@ describe("rowPreservingProblems — the view's rows are 1:1 with its table's", (
     ]);
   });
 
+  it("R6: the table has a primary key — a write could not address one row without one", () => {
+    expect(problems(fx.VwKeylessRows)).toEqual([
+      'its table "vw_keyless" has no primary key — a write could not address one row',
+    ]);
+  });
+
   it("an external view has no known definition", () => {
     expect(problems(fx.VwExternal)).toEqual(["it is an external view — its definition is unknown"]);
   });
@@ -266,11 +320,86 @@ describe("AtscriptDbView — the writable read model's handles", () => {
     );
   });
 
-  it("assertRowPreserving names the first problem", () => {
+  it("a marked view whose rows are not 1:1 with its table's is refused — by getView, every call, and by sync's pre-flight", async () => {
     const s = space();
-    expect(() => s.getView(fx.VwTaskRow).assertRowPreserving()).not.toThrow();
-    expect(() => s.getView(fx.VwOpenTasks).assertRowPreserving()).toThrow(
-      'View "vw_open_tasks" cannot be its table\'s read model (@db.view.writable): it has a @db.view.filter — rows written through the table could vanish from its reads',
+    const message =
+      'View "vw_by_title_rows" cannot be its table\'s read model (@db.view.writable): the join on "vw_customers" may match several rows — join on every column of a primary / unique key of a table, or make it a first-row join';
+    expect(() => s.getView(fx.VwByTitleRows)).toThrow(message);
+    expect(() => s.getView(fx.VwByTitleRows)).toThrow(message);
+    expect(s.getView(fx.VwTaskRow).writableRefusal()).toBeUndefined();
+    // an unmarked view is never refused for it — its problems only explain the marker's refusal
+    expect(s.getView(fx.VwByTitle).writableRefusal()).toBeUndefined();
+    expect(s.getView(fx.VwOpenTasks).rowPreservingProblems()[0]).toBe(
+      "it has a @db.view.filter — rows written through the table could vanish from its reads",
     );
+    const plan = await planSchema(space(), [fx.VwTask, fx.VwCustomer, fx.VwByTitleRows]);
+    const entry = plan.entries.find((e) => e.name === "vw_by_title_rows")!;
+    expect(entry.refused).toBe(true);
+    expect(entry.errors).toEqual([message]);
+  });
+});
+
+describe("a writable view's identity is its table's", () => {
+  it("unique keys and the preferred id of the table address the view's rows (its rows are the table's)", () => {
+    const s = space();
+    const view = s.getView(fx.VwCodedRows);
+    const table = s.getTable(fx.VwCoded);
+    expect(view.identifications).toEqual(table.identifications);
+    expect(view.identifications.map((ident) => ident.fields)).toEqual([["id"], ["code"]]);
+    expect(view.preferredId).toEqual(["code"]);
+    expect(view.identificationsVisibleTo(() => false)).toEqual(
+      table.identificationsVisibleTo(() => false),
+    );
+    // the view itself collects no index over the fields it inherits
+    expect(view.indexes.size).toBe(0);
+  });
+
+  it("an unmarked view keeps its own identity — nothing proves its rows are the table's", () => {
+    const view = space().getView(fx.VwExplicitRows);
+    expect(view.identifications.map((ident) => ident.fields)).toEqual([["id"]]);
+  });
+});
+
+describe("a writable view's served type (/meta)", () => {
+  it("its own fields are the read-only ones: join columns, @db.compute, @db.compute.host", () => {
+    expect([...writableViewReadOnlyFields(fx.VwTaskRow)]).toEqual([
+      "customerName",
+      "lastNote",
+      "remaining",
+    ]);
+    expect([...writableViewReadOnlyFields(fx.VwCodedRows)]).toEqual(["badge"]);
+    expect(writableViewReadOnlyFields(fx.VwExplicitRows).size).toBe(0);
+    expect(writableViewReadOnlyFields(fx.VwTask).size).toBe(0);
+  });
+
+  it("serves its own fields with @meta.readonly and the table's fields as the table's props", () => {
+    const props = (serializeMetaType(fx.VwTaskRow) as any).type.props;
+    expect(props.customerName.metadata["meta.readonly"]).toBe(true);
+    expect(props.remaining.metadata).toMatchObject({ "meta.readonly": true, "db.compute": true });
+    expect(props.id.metadata).toEqual((serializeMetaType(fx.VwTask) as any).type.props.id.metadata);
+    expect(props.version.metadata["db.column.version"]).toBe(true);
+    expect(props.customerId.metadata["db.rel.FK"]).toBe(true);
+    expect(props.title.metadata["meta.readonly"]).toBeUndefined();
+    const host = (serializeMetaType(fx.VwCodedRows) as any).type.props.badge.metadata;
+    expect(host).toMatchObject({ "meta.readonly": true, "db.compute.host": ["code"] });
+  });
+
+  it("an unmarked view's fields are served as declared — it takes no writes to mark", () => {
+    const props = (serializeMetaType(fx.VwExplicitRows) as any).type.props;
+    expect(props.title.metadata["meta.readonly"]).toBeUndefined();
+  });
+
+  it("the caller's annotationOverrides still apply, over the marker", () => {
+    const props = (
+      serializeMetaType(fx.VwTaskRow, {
+        refDepth: 0.5,
+        annotationOverrides: (t) =>
+          t === fx.VwTaskRow.type.props.get("remaining")
+            ? { "meta.readonly": undefined }
+            : undefined,
+      }) as any
+    ).type.props;
+    expect(props.remaining.metadata["meta.readonly"]).toBeUndefined();
+    expect(props.customerName.metadata["meta.readonly"]).toBe(true);
   });
 });

@@ -188,17 +188,19 @@ export class DbSpace implements AsyncDisposable {
    * On an adapter without native views (`supportsNativeViews()`, since
    * 0.1.205) a managed view reads through its entry table; one that is not a
    * projection view (`AtscriptDbView.readThroughProblems`) throws, every call.
+   * So does a `@db.view.writable` view whose rows are not 1:1 with its entry
+   * table's (`AtscriptDbView.writableRefusal`).
    */
   getView<T extends TAtscriptAnnotatedType>(type: T, logger?: TGenericLogger): AtscriptDbView<T> {
     const view = this._getViewUnchecked(type, logger);
-    const refusal = readThroughRefusal(view as AtscriptDbView);
+    const refusal = readThroughRefusal(view as AtscriptDbView) ?? view.writableRefusal();
     if (refusal !== undefined) throw new Error(refusal);
     return view;
   }
 
   /**
-   * @internal {@link getView} without its read-through refusal — schema sync
-   * reports that refusal in its pre-flight, with the view's other problems.
+   * @internal {@link getView} without its refusals — schema sync reports them
+   * in its pre-flight, with the view's other problems.
    */
   _getViewUnchecked<T extends TAtscriptAnnotatedType>(
     type: T,

@@ -24,6 +24,7 @@ import type { HfTicketRow as THfTicketRow } from "./fixtures/host-fields.as";
 
 let HfTicket: any;
 let HfTicketRow: any;
+let HfTicketModel: any;
 
 type TRow = THfTicketRow;
 
@@ -118,7 +119,7 @@ const propsOf = (meta: TMetaResponse) =>
 
 beforeAll(async () => {
   await prepareFixtures();
-  ({ HfTicket, HfTicketRow } = await import("./fixtures/host-fields.as"));
+  ({ HfTicket, HfTicketRow, HfTicketModel } = await import("./fixtures/host-fields.as"));
 });
 
 describe("computeHost — boot", () => {
@@ -376,17 +377,12 @@ describe("computeHost — insert read-back and resolveQuery", () => {
   it("Prefer: return=representation fills host fields — the read-back is the /one pipeline", async () => {
     getMoostInfact()._cleanup();
     const space = createAdapter();
-    const tickets = space.getTable(HfTicket);
     const prefix = `hfi${++SEQ}`;
 
-    // reads the view, writes its table — what a writable view's controller does
-    @TableController(space.getView(HfTicketRow) as never, prefix)
+    // a @db.view.writable view: reads the view, writes its table
+    @TableController(space.getView(HfTicketModel) as never, prefix)
     @Inherit()
     class Tickets extends AsDbController<typeof THfTicketRow> {
-      protected override get table(): any {
-        return tickets;
-      }
-
       protected override returnRepresentation(): boolean {
         return true;
       }

@@ -4,6 +4,7 @@ import { createAdapter as createSqlite } from "@atscript/db-sqlite";
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 
 import { AsDbController } from "../as-db.controller";
+import { AsDbReadableController } from "../as-db-readable.controller";
 import { AsReadableController } from "../as-readable.controller";
 import { discoverActions } from "../actions/discover";
 import { fakeOverview, idMate, inputFormMate, makeApp } from "./actions-test-utils";
@@ -49,14 +50,14 @@ describe("ref-valued annotations in /meta", () => {
 
   it("a binding inherited through a view's chain ref arrives on the view field", async () => {
     const view = createAdapter().getView(VhItemView);
-    const meta = await new AsDbController(createMockApp(), view as any).meta();
+    const meta = await new AsDbReadableController(createMockApp(), view as any).meta();
     expect(bindingOf(meta.type, "color").target.metadata["db.http.path"]).toBe("/dict");
   });
 
   it("a binding declared on a @db.view's own column reaches the view's /meta", async () => {
     // `tint` renames `size` — memory reads projection views only (since 0.1.205)
     const view = createSqlite(":memory:").getView(VhItemBoundView);
-    const meta = await new AsDbController(createMockApp(), view as any).meta();
+    const meta = await new AsDbReadableController(createMockApp(), view as any).meta();
     const binding = bindingOf(meta.type, "tint");
     expect(binding.field).toBe("value");
     expect(binding.target.id).toBe("VhDict");

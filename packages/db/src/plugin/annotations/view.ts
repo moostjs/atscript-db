@@ -420,7 +420,8 @@ export const dbViewAnnotations: TAnnotationsTree = {
         "Marks a managed view as its table's **read model**: a controller reads through the view " +
           "and writes to its `@db.view.for` table. The view `extends` that table — the fields it " +
           "inherits ARE the table's fields (writable, primary key included); the fields it declares " +
-          "(join columns, `@db.compute`) are read-only.\n\n" +
+          "(join columns, `@db.compute`) are read-only — and optional (`field?: …`), but for a " +
+          "`@db.compute`: a write never carries them.\n\n" +
           "Its rows stay 1:1 with the table's rows: not `@db.view.materialized`, no `@db.agg.*` / " +
           "`@db.view.having`, no `@db.view.filter` (writes go to the table past the filter — scope " +
           "rows with a `transformFilter` override or an ARBAC scope), and every join is `'left'` " +

@@ -47,7 +47,9 @@ export interface TControllerBindingOptions {
    * mount wins; `canonical: false` mounts are never published; without a marker
    * the model's own `@db.http.path`-derived mount breaks ties, and any remaining
    * ambiguity leaves the path unset (with a boot warning). Parametric mounts
-   * (`:param` / `*` segments) are never published.
+   * (`:param` / `*` segments) are never published. A `@db.view.writable` view's
+   * controller is also a mount of its table (since 0.1.205) — published for
+   * the table only when no controller serves the table itself.
    *
    * @since 0.1.150
    */
@@ -160,7 +162,9 @@ function bindReadableController(
 
 /**
  * Combines the boilerplate needed to turn an {@link AsDbController}
- * subclass into a fully wired HTTP controller for a given `@db.table` model.
+ * subclass into a fully wired HTTP controller for a given `@db.table` model —
+ * or a `@db.view.writable` view, its table's read model (since 0.1.205:
+ * reads through the view, writes to the table).
  *
  * Internally applies three decorators:
  * 1. **Provide** — registers the readable resolver under {@link TABLE_DEF}.

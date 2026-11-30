@@ -28,6 +28,16 @@ export interface HfTicketRow extends HfTicket {
     ownerName?: string
 }
 
+// The table's read model: an AsDbController reads it and writes HfTicket.
+@db.view 'hf_ticket_model'
+@db.view.for HfTicket
+@db.view.writable
+export interface HfTicketModel extends HfTicket {
+    @meta.label 'Owner'
+    @db.compute.host 'ownerId'
+    ownerName?: string
+}
+
 // Object, nested-leaf and JSON-array inputs.
 @db.table 'hf_nested'
 export interface HfNested {

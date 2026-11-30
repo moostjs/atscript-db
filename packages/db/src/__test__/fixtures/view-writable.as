@@ -87,6 +87,25 @@ export interface VwExplicitRows {
     title: VwTask.title
 }
 
+// Eligible: the table's identity (a unique key, the preferred id) is the view's
+@db.table 'vw_coded'
+@db.table.preferredId.uniqueIndex 'vw_code_idx'
+export interface VwCoded {
+    @meta.id
+    id: number
+
+    @db.index.unique 'vw_code_idx'
+    code: string
+}
+
+@db.view 'vw_coded_rows'
+@db.view.for VwCoded
+@db.view.writable
+export interface VwCodedRows extends VwCoded {
+    @db.compute.host 'code'
+    badge?: string
+}
+
 // ── Not row-preserving (each breaks one rule) ─────────────────────────────
 
 @db.view 'vw_materialized'
@@ -126,6 +145,15 @@ export interface VwByTitle extends VwTask {
     namesake?: VwCustomer.id
 }
 
+// marked, but its join may match several rows: refused when the space hands it out
+@db.view 'vw_by_title_rows'
+@db.view.for VwTask
+@db.view.joins VwCustomer, `VwCustomer.name = VwTask.title`, 'left'
+@db.view.writable
+export interface VwByTitleRows extends VwTask {
+    namesake?: VwCustomer.id
+}
+
 @db.view 'vw_plain_rows'
 @db.view.for VwTask
 export interface VwPlainRows {
@@ -139,3 +167,13 @@ export interface VwExternal {
     @meta.id
     id: number
 }
+
+// a table without a primary key: no row can be addressed through a writable view over it
+@db.table 'vw_keyless'
+export interface VwKeyless {
+    title: string
+}
+
+@db.view 'vw_keyless_rows'
+@db.view.for VwKeyless
+export interface VwKeylessRows extends VwKeyless {}

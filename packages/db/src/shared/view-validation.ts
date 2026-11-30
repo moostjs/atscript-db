@@ -17,6 +17,7 @@ import {
 } from "../query/aggregate-fns";
 import {
   annotationTarget,
+  effectiveAnnotationNames,
   getAnnotationAlias,
   getTypeFields,
   isViewField,
@@ -589,7 +590,9 @@ export function validateViewInterface(
  * - not `@db.view.materialized`;
  * - no `@db.agg.*`, no `@db.view.having`;
  * - no `@db.view.filter`: writes go to the table, past the filter;
- * - every `@db.view.joins` is `'left'`.
+ * - every `@db.view.joins` is `'left'`;
+ * - a field the view declares itself is optional — a write never carries
+ *   it (join columns: VW7; `@db.compute` / `@db.compute.host` exempt).
  *
  * Each problem is reported on the annotation that causes it when the view
  * declares it, else on `token` (the `@db.view.writable`).
@@ -664,8 +667,32 @@ export function validateWritableView(
         own ? id.token.range : undefined,
       );
     }
+    if (extendsEntry && !agg && !id && ownFieldMustBeOptional(prop, entryName, doc)) {
+      const def = prop.getDefinition();
+      fail(
+        `"${name}" must be optional (${name}?: …) — writes go to the table and never carry the view's own fields`,
+        own ? (prop.token("identifier") ?? def?.token("identifier"))?.range : undefined,
+      );
+    }
   }
   return errors;
+}
+
+/**
+ * Whether a field a `@db.view.writable` view declares itself is required
+ * where it must be optional: a write body is the table's row (db-client
+ * validates it against the served view type), so it never carries the
+ * field. Exempt: a `@db.compute` field (server-managed), a
+ * `@db.compute.host` field (H2 requires it optional already), a navigation
+ * field (never required in a write) and a field reading a join target
+ * (VW7 reports it for a left join, the join rule above an inner one).
+ */
+function ownFieldMustBeOptional(prop: SemanticNode, entryName: string, doc: AtscriptDoc): boolean {
+  if (prop.has("optional") || isNavProp(prop)) return false;
+  const def = prop.getDefinition();
+  if (def && isRef(def) && (def as SemanticRefNode).hasChain && def.id !== entryName) return false;
+  const names = effectiveAnnotationNames(prop, doc);
+  return !names.has("db.compute") && !names.has("db.compute.host");
 }
 
 /**

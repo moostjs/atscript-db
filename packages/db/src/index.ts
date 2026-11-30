@@ -97,6 +97,8 @@ export type { DbResponse } from "./table/db-readable";
 export { AtscriptDbTable } from "./table/db-table";
 export type { MutationFilter } from "./table/db-table";
 export { AtscriptDbView, isAtscriptDbView } from "./table/db-view";
+// Since 0.1.205: a managed view's entry type, a `@db.view.writable` view's own (read-only) fields
+export { viewEntryType, writableViewReadOnlyFields } from "./shared/view-entry";
 export type { TViewColumnMapping, TViewJsonType } from "./table/db-view";
 // ── Since 0.1.153: view read pruning ─────────────────────────────────────────
 export type { TViewReadPlan } from "./table/view-read-plan";

@@ -181,8 +181,8 @@ function atMostOneMatch(host: TViewPrunerHost, join: TViewJoin): boolean {
  * - R3 no `@db.agg.*` / `@db.view.having` (groups are not rows);
  * - R4 no `@db.view.filter` (a written row could vanish from reads);
  * - R5 every join is left and matches at most one row ({@link atMostOneMatch});
- * - R6 the view's primary key is the entry's, under the same names, each
- *   reading the entry's own column.
+ * - R6 the entry has a primary key, and the view's is the entry's, under the
+ *   same names, each reading the entry's own column.
  *
  * Computed columns, JSON leaves and first-row joins are fine. An external
  * view is the caller's to refuse (it has no plan).
@@ -230,6 +230,11 @@ function primaryKeyProblems(host: TRowPreservingHost, columns: TViewColumnMappin
   const plan = host.viewPlan;
   const entryKeys = host.entryPrimaryKeys();
   if (!entryKeys) return [`its entry "${plan.entryTable}" is not a table of its DbSpace`];
+  if (entryKeys.length === 0) {
+    return [
+      `its table "${plan.entryTable}" has no primary key — a write could not address one row`,
+    ];
+  }
   const keys = host.primaryKeys();
   if (keys.length !== entryKeys.length || keys.some((k, i) => k !== entryKeys[i])) {
     return [

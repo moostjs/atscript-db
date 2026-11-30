@@ -1673,6 +1673,9 @@ export class SchemaSync {
           `A physical table "${view.tableName}" exists where managed view "${view.tableName}" is declared — drop or rename it`,
         );
       }
+      // A `@db.view.writable` view whose rows are not 1:1 with its table's
+      const writable = view.writableRefusal();
+      if (writable !== undefined) addRefusal(refusals, view.tableName, writable);
       if (readsThrough(view)) {
         // No native views: read through the entry table — projection views only
         const refusal = readThroughRefusal(view);

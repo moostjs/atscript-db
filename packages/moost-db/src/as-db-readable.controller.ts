@@ -113,6 +113,7 @@ import {
 } from "./actions/rows-by-id";
 import { judgeRowsWhere, useVerdictReason } from "./actions/verdict";
 import { defaultCacheControl, readHttpResponse } from "./http-response";
+import { rowSourceOf } from "./writable-view";
 import { AsReadableController, type TDbControlsType } from "./as-readable.controller";
 import { DbEndpoint } from "./db-endpoint";
 import {
@@ -414,22 +415,24 @@ export class AsDbReadableController<
    * The bound readable as a writable table. The canonical readable-controller
    * posture is "generic reads + named `@DbAction` mutations" — action handlers
    * write through this instead of re-importing the DbSpace module for a
-   * module-scope `getTable`. Throws when the controller is bound to a view
-   * (or any non-table readable).
+   * module-scope `getTable`. On a `@db.view.writable` view it is the view's
+   * entry table (since 0.1.205): the view is that table's read model, its
+   * rows are the table's. Throws for any other view (or non-table readable).
    */
   protected get table(): AtscriptDbTable<T> {
     // `readable` may be undefined here: moost's bind-time method scan probes
     // prototype accessors with the prototype as `this`. Only a REAL non-table
     // readable is a caller error. Duck-typed (write methods present) rather
     // than instanceof — consistent with the partial-mock tolerance elsewhere.
-    const readable = this.readable as AtscriptDbReadable<T> | undefined;
+    const readable = this.readable ? rowSourceOf(this.readable) : undefined;
     if (
       readable &&
       (readable.isView || typeof (readable as { insertOne?: unknown }).insertOne !== "function")
     ) {
       throw new Error(
         `${this.constructor.name} is bound to a ${readable.isView ? "view" : "non-table readable"} ` +
-          `("${readable.tableName}") — .table is only available for table-bound controllers.`,
+          `("${readable.tableName}") — .table is only available for table-bound controllers ` +
+          `and @db.view.writable views.`,
       );
     }
     return readable as AtscriptDbTable<T>;
@@ -3550,8 +3553,9 @@ export class AsDbReadableController<
    * write's own resolution, primary key first — so a payload carrying the
    * full primary key addresses that row only, never a different row that
    * merely shares a unique value with the payload; a payload without
-   * identifying fields answers the 404. A readable without `recordFilter` (a
-   * view, a partial mock) resolves the row through {@link resolveRowFilter}.
+   * identifying fields answers the 404. A `@db.view.writable` view re-reads
+   * its table (since 0.1.205). A readable without `recordFilter` (a view, a
+   * partial mock) resolves the row through {@link resolveRowFilter}.
    *
    * The re-read applies no row overlay: call it only for a row the caller
    * was allowed to write (after your own scope check, or behind the action
@@ -3559,8 +3563,8 @@ export class AsDbReadableController<
    * current version.
    */
   protected async _disambiguateMismatch(data: unknown, versionColumn: string): Promise<HttpError> {
-    const readable = this.readable;
-    const table = readable as Partial<AtscriptDbTable<T>>;
+    const readable = rowSourceOf(this.readable);
+    const table = readable as Partial<AtscriptDbTable<any>>;
     let filter: FilterExpr | null;
     if (typeof table.recordFilter === "function") {
       try {
