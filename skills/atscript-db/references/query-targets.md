@@ -45,7 +45,7 @@ Rows of THIS controller matching a `/query` string (or `{ q, exclude?, expectCou
 - `cap` default 1000 (`q.maxRows` only lowers it) → 400 `TARGET_TOO_LARGE {cap}`; `expectCount` mismatch → 409 `TARGET_CHANGED {matched}`; un-appliable `$search` → 400 `TARGET_INVALID`. Bad `cap` / `select` / no identity and no `select` → plain `Error`.
 - `scope` is trusted (not gated) and only narrows — never build its field names from client input.
 - Hooks see NO route params unless the call comes from the routed event's own controller instance (a `@DbActionsFrom` source hook does not) → pass route-derived restrictions as `scope`; multi-tenant hooks fail closed (400).
-- `select` is gated by `hasField` / capabilities (hidden, unknown, `@db.writeOnly`, `@DbDecorations` keys, navigation paths → 400); `transformProjection` is NOT applied — hide fields with `hasField`. An object parent expands to its visible leaves; write-only and hidden leaves never return. An identity-less readable orders by `select`; an unsortable path → 400 `TARGET_INVALID`.
+- `select` is gated by `hasField` / capabilities (hidden, unknown, `@db.writeOnly`, `@db.compute.host` fields (no hook runs there), navigation paths → 400); `transformProjection` is NOT applied — hide fields with `hasField`. An object parent expands to its visible leaves; write-only and hidden leaves never return. An identity-less readable orders by `select`; an unsortable path → 400 `TARGET_INVALID`.
 
 ## Key imports
 

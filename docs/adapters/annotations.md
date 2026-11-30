@@ -103,7 +103,9 @@ interface User {
 }
 ```
 
-::: warning @db.column performance {#db-column-perf}
+<a id="db-column-perf"></a>
+
+::: warning @db.column performance
 Only use `@db.column` when you have a genuine reason — such as mapping to a legacy schema or meeting an external naming convention you cannot change. When a table has no `@db.column`, nested objects, or `@db.json` fields, the read, filter, and patch paths take a zero-allocation fast path that skips key translation entirely. Adding even one `@db.column` activates per-row key remapping on every read, write, filter, and patch operation for that table. In high-throughput scenarios this overhead is measurable.
 
 If you control the database schema, prefer naming your Atscript fields to match the desired column names directly. See [Custom Column Names](../api/tables#custom-column-names) for more details.
@@ -397,7 +399,8 @@ For `@db.rel.onDelete` and `@db.rel.onUpdate`:
 | `@db.alias`             | Type       | `target` (ref)                                                                        | [Join alias](../views/#join-aliases-and-self-joins) of a table or view                                                                                             |
 | `@db.view.filter`       | Interface  | `condition` (expr)                                                                    | View WHERE clause                                                                                                                                                  |
 | `@db.view.having`       | Interface  | `condition` (expr)                                                                    | Post-aggregation HAVING clause                                                                                                                                     |
-| `@db.view.materialized` | Interface  | —                                                                                     | Mark the view as materialized                                                                                                                                      |
+| `@db.view.materialized` | Interface  | —                                                                                     | [Materialized view](../views/view-types#materialized-views): native on PostgreSQL (stale until `refresh()`, since 0.1.205), a plain view elsewhere                 |
+| `@db.view.writable`     | Interface  | —                                                                                     | The view is its table's [read model](../views/writable-views): read through, written to its `@db.view.for` table; it must `extends` the table (since 0.1.205)      |
 | `@db.view.renamed`      | Interface  | `oldName` (string)                                                                    | Previous view name for [schema sync](../sync/what-gets-synced) migration                                                                                           |
 
 ```atscript
@@ -412,17 +415,20 @@ interface ActiveTaskView {
 }
 ```
 
+A managed view may `extends` its `@db.view.for` table instead of restating its fields — a [thin view](../views/#thin-views) (since 0.1.205); extending any other table or view is a compile error.
+
 ## Aggregation
 
-| Annotation              | Applies To | Arguments                               | Description                                                                                         |
-| ----------------------- | ---------- | --------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `@db.agg.sum`           | Field      | `field` (string), `condition?` (query)  | SUM of a source column (numeric/decimal only)                                                       |
-| `@db.agg.avg`           | Field      | `field` (string), `condition?` (query)  | AVG of a source column (numeric/decimal only)                                                       |
-| `@db.agg.count`         | Field      | `field?` (string), `condition?` (query) | COUNT — omit the field (or pass `'*'`) for `COUNT(*)`, provide a field name for non-null count      |
-| `@db.agg.countDistinct` | Field      | `field` (string), `condition?` (query)  | `COUNT(DISTINCT field)` — distinct non-null values                                                  |
-| `@db.agg.min`           | Field      | `field` (string), `condition?` (query)  | MIN of a source column                                                                              |
-| `@db.agg.max`           | Field      | `field` (string), `condition?` (query)  | MAX of a source column                                                                              |
-| `@db.compute`           | Field      | `expression` (expr)                     | [Computed column](../views/computed-columns): arithmetic over the view's own fields (since 0.1.147) |
+| Annotation              | Applies To | Arguments                               | Description                                                                                                                                     |
+| ----------------------- | ---------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@db.agg.sum`           | Field      | `field` (string), `condition?` (query)  | SUM of a source column (numeric/decimal only)                                                                                                   |
+| `@db.agg.avg`           | Field      | `field` (string), `condition?` (query)  | AVG of a source column (numeric/decimal only)                                                                                                   |
+| `@db.agg.count`         | Field      | `field?` (string), `condition?` (query) | COUNT — omit the field (or pass `'*'`) for `COUNT(*)`, provide a field name for non-null count                                                  |
+| `@db.agg.countDistinct` | Field      | `field` (string), `condition?` (query)  | `COUNT(DISTINCT field)` — distinct non-null values                                                                                              |
+| `@db.agg.min`           | Field      | `field` (string), `condition?` (query)  | MIN of a source column                                                                                                                          |
+| `@db.agg.max`           | Field      | `field` (string), `condition?` (query)  | MAX of a source column                                                                                                                          |
+| `@db.compute`           | Field      | `expression` (expr)                     | [Computed column](../views/computed-columns): arithmetic over the view's own fields (since 0.1.147)                                             |
+| `@db.compute.host`      | Field      | `input?` (string), repeatable           | [Host-computed field](../views/host-computed): no column, filled by the serving host after each read; each line names one input (since 0.1.205) |
 
 The optional `condition` makes the aggregate [conditional](../views/aggregations#conditional-aggregates): it reads only the rows the query matches, e.g. ``@db.agg.sum 'amount', `status = 'paid'` ``.
 
@@ -642,6 +648,7 @@ In the Atscript VSCode extension (with `@atscript/core` 0.1.94 or later) the arg
 | `@db.view.having` condition                        | The view's own fields, unqualified                                                                        |
 | `@db.view.joins` ordering (4th argument)           | The join target's fields                                                                                  |
 | `@db.compute` expression                           | The view's own fields, unqualified                                                                        |
+| `@db.compute.host` input (`'ownerId'`)             | A field path of the view, inherited fields included                                                       |
 | `@db.agg.*` condition                              | The same scope as the view's `@db.view.filter`                                                            |
 | `@db.agg.*` field (`'amount'`, `'settings.level'`) | A field path of the entry table (of the field's chain-ref type when it has one), completed level by level |
 | `@db.rel.filter` condition                         | The related type, plus the junction table of a `@db.rel.via`                                              |

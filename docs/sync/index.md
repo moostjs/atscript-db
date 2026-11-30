@@ -30,7 +30,7 @@ On every run, schema sync hashes the full compiled schema and compares against t
 
 1. **Discover** (read-only) — introspects every table once (live columns on SQL adapters, the stored per-table snapshot on MongoDB), reads the tracked-object list, and builds the dependency graph from foreign keys and view definitions.
 2. **Pre-flight** (pure validation) — every change that no order of DDL could apply safely becomes a [refusal](#pre-flight-refusals), and one refusal stops the whole run before any DDL.
-3. **Execute** — in dependency order: stale and removed views first, then the live foreign keys that reference a primary key about to be rebuilt, then tables (parents before children; a foreign-key cycle is created with its constraints deferred; a removed table that references a table this run drops and recreates (`@db.sync.method 'drop'` on a type change, or a destructive table-option change) or whose primary key it rebuilds is dropped right before that table), then managed views and the external-view check, then the remaining removed tables (children before parents), then snapshots, tracking and the hash.
+3. **Execute** — in dependency order: stale and removed views first (since 0.1.205 also the views over a table the run rebuilds or retypes), then the live foreign keys that reference a primary key about to be rebuilt, then tables (parents before children; a foreign-key cycle is created with its constraints deferred; a removed table that references a table this run drops and recreates (`@db.sync.method 'drop'` on a type change, or a destructive table-option change) or whose primary key it rebuilds is dropped right before that table), then managed views and the external-view check, then the remaining removed tables (children before parents), then snapshots, tracking and the hash.
 
 The only DDL that runs before pre-flight is `CREATE TABLE IF NOT EXISTS __atscript_control` — sync's own bookkeeping table.
 
@@ -105,8 +105,12 @@ Since 0.1.128 a second class of `error` entries exists: **refusals** (`entry.ref
 | A physical table exists under a managed view's name (or a view under a table's name)                                                                  | `A physical table "<name>" exists where managed view "<name>" is declared — drop or rename it` / `A view "<name>" exists where table "<name>" is declared — drop or rename it`                                                                                                                                                                                                                                                                                                 |
 | Primary-key change while a retargeting child's own entry has errors (since 0.1.129 — its live FK would be dropped for a step that then issues no DDL) | `Primary key of "<table>" changed (<from> → <to>) but the referencing table "<child>" has errors — fix them and re-run: <the child's first error>`                                                                                                                                                                                                                                                                                                                             |
 | Primary-key change on a table whose own entry has errors while a live foreign key references it (since 0.1.129 — same reason, on the parent's side)   | `Primary key of "<table>" changed (<from> → <to>) but the table's own entry has errors — fix them and re-run: <the table's first error>`                                                                                                                                                                                                                                                                                                                                       |
+| A [`@db.view.writable`](/views/writable-views#the-row-rule) view whose rows are not one-to-one with its table's (since 0.1.205)                       | `View "<view>" cannot be its table's read model (@db.view.writable): <problem>`                                                                                                                                                                                                                                                                                                                                                                                                |
+| A managed view that is not a projection view, on an adapter without native views (since 0.1.205)                                                      | `View "<view>": <adapter> has no native views, so the view is read through its entry table — that works for projection views only (no joins, aggregates, computed columns or renamed fields): <problem>` — see [Read-through](/views/view-types#read-through-on-backends-without-native-views)                                                                                                                                                                                 |
 
 `plan()` reports the same entries (its status stays `changes-needed`); a refusal is therefore visible in `--dry-run` before it can hit a deployment.
+
+One gap: when a managed view joins a refused writable view, the pre-flight throws that refusal instead of reporting it as an entry. Fix the writable view, then run the sync again.
 
 ### Alter Details
 
@@ -129,13 +133,15 @@ Entries involving destructive operations — column drops, table drops, type cha
 
 Views follow a simpler lifecycle than tables. They are categorized by type:
 
-| View Type    | Label | Behavior                                                            |
-| ------------ | ----- | ------------------------------------------------------------------- |
-| Managed      | `[V]` | Created, dropped, and recreated by sync when the definition changes |
-| Materialized | `[M]` | Like managed, but uses `CREATE MATERIALIZED VIEW` where supported   |
-| External     | `[E]` | Validated (existence + column check) but never modified or dropped  |
+| View Type    | Label | Behavior                                                                                                 |
+| ------------ | ----- | -------------------------------------------------------------------------------------------------------- |
+| Managed      | `[V]` | Created, dropped, and recreated by sync when the definition changes                                      |
+| Materialized | `[M]` | Like managed; PostgreSQL creates a native materialized view (since 0.1.205), other adapters a plain view |
+| External     | `[E]` | Validated (existence + column check) but never modified or dropped                                       |
 
-When a managed view's definition changes (different entry table, joins, filter, or fields), sync drops the old view and recreates it. External views are never dropped by sync — even when they are removed from the schema. They are validated: if a declared external view is missing from the database, sync reports an `error` status.
+When a managed view's definition changes (different entry table, joins, filter, or fields), sync drops the old view and recreates it. Since 0.1.205 it also recreates an unchanged view when the run rebuilds what the view reads — a view it reads, a table it drops or recreates, a column it retypes ([cascade](./what-gets-synced#views-that-read-views)). An unchanged PostgreSQL materialized view keeps its rows: sync neither recreates nor refreshes it ([`refresh()`](/views/querying-views#refreshing-materialized-views)). External views are never dropped by sync — even when they are removed from the schema. They are validated: if a declared external view is missing from the database, sync reports an `error` status.
+
+On an adapter without native views (the memory adapter) a managed view is [read through its entry table](/views/view-types#read-through-on-backends-without-native-views): sync creates nothing for it, and refuses one that is not a projection view.
 
 ## Safe Mode
 

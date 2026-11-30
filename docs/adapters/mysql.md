@@ -476,7 +476,9 @@ Some distributions ship "slim" zoneinfo files that describe DST after 2037 with 
 
 ## Views
 
-Managed [views](/views/) are created with `CREATE OR REPLACE VIEW`.
+Managed [views](/views/) are created with `CREATE OR REPLACE VIEW`. MySQL has no materialized views: `@db.view.materialized` creates a plain view, always live, and [`refresh()`](/views/querying-views#refreshing-materialized-views) does nothing.
+
+A view whose entry or join target lives in a `@db.schema` (another database) reads it as `` `schema`.`table` `` (since 0.1.205), and sync drops removed views and tables in their own database.
 
 Since 0.1.147 a [first-row join](/views/#first-row-joins) renders as a correlated scalar subquery in the join's `ON` (no window functions):
 

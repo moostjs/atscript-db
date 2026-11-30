@@ -126,6 +126,17 @@ export class TodoController extends AsDbController<typeof Todo> {}
 
 See [CRUD Endpoints](./crud) for detailed documentation of each endpoint.
 
+### AsDbController over a Writable View (Combined) {#combined-controller}
+
+Since 0.1.205 `AsDbController` also binds to a [`@db.view.writable`](/views/writable-views) view — its table's read model. The same routes read through the view (join columns, computed and host-computed fields included) and write to the view's table:
+
+```typescript
+@TableController(TicketRow) // TicketRow extends Ticket, @db.view.writable
+export class TicketsController extends AsDbController<typeof TicketRow> {}
+```
+
+Any other view under `AsDbController` is a boot error — serve it with `AsDbReadableController`. See [Writable Views over HTTP](./writable-views).
+
 ### AsDbReadableController (Read-Only)
 
 Provides only read endpoints — no write operations. Use for [views](/views/) or tables where writes aren't needed:
@@ -221,6 +232,7 @@ class TicketArchiveController extends AsDbController<typeof Ticket> {}
 - Two `@ImportController` sites for the same class can only be told apart by subclassing one of them.
 - Two `canonical: true` mounts on different routes are a conflict (a warning and no URL).
 - A model no controller serves in the app keeps the value from the schema.
+- A [writable view](./writable-views#value-help-into-the-table)'s controller is also a mount of the view's table (since 0.1.205). It is published for the table only when no controller serves the table itself; mark the table's own controller `canonical: false` to publish the read model instead.
 
 The value on the model's runtime metadata (`type.metadata["db.http.path"]`) mirrors the last app that published it; the wire (`/meta`) is always resolved for the app serving the request. A FOR_EVENT controller is published together with the app's singletons; an app whose readable controllers are all FOR_EVENT publishes on the first request to any readable controller or `/meta`. If you used an app-side `@MoostInit` hook to repair `db.http.path`, delete it (see [Upgrading](/guide/upgrading#v0-1-150)).
 

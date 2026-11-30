@@ -22,6 +22,8 @@ const view = db.getView(ActiveTask);
 
 `getView()` returns a cached instance — calling it again with the same type returns the same view. See [Setup](/guide/setup) for how to create a `DbSpace`.
 
+`getView()` throws — on every call — for a view the space refuses (since 0.1.205): a [`@db.view.writable`](./writable-views#the-row-rule) view whose rows are not one-to-one with its table's, or, on an adapter without native views, a view that is not a [projection view](./view-types#read-through-on-backends-without-native-views).
+
 ## Read Operations
 
 `AtscriptDbView` provides all the read operations from `AtscriptDbReadable`:
@@ -113,11 +115,11 @@ await orders.findMany({ filter: {}, controls: { $select: ["id", "customerName"],
 The result is always the same as reading the stored view. A join is skipped only when **both** hold:
 
 1. **Nothing in the read uses it.** The read's `$select` (no `$select` = every column), filter, `$sort`, `$groupBy`, aggregates and `$having` name none of its columns — nor of a [computed column](./computed-columns) built on them, nor the ON clause of another join the read keeps, nor the view's `@db.view.filter`.
-2. **It can never add or remove rows.** It is a `left` join to a table (not a view) that matches at most one row:
+2. **It can never add or remove rows.** It is a `left` join to a table — or, since 0.1.205, to a grouped view, whose `GROUP BY` fields act as its unique key — that matches at most one row:
    - a [first-row join](./#first-row-joins), or
    - an ON clause that is a plain `and` of `=` comparisons covering **every** field of the target's primary key or of one of its unique indexes (`@db.index.unique`). Each such field must be compared with a field of the same type and collation, or with a literal of its type. Extra conditions are fine — they only narrow the match.
 
-So these joins are **never** skipped: `inner` joins, joins whose ON uses `or` / `not`, joins on a non-unique column (or on part of a composite unique key), joins to a view. Grouped views (`@db.agg.*`), materialized views and external views are always read as stored. On MongoDB a unique key over an **optional** field does not count (its index is partial — a missing value would match many documents).
+So these joins are **never** skipped: `inner` joins, joins whose ON uses `or` / `not`, joins on a non-unique column (or on part of a composite unique key), joins to a view other than a [grouped view](./aggregation-views) joined on every one of its `GROUP BY` fields (since 0.1.205 — it has one row per key). Grouped views (`@db.agg.*`), materialized views and external views are always read as stored. On MongoDB a unique key over an **optional** field does not count (its index is partial — a missing value would match many documents).
 
 Model the uniqueness you rely on. The decision is taken from the `.as` model, not from the database: a join on `code` is skippable only when `code` is declared `@db.index.unique` (and the index exists — run schema sync).
 
@@ -173,7 +175,7 @@ This provides:
 - `GET /active-tasks/one/:id` — single record by ID
 - `GET /active-tasks/meta` — view metadata
 
-No `POST`, `PUT`, `PATCH`, or `DELETE` endpoints — views are read-only.
+No `POST`, `PUT`, `PATCH`, or `DELETE` endpoints — views are read-only. A [`@db.view.writable`](./writable-views) view served by `AsDbController` reads through the view and writes to its table — see [Writable Views over HTTP](/http/writable-views).
 
 The same [URL query syntax](/http/query-syntax) applies — field filters, `$sort`, `$skip`, `$limit`, `$select`. See [HTTP — CRUD Endpoints](/http/crud) for details.
 
@@ -187,18 +189,19 @@ Since 0.1.147 a view controller can list its source table's row actions with `@D
 
 ## Refreshing Materialized Views
 
-Materialized views store precomputed results that need periodic refreshing. Refresh behavior is adapter-specific:
+Since 0.1.205 a [materialized view](./view-types#materialized-views) on PostgreSQL holds the rows of its creation or its last refresh. Re-run its query with `refresh()`:
 
-| Adapter        | Refresh method                                |
-| -------------- | --------------------------------------------- |
-| **PostgreSQL** | `REFRESH MATERIALIZED VIEW` (native)          |
-| **MongoDB**    | Re-run aggregation pipeline with `$merge`     |
-| **SQLite**     | Not applicable (no materialized view support) |
-| **MySQL**      | Not applicable (no materialized view support) |
+```typescript
+const stats = db.getView(OrderStats);
+await stats.refresh(); // REFRESH MATERIALIZED VIEW "order_stats"
+```
 
-::: info
-Materialized view refresh is currently an adapter-level operation — there is no high-level API on `AtscriptDbView`. Consult your adapter's documentation for refresh mechanics.
-:::
+- **Stale until refreshed.** Writes to the source tables do not reach the view's rows; schema sync does not refresh an unchanged view either. Refresh after the writes that matter — a batch job, a timer, an action.
+- **A plain `REFRESH`.** PostgreSQL blocks reads of the view while the refresh runs.
+- **No-op elsewhere.** On a plain view, an external view, and on MySQL, SQLite and MongoDB (where `@db.view.materialized` renders a live view), `refresh()` does nothing — so the same code runs on every adapter.
+- **Read as stored.** Reads of a materialized view never [skip joins](#performance-unused-joins-are-skipped).
+
+A custom adapter provides it through the optional [`refreshView()`](/adapters/creating-adapters#refresh-view).
 
 ## See Also: Ad-Hoc Aggregation
 

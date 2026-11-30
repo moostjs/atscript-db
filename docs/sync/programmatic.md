@@ -275,7 +275,7 @@ interface SyncEntry {
     reason: "kind" | "expression" | "type";
     derived: boolean;
   }>; // derived-column rebuilds (drop + add)
-  cascadeFrom: string[]; // upstream views whose recreation recreates this unchanged view
+  cascadeFrom: string[]; // what the run rebuilds under this unchanged view, recreating it: upstream views, and (since 0.1.205) tables it drops / recreates / retypes a read column of
 
   // Since 0.1.162
   definitionChanged: boolean; // a managed view whose own definition changed (the reason it is recreated)

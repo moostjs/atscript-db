@@ -266,10 +266,10 @@ curl "http://localhost:3000/todos/query?\$select=-password,-secret"       # excl
 **Include mode** returns only the listed fields. **Exclude mode** (prefix with `-`) returns all fields except the listed ones.
 
 ::: warning Avoid mixed mode
-A controller may also declare display-only columns ([`@DbDecorations`](./customization#declared-decorations), since 0.1.148): `$select` can name them like fields (`$select=title,ownerName`), they are served without a `$select`, and they cannot be used in a filter, `$sort`, `$groupBy`, `$having` or an aggregate. `/meta.fields[key].decoration` is `true` for each.
-
 Mixing includes and excludes (e.g., `$select=name,-password`) produces unpredictable results depending on the adapter. Use either include-only or exclude-only.
 :::
+
+A view's [host-computed fields](/views/host-computed) (`@db.compute.host`, since 0.1.205) are selectable like any field (`$select=title,ownerName`) and served without a `$select`; selecting one reads its inputs for the host and strips them again. They cannot be used in a filter, `$sort`, `$groupBy`, `$having` or an aggregate (400 `FIELD_HOST_COMPUTED`). `/meta.fields[key].hostComputed` is `true` for each.
 
 Every `$select` entry is validated before the read (since 0.1.128, on `/query`, `/pages`, `/geo`, `/one/:id` and `/one?…`):
 

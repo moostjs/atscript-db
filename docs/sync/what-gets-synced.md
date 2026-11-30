@@ -354,7 +354,7 @@ MongoDB tracks capped collection parameters (size, max documents). Since these c
 Schema sync manages views according to their type (see [View Types](/views/view-types) for definitions):
 
 - **Managed views** — created, dropped, and recreated by sync when the definition changes. Since most databases do not support `ALTER VIEW`, changes trigger a drop + recreate.
-- **Materialized views** — same lifecycle as managed views, but created with the materialized flag where supported.
+- **Materialized views** — same lifecycle as managed views. On PostgreSQL (since 0.1.205) a native materialized view, populated when created: a run that finds it unchanged neither recreates nor refreshes it, so it keeps its rows until [`refresh()`](/views/querying-views#refreshing-materialized-views). Other adapters create a plain view.
 - **External views** — validated only (existence + column check). Never created, modified, or dropped by sync. A failed check reports an `'error'` entry but is advisory — it does not block hash persistence or wedge re-runs.
 
 A view's **definition** is its entry table, its joins **including their `ON` conditions and kind**, every view column **with the physical source column it reads** and its aggregate (so renaming or flattening a source column recreates the view; reordering view fields does not), its `@db.view.filter`, its `@db.view.having`, the materialized flag and its field set. `@db.ignore` fields are excluded from the definition and from the generated `SELECT`.
@@ -375,12 +375,18 @@ Managed views that have joins, a filter or a having clause hash differently afte
 Every managed **MongoDB** view is recreated **once** on the first sync (metadata-only; via [`viewRenderRevision()`](/adapters/creating-adapters#view-render-revision)); SQL view hashes are unchanged — see [Upgrading → 0.1.137](/guide/upgrading#v0-1-137).
 :::
 
-Views whose definition changed (or that are being renamed), **and views removed from the schema**, are dropped
-**before** table changes apply; changed ones are recreated after. This matters when a sync
+::: warning Upgrading to 0.1.205
+Every `@db.view.materialized` view on **PostgreSQL** is recreated **once** on the first sync — it becomes a native materialized view (it was a plain view). The creation scans its sources, and its `GRANT`s are lost: re-grant them. Other views are untouched. See [Upgrading → 0.1.205](/guide/upgrading#v0-1-205).
+:::
+
+Views whose definition changed (or that are being renamed), views over a table or column the run rebuilds (since 0.1.205), **and views removed from the schema**, are dropped
+**before** table changes apply; the kept ones are recreated after. This matters when a sync
 both drops a column and updates a view that referenced it: without the early
 drop, SQLite and PostgreSQL would refuse the column drop while the old view
 definition still depends on it. Update the view definition in the same deploy
 that removes the column.
+
+A view or table in a [`@db.schema`](/adapters/postgresql#schema-support) is created, checked and dropped in that schema (PostgreSQL schema, MySQL database); a managed view reading a source in one names it schema-qualified. Since 0.1.205 removed views and tables are dropped in their schema too, and a view source or foreign-key target outside the inventory is looked up in its own schema.
 
 Before creating a managed view, sync checks what already exists under that name: a **physical table** there (typically left behind by an older build that mistook the view for a table) is a pre-flight refusal, not a silent no-op — and symmetrically a view under a declared table's name.
 
@@ -389,7 +395,13 @@ Before creating a managed view, sync checks what already exists under that name:
 Since 0.1.141 a managed view may read other views ([Views over views](/views/#views-over-views)). Sync treats them as one dependency graph:
 
 - **Order** — views are created after the views they read (otherwise in inventory order); the plan lists a view's sources — tables and views — in `entry.dependsOn`. Dropped views go dependents-first: removed views (ordered from their stored definitions) before the managed views whose definition changed, and those in reverse creation order. PostgreSQL refuses to drop a view another view depends on, and sync never drops with `CASCADE`.
-- **Cascade** — a view's stored definition does not embed the definitions of the views it reads. Instead, when a view is dropped and recreated (its definition changed, or it is renamed), every managed view that reads it is recreated with it, unchanged. The entry is an `alter` with `recreated: true` and `cascadeFrom: ["<upstream view>"]`, printed as `· upstream view "x" recreated`, in the plan and in the run.
+- **Cascade** — a view's stored definition does not embed the definitions of what it reads. Instead, an unchanged managed view is recreated with what the run rebuilds under it:
+  - a view it reads that is dropped and recreated (its definition changed, or it is renamed);
+  - since 0.1.205, a table it reads that the run drops or recreates — a `@db.sync.method 'drop'` or `'recreate'` type change, a destructive table-option change, a primary-key rebuild, or any other change the adapter applies by recreating the table (SQLite);
+  - since 0.1.205, a column it reads that the run retypes in place or rebuilds (a [derived column](#derived-columns)).
+
+  PostgreSQL refuses `DROP TABLE`, `ALTER COLUMN TYPE` and `DROP COLUMN` under a dependent view, and sync never uses `CASCADE`, so the view is dropped before the table work and created after it — on every adapter, where the recreate is cheap. The entry is an `alter` with `recreated: true` and `cascadeFrom` naming the upstream views **and tables**, printed as `· upstream "x" changed` (before 0.1.205: `· upstream view "x" recreated`), in the plan and in the run. A view [read through its entry table](/views/view-types#read-through-on-backends-without-native-views) has no object and is not recreated.
+
 - **Refusals** (no DDL runs): a removed view that a managed view still reads (`Cannot drop view "x": it is still referenced by view "y"`), a source that is neither in the inventory nor present in the database (`View "y" reads "x" which is neither in the sync inventory nor present in the database`), and managed views that read each other in a cycle.
 - **Failures** — when creating a view fails, the views that read it are not created; each reports an `error` entry naming the failed upstream view (`Upstream view "x" failed — "y" was not created over it`) and the hash is withheld, so the next run retries the whole chain.
 - **External views** as sources are checked for presence only; keep them in the inventory as [external views](/views/view-types#external-views) to have their columns verified too.

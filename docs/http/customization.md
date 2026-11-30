@@ -14,35 +14,36 @@ This page is about **intercepting existing CRUD**. For exposing **new domain ope
 
 All hooks are protected methods with sensible defaults (pass-through or no-op). Override only the ones you need.
 
-| Hook                                    | Available On                          | Called When                                     | Purpose                                                            |
-| --------------------------------------- | ------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------ |
-| `prepareRequest(ctx)`                   | Both                                  | First, on every endpoint                        | Resolve per-request policy asynchronously (since 0.1.143)          |
-| `transformFilter(filter)`               | Both                                  | Before `/query` / `/pages` reads                | Modify filters (add tenant, soft-delete)                           |
-| `transformOne(filter)`                  | Both                                  | Before `/one` / `/one/:id` reads                | Filter overlay for id-based reads (defaults to `transformFilter`)  |
-| `transformRelationFilter(path, filter)` | Both                                  | Each client `$some` / `$none`                   | Row overlay of the related table (since 0.1.147)                   |
-| `transformProjection(projection)`       | Both                                  | Before every read                               | Restrict visible fields                                            |
-| `hasField(path)`                        | Both                                  | Every field a request references                | Hide fields per request — answered as `Unknown field`              |
-| `validateInsights(insights)`            | Both                                  | After query parsing                             | Field-level access control                                         |
-| `computeEmbedding(search, fieldName?)`  | Both                                  | When `$vector` is present                       | Convert text to embedding vector                                   |
-| `decorateRows(rows, ctx)`               | Both                                  | After every row read                            | Attach computed `$`-keys, or `@DbDecorations` columns, to rows     |
-| `resolveRowIds(ids, ctx)`               | Both (`"remove"` on `AsDbController`) | Before any id-addressed read, delete or action  | Map stale / alias ids to the row's current id (since 0.1.148)      |
-| `actionRowScope(action, ctx)`           | Both                                  | Action gate, `$actions` reads                   | Rows an action may run on (0.1.145; candidates in `ctx` 0.1.147)   |
-| `queryTargetScope(action)`              | Both                                  | Resolving a query target                        | Read scope "all matching rows" resolve under (since 0.1.147)       |
-| `onWrite(action, data)`                 | AsDbController                        | Before insert/replace/update                    | Transform or reject write data (untrusted body, outside any tx)    |
-| `onRemove(id)`                          | AsDbController                        | Before delete                                   | Allow or prevent deletion                                          |
-| `guardWrite(ctx)`                       | AsDbController                        | Inside the table's tx, validated                | Validated-stage checks / enrichment (since 0.1.128)                |
-| `guardRemove(ctx)`                      | AsDbController                        | Inside the table's tx, id known                 | Validated-stage delete checks (since 0.1.128)                      |
-| `checkWrite(ctx)`                       | AsDbController                        | Inside the table's tx, after it                 | Post-write "WITH CHECK" on the written rows (since 0.1.143)        |
-| `withTransaction(fn)`                   | AsDbController                        | Called by you                                   | One transaction across several table ops in a custom route         |
-| `meta()`                                | Both                                  | On `GET /meta` request                          | Enrich the metadata response (cached)                              |
-| `getSerializeOptions()`                 | Both                                  | Serializing the `/meta` `type` and form schemas | Change the annotations served (default `metaSerializeOptions()`)   |
-| `applyMetaOverlay(meta)`                | Both                                  | Per request, after `meta()`                     | Per-principal `crud` / `actions` filtering (returns a clone)       |
-| `metaHttpCaching()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `ETag` / `Cache-Control` / `Vary` of `/meta`, or `false` (0.1.151) |
-| `metaTranslation()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `false`: source texts ([i18n](./i18n#meta-translation), 0.1.170)   |
-| `buildActions()`                        | Both                                  | Building the cached `/meta` envelope            | The actions listed at all — on every action list (0.1.200)         |
-| `allowedActions(names)`                 | Both                                  | `$actions`, `/meta/actions`                     | Row-level actions the caller may run (0.1.145)                     |
-| `authorizeForm(name, actionNames)`      | Both                                  | On `GET /meta/form/:name`                       | Refuse a form per request — answered as an unknown form (0.1.143)  |
-| `init()`                                | Both                                  | On controller construction                      | One-time setup                                                     |
+| Hook                                    | Available On                          | Called When                                     | Purpose                                                             |
+| --------------------------------------- | ------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------- |
+| `prepareRequest(ctx)`                   | Both                                  | First, on every endpoint                        | Resolve per-request policy asynchronously (since 0.1.143)           |
+| `transformFilter(filter)`               | Both                                  | Before `/query` / `/pages` reads                | Modify filters (add tenant, soft-delete)                            |
+| `transformOne(filter)`                  | Both                                  | Before `/one` / `/one/:id` reads                | Filter overlay for id-based reads (defaults to `transformFilter`)   |
+| `transformRelationFilter(path, filter)` | Both                                  | Each client `$some` / `$none`                   | Row overlay of the related table (since 0.1.147)                    |
+| `transformProjection(projection)`       | Both                                  | Before every read                               | Restrict visible fields                                             |
+| `hasField(path)`                        | Both                                  | Every field a request references                | Hide fields per request — answered as `Unknown field`               |
+| `validateInsights(insights)`            | Both                                  | After query parsing                             | Field-level access control                                          |
+| `computeEmbedding(search, fieldName?)`  | Both                                  | When `$vector` is present                       | Convert text to embedding vector                                    |
+| `computeHost(rows, ctx)`                | Both                                  | After a row read that serves a host field       | Fill the view's `@db.compute.host` fields (required, since 0.1.205) |
+| `decorateRows(rows, ctx)`               | Both                                  | After every row read                            | Attach ad-hoc `$`-keys to rows                                      |
+| `resolveRowIds(ids, ctx)`               | Both (`"remove"` on `AsDbController`) | Before any id-addressed read, delete or action  | Map stale / alias ids to the row's current id (since 0.1.148)       |
+| `actionRowScope(action, ctx)`           | Both                                  | Action gate, `$actions` reads                   | Rows an action may run on (0.1.145; candidates in `ctx` 0.1.147)    |
+| `queryTargetScope(action)`              | Both                                  | Resolving a query target                        | Read scope "all matching rows" resolve under (since 0.1.147)        |
+| `onWrite(action, data)`                 | AsDbController                        | Before insert/replace/update                    | Transform or reject write data (untrusted body, outside any tx)     |
+| `onRemove(id)`                          | AsDbController                        | Before delete                                   | Allow or prevent deletion                                           |
+| `guardWrite(ctx)`                       | AsDbController                        | Inside the table's tx, validated                | Validated-stage checks / enrichment (since 0.1.128)                 |
+| `guardRemove(ctx)`                      | AsDbController                        | Inside the table's tx, id known                 | Validated-stage delete checks (since 0.1.128)                       |
+| `checkWrite(ctx)`                       | AsDbController                        | Inside the table's tx, after it                 | Post-write "WITH CHECK" on the written rows (since 0.1.143)         |
+| `withTransaction(fn)`                   | AsDbController                        | Called by you                                   | One transaction across several table ops in a custom route          |
+| `meta()`                                | Both                                  | On `GET /meta` request                          | Enrich the metadata response (cached)                               |
+| `getSerializeOptions()`                 | Both                                  | Serializing the `/meta` `type` and form schemas | Change the annotations served (default `metaSerializeOptions()`)    |
+| `applyMetaOverlay(meta)`                | Both                                  | Per request, after `meta()`                     | Per-principal `crud` / `actions` filtering (returns a clone)        |
+| `metaHttpCaching()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `ETag` / `Cache-Control` / `Vary` of `/meta`, or `false` (0.1.151)  |
+| `metaTranslation()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `false`: source texts ([i18n](./i18n#meta-translation), 0.1.170)    |
+| `buildActions()`                        | Both                                  | Building the cached `/meta` envelope            | The actions listed at all — on every action list (0.1.200)          |
+| `allowedActions(names)`                 | Both                                  | `$actions`, `/meta/actions`                     | Row-level actions the caller may run (0.1.145)                      |
+| `authorizeForm(name, actionNames)`      | Both                                  | On `GET /meta/form/:name`                       | Refuse a form per request — answered as an unknown form (0.1.143)   |
+| `init()`                                | Both                                  | On controller construction                      | One-time setup                                                      |
 
 ::: info Deprecated hook
 `checkGates(parsed)` still runs after the field capability gate but is deprecated since 0.1.128: the gate derived from `/meta.fields` already rejects every unlisted or non-sortable / non-filterable path before it. Override the read hooks above, or the table-level `guard` options, instead.
@@ -310,9 +311,81 @@ The `fieldName` parameter identifies which vector field was specified in `$vecto
 
 See [Vector Search in URLs](./advanced#vector-search) for how this hook integrates with the URL parameters.
 
+### computeHost {#computehost}
+
+Since 0.1.205. Fills the [host-computed fields](/views/host-computed) of the bound view — the fields its `.as` model declares with `@db.compute.host`, which the database has no column for. **Required** when the view declares any: a controller without it fails to construct (`[moost-db] TicketRowsController: "ticket_rows" declares @db.compute.host fields (ownerName) — implement computeHost(rows, ctx) to fill them`).
+
+```atscript
+@db.view 'ticket_rows'
+@db.view.for Ticket
+export interface TicketRow extends Ticket {
+    @meta.label 'Owner'
+    @db.compute.host 'ownerId'
+    ownerName?: string
+}
+```
+
+```typescript
+import type { TDbComputeHostContext } from "@atscript/moost-db";
+
+@ReadableController(TicketRow)
+export class TicketRowsController extends AsDbReadableController<typeof TicketRow> {
+  protected async computeHost(rows: Partial<TicketRow>[], ctx: TDbComputeHostContext<TicketRow>) {
+    if (!ctx.fields.has("ownerName")) return;
+    const names = await userNames(rows.map((r) => r.ownerId!)); // one lookup per response
+    for (const row of rows) row.ownerName = names.get(row.ownerId!);
+  }
+}
+```
+
+It receives the final top-level rows of one response and fills them in place; it may be async. Rows and `ctx.fields` are typed by the bound view.
+
+| `ctx` field  | Value                                                                                                       |
+| ------------ | ----------------------------------------------------------------------------------------------------------- |
+| `fields`     | The host fields this response serves — fill these. Any other host field is removed from the rows afterwards |
+| `endpoint`   | `"query"`, `"pages"`, `"geo"` or `"one"`                                                                    |
+| `projection` | The effective `$select` of the read (`undefined` = all columns)                                             |
+| `controls`   | The request's parsed controls — treat as read-only                                                          |
+
+`ctx.fields` holds the host fields the client asked for — all of them without a `$select`, all but the excluded ones for an exclusion `$select` — while the field and every one of its inputs are visible ([`hasField`](#hasfield)) and kept by [`transformProjection`](#transformprojection). An input object a policy narrows to some of its leaves drops the field too. Each field's inputs are read for the hook and stripped from the response again unless the client selected them. A host field is never filtered, sorted, grouped or aggregated: the request answers 400 `FIELD_HOST_COMPUTED`.
+
+When it runs:
+
+- Once per response on `/query`, `/pages`, `/geo`, `/one` and the [insert read-back](./crud#post-insert-representation) — only when the response serves a host field.
+- After [`$actions`](./actions#actions-augmentation) augmentation, before [`decorateRows`](#decoraterows).
+- Not for `$count`, `$groupBy` aggregates, nested `$with` rows or a `/one` 404. [`resolveQuery`](./query-targets#resolve-query) runs no hook, so a host field in its `select` is an unknown field.
+
+`/meta` lists each served host field in `fields` as `{ sortable: false, filterable: false, hostComputed: true }` and in `type` with its input list; a host field whose input the caller cannot see is left out of both — see [Host-Computed Fields → `/meta`](/views/host-computed#meta).
+
+#### Migrating from `@DbDecorations` {#migrating-from-dbdecorations}
+
+`@DbDecorations` was removed in 0.1.205. A declared decoration becomes a host-computed field of a view that extends the table:
+
+1. **Declare the fields on a view.** Move each key of the decorations interface onto a view that [`extends`](/views/#thin-views) the table, as an optional field with `@db.compute.host` — one line per entry of its `requires` list:
+
+   ```atscript
+   // before: @DbDecorations(TicketDecorations, { requires: { ownerName: ["ownerId"] } })
+   @db.view 'ticket_rows'
+   @db.view.for Ticket
+   @db.view.writable          // only if the controller also writes — see step 2
+   export interface TicketRow extends Ticket {
+       @meta.label 'Owner'
+       @db.compute.host 'ownerId'
+       ownerName?: string
+
+       @meta.label 'Unread'
+       @db.compute.host 'id'
+       unreadCount?: number.int
+   }
+   ```
+
+2. **Bind the controller to the view.** A read-only controller becomes `@ReadableController(TicketRow)`. A controller that also writes becomes `@TableController(TicketRow)` over a [writable view](./writable-views): it reads the view and writes the table.
+3. **Rename the hook.** The `decorateRows` body that filled the declared keys becomes `computeHost(rows, ctx)`; `ctx.decorations` becomes `ctx.fields`. Ad-hoc `$` keys stay in `decorateRows`.
+4. **Clients.** `/meta.decorations` and `fields[key].decoration` are gone: the fields are in `type` and `fields[key].hostComputed`. `Client<typeof Ticket, TicketDecorations>` becomes `Client<typeof TicketRow>` — or `Client<typeof TicketRow, typeof Ticket>` for a writable view ([Read and write models](./client#write-model)). A filter on one now answers `FIELD_HOST_COMPUTED` (was `FIELD_DISPLAY_ONLY`).
+
 ### decorateRows {#decoraterows}
 
-Since 0.1.136. A post-read hook for data that is not a column: unread counters, a signed download URL, a flag computed from another service. It is not implemented by default — defining it in your subclass switches it on. It receives the final rows of one response and mutates them in place. It may be async, and one call covers the whole page, so batch your lookups:
+Since 0.1.136. A post-read hook for ad-hoc data that is not a field: a signed download URL, a flag computed from another service. It is not implemented by default — defining it in your subclass switches it on. It receives the final rows of one response and mutates them in place. It may be async, and one call covers the whole page, so batch your lookups:
 
 ```typescript
 import type { TDbDecorateContext } from "@atscript/moost-db";
@@ -320,101 +393,58 @@ import type { TDbDecorateContext } from "@atscript/moost-db";
 @TableController(ticketsTable)
 export class TicketsController extends AsDbController<typeof Ticket> {
   protected async decorateRows(rows: Record<string, unknown>[], ctx: TDbDecorateContext) {
-    const unread = await countUnread(rows.map((r) => r.id)); // one query per response
-    for (const row of rows) row.$unread = unread.get(row.id) ?? 0;
+    const urls = await signDownloads(rows.map((r) => r.id)); // one call per response
+    for (const row of rows) row.$downloadUrl = urls.get(row.id);
   }
 }
 ```
 
 `ctx` carries:
 
-| Field         | Value                                                                                                                     |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `endpoint`    | `"query"`, `"pages"`, `"geo"` or `"one"` (`/one/:id` and the composite `/one?…` both report `"one"`)                      |
-| `projection`  | The effective `$select` of the read, after `transformProjection` and the `@db.writeOnly` seal (`undefined` = all columns) |
-| `controls`    | The request's parsed controls (`$select`, `$with`, `$actions`, …) — treat as read-only                                    |
-| `decorations` | The [declared decoration keys](#declared-decorations) this response must carry; empty without `@DbDecorations`            |
+| Field        | Value                                                                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `endpoint`   | `"query"`, `"pages"`, `"geo"` or `"one"` (`/one/:id` and the composite `/one?…` both report `"one"`)                      |
+| `projection` | The effective `$select` of the read, after `transformProjection` and the `@db.writeOnly` seal (`undefined` = all columns) |
+| `controls`   | The request's parsed controls (`$select`, `$with`, `$actions`, …) — treat as read-only                                    |
 
-The keys the hook sets are of two kinds:
-
-| Kind                                         | Example       | Listed in `/meta`, selectable | In the response                      |
-| -------------------------------------------- | ------------- | ----------------------------- | ------------------------------------ |
-| Undeclared — a `$`-prefixed key              | `$unread`     | No                            | Always                               |
-| [Declared](#declared-decorations) (a column) | `unreadCount` | Yes (`$select=unreadCount`)   | Only when named in `ctx.decorations` |
+A `$` key is always in the response, is not listed in `/meta` and cannot be selected. A value a client should select — shown as a column, described by a label — is a [host-computed field](/views/host-computed) of a view, filled by [`computeHost`](#computehost).
 
 When it runs:
 
 - Once per response on `/query`, `/pages`, `/geo` and `/one`, including `$search` and `$vector` reads.
-- After [`$actions`](./actions#actions-augmentation) augmentation, so rows already carry `$actions` (and `$disabledReasons` where set).
+- After [`$actions`](./actions#actions-augmentation) augmentation and [`computeHost`](#computehost), so rows already carry `$actions` (and `$disabledReasons` where set) and the host fields.
 - Not for `$count`, `$groupBy` aggregates, a `/one` 404, or [value-help controllers](./actions#value-help-controllers-are-excluded).
 - Nested `$with` rows are not passed on their own — reach them through the parent row.
-
-#### Declared decorations — `@DbDecorations` {#declared-decorations}
-
-Since 0.1.148. A `$` key is invisible to `/meta` and a client cannot select it. To make a computed value a **column** — shown in a table, selectable, described by its label and width — declare it. The declaration is a plain atscript interface (no `@db.table` / `@db.view`):
-
-```atscript
-// tickets.decorations.as
-export interface TicketDecorations {
-    @meta.label 'Unread'
-    unreadCount?: number.int
-
-    @meta.label 'Owner'
-    ownerName?: string
-}
-```
-
-```typescript
-import { DbDecorations, type TDbDecorateContext } from "@atscript/moost-db";
-
-@TableController(TicketTable)
-@DbDecorations(TicketDecorations, { requires: { ownerName: ["ownerId"] } })
-export class TicketsController extends AsDbController<typeof TicketTable> {
-  protected async decorateRows(rows: Record<string, unknown>[], ctx: TDbDecorateContext) {
-    if (ctx.decorations.has("ownerName")) {
-      // read rows[i].ownerId, set rows[i].ownerName
-    }
-  }
-}
-```
-
-- **`/meta`** gains `decorations` — the declared interface, serialized with its `@meta.*`, `@expect.*` and `@ui.*` annotations — and a `fields[key]` entry `{ sortable: false, filterable: false, decoration: true }` for each key. Neither is in `/meta.type`, so forms and client-side write validation never see them.
-- **A client names a key in `$select`** like a field: `$select=title,ownerName`. Without a `$select` every visible decoration is served; `$select=-ownerName` leaves one out. Anywhere else — a filter (`$exists` included), `$sort`, `$groupBy`, `$having`, an aggregate, a calendar bucket, a grouped `$select` — a decoration answers `400 Field "x" is display-only and cannot be used in …`.
-- **`requires`** lists the readable's own fields the hook reads to compute a key. They are selected for you and stripped from the response again unless the client selected them, so `transformProjection` needs no widening and nothing leaks. A path may name a nested object (`requires: { digest: ["secret"] }`): on SQL the object is stored as leaf columns, and the parent stands for all of them, so the hook gets the whole object on every adapter (a client-selected or excluded descendant still applies to the response). A parent with a `@db.writeOnly` descendant is refused at boot on every adapter. When `transformProjection` narrows the parent to its leaves, the decoration is served only if every leaf survives, and a hidden leaf hides it, on every adapter. A `@db.json` column is one field; on SQL its inner paths cannot be selected.
-- **Visibility follows the sources.** A decoration is served — and listed in `/meta` — only while every `requires` path is visible ([`hasField`](#hasfield)) and survives [`transformProjection`](#transformprojection). A hidden source answers `Unknown field "x"` like any hidden field; a source that `transformProjection` strips silently drops the decoration, as it drops a field. A decoration that reveals a field's data MUST list it in `requires`; data from outside the table (another service) is yours to protect. Decoration keys never reach `transformProjection`, `hasField` or filters, so a permission layer needs no change; an [`applyMetaOverlay`](#applymetaoverlay) may delete a prop from `meta.decorations` to hide a decoration per principal.
-- **Compute `ctx.decorations` only** (the keys requested and served). A declared key you set that is not in it is removed after the hook; `$` keys are untouched.
-
-Checked once per class, with a `[moost-db]` error: the type is an object interface without `@db.table` / `@db.view`; keys are plain top-level identifiers (no `$` prefix, no dots) that collide with no field or relation of the readable; every `requires` key is declared and every path is an own, readable (not `@db.writeOnly`) field or the parent object of such fields (none of its descendants `@db.writeOnly`). A decoration cannot be declared on a value-help controller; declaring one without implementing `decorateRows` logs a warning. The declaration is inherited under `@Inherit()`. On the client, `new Client<typeof Ticket, TicketDecorations>(…)` types the keys ([Decorations](./client#decorations)).
 
 **DO**
 
 - Name the keys you add with a `$` prefix. Such a key can never collide with a field. The prefix is a convention; nothing enforces it.
-- Add any column the hook reads but the client might not select in [`transformProjection`](#transformprojection). That column is then part of the response. (With [`@DbDecorations`](#declared-decorations) list it in `requires` instead — it is stripped again.)
+- Add any column the hook reads but the client might not select in [`transformProjection`](#transformprojection). That column is then part of the response. (A [host-computed field](/views/host-computed) lists such columns as inputs instead — they are stripped again.)
 
 **DON'T**
 
 - Overwrite, remove or reuse the built-in row keys: `$actions`, `$disabledReasons`, `$distance` (geo search) and `$score` (vector search).
 - Rely on columns that only an action's `requiredFields` pulled in — they are stripped again before the hook runs.
 
-::: warning Don't "correct" stored columns in `decorateRows`
+::: warning Don't "correct" stored columns in `decorateRows` or `computeHost`
 Overwriting a field of the table (`row.status = …`) changes only what the response shows:
 
 - **The database still works on the stored value.** It filters, sorts, groups and counts on what is stored, so the column shows one value and sorts or filters by another.
-- **The inputs may be missing.** `requires` paths are read only for a requested decoration key. A `$select` that names no decoration (`$select=title,status`) reads none of them, so the hook runs without the inputs of its "correction".
+- **The inputs may be missing.** A `$select` that names only the field (`$select=title,status`) reads none of the columns the "correction" needs.
 
 :::
 
 #### Correcting stored columns {#correcting-stored-columns}
 
-A [declared decoration](#declared-decorations) can never be named like a column, and a hook that overwrites a column is the overlay the warning above describes. Pick the tool by what the corrected value must do:
+A hook that overwrites a column is the overlay the warning above describes. Pick the tool by what the corrected value must do:
 
 | The value…                | Use                                                                                                                                                                                             |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| is only shown             | A [declared decoration](#declared-decorations) under its **own** key (`effectiveStatus`, not `status`). A client selects it, and its `requires` are read for it.                                |
+| is only shown             | A [host-computed field](/views/host-computed) under its **own** name (`effectiveStatus`, not `status`) on a view of the table. A client selects it, and its inputs are read for it.             |
 | must sort, filter or page | A view field: a [`@db.compute`](/views/computed-columns) column (the database evaluates it) or a [first-row join](/views/#first-row-joins) field (taken from one related row). The two combine. |
 | is stored wrong           | Normalize it at write time — [`onWrite`](#onwrite) / [`guardWrite`](#guardwrite), or a `@db.default*` / `@db.onUpdate.now` annotation — and migrate the existing rows.                          |
 
-`@db.compute` is numeric only: arithmetic and `coalesce` over number operands. It has no string or conditional form, so a corrected string or status is a first-row join field, a decoration under its own key, or a write-time fix.
+`@db.compute` is numeric only: arithmetic and `coalesce` over number operands. It has no string or conditional form, so a corrected string or status is a first-row join field, a host-computed field under its own name, or a write-time fix.
 
 ### resolveRowIds {#resolverowids}
 
@@ -1048,7 +1078,7 @@ this.table; // AtscriptDbTable — full read/write access (table-bound controlle
 this.readable; // AtscriptDbReadable — read-only access (all controllers)
 ```
 
-Both controllers expose `this.readable` **and** the writable `this.table` — including `AsDbReadableController`, where named `@DbAction` handlers are the mutation surface. This is the canonical write access for the "generic reads + named actions" posture: no module-scope `db.getTable(Model)` needed. `this.table` throws for view-bound controllers.
+Both controllers expose `this.readable` **and** the writable `this.table` — including `AsDbReadableController`, where named `@DbAction` handlers are the mutation surface. This is the canonical write access for the "generic reads + named actions" posture: no module-scope `db.getTable(Model)` needed. `this.table` throws for view-bound controllers — except over a [`@db.view.writable`](./writable-views) view, where it is the view's table (since 0.1.205). Writing a view row back through it, remove the view's own keys first (`writableViewReadOnlyFields(type)` from `@atscript/db`): the table's validator rejects them.
 
 ```typescript
 // In any hook or custom method

@@ -528,7 +528,7 @@ A waiter that exceeds `transactionWaitTimeoutMs` rejects with `DbError("TX_WAIT_
 
 ## Views
 
-Managed [views](/views/) are created with `CREATE VIEW IF NOT EXISTS`.
+Managed [views](/views/) are created with `CREATE VIEW IF NOT EXISTS`. SQLite has no materialized views: `@db.view.materialized` creates a plain view, always live, and [`refresh()`](/views/querying-views#refreshing-materialized-views) does nothing.
 
 Since 0.1.147 a [first-row join](/views/#first-row-joins) renders as a correlated scalar subquery in the join's `ON` (no window functions):
 

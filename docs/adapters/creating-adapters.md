@@ -187,6 +187,10 @@ Return `true` if your database enforces FK constraints at the engine level (e.g.
 
 Return `true` to handle `$with` relation loading natively via database features like SQL JOINs or MongoDB `$lookup`. When `false`, the table layer uses application-level batch loading — issuing separate queries per relation and stitching results together.
 
+### `supportsNativeViews()` — since 0.1.205 {#supports-native-views}
+
+Return `false` when your store has no views of its own — nothing like a SQL `VIEW` or a MongoDB view. `DbSpace` then reads a managed view through its entry table's adapter: only a [projection view](/views/view-types#read-through-on-backends-without-native-views) qualifies (rules T1–T6), any other is refused by `getView()` and the sync pre-flight, and schema sync creates nothing for it. Your adapter receives the entry table's reads with the view's filter AND-ed in and a `$select` of the view's columns — honour `query.controls.$select`, or an entry-only column reaches the view's rows. External views are unaffected. Default `true`; the memory adapter returns `false`.
+
 ### `supportsWithInRead()` — since 0.1.196 {#supports-with-in-read}
 
 Return `true` when your store returns related rows in the same response as the rows themselves — for example a remote service that embeds them. See [Relations Read in the Same Read](#with-in-read).
@@ -472,6 +476,8 @@ The relation's `$sort`, `$skip` and `$limit` apply to the related rows of each p
 
 A native loader must apply the relation's [`@db.rel.filter`](/relations/navigation#db-rel-filter) (since 0.1.147 the generic loader does): `relationStaticFilter(relation)` from `@atscript/db` returns it as logical filters split by side, `{ target?, junction? }` — AND `target` into the related rows and, on a `via` relation, `junction` into the junction rows. A `null` foreign key loads nothing (`null` / `[]`), even where the engine considers `null` equal to `null`. A `$with` entry that names no relation of the table throws `unknownWithRelation(name)` from `@atscript/db` (since 0.1.175): a `DbError("INVALID_QUERY")` whose entry (path `$with`) has code `UNKNOWN_RELATION`, the same error the generic loader throws.
 
+A `from` / `via` relation finds its foreign key by the name the related table's foreign key gives the source rows: the source readable's `relationTableName` (since 0.1.205) — its own table name, or, for a managed view that inherits relations from its entry ([thin views](/views/#thin-views)), the entry table's. Use it instead of `tableName` when you look the foreign key up.
+
 ## Relations Read in the Same Read {#with-in-read}
 
 Since 0.1.196. When [`supportsWithInRead()`](#supports-with-in-read) returns `true`, the core never loads relations for your tables. Instead each row read — `findOne`, `findMany`, `findManyWithCount`, `search` / `searchWithCount`, `vectorSearch` / `vectorSearchWithCount`, `geoSearch` / `geoSearchWithCount` — receives the request's `$with` tree in `query.controls.$with`, as resolved entries (`TResolvedWith` from `@atscript/db`):
@@ -591,13 +597,13 @@ Whether the table has at least one row (`SELECT EXISTS`/`LIMIT 1`, not a count).
 
 Optional. How many rows of the live table the given columns cannot hold as a primary key: rows with a `NULL` (or missing value) in one of them, plus every row sharing its values with another — one query (`buildKeyViolationCount(dialect, quotedTable, columns)` from `@atscript/db-sql-tools` renders it for SQL engines). Schema sync calls it before rebuilding the primary key of a populated table: `0` → `rebuildPrimaryKey` (or `recreateTable`) runs with the rows in place; more → the run is refused with the count. Without it, a key change on a populated table is refused. `tableName` is the OLD name of a table about to be renamed.
 
-#### `getReferencingForeignKeys(tableName)` — since 0.1.128
+#### `getReferencingForeignKeys(tableName, schema?)` — since 0.1.128
 
-Live foreign keys that **reference** `tableName` from any table in the database, as `{ table, fields, targetFields }[]` — including tables whose models are no longer in the inventory. Schema sync uses it to drop removed tables children-first, to refuse dropping a table an unmanaged table still references, and to refuse a primary-key change a live constraint depends on. Omit it on engines without physical foreign keys.
+Live foreign keys that **reference** `tableName` from any table in the database, as `{ table, fields, targetFields }[]` — including tables whose models are no longer in the inventory. Schema sync uses it to drop removed tables children-first, to refuse dropping a table an unmanaged table still references, and to refuse a primary-key change a live constraint depends on. `schema` (since 0.1.205) is the table's `@db.schema`, passed for a removed table that declared one; otherwise use the bound table's. Omit it on engines without physical foreign keys.
 
-#### `getObjectKind(name)` — since 0.1.128 {#getobjectkind-name}
+#### `getObjectKind(name, schema?)` — since 0.1.128 {#getobjectkind-name}
 
-`'table' | 'view' | 'materialized' | undefined` for the object stored under `name`. Schema sync refuses a run when a physical table sits where a managed view is declared (or a view where a table is declared), and uses it to check whether an FK target outside the inventory exists at all. Adapters without it skip the check.
+`'table' | 'view' | 'materialized' | undefined` for the object stored under `name`. Schema sync refuses a run when a physical table sits where a managed view is declared (or a view where a table is declared), and uses it to check whether an FK target or a view source outside the inventory exists at all. `schema` (since 0.1.205) is that object's `@db.schema`; otherwise use the bound table's. Adapters without it skip the check.
 
 ### Applying Changes
 
@@ -633,13 +639,13 @@ Sync-owned drops must **never cascade**: if something outside the inventory depe
 
 Drop the adapter's own table. Used by `@db.sync.method "drop"` for tables with ephemeral data.
 
-#### `dropTableByName(name)`
+#### `dropTableByName(name, schema?)` {#droptablebyname-name}
 
-Drop a table by name, without needing a registered readable. Used by schema sync to remove tables that are no longer present in the schema. A missing table is not an error. The base class throws `… is not supported by this adapter` (since 0.1.137 — see [Upgrading](/guide/upgrading#v0-1-137)); schema sync then reports every removed table as an `error` entry and keeps it tracked.
+Drop a table by name, without needing a registered readable. Used by schema sync to remove tables that are no longer present in the schema. A missing table is not an error. `schema` (since 0.1.205) is the table's `@db.schema` when it declared one — drop it there; an engine without schemas ignores it. The base class throws `… is not supported by this adapter` (since 0.1.137 — see [Upgrading](/guide/upgrading#v0-1-137)); schema sync then reports every removed table as an `error` entry and keeps it tracked.
 
-#### `dropTablesByName(names)` — since 0.1.128
+#### `dropTablesByName(names, schemas?)` — since 0.1.128
 
-Drop a group of mutually referencing tables (a foreign-key cycle whose members are all being removed) as one operation. The base class loops over `dropTableByName()`; override when your engine needs the group in one statement (PostgreSQL `DROP TABLE a, b`) or FK enforcement toggled around it (SQLite `PRAGMA foreign_keys`).
+Drop a group of mutually referencing tables (a foreign-key cycle whose members are all being removed) as one operation. `schemas[i]` (since 0.1.205) is the `@db.schema` of `names[i]`. The base class loops over `dropTableByName()`; override when your engine needs the group in one statement (PostgreSQL `DROP TABLE a, b`) or FK enforcement toggled around it (SQLite `PRAGMA foreign_keys`).
 
 #### `dropColumns(columns)`
 
@@ -657,9 +663,19 @@ Create or update a database view. Called when the adapter's readable is a view �
 
 Since 0.1.141 an entry or join source may be another view (render it like a table), and a join is addressed by its `scope`: the physical `targetTable`, or the alias name of a [`@db.alias` join](/views/#join-aliases-and-self-joins). When the two differ, alias the physical source under the scope name (`LEFT JOIN "employees" AS "Manager"`) — conditions, filters and `resolveRefSource(ref).table` use the scope name. The `@atscript/db-sql-tools` view builder does this for you.
 
-#### `dropViewByName(name)`
+Since 0.1.205 `viewPlan.entrySchema` and each join's `targetSchema` carry the source's `@db.schema`. An engine with schemas renders such a source qualified and keeps column references bare: `"schema"."table" AS "table"`. The view builder does this when the dialect sets `schemaQualified: true` (the PostgreSQL and MySQL dialects do). A materialized view (`viewPlan.materialized`) is yours to render natively or as a plain view — see [`refreshView()`](#refresh-view).
 
-Drop a view by name. Used by schema sync to remove views that are no longer present in the schema, and to drop a managed view before recreating it. A missing view is not an error. The base class throws, like `dropTableByName()`, and sync reports the view as an `error` entry.
+#### `dropViewByName(name, schema?)`
+
+Drop a view by name. Used by schema sync to remove views that are no longer present in the schema, and to drop a managed view before recreating it. A missing view is not an error. `schema` (since 0.1.205) is the view's `@db.schema` when it declares one. Drop whatever kind lives under the name — PostgreSQL issues `DROP MATERIALIZED VIEW` for a materialized one. The base class throws, like `dropTableByName()`, and sync reports the view as an `error` entry.
+
+#### `refreshView()` — since 0.1.205 {#refresh-view}
+
+```typescript
+refreshView?(): Promise<void>
+```
+
+Optional. Re-run the query of the bound `@db.view.materialized` view, so its stored rows reflect its sources again (PostgreSQL: `REFRESH MATERIALIZED VIEW`). [`AtscriptDbView.refresh()`](/views/querying-views#refreshing-materialized-views) calls it for a materialized managed view only. Leave it out when your engine has no materialized views and you render them as plain, always-live views — `refresh()` is then a no-op.
 
 #### `viewRenderRevision()` — since 0.1.137 {#view-render-revision}
 
@@ -667,7 +683,7 @@ Drop a view by name. Used by schema sync to remove views that are no longer pres
 viewRenderRevision(): string | undefined
 ```
 
-Schema sync recreates a managed view only when its definition changes, so a fix to how your adapter renders views would never reach views created before it. Return a revision string and bump it in the release that changes what an existing view returns: the revision is part of every managed view's sync snapshot, so each managed view of your adapter is recreated once (`plan()` reports it as `alter`) on the first sync after the upgrade. External views are never affected. The default `undefined` adds nothing to the snapshot — view hashes stay as they were. The MongoDB adapter returns `"2"` since 0.1.137.
+Schema sync recreates a managed view only when its definition changes, so a fix to how your adapter renders views would never reach views created before it. Return a revision string and bump it in the release that changes what an existing view returns: the revision is part of every managed view's sync snapshot, so each managed view of your adapter is recreated once (`plan()` reports it as `alter`) on the first sync after the upgrade. External views are never affected. The default `undefined` adds nothing to the snapshot — view hashes stay as they were. The MongoDB adapter returns `"2"` since 0.1.137. The method runs on the adapter bound to each view, so it may answer per view: the PostgreSQL adapter returns `"1"` for materialized views only (since 0.1.205), which recreates them, and only them, once.
 
 ```typescript
 class MyAdapter extends BaseDbAdapter {

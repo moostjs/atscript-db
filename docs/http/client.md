@@ -122,7 +122,7 @@ Because `headers` is awaited on every call, the retried request automatically pi
 
 ### A client without the class — `ClientLike` {#client-like}
 
-Since 0.1.196. `ClientLike<T, D>` is the public surface of `Client<T, D>` — `Pick<Client<T, D>, keyof Client<T, D>>`, so it keeps every method's overloads and documentation. Any object with these members stands in for a `Client`; it need not extend the class. Type a parameter or a factory result as `ClientLike<T>` when the code only calls the client, so another implementation can be passed — for example a client for a remote service that is no moost-db endpoint.
+Since 0.1.196. `ClientLike<T, W>` is the public surface of `Client<T, W>` — `Pick<Client<T, W>, keyof Client<T, W>>`, so it keeps every method's overloads and documentation. Any object with these members stands in for a `Client`; it need not extend the class. Type a parameter or a factory result as `ClientLike<T>` when the code only calls the client, so another implementation can be passed — for example a client for a remote service that is no moost-db endpoint.
 
 ```typescript
 import type { AtscriptClientShape, ClientLike } from "@atscript/db-client";
@@ -136,9 +136,9 @@ Every member is required: a member added to `Client` is at once required of ever
 
 An implementation that builds its own `/meta` serves the `type` moost-db would with `serializeMetaType(type)` from `@atscript/db/meta` (since 0.1.197): the same annotations and reference shape (chains re-pointed to their terminal field), browser-safe. Its options default to `metaSerializeOptions()`, the same entry's starting point for a custom list.
 
-The types the methods' signatures name are exported for such implementations: `ReadRow<T, Q, D>` (a `query()` / `pages()` row), `DecoratedRow<T, Q, D>`, `InsertedRow<T, D>` (the row `insert(row, { returning: true })` answers), `SingleInsertOf<T>`, `AggregateCheck<T, Q>` and `AggregateRows<T, Q>`.
+The types the methods' signatures name are exported for such implementations: `ReadRow<T, Q>` (a `query()` / `pages()` row), `InsertedRow<T>` (the row `insert(row, { returning: true })` answers), `ReadControls<T>` / `ReadQuery<T>` (the controls and query of the read methods, since 0.1.205), `SingleInsertOf<T>`, `AggregateCheck<T, Q>` and `AggregateRows<T, Q>`. (`DecoratedRow` was removed in 0.1.205.)
 
-An implementation whose methods take per-call options of their own declares them as the third type parameter (since 0.1.199): an interface extending `TClientCallOptions`. `ClientLike<T, D, O>` types the last argument of `query`, `count`, `aggregate`, `pages`, `geoSearch`, `geoPages`, `one`, `insert` (with `onConflict` / `returning` added), `update`, `replace` and `remove` as `O`. Do not augment `TClientCallOptions` for this: the augmentation is global, so a plain `Client` would accept the option too and ignore it. Code typed `ClientLike<T>` still accepts such an implementation.
+An implementation whose methods take per-call options of their own declares them as the third type parameter (since 0.1.199): an interface extending `TClientCallOptions`. `ClientLike<T, W, O>` types the last argument of `query`, `count`, `aggregate`, `pages`, `geoSearch`, `geoPages`, `one`, `insert` (with `onConflict` / `returning` added), `update`, `replace` and `remove` as `O`. Do not augment `TClientCallOptions` for this: the augmentation is global, so a plain `Client` would accept the option too and ignore it. Code typed `ClientLike<T>` still accepts such an implementation.
 
 ```typescript
 import { Client } from "@atscript/db-client";
@@ -151,7 +151,7 @@ interface BatchCallOptions extends TClientCallOptions {
 
 function createBatchClient<T extends AtscriptClientShape>(
   path: string,
-): ClientLike<T, Record<never, never>, BatchCallOptions> {
+): ClientLike<T, T, BatchCallOptions> {
   /* … */
 }
 
@@ -211,20 +211,27 @@ const orphans = await issues.count({ filter: { ticket: { $none: {} } } });
 
 The filter type accepts a predicate on navigation keys only — `{ title: { $some: {} } }` and unknown keys are compile errors; the operand itself is not typed field by field. `query`, `count`, `pages` and the geo methods all take it. `meta().relations[i].filterable` is `true` on the relations that accept one.
 
-### Decorations — `Client<T, D>` {#decorations}
+### Read and write models — `Client<T, W>` {#write-model}
 
-Since 0.1.148. A controller can declare display-only columns with [`@DbDecorations`](./customization#declared-decorations). Pass the declaring interface as the second generic to type them:
+Since 0.1.205. The second type parameter is the **write model**: `insert`, `update`, `replace` and `remove` are typed by `W`, every read — rows, `$select`, filters, `$sort`, `$groupBy`, `one()`, action ids, the row `insert(…, { returning: true })` answers — by `T`. `W` defaults to `T`.
+
+For a [writable view](./writable-views) pass the view and its table: reads carry the view's join columns and computed fields, writes take the table's columns.
 
 ```typescript
-import type { TicketDecorations } from "./tickets.decorations.as";
+import type { Ticket, TicketRow } from "./ticket.as";
 
-const tickets = new Client<typeof Ticket, TicketDecorations>("/api/tickets");
+const tickets = new Client<typeof TicketRow, typeof Ticket>("/api/tickets");
 
-const rows = await tickets.query({ controls: { $select: ["title", "ownerName"] } });
-rows[0].ownerName; // string | undefined
+const rows = await tickets.query({ controls: { $select: ["title", "ownerName", "remaining"] } });
+rows[0].ownerName; // string | undefined — a join column of the view
+
+await tickets.update({ id: 1, title: "Renamed" }); // typed by Ticket
+await tickets.update({ id: 1, ownerName: "Ann" }); // ✗ type error — not a column of the table
 ```
 
-`$select` of `query`, `pages`, `one`, `geoSearch` and `geoPages` accepts the decoration keys beside the own fields, and rows carry them as optional properties. Filters stay over the own fields — a decoration is display-only, and the server answers a filter on one with a `400`. `meta()` returns the declaration in `decorations` and flags each key with `fields[key].decoration`. Without the second generic nothing changes.
+A view's [host-computed fields](/views/host-computed) are fields of `T` like any other: `$select` accepts them and rows carry them; a filter or sort on one is typed but answered `400 FIELD_HOST_COMPUTED`. `meta().fields[key].hostComputed` is `true` for each.
+
+Before 0.1.205 the second parameter typed the display-only columns of `@DbDecorations` (removed): replace `Client<typeof Ticket, TicketDecorations>` with `Client<typeof TicketRow>` over the view that declares the fields — see [Migrating from `@DbDecorations`](./customization#migrating-from-dbdecorations).
 
 ### count {#count}
 
@@ -461,7 +468,7 @@ await users.update([
 ]);
 ```
 
-Supports [field operations](/api/update-patch#field-operations) like `$inc`, `$dec`, `$mul`. Payloads are typed as `PatchOf<T>`: every key optional, and since 0.1.168 the [operators are typed](/api/update-patch#typed-operators) (`{ id, attempts: { $inc: 1 } }`, `{ id, tags: { $insert: ["x"] } }`, `$cas`) and an interface-typed value fits.
+Supports [field operations](/api/update-patch#field-ops) like `$inc`, `$dec`, `$mul`. Payloads are typed as `PatchOf<T>`: every key optional, and since 0.1.168 the [operators are typed](/api/update-patch#typed-operators) (`{ id, attempts: { $inc: 1 } }`, `{ id, tags: { $insert: ["x"] } }`, `$cas`) and an interface-typed value fits.
 
 For tables with `@db.column.version`, round-trip the `version` field — the server auto-lifts it to `$cas` and returns `409` on conflict. See [OCC over HTTP](./crud#occ-over-http) and the [versioning guide](/api/versioning).
 
@@ -982,7 +989,7 @@ validator.validate(data, "insert"); // throws on failure
 
 `validate` checks data as given; call `normalize` first, as the write methods do.
 
-Server-managed fields follow the server's rules, read from the annotations the [`/meta` type](./crud#get-meta) keeps: insert and replace accept a missing `@db.default*`, `@db.rel.FK` or `@db.column.version` field (since 0.1.128) and a missing [derived column](/api/storage#derived-columns) (since 0.1.142), replace a missing [`@db.onUpdate.now`](/api/defaults#on-update) field (since 0.1.156 — `number.timestamp.updated` is also `@db.default*`, so insert may omit it too), insert and replace a missing [`@db.onUpdate.inc`](/api/defaults#on-update-inc) counter (since 0.1.162), and `$inc` / `$dec` / `$mul` on a derived column is a `ClientValidationError` before any request is sent (since 0.1.142).
+Server-managed fields follow the server's rules, read from the annotations the [`/meta` type](./crud#get-meta) keeps: insert and replace accept a missing `@db.default*`, `@db.rel.FK` or `@db.column.version` field (since 0.1.128) and a missing [derived column](/api/storage#derived-columns) (since 0.1.142), replace a missing [`@db.onUpdate.now`](/api/defaults#on-update) field (since 0.1.156 — `number.timestamp.updated` is also `@db.default*`, so insert may omit it too), insert and replace a missing [`@db.onUpdate.inc`](/api/defaults#on-update-inc) counter (since 0.1.162), and `$inc` / `$dec` / `$mul` on a derived column is a `ClientValidationError` before any request is sent (since 0.1.142). A view's [`@db.compute`](/views/computed-columns) field is server-managed too (since 0.1.205): writes through a [writable view](./writable-views) validate against the served view type, and its own fields — optional by rule, `@db.compute` server-managed — may be left out, while a full view row read back also passes (the server drops them).
 
 ```typescript
 // customerId / amount are @db.column.derived (required in the type)

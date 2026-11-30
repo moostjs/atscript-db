@@ -187,15 +187,16 @@ HTTP/1.1 400 Bad Request
 }
 ```
 
-| Path                                          | Filter / `$sort` / `$groupBy`                                     | `$select`                                                        |
-| --------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------- |
-| listed field (`title`, `contact.email`)       | per `/meta.fields` flags (manual-mode policy on filter/sort only) | ok                                                               |
-| flattened object parent (`contact`)           | `=null` / `!=null` ok (0.1.155); else 400 `… is a nested object`  | ok (expands)                                                     |
-| JSON parent (`prefs`, arrays)                 | filter: SQL `$exists` only, else 400; `$sort`: 400 everywhere     | ok (whole value)                                                 |
-| JSON descendant (`prefs.theme`)               | SQL: 400 `… inside JSON-stored column "prefs" …`; Mongo/memory ok | same                                                             |
-| navigation path (`assignee`, `assignee.name`) | 400 `… use assignee=$some(…) … or $with=assignee(...)`            | 400 — use `$with=assignee($select=name)`                         |
-| `@db.writeOnly` / `@db.encrypted`             | 400                                                               | writeOnly: stripped; encrypted leaf ok; encrypted descendant 400 |
-| unknown                                       | 400 `Unknown field "x"`                                           | 400                                                              |
+| Path                                          | Filter / `$sort` / `$groupBy`                                             | `$select`                                                            |
+| --------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| listed field (`title`, `contact.email`)       | per `/meta.fields` flags (manual-mode policy on filter/sort only)         | ok                                                                   |
+| flattened object parent (`contact`)           | `=null` / `!=null` ok (0.1.155); else 400 `… is a nested object`          | ok (expands)                                                         |
+| JSON parent (`prefs`, arrays)                 | filter: SQL `$exists` only, else 400; `$sort`: 400 everywhere             | ok (whole value)                                                     |
+| JSON descendant (`prefs.theme`)               | SQL: 400 `… inside JSON-stored column "prefs" …`; Mongo/memory ok         | same                                                                 |
+| navigation path (`assignee`, `assignee.name`) | 400 `… use assignee=$some(…) … or $with=assignee(...)`                    | 400 — use `$with=assignee($select=name)`                             |
+| `@db.writeOnly` / `@db.encrypted`             | 400                                                                       | writeOnly: stripped; encrypted leaf ok; encrypted descendant 400     |
+| `@db.compute.host` view field (0.1.205)       | 400 `FIELD_HOST_COMPUTED` (also `$having`, aggregates, grouped `$select`) | ok — its inputs are read for `computeHost`, stripped unless selected |
+| unknown                                       | 400 `Unknown field "x"`                                                   | 400                                                                  |
 
 `$with` sub-controls (`$with=assignee($select=name)`) are validated per relation, not at the root. `$having=<alias>` is accepted for every aggregate alias (`sum(amount):total` → `total`; unnamed → `sum_amount`). Any other `$having` key must be a `$groupBy` field — a real but non-grouped column is a 400 `$having key "region" must be an aggregate alias or a $groupBy field` (since 0.1.128). Grouped flattened-object keys come back nested (`$groupBy=stats.views` → `{ "stats": { "views": 10 }, "cnt": 2 }`). Filter nodes carrying anything but `$and` / `$or` / `$not` (e.g. a programmatic `$nor`) → 400.
 

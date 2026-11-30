@@ -141,7 +141,8 @@ Under `@normalize.*` a `@db.default` value is normalized (0.1.173): SDK fill, co
 | `@db.alias`             | Type alias | `target: ref`                                                           | `@db.alias Employee` + `export type Manager = Employee`: a join scope name for a second join / self-join (0.1.141). Never a runtime entity: no `db.table` / `db.view` metadata, skipped by `syncSchema`. See `tables-and-views.md § Join aliases`. |
 | `@db.view.filter`       | Interface  | `expr`                                                                  | WHERE clause.                                                                                                                                                                                                                                      |
 | `@db.view.having`       | Interface  | `expr`                                                                  | HAVING clause (post-aggregation); refs = the view's own fields, unqualified (compile error otherwise, 0.1.141).                                                                                                                                    |
-| `@db.view.materialized` | Interface  | —                                                                       | Materialize the view at DB level.                                                                                                                                                                                                                  |
+| `@db.view.materialized` | Interface  | —                                                                       | PG (0.1.205): native materialized view, STALE until `view.refresh()`; MySQL / SQLite / Mongo: plain live view; memory: refused. → `tables-and-views.md § Materialized views`.                                                                      |
+| `@db.view.writable`     | Interface  | —                                                                       | (0.1.205) The view is its table's read model — reads through the view, writes to the `@db.view.for` table. Must `extends` the table. → [writable-views.md](writable-views.md).                                                                     |
 | `@db.view.renamed`      | Interface  | `oldName: string`                                                       | Rename during sync.                                                                                                                                                                                                                                |
 
 ## Aggregation (view fields only)
@@ -179,6 +180,12 @@ Conditional aggregates (2nd arg, 0.1.136) — `FN(CASE WHEN cond THEN field END)
 | VC4 | No self-reference / cycle among computed fields.                                                                               |
 | VC5 | At least one field ref (no constant columns).                                                                                  |
 | VC6 | May be NULL (`/`, or an optional operand; `coalesce` only if all args may) → field must be optional (`avg?: number`).          |
+
+## Host-computed fields (view fields only, 0.1.205)
+
+`@db.compute.host ['input']` (repeatable; one input per line; bare = no inputs) on an OPTIONAL top-level field of a `@db.view` — no column, the serving host fills it (`computeHost`). Rules H1–H7 + runtime → [host-computed.md](host-computed.md). Never on a table; display annotations only (`@db.amount.currency[.ref]`, `@db.unit[.ref]`, `@db.column.precision`, `@meta.*`, `@ui.*`).
+
+Thin views (0.1.205): a managed view may `extends` its `@db.view.for` entry (inherited fields = the entry's columns, no indexes); extending another `@db.table` / `@db.view` = compile error → `tables-and-views.md § Thin views`.
 
 ## Quantity tagging (currency / unit)
 
@@ -274,6 +281,7 @@ Completion / hover / go-to-definition / find-references / rename inside the quer
 | `@db.view.filter`                       | entry + every join (`@db.alias` names included); unqualified → entry                                                      |
 | `@db.view.joins` condition              | join target + entry + joins declared EARLIER (chained joins)                                                              |
 | `@db.view.having`                       | the view's own fields, unqualified                                                                                        |
+| `@db.compute.host` input (0.1.205)      | a field path of the view (inherited fields included)                                                                      |
 | `@db.agg.*` condition                   | = the owner view's `@db.view.filter` scope                                                                                |
 | `@db.agg.*` field (`'amount'`, `'a.b'`) | field path of the entry table (of the field's chain-ref type when it has one), completed level by level                   |
 | `@db.rel.filter`                        | related type (+ `@db.rel.via` junction); unqualified → related type                                                       |

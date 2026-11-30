@@ -8,6 +8,10 @@ outline: deep
 
 Views are read-only computed datasets derived from one or more tables. Like tables, they are defined in `.as` files — but instead of full CRUD, views produce read-only query interfaces with joins, filters, and computed columns declared right in your schema.
 
+::: tip A view as its table's read model
+Since 0.1.205 a view marked [`@db.view.writable`](./writable-views) is read through and written to its table — one HTTP endpoint answers view rows and takes table writes.
+:::
+
 ## Marking an Interface as a View
 
 Add `@db.view` to an interface to declare it as a database view:
@@ -50,6 +54,37 @@ export interface ActiveTask {
 
 Every managed view requires `@db.view.for`. Without it, the view is treated as [external](./view-types#external-views) — a reference to a pre-existing database view not managed by Atscript.
 
+## Thin Views — `extends` the Entry {#thin-views}
+
+Since 0.1.205 a managed view can `extends` its `@db.view.for` table instead of restating its columns: every field of the table becomes a field of the view, read from the table's own column under the same name. The view declares only what it adds:
+
+```atscript
+@db.view 'task_rows'
+@db.view.for Task
+@db.view.joins Customer, `Customer.id = Task.customerId`, 'left'
+export interface TaskRow extends Task {
+    customerName?: Customer.name
+}
+```
+
+A field the view inherits **is** the table's field:
+
+- **It reads the table's own column.** An inherited foreign key (`customerId: Customer.id` on `Task`) reads `tasks.customer_id`, never `customers.id` — even when the view joins `Customer`.
+- **It carries the table's annotations and seals** — labels, `@expect.*`, `@db.rel.FK`, `@db.writeOnly`, `@db.encrypted` — and `/meta` serves them.
+- **It carries the table's relations.** `$with` loads them and [`$some` / `$none`](/api/queries#relational-filters) filter by them on the view, resolved under the table's name.
+- **Its indexes stay the table's.** The view has no index or search index over an inherited field. A field the view declares itself keeps its own index annotations — for a search index on a view, where the engine searches the view.
+- Defaults, `@db.onUpdate.*` and the version marker do nothing on reads; a write through a [writable view](./writable-views) goes to the table, which applies them.
+
+An `annotate TaskRow { … }` block may give an inherited field the view's own annotations (another `@meta.label`); the field stays the table's, and the table keeps its own label.
+
+Rules (compile time):
+
+- A view extends only its `@db.view.for` entry or plain interfaces. Extending another `@db.table` or `@db.view` is an error — its fields would read a table the view does not read: `A view extends only its @db.view.for entry or plain interfaces — "Customer" brings the fields of "Customer"`. An [external view](./view-types#external-views) extends plain interfaces only.
+- The fields of a plain base interface are the view's own fields — the [field rules](#what-a-field-reads) below apply to them.
+- An inherited field is not subject to the left-join rule or the scope check.
+
+A [writable view](./writable-views) must extend its table; [host-computed fields](./host-computed) are usually declared on a thin view.
+
 ## Joins
 
 Use `@db.view.joins` to bring in columns from other tables. Each join takes a target type, a condition written as a [query expression](/api/queries), and an optional kind (since 0.1.136):
@@ -76,7 +111,7 @@ The annotation is repeatable. Joins apply in declaration order, on every adapter
 
 Rules for joined fields (checked at compile time):
 
-- **A field read from a left-joined table must be optional** (`assigneeName?: User.name`) — unmatched rows carry `NULL`. `@db.agg.count` and `@db.agg.countDistinct` fields are exempt (they count `0`); `sum`/`avg`/`min`/`max` over a left-joined table are not.
+- **A field read from a left-joined table must be optional** (`assigneeName?: User.name`) — unmatched rows carry `NULL`. `@db.agg.count` and `@db.agg.countDistinct` fields are exempt (they count `0`), and so, since 0.1.205, is a [conditional](./aggregations#conditional-aggregates) `@db.agg.sum` (it is `0` when no row matches); other `sum`/`avg`/`min`/`max` fields over a left-joined table are not.
 - **Chained joins.** A join condition may reference the entry table and any join declared **before** it — so you can walk `Order → Customer → Region`:
 
   ```atscript
@@ -213,7 +248,7 @@ export interface DeptSizes {
 - A view cannot read itself, directly or through other views (`View 'A' depends on itself: A → B → A`).
 - A filter on the downstream view runs after the upstream's `GROUP BY` — the database cannot push it into the aggregation.
 
-Schema sync creates views in dependency order and recreates a view whenever a view it reads is recreated — see [What gets synced → Views that read views](/sync/what-gets-synced#views-that-read-views).
+Schema sync creates views in dependency order and recreates a view whenever a view it reads is recreated (since 0.1.205 also when a table it reads is rebuilt) — see [What gets synced → Views that read views](/sync/what-gets-synced#views-that-read-views).
 
 ## View Filters
 
@@ -288,6 +323,13 @@ export interface TaskSummary {
 ```
 
 View fields name **logical** paths — `Task.title`, `User.address.city` — and the view reads the **physical** column behind them: a flattened nested field (`address__city`), a `@db.column` rename on the source, or a renamed key on MongoDB. The view's own columns follow the same rules as a table's: a view field with `@db.column` gets that column name, and an object-typed view field over a flattened source object is flattened into one view column per leaf. An object field over a `@db.json` source column needs `@db.json` on the view field too — otherwise sync fails with `source is a JSON column — add @db.json to the view field`. A field can also read a single primitive leaf inside a JSON column — see [Reading JSON leaves](#reading-json-leaves).
+
+### What a field reads {#what-a-field-reads}
+
+Since 0.1.205 the compiler checks which column every field reads:
+
+- **A chain ref reads the entry or a joined type.** `customerName: Customer.name` without `@db.view.joins Customer, …` would read a table that is not in the view's `FROM` clause: `Field "customerName" reads "Customer", which the view does not join — add @db.view.joins Customer, …`. The same view built at run time is refused when it is first used.
+- **A field without a chain ref reads the entry's field of the same name** — unless it is an aggregate, a `@db.compute` / `@db.compute.host` field or `@db.ignore`. When the entry has no such field it is an error (`Field "nosuch" reads "Task.nosuch", which does not exist — type it with a chain ref (…) or mark it @db.ignore`); when the primitive types differ it is a warning (`Field "title" is a number, but "Task.title" it reads is a string`).
 
 A view field annotated with `@db.ignore` has no column anywhere — it is excluded from the generated `SELECT` list, from the view's definition hash and from queries, exactly like an ignored table field. A view field, join condition or filter that reads a **source** field with `@db.ignore`, or a navigation relation, fails the sync: `… has no column — "x" is @db.ignore or a navigation relation`.
 
@@ -387,5 +429,7 @@ Schema sync translates this into a `CREATE VIEW` statement with the appropriate 
 - [View Types](./view-types) — managed, materialized, and external views
 - [Aggregation Annotations](./aggregations) — computing sums, averages, and counts
 - [Computed Columns](./computed-columns) — arithmetic over a view's own fields (`@db.compute`)
+- [Host-Computed Fields](./host-computed) — view fields the serving host fills (`@db.compute.host`)
+- [Writable Views](./writable-views) — a view as its table's read model (`@db.view.writable`)
 - [Querying Views](./querying-views) — read-only API for accessing view data
 - [Queries & Filters](/api/queries) — query expression syntax used in joins and filters

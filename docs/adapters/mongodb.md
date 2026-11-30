@@ -787,7 +787,7 @@ Since 0.1.147 a [first-row join](/views/#first-row-joins) always uses the pipeli
 - **FK constraints emulated** — referential integrity is enforced in the generic layer, not by MongoDB itself
 - **Atlas Search requires Atlas** — not available on self-hosted MongoDB
 - **Vector search requires Atlas M10+** — minimum tier for vector search indexes
-- **No materialized views** — `@db.view.materialized` creates a plain (on-demand) view; see [Views](#views)
+- **No materialized views** — `@db.view.materialized` creates a plain (on-demand) view and [`refresh()`](/views/querying-views#refreshing-materialized-views) does nothing; see [Views](#views)
 - **Transactions require replica set** — standalone MongoDB instances cannot use transactions, so a write filtered by a [relational predicate](#relational-predicates) is not atomic there
 - **Embeddings are external** — pass pre-computed vectors to `vectorSearch()`, the adapter does not generate them
 - **Atlas Search indexes build asynchronously** — they may take a few seconds to become available after creation
