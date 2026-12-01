@@ -6,6 +6,12 @@ outline: deep
 
 Changes that need action or attention when you upgrade. Each entry links to the page that documents the current behavior.
 
+## 0.1.208 {#v0-1-208}
+
+### Fixes
+
+- **An `annotate … as` copy of a view keeps the fields the view inherits from its table.** In 0.1.205–0.1.207 a field the copy's block annotated (to label it for a form, say) stopped being the table's field on the copy: `db.getView(Copy)` followed a labelled foreign key to the table it references (it threw `… reads "Customer", which is neither the view's entry nor one of its joins`, or read the joined table's key instead of the view's column), a labelled indexed field brought the table's indexes onto the view, and on a writable view `/meta` served the field `@meta.readonly`, `writableViewReadOnlyFields` listed it and a controller bound to the copy dropped it from writes. A copy now reads, indexes and writes its fields exactly like its view. See [Thin views](/views/#thin-views) and [Writable Views — API](/views/writable-views#api).
+
 ## 0.1.207 {#v0-1-207}
 
 Requires `@atscript/core`, `@atscript/typescript` and `unplugin-atscript` 0.2.30 and `@uniqu/core` 0.2.3. Regenerate the `.as.d.ts` files after the upgrade (`asc -f dts`, or your build): several of the type changes below read members the 0.2.30 compiler writes.

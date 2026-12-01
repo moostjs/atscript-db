@@ -376,6 +376,19 @@ describe("a writable view's served type (/meta)", () => {
     expect(writableViewReadOnlyFields(fx.VwTask).size).toBe(0);
   });
 
+  it("an `annotate … as` copy of a writable view has the view's read-only fields, whatever its block names", () => {
+    // the copy's `title` is a node of its own: compared to the entry's prop, it would turn read-only
+    expect([...writableViewReadOnlyFields(fx.VwTaskRowForm)]).toEqual([
+      "customerName",
+      "lastNote",
+      "remaining",
+    ]);
+    const props = (serializeMetaType(fx.VwTaskRowForm) as any).type.props;
+    expect(props.title.metadata["meta.readonly"]).toBeUndefined();
+    expect(props.title.metadata["meta.label"]).toBe("Title");
+    expect(props.customerName.metadata["meta.readonly"]).toBe(true);
+  });
+
   it("the browser-safe @atscript/db/meta entry exports the same helpers (a client marks the fields itself)", () => {
     expect(metaReadOnlyFields).toBe(writableViewReadOnlyFields);
     expect(metaViewEntryType).toBe(viewEntryType);

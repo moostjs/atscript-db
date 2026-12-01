@@ -20,7 +20,7 @@ import { resolveViewSource } from "./view-source";
 import { DERIVED_INCOMPATIBLE, isJsonLeafType } from "../shared/derived-rules";
 import { mergeStrategyPaths } from "../shared/merge-paths";
 import { navTargetType, stopAtNav } from "../shared/nav-relation";
-import { inheritedFromEntry, viewEntryType } from "../shared/view-entry";
+import { inheritedFields } from "../shared/view-entry";
 import { findAncestorInSet, selfOrAncestor } from "../shared/object";
 import {
   ENCRYPTED_INCOMPATIBLE,
@@ -616,11 +616,7 @@ export class TableMetadata {
     // from its entry table (`extends`), and everything below it, is scanned
     // without its index / search-index annotations — those indexes are the
     // table's. A view's own fields keep theirs.
-    const viewEntry = viewEntryType(type);
-    const inherited = new Set<string>();
-    for (const [name, prop] of viewEntry ? type.type.props : []) {
-      if (inheritedFromEntry(viewEntry, name, prop)) inherited.add(name);
-    }
+    const inherited = inheritedFields(type);
     for (const entry of collected) {
       // A union / tuple member shares its prop's path but is no column of its
       // own: only the prop's annotations describe the column.

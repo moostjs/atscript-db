@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { DbSpace } from "../index";
 import dbPlugin from "../plugin";
-import { inheritedFromEntry } from "../shared/view-entry";
+import { inheritedFields } from "../shared/view-entry";
 import { MockAdapter, prepareFixtures } from "./test-utils";
 
 // Thin views (since 0.1.205): `interface TaskRow extends Task` with
@@ -171,7 +171,7 @@ describe("thin views — an annotate block on an inherited field keeps it the en
 
   it("a block on a non-FK field: the field is still inherited from the entry", () => {
     for (const name of ["title", "customerSecret"]) {
-      expect(inheritedFromEntry(fx.VxTask, name, props(fx.VxTaskTitles).get(name))).toBe(true);
+      expect(inheritedFields(fx.VxTaskTitles).has(name)).toBe(true);
     }
     expect(props(fx.VxTaskTitles).get("title").metadata.get("meta.label")).toBe("Task");
   });
@@ -189,6 +189,17 @@ describe("thin views — an annotate block on an inherited field keeps it the en
 
   it("a writable view with blocks on its inherited fields is row-preserving", () => {
     expect(space().getView(fx.VxTaskTitles).rowPreservingProblems()).toEqual([]);
+  });
+
+  it("an `annotate … as` copy of the view: the fields its block names stay inherited — the view's mappings, seals and indexes", () => {
+    // following `customerId`'s chain ref would read the unjoined `vx_customers`
+    expect(mappingsOf(fx.VxTaskLabelsForm)).toEqual(mappingsOf(fx.VxTaskLabels));
+    const view = space().getView(fx.VxTaskLabelsForm);
+    expect(view.indexes.size).toBe(0);
+    expect(view.getMetadata().flatMap.get("customerSecret")?.metadata.has("db.writeOnly")).toBe(
+      false,
+    );
+    expect(props(fx.VxTaskLabelsForm).get("title").metadata.get("meta.label")).toBe("Task");
   });
 });
 

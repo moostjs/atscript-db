@@ -11,7 +11,7 @@ import { isFieldRef, translateQueryTree, walkQueryRefs } from "../query/query-tr
 import { andFilters } from "../query/relation-filter";
 import { UniquSelect } from "../query/uniqu-select";
 import { isViewType } from "../rel/relation-helpers";
-import { inheritedFromEntry } from "../shared/view-entry";
+import { inheritedFields } from "../shared/view-entry";
 import type {
   DbQuery,
   TDbDefaultFn,
@@ -78,7 +78,7 @@ export function readThroughProblems(view: AtscriptDbView): string[] {
   for (const column of columns) {
     const field = column.viewPath.split(".")[0];
     const prop = view.type.type.props.get(field)!;
-    const ref = inheritedFromEntry(entry, field, prop) ? undefined : prop.ref?.field;
+    const ref = inheritedFields(view.type).has(field) ? undefined : prop.ref?.field;
     if ((ref !== undefined && ref !== field) || column.viewColumn !== column.sourceColumn) {
       problems.push(
         `"${column.viewPath}" is a renamed field — it reads "${plan.entryTable}.${column.sourceColumn}"`,

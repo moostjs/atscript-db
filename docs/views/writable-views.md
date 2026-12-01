@@ -127,7 +127,7 @@ A writable view's rows are its table's rows, so the view takes the table's ident
 | `view.rowPreservingProblems()`     | Why the view's rows are not one-to-one with its table's (R1–R6) — empty when they are. Works on any managed view, marked or not                                   |
 | `view.writableRefusal()`           | The refusal message above for a marked view that breaks the rule; `undefined` otherwise                                                                           |
 | `viewEntryType(type)`              | The `@db.view.for` type of a managed view type; `undefined` for a table or an external view                                                                       |
-| `writableViewReadOnlyFields(type)` | The read-only fields of a `@db.view.writable` view type — the top-level fields it declares itself. Empty for any other type                                       |
+| `writableViewReadOnlyFields(type)` | The read-only fields of a `@db.view.writable` view type (an `annotate … as` copy: the view's) — the top-level fields it declares itself. Empty for any other type |
 
 `viewEntryType` and `writableViewReadOnlyFields` are exported from `@atscript/db`, and since 0.1.207 from the browser-safe `@atscript/db/meta` too — a client that holds the compiled view type can mark its own fields read-only without asking the server. A view has no write methods: write through `view.entryTable` (or `db.getTable(Ticket)`):
 

@@ -177,3 +177,13 @@ export interface VwKeyless {
 @db.view 'vw_keyless_rows'
 @db.view.for VwKeyless
 export interface VwKeylessRows extends VwKeyless {}
+
+// An `as` copy of a writable view (a form's own labels): the fields its block
+// names are the copy's own nodes, yet the same fields as the view's
+export annotate VwTaskRow as VwTaskRowForm {
+    @meta.label 'Title'
+    title
+
+    @meta.label 'Customer'
+    customerName
+}

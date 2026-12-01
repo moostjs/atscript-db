@@ -127,3 +127,16 @@ annotate VxTaskTitles {
     @meta.label 'Secret'
     customerSecret
 }
+
+// An `annotate … as` copy of a thin view (a form's own labels): the fields its
+// block names are the copy's own nodes, yet still the ones the view inherits
+export annotate VxTaskLabels as VxTaskLabelsForm {
+    @meta.label 'Task'
+    title
+
+    @meta.label 'Customer'
+    customerId
+
+    @meta.label 'Secret'
+    customerSecret
+}

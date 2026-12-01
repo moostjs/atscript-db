@@ -75,7 +75,7 @@ A field the view inherits **is** the table's field:
 - **Its indexes stay the table's.** The view has no index or search index over an inherited field. A field the view declares itself keeps its own index annotations — for a search index on a view, where the engine searches the view.
 - Defaults, `@db.onUpdate.*` and the version marker do nothing on reads; a write through a [writable view](./writable-views) goes to the table, which applies them.
 
-An `annotate TaskRow { … }` block may give an inherited field the view's own annotations (another `@meta.label`); the field stays the table's, and the table keeps its own label.
+An `annotate TaskRow { … }` block, or an `annotate TaskRow as TaskRowForm { … }` copy (since 0.1.208), may give an inherited field its own annotations (another `@meta.label`); the field stays the table's, and the table keeps its own label.
 
 **The table's interface-level annotations are not inherited.** `extends` brings fields; annotations written on the table itself — `@db.table`, `@db.space`, `@db.schema`, `@db.depth.limit`, `@meta.label` and the rest — belong to the table alone (Atscript's rule for every `extends`). A view over a table in a named space declares the space again, or it is a model of the default space — in the [model manifest](/sync/model-manifest) and in `@TableController`'s space binding:
 

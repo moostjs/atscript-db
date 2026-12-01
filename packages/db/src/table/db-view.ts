@@ -45,7 +45,7 @@ import {
 } from "./view-read-plan";
 import { readThroughProblems } from "./view-read-through";
 import { isJsonLeafType } from "../shared/derived-rules";
-import { inheritedFromEntry, viewEntryType } from "../shared/view-entry";
+import { inheritedFields, viewEntryType } from "../shared/view-entry";
 import { isViewType, tableNameOf } from "../rel/relation-helpers";
 import type { TViewJsonType } from "../types";
 
@@ -175,12 +175,13 @@ function refType(ref: AtscriptRef): () => TAtscriptAnnotatedType {
 
 /**
  * Where a view field reads from: a field inherited from the entry
- * ({@link inheritedFromEntry}) its own column, else its chain ref, else — on
+ * ({@link inheritedFields}) its own column, else its chain ref, else — on
  * the entry table — the aggregate's field, else the same-named field.
  * `sourceType` is `undefined` for an external view's untyped field (no entry
  * table).
  */
 function viewFieldSource(
+  viewType: TAtscriptAnnotatedType,
   fieldName: string,
   fieldType: TAtscriptAnnotatedType,
   entry: TAtscriptAnnotatedType | undefined,
@@ -190,7 +191,7 @@ function viewFieldSource(
   sourceType?: TAtscriptAnnotatedType;
   sourcePath: string;
 } {
-  if (inheritedFromEntry(entry, fieldName, fieldType)) {
+  if (inheritedFields(viewType).has(fieldName)) {
     return { chained: false, sourceType: entry, sourcePath: fieldName };
   }
   const agg = readViewAgg(fieldType.metadata);
@@ -244,7 +245,7 @@ const sealedViews = new WeakSet<TAtscriptAnnotatedType>();
  *
  * The source is resolved exactly like {@link AtscriptDbView.getViewColumnMappings}
  * does ({@link viewFieldSource}); a source that is itself a view is sealed
- * first. A field inherited from the entry ({@link inheritedFromEntry}) is the
+ * first. A field inherited from the entry ({@link inheritedFields}) is the
  * source itself — its metadata is the entry's, never written here. Runs once
  * per view type, when a view over it is first built.
  */
@@ -256,10 +257,16 @@ function inheritViewFieldSeals(viewType: TAtscriptAnnotatedType): void {
     // A view entry's own fields carry their seals before this view shares them
     if (entry && isViewType(entry)) inheritViewFieldSeals(entry);
     const props = viewType.type.props;
+    const inherited = inheritedFields(viewType);
     for (const [fieldName, fieldType] of props.entries()) {
       if (computeOf(fieldType) !== undefined) continue; // second pass
-      if (inheritedFromEntry(entry, fieldName, fieldType)) continue;
-      const { agg, sourceType, sourcePath } = viewFieldSource(fieldName, fieldType, entry);
+      if (inherited.has(fieldName)) continue;
+      const { agg, sourceType, sourcePath } = viewFieldSource(
+        viewType,
+        fieldName,
+        fieldType,
+        entry,
+      );
       // COUNT(*) reads no field; an external view's untyped field has no source.
       if (agg?.aggField === "*" || !sourceType) continue;
       const source = viewSourceOf(sourceType).type;
@@ -279,7 +286,7 @@ function inheritViewFieldSeals(viewType: TAtscriptAnnotatedType): void {
     // intermediate computed field included); an encrypted operand is
     // rejected — ciphertext cannot be computed.
     for (const [fieldName, fieldType] of props.entries()) {
-      if (inheritedFromEntry(entry, fieldName, fieldType)) continue;
+      if (inherited.has(fieldName)) continue;
       const computed = computedOperands(viewType, fieldName);
       if (!computed) continue;
       const { operands, via } = computed;
@@ -793,9 +800,7 @@ export class AtscriptDbView<
       }
       // A field inherited from the entry reads the entry's column, even one
       // the entry (a view) computes
-      const expr = inheritedFromEntry(entry, fieldName, fieldType)
-        ? undefined
-        : computeOf(fieldType);
+      const expr = inheritedFields(this._type).has(fieldName) ? undefined : computeOf(fieldType);
       if (expr !== undefined) {
         // A computed column reads no source column (validated below)
         mappings.push({
@@ -809,7 +814,12 @@ export class AtscriptDbView<
       }
       // Source: an inherited field's own column, else the chain ref, else the
       // aggregate's field, else the same name on the entry table
-      const { agg, chained, sourceType, sourcePath } = viewFieldSource(fieldName, fieldType, entry);
+      const { agg, chained, sourceType, sourcePath } = viewFieldSource(
+        this._type,
+        fieldName,
+        fieldType,
+        entry,
+      );
       const aggField = agg?.aggField;
       // The one runtime check of the aggregate rules (the compiler reports
       // them too) — renderers rely on it.
