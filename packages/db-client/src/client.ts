@@ -1,17 +1,16 @@
 import { buildUrl } from "@uniqu/url/builder";
 import type {
-  AggregateQuery,
-  AggregateResult,
-  ComputedExpr,
-  NestedAggregateQuery,
-  NestedAggregateResult,
+  AggregateControls,
+  FilterExpr,
+  NestedAggregateControls,
   Uniquery,
   UniqueryControls,
-  ValidGroupBy,
-  ValidNested,
+  UniqueryInsights,
 } from "@uniqu/core";
 import type { TAtscriptAnnotatedType, TSerializedAnnotatedType } from "@atscript/typescript/utils";
 import type {
+  AggregateControlsCheck,
+  AggregateRows,
   TDbActionInfo,
   TDbActionTargetSummary,
   TDbAvailableActions,
@@ -53,6 +52,7 @@ import type {
   RowOf,
   TClientCallOptions,
   TDbQueryTarget,
+  WriteOf,
 } from "./types";
 
 type Own<T> = OwnOf<T>;
@@ -82,19 +82,6 @@ export type SingleInsertOf<T> = [keyof InsertOf<T>] extends [never]
   : InsertOf<T>;
 /** The stored row `insert(row, { returning: true })` answers: the `one()` row shape (over the read model `T`). */
 export type InsertedRow<T> = Response<T, Record<never, never>>;
-/** A two-level aggregate query: one with `controls.$from`. */
-type NestedShape = { controls: { $from: object } };
-/** The compile-time check an aggregate query must pass: two-level or flat. */
-export type AggregateCheck<T, Q> = Q extends NestedShape ? ValidNested<T, Q> : ValidGroupBy<T, Q>;
-/** The rows `aggregate()` answers for query `Q`. */
-export type AggregateRows<
-  T,
-  Q extends AggregateQuery<T> | NestedAggregateQuery<T>,
-> = Q extends NestedShape
-  ? NestedAggregateResult<T, Q>[]
-  : Q["controls"]["$select"] extends readonly (string | ComputedExpr)[]
-    ? AggregateResult<T, Q["controls"]["$select"]>[]
-    : Record<string, unknown>[];
 
 /** A loaded action form: its type and the `$i18n` texts it was served with. */
 interface TLoadedForm {
@@ -123,14 +110,16 @@ interface TLoadedForm {
  * const page = await users.pages({ filter: { active: true } }, 1, 20)
  * ```
  *
- * `W` (since 0.1.205; before: the display-only fields `D`) is the write model,
- * `T` by default: `insert`, `update`, `replace` and `remove` are typed by `W`,
- * every read — rows, `$select`, filter, sort, `$groupBy`, `one()`, action ids,
- * the row `insert(…, { returning: true })` answers — by `T`. A writable view
- * reads through the view and writes its table:
+ * `W` (since 0.1.205; before: the display-only fields `D`) is the write model:
+ * `insert`, `update`, `replace` and `remove` are typed by `W`, every read —
+ * rows, `$select`, filter, sort, `$groupBy`, `one()`, action ids, the row
+ * `insert(…, { returning: true })` answers — by `T`. It defaults to
+ * {@link WriteOf}`<T>` (since 0.1.207; before: `T`): a `@db.view.writable`
+ * view's table, else `T`. A writable view reads through the view and writes its
+ * table with no second argument:
  *
  * ```typescript
- * const tickets = new Client<typeof TicketRow, typeof Ticket>('/api/tickets')
+ * const tickets = new Client<typeof TicketRow>('/api/tickets')
  * const rows = await tickets.query({ controls: { $select: ['title', 'ownerName'] } })
  * await tickets.update({ id: 1, title: 'Renamed' }) // typed by Ticket
  * ```
@@ -143,7 +132,7 @@ interface TLoadedForm {
  */
 export class Client<
   T extends AtscriptClientShape = AtscriptClientShape,
-  W extends AtscriptClientShape = T,
+  W extends AtscriptClientShape = WriteOf<T>,
   O extends TClientCallOptions = TClientCallOptions,
 > {
   private readonly _path: string;
@@ -233,11 +222,23 @@ export class Client<
    * - a query with `controls.$from` is a two-level aggregate: `$from` groups the filtered
    *   rows, the root controls aggregate its rows and name its columns (its `$groupBy`
    *   keys and aliases) — typed by `ValidNested`, rows by `NestedAggregateResult`.
+   *
+   * Since 0.1.207 the type parameter is the controls (`C`): the `filter` is typed by `T`'s
+   * fields — relation predicates (`$some` / `$none` / …) included — so a misspelled filter
+   * field fails to compile; a flat query's `$sort` keys must be `$groupBy` keys or `$select`
+   * fields / aliases (`ValidAggSort`); `sum` / `avg` of a decimal is typed `string` (the
+   * server answers a decimal string). The check and the rows are `@atscript/db`'s
+   * `AggregateCheck` / `AggregateRows` (re-exported here). A query built at runtime (a
+   * value typed `AggregateQuery`) is passed with a cast (`query as never`).
    */
-  async aggregate<const Q extends AggregateQuery<Own<T>> | NestedAggregateQuery<Own<T>>>(
-    query: Q & AggregateCheck<Own<T>, Q>,
+  async aggregate<const C extends AggregateControls<Own<T>> | NestedAggregateControls<Own<T>>>(
+    query: {
+      filter?: FilterExpr<Own<T>, Nav<T>>;
+      controls: C & AggregateControlsCheck<Own<T>, C>;
+      insights?: UniqueryInsights;
+    },
     opts?: O,
-  ): Promise<AggregateRows<Own<T>, Q>> {
+  ): Promise<AggregateRows<Own<T>, { controls: C }>> {
     return this._get("query", query as unknown as Uniquery, opts?.signal) as Promise<any>;
   }
 

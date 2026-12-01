@@ -1,6 +1,5 @@
 import {
   NESTED_STAGE_CONTROLS,
-  isAggregateExpr,
   resolveAlias,
   resolveNested,
   type AggregateQuery,
@@ -12,7 +11,12 @@ import {
 import { DbError, invalidQuery } from "../db-error";
 import type { TDbFieldMeta } from "../types";
 import type { TableMetadata } from "../table/table-metadata";
-import { SOURCE_VALUE_FNS, SUPPORTED_AGGREGATE_FNS } from "./aggregate-fns";
+import {
+  SUPPORTED_AGGREGATE_FNS,
+  numericAliases,
+  numericKind,
+  valueSourceField,
+} from "./aggregate-fns";
 import {
   isBucketableField,
   isJsonValueField,
@@ -135,14 +139,23 @@ export function innerAggregateQuery(query: NestedAggregateQuery): AggregateQuery
 /**
  * What an inner column holds, for the outer level's schema rules: a plain
  * `$groupBy` key reads its field; a `min` / `max` / `first` / `last` its
- * source field's value. Other columns (counts, sums, expressions, bucket
- * labels) have no field.
+ * source field's value, and so does a `sum` / `avg` of a decimal field (a
+ * decimal, since 0.1.207). Other columns (counts, number sums, expressions,
+ * bucket labels) have no field.
  */
 export interface TInnerColumnSource {
   /** `key` — a plain inner `$groupBy` field; `computed` — an inner alias (buckets included). */
   kind: "key" | "computed";
   /** The field whose values the column holds, when it holds one field's values. */
   fd?: TDbFieldMeta;
+  /**
+   * The column holds numbers — a number field's values, a count, a sum, an
+   * average, an expression, a `min` / `max` of a decimal (since 0.1.207): a
+   * condition's comparand of an inner alias holding them is a number. A
+   * decimal key and a `first` / `last` of a decimal hold the stored value
+   * (MongoDB and the memory adapter keep a decimal as its text).
+   */
+  numeric?: true;
 }
 
 /**
@@ -158,20 +171,27 @@ export function innerColumnSources(
   const out = new Map<string, TInnerColumnSource>();
   const select = Array.isArray(stage.$select) ? (stage.$select as unknown[]) : [];
   const computed = new Map<string, TInnerColumnSource>();
+  const fieldOf = (field: string) => meta.descriptorByPath.get(field);
+  const numeric = numericAliases(select, (field) => numericKind(fieldOf(field)));
   for (const item of select) {
     if (item === null || typeof item !== "object") continue;
     const alias = resolveAlias(item as never) as unknown;
     if (typeof alias !== "string" || !alias) continue;
-    const fd =
-      isAggregateExpr(item) && SOURCE_VALUE_FNS.has(item.$fn) && typeof item.$field === "string"
-        ? meta.descriptorByPath.get(item.$field)
-        : undefined;
-    computed.set(alias, fd ? { kind: "computed", fd } : { kind: "computed" });
+    const fd = valueSourceField(item, fieldOf);
+    computed.set(alias, {
+      kind: "computed",
+      ...(fd && { fd }),
+      ...(numeric.has(alias) && { numeric: true as const }),
+    });
   }
   for (const key of Array.isArray(stage.$groupBy) ? (stage.$groupBy as unknown[]) : []) {
     if (typeof key !== "string" || computed.has(key) || out.has(key)) continue;
-    const fd = meta.descriptorByPath.get(key);
-    out.set(key, fd ? { kind: "key", fd } : { kind: "key" });
+    const fd = fieldOf(key);
+    out.set(key, {
+      kind: "key",
+      ...(fd && { fd }),
+      ...(numericKind(fd) === "number" && { numeric: true as const }),
+    });
   }
   for (const [name, source] of computed) out.set(name, source);
   return out;

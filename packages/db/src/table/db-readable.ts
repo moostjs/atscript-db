@@ -16,14 +16,17 @@ import {
 } from "@atscript/typescript/utils";
 
 import type {
+  AggregateControls,
   AggregateFn,
   AggregateQuery,
   BucketUnit,
   ComparisonOp,
   FilterExpr,
+  NestedAggregateControls,
   NestedAggregateQuery,
   ResolvedRowOrderKey,
   UniqueryControls,
+  UniqueryInsights,
   Uniquery,
   WithRelation,
 } from "@uniqu/core";
@@ -52,7 +55,8 @@ import type {
   TTableResolver,
   TWriteTableResolver,
 } from "../types";
-import { SOURCE_VALUE_FNS, isFirstLast } from "../query/aggregate-fns";
+import { isFirstLast, valueSourceField } from "../query/aggregate-fns";
+import type { AggregateControlsCheck, AggregateOwn, AggregateRows } from "../query/aggregate-types";
 import { TableMetadata } from "./table-metadata";
 import {
   type FieldMappingStrategy,
@@ -147,25 +151,57 @@ type ExtractWith<Q> = Q extends { controls: { $with: ReadonlyArray<infer E> } }
       : never
   : never;
 
+/** The top-level field of a `$select` path: `"address.city"` → `"address"`. */
+type TopName<S extends string> = S extends `${infer H}.${string}` ? H : S;
+
+/**
+ * The top-level field names a literal `$select` array of `Q` keeps (since
+ * 0.1.207); `never` (no narrowing) for no `$select`, the object form, an empty
+ * array or a non-literal one (`string[]`).
+ */
+type SelectNames<Q> = Q extends { controls: { $select: ReadonlyArray<infer E> } }
+  ? string extends Extract<E, string>
+    ? never
+    : TopName<Extract<E, string>>
+  : never;
+
+/**
+ * The row `R` narrowed to the fields a literal `$select` of `Q` keeps, plus its
+ * `$with` relations. An untyped row (`unknown` / `any`) stays as it is.
+ */
+type BySelect<R, Q> = [SelectNames<Q>] extends [never]
+  ? R
+  : unknown extends R
+    ? R
+    : Pick<R, (SelectNames<Q> | ExtractWith<Q>) & keyof R>;
+
 /**
  * Computes the response type for a query:
  * - Strips all nav props from the base DataType
  * - Adds back only the nav props requested via `$with`
+ * - Keeps only the fields a literal `$select` array names (since 0.1.207; a
+ *   dotted path keeps its top-level field whole)
  *
  * When no `$with` is provided, result is `Omit<DataType, keyof NavType>`.
  * When `$with: [{ name: 'author' }]`, result includes `author` from DataType.
+ * When `$select: ['id', 'name']`, result is `Pick<…, 'id' | 'name'>` — the
+ * object form (`{ a: 1 }` / `{ a: 0 }`), an empty or a non-literal array keep
+ * every field.
  * When the query type is not a literal (e.g. a variable typed as `Uniquery`),
  * falls back to `DataType` (all nav props optional, as declared).
  */
-export type DbResponse<Data, Nav, Q> = [keyof Nav] extends [never]
-  ? Data
-  : // `NavPropsOf<T>` falls back to `Record<string, never>` for tables without
-    // any declared nav props. Its `keyof` is `string`, which would cause
-    // `Omit<Data, string>` to strip every field. Detect that index-signature-only
-    // shape and treat it as "no nav props".
-    string extends keyof Nav
+export type DbResponse<Data, Nav, Q> = BySelect<
+  [keyof Nav] extends [never]
     ? Data
-    : Omit<Data, keyof Nav & string> & Pick<Data, ExtractWith<Q> & keyof Data & string>;
+    : // `NavPropsOf<T>` falls back to `Record<string, never>` for tables without
+      // any declared nav props. Its `keyof` is `string`, which would cause
+      // `Omit<Data, string>` to strip every field. Detect that index-signature-only
+      // shape and treat it as "no nav props".
+      string extends keyof Nav
+      ? Data
+      : Omit<Data, keyof Nav & string> & Pick<Data, ExtractWith<Q> & keyof Data & string>,
+  Q
+>;
 
 /**
  * Resolves the design type from an annotated type.
@@ -1695,14 +1731,34 @@ export class AtscriptDbReadable<
    * the inner level is validated as a standalone grouped query over the
    * filter, then uniqu's `resolveNested` resolves both levels; the outer
    * level reads inner columns only. Needs `supportsNestedAggregates()`
-   * (`AGG_NESTED_NOT_SUPPORTED`). The parameter accepts a
-   * `NestedAggregateQuery` at the type level since 0.1.177 (the runtime ran
-   * it since 0.1.168); rows are untyped for both shapes.
+   * (`AGG_NESTED_NOT_SUPPORTED`).
+   *
+   * Typed since 0.1.207 (like the db-client's): the filter by the table's
+   * fields, the controls by `AggregateCheck`, the rows by `AggregateRows`. An
+   * untyped table accepts any field; a query built at runtime is passed with a
+   * cast (`query as never`) and answers plain rows.
    *
    * Translates field names, delegates to adapter.aggregate(),
    * then reverse-maps and applies fromStorage formatters on results.
    */
-  public async aggregate(
+  public aggregate<
+    const C extends
+      | AggregateControls<AggregateOwn<OwnProps>>
+      | NestedAggregateControls<AggregateOwn<OwnProps>>,
+  >(query: {
+    filter?: FilterExpr<AggregateOwn<OwnProps>, NavType>;
+    controls: C & AggregateControlsCheck<AggregateOwn<OwnProps>, C>;
+    insights?: UniqueryInsights;
+  }): Promise<
+    unknown extends DataType
+      ? Array<Record<string, any>>
+      : AggregateRows<AggregateOwn<OwnProps>, { controls: C }>
+  > {
+    return this._aggregate(query as unknown as AggregateQuery | NestedAggregateQuery) as never;
+  }
+
+  /** {@link aggregate} over an untyped query. */
+  private async _aggregate(
     query: AggregateQuery | NestedAggregateQuery,
   ): Promise<Array<Record<string, unknown>>> {
     this._ensureBuilt();
@@ -1753,8 +1809,8 @@ export class AtscriptDbReadable<
    * (`aliases`) kept out of the column path: an alias named like a column
    * (`count(*):paid` next to a boolean `paid`, an alias equal to a renamed
    * column's physical name) is the alias's value, never formatted, coerced or
-   * renamed as that column. `aliasFields` (a `min` / `max` / `first` / `last`
-   * of a boolean or decimal field) are coerced like their field after.
+   * renamed as that column. `aliasFields` ({@link _aliasFields}) are coerced
+   * like their field after.
    */
   private _fromAggregateRead(
     rows: Record<string, unknown>[],
@@ -1955,17 +2011,22 @@ export class AtscriptDbReadable<
       resolution,
     );
     const results = await this.adapter.aggregate(dbQuery);
-    // The outer computed columns, and outer keys that are inner computed columns, are no table columns.
+    // The outer computed columns, and outer keys that are inner computed columns, are no table
+    // columns: such a key is coerced like the field whose values it holds (an inner `max` of a
+    // boolean, a `sum` of a decimal), as the outer aggregates over it are.
     const aliases = computedAliases(outer.controls.$select);
-    for (const key of outer.controls.$groupBy) {
-      if (columns.get(key)?.kind === "computed") aliases.add(key);
-    }
-    return this._fromAggregateRead(
-      results,
-      outer.controls,
-      this._aliasFields(outer.controls.$select, (field) => columns.get(field)?.fd),
-      aliases,
+    const aliasFields = this._aliasFields(
+      outer.controls.$select,
+      (field) => columns.get(field)?.fd,
     );
+    for (const key of outer.controls.$groupBy) {
+      const source = columns.get(key);
+      if (source?.kind !== "computed") continue;
+      aliases.add(key);
+      const type = source.fd?.designType;
+      if (type === "boolean" || type === "decimal") aliasFields.set(key, source.fd!);
+    }
+    return this._fromAggregateRead(results, outer.controls, aliasFields, aliases);
   }
 
   /**
@@ -1993,11 +2054,12 @@ export class AtscriptDbReadable<
   }
 
   /**
-   * The computed aliases of one source field that is a boolean or a decimal —
-   * `min` / `max` / `first` / `last` — with that field's descriptor: the
-   * aggregate row's value is coerced like the column's own on read. `fdOf`
-   * names the source (a table field; an inner column at the outer level of a
-   * two-level aggregate).
+   * The computed aliases of one source field whose value reads back typed —
+   * `min` / `max` / `first` / `last` of a boolean or a decimal, and `sum` /
+   * `avg` of a decimal (since 0.1.207) — with that field's descriptor: the
+   * aggregate row's value is coerced like the column's own on read (a decimal
+   * is a string on every adapter). `fdOf` names the source (a table field; an
+   * inner column at the outer level of a two-level aggregate).
    */
   private _aliasFields(
     select: AggregateQuery["controls"]["$select"],
@@ -2006,10 +2068,9 @@ export class AtscriptDbReadable<
   ): Map<string, TDbFieldMeta> {
     const out = new Map<string, TDbFieldMeta>();
     for (const item of (select ?? []) as unknown[]) {
-      if (!isAggregateExpr(item) || !SOURCE_VALUE_FNS.has(item.$fn)) continue;
-      const fd = typeof item.$field === "string" ? fdOf(item.$field) : undefined;
-      if (fd && (fd.designType === "boolean" || fd.designType === "decimal")) {
-        out.set(resolveAlias(item), fd);
+      const fd = valueSourceField(item, fdOf);
+      if (fd?.designType === "boolean" || fd?.designType === "decimal") {
+        out.set(resolveAlias(item as never), fd);
       }
     }
     return out;

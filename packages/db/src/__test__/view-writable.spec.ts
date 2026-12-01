@@ -5,8 +5,12 @@ import { build } from "@atscript/core";
 import { tsPlugin } from "@atscript/typescript";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { AtscriptDbView, DbSpace, writableViewReadOnlyFields } from "../index";
-import { serializeMetaType } from "../meta";
+import { AtscriptDbView, DbSpace, viewEntryType, writableViewReadOnlyFields } from "../index";
+import {
+  serializeMetaType,
+  viewEntryType as metaViewEntryType,
+  writableViewReadOnlyFields as metaReadOnlyFields,
+} from "../meta";
 import { planSchema } from "../sync";
 import dbPlugin from "../plugin";
 import { MockAdapter, NestedMockAdapter, prepareFixtures } from "./test-utils";
@@ -370,6 +374,13 @@ describe("a writable view's served type (/meta)", () => {
     expect([...writableViewReadOnlyFields(fx.VwCodedRows)]).toEqual(["badge"]);
     expect(writableViewReadOnlyFields(fx.VwExplicitRows).size).toBe(0);
     expect(writableViewReadOnlyFields(fx.VwTask).size).toBe(0);
+  });
+
+  it("the browser-safe @atscript/db/meta entry exports the same helpers (a client marks the fields itself)", () => {
+    expect(metaReadOnlyFields).toBe(writableViewReadOnlyFields);
+    expect(metaViewEntryType).toBe(viewEntryType);
+    expect(viewEntryType(fx.VwTaskRow)).toBe(fx.VwTask);
+    expect(viewEntryType(fx.VwTask)).toBeUndefined();
   });
 
   it("serves its own fields with @meta.readonly and the table's fields as the table's props", () => {

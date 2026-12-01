@@ -6,7 +6,7 @@ import { tsPlugin } from "@atscript/typescript";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { DbSpace } from "../index";
-import { planHostSelect, serializeMetaType } from "../meta";
+import { hostComputeInputs, planHostSelect, serializeMetaType } from "../meta";
 import type { THostComputeFn, THostSelectSource } from "../meta";
 import dbPlugin from "../plugin";
 import { resolveViewSource } from "../table/view-source";
@@ -375,6 +375,14 @@ describe("@db.compute.host — runtime metadata", () => {
     for (const name of ["ownerName", "summary", "quote"]) {
       expect(rows.ignoredFields.has(name), name).toBe(true);
     }
+  });
+
+  it("hostComputeInputs (browser-safe, @atscript/db/meta) reads the inputs from the metadata value", () => {
+    const inputs = (name: string) =>
+      hostComputeInputs(fx.VhTaskRow.type.props.get(name).metadata.get("db.compute.host"));
+    expect(inputs("ownerName")).toEqual(["ownerId"]);
+    expect(inputs("summary")).toEqual(["status", "title"]);
+    expect(inputs("quote")).toEqual([]);
   });
 
   it("the descriptor carries hostComputed.inputs; no column, SELECT or view mapping", () => {

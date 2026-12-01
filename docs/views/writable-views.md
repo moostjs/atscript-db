@@ -110,6 +110,10 @@ View "ticket_rows" cannot be its table's read model (@db.view.writable): the joi
 
 `db.getView(TicketRow)` throws this message, schema sync reports it as a [pre-flight refusal](/sync/#pre-flight-refusals), and the controller does not boot.
 
+## Typing
+
+The compiled view names its table: since `@atscript/typescript` 0.2.30 the generated class of a `@db.view.writable` view declares the type-only `static __write: typeof Ticket` (it does not exist at run time). The [HTTP client](/http/client#write-model) reads it — `Client<typeof TicketRow>` types its reads by the view and its writes by `Ticket`. A type that extends a writable view inherits the member, as it does the other generated statics.
+
 ## Identity
 
 A writable view's rows are its table's rows, so the view takes the table's identity: its primary key, its unique keys and its `preferredId` (`@db.table.preferredId.uniqueIndex`) are the table's. `GET /one?code=T-1` and `DELETE ?code=T-1` address the view's rows like the table's. A view without the marker keeps its own identity — nothing proves its rows are the table's.
@@ -125,7 +129,7 @@ A writable view's rows are its table's rows, so the view takes the table's ident
 | `viewEntryType(type)`              | The `@db.view.for` type of a managed view type; `undefined` for a table or an external view                                                                       |
 | `writableViewReadOnlyFields(type)` | The read-only fields of a `@db.view.writable` view type — the top-level fields it declares itself. Empty for any other type                                       |
 
-`viewEntryType` and `writableViewReadOnlyFields` are exported from `@atscript/db`. A view has no write methods: write through `view.entryTable` (or `db.getTable(Ticket)`):
+`viewEntryType` and `writableViewReadOnlyFields` are exported from `@atscript/db`, and since 0.1.207 from the browser-safe `@atscript/db/meta` too — a client that holds the compiled view type can mark its own fields read-only without asking the server. A view has no write methods: write through `view.entryTable` (or `db.getTable(Ticket)`):
 
 ```typescript
 import { writableViewReadOnlyFields } from "@atscript/db";
@@ -160,4 +164,4 @@ await tickets.insertOne({ ...copy, code: "T-1-copy" });
 - [Writable Views over HTTP](/http/writable-views) — the combined controller
 - [Thin views](./#thin-views) — `extends` the entry table
 - [Host-Computed Fields](./host-computed) — view fields the host fills
-- [`Client<T, W>`](/http/client#write-model) — typed reads by the view, writes by the table
+- [`Client<T, W>`](/http/client#write-model) — `Client<typeof TicketRow>` reads by the view, writes by the table

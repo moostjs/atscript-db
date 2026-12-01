@@ -930,9 +930,12 @@ function bsonPresentTypes(designType?: string): string | string[] {
       // ObjectId. Match both so neither representation escapes the constraint.
       return ["objectId", "string"];
     case "number":
-    case "decimal":
       // The "number" alias matches int, long, double, and decimal.
       return "number";
+    case "decimal":
+      // A decimal is stored as its text (until 0.1.207 this was "number",
+      // which matched no stored value: the index held no row, enforced nothing).
+      return "string";
     case "boolean":
       return "bool";
     default:

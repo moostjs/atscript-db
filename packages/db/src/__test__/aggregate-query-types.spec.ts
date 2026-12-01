@@ -2,27 +2,40 @@ import { describe, it, expectTypeOf } from "vite-plus/test";
 
 import type {
   AggregateQuery,
+  AtscriptDbReadable,
   NestedAggregateQuery,
   NestedAggregateResult,
   StageRow,
 } from "../index";
 import type { AggregateStage, NestedAggregateControls, ValidNested } from "../agg";
 import type { AtscriptDbTable } from "../table/db-table";
-import type { AggOrders } from "./fixtures/agg-orders.as";
+import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
+import type { AggOrders, AggPages } from "./fixtures/agg-orders.as";
+import type { ExprIssue } from "./fixtures/agg-exprs.as";
+import type { RfTicket } from "./fixtures/rel-filter.as";
 
-// Since 0.1.177 `aggregate()` accepts a two-level query (`controls.$from`) at
-// the type level. The runtime has run them since 0.1.168, but the parameter
-// was `AggregateQuery`, whose `$from?: never` rejected every nested literal —
-// the documented call did not compile without a cast. The parameter is the
-// union (not overloads: a value typed as the union must fit too). Rows stay
-// untyped for both shapes. Calls sit behind `Math.random() > 2`: type-checked
-// (by the type-aware lint), never run.
+// `aggregate()` is typed since 0.1.207, like the db-client's: the filter by the
+// table's fields (relation predicates included), `$groupBy` / `$sort` / the
+// `$select` fields by `AggregateCheck`, and the rows by `AggregateRows`. It
+// accepts a two-level query (`controls.$from`) at the type level since 0.1.177.
+// Calls sit behind `Math.random() > 2`: type-checked (by the type-aware lint),
+// never run.
 
 declare const orders: AtscriptDbTable<typeof AggOrders>;
+declare const pages: AtscriptDbTable<typeof AggPages>;
+declare const issues: AtscriptDbTable<typeof ExprIssue>;
+declare const tickets: AtscriptDbTable<typeof RfTicket>;
+declare const untyped: AtscriptDbTable;
 
 type Rows = Array<Record<string, unknown>>;
 
-/** A caller's own typed two-level signature — the one uniqu documents (the db-client's `aggregate()` uses it). */
+/** Generic code widening a typed readable — the return type of `aggregate()` must not block it. */
+function widen<T extends TAtscriptAnnotatedType>(readable: AtscriptDbReadable<T>) {
+  const wide: AtscriptDbReadable<any> = readable;
+  return wide;
+}
+
+/** A caller's own typed two-level signature — the one uniqu documents. */
 declare function typed<const Q extends NestedAggregateQuery<AggOrders>>(
   query: Q & ValidNested<AggOrders, Q>,
 ): {
@@ -31,13 +44,127 @@ declare function typed<const Q extends NestedAggregateQuery<AggOrders>>(
 };
 
 describe("aggregate() query typing", () => {
-  it("accepts the documented two-level query without a cast", async () => {
+  it("types the rows of a flat query: $groupBy fields keep their type, aggregates are numbers", async () => {
+    if (Math.random() > 2) {
+      const rows = await orders.aggregate({
+        filter: { status: "paid" },
+        controls: {
+          $groupBy: ["region"],
+          $select: [
+            "region",
+            { $fn: "sum", $field: "amount", $as: "total" },
+            { $fn: "count", $field: "*" },
+          ],
+          $sort: { total: -1, region: 1, count_star: -1 },
+        },
+      });
+      expectTypeOf(rows[0]!.region).toEqualTypeOf<string>();
+      expectTypeOf(rows[0]!.total).toEqualTypeOf<number>();
+      expectTypeOf(rows[0]!.count_star).toEqualTypeOf<number>();
+      // @ts-expect-error a misspelled alias is not a row field
+      void rows[0]!.totl;
+      // @ts-expect-error a field neither grouped nor selected is not a row field
+      void rows[0]!.status;
+    }
+  });
+
+  it("types a sum / avg of a decimal as a string (the value every adapter answers)", async () => {
+    if (Math.random() > 2) {
+      const rows = await issues.aggregate({
+        controls: {
+          $groupBy: ["status"],
+          $select: [
+            "status",
+            { $fn: "sum", $field: "cost", $as: "spent" },
+            { $fn: "avg", $field: "cost", $as: "avgCost" },
+            { $fn: "sum", $field: "price", $as: "revenue" },
+            { $fn: "max", $field: "cost", $as: "top" },
+          ],
+        },
+      });
+      expectTypeOf(rows[0]!.spent).toEqualTypeOf<string>();
+      expectTypeOf(rows[0]!.avgCost).toEqualTypeOf<string>();
+      expectTypeOf(rows[0]!.top).toEqualTypeOf<string>();
+      expectTypeOf(rows[0]!.revenue).toEqualTypeOf<number>();
+    }
+  });
+
+  it("nests a dotted $groupBy field in the row, like every adapter returns it; aliases stay flat", async () => {
+    if (Math.random() > 2) {
+      const rows = await pages.aggregate({
+        controls: {
+          $groupBy: ["stats.views", "title"],
+          $select: ["stats.views", "title", { $fn: "sum", $field: "stats.views", $as: "v" }],
+          $sort: { "stats.views": -1, v: 1 },
+        },
+      });
+      expectTypeOf(rows[0]!).toEqualTypeOf<{
+        title: string;
+        v: number;
+        stats: { views: number };
+      }>();
+      // @ts-expect-error the dotted path is no key of the row
+      void rows[0]!["stats.views"];
+
+      const outer = await pages.aggregate({
+        controls: {
+          $from: {
+            $groupBy: ["stats.views", "title"],
+            $select: [{ $fn: "count", $field: "*", $as: "n" }],
+          },
+          $groupBy: ["stats.views"],
+          $select: ["stats.views", { $fn: "sum", $field: "n", $as: "total" }],
+        },
+      });
+      expectTypeOf(outer[0]!).toEqualTypeOf<{ total: number; stats: { views: number } }>();
+    }
+  });
+
+  it("rejects a misspelled filter field, $groupBy entry, $field and $sort key", () => {
+    if (Math.random() > 2) {
+      void orders.aggregate({
+        // @ts-expect-error "statu" is not a field
+        filter: { statu: "paid" },
+        controls: { $groupBy: ["region"], $select: ["region"] },
+      });
+      // @ts-expect-error "regoin" is not a field
+      void orders.aggregate({ controls: { $groupBy: ["regoin"] } });
+      void orders.aggregate({
+        // @ts-expect-error "amont" is not a field
+        controls: { $groupBy: ["region"], $select: [{ $fn: "sum", $field: "amont" }] },
+      });
+      void orders.aggregate({
+        controls: {
+          $groupBy: ["region"],
+          $select: ["region", { $fn: "count", $field: "*", $as: "n" }],
+          // @ts-expect-error "nn" is neither a $groupBy key nor a $select alias
+          $sort: { nn: -1 },
+        },
+      });
+    }
+  });
+
+  it("accepts a relation predicate in the filter, and checks the fields inside it", () => {
+    if (Math.random() > 2) {
+      void tickets.aggregate({
+        filter: { issues: { $some: { title: "crash" } } },
+        controls: { $groupBy: ["status"], $select: ["status", { $fn: "count", $field: "*" }] },
+      });
+      void tickets.aggregate({
+        // @ts-expect-error "titel" is not a field of the related issue
+        filter: { issues: { $some: { titel: "crash" } } },
+        controls: { $groupBy: ["status"] },
+      });
+    }
+  });
+
+  it("types the documented two-level query: inner columns, outer aliases", async () => {
     if (Math.random() > 2) {
       const spend = await orders.aggregate({
         filter: { status: "paid" },
         controls: {
           $from: {
-            $groupBy: ["region", "customerId"],
+            $groupBy: ["region", "name"],
             $select: [
               { $fn: "sum", $field: "amount", $as: "spent" },
               { $fn: "count", $field: "*", $as: "orders" },
@@ -53,47 +180,58 @@ describe("aggregate() query typing", () => {
           $sort: { avgSpent: -1 },
         },
       });
-      expectTypeOf(spend).toEqualTypeOf<Rows>();
+      expectTypeOf(spend[0]!.region).toEqualTypeOf<string>();
+      expectTypeOf(spend[0]!.avgSpent).toEqualTypeOf<number>();
+      expectTypeOf(spend[0]!.returning).toEqualTypeOf<number>();
+      void orders.aggregate({
+        controls: {
+          $from: { $groupBy: ["region"] },
+          // @ts-expect-error "status" is a table field, not an inner column
+          $select: ["status"],
+        },
+      });
     }
   });
 
-  it("accepts a two-level query without an outer $groupBy (one row over all inner rows)", () => {
+  it("accepts a two-level query without an outer $groupBy (one row over all inner rows)", async () => {
     if (Math.random() > 2) {
-      void orders.aggregate({
+      const rows = await orders.aggregate({
         filter: {},
         controls: {
           $from: { $groupBy: ["region"], $select: [{ $fn: "sum", $field: "amount", $as: "t" }] },
           $select: [{ $fn: "avg", $field: "t", $as: "avgTotal" }],
         },
       });
+      expectTypeOf(rows[0]!.avgTotal).toEqualTypeOf<number>();
     }
   });
 
-  it("still accepts a flat grouped query", async () => {
+  it("an untyped table accepts any field and answers plain rows", async () => {
     if (Math.random() > 2) {
-      const rows = await orders.aggregate({
-        filter: { status: "paid" },
-        controls: { $groupBy: ["region"], $select: ["region", { $fn: "sum", $field: "amount" }] },
+      const rows = await untyped.aggregate({
+        filter: { anything: 1 },
+        controls: { $groupBy: ["anything"], $select: ["anything", { $fn: "sum", $field: "x" }] },
       });
-      expectTypeOf(rows).toEqualTypeOf<Rows>();
+      expectTypeOf(rows).toEqualTypeOf<Array<Record<string, any>>>();
     }
   });
 
-  it("accepts a value typed as the union, and the re-exported nested types", async () => {
+  it("a query built at runtime is passed with a cast, and answers plain rows", async () => {
     if (Math.random() > 2) {
       const dynamic = {} as AggregateQuery | NestedAggregateQuery;
-      expectTypeOf(await orders.aggregate(dynamic)).toEqualTypeOf<Rows>();
+      // @ts-expect-error an untyped query does not fit a typed table's signature
+      void orders.aggregate(dynamic);
+      expectTypeOf(await orders.aggregate(dynamic as never)).toEqualTypeOf<Rows>();
 
       const stage = {
         $groupBy: ["region"],
         $select: [{ $fn: "sum", $field: "amount", $as: "t" }],
       } satisfies AggregateStage<AggOrders>;
-      const controls: NestedAggregateControls = { $from: stage, $groupBy: [] };
-      const nested = {
-        controls: { $from: stage, $select: ["region"] },
-      } satisfies NestedAggregateQuery;
+      // A typed but non-literal `$groupBy` (`string[]`) cannot be checked either: same cast.
+      const controls: NestedAggregateControls<AggOrders> = { $from: stage, $groupBy: [] };
+      // @ts-expect-error the inner `$groupBy` is not a literal tuple
       void orders.aggregate({ controls });
-      expectTypeOf(await orders.aggregate(nested)).toEqualTypeOf<Rows>();
+      expectTypeOf(await orders.aggregate({ controls } as never)).toEqualTypeOf<Rows>();
     }
   });
 
@@ -108,13 +246,6 @@ describe("aggregate() query typing", () => {
       expectTypeOf(rows[0]!.region).toEqualTypeOf<string>();
       expectTypeOf(rows[0]!.avgT).toEqualTypeOf<number>();
       expectTypeOf(inner).toEqualTypeOf<{ t: number; region: string }>();
-      typed({
-        controls: {
-          $from: { $groupBy: ["region"] },
-          // @ts-expect-error "status" is a table field, not an inner column
-          $select: ["status"],
-        },
-      });
     }
   });
 
@@ -130,5 +261,10 @@ describe("aggregate() query typing", () => {
       // @ts-expect-error a two-level query loads no relations
       void orders.aggregate({ controls: { $from: inner, $with: [{ name: "x" }] } });
     }
+  });
+
+  it("a typed readable stays assignable to AtscriptDbReadable<any>", () => {
+    expectTypeOf<typeof orders>().toMatchTypeOf<AtscriptDbReadable<any>>();
+    expectTypeOf(widen).toBeFunction();
   });
 });

@@ -2,7 +2,12 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vite-plus/test";
 import { DbError, DbSpace } from "@atscript/db";
 import { syncSchema } from "@atscript/db/sync";
 
-import { AE_ROWS, defineAggregateExprCases } from "../../../db/test-kit/aggregate-expr-cases";
+import {
+  AE_ROWS,
+  LEDGER_ROWS,
+  defineAggregateExprCases,
+  defineDecimalAggregateCases,
+} from "../../../db/test-kit/aggregate-expr-cases";
 import { PostgresAdapter } from "../postgres-adapter";
 import { PgDriver } from "../pg-driver";
 import { prepareFixtures } from "./test-utils";
@@ -46,9 +51,16 @@ describe.skipIf(!reachable)("[postgres live] aggregate arithmetic and first / la
     fx = await import("./fixtures/agg-expr.as");
     driver = new PgDriver({ connectionString: await recreatePgDatabase(DB) });
     space = new DbSpace(() => new PostgresAdapter(driver));
-    const result = await syncSchema(space, [fx.AeIssue, fx.AeRef, fx.AeArray]);
+    const result = await syncSchema(space, [
+      fx.AeIssue,
+      fx.AeRef,
+      fx.AeArray,
+      fx.AeLedger,
+      fx.AeLedgerTotals,
+    ]);
     expect(result.status).toBe("synced");
     await (issues() as any).insertMany(AE_ROWS);
+    await (space.getTable(fx.AeLedger) as any).insertMany(LEDGER_ROWS);
   });
 
   afterAll(async () => {
@@ -57,6 +69,11 @@ describe.skipIf(!reachable)("[postgres live] aggregate arithmetic and first / la
   });
 
   defineAggregateExprCases("PostgreSQL", issues);
+  defineDecimalAggregateCases(
+    "PostgreSQL",
+    () => space.getTable(fx.AeLedger) as never,
+    () => space.getView(fx.AeLedgerTotals) as never,
+  );
 
   describe("first / last over a type without MIN", () => {
     it("a uuid column renders through a type-agnostic pick", async () => {

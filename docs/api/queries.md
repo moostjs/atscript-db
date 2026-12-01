@@ -469,7 +469,7 @@ These core limits count every predicate of the filter, server-added ones include
 
 ### Typing
 
-Typed filters accept a predicate on navigation keys only: `{ ticket: { $some: … } }` type-checks, `{ title: { $some: {} } }` and unknown keys do not. The operand of a relation to an `.as` type is not typed field by field (`Record<string, unknown>`) — it is validated at run time.
+Typed filters accept a predicate on navigation keys only: `{ ticket: { $some: … } }` type-checks, `{ title: { $some: {} } }` and unknown keys do not. The operand is a filter on the related table, typed field by field — `{ ticket: { $some: { statsu: "open" } } }` does not compile — with models compiled by `@atscript/typescript` 0.2.30 or later; with an older compiler it is `Record<string, unknown>`, validated at run time only. The same goes for the `controls` of a [`$with`](/relations/loading) entry (`$select`, `$sort`, a nested `$with`).
 
 ## Query Controls
 
@@ -586,6 +586,16 @@ controls: {
 // Includes contact.email, contact.phone, etc.
 ```
 
+A literal include array narrows the row type to the listed fields (since 0.1.207), plus the [`$with`](/relations/loading) relations; a dotted path keeps its top-level field whole:
+
+```typescript
+const rows = await users.findMany({ controls: { $select: ["id", "name"] } });
+rows[0].name; // string
+rows[0].email; // ✗ type error — not selected
+```
+
+The exclusion form, an empty array and an array typed `string[]` keep the full row type. Primary keys are not added: a field you did not list is not in the row type, even where a backend returns it.
+
 ::: info Computed entries
 An include array can also carry aggregate entries (`{ $fn: 'sum', $field: 'amount' }`) and [calendar buckets](/api/calendar-buckets) (`{ $bucket: 'week', $field: 'createdAt' }`). Both belong to grouped queries — see [Grouped Queries](/api/aggregation). Any other non-string entry is rejected with `INVALID_QUERY` (`Unsupported $select entry at index i`) since 0.1.132; earlier versions dropped it silently.
 :::
@@ -600,7 +610,7 @@ Use `findManyWithCount()` to get both data and total count in one call — see [
 
 ## Type-Safe Generics
 
-Queries are fully typed. `findOne` and `findMany` accept a `Uniquery<OwnProps, NavType>` that constrains filter fields to own (non-navigation) properties — plus, since 0.1.147, [relational predicates](#relational-filters) on navigation properties. The return type `DbResponse` automatically strips navigation properties from the result unless you request them via `$with`.
+Queries are fully typed. `findOne` and `findMany` accept a `Uniquery<OwnProps, NavType>` that constrains filter fields to own (non-navigation) properties — plus, since 0.1.147, [relational predicates](#relational-filters) on navigation properties. The return type `DbResponse` automatically strips navigation properties from the result unless you request them via `$with`, and keeps only the fields a literal [`$select`](#field-selection) array lists (since 0.1.207).
 
 When the query type is a literal (not widened), TypeScript infers exactly which navigation properties are returned:
 

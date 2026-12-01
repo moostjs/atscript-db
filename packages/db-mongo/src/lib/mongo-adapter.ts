@@ -43,6 +43,7 @@ import {
   defaultFulltextIndex,
   containsRelationFilter,
   resolveDesignType,
+  toDecimalString,
   type AtscriptDbView,
   type TReadColumnsKind,
 } from "@atscript/db";
@@ -213,6 +214,9 @@ export interface TMongoAdapterOptions {
    */
   viewJoinPruning?: boolean;
 }
+
+/** The view aggregates a decimal is projected as text by (`buildViewPipeline`). */
+const DECIMAL_VIEW_AGGS = ["db.agg.sum", "db.agg.avg", "db.agg.min", "db.agg.max"] as const;
 
 export class MongoAdapter extends BaseDbAdapter {
   private _collection?: Collection<any>;
@@ -579,11 +583,16 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   /**
-   * See BaseDbAdapter.viewRenderRevision. 2 = 0.1.137 (null-guarded field filters, nested document paths).
+   * See BaseDbAdapter.viewRenderRevision. 2 = 0.1.137 (null-guarded field filters, nested document paths);
+   * 3 = 0.1.207, for a view with a `sum` / `avg` / `min` / `max` column of a decimal only (aggregated as a
+   * `Decimal128`, projected as its text) — every other view keeps 2, so only those are recreated.
    * BUMP whenever `buildViewPipeline` output changes for an unchanged view definition.
    */
   override viewRenderRevision(): string {
-    return "2";
+    const view = this._table as AtscriptDbView | undefined;
+    const decimal =
+      view?.isView && !view.isExternal && view.getViewColumnMappings().some((c) => c.decimal);
+    return decimal ? "3" : "2";
   }
 
   override getValidatorPlugins(): ReturnType<BaseDbAdapter["getValidatorPlugins"]> {
@@ -617,8 +626,18 @@ export class MongoAdapter extends BaseDbAdapter {
    * ObjectIds — and reads return the hex strings the declared type promises.
    * Top-level fields only: nested values skip the write/read formatter passes,
    * so a nested formatter would coerce filters against un-coerced storage.
+   *
+   * A view's `sum` / `avg` / `min` / `max` of a decimal is projected as its
+   * `Decimal128`'s text, which may be exponent notation (`"5E-8"`): it reads
+   * as a decimal string (`toDecimalString`, since 0.1.207).
    */
   override formatValue(field: TDbFieldMeta) {
+    if (
+      field.designType === "decimal" &&
+      DECIMAL_VIEW_AGGS.some((k) => field.type.metadata.has(k))
+    ) {
+      return { toStorage: (value: unknown) => value, fromStorage: toDecimalString };
+    }
     if (field.isGeoPoint) {
       return {
         toStorage: (value: unknown) =>

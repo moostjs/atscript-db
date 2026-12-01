@@ -4,7 +4,8 @@ import type { NavPropsOf } from "../types";
 import type { AtscriptDbTable } from "../table/db-table";
 import type { DbResponse } from "../table/db-readable";
 import type { Author } from "./fixtures/rel-author.as";
-import type { UsersTable } from "./fixtures/test-table.as";
+import type { ProfileTable, UsersTable } from "./fixtures/test-table.as";
+import type { Uniquery } from "../index";
 
 declare const usersTable: AtscriptDbTable<typeof UsersTable>;
 declare const authorTable: AtscriptDbTable<typeof Author>;
@@ -183,5 +184,62 @@ describe("Reading methods — include requested nav props via $with", () => {
     type R = Returns<typeof authorTable.vectorSearch<Q>>[number];
     expectTypeOf<R>().toHaveProperty("posts");
     expectTypeOf<R>().toHaveProperty("$score").toEqualTypeOf<number>();
+  });
+});
+
+// ── $select narrows the row (since 0.1.207) ─────────────────────────────────
+
+declare const profilesTable: AtscriptDbTable<typeof ProfileTable>;
+
+describe("Reading methods — a literal $select array narrows the row", () => {
+  it("DbResponse keeps only the selected fields", () => {
+    type Q = { controls: { $select: ["id", "email"] } };
+    type Result = DbResponse<UsersTable, NavPropsOf<typeof UsersTable>, Q>;
+    expectTypeOf<Result>().toEqualTypeOf<Pick<UsersTable, "id" | "email">>();
+  });
+
+  it("findMany / findOne / findManyWithCount / search narrow by an inline literal", async () => {
+    if (Math.random() > 2) {
+      const rows = await usersTable.findMany({ controls: { $select: ["id", "name"] } });
+      expectTypeOf(rows[0]!.name).toEqualTypeOf<string>();
+      // @ts-expect-error "status" was not selected
+      void rows[0]!.status;
+      const one = await usersTable.findOne({ filter: { id: 1 }, controls: { $select: ["email"] } });
+      // @ts-expect-error "name" was not selected
+      void one?.name;
+      const page = await usersTable.findManyWithCount({ controls: { $select: ["id"] } });
+      expectTypeOf<keyof (typeof page.data)[number]>().toEqualTypeOf<"id">();
+      const found = await usersTable.search("x", { controls: { $select: ["bio"] } });
+      expectTypeOf<keyof (typeof found)[number]>().toEqualTypeOf<"bio">();
+    }
+  });
+
+  it("keeps the $with relations next to the selected fields", () => {
+    type Q = { controls: { $select: ["name"]; $with: [{ name: "posts" }] } };
+    type R = Returns<typeof authorTable.findMany<Q>>[number];
+    expectTypeOf<keyof R>().toEqualTypeOf<"name" | "posts">();
+  });
+
+  it("a dotted path keeps its top-level field whole", async () => {
+    if (Math.random() > 2) {
+      const rows = await profilesTable.findMany({ controls: { $select: ["id", "contact.email"] } });
+      expectTypeOf(rows[0]!.contact).toEqualTypeOf<ProfileTable["contact"]>();
+      expectTypeOf<keyof (typeof rows)[number]>().toEqualTypeOf<"id" | "contact">();
+    }
+  });
+
+  it("keeps the full row for the object form, an empty or a non-literal array, no $select", () => {
+    type Full = DbResponse<UsersTable, NavPropsOf<typeof UsersTable>, {}>;
+    type Of<Q> = DbResponse<UsersTable, NavPropsOf<typeof UsersTable>, Q>;
+    expectTypeOf<Of<{ controls: { $select: { id: 1 } } }>>().toEqualTypeOf<Full>();
+    expectTypeOf<Of<{ controls: { $select: { bio: 0 } } }>>().toEqualTypeOf<Full>();
+    expectTypeOf<Of<{ controls: { $select: [] } }>>().toEqualTypeOf<Full>();
+    expectTypeOf<Of<{ controls: { $select: string[] } }>>().toEqualTypeOf<Full>();
+    expectTypeOf<Of<{ controls: {} }>>().toEqualTypeOf<Full>();
+    expectTypeOf<Of<Uniquery>>().toEqualTypeOf<Full>();
+  });
+
+  it("an untyped row stays as it is", () => {
+    expectTypeOf<DbResponse<unknown, {}, { controls: { $select: ["a"] } }>>().toBeUnknown();
   });
 });

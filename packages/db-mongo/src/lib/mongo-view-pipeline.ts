@@ -10,7 +10,12 @@ import {
 } from "@atscript/db";
 import type { Document } from "mongodb";
 
-import { buildAccumulator, distinctCountExpr } from "./mongo-accumulator";
+import {
+  asDecimal,
+  buildAccumulator,
+  decimalComparands,
+  distinctCountExpr,
+} from "./mongo-accumulator";
 import { buildMongoFilter } from "./mongo-filter";
 import { JOINED_PREFIX } from "./mongo-types";
 import { exprToMongo, orNull, queryNodeToExpr } from "./mongo-view-expr";
@@ -30,7 +35,9 @@ function joinedAs(table: string): string {
  * 3. aggregates → `$group` (+ `$addFields` turning `countDistinct` sets into
  *    their sizes, + `@db.view.having` → `$match`) + `$project`, otherwise a
  *    flat `$project`. A conditional aggregate's predicate reads the same
- *    pipeline paths (SQL null semantics — `queryNodeToExpr`).
+ *    pipeline paths (SQL null semantics — `queryNodeToExpr`). A `sum` /
+ *    `avg` / `min` / `max` of a decimal (`decimal` mapping) aggregates the
+ *    text as a `Decimal128` and projects the result's text (since 0.1.207).
  *
  * All field paths are PHYSICAL document paths (`@db.column` renames), joined
  * tables live under `__joined_<scope>` — the physical collection, or the
@@ -126,14 +133,19 @@ export function buildViewPipeline(
         const predicate = col.aggFilter
           ? queryNodeToExpr(col.aggFilter, (ref) => `$${pathOf(ref)}`)
           : undefined;
-        // `'*'` is count's only (validated where the mapping is built)
+        // `'*'` is count's only (validated where the mapping is built). A
+        // decimal's text is aggregated as a `Decimal128` and projected back as
+        // its exact text (since 0.1.207), after HAVING compared it by value.
+        const source = col.aggField === "*" ? "*" : colSourceField(col);
         group[col.viewColumn] = buildAccumulator(
           col.aggFn,
-          col.aggField === "*" ? "*" : colSourceField(col),
+          col.decimal ? asDecimal(source) : source,
           predicate,
           col.viewColumn,
         );
-        project[col.viewColumn] = `$${col.viewColumn}`;
+        project[col.viewColumn] = col.decimal
+          ? { $toString: `$${col.viewColumn}` }
+          : `$${col.viewColumn}`;
         if (col.aggFn === "countDistinct") {
           distinctSizes[col.viewColumn] = distinctCountExpr(`$${col.viewColumn}`);
         }
@@ -289,24 +301,38 @@ function simpleJoinFields(
  * over pipeline paths: the shared query translation (`translateQueryTree` →
  * `buildMongoFilter`), so operators mean what they mean in queries (`exists`
  * = holds a value, `matches` takes `/re/flags`); a field-to-field comparison
- * becomes `$expr`.
+ * becomes `$expr`. A literal compared with one of the `decimals` paths (a
+ * `Decimal128` there) is a `Decimal128` ({@link decimalComparands}).
  */
-function viewMatch(node: AtscriptQueryNode, pathOf: (ref: AtscriptQueryFieldRef) => string) {
-  return buildMongoFilter(translateQueryTree(node, pathOf), { fieldOperands: true });
+function viewMatch(
+  node: AtscriptQueryNode,
+  pathOf: (ref: AtscriptQueryFieldRef) => string,
+  decimals: ReadonlySet<string> = new Set(),
+) {
+  const filter = decimalComparands(translateQueryTree(node, pathOf), decimals);
+  return buildMongoFilter(filter, { fieldOperands: true });
 }
 
 /**
  * `@db.view.having` as a `$match` after `$group`: refs name view fields —
- * aggregates are top-level, dimensions under `_id`.
+ * aggregates are top-level, dimensions under `_id`. A literal compared with
+ * a decimal aggregate (a `Decimal128` there) is a `Decimal128` (since
+ * 0.1.207: `high >= 19.99` compared the double just below 19.99).
  */
 function havingMatch(
   node: AtscriptQueryNode,
   colMap: ReadonlyMap<string, TViewColumnMapping>,
 ): Document {
-  return viewMatch(node, (ref) => {
-    const col = ref.type ? undefined : colMap.get(ref.field);
-    if (!col) return ref.field;
-    // Aggregates and computed columns are top-level after `$group`
-    return col.aggFn || col.expr !== undefined ? col.viewColumn : `_id.${col.viewColumn}`;
-  });
+  const decimals = new Set<string>();
+  for (const col of colMap.values()) if (col.decimal) decimals.add(col.viewColumn);
+  return viewMatch(
+    node,
+    (ref) => {
+      const col = ref.type ? undefined : colMap.get(ref.field);
+      if (!col) return ref.field;
+      // Aggregates and computed columns are top-level after `$group`
+      return col.aggFn || col.expr !== undefined ? col.viewColumn : `_id.${col.viewColumn}`;
+    },
+    decimals,
+  );
 }

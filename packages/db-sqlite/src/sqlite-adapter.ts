@@ -14,8 +14,9 @@ import {
   describeFulltext,
   splitFulltextFields,
   defaultFulltextIndex,
+  toDecimalString,
 } from "@atscript/db";
-import { resolveAggregateSearch } from "@atscript/db/agg";
+import { resolveAggregateSearch, resolveAlias } from "@atscript/db/agg";
 import type {
   AtscriptDbView,
   TDbObjectKind,
@@ -46,6 +47,7 @@ import type {
 import type {
   AggregateFn,
   BucketUnit,
+  DbControls,
   DbQuery,
   FilterExpr,
   TReadColumnsKind,
@@ -194,6 +196,57 @@ function isNumberArrayField(field: TDbFieldMeta): boolean {
 function decodeFloat32Blob(value: unknown): unknown {
   if (!(value instanceof Uint8Array) || value.byteLength % 4 !== 0) return value;
   return Array.from(new Float32Array(new Uint8Array(value).buffer));
+}
+
+/**
+ * A decimal to its `REAL` column (since 0.1.207): numeric text as its number
+ * — the REAL SQLite stores for it — so a filter's text comparand compares by
+ * value against a column without the `REAL` affinity too (an aggregation
+ * view's `SUM`).
+ */
+function decimalToReal(value: unknown): unknown {
+  if (typeof value !== "string" || value.trim() === "") return value;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : value;
+}
+
+/**
+ * A COMPUTED decimal — a `sum` / `avg` of a `REAL` decimal column — as its
+ * text with 15 significant digits, the digits a double holds exactly, so the
+ * sum of `0.1` and `0.2` reads `"0.3"`, not `"0.30000000000000004"` (since
+ * 0.1.207); the number, or its text when the core read the column first. A
+ * stored decimal reads with every digit its double has.
+ */
+function roundComputedDecimal(value: unknown): unknown {
+  const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof n === "number" && Number.isFinite(n)
+    ? toDecimalString(Number(n.toPrecision(15)))
+    : value;
+}
+
+/**
+ * The aliases of an aggregate level holding a computed decimal
+ * ({@link roundComputedDecimal}): a `sum` / `avg` of a decimal and, at the
+ * outer level of a two-level aggregate, a `min` / `max` / `first` / `last`
+ * or group key over an inner one.
+ */
+function computedDecimals(controls: DbControls): Set<string> {
+  const select = controls.$select;
+  const inner = controls.$from ? computedDecimals(controls.$from) : undefined;
+  const out = new Set<string>();
+  for (const expr of select?.aggregates ?? []) {
+    const field = expr.$field;
+    if (typeof field !== "string" || select!.sources.get(field)?.designType !== "decimal") continue;
+    const pick = expr.$fn === "min" || expr.$fn === "max";
+    if (expr.$fn === "sum" || expr.$fn === "avg" || (pick && inner?.has(field))) {
+      out.add(resolveAlias(expr));
+    }
+  }
+  if (inner?.size) {
+    for (const fl of select?.firstLast ?? []) if (inner.has(fl.column)) out.add(fl.alias);
+    for (const key of (controls.$groupBy ?? []) as string[]) if (inner.has(key)) out.add(key);
+  }
+  return out;
 }
 
 /** The numbers of JSON text holding an array of numbers, else `undefined`. */
@@ -384,8 +437,22 @@ export class SqliteAdapter extends BaseDbAdapter {
    * Any other JSON `number[]` column reads a BLOB the same way: a view column
    * reading a vector (the annotation is not passed to a referring field), or
    * a field whose annotation was removed.
+   *
+   * A `decimal` column is a `REAL`: its numeric text is written and
+   * compared as the number ({@link decimalToReal}, since 0.1.207); an
+   * aggregation view's `sum` / `avg` of one reads to 15 significant digits
+   * ({@link roundComputedDecimal}).
    */
-  override formatValue(field: TDbFieldMeta): TValueFormatterPair | undefined {
+  override formatValue(
+    field: TDbFieldMeta,
+  ): TValueFormatterPair | ((value: unknown) => unknown) | undefined {
+    if (field.designType === "decimal" && field.storage !== "json") {
+      const computed =
+        field.type.metadata.has("db.agg.sum") || field.type.metadata.has("db.agg.avg");
+      return computed
+        ? { toStorage: decimalToReal, fromStorage: roundComputedDecimal }
+        : decimalToReal;
+    }
     if (!this._vectorFields.has(field.path)) {
       return isNumberArrayField(field)
         ? { toStorage: (value: unknown) => value, fromStorage: decodeFloat32Blob }
@@ -833,7 +900,14 @@ export class SqliteAdapter extends BaseDbAdapter {
 
     const { sql, params } = buildAggregateSelect(tableName, where, query.controls);
     this._log(sql, params);
-    return this._stmt(() => this.driver.all(sql, params));
+    const rows = await this._stmt(() => this.driver.all(sql, params));
+    const computed = computedDecimals(query.controls);
+    if (computed.size > 0) {
+      for (const row of rows) {
+        for (const alias of computed) row[alias] = roundComputedDecimal(row[alias]);
+      }
+    }
+    return rows;
   }
 
   // ── CRUD: Update ───────────────────────────────────────────────────────────

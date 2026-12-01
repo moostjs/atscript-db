@@ -55,3 +55,28 @@ describe("SqliteAdapter — typed @db.default literals", () => {
     });
   });
 });
+
+describe("SqliteAdapter — decimal reads (since 0.1.207)", () => {
+  it("a stored decimal reads with every digit its REAL holds, never in exponent notation", async () => {
+    const table = space.getTable(fx.TypedDefaults);
+    await table.dbAdapter.ensureTable();
+    await table.insertMany([
+      { id: 1, price: "1234567890123456" },
+      { id: 2, price: "0.1234567890123456" },
+      { id: 3, price: "0.00000005" },
+    ] as never);
+    const rows = await table.findMany({
+      filter: {},
+      controls: { $sort: { id: 1 }, $select: ["id", "price"] },
+    } as never);
+    expect(rows.map((row: any) => row.price)).toEqual([
+      "1234567890123456",
+      "0.1234567890123456",
+      "0.00000005",
+    ]);
+    const ids = async (filter: Record<string, unknown>) =>
+      (await table.findMany({ filter } as never)).map((row: any) => row.id);
+    expect(await ids({ price: "1234567890123456" })).toEqual([1]);
+    expect(await ids({ price: { $lt: "0.0000001" } })).toEqual([3]);
+  });
+});

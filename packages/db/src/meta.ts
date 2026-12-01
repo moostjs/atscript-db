@@ -5,7 +5,10 @@ export { applyTerminalRefs, resolveTerminalRef, resolveProp } from "./meta/termi
 export type { TTerminalRef } from "./meta/terminal-ref";
 // Host-computed view fields (`@db.compute.host`, since 0.1.205): plan a read
 // the way the server does, and the neutral host-computation types.
-export { planHostSelect } from "./query/host-select";
+export { planHostSelect, hostComputeInputs } from "./query/host-select";
+// Managed views (here since 0.1.207): a view's `@db.view.for` entry type, a
+// `@db.view.writable` view's own (read-only) fields.
+export { viewEntryType, writableViewReadOnlyFields } from "./shared/view-entry";
 export type {
   THostSelectSource,
   THostSelectPlan,

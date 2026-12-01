@@ -19,4 +19,8 @@ export interface DkUser {
     @db.column.derived
     @db.index.unique 'dk_ref'
     ref?: DkUser.payload.ref
+
+    // stored as its text (since 0.1.207 its present-only filter matches text)
+    @db.index.unique 'dk_credit'
+    credit?: decimal
 }

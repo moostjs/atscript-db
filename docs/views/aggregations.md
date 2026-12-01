@@ -32,6 +32,8 @@ averageAmount: number
 
 Like `sum`, the field must be `number` or `decimal`.
 
+A view field aggregating a `decimal` source with `sum`, `avg`, `min` or `max` reads back as a decimal string, as precise as a [query-time decimal aggregate](/api/aggregation#decimal-aggregates): exact on PostgreSQL, MySQL and MongoDB, about 15 significant digits on SQLite. `min` / `max` compare by value. Since 0.1.207; before, MongoDB summed such a field to `0` and compared `min` / `max` as text.
+
 ### `@db.agg.count`
 
 Counts rows. Without an argument, it produces `COUNT(*)` — counting all rows. With a field name, it produces `COUNT(field)` — counting non-null values only:

@@ -23,7 +23,12 @@ import {
   type TViewPlan,
   type TViewJoin,
 } from "../query/query-tree";
-import { AGG_ANNOTATIONS, type TDbAggregateFn } from "../query/aggregate-fns";
+import {
+  AGG_ANNOTATIONS,
+  DECIMAL_VALUE_FNS,
+  SOURCE_VALUE_FNS,
+  type TDbAggregateFn,
+} from "../query/aggregate-fns";
 import {
   resolveViewSource,
   sourceFieldMetadata,
@@ -87,6 +92,12 @@ export interface TViewColumnMapping {
   aggFn?: string;
   /** Source field for the aggregate function ('*' for COUNT(*)). */
   aggField?: string;
+  /**
+   * Set on a `sum` / `avg` / `min` / `max` column over a `decimal` field: its
+   * value is a decimal. A document adapter storing a decimal as its text
+   * reads the text as a decimal number to aggregate it (since 0.1.207).
+   */
+  decimal?: true;
   /**
    * Row predicate of a conditional aggregate — the `@db.agg.*` 2nd argument:
    * only rows where it holds are aggregated. Refs resolve like
@@ -858,6 +869,11 @@ export class AtscriptDbView<
         joinNullable,
         fieldType.metadata.has("db.json"),
       );
+      if (agg && source.designType === "decimal") {
+        if (SOURCE_VALUE_FNS.has(agg.aggFn) || DECIMAL_VALUE_FNS.has(agg.aggFn)) {
+          mapping.decimal = true;
+        }
+      }
       mappings.push(agg ? { ...mapping, ...agg } : mapping);
     }
 

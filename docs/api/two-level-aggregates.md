@@ -66,29 +66,26 @@ The inner level is checked exactly like a standalone grouped query — field vis
 
 ## Types {#types}
 
-`table.aggregate()` and `view.aggregate()` accept the two-level query as it is written above, with no cast (since 0.1.177). Before, the parameter was typed `AggregateQuery`, which rejects `$from`, so a server-side call needed a cast even though the runtime ran the query (since 0.1.168). The parameter is `AggregateQuery | NestedAggregateQuery`, and rows are `Record<string, unknown>` for both shapes.
-
-The two-level types are exported by `@atscript/db` and `@atscript/db/agg`, so you need no import from the query-language package:
+`table.aggregate()` and `view.aggregate()` accept the two-level query as it is written above, with no cast (since 0.1.177). Since 0.1.207 the call is checked like a [single-level one](./aggregation#types): the inner `$groupBy` names fields, every outer name must be an inner column (a table field is not one), an outer `sum` / `avg` / expression must read a numeric inner column, and the rows are typed from the inner columns:
 
 ```typescript
-import type { AggregateStage, NestedAggregateQuery } from "@atscript/db";
-
-const perCustomer = {
-  $groupBy: ["region", "customerId"],
-  $select: [{ $fn: "sum", $field: "amount", $as: "spent" }],
-} satisfies AggregateStage;
-
-const query: NestedAggregateQuery = {
+const spend = await orders.aggregate({
   filter: { status: "paid" },
   controls: {
-    $from: perCustomer,
+    $from: {
+      $groupBy: ["region", "customerId"],
+      $select: [{ $fn: "sum", $field: "amount", $as: "spent" }],
+    },
     $groupBy: ["region"],
     $select: ["region", { $fn: "avg", $field: "spent", $as: "avgSpent" }],
   },
-};
-
-const rows = await orders.aggregate(query);
+});
+spend[0].avgSpent; // number
 ```
+
+A query built at run time — a value typed `NestedAggregateQuery`, or an inner level kept in a variable typed `AggregateStage` — is passed with a cast (`orders.aggregate(query as never)`), and its rows are `Record<string, unknown>`. An inner `sum` over a `decimal` is a [decimal](./aggregation#decimal-aggregates) column: an outer `min` / `max` / `first` / `last` over it reads back as a decimal string. Its type is `string`, so an outer `sum` / `avg` over it does not compile; cast the query if you need it — it runs, and answers a decimal string too.
+
+The two-level types are exported by `@atscript/db` and `@atscript/db/agg`, so you need no import from the query-language package:
 
 | Export                    | What it types                                                                                                        |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------- |
@@ -99,7 +96,7 @@ const rows = await orders.aggregate(query);
 | `NestedAggregateResult`   | The row type of a two-level query, from the inner columns                                                            |
 | `StageRow`                | The row type of the inner level: its inner columns                                                                   |
 
-The [HTTP client](/http/client#aggregate) types its own `aggregate()` with `ValidNested` and `NestedAggregateResult`.
+`aggregate()` and the [HTTP client's](/http/client#aggregate) apply them through `AggregateCheck` / `AggregateRows`.
 
 ## DOs and DON'Ts
 

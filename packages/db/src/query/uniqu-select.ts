@@ -124,9 +124,14 @@ export class UniquSelect {
    */
   readonly rowOrder: readonly TRowOrderKey[] | undefined;
   /**
-   * The descriptors of the PHYSICAL columns a `min` / `max` / `first` / `last`
-   * reads — for an engine that cannot aggregate a type directly (PostgreSQL
-   * has no `MIN(boolean)`). Since 0.1.148.
+   * The descriptors of the PHYSICAL columns the single-field aggregates read,
+   * by column — for an engine that cannot aggregate a type as stored
+   * (PostgreSQL has no `MIN(boolean)`; a decimal kept as text must be read as
+   * a number to sum or order it, as MongoDB and the memory adapter do). At
+   * the outer level of a two-level aggregate, an inner column's: the field
+   * whose values it holds (an inner `min` / `max` / `first` / `last`, or a
+   * `sum` / `avg` of a decimal). Since 0.1.148; before 0.1.207 only the
+   * columns of a `min` / `max` / `first` / `last`.
    */
   readonly sources: ReadonlyMap<string, TDbFieldMeta>;
   /**

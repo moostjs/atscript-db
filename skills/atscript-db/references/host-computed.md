@@ -64,17 +64,19 @@ export class TicketRowsController extends AsDbReadableController<typeof TicketRo
 
 `planHostSelect({ hostComputedFields, preferredId, fallbackField? }, $select, visible?)` → `{ select, requested, inputsOnly }`: send `plan.select` to the backend (NEVER the raw `$select`), compute `requested` on the rows (`THostComputeFn<V>` = `(rows, ctx: THostComputeContext<V>) => void | Promise<void>`, `ctx.fields`), then delete `inputsOnly` paths. `visible(path)` for an object input = whole subtree visible. An input-free host field alone reads `preferredId` (else `fallbackField`), stripped again.
 
+Build `hostComputedFields` from types with `hostComputeInputs(value)` (0.1.207, `@atscript/db/meta` + `@atscript/db`): a field's `db.compute.host` metadata value (compiled `prop.metadata.get(…)` or served `/meta.type` `metadata["db.compute.host"]`) → its input list, the server's reading (`[]` for a bare marker). Don't parse the value by hand.
+
 ## Migrating from `@DbDecorations`
 
 1. Decoration keys → optional `@db.compute.host` fields of a view that `extends` the table; each `requires` entry → one input line.
 2. Controller binds the view: read-only → `@ReadableController(View)`; writing → `@TableController(View)` + `@db.view.writable` ([writable-views.md](writable-views.md)).
 3. `decorateRows` body for declared keys → `computeHost(rows, ctx)`; `ctx.decorations` → `ctx.fields`. `$` keys stay in `decorateRows`.
-4. Clients: `/meta.decorations` / `fields[k].decoration` gone → `type` + `fields[k].hostComputed`; `Client<typeof T, Decos>` → `Client<typeof View>` (or `Client<typeof View, typeof Table>`).
+4. Clients: `/meta.decorations` / `fields[k].decoration` gone → `type` + `fields[k].hostComputed`; `Client<typeof T, Decos>` → `Client<typeof View>` (a writable view writes its table by default since 0.1.207 — `WriteOf`).
 
 ## Key imports
 
 ```ts
-import { planHostSelect } from "@atscript/db/meta";
+import { planHostSelect, hostComputeInputs } from "@atscript/db/meta";
 import type {
   THostComputeFn,
   THostComputeContext,

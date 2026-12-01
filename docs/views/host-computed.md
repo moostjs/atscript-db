@@ -113,15 +113,18 @@ The planning step is a pure, browser-safe function, so any host plans a read the
 | `requested`  | The host fields to compute: named (or not excluded) and visible with every input                          |
 | `inputsOnly` | Paths read only for the host — strip them from the rows after computing                                   |
 
-`source` is `{ hostComputedFields, preferredId, fallbackField? }` — a `Map` of host field → inputs, as `readable.hostComputedFields` gives it or as read from `/meta.type`. `visible(path)` is the caller's field visibility (default: everything); for an object input it means the whole subtree is visible. Always send `plan.select` to the backend, never the raw `$select`.
+`source` is `{ hostComputedFields, preferredId, fallbackField? }` — a `Map` of host field → inputs, as `readable.hostComputedFields` gives it or as read from `/meta.type`. `hostComputeInputs(value)` (`@atscript/db/meta` and `@atscript/db`, since 0.1.207) turns a field's `db.compute.host` metadata value — of a compiled type or a served one — into its input list, the way the server reads it (`[]` for a bare marker). `visible(path)` is the caller's field visibility (default: everything); for an object input it means the whole subtree is visible. Always send `plan.select` to the backend, never the raw `$select`.
 
 The neutral hook types are `THostComputeFn<V>` — `(rows: V[], ctx: THostComputeContext<V>) => void | Promise<void>` — and `THostComputeContext<V>`, whose `fields` is the set of host fields to fill. A host adds its own extras to the context (moost-db adds the endpoint, the projection and the controls).
 
 ```typescript
-import { planHostSelect } from "@atscript/db/meta";
+import { hostComputeInputs, planHostSelect } from "@atscript/db/meta";
 import type { THostComputeFn } from "@atscript/db/meta";
 
-const hostFields = new Map([["ownerName", ["ownerId"]]]); // from /meta.type: "db.compute.host"
+// from /meta.type: the field's "db.compute.host" value
+const hostFields = new Map([
+  ["ownerName", hostComputeInputs(served.ownerName.metadata["db.compute.host"])],
+]);
 const fill: THostComputeFn = async (rows, ctx) => {
   if (!ctx.fields.has("ownerName")) return;
   const names = await userNames(rows.map((row) => row.ownerId));

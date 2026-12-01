@@ -8,7 +8,7 @@ import type { TableMetadata } from "../table/table-metadata";
 import type { TDbFieldMeta } from "../types";
 import { isPlainObject } from "../shared/object";
 import { hasRelationOp } from "./relation-filter";
-import { SOURCE_VALUE_FNS } from "./aggregate-fns";
+import { valueSourceField } from "./aggregate-fns";
 import { jsonValueAncestor } from "./buckets";
 import { INTEGER_REGEX_OP } from "../shared/search-term";
 import { searchMemberKind } from "../shared/search-fields";
@@ -300,6 +300,28 @@ function checkValue(path: string, vt: TValueType, op: string | undefined, value:
 /** Operators whose operand is compared with the field's values. */
 const COMPARE_OPS = new Set(["$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin"]);
 
+/** A numeric string as its number; any other value as it is. */
+function numericComparand(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(numericComparand);
+  return typeof value === "string" && NUMERIC_RE.test(value) ? Number(value) : value;
+}
+
+/**
+ * A `$having` entry of an alias whose values are numbers (a bare value or an
+ * operator map) with every numeric-string comparand — `$in` / `$nin`
+ * elements included — as a number (since 0.1.207): engines compare a
+ * computed number with a string by type, not by value (SQLite, MongoDB), so
+ * `{ total: { $gt: "5" } }` matched nothing there.
+ */
+export function numericComparands(value: unknown): unknown {
+  if (!isPlainObject(value)) return numericComparand(value);
+  const out: Record<string, unknown> = {};
+  for (const [op, operand] of Object.entries(value)) {
+    out[op] = COMPARE_OPS.has(op) ? numericComparand(operand) : operand;
+  }
+  return out;
+}
+
 /** Checks one filter entry's value (a bare value or an operator map) against `vt`. */
 function checkEntry(path: string, vt: TValueType, value: unknown): void {
   if (vt.kinds.has("any")) return;
@@ -358,9 +380,11 @@ export function guardFilterValues(meta: TableMetadata, filter: FilterExpr | unde
 /**
  * `$having` values: an aggregate alias is a number (`count`,
  * `countDistinct`, `sum`, `avg`, an expression) or its source field's type
- * (`min` / `max`, `first` / `last`),
- * a calendar-bucket alias a string label, any other key a `$groupBy`
- * field's own type.
+ * (`min` / `max`, `first` / `last`; `sum` / `avg` of a decimal field, since
+ * 0.1.207), a calendar-bucket alias a string label, any other key a
+ * `$groupBy` field's own type. A numeric string is accepted for a number or
+ * decimal alias and reaches the adapter as a number ({@link numericComparands})
+ * — but for a `first` / `last` of a decimal, the stored value, as written.
  */
 export function guardHavingValues(
   meta: TableMetadata,
@@ -373,10 +397,7 @@ export function guardHavingValues(
       if (isAggregateOfExpr(item) || isSelectArithExpr(item)) {
         aliases.set(item.$as, NUMBER);
       } else if (isAggregateExpr(item)) {
-        const fd =
-          SOURCE_VALUE_FNS.has(item.$fn) && typeof item.$field === "string"
-            ? meta.descriptorByPath.get(item.$field)
-            : undefined;
+        const fd = valueSourceField(item, (field) => meta.descriptorByPath.get(field));
         const counts = item.$fn === "count" || item.$fn === "countDistinct";
         aliases.set(resolveAlias(item), fd ? valueTypeOf(meta, fd) : counts ? INTEGER : NUMBER);
       } else if (isBucketExpr(item)) {

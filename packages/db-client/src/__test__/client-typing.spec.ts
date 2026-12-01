@@ -239,6 +239,30 @@ describe("Client<T> — generic typing (compile-only assertions)", () => {
     }
   });
 
+  it("a literal $select array narrows the rows of query() / one() / pages() (since 0.1.207)", () => {
+    if (!shouldRun()) {
+      const c = new Client<typeof Post>("/api/posts");
+      const rows = c.query({ controls: { $select: ["id", "title"] } });
+      type Row = Awaited<typeof rows>[number];
+      expectTypeOf<Row["title"]>().toEqualTypeOf<string>();
+      // @ts-expect-error — `body` was not selected
+      void (null as unknown as Row).body;
+      const one = c.one(1, { controls: { $select: ["title"], $with: [{ name: "author" }] } });
+      type One = NonNullable<Awaited<typeof one>>;
+      expectTypeOf<One>().toHaveProperty("author");
+      // @ts-expect-error — `id` was not selected
+      void (null as unknown as One).id;
+      const page = c.pages({ controls: { $select: ["body"] } });
+      type PageRow = Awaited<typeof page>["data"][number];
+      expectTypeOf<PageRow["body"]>().toEqualTypeOf<string>();
+      // @ts-expect-error — `title` was not selected
+      void (null as unknown as PageRow).title;
+      // the object form keeps every field
+      const all = c.query({ controls: { $select: { body: 0 } } });
+      expectTypeOf<Awaited<typeof all>[number]>().toHaveProperty("title");
+    }
+  });
+
   it("Client<T, W>: reads are typed by T (the view), writes by W (its table) (since 0.1.205)", () => {
     if (!shouldRun()) {
       const tickets = new Client<typeof TicketRow, typeof Ticket>("/api/tickets");
@@ -267,7 +291,8 @@ describe("Client<T> — generic typing (compile-only assertions)", () => {
       // @ts-expect-error — the table's primary key type
       void tickets.remove("1");
 
-      // W defaults to T: one model reads and writes
+      // W defaults to WriteOf<T>, which is T for a model without `__write`
+      // (a table, or a view the d.ts does not mark writable): one model reads and writes
       const plain = new Client<typeof TicketRow>("/api/ticket-rows");
       void plain.update({ id: 1, ownerName: "x" });
     }

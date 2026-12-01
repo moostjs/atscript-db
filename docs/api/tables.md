@@ -133,7 +133,7 @@ Atscript types map to database column types automatically:
 
 Semantic subtypes like `string.email`, `number.int`, and `number.timestamp` map to the same base column types. They carry meaning for validation and code generation, but the storage type follows the base type.
 
-The `decimal` type is stored as a string at runtime to preserve exact precision. This also means it passes through JSON transport without any loss. Use `@db.column.precision` to control the database column's precision and scale — see [Indexes & Constraints](/api/indexes#column-precision).
+The `decimal` type is stored as a string at runtime to preserve exact precision. This also means it passes through JSON transport without any loss. SQLite is the exception on the database side: its column is a `REAL` (a double), so a decimal is read back as the nearest double's shortest text — exact to 15 significant digits, and for every integer up to 2^53. Use `@db.column.precision` to control the database column's precision and scale — see [Indexes & Constraints](/api/indexes#column-precision).
 
 Nested objects and arrays have special storage modes — see [Storage & Nested Objects](/api/storage) for details.
 

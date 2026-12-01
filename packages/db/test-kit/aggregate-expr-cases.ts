@@ -644,4 +644,263 @@ export function defineAggregateExprCases(name: string, table: () => TAggregateEx
       ]);
     });
   });
+
+  // Like the `min` / `max` above (since 0.1.207). The text's scale is the
+  // engine's (PostgreSQL's `avg` is long), so the values compare as numbers.
+  describe(`${name} sum / avg of a decimal read back as a decimal string`, () => {
+    it("grouped, NULL values skipped; a number field's sum stays a number", async () => {
+      const rows = await run({
+        ...byTicket,
+        $select: [
+          "ticketId",
+          { $fn: "sum", $field: "cost", $as: "costSum" },
+          { $fn: "avg", $field: "cost", $as: "costAvg" },
+          { $fn: "sum", $field: "price", $as: "priceSum" },
+        ],
+        $sort: { ticketId: 1 },
+      });
+      expect(rows.map((row) => [typeof row.costSum, typeof row.costAvg])).toEqual([
+        ["string", "string"],
+        ["string", "string"],
+        ["string", "string"],
+      ]);
+      expect(
+        rows.map((row) => [row.ticketId, Number(row.costSum), Number(row.costAvg), row.priceSum]),
+      ).toEqual([
+        [1, 4.75, 2.375, 16],
+        [2, 13.75, 6.875, 10],
+        [3, 9, 9, 2],
+      ]);
+    });
+
+    it("ungrouped, and conditional", async () => {
+      const [row] = await run({
+        $groupBy: [],
+        $select: [
+          { $fn: "sum", $field: "cost", $as: "total" },
+          { $fn: "sum", $field: "cost", $where: { ticketId: 2 }, $as: "second" },
+        ],
+      });
+      expect([typeof row!.total, typeof row!.second]).toEqual(["string", "string"]);
+      expect([Number(row!.total), Number(row!.second)]).toEqual([27.5, 13.75]);
+    });
+  });
+}
+
+/**
+ * The rows of the `AeLedger` table (since 0.1.207): decimals that are not exact
+ * in binary (`0.1 + 0.2`, ten times `0.01`), numbers whose text order is not
+ * their order (`"9"` / `"10"`), a value past a double's 15 exact digits once
+ * summed, a group without any value, and a zero written with a scale next to
+ * a value of 1e-8 (group `f`: engines write such decimals in exponent
+ * notation — MongoDB's `"0E-8"`, a double's `5e-8`).
+ */
+export const LEDGER_ROWS = [
+  { id: 1, grp: "a", amount: "0.1" },
+  { id: 2, grp: "a", amount: "0.2" },
+  { id: 3, grp: "b", amount: "10" },
+  { id: 4, grp: "b", amount: "9" },
+  { id: 5, grp: "c", amount: "1234567890123.45" },
+  { id: 6, grp: "c", amount: "0.01" },
+  ...Array.from({ length: 10 }, (_, i) => ({ id: 7 + i, grp: "d", amount: "0.01" })),
+  { id: 17, grp: "e" },
+  { id: 18, grp: "f", amount: "0.00000000" },
+  { id: 19, grp: "f", amount: "0.00000005" },
+];
+
+/** A `decimal` value's text, as the type validates it (no exponent notation). */
+const DECIMAL_RE = /^[+-]?\d+(\.\d+)?$/;
+
+/** A decimal string without its trailing fraction zeros (`"0.30"` → `"0.3"`) — the engine picks the scale. */
+function canonDecimal(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  return value.includes(".") ? value.replace(/\.?0+$/, "") : value;
+}
+
+/** Each row as `[key, ...canonical decimals]`; every non-null value must be a decimal string. */
+function decimalRows(
+  rows: Array<Record<string, any>>,
+  key: string,
+  aliases: readonly string[],
+): unknown[][] {
+  for (const row of rows) {
+    for (const alias of aliases) {
+      if (row[alias] !== null) expect(row[alias], `${row[key]}.${alias}`).toMatch(DECIMAL_RE);
+    }
+  }
+  return rows.map((row) => [row[key], ...aliases.map((alias) => canonDecimal(row[alias]))]);
+}
+
+/** Per group of {@link LEDGER_ROWS}: sum, avg, min, max — exact. */
+const LEDGER_TOTALS = [
+  ["a", "0.3", "0.15", "0.1", "0.2"],
+  ["b", "19", "9.5", "9", "10"],
+  ["c", "1234567890123.46", "617283945061.73", "0.01", "1234567890123.45"],
+  ["d", "0.1", "0.01", "0.01", "0.01"],
+  ["e", null, null, null, null],
+  ["f", "0.00000005", "0.000000025", "0", "0.00000005"],
+];
+
+/** The `grp` of each row. */
+function groupsOf(rows: Array<Record<string, any>>): unknown[] {
+  return rows.map((row) => row.grp);
+}
+
+/** What the view cases need of the `AeLedgerTotals` view: `findMany()`. */
+export interface TLedgerTotalsView {
+  findMany(query: any): Promise<Array<Record<string, any>>>;
+}
+
+/**
+ * The decimal aggregate cases (since 0.1.207): `sum` / `avg` / `min` / `max` of
+ * a decimal are exact decimal strings on every adapter (SQLite, whose decimal
+ * is a REAL, to 15 significant digits), never in exponent notation, `min` /
+ * `max` compare numerically, a `$having` comparand of a numeric alias may be
+ * a numeric string and compares by value — a `first` / `last` of a decimal
+ * with the stored value's text. `ledger` returns the `AeLedger` table once
+ * {@link LEDGER_ROWS} are inserted; `totals` the `AeLedgerTotals` aggregation
+ * view, on an adapter that has views.
+ */
+export function defineDecimalAggregateCases(
+  name: string,
+  ledger: () => TAggregateExprTable,
+  totals?: () => TLedgerTotalsView,
+): void {
+  const run = (controls: Record<string, unknown>, filter: Record<string, unknown> = {}) =>
+    ledger().aggregate({ filter, controls });
+  // (group `f`'s 1e-8 is past the 15 digits a double holds once added to group `c`)
+  const withoutF = { grp: { $ne: "f" } };
+  const byGrp = { $groupBy: ["grp"], $sort: { grp: 1 } };
+  const sum = { $fn: "sum", $field: "amount", $as: "total" };
+  const avg = { $fn: "avg", $field: "amount", $as: "mean" };
+  const min = { $fn: "min", $field: "amount", $as: "low" };
+  const max = { $fn: "max", $field: "amount", $as: "high" };
+
+  describe(`${name} decimal aggregates are exact decimal strings`, () => {
+    it("sum / avg / min / max per group: no binary noise, no exponent notation, min / max by value", async () => {
+      const rows = await run({ ...byGrp, $select: ["grp", sum, avg, min, max] });
+      expect(decimalRows(rows, "grp", ["total", "mean", "low", "high"])).toEqual(LEDGER_TOTALS);
+    });
+
+    it("ungrouped: min / max by value, not by text", async () => {
+      const rows = await run({ $groupBy: [], $select: [sum, min, max] }, withoutF);
+      expect(decimalRows(rows, "total", ["total", "low", "high"]).map((r) => r.slice(1))).toEqual([
+        ["1234567890142.86", "0.01", "1234567890123.45"],
+      ]);
+    });
+
+    it("$having: a numeric string comparand of a decimal or count alias compares as the number", async () => {
+      const having = async ($having: Record<string, unknown>) =>
+        groupsOf(
+          await run({
+            ...byGrp,
+            $select: ["grp", sum, max, { $fn: "count", $field: "*", $as: "n" }],
+            $having,
+          }),
+        );
+      expect(await having({ total: { $gt: "5" } })).toEqual(["b", "c"]);
+      expect(await having({ total: { $gt: 5 } })).toEqual(["b", "c"]);
+      expect(await having({ total: "19" })).toEqual(["b"]);
+      expect(await having({ total: { $in: ["19", "7"] } })).toEqual(["b"]);
+      expect(await having({ high: { $gt: "5" } })).toEqual(["b", "c"]);
+      expect(await having({ n: { $gt: "2" } })).toEqual(["d"]);
+    });
+
+    it("$having: equality, $in and range bounds on non-integer decimal aliases compare by value", async () => {
+      const having = async ($having: Record<string, unknown>) =>
+        groupsOf(await run({ ...byGrp, $select: ["grp", sum, avg, min, max], $having }));
+      expect(await having({ high: "0.2" })).toEqual(["a"]);
+      expect(await having({ low: { $in: ["0.1", "0.01"] } })).toEqual(["a", "c", "d"]);
+      expect(await having({ high: { $gte: "0.2", $lte: "10" } })).toEqual(["a", "b"]);
+      expect(await having({ low: { $lte: "0.01" } })).toEqual(["c", "d", "f"]);
+      expect(await having({ total: "0.00000005" })).toEqual(["f"]);
+      expect(await having({ mean: { $in: ["9.5", "0.000000025"] } })).toEqual(["b", "f"]);
+    });
+
+    it("$having: a first / last of a decimal compares with the stored value's text", async () => {
+      const having = async ($having: Record<string, unknown>) =>
+        groupsOf(
+          await run({
+            ...byGrp,
+            $rowOrder: { id: 1 },
+            $select: [
+              "grp",
+              { $fn: "first", $field: "amount", $as: "opening" },
+              { $fn: "last", $field: "amount", $as: "closing" },
+            ],
+            $having,
+          }),
+        );
+      expect(await having({ closing: "0.2" })).toEqual(["a"]);
+      expect(await having({ opening: { $in: ["10", "0.00000000"] } })).toEqual(["b", "f"]);
+    });
+
+    it("$sort on a decimal alias orders by value (NULL smallest)", async () => {
+      const sorted = async (key: string) =>
+        groupsOf(
+          await run({ $groupBy: ["grp"], $select: ["grp", sum, max], $sort: { [key]: -1 } }),
+        );
+      expect(await sorted("total")).toEqual(["c", "b", "a", "d", "f", "e"]);
+      expect(await sorted("high")).toEqual(["c", "b", "a", "d", "f", "e"]);
+    });
+
+    it("two-level: the outer level reads an inner decimal sum as a decimal", async () => {
+      const rows = await run(
+        {
+          $from: { $groupBy: ["grp"], $select: ["grp", sum] },
+          $groupBy: [],
+          $select: [
+            { $fn: "min", $field: "total", $as: "low" },
+            { $fn: "max", $field: "total", $as: "high" },
+            { $fn: "sum", $field: "total", $as: "all" },
+            { $fn: "count", $field: "*", $where: { total: { $gt: "5" } }, $as: "big" },
+          ],
+        },
+        withoutF,
+      );
+      expect(decimalRows(rows, "big", ["low", "high", "all"])).toEqual([
+        [2, "0.1", "1234567890123.46", "1234567890142.86"],
+      ]);
+    });
+
+    it("two-level: a condition on an inner decimal column compares by value", async () => {
+      const inner = { $groupBy: ["grp"], $select: ["grp", sum, max] };
+      const [row] = await run({
+        $from: inner,
+        $groupBy: [],
+        $select: [
+          { $fn: "count", $field: "*", $where: { high: "0.2" }, $as: "eq" },
+          { $fn: "count", $field: "*", $where: { high: { $in: ["0.2", "10"] } }, $as: "inn" },
+          {
+            $fn: "count",
+            $field: "*",
+            $where: { high: { $gte: "0.2", $lte: "10" } },
+            $as: "range",
+          },
+          { $fn: "count", $field: "*", $where: { total: "0.00000005" }, $as: "tiny" },
+        ],
+      });
+      expect(row).toEqual({ eq: 1, inn: 2, range: 2, tiny: 1 });
+      const keyed = await run({
+        $from: inner,
+        $groupBy: ["high"],
+        $select: ["high", { $fn: "count", $field: "*", $as: "n" }],
+        $having: { high: "0.2" },
+      });
+      expect(decimalRows(keyed, "n", ["high"])).toEqual([[1, "0.2"]]);
+    });
+
+    if (totals) {
+      // (group `e`, without values, is left out: MongoDB views sum no value to 0)
+      it("an aggregation view over a decimal answers exact decimal strings", async () => {
+        const rows = await totals().findMany({
+          filter: { grp: { $ne: "e" } },
+          controls: { $sort: { grp: 1 } },
+        });
+        expect(decimalRows(rows, "grp", ["total", "mean", "low", "high"])).toEqual(
+          LEDGER_TOTALS.filter(([grp]) => grp !== "e"),
+        );
+      });
+    }
+  });
 }

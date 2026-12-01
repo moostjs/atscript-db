@@ -28,14 +28,14 @@ The same query over HTTP is `GET /orders/query?status=paid&$groupBy=region&$sele
 
 ## The query
 
-`aggregate()` takes an `AggregateQuery` — a `filter` plus required `controls`. A query with `$from` is a `NestedAggregateQuery`, which the parameter type accepts since 0.1.177 ([Two-level aggregates — Types](./two-level-aggregates#types)):
+`aggregate()` takes an `AggregateQuery` — a `filter` plus required `controls`, checked against the table's fields at compile time ([Types](#types)). A query with `$from` is a `NestedAggregateQuery` ([Two-level aggregates — Types](./two-level-aggregates#types)):
 
 | Control             | Meaning                                                                                                                                                                                                                                                        |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `$groupBy`          | Field paths to group by, or the alias of a [calendar bucket](./calendar-buckets) declared in `$select`. `[]` is the [ungrouped query](#ungrouped): one row over the filtered set. Required in TypeScript.                                                      |
 | `$select`           | What each result row carries: plain fields (each must also appear in `$groupBy`), aggregate entries `{ $fn, $field, $as? }`, [expression entries](#arithmetic-expressions) `{ $expr, $as }` / `{ $fn, $expr, $as }`, calendar-bucket entries `{ $bucket, … }`. |
 | `$rowOrder`         | The order of the rows **inside each group** that [`first` / `last`](#representative-row-first-last) read (since 0.1.148). Same shape as `$sort`. Required with `first` / `last`, rejected without them.                                                        |
-| `$having`           | A filter on the groups — its keys must be aggregate aliases, bucket aliases or `$groupBy` fields.                                                                                                                                                              |
+| `$having`           | A filter on the groups — its keys must be aggregate aliases, bucket aliases or `$groupBy` fields. A [numeric alias](#having-comparands) compares with a number or a numeric string alike.                                                                      |
 | `$sort`, `$nulls`   | Orders the groups by a grouped field or an alias; `$nulls` sets [NULL placement](./queries#nulls) per `$sort` key.                                                                                                                                             |
 | `$skip` / `$limit`  | Pages over the groups.                                                                                                                                                                                                                                         |
 | `$count`            | Returns `[{ count: N }]` — the number of groups that survive `$having`.                                                                                                                                                                                        |
@@ -52,8 +52,8 @@ An aggregate entry is `{ $fn, $field, $as? }`. The semantics are the SQL ones on
 | --------------- | -------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `count`         | `'*'`          | Number of rows in the group                                                                                          |
 | `count`         | a field        | Number of rows where the field holds a value                                                                         |
-| `sum`           | numeric field  | Sum of the non-null values; `null` when there are none                                                               |
-| `avg`           | numeric field  | Average of the non-null values; `null` when there are none                                                           |
+| `sum`           | numeric field  | Sum of the non-null values; `null` when there are none. Over a `decimal`: a [decimal string](#decimal-aggregates)    |
+| `avg`           | numeric field  | Average of the non-null values; `null` when there are none. Over a `decimal`: a decimal string                       |
 | `min`           | any field      | Smallest non-null value                                                                                              |
 | `max`           | any field      | Largest non-null value                                                                                               |
 | `countDistinct` | any field      | Number of distinct non-null values (since 0.1.136). `'*'` is rejected                                                |
@@ -276,6 +276,54 @@ const [totals] = await orders.aggregate({
 - **`null` and missing form one group** on every adapter. Since 0.1.132 on MongoDB, which used to return a `null` group and a separate group for documents missing the field.
 - **`$count`** counts the groups that survive `$having` (since 0.1.129).
 - **Order** is whatever `$sort` asks for. Without `$sort`, no order is guaranteed.
+- <a id="decimal-aggregates"></a>**An aggregate of a `decimal` field is a decimal string** on every adapter: `sum`, `avg`, `min`, `max`, `first` and `last` (`"4.75"`), or `null`. `min` / `max` compare by value (`"10"` is larger than `"9"`), and so do `$sort` and `$having` on the alias. Its scale is the engine's — `"0.10"` or `"0.1"`, and PostgreSQL's `avg` carries many digits (`"2.3750000000000000"`) — so compare the values as numbers (`Number(row.total)`) or format them, never as text. It is never in exponent notation (`"0.00000005"`, not `"5e-8"`). `sum` / `avg` are decimal strings since 0.1.207 ([upgrade note](/guide/upgrading#v0-1-207)).
+
+  | Adapter           | `sum` / `avg` of a decimal                                                                                                              |
+  | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+  | PostgreSQL, MySQL | computed exactly (`NUMERIC` / `DECIMAL`); the bundled drivers read the result as a JS number, which keeps 15 significant digits exactly |
+  | MongoDB           | exact — the stored text is read as a `Decimal128` (34 significant digits)                                                               |
+  | memory            | `sum` exact; `avg` to 15 significant digits                                                                                             |
+  | SQLite            | 15 significant digits: the column is a `REAL` and the sum a double, written with the digits a double holds — `0.1 + 0.2` reads `"0.3"`  |
+
+- <a id="having-comparands"></a>**A `$having` comparand of a numeric alias** — `count`, `countDistinct`, `sum`, `avg`, an expression, `min` / `max` of a `number` or `decimal` field, and `first` / `last` of a `number` field — may be a number or a numeric string (`{ total: { $gt: "5" } }`, `$in: ["19", "7"]`): the string is compared as the number on every adapter (since 0.1.207; SQLite and MongoDB matched nothing). The comparand passes through a JS number, so it keeps about 15 significant digits — a longer one is rounded first. MongoDB compares it with a decimal alias as a `Decimal128` of that number (`{ high: "19.99" }` matches a `max` of `"19.99"`); the other adapters compare numbers. SQLite compares a decimal `sum` / `avg` as computed, before it is written with 15 digits (`0.1 + 0.2` is `0.30000000000000004` there): match a non-integer sum with a range (`$gte` / `$lte`), not equality. A `first` / `last` of a `decimal` is the stored value: compare it with its text (`{ closing: "5.01" }`) — MongoDB and the memory adapter match the stored text exactly (`"5.01"`, not `"5.010"`), the SQL adapters by value. The same holds for a condition on an inner column at the outer level of a [two-level aggregate](./two-level-aggregates).
+
+## Types {#types}
+
+`aggregate()` is typed by the table (since 0.1.207), like the [HTTP client's](/http/client#aggregate). For a literal query:
+
+- **`filter`** takes the table's fields, and [relational predicates](./queries#relational-filters) on its navigation keys, whose operand is typed by the related table — a misspelled field does not compile.
+- **`$groupBy`** entries are fields or the aliases of calendar buckets in `$select`; **`$select`** fields and aggregate `$field`s are fields; **`$sort`** keys are `$groupBy` keys or `$select` fields and aliases (default aliases such as `count_star` included). A name that is none of these does not compile, at the name.
+- **Rows** are typed from `$select`: a grouped field keeps its type, `count` / `countDistinct` are `number`, `sum` / `avg` are `number` — `string` over a [`decimal`](#decimal-aggregates) — and `min` / `max` / `first` / `last` take the field's type. A grouped nested leaf is typed nested, as it is returned (`"stats.views"` → `row.stats.views`); aliases stay top-level. A two-level query's rows are typed from its inner columns ([Two-Level Aggregates — Types](./two-level-aggregates#types)).
+
+```typescript
+const rows = await orders.aggregate({
+  filter: { status: "paid" },
+  controls: {
+    $groupBy: ["region"],
+    $select: [
+      "region",
+      { $fn: "sum", $field: "amount", $as: "total" },
+      { $fn: "count", $field: "*" },
+    ],
+    $sort: { total: -1 },
+  },
+});
+rows[0].region; // string
+rows[0].total; // number
+rows[0].count_star; // number
+rows[0].status; // ✗ type error — not grouped, not selected
+```
+
+An untyped table (`AtscriptDbTable` without a type argument) accepts any field and answers `Record<string, any>` rows. The check types are exported by `@atscript/db` for your own signatures: `AggregateCheck<T, Q>`, `AggregateControlsCheck<T, C>`, `AggregateRows<T, Q>` and `AggregateOwn<O>`; the HTTP client uses the same ones.
+
+A query built at run time — a value typed `AggregateQuery` or `NestedAggregateQuery`, or controls with a non-literal `$groupBy` (`string[]`) — cannot be checked: pass it with a cast, and the rows are `Record<string, unknown>`:
+
+```typescript
+const query: AggregateQuery = buildReportQuery(request);
+const rows = await orders.aggregate(query as never);
+```
+
+**DO** write the query inline to keep the checks and typed rows. **DON'T** widen a query to `AggregateQuery` only to pass it around — the call then needs the cast and loses the row type.
 
 ## Dimensions and measures (strict mode)
 

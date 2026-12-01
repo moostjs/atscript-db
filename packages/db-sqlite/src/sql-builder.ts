@@ -201,6 +201,11 @@ export const sqliteDialect: SqlDialect = {
   jsonFromText: (quotedCol) =>
     `CASE WHEN json_valid(${quotedCol}) THEN ${quotedCol} ELSE json_quote(${quotedCol}) END`,
   castDouble: (expr: string) => `CAST(${expr} AS REAL)`,
+  // A `first` / `last` of a decimal keeps its column's `REAL` affinity, so a
+  // text comparand (`$having: { last: "5.01" }`, the stored value's text)
+  // compares by value, as on the column itself (since 0.1.207).
+  anyValue: (expr, field) =>
+    field?.designType === "decimal" ? `CAST(MIN(${expr}) AS REAL)` : `MIN(${expr})`,
   // `NULLS FIRST` / `NULLS LAST` — SQLite ≥ 3.30 (better-sqlite3 bundles a newer one).
   nullsPlacementSyntax: true,
   // Conditional aggregates: `SUM(x) FILTER (WHERE "c")` — SQLite ≥ 3.30 (since 0.1.168)

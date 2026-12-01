@@ -113,6 +113,34 @@ describe("MongoDB: duplicate keys are CONFLICT on every write path", () => {
     );
   });
 
+  it("an optional decimal is unique among the rows holding one", async () => {
+    const index = (await db.collection("dk_users").indexes()).find((i) =>
+      i.name?.endsWith("dk_credit"),
+    );
+    expect(index?.partialFilterExpression).toEqual({ credit: { $type: "string" } });
+    await table().insertOne({ id: 9, email: "n@x.io", credit: "1.5" } as never);
+    const error = await conflictOf(() =>
+      table().insertOne({ id: 10, email: "m@x.io", credit: "1.5" } as never),
+    );
+    expect(error.errors[0]?.path).toBe("credit");
+    // the rows without a value (ROWS) coexist
+    expect(await table().count({ filter: { credit: { $exists: false } } } as never)).toBe(3);
+  });
+
+  it("a sync that runs rebuilds the index an earlier version filtered on numbers", async () => {
+    const indexes = db.collection("dk_users");
+    const name = (await indexes.indexes()).find((i) => i.name?.endsWith("dk_credit"))!.name!;
+    await indexes.dropIndex(name);
+    await indexes.createIndex(
+      { credit: 1 },
+      { name, unique: true, partialFilterExpression: { credit: { $type: "number" } } },
+    );
+    const result = await new SchemaSync(space).run([fx.DkUser], { force: true });
+    expect(result.entries[0]?.indexChanges).toEqual([{ name, action: "rebuild" }]);
+    const rebuilt = (await indexes.indexes()).find((i) => i.name === name);
+    expect(rebuilt?.partialFilterExpression).toEqual({ credit: { $type: "string" } });
+  });
+
   it("a non-conflicting write still goes through", async () => {
     expect(await table().updateOne({ id: 1, email: "a2@x.io" } as never)).toMatchObject({
       matchedCount: 1,

@@ -2,14 +2,11 @@ import { describe, it, expect, beforeAll } from "vite-plus/test";
 
 import { prepareFixtures } from "./test-utils";
 
-let AnalyticsEvent: any;
-let DefaultSpaceUser: any;
+let fx: Record<string, any>;
 
 beforeAll(async () => {
   await prepareFixtures();
-  const fixtures = await import("./fixtures/space-table.as");
-  AnalyticsEvent = fixtures.AnalyticsEvent;
-  DefaultSpaceUser = fixtures.DefaultSpaceUser;
+  fx = await import("./fixtures/space-table.as");
 });
 
 /**
@@ -19,10 +16,22 @@ beforeAll(async () => {
  */
 describe("@db.space annotation", () => {
   it("lands in runtime metadata", () => {
-    expect(AnalyticsEvent.metadata.get("db.space")).toBe("analytics");
+    expect(fx.AnalyticsEvent.metadata.get("db.space")).toBe("analytics");
   });
 
   it("is absent when not annotated (default space)", () => {
-    expect(DefaultSpaceUser.metadata.has("db.space")).toBe(false);
+    expect(fx.DefaultSpaceUser.metadata.has("db.space")).toBe(false);
+  });
+});
+
+describe("@db.space on a view over a spaced table", () => {
+  it("is not inherited through extends: interface-level annotations are the view's own", () => {
+    expect(fx.AnalyticsEventRow.metadata.has("db.space")).toBe(false);
+    expect(fx.AnalyticsEventRow.metadata.has("db.table")).toBe(false);
+    expect(fx.SpacedEventRow.metadata.get("db.space")).toBe("analytics");
+  });
+
+  it("while the fields come with their annotations", () => {
+    expect(fx.AnalyticsEventRow.type.props.get("id").metadata.get("meta.id")).toBe(true);
   });
 });

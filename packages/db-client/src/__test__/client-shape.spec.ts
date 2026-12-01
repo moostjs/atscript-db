@@ -5,7 +5,15 @@
 import { describe, it, expectTypeOf } from "vite-plus/test";
 
 import { Client } from "../client";
-import type { AtscriptClientShape, IdOf, InsertOf, NavOf, PatchOf } from "../types";
+import type {
+  AtscriptClientShape,
+  ClientLike,
+  IdOf,
+  InsertOf,
+  NavOf,
+  PatchOf,
+  WriteOf,
+} from "../types";
 import type { CsAuthor, CsFeatured, CsPlain, CsPost, CsPostRow } from "./fixtures/client-shape.as";
 
 const never = (): boolean => Math.random() > 2;
@@ -60,6 +68,24 @@ describe("generated models as Client<typeof X>", () => {
       void posts.update({ id: 1, authorName: "x" });
       // @ts-expect-error — nor its host-computed field
       void posts.insert({ title: "t", tags: [], views: 0, authorId: 1, unread: 1 });
+    }
+  });
+
+  it("Client<typeof Row> over a generated @db.view.writable view writes its table by default (WriteOf, since 0.1.207)", () => {
+    expectTypeOf<WriteOf<typeof CsPostRow>>().toEqualTypeOf<typeof CsPost>();
+    expectTypeOf<WriteOf<typeof CsPost>>().toEqualTypeOf<typeof CsPost>();
+    expectTypeOf<WriteOf<typeof CsFeatured>>().toEqualTypeOf<typeof CsFeatured>();
+    // the client the test above types with an explicit W
+    expectTypeOf<Client<typeof CsPostRow>>().toEqualTypeOf<
+      Client<typeof CsPostRow, typeof CsPost>
+    >();
+    expectTypeOf<ClientLike<typeof CsPostRow>>().toEqualTypeOf<
+      ClientLike<typeof CsPostRow, typeof CsPost>
+    >();
+    if (never()) {
+      // an explicit W still wins
+      const viewWrites = new Client<typeof CsPostRow, typeof CsPostRow>("/api/posts");
+      void viewWrites.update({ id: 1, authorName: "x" });
     }
   });
 });

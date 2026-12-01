@@ -1,6 +1,15 @@
-import { ROW_ORDER_FNS, isAggregateExpr, type AggregateExpr, type AggregateFn } from "@uniqu/core";
+import {
+  ROW_ORDER_FNS,
+  isAggregateExpr,
+  isAggregateOfExpr,
+  isSelectArithExpr,
+  resolveAlias,
+  type AggregateExpr,
+  type AggregateFn,
+} from "@uniqu/core";
 
 import { DbError } from "../db-error";
+import type { TDbFieldMeta } from "../types";
 
 /**
  * The aggregate functions atscript-db knows — uniqu's full `AggregateFn` set.
@@ -37,6 +46,67 @@ export function isFirstLast(item: unknown): item is AggregateExpr & { $fn: "firs
  * field's type.
  */
 export const SOURCE_VALUE_FNS: ReadonlySet<string> = new Set(["min", "max", "first", "last"]);
+
+/**
+ * The functions whose result over a decimal field is a decimal (`sum` / `avg`,
+ * since 0.1.207): it reads back as a decimal string on every adapter, like a
+ * {@link SOURCE_VALUE_FNS} result of one.
+ */
+export const DECIMAL_VALUE_FNS: ReadonlySet<string> = new Set(["sum", "avg"]);
+
+/**
+ * The field whose type a single-field aggregate's value has — the field of a
+ * {@link SOURCE_VALUE_FNS} entry, or of a {@link DECIMAL_VALUE_FNS} entry over a
+ * decimal (since 0.1.207) — by `fdOf`; `undefined` for any other entry (a
+ * count, a number's sum or average, a field list, an expression).
+ */
+export function valueSourceField(
+  item: unknown,
+  fdOf: (field: string) => TDbFieldMeta | undefined,
+): TDbFieldMeta | undefined {
+  if (!isAggregateExpr(item) || typeof item.$field !== "string") return undefined;
+  const fd = fdOf(item.$field);
+  if (SOURCE_VALUE_FNS.has(item.$fn)) return fd;
+  return DECIMAL_VALUE_FNS.has(item.$fn) && fd?.designType === "decimal" ? fd : undefined;
+}
+
+/** What a column holds, as {@link numericAliases} reads it: numbers, decimals, or neither. */
+export type TNumericKind = "number" | "decimal" | undefined;
+
+/** `fd`'s {@link TNumericKind}: a `number` (timestamps included) or a `decimal` field. */
+export function numericKind(fd: TDbFieldMeta | undefined): TNumericKind {
+  return fd?.designType === "number" || fd?.designType === "decimal" ? fd.designType : undefined;
+}
+
+/**
+ * The computed `$select` aliases whose values are numbers (since 0.1.207):
+ * `count`, `countDistinct`, `sum`, `avg`, an expression, a `min` / `max`
+ * of a column `kindOf` says holds numbers or decimals, and a `first` /
+ * `last` of one holding numbers — a `first` / `last` of a decimal is the
+ * stored value, which MongoDB and the memory adapter keep as its text. A
+ * calendar bucket's label is a string. A `$having` comparand of such an
+ * alias is compared as a number.
+ */
+export function numericAliases(
+  select: unknown,
+  kindOf: (field: string) => TNumericKind,
+): Set<string> {
+  const out = new Set<string>();
+  if (!Array.isArray(select)) return out;
+  for (const item of select as unknown[]) {
+    if (isAggregateOfExpr(item) || isSelectArithExpr(item)) {
+      out.add(item.$as);
+    } else if (isAggregateExpr(item)) {
+      const kind = typeof item.$field === "string" ? kindOf(item.$field) : undefined;
+      const numeric =
+        !SOURCE_VALUE_FNS.has(item.$fn) ||
+        kind === "number" ||
+        (kind === "decimal" && (item.$fn === "min" || item.$fn === "max"));
+      if (numeric) out.add(resolveAlias(item));
+    }
+  }
+  return out;
+}
 
 /**
  * The aggregates that are NULL over no (non-null) value — every function but

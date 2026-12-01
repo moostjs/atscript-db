@@ -136,22 +136,30 @@ Every member is required: a member added to `Client` is at once required of ever
 
 An implementation that builds its own `/meta` serves the `type` moost-db would with `serializeMetaType(type)` from `@atscript/db/meta` (since 0.1.197): the same annotations and reference shape (chains re-pointed to their terminal field), browser-safe. Its options default to `metaSerializeOptions()`, the same entry's starting point for a custom list.
 
-The types the methods' signatures name are exported for such implementations: `ReadRow<T, Q>` (a `query()` / `pages()` row), `InsertedRow<T>` (the row `insert(row, { returning: true })` answers), `ReadControls<T>` / `ReadQuery<T>` (the controls and query of the read methods, since 0.1.205), `SingleInsertOf<T>`, `AggregateCheck<T, Q>` and `AggregateRows<T, Q>`. (`DecoratedRow` was removed in 0.1.205.)
+The types the methods' signatures name are exported for such implementations: `ReadRow<T, Q>` (a `query()` / `pages()` row), `InsertedRow<T>` (the row `insert(row, { returning: true })` answers), `ReadControls<T>` / `ReadQuery<T>` (the controls and query of the read methods, since 0.1.205), `SingleInsertOf<T>`, `WriteOf<T>` (the default write model, since 0.1.207), and for `aggregate()` `AggregateControls`, `NestedAggregateControls`, `UniqueryInsights`, `AggregateControlsCheck<T, C>`, `AggregateCheck<T, Q>` and `AggregateRows<T, Q>` (the last three from `@atscript/db` since 0.1.207). (`DecoratedRow` was removed in 0.1.205.)
+
+Since 0.1.207 `aggregate()` is generic over its controls, `aggregate<const C extends AggregateControls<OwnOf<T>> | NestedAggregateControls<OwnOf<T>>>(query: { filter?: FilterExpr<OwnOf<T>, NavOf<T>>; controls: C & AggregateControlsCheck<OwnOf<T>, C>; insights?: UniqueryInsights }, opts?: O): Promise<AggregateRows<OwnOf<T>, { controls: C }>>` — an implementation declares the same signature.
 
 An implementation whose methods take per-call options of their own declares them as the third type parameter (since 0.1.199): an interface extending `TClientCallOptions`. `ClientLike<T, W, O>` types the last argument of `query`, `count`, `aggregate`, `pages`, `geoSearch`, `geoPages`, `one`, `insert` (with `onConflict` / `returning` added), `update`, `replace` and `remove` as `O`. Do not augment `TClientCallOptions` for this: the augmentation is global, so a plain `Client` would accept the option too and ignore it. Code typed `ClientLike<T>` still accepts such an implementation.
 
 ```typescript
 import { Client } from "@atscript/db-client";
-import type { AtscriptClientShape, ClientLike, TClientCallOptions } from "@atscript/db-client";
+import type {
+  AtscriptClientShape,
+  ClientLike,
+  TClientCallOptions,
+  WriteOf,
+} from "@atscript/db-client";
 
 interface BatchCallOptions extends TClientCallOptions {
   /** Sends the call as part of a server-side batch. */
   batch?: string;
 }
 
+// `WriteOf<T>` keeps the default write model (a writable view writes its table)
 function createBatchClient<T extends AtscriptClientShape>(
   path: string,
-): ClientLike<T, T, BatchCallOptions> {
+): ClientLike<T, WriteOf<T>, BatchCallOptions> {
   /* … */
 }
 
@@ -209,18 +217,25 @@ const open = await issues.query({
 const orphans = await issues.count({ filter: { ticket: { $none: {} } } });
 ```
 
-The filter type accepts a predicate on navigation keys only — `{ title: { $some: {} } }` and unknown keys are compile errors; the operand itself is not typed field by field. `query`, `count`, `pages` and the geo methods all take it. `meta().relations[i].filterable` is `true` on the relations that accept one.
+The filter type accepts a predicate on navigation keys only — `{ title: { $some: {} } }` and unknown keys are compile errors. The operand is typed by the related model's fields (with models compiled by `@atscript/typescript` 0.2.30 or later), and so are the `controls` of a `$with` entry. `query`, `count`, `aggregate`, `pages` and the geo methods all take it. `meta().relations[i].filterable` is `true` on the relations that accept one.
+
+A literal `$select` array narrows the row type to the listed fields and the `$with` relations (since 0.1.207), in `query()`, `pages()` and `one()`; the exclusion form and a `string[]` value keep the full row. See [Field Selection](/api/queries#field-selection).
+
+```typescript
+const rows = await users.query({ controls: { $select: ["id", "name"] } });
+rows[0].email; // ✗ type error — not selected
+```
 
 ### Read and write models — `Client<T, W>` {#write-model}
 
-Since 0.1.205. The second type parameter is the **write model**: `insert`, `update`, `replace` and `remove` are typed by `W`, every read — rows, `$select`, filters, `$sort`, `$groupBy`, `one()`, action ids, the row `insert(…, { returning: true })` answers — by `T`. `W` defaults to `T`.
+Since 0.1.205. The second type parameter is the **write model**: `insert`, `update`, `replace` and `remove` are typed by `W`, every read — rows, `$select`, filters, `$sort`, `$groupBy`, `one()`, action ids, the row `insert(…, { returning: true })` answers — by `T`.
 
-For a [writable view](./writable-views) pass the view and its table: reads carry the view's join columns and computed fields, writes take the table's columns.
+`W` defaults to `WriteOf<T>` (since 0.1.207; before, `T`): the table a [writable view](./writable-views) names in its compiled class ([Typing](/views/writable-views#typing)), else `T`. So `Client<typeof TicketRow>` reads by the view and writes by the table with no second argument: reads carry the view's join columns and computed fields, writes take the table's columns.
 
 ```typescript
-import type { Ticket, TicketRow } from "./ticket.as";
+import type { TicketRow } from "./ticket.as";
 
-const tickets = new Client<typeof TicketRow, typeof Ticket>("/api/tickets");
+const tickets = new Client<typeof TicketRow>("/api/tickets");
 
 const rows = await tickets.query({ controls: { $select: ["title", "ownerName", "remaining"] } });
 rows[0].ownerName; // string | undefined — a join column of the view
@@ -228,6 +243,8 @@ rows[0].ownerName; // string | undefined — a join column of the view
 await tickets.update({ id: 1, title: "Renamed" }); // typed by Ticket
 await tickets.update({ id: 1, ownerName: "Ann" }); // ✗ type error — not a column of the table
 ```
+
+An explicit `W` still wins — `Client<typeof TicketRow, typeof Ticket>` types the same, and with a model compiled before `@atscript/typescript` 0.2.30 (no `__write`) it is how to type the writes by the table. `ClientLike<T>` defaults `W` the same way, and `WriteOf` is exported for your own factories.
 
 A view's [host-computed fields](/views/host-computed) are fields of `T` like any other: `$select` accepts them and rows carry them; a filter or sort on one is typed but answered `400 FIELD_HOST_COMPUTED`. `meta().fields[key].hostComputed` is `true` for each.
 
@@ -258,7 +275,9 @@ const stats = await orders.aggregate({
 });
 ```
 
-When `$groupBy` fields and `$select` are typed, the result type is inferred — `stats[0].total` is `number`, `stats[0].status` preserves the original field type. A `$groupBy` entry that is neither a field nor a bucket alias from `$select` is a type error (`ValidGroupBy`).
+When `$groupBy` fields and `$select` are typed, the result type is inferred — `stats[0].total` is `number`, `stats[0].status` preserves the original field type, and a `sum` / `avg` of a `decimal` field is a `string` (the [decimal string](/api/aggregation#decimal-aggregates) the server answers). A `$groupBy` entry that is neither a field nor a bucket alias from `$select` is a type error (`ValidGroupBy`), and so is a `$sort` key that is neither a `$groupBy` key nor a `$select` field or alias (`ValidAggSort`, since 0.1.207).
+
+Since 0.1.207 the `filter` is typed by the model too — a misspelled field is a compile error — and accepts [relational predicates](/api/queries#relational-filters), which the server runs on grouped queries as on reads. The check and the row types are the server's, and a query built at run time is passed with a cast (`query as never`) — see [Grouped Queries — Types](/api/aggregation#types).
 
 [Arithmetic and `first` / `last`](/api/aggregation#arithmetic-expressions) (since 0.1.148) go in `$select` in object form too; the client serializes them to `expr(…)`, `sum(<arith>)`, `first(…)` and `$rowOrder`, and types an expression alias as `number | null` and a `first` / `last` alias as its field's type:
 
@@ -1024,6 +1043,8 @@ Leave it off elsewhere — strict preflight catches typos. Note that servers on 
 - `AggregateQuery`, `AggregateResult` — aggregation types
 - `BucketExpr`, `BucketUnit`, `WeekStart`, `CalendarBucketLabel` — calendar-bucket entry and label types (since 0.1.132)
 - `ValidGroupBy` — the `$groupBy` check `aggregate()` applies (since 0.1.132)
+- `ValidAggSort` — the `$sort` check `aggregate()` applies (since 0.1.207)
+- `AggregateControls`, `NestedAggregateControls`, `UniqueryInsights` — the parts of an `aggregate()` query (since 0.1.207)
 - `TypedWithRelation` — relation loading type
 
 ```typescript

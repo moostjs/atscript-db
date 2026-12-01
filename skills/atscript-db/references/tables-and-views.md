@@ -144,6 +144,7 @@ View field refs keep the SOURCE column for the DB layer (`id: Task.id` reads `ta
 | 4   | Defaults / `@db.onUpdate.*` / version inert on reads; writes via a writable view go to the table, which applies them.                                                                                                                                                                                                                                      |
 | 5   | `annotate View { @meta.label 'X' field }` on an inherited field = view-only annotation; field stays the entry's; table keeps its own.                                                                                                                                                                                                                      |
 | 6   | Compile: extending a `@db.table` / `@db.view` other than the entry = error (`A view extends only its @db.view.for entry or plain interfaces — "X" brings the fields of "Y"`); external views extend plain interfaces only; plain-interface fields are the view's OWN (same-name rule applies). Inherited fields skip the left-join (VW7) and scope checks. |
+| 7   | Interface-level annotations are NOT inherited (Atscript `extends` rule): the table's `@db.table`, `@db.space`, `@db.schema`, `@db.depth.limit`, `@meta.label` … stay the table's. A view over a table in a named space MUST repeat `@db.space '<name>'` — else it is a "default"-space model (manifest group, `@TableController` binding).                 |
 
 ### Field scope checks (0.1.205)
 

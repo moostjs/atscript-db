@@ -87,12 +87,12 @@ Before 0.1.205 an unmarked view under `AsDbController` booted, answered reads, a
 
 ## Typed client
 
-`Client<typeof TicketRow, typeof Ticket>` types reads by the view and writes by the table — see [Read and write models](./client#write-model).
+`Client<typeof TicketRow>` types reads by the view and writes by the table — see [Read and write models](./client#write-model).
 
 ## DOs and DON'Ts
 
 - **Do** name table fields in write-side policies, not view fields.
-- **Do** remove the view's own keys when a custom route or `@DbAction` writes a view row through `this.table` — `writableViewReadOnlyFields(type)` from `@atscript/db` lists them. Only the built-in write endpoints drop them.
+- **Do** remove the view's own keys when a custom route or `@DbAction` writes a view row through `this.table` — `writableViewReadOnlyFields(type)` from `@atscript/db` (or the browser-safe `@atscript/db/meta`) lists them. Only the built-in write endpoints drop them.
 - **Don't** scope rows with `@db.view.filter` (refused by the marker) — use a row overlay.
 - **Don't** expect a join column to follow its `ON` clause for visibility: a [`hasField`](./customization#hasfield) override that hides `ownerId` leaves `ownerName` visible. Hide the join column too.
 

@@ -67,6 +67,8 @@ await syncSchema(pg, modelsBySpace.analytics);
 
 The same annotation drives [token-based controller binding](../http/) in `@atscript/moost-db`: `@TableController(Model)` resolves the named space from the ambient registry automatically. Moving a model between databases is a one-annotation change.
 
+A view's space is its own: a [thin view](/views/#thin-views) does not inherit `@db.space` from the table it `extends` (interface-level annotations never travel through `extends`). Annotate the view with its table's space.
+
 ## Guarding exposure completeness: `assertExposed`
 
 The manifest guards _sync_ completeness; `assertExposed` (from `@atscript/moost-db`) guards _exposure_ completeness with the same input. After `app.init()`:

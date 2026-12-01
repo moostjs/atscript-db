@@ -27,3 +27,16 @@ export interface AeIssue {
 
     cost?: decimal
 }
+
+// Decimal aggregates (since 0.1.207): values that are not exact in binary.
+@db.table 'ae_ledger'
+export interface AeLedger {
+    @meta.id
+    id: number
+
+    grp: string
+
+    // 8 decimal places: group `f` holds 1e-8
+    @db.column.precision 24, 8
+    amount?: decimal
+}

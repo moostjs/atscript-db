@@ -53,7 +53,12 @@ export type {
   NestedAggregateQuery,
   NestedAggregateResult,
   StageRow,
+  ValidAggSort,
   ValidNested,
+  // the types `aggregate()`'s signature names (since 0.1.207), for `ClientLike` implementers
+  AggregateControls,
+  NestedAggregateControls,
+  UniqueryInsights,
 } from "@uniqu/core";
 
 // ── Re-export CRUD result types from @atscript/db ───────────────────────────
@@ -326,6 +331,13 @@ export type NavOf<T> = T extends {
 export type IdOf<T> = T extends { __pk: infer PK } ? PK : unknown;
 
 /**
+ * The write model of `T`: a `@db.view.writable` view's table (the type-only
+ * `static __write` the atscript 0.2.30+ d.ts declares on such a view), else `T`
+ * itself. `Client` / `ClientLike` default their `W` to it (since 0.1.207).
+ */
+export type WriteOf<T> = T extends { __write: infer W extends AtscriptClientShape } ? W : T;
+
+/**
  * Narrow a read-method response type by the literal `$with` array in the
  * query, mirroring the backend's `DbResponse<Data, Nav, Q>` algebra. Nav
  * properties are stripped by default and re-added only for relations the
@@ -387,8 +399,9 @@ export interface TDbQueryTarget<T = AtscriptClientShape> {
  * `getActionForm` (`null`) and `getActionFormTexts` (`undefined`); and rejects the rest.
  *
  * `W` (since 0.1.205; before: the display-only fields `D`) is the write model: `insert`,
- * `update`, `replace` and `remove` are typed by it, every read by `T` — `ClientLike<typeof
- * TicketRow, typeof Ticket>` for a writable view over its table. Defaults to `T`.
+ * `update`, `replace` and `remove` are typed by it, every read by `T`. Defaults to
+ * `WriteOf<T>` (since 0.1.207; before: `T`): a `@db.view.writable` view's table, else `T` —
+ * `ClientLike<typeof TicketRow>` reads through the view and writes `Ticket`.
  *
  * `O` (since 0.1.199) is the per-call options the read / write methods take: an implementation
  * with options of its own declares them as `O`, an interface extending {@link TClientCallOptions}
@@ -399,6 +412,6 @@ export interface TDbQueryTarget<T = AtscriptClientShape> {
  */
 export type ClientLike<
   T extends AtscriptClientShape = AtscriptClientShape,
-  W extends AtscriptClientShape = T,
+  W extends AtscriptClientShape = WriteOf<T>,
   O extends TClientCallOptions = TClientCallOptions,
 > = Pick<Client<T, W, O>, keyof Client<T, W, O>>;

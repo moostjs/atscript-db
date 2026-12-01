@@ -168,7 +168,8 @@ describe("@db.amount.currency.ref to a field the table inherits", () => {
         filter: {},
         controls: { $groupBy: ["currency"], $select: ["currency", sum] as any },
       }),
-    ).resolves.toEqual([{ currency: "EUR", total: 100 }]);
+      // a sum of a decimal reads back as a decimal string (since 0.1.207)
+    ).resolves.toEqual([{ currency: "EUR", total: "100" }]);
   });
 });
 

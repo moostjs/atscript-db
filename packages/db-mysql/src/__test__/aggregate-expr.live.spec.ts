@@ -2,7 +2,12 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vite-plus/test";
 import { DbError, DbSpace } from "@atscript/db";
 import { syncSchema } from "@atscript/db/sync";
 
-import { AE_ROWS, defineAggregateExprCases } from "../../../db/test-kit/aggregate-expr-cases";
+import {
+  AE_ROWS,
+  LEDGER_ROWS,
+  defineAggregateExprCases,
+  defineDecimalAggregateCases,
+} from "../../../db/test-kit/aggregate-expr-cases";
 import { MysqlAdapter } from "../mysql-adapter";
 import { Mysql2Driver } from "../mysql2-driver";
 import { prepareFixtures } from "./test-utils";
@@ -46,9 +51,10 @@ describe.skipIf(!reachable)("[mysql live] aggregate arithmetic and first / last"
     fx = await import("./fixtures/agg-expr.as");
     driver = new Mysql2Driver(await recreateMysqlDatabase(DB));
     space = new DbSpace(() => new MysqlAdapter(driver));
-    const result = await syncSchema(space, [fx.AeIssue]);
+    const result = await syncSchema(space, [fx.AeIssue, fx.AeLedger, fx.AeLedgerTotals]);
     expect(result.status).toBe("synced");
     await (issues() as any).insertMany(AE_ROWS);
+    await (space.getTable(fx.AeLedger) as any).insertMany(LEDGER_ROWS);
   });
 
   afterAll(async () => {
@@ -57,6 +63,11 @@ describe.skipIf(!reachable)("[mysql live] aggregate arithmetic and first / last"
   });
 
   defineAggregateExprCases("MySQL", issues);
+  defineDecimalAggregateCases(
+    "MySQL",
+    () => space.getTable(fx.AeLedger) as never,
+    () => space.getView(fx.AeLedgerTotals) as never,
+  );
 
   describe("overflow", () => {
     it("a double overflow in a row-level expression is INVALID_QUERY, not a 500", async () => {

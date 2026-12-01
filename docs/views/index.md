@@ -77,6 +77,15 @@ A field the view inherits **is** the table's field:
 
 An `annotate TaskRow { … }` block may give an inherited field the view's own annotations (another `@meta.label`); the field stays the table's, and the table keeps its own label.
 
+**The table's interface-level annotations are not inherited.** `extends` brings fields; annotations written on the table itself — `@db.table`, `@db.space`, `@db.schema`, `@db.depth.limit`, `@meta.label` and the rest — belong to the table alone (Atscript's rule for every `extends`). A view over a table in a named space declares the space again, or it is a model of the default space — in the [model manifest](/sync/model-manifest) and in `@TableController`'s space binding:
+
+```atscript
+@db.view 'event_rows'
+@db.view.for AnalyticsEvent
+@db.space 'analytics'
+export interface EventRow extends AnalyticsEvent {}
+```
+
 Rules (compile time):
 
 - A view extends only its `@db.view.for` entry or plain interfaces. Extending another `@db.table` or `@db.view` is an error — its fields would read a table the view does not read: `A view extends only its @db.view.for entry or plain interfaces — "Customer" brings the fields of "Customer"`. An [external view](./view-types#external-views) extends plain interfaces only.

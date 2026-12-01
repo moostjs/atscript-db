@@ -451,11 +451,13 @@ const PINNED_0_1_140: Record<string, { viewOn: string; pipeline: unknown[] }> = 
 
 let views: Record<string, any>;
 let ignore: Record<string, any>;
+let ledger: Record<string, any>;
 
 beforeAll(async () => {
   await prepareFixtures();
   views = await import("./fixtures/views.as");
   ignore = await import("./fixtures/view-ignore.as");
+  ledger = await import("./fixtures/agg-expr.as");
 });
 
 describe("MongoDB view pipelines — unchanged for pre-existing views (0.1.141)", () => {
@@ -467,5 +469,36 @@ describe("MongoDB view pipelines — unchanged for pre-existing views (0.1.141)"
       expect(JSON.stringify(buildViewPipeline(view)), name).toBe(JSON.stringify(pinned.pipeline));
       expect(view.dbAdapter.viewRenderRevision()).toBe("2");
     }
+  });
+});
+
+describe("MongoDB view pipelines — decimal aggregates (0.1.207)", () => {
+  it("aggregates a decimal's text as a Decimal128 and projects its text; only such a view moves to revision 3", () => {
+    const space = new DbSpace(() => new MongoAdapter({} as never));
+    const view = space.getView(ledger.AeLedgerTotals);
+    const decimal = { $convert: { input: "$amount", to: "decimal", onError: null, onNull: null } };
+    expect(buildViewPipeline(view)).toEqual([
+      {
+        $group: {
+          _id: { grp: "$grp" },
+          total: { $sum: decimal },
+          mean: { $avg: decimal },
+          low: { $min: decimal },
+          high: { $max: decimal },
+        },
+      },
+      {
+        $project: {
+          _id: 0,
+          grp: "$_id.grp",
+          total: { $toString: "$total" },
+          mean: { $toString: "$mean" },
+          low: { $toString: "$low" },
+          high: { $toString: "$high" },
+        },
+      },
+    ]);
+    expect(view.dbAdapter.viewRenderRevision()).toBe("3");
+    expect(space.getTable(ledger.AeLedger).dbAdapter.viewRenderRevision()).toBe("2");
   });
 });

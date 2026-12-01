@@ -2,8 +2,10 @@ import {
   aggregateColumns,
   evaluateExpr,
   stableJson,
+  toDecimalString,
   type DbControls,
   type FilterExpr,
+  type TDbFieldMeta,
   type TExprAggregate,
   type TFirstLast,
   type TRowOrderKey,
@@ -29,7 +31,8 @@ type TRow = Record<string, unknown>;
  * - null and missing form ONE group; a calendar-bucket key is the
  *   `@uniqu/core` kernel label (the SQLite UDF runs the same kernel);
  * - `sum` / `avg` over no numeric value are `null`; `min` / `max` order with
- *   the `$sort` comparator; `countDistinct` counts distinct non-null values
+ *   the `$sort` comparator; over a decimal (since 0.1.207) all four are
+ *   exact and by value ({@link decimalAccumulator}); `countDistinct` counts distinct non-null values
  *   by group identity (below) — over a field list (since 0.1.168), distinct
  *   combinations, a row with any null / missing field not counted; any other
  *   `$fn` is `INVALID_QUERY`;
@@ -39,7 +42,9 @@ type TRow = Record<string, unknown>;
  * - a two-level aggregate (`controls.$from`, since 0.1.168) groups the rows
  *   of its inner level (this function over `$from`) by the outer controls —
  *   every inner column (an inner `$groupBy` key at its path, an inner alias
- *   at the top) is read like a field of a table row;
+ *   at the top) is read like a field of a table row; an inner decimal
+ *   aggregate's exact text compares by value in the outer conditions
+ *   ({@link conditionsFor}, since 0.1.207);
  * - group identity is type-tagged: `1` and `"1"` never share a group (a
  *   number and a bigint of one value do), `Date`s group by instant, JSON
  *   values by a key-order-independent serialization;
@@ -50,6 +55,7 @@ type TRow = Record<string, unknown>;
 export function aggregateRows(rows: readonly TRow[], controls: DbControls): TRow[] {
   // Two-level aggregate: the outer level reads the inner level's rows.
   if (controls.$from) rows = aggregateRows(rows, controls.$from);
+  const predicate = conditionsFor(controls.$from);
   const $select = controls.$select;
   const groupBy = (controls.$groupBy as string[] | undefined) ?? [];
   // Every accumulated per-group value, in `UniquSelect.computedAliases` order
@@ -58,11 +64,15 @@ export function aggregateRows(rows: readonly TRow[], controls: DbControls): TRow
   const entries: Array<{ alias: string; create: () => TAccumulator }> = [
     ...($select?.aggregates ?? []).map((expr) => ({
       alias: resolveAlias(expr),
-      create: conditional(accumulatorFactory(expr), expr.$where as FilterExpr | undefined),
+      create: conditional(
+        accumulatorFactory(expr, $select?.sources),
+        expr.$where as FilterExpr | undefined,
+        predicate,
+      ),
     })),
     ...($select?.exprAggregates ?? []).map((e) => ({
       alias: e.alias,
-      create: conditional(exprAccumulatorFactory(e), e.where),
+      create: conditional(exprAccumulatorFactory(e), e.where, predicate),
     })),
     ...($select?.firstLast ?? []).map((fl) => ({
       alias: fl.alias,
@@ -109,14 +119,23 @@ export function aggregateRows(rows: readonly TRow[], controls: DbControls): TRow
   }
 
   // ── one internal row per group: every group key + every alias ─────────────
+  // (an accumulator with an `exact()` output — a decimal's — keeps it aside;
+  // `$having` and `$sort` compare its numeric `result()`)
   let out: TRow[] = [];
+  const exactOf = new Map<TRow, TRow>();
   for (const { values, accs } of groups) {
     const row: TRow = {};
     for (let i = 0; i < groupBy.length; i++) {
       setPath(row, groupBy[i]!, values[i]);
     }
     for (let i = 0; i < aliases.length; i++) {
-      row[aliases[i]!] = accs[i]!.result();
+      const acc = accs[i]!;
+      row[aliases[i]!] = acc.result();
+      if (acc.exact) {
+        let exact = exactOf.get(row);
+        if (!exact) exactOf.set(row, (exact = {}));
+        exact[aliases[i]!] = acc.exact();
+      }
     }
     // Group-level expressions, in dependency order: leaves are aliases or group keys.
     for (const e of groupExprs) {
@@ -130,7 +149,7 @@ export function aggregateRows(rows: readonly TRow[], controls: DbControls): TRow
   // ── $having: the memory filter over the group rows ───────────────────────
   const having = controls.$having as FilterExpr | undefined;
   if (having) {
-    out = out.filter(buildMemoryPredicate(having));
+    out = out.filter(predicate(having));
   }
 
   if (controls.$count) {
@@ -163,8 +182,9 @@ export function aggregateRows(rows: readonly TRow[], controls: DbControls): TRow
     for (const [field, read] of fields) {
       setPath(picked, field, copyValue(read(row) ?? null));
     }
+    const exact = exactOf.get(row);
     for (const alias of outputAliases) {
-      picked[alias] = copyValue(row[alias]);
+      picked[alias] = exact && Object.hasOwn(exact, alias) ? exact[alias] : copyValue(row[alias]);
     }
     return picked;
   });
@@ -233,7 +253,10 @@ function identityToken(value: unknown): string {
 
 interface TAccumulator {
   add(row: TRow): void;
+  /** The group's value as `$having` / `$sort` compare it. */
   result(): unknown;
+  /** The value the row answers, when it is not {@link result} (a decimal's exact text). */
+  exact?(): unknown;
 }
 
 /** Numeric value of a measure, or `undefined` for null / missing / non-numeric. */
@@ -249,14 +272,16 @@ function numericValue(value: unknown): number | undefined {
 
 /**
  * An accumulator fed only the rows `where` matches (a conditional aggregate,
- * since 0.1.168) — `create` unchanged without a condition.
+ * since 0.1.168; `predicate` — {@link conditionsFor}) — `create` unchanged
+ * without a condition.
  */
 function conditional(
   create: () => TAccumulator,
   where: FilterExpr | undefined,
+  predicate: (filter: FilterExpr) => (row: TRow) => boolean,
 ): () => TAccumulator {
   if (where === undefined) return create;
-  const matches = buildMemoryPredicate(where);
+  const matches = predicate(where);
   return () => {
     const acc = create();
     return {
@@ -264,6 +289,35 @@ function conditional(
         if (matches(row)) acc.add(row);
       },
       result: () => acc.result(),
+      ...(acc.exact && { exact: () => acc.exact!() }),
+    };
+  };
+}
+
+/**
+ * The predicate of a level's conditions (`$where`, `$having`): the memory
+ * filter — at the outer level of a two-level aggregate (`inner` = `$from`),
+ * over its rows with the inner decimal aggregates' columns read as numbers
+ * (since 0.1.207): an inner row carries such a value's exact text
+ * ({@link decimalAccumulator}), the core hands a comparand of it over as a
+ * number (its `$having` rule), and `"0.30"` must equal `0.3`.
+ */
+function conditionsFor(
+  inner: DbControls | undefined,
+): (filter: FilterExpr) => (row: TRow) => boolean {
+  const select = inner?.$select;
+  const decimals = (select?.aggregates ?? [])
+    .filter((expr) => isDecimalAccumulated(expr, select!.sources))
+    .map((expr) => resolveAlias(expr));
+  if (decimals.length === 0) return buildMemoryPredicate;
+  return (filter) => {
+    const matches = buildMemoryPredicate(filter);
+    return (row) => {
+      const byValue: TRow = { ...row };
+      for (const column of decimals) {
+        if (typeof byValue[column] === "string") byValue[column] = Number(byValue[column]);
+      }
+      return matches(byValue);
     };
   };
 }
@@ -371,9 +425,13 @@ function distinctListFactory(fields: readonly string[]): () => TAccumulator {
  * Resolves a plain aggregate (`first` / `last` are {@link firstLastFactory}'s)
  * to an accumulator factory (one accumulator per group; a `$where` is applied
  * by {@link conditional}). Validated up front, so an unknown `$fn` is
- * rejected even when there are no rows.
+ * rejected even when there are no rows. `sources` are the descriptors of the
+ * columns read (a decimal's `sum` / `avg` / `min` / `max` is exact).
  */
-function accumulatorFactory(expr: AggregateExpr): () => TAccumulator {
+function accumulatorFactory(
+  expr: AggregateExpr,
+  sources: ReadonlyMap<string, TDbFieldMeta> | undefined,
+): () => TAccumulator {
   assertAggregateFn(expr.$fn);
   if (typeof expr.$field !== "string") return distinctListFactory(aggregateColumns(expr));
   const field = expr.$field;
@@ -410,5 +468,113 @@ function accumulatorFactory(expr: AggregateExpr): () => TAccumulator {
       };
     };
   }
-  return fnAccumulator(expr.$fn as "sum" | "avg" | "min" | "max", read);
+  const fn = expr.$fn as "sum" | "avg" | "min" | "max";
+  return isDecimalAccumulated(expr, sources)
+    ? decimalAccumulator(fn, read)
+    : fnAccumulator(fn, read);
+}
+
+/** Whether `expr` (a single-field aggregate) is a `sum` / `avg` / `min` / `max` of a decimal — {@link decimalAccumulator}'s. */
+function isDecimalAccumulated(
+  expr: AggregateExpr,
+  sources: ReadonlyMap<string, TDbFieldMeta> | undefined,
+): boolean {
+  return (
+    expr.$fn !== "count" &&
+    expr.$fn !== "countDistinct" &&
+    sources?.get(expr.$field as string)?.designType === "decimal"
+  );
+}
+
+// ── Decimals ──────────────────────────────────────────────────────────────────
+
+/** A decimal as a scaled integer: `"-1.50"` → `{ units: -150n, scale: 2 }`. */
+interface TScaled {
+  units: bigint;
+  scale: number;
+}
+
+/** A decimal's text, as `decimal` values are validated (`-12.50`). */
+const DECIMAL_TEXT = /^([+-]?)(\d+)(?:\.(\d+))?$/;
+
+/**
+ * A stored decimal as a {@link TScaled}; `undefined` for a value that is no
+ * decimal text (never written through the table) — skipped, as a number
+ * `sum` skips a non-number.
+ */
+function parseDecimal(value: unknown): TScaled | undefined {
+  if (typeof value === "bigint") return { units: value, scale: 0 };
+  if (typeof value !== "string" && typeof value !== "number") return undefined;
+  const match = DECIMAL_TEXT.exec(toDecimalString(value) as string);
+  if (!match) return undefined;
+  const units = BigInt(match[2]! + (match[3] ?? ""));
+  return { units: match[1] === "-" ? -units : units, scale: match[3]?.length ?? 0 };
+}
+
+/** `value` at the larger `scale` (never smaller than its own). */
+function scaledTo(value: TScaled, scale: number): bigint {
+  return value.units * 10n ** BigInt(scale - value.scale);
+}
+
+/** A {@link TScaled} as decimal text, at its scale (`{ 10n, 2 }` → `"0.10"`). */
+function formatDecimal({ units, scale }: TScaled): string {
+  const digits = (units < 0n ? -units : units).toString().padStart(scale + 1, "0");
+  const text = scale > 0 ? `${digits.slice(0, -scale)}.${digits.slice(-scale)}` : digits;
+  return units < 0n ? `-${text}` : text;
+}
+
+/**
+ * `sum` / `avg` / `min` / `max` of a decimal field (stored as its text), since
+ * 0.1.207 — exact, like the SQL engines' DECIMAL: `sum` adds the values as
+ * scaled integers (the result keeps the largest scale, `"0.10"`); `avg` is
+ * that sum over the count, written with 15 significant digits; `min` / `max`
+ * compare by value and answer the stored text. `$having` / `$sort` compare
+ * the value as a number ({@link TAccumulator.result}).
+ */
+function decimalAccumulator(
+  fn: "sum" | "avg" | "min" | "max",
+  read: (row: TRow) => unknown,
+): () => TAccumulator {
+  if (fn === "sum" || fn === "avg") {
+    return () => {
+      let sum: TScaled = { units: 0n, scale: 0 };
+      let n = 0;
+      const value = () => (n === 0 ? null : Number(formatDecimal(sum)) / (fn === "avg" ? n : 1));
+      return {
+        add: (row) => {
+          const v = parseDecimal(read(row));
+          if (v === undefined) return;
+          const scale = Math.max(sum.scale, v.scale);
+          sum = { units: scaledTo(sum, scale) + scaledTo(v, scale), scale };
+          n++;
+        },
+        result: value,
+        exact: () => {
+          if (n === 0) return null;
+          // the average to the 15 significant digits a double holds exactly
+          return fn === "sum"
+            ? formatDecimal(sum)
+            : toDecimalString(Number(value()!.toPrecision(15)));
+        },
+      };
+    };
+  }
+  const sign = fn === "min" ? -1 : 1;
+  return () => {
+    let best: { stored: unknown; value: TScaled } | undefined;
+    return {
+      add: (row) => {
+        const stored = read(row);
+        const value = parseDecimal(stored);
+        if (value === undefined) return;
+        const scale = Math.max(value.scale, best?.value.scale ?? 0);
+        const order = best
+          ? Math.sign(Number(scaledTo(value, scale) - scaledTo(best.value, scale)))
+          : sign;
+        if (order * sign > 0) best = { stored, value };
+      },
+      result: () => (best === undefined ? null : Number(formatDecimal(best.value))),
+      exact: () => best?.stored ?? null,
+    };
+  };
 }

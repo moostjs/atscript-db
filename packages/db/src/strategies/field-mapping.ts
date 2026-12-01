@@ -20,7 +20,8 @@ import { rewriteIntegerRegex } from "../query/integer-regex";
 import { rewriteObjectNullTests } from "../query/object-null";
 import { normalizeFilterEquality } from "../query/normalize-filter";
 import { arithToExprNode, computedAliases } from "../query/aggregate-expr";
-import { SOURCE_VALUE_FNS } from "../query/aggregate-fns";
+import { numericAliases, numericKind } from "../query/aggregate-fns";
+import { numericComparands } from "../query/filter-values";
 import {
   UniquSelect,
   type TExprAggregate,
@@ -188,8 +189,9 @@ export function toBool(value: unknown): unknown {
 
 /**
  * Coerces the computed aliases of aggregate rows (`min` / `max` / `first` /
- * `last` of one boolean or decimal field) the way a column of that type is
- * coerced on read — the row reverse path cannot, as an alias is no column.
+ * `last` of one boolean or decimal field, `sum` / `avg` of a decimal one)
+ * the way a column of that type is coerced on read — the row reverse path
+ * cannot, as an alias is no column.
  * @since 0.1.148
  */
 export function coerceAliasValues(
@@ -205,17 +207,44 @@ export function coerceAliasValues(
   }
 }
 
+/** A number's text in exponent notation: `5e-8`, `1.5e+21`, a `Decimal128`'s `0E-8`. */
+const EXPONENT_RE = /^([+-]?)(\d+)(?:\.(\d*))?e([+-]?\d+)$/i;
+
+/**
+ * A decimal as read from storage → its decimal string, never in exponent
+ * notation (since 0.1.207): a string as it is, a number by `String()` (the
+ * shortest text of that double), any other value — a bigint, an engine's
+ * decimal object such as MongoDB's `Decimal128` (since 0.1.207) — by its
+ * `toString()`; then exponent notation is written out: `5e-8` →
+ * `"0.00000005"`, `Decimal128`'s `"0E-8"` → `"0.00000000"` (its scale
+ * kept), `"1E+2"` → `"100"`.
+ */
 export function toDecimalString(value: unknown): unknown {
   if (value === null || value === undefined) {
     return value;
   }
-  if (typeof value === "string") {
-    return value;
+  const text =
+    typeof value === "string"
+      ? value
+      : typeof value === "number" || typeof value === "bigint"
+        ? String(value)
+        : (value as { toString(): string }).toString();
+  const match = EXPONENT_RE.exec(text);
+  if (!match) {
+    return text;
   }
-  if (typeof value === "number") {
-    return String(value);
-  }
-  return value;
+  const [, sign, int, fraction = "", exponent] = match;
+  const digits = int! + fraction;
+  // where the decimal point falls in `digits`
+  const point = int!.length + Number(exponent);
+  const plain =
+    point <= 0
+      ? `0.${"0".repeat(-point)}${digits}`
+      : point >= digits.length
+        ? digits + "0".repeat(point - digits.length)
+        : `${digits.slice(0, point)}.${digits.slice(point)}`;
+  const unsigned = plain.replace(/^0+(?=\d)/, "");
+  return sign === "-" ? `-${unsigned}` : unsigned;
 }
 
 // ── Abstract base ───────────────────────────────────────────────────────────
@@ -329,7 +358,14 @@ export abstract class FieldMappingStrategy {
         $sort: controls.$sort && this.physicalSort(controls.$sort, meta, aliases),
         $nulls: controls.$nulls && this.physicalNulls(controls.$nulls, meta, aliases),
         $having: controls.$having
-          ? this.translateHaving(controls.$having, meta, aliases)
+          ? this.translateHaving(
+              controls.$having,
+              meta,
+              aliases,
+              numericAliases(controls.$select, (name) =>
+                numericKind(meta.descriptorByPath.get(name)),
+              ),
+            )
           : undefined,
       },
       insights: query.insights,
@@ -351,7 +387,10 @@ export abstract class FieldMappingStrategy {
     query: AggregateQuery,
     meta: TableMetadata,
     inner: DbQuery,
-    columns: ReadonlyMap<string, { kind: "key" | "computed"; fd?: TDbFieldMeta }>,
+    columns: ReadonlyMap<
+      string,
+      { kind: "key" | "computed"; fd?: TDbFieldMeta; numeric?: boolean }
+    >,
     resolution: {
       outer: {
         buckets: readonly ResolvedBucket[];
@@ -368,8 +407,18 @@ export abstract class FieldMappingStrategy {
     // Names of conditions that are no table field: inner computed columns and outer aliases.
     const notFields = new Set(outerAliases);
     for (const [name, source] of columns) if (source.kind === "computed") notFields.add(name);
+    // Those holding numbers: the inner columns that do, and the outer aliases over them.
+    const numericColumn = (name: string) => columns.get(name)?.numeric === true;
+    const numeric = numericAliases(controls.$select, (name) =>
+      columns.get(name)?.fd?.designType === "decimal"
+        ? "decimal"
+        : numericColumn(name)
+          ? "number"
+          : undefined,
+    );
+    for (const name of notFields) if (numericColumn(name)) numeric.add(name);
     const condition = (filter: unknown) =>
-      this.translateHaving(filter as FilterExpr, meta, notFields);
+      this.translateHaving(filter as FilterExpr, meta, notFields, numeric);
     const { buckets, exprs, rowOrder } = resolution.outer;
 
     const select = (controls.$select as unknown[] | undefined)?.map((item: unknown) => {
@@ -442,12 +491,15 @@ export abstract class FieldMappingStrategy {
   /**
    * `$having` with physical keys — except the computed output `aliases`,
    * which stay as written (an alias equal to a renamed field's name,
-   * `first(raisedAt):raisedAt`, is the alias, exactly as in `$sort`).
+   * `first(raisedAt):raisedAt`, is the alias, exactly as in `$sort`). The
+   * comparands of the `numeric` aliases (those holding numbers) reach the
+   * adapter as numbers — a numeric string converted (since 0.1.207).
    */
   private translateHaving(
     having: FilterExpr,
     meta: TableMetadata,
     aliases: ReadonlySet<string>,
+    numeric: ReadonlySet<string>,
   ): FilterExpr {
     if (aliases.size === 0 || !having || typeof having !== "object") {
       return this.translateCondition(having, meta);
@@ -456,11 +508,13 @@ export abstract class FieldMappingStrategy {
     const fields: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(having as Record<string, unknown>)) {
       if (key === "$and" || key === "$or") {
-        out[key] = (value as FilterExpr[]).map((f) => this.translateHaving(f, meta, aliases));
+        out[key] = (value as FilterExpr[]).map((f) =>
+          this.translateHaving(f, meta, aliases, numeric),
+        );
       } else if (key === "$not") {
-        out[key] = this.translateHaving(value as FilterExpr, meta, aliases);
+        out[key] = this.translateHaving(value as FilterExpr, meta, aliases, numeric);
       } else if (aliases.has(key)) {
-        out[key] = value;
+        out[key] = numeric.has(key) ? numericComparands(value) : value;
       } else {
         fields[key] = value;
       }
@@ -484,8 +538,8 @@ export abstract class FieldMappingStrategy {
     rowOrder: readonly ResolvedRowOrderKey[] | undefined,
     select: AggregateControls["$select"],
   ): TUniquComputed {
-    // The columns a `min` / `max` / `first` / `last` reads, with their descriptors
-    // (an adapter whose engine cannot aggregate a type directly needs the type).
+    // The columns a single-field aggregate reads, with their descriptors (an
+    // adapter whose engine cannot aggregate a type directly needs the type).
     const sources = new Map<string, TDbFieldMeta>();
     // The conditions of row-level expression aggregates, by alias (translated like the filter).
     const exprWheres = new Map<string, FilterExpr>();
@@ -494,9 +548,9 @@ export abstract class FieldMappingStrategy {
         exprWheres.set(item.$as, names.condition(item.$where as FilterExpr));
       }
       // (a field list is `countDistinct`'s only)
-      if (!isAggregateExpr(item) || !SOURCE_VALUE_FNS.has(item.$fn)) continue;
-      const fd = typeof item.$field === "string" ? names.fdOf(item.$field) : undefined;
-      if (fd) sources.set(names.column(item.$field as string), fd);
+      if (!isAggregateExpr(item) || typeof item.$field !== "string") continue;
+      const fd = names.fdOf(item.$field);
+      if (fd) sources.set(names.column(item.$field), fd);
     }
     const exprAggregates: TExprAggregate[] = [];
     const groupExprs: TSelectExpr[] = [];

@@ -3,6 +3,8 @@ export { DEFAULT_DB_SPACE } from "./shared/consts";
 export { DB_FULLTEXT_LANGUAGES, DB_FULLTEXT_MATCH_MODES } from "./shared/fulltext-options";
 export { TableMetadata } from "./table/table-metadata";
 export { FieldMappingStrategy, DocumentFieldMapper } from "./strategies/field-mapping";
+// Since 0.1.207: a decimal as read from storage → its decimal string (never in exponent notation)
+export { toDecimalString } from "./strategies/field-mapping";
 export type { TReadControls } from "./strategies/field-mapping";
 export { RelationalFieldMapper } from "./strategies/relational-field-mapper";
 export { IntegrityStrategy, NativeIntegrity } from "./strategies/integrity";
@@ -94,11 +96,20 @@ export { searchMemberKind } from "./shared/search-fields";
 export type { TSearchMemberKind } from "./shared/search-fields";
 
 export type { DbResponse } from "./table/db-readable";
+// Since 0.1.207: the aggregate typing `aggregate()` checks a query and types its rows by (the db-client's too)
+export type {
+  AggregateCheck,
+  AggregateControlsCheck,
+  AggregateOwn,
+  AggregateRows,
+} from "./query/aggregate-types";
 export { AtscriptDbTable } from "./table/db-table";
 export type { MutationFilter } from "./table/db-table";
 export { AtscriptDbView, isAtscriptDbView } from "./table/db-view";
 // Since 0.1.205: a managed view's entry type, a `@db.view.writable` view's own (read-only) fields
 export { viewEntryType, writableViewReadOnlyFields } from "./shared/view-entry";
+// Since 0.1.207: the inputs of a `@db.compute.host` field from its metadata value
+export { hostComputeInputs } from "./query/host-select";
 export type { TViewColumnMapping, TViewJsonType } from "./table/db-view";
 // ── Since 0.1.153: view read pruning ─────────────────────────────────────────
 export type { TViewReadPlan } from "./table/view-read-plan";
