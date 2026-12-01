@@ -141,15 +141,18 @@ describe("computeHost — /meta", () => {
   it("lists host fields in fields as selectable-only with hostComputed — a UI shows the column, never a sort or filter", async () => {
     const { controller } = await bind();
     const meta = (await controller.meta()) as TMetaResponse;
+    // (readOnly since 0.1.209: a host-computed field is no part of the write model)
     expect(meta.fields.unreadCount).toEqual({
       sortable: false,
       filterable: false,
       hostComputed: true,
+      readOnly: true,
     });
     expect(meta.fields.ownerName).toEqual({
       sortable: false,
       filterable: false,
       hostComputed: true,
+      readOnly: true,
     });
     expect(meta.fields.ownerId).not.toHaveProperty("hostComputed");
   });

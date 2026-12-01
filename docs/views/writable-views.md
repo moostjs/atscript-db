@@ -60,7 +60,7 @@ What the HTTP endpoints do with it — reads, write bodies, `/meta`, overlays, v
 
 ## Inherited and own fields
 
-The fields a writable view inherits from its table **are** the table's fields: writable, with every annotation of the table — the primary key, defaults, the version column, foreign keys, `@db.json`, patch strategies. The fields the view declares itself are **read-only**: join columns (`ownerName`), `@db.compute` columns (`remaining`) and `@db.compute.host` fields. A write never carries them; the HTTP controller drops them from write bodies.
+The fields a writable view inherits from its table **are** the table's fields: writable, with every annotation of the table — the primary key, defaults, the version column, foreign keys, `@db.json`, patch strategies. The fields the view declares itself are **read-only**: join columns (`ownerName`), `@db.compute` columns (`remaining`) and `@db.compute.host` fields. A write never carries them; the HTTP controller drops them from write bodies, and `/meta` lists them as [`fields[name].readOnly`](/http/crud#meta-read-only).
 
 | Field of `TicketRow`                            | Comes from           | On a write           |
 | ----------------------------------------------- | -------------------- | -------------------- |

@@ -7,7 +7,6 @@ import {
 
 import { hostComputeInputs } from "../query/host-select";
 import { NUMBER_FORMAT_DB_KEYS } from "../shared/consts";
-import { writableViewReadOnlyFields } from "../shared/view-entry";
 import { applyTerminalRefs } from "./terminal-ref";
 
 /**
@@ -92,10 +91,11 @@ const metaAnnotation: NonNullable<TSerializeOptions["processAnnotation"]> = ({ k
  * `serializeAnnotatedType` with `options` (default
  * {@link metaSerializeOptions}), then every reference chain re-pointed to its
  * terminal field, inheriting the `db.rel.FK` value-help marker through the
- * chain ({@link applyTerminalRefs}). A `@db.view.writable` view's own
- * fields are served with `@meta.readonly` (since 0.1.205). Browser-safe: a
- * client that builds `/meta` itself (e.g. an implementation of db-client's
- * `ClientLike`) uses it so its output matches the server's.
+ * chain ({@link applyTerminalRefs}). Browser-safe: a client that builds
+ * `/meta` itself (e.g. an implementation of db-client's `ClientLike`) uses it
+ * so its output matches the server's. The fields a write drops are listed in
+ * `/meta`'s `fields[path].readOnly` (since 0.1.209 — the served type no
+ * longer carries an injected `@meta.readonly`).
  *
  * @since 0.1.197
  */
@@ -103,33 +103,5 @@ export function serializeMetaType(
   type: TAtscriptAnnotatedType,
   options: TSerializeOptions = metaSerializeOptions(),
 ): TSerializedAnnotatedType {
-  const served = withReadOnlyMarkers(type, options);
-  return applyTerminalRefs(serializeAnnotatedType(type, served), type, served);
-}
-
-const READ_ONLY: Readonly<Record<string, unknown>> = Object.freeze({ "meta.readonly": true });
-
-/**
- * A `@db.view.writable` view's own fields ({@link writableViewReadOnlyFields})
- * served with `@meta.readonly` (since 0.1.205), under `options`' own
- * overrides: forms and preflight treat them as read-only, while the fields
- * inherited from the table serve the table's props unchanged.
- */
-function withReadOnlyMarkers(
-  type: TAtscriptAnnotatedType,
-  options: TSerializeOptions,
-): TSerializeOptions {
-  const names = writableViewReadOnlyFields(type);
-  if (names.size === 0 || type.type.kind !== "object") return options;
-  const props = type.type.props;
-  const nodes = new Set([...names].map((name) => props.get(name)));
-  const own = options.annotationOverrides;
-  return {
-    ...options,
-    annotationOverrides: (t) => {
-      const theirs = own?.(t);
-      if (!nodes.has(t)) return theirs;
-      return theirs ? { ...READ_ONLY, ...theirs } : READ_ONLY;
-    },
-  };
+  return applyTerminalRefs(serializeAnnotatedType(type, options), type, options);
 }

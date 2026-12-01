@@ -3,9 +3,27 @@ export { DEFAULT_DB_SPACE } from "./shared/consts";
 export { DB_FULLTEXT_LANGUAGES, DB_FULLTEXT_MATCH_MODES } from "./shared/fulltext-options";
 export { TableMetadata } from "./table/table-metadata";
 export { FieldMappingStrategy, DocumentFieldMapper } from "./strategies/field-mapping";
-// Since 0.1.207: a decimal as read from storage → its decimal string (never in exponent notation)
-export { toDecimalString } from "./strategies/field-mapping";
 export type { TReadControls } from "./strategies/field-mapping";
+// Exact kinds (`decimal`, `long`; since 0.1.209): canonical long text, value identity and order,
+// and the core's per-cell read / write steps (for adapters that decode engine objects);
+// `toDecimalString` (since 0.1.207): a decimal as read from storage → its decimal string;
+// `numericToNumber` (since 0.1.209): a `number` read as engine text / a bigint → a JS number
+export {
+  canonicalLong,
+  compareExact,
+  exactKey,
+  exactKindOf,
+  numericToNumber,
+  readDecimal,
+  readLong,
+  toDecimalString,
+  writeDecimal,
+  writeLong,
+} from "./shared/exact";
+export type { TExactKind } from "./shared/exact";
+export { aliasKinds, fieldKind } from "./query/aggregate-fns";
+export type { TAliasKind } from "./query/aggregate-fns";
+export type { TNestedFormatter } from "./table/table-metadata";
 export { RelationalFieldMapper } from "./strategies/relational-field-mapper";
 export { IntegrityStrategy, NativeIntegrity } from "./strategies/integrity";
 export { ApplicationIntegrity } from "./strategies/application-integrity";

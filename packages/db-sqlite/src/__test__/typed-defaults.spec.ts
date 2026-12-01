@@ -35,7 +35,7 @@ describe("SqliteAdapter — typed @db.default literals", () => {
       "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'typed_defaults'",
     )!;
     expect(sql).toMatchInlineSnapshot(
-      `"CREATE TABLE "typed_defaults" ("id" INTEGER PRIMARY KEY, "attempts" REAL NOT NULL DEFAULT 0, "delta" REAL NOT NULL DEFAULT -1.5, "enabled" INTEGER NOT NULL DEFAULT 1, "archived" INTEGER NOT NULL DEFAULT 0, "status" TEXT NOT NULL DEFAULT 'active', "price" REAL NOT NULL DEFAULT 10.5)"`,
+      `"CREATE TABLE "typed_defaults" ("id" INTEGER PRIMARY KEY, "attempts" REAL NOT NULL DEFAULT 0, "delta" REAL NOT NULL DEFAULT -1.5, "enabled" INTEGER NOT NULL DEFAULT 1, "archived" INTEGER NOT NULL DEFAULT 0, "status" TEXT NOT NULL DEFAULT 'active', "price" REAL NOT NULL DEFAULT 10.50)"`,
     );
   });
 

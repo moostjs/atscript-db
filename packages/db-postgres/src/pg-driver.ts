@@ -54,11 +54,13 @@ export function parseTimestampUtc(val: string): number | string {
   return Number.isNaN(ms) ? val : ms;
 }
 
-/** Parses NUMERIC to number. */
-function parseNumeric(val: string): number | string {
-  const n = Number.parseFloat(val);
-  return Number.isNaN(n) ? val : n;
-}
+/**
+ * NUMERIC as its exact text (since 0.1.209; a JS number before, which rounded
+ * past 15 significant digits): a `decimal` reads it as it is (`"12.50"` of a
+ * `NUMERIC(10,2)`); a `number` stored as NUMERIC — and every aggregate alias /
+ * view column holding numbers — is converted by the adapter.
+ */
+const keepText = (val: string): string => val;
 
 /** Parses INT8/BIGINT to number. Returns string if value exceeds safe integer range. */
 function parseBigInt(val: string): number | string {
@@ -78,14 +80,15 @@ const INT8_OID = 20;
  *
  * - TIMESTAMPTZ → epoch milliseconds (number); TIMESTAMP → epoch ms of its
  *   wall time read as UTC (independent of the process time zone)
- * - NUMERIC → number (not string)
- * - INT8/BIGINT → number (for JS-safe range)
+ * - NUMERIC → its exact text (since 0.1.209)
+ * - INT8/BIGINT → number within the JS-safe range, its text beyond — counts
+ *   and ids stay numbers, a `long` is exact
  */
 function createCustomTypes(pgTypes: typeof import("pg").types): import("pg").CustomTypesConfig {
   const overrides = new Map<number, (val: string) => unknown>([
     [TIMESTAMP_OID, parseTimestampUtc],
     [TIMESTAMPTZ_OID, parseTimestamp],
-    [NUMERIC_OID, parseNumeric],
+    [NUMERIC_OID, keepText],
     [INT8_OID, parseBigInt],
   ]);
   return {

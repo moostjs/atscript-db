@@ -1,5 +1,5 @@
-import type { TDbForeignKey, TDbReferentialAction } from "@atscript/db";
-import { DbError, fkColumns, isFieldRef } from "@atscript/db";
+import type { TDbFieldMeta, TDbForeignKey, TDbReferentialAction } from "@atscript/db";
+import { DbError, canonicalLong, fkColumns, isFieldRef, resolveProp } from "@atscript/db";
 import { TIME_ZONE_NAME_RE } from "@uniqu/core";
 import type { AtscriptQueryNode, AtscriptQueryFieldRef } from "@atscript/db";
 
@@ -76,6 +76,57 @@ export function toSqlValue(value: unknown): unknown {
 }
 
 /**
+ * A `long` column's value as a `bigint` (since 0.1.209) — the toStorage of a
+ * long on engines that bind it as an integer (MySQL writes it unquoted,
+ * SQLite as an INTEGER): the canonical integer text the core hands the
+ * adapter (writes, filter comparands). Anything else — an operator payload,
+ * text that is no int64 (refused before it gets here) — passes through:
+ * `BigInt("")` would silently be `0n`.
+ */
+export function longParam(value: unknown): unknown {
+  return typeof value === "string" && canonicalLong(value) === value ? BigInt(value) : value;
+}
+
+/** View field annotations whose column type the engine picks (an aggregate, a computed column). */
+const VIEW_VALUE_KEYS = [
+  "db.agg.sum",
+  "db.agg.avg",
+  "db.agg.min",
+  "db.agg.max",
+  "db.agg.count",
+  "db.agg.countDistinct",
+  "db.compute",
+] as const;
+
+/**
+ * Whether a `number` column of a VIEW may read as engine text, so it needs
+ * the `numericToNumber` read step (since 0.1.209). The view field's ref chain
+ * is followed to its source column: an aggregate or computed column on the
+ * way (the engine picks its type — an exact sum or average is NUMERIC /
+ * DECIMAL) reads as text, so does a field whose source is not reached (an
+ * untyped same-named field, a join alias); otherwise `readsText` decides by
+ * the source column — the adapter's test of its mapped type, given the view
+ * field with the source's annotations. A plain column over a DOUBLE / INTEGER
+ * gets no per-cell step.
+ */
+export function viewNumberReadsText(
+  field: TDbFieldMeta,
+  readsText: (source: TDbFieldMeta) => boolean,
+): boolean {
+  let type = field.type;
+  for (let hop = 0; hop < 16; hop++) {
+    if (VIEW_VALUE_KEYS.some((key) => type.metadata.has(key))) return true;
+    const ref = type.ref;
+    if (!ref?.field) break;
+    const target = ref.type();
+    const prop = target ? resolveProp(target, ref.field) : undefined;
+    if (!prop) return true;
+    type = prop;
+  }
+  return type === field.type || readsText({ ...field, type });
+}
+
+/**
  * `FOREIGN KEY (…) REFERENCES <target> (…)[ ON DELETE …][ ON UPDATE …]` of a
  * foreign key over its physical columns ({@link fkColumns}); the target is
  * schema-qualified when it declares `@db.schema`. `quote` quotes one
@@ -129,16 +180,24 @@ export function defaultValueForType(designType: string): string {
     case "decimal": {
       return "'0'";
     }
+    case "long": {
+      return "0";
+    }
     default: {
       return "''";
     }
   }
 }
 
+/** A plain decimal literal (atscript's `decimal` text), sign split off. */
+const DECIMAL_LITERAL_RE = /^([+-]?)(\d+(?:\.\d+)?)$/;
+
 /**
  * Converts a stored default value string to a SQL DEFAULT literal,
  * respecting the field's designType. Booleans become 0/1, numbers stay unquoted,
- * strings are single-quote-escaped.
+ * decimals and longs are written verbatim as unquoted numeric literals (since
+ * 0.1.209 — never through a JS number; anything else is `0`), strings are
+ * single-quote-escaped.
  */
 export function defaultValueToSqlLiteral(
   designType: string,
@@ -151,10 +210,17 @@ export function defaultValueToSqlLiteral(
       return value === "true" || value === "1" ? "1" : "0";
     }
     case "number":
-    case "integer":
-    case "decimal": {
+    case "integer": {
       const n = Number(value);
       return Number.isFinite(n) ? String(n) : "0";
+    }
+    case "decimal": {
+      // Verbatim (since 0.1.209): a JS number would round digits past the 15th.
+      const m = DECIMAL_LITERAL_RE.exec(value.trim());
+      return m ? `${m[1] === "-" ? "-" : ""}${m[2]}` : "0";
+    }
+    case "long": {
+      return canonicalLong(value) ?? "0";
     }
     default: {
       return stringLiteral(value);

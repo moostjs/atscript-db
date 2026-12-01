@@ -6,6 +6,8 @@ import {
   toSqlValue,
   refActionToSql,
   defaultValueForType,
+  defaultValueToSqlLiteral,
+  longParam,
   queryNodeToSql,
 } from "../common";
 import type { AtscriptQueryFieldRef } from "@atscript/db";
@@ -104,6 +106,57 @@ describe("defaultValueForType", () => {
 
   it("returns '' for unknown types", () => {
     expect(defaultValueForType("date")).toBe("''");
+  });
+});
+
+describe("defaultValueToSqlLiteral — exact kinds (since 0.1.209)", () => {
+  // Why: a JS number rounds a decimal past its 15th digit and a long past 2^53 — the DDL
+  // literal is the validated text, verbatim (an unquoted numeric literal).
+  it("writes decimal and long defaults verbatim", () => {
+    expect(defaultValueToSqlLiteral("decimal", "12345678901234567.890")).toBe(
+      "12345678901234567.890",
+    );
+    expect(defaultValueToSqlLiteral("decimal", "12.50")).toBe("12.50");
+    expect(defaultValueToSqlLiteral("decimal", "+1.5")).toBe("1.5");
+    expect(defaultValueToSqlLiteral("decimal", "-0.10")).toBe("-0.10");
+    expect(defaultValueToSqlLiteral("long", "9223372036854775807")).toBe("9223372036854775807");
+    expect(defaultValueToSqlLiteral("long", "-9223372036854775808")).toBe("-9223372036854775808");
+  });
+
+  // Why: the literal is emitted unquoted — anything that is no plain number must never reach SQL.
+  it("never emits text that is no plain number", () => {
+    expect(defaultValueToSqlLiteral("decimal", "1; DROP TABLE t")).toBe("0");
+    expect(defaultValueToSqlLiteral("decimal", "1e3")).toBe("0");
+    expect(defaultValueToSqlLiteral("long", "1.5")).toBe("0");
+    expect(defaultValueToSqlLiteral("long", "9223372036854775808")).toBe("0");
+  });
+
+  it("a long column's type default is 0", () => {
+    expect(defaultValueForType("long")).toBe("0");
+  });
+});
+
+describe("longParam (since 0.1.209)", () => {
+  // Why: a long is bound as a bigint at ±2^63 — but `BigInt("")` is a silent 0n and
+  // `BigInt("1.5")` throws: only canonical int64 text is converted.
+  it("longParam converts canonical int64 text only", () => {
+    expect(longParam("9223372036854775807")).toBe(2n ** 63n - 1n);
+    expect(longParam("-9223372036854775808")).toBe(-(2n ** 63n));
+    expect(longParam("0")).toBe(0n);
+    for (const other of [
+      "",
+      " 5",
+      "+5",
+      "007",
+      "1.5",
+      "9223372036854775808",
+      "abc",
+      5,
+      true,
+      null,
+    ]) {
+      expect(longParam(other)).toBe(other);
+    }
   });
 });
 

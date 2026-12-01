@@ -126,14 +126,59 @@ Atscript types map to database column types automatically:
 | -------------- | --------------------- | --------------------------------------------------------------- | ------------------------ | ------------- |
 | `string`       | TEXT                  | TEXT / VARCHAR                                                  | VARCHAR / TEXT           | string        |
 | `number`       | REAL (INTEGER for PK) | DOUBLE PRECISION (BIGINT with `@db.default.increment` / `.now`) | DOUBLE (INT for PK)      | number        |
-| `decimal`      | REAL                  | NUMERIC(p,s)                                                    | DECIMAL(p,s)             | string        |
+| `decimal`      | REAL                  | NUMERIC(p,s)                                                    | DECIMAL(p,s)             | Decimal128    |
+| `long`         | INTEGER               | BIGINT                                                          | BIGINT                   | Long (Int64)  |
 | `boolean`      | INTEGER (0/1)         | BOOLEAN                                                         | TINYINT(1)               | boolean       |
 | Arrays         | TEXT (JSON)           | JSONB                                                           | JSON                     | native array  |
 | Nested objects | Flattened columns     | Flattened columns / JSONB                                       | Flattened columns / JSON | native object |
 
 Semantic subtypes like `string.email`, `number.int`, and `number.timestamp` map to the same base column types. They carry meaning for validation and code generation, but the storage type follows the base type.
 
-The `decimal` type is stored as a string at runtime to preserve exact precision. This also means it passes through JSON transport without any loss. SQLite is the exception on the database side: its column is a `REAL` (a double), so a decimal is read back as the nearest double's shortest text — exact to 15 significant digits, and for every integer up to 2^53. Use `@db.column.precision` to control the database column's precision and scale — see [Indexes & Constraints](/api/indexes#column-precision).
+### Exact numbers: `decimal` and `long` {#exact-numbers}
+
+A plain `number` is a JS double: integers are exact up to 2^53 and fractions are binary (`0.1 + 0.2` is not `0.3`). For values that must stay exact, declare one of the **exact kinds** — both are **strings in JS**, so they pass through JSON without loss:
+
+```atscript
+@db.table 'ledger'
+export interface Entry {
+    @meta.id
+    @db.default.increment
+    id: long                 // "9223372036854775807" at most
+
+    @db.column.precision 18, 2
+    amount: decimal          // "12345678901234567.89"
+}
+```
+
+| Rule                                                       | `decimal`                                                                                                                                                                                         | `long`                                                                                                                       |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| JS value                                                   | a string such as `"12.50"`                                                                                                                                                                        | a string such as `"9007199254740993"`                                                                                        |
+| Written                                                    | as given — validated decimal text, never rewritten                                                                                                                                                | canonical integer text only: `0` or `-?[1-9]\d*` within [-2^63, 2^63-1] (no `+`, no leading zeros; a JSON number is refused) |
+| Read                                                       | **the engine's own text, untouched** — PostgreSQL / MySQL answer the column's scale (`"12.50"` from a `NUMERIC(10,2)`), MongoDB and memory the text as written, SQLite its `REAL`'s shortest text | the integer's text on every adapter                                                                                          |
+| Compared, sorted, grouped, unique                          | by value on every adapter: `"10" > "9"`, `"1.0"` = `"1.00"`                                                                                                                                       | by value                                                                                                                     |
+| Arithmetic (`$inc`, query-time expressions, `@db.compute`) | refused                                                                                                                                                                                           | refused                                                                                                                      |
+
+- **Equal values may read with different text.** `"1.0"` and `"1.00"` are one value (one group, one unique key, equal in a filter), but each adapter reads the text it stores — compare decimals by value in app code (a decimal library, or [`compareExact`](#exact-helpers)), never as strings.
+- **SQLite keeps a decimal as a `REAL`** (a double): it reads back the nearest double's shortest text — exact to 15 significant digits. A `long` is an `INTEGER`, exact over the whole 64-bit range.
+- **Inside a JSON value** (an array, a `@db.json` object) a decimal or long is that JSON's own text, on every adapter: not compared by value, not converted on read.
+- `number.int.int64` stays a JS number (exact to 2^53) — the type for ids and counters a JS number holds. Use `long` beyond that, or for a model shared with a language whose `long` / `int64` is 64-bit (Java, Python).
+
+Use `@db.column.precision` to control a decimal column's precision and scale — see [Indexes & Constraints](/api/indexes#column-precision). Filters: [Value Types](/api/queries#value-types); aggregates: [Exact aggregates](/api/aggregation#decimal-aggregates).
+
+#### Helpers {#exact-helpers}
+
+`@atscript/db` and the browser-safe `@atscript/db/meta` export the helpers the adapters use:
+
+```typescript
+import { canonicalLong, compareExact, exactKey } from "@atscript/db/meta";
+
+canonicalLong(" +007"); // "7" — undefined when it is no int64
+compareExact("10", "9"); // > 0 — by value, at any length
+compareExact("1.0", "1.00"); // 0
+exactKey("1.50"); // "1.5" — a value identity, for maps and sets
+```
+
+`toDecimalString(value)` writes a number, bigint or engine decimal object (`Decimal128`) as plain decimal text (no exponent).
 
 Nested objects and arrays have special storage modes — see [Storage & Nested Objects](/api/storage) for details.
 

@@ -755,7 +755,7 @@ Return a value formatter for a field, or `undefined` if no formatting is needed.
 Can return:
 
 - A bare function: used as `toStorage` only (write + filter paths)
-- A `TValueFormatterPair` with `toStorage` and `fromStorage`: bidirectional formatting
+- A `TValueFormatterPair` with `toStorage` and `fromStorage`: bidirectional formatting (since 0.1.209 `toStorage` may be left out — a read-only pair)
 - `undefined`: no formatting needed
 
 ```typescript
@@ -772,6 +772,30 @@ formatValue(field: TDbFieldMeta): TValueFormatterPair | undefined {
 ```
 
 This avoids per-value method dispatch — only fields that need formatting get a formatter function, and the generic layer skips fields without one.
+
+**Exact kinds (since 0.1.209).** On a `decimal` / `long` column (scalar storage, not encrypted, not inside a JSON value) the core composes its own step around yours:
+
+| Path                                     | Order                     | What your formatter sees / returns                                                                                                                                                                                        |
+| ---------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Write and filter comparand (`toStorage`) | core step, then yours     | a `long` arrives as its canonical integer text (`5`, `5n`, `" +05"` → `"5"`); a `decimal` number as its text, a decimal string as written. Return the engine's value (a BigInt, a `Decimal128`, an exact numeric literal) |
+| Read (`fromStorage`)                     | yours, then the core step | return the engine's value or text; the core makes a number / bigint / engine object (`Long`, `Decimal128`) its text and passes a string through untouched — never canonicalized                                           |
+
+Every read path gets the core step — rows, grouped rows and the inserted id (`_resolveInsertedId`). On a nested-object adapter (`supportsNestedObjects()`), formatters of nested document paths (`"price.amount"`) are applied to writes, patches and reads by walking plain nested objects — never an array or a `@db.json` value — and the caller's objects are copied, not changed. `TableMetadata.longFields` lists the physical columns of `long` fields on relational adapters — use it to read 64-bit integers exactly (a driver's bigint mode) on the statements of a table that has one. `TableMetadata.exactFields` maps every column the core treats as a `decimal` / `long` to its kind (scalar, not encrypted, not inside a JSON value) — `uniqueKeyTuple(row, fields, meta.exactFields)` keys such columns by value, as a unique index has them; a view column mapping's `exact` names the kind of a column over such a source. A numeric-string comparand of a `number` column reaches your filter renderer as a JS number.
+
+`@atscript/db` exports the steps (`readDecimal`, `readLong`, `writeDecimal`, `writeLong`) and `canonicalLong`, `compareExact`, `exactKey` for engines that compare text and must compare exact values by value (the memory adapter does).
+
+#### `exactComparand(kind, text)` — since 0.1.209 {#exact-comparand}
+
+Optional. A `$having` comparand of an exact-kind alias — a `sum` / `avg` / `min` / `max` / `first` / `last` holding a `decimal` or `long` (an `avg` of a long holds a decimal), or such an inner column at the outer level of a [two-level aggregate](/api/two-level-aggregates) — reaches your renderer as `exactComparand(kind, text)`'s result, `text` being the comparand as the kind's text (a number written out, a long canonical; `$in` / `$nin` elements one by one). Without the hook the text is used. Implement it when your engine cannot compare a computed exact value with text by value:
+
+```typescript
+override exactComparand(kind: TExactKind, text: string): unknown {
+  // SQLite: an aggregate has no column affinity — compare a REAL / INTEGER
+  return kind === "long" ? BigInt(text) : Number(text);
+}
+```
+
+A `$having` comparand of a `number` alias (counts, sums of numbers, expressions) still arrives as a JS number. Row filters on columns go through `formatValue`, not this hook.
 
 ## Index Sync Helper
 

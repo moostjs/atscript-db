@@ -187,6 +187,9 @@ export class ViewReadThroughAdapter extends BaseDbAdapter {
   constructor(readonly entryAdapter: BaseDbAdapter) {
     super();
     if (entryAdapter.formatValue) this.formatValue = entryAdapter.formatValue.bind(entryAdapter);
+    if (entryAdapter.exactComparand) {
+      this.exactComparand = entryAdapter.exactComparand.bind(entryAdapter);
+    }
   }
 
   private get _view(): AtscriptDbView {

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vite-plus
 
 import { ObjectId } from "mongodb";
 import type { Db, MongoClient } from "mongodb";
-import type { TDbFieldMeta } from "@atscript/db";
+import type { TDbFieldMeta, TValueFormatterPair } from "@atscript/db";
 import { DbSpace } from "@atscript/db";
 import { MongoAdapter } from "../mongo-adapter";
 import { createTestSpace, prepareFixtures } from "./test-utils";
@@ -42,7 +42,7 @@ describe("[mongo] objectId storage mapping (formatValue)", () => {
   });
 
   it("toStorage converts 24-hex strings to ObjectId and passes everything else through", () => {
-    const pair = adapter.formatValue(fd("ownerId"))!;
+    const pair = adapter.formatValue(fd("ownerId")) as Required<TValueFormatterPair>;
     const converted = pair.toStorage(HEX_A);
     expect(converted).toBeInstanceOf(ObjectId);
     expect((converted as ObjectId).toHexString()).toBe(HEX_A);
@@ -54,7 +54,7 @@ describe("[mongo] objectId storage mapping (formatValue)", () => {
   });
 
   it("fromStorage converts ObjectId values (and arrays) back to hex strings", () => {
-    const pair = adapter.formatValue(fd("tagIds"))!;
+    const pair = adapter.formatValue(fd("tagIds")) as TValueFormatterPair;
     expect(pair.fromStorage!(new ObjectId(HEX_A))).toBe(HEX_A);
     expect(pair.fromStorage!([new ObjectId(HEX_A), new ObjectId(HEX_B)])).toEqual([HEX_A, HEX_B]);
     expect(pair.fromStorage!(HEX_A)).toBe(HEX_A);

@@ -1,4 +1,4 @@
-import { ValidatorError } from "@atscript/typescript/utils";
+import { ValidatorError, isLongText } from "@atscript/typescript/utils";
 import type { TDbFieldMeta, TIdentification } from "@atscript/db";
 
 interface IdError {
@@ -170,6 +170,10 @@ function checkType(
   }
   if (expected === "boolean" && typeof value !== "boolean") {
     return scalarMismatch(path, expected, value);
+  }
+  // A long is its canonical integer text (since 0.1.209) — a JSON number above 2^53 is already rounded.
+  if (expected === "long" && !(typeof value === "string" && isLongText(value))) {
+    return scalarMismatch(path, "a long (canonical integer text)", value);
   }
   return undefined;
 }

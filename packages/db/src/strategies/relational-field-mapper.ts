@@ -6,7 +6,7 @@ import { UniquSelect } from "../query/uniqu-select";
 import type { DbControls, DbQuery } from "../types";
 import type { TableMetadata } from "../table/table-metadata";
 import type { TPathPresence } from "../shared/union-shape";
-import { FieldMappingStrategy, toBool, toDecimalString, type TReadControls } from "./field-mapping";
+import { FieldMappingStrategy, toBool, type TReadControls } from "./field-mapping";
 
 /**
  * Field mapper for relational adapters (e.g. SQLite, MySQL).
@@ -96,7 +96,7 @@ export class RelationalFieldMapper extends FieldMappingStrategy {
     if (!meta.requiresMappings) {
       const controls = query.controls;
       return {
-        filter: meta.toStorageFormatters
+        filter: meta.filterFormatters
           ? this.noteTranslated(logical, this.translateResolvedFilter(filter, meta), has)
           : filter,
         controls: {
@@ -130,7 +130,7 @@ export class RelationalFieldMapper extends FieldMappingStrategy {
     if (!filter || typeof filter !== "object") {
       return filter;
     }
-    if (!meta.requiresMappings && !meta.toStorageFormatters) {
+    if (!meta.requiresMappings && !meta.filterFormatters) {
       return filter;
     }
     return this.translateFilterWithRename(filter, meta);
@@ -462,12 +462,8 @@ function compileReadPlan(meta: TableMetadata): TReadPlan {
       last: segs ? segs[segs.length - 1]! : fd.path,
       json: fd.storage === "json",
       partial: nested && meta.presence(fd.path) === "partial",
-      coerce:
-        fd.designType === "boolean"
-          ? toBool
-          : fd.designType === "decimal"
-            ? toDecimalString
-            : undefined,
+      // (decimal / long columns are read by their `fromStorage` formatter — the core's step included)
+      coerce: fd.designType === "boolean" ? toBool : undefined,
       fromFmt: fromFmts?.get(physical),
     });
   }

@@ -8,7 +8,8 @@ import type { TableMetadata } from "../table/table-metadata";
 import type { TDbFieldMeta } from "../types";
 import { isPlainObject } from "../shared/object";
 import { hasRelationOp } from "./relation-filter";
-import { valueSourceField } from "./aggregate-fns";
+import { aliasKind, fieldKind, type TAliasKind } from "./aggregate-fns";
+import { canonicalLong } from "../shared/exact";
 import { jsonValueAncestor } from "./buckets";
 import { INTEGER_REGEX_OP } from "../shared/search-term";
 import { searchMemberKind } from "../shared/search-fields";
@@ -25,11 +26,16 @@ import { searchMemberKind } from "../shared/search-fields";
  * send and which adapters handle natively):
  *
  * - `number` and `decimal` — a number, a bigint, or a numeric string
- *   (`'5'`, `'-1.5e3'`, `'12.50'`);
+ *   (`'5'`, `'-1.5e3'`, `'12.50'`) — for a `number`, one a JS number holds
+ *   (`'1e400'` is refused, since 0.1.209);
+ * - `long` — a safe-integer number, a bigint, or integer text (blanks, a `+`
+ *   and leading zeros tolerated) within the signed 64-bit range (since
+ *   0.1.209; the core canonicalizes it — `canonicalLong`);
  * - an integer (`number.int` and its sizes, `number.timestamp`, a number
  *   with `@expect.int`, `@db.default.increment` or `@db.default.now`) — an
- *   integral number, a bigint, or an integer string (`'5'`): integer columns
- *   cannot parse `5.5` (PostgreSQL `invalid input syntax for type bigint`);
+ *   integral number, a bigint, or an integer string (`'5'`, a finite JS
+ *   number): integer columns cannot parse `5.5` (PostgreSQL `invalid input
+ *   syntax for type bigint`);
  * - `boolean` — `true` / `false`, or `0` / `1`;
  * - `string` (every `string.*`, string literals) — a string, number, boolean
  *   or bigint: the URL grammar reads an unquoted `?code=123` as a number.
@@ -45,7 +51,7 @@ import { searchMemberKind } from "../shared/search-fields";
  */
 
 /** A scalar kind a field's values belong to; `any` = opaque, never checked. */
-type TScalarKind = "string" | "number" | "integer" | "decimal" | "boolean" | "any";
+type TScalarKind = "string" | "number" | "integer" | "decimal" | "long" | "boolean" | "any";
 
 /** The accepted value kinds of a field (union of its members / array element). */
 interface TValueType {
@@ -60,6 +66,23 @@ const OPAQUE: TValueType = { kinds: new Set<TScalarKind>(["any"]), timestamp: fa
 const NUMBER: TValueType = { kinds: new Set<TScalarKind>(["number"]), timestamp: false };
 const INTEGER: TValueType = { kinds: new Set<TScalarKind>(["integer"]), timestamp: false };
 const STRING: TValueType = { kinds: new Set<TScalarKind>(["string"]), timestamp: false };
+const DECIMAL: TValueType = { kinds: new Set<TScalarKind>(["decimal"]), timestamp: false };
+const LONG: TValueType = { kinds: new Set<TScalarKind>(["long"]), timestamp: false };
+const BOOLEAN: TValueType = { kinds: new Set<TScalarKind>(["boolean"]), timestamp: false };
+
+/**
+ * A `sum` of longs: any integer — the sum may pass the int64 range (MongoDB
+ * and PostgreSQL's `sum(bigint)` answer a decimal).
+ */
+const LONG_SUM: TValueType = { kinds: new Set<TScalarKind>(["long", "integer"]), timestamp: false };
+
+/** The values a `$having` comparand of an alias of each {@link TAliasKind} takes. */
+const KIND_VALUES: Record<TAliasKind, TValueType> = {
+  number: NUMBER,
+  decimal: DECIMAL,
+  long: LONG,
+  boolean: BOOLEAN,
+};
 
 function collectKinds(
   type: TAtscriptAnnotatedType | undefined,
@@ -97,6 +120,9 @@ function collectKinds(
         }
         case "decimal":
           kinds.add("decimal");
+          return;
+        case "long":
+          kinds.add("long");
           return;
         case "boolean":
           kinds.add("boolean");
@@ -183,10 +209,23 @@ export function acceptsFilterValue(meta: TableMetadata, fd: TDbFieldMeta, value:
   return rejectedValue(valueTypeOf(meta, fd), value) === undefined;
 }
 
-/** A decimal literal (`5`, `-1.5`, `.5`, `1e3`), surrounding blanks allowed — no hex, no `Infinity`. */
-const NUMERIC_RE = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*$/i;
+/**
+ * A decimal literal (`5`, `-1.5`, `.5`, `5.`, `1e3`), surrounding blanks
+ * allowed — no hex, no `Infinity`. The fraction is one optional group: two
+ * adjacent digit runs (`\d+\.?\d*`) backtrack quadratically on long input.
+ */
+const NUMERIC_RE = /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i;
 /** An integer literal (`5`, `-12`), surrounding blanks allowed. */
 const INTEGER_RE = /^\s*[+-]?\d+\s*$/;
+
+/**
+ * Whether numeric text is a finite JS number — a `number` comparand becomes
+ * one (`numericComparand`), so `"1e400"` (Infinity) is refused (since
+ * 0.1.209); a `decimal`'s text is never read as a JS number.
+ */
+function finiteText(text: string): boolean {
+  return Number.isFinite(Number(text));
+}
 
 function acceptsScalar(kind: TScalarKind, value: unknown): boolean {
   switch (kind) {
@@ -204,13 +243,20 @@ function acceptsScalar(kind: TScalarKind, value: unknown): boolean {
       return (
         (typeof value === "number" && Number.isFinite(value)) ||
         typeof value === "bigint" ||
-        (typeof value === "string" && NUMERIC_RE.test(value))
+        (typeof value === "string" &&
+          NUMERIC_RE.test(value) &&
+          (kind === "decimal" || finiteText(value)))
       );
     case "integer":
       return (
         (typeof value === "number" && Number.isInteger(value)) ||
         typeof value === "bigint" ||
-        (typeof value === "string" && INTEGER_RE.test(value))
+        (typeof value === "string" && INTEGER_RE.test(value) && finiteText(value))
+      );
+    case "long":
+      return (
+        (typeof value === "number" || typeof value === "bigint" || typeof value === "string") &&
+        canonicalLong(value) !== undefined
       );
     default:
       // boolean
@@ -241,6 +287,7 @@ const KIND_LABEL: Record<Exclude<TScalarKind, "any">, string> = {
   number: "a number",
   integer: "an integer",
   decimal: "a decimal (number or numeric string)",
+  long: "a 64-bit integer (integer string or safe integer)",
   boolean: "a boolean",
 };
 
@@ -298,10 +345,19 @@ function checkValue(path: string, vt: TValueType, op: string | undefined, value:
 }
 
 /** Operators whose operand is compared with the field's values. */
-const COMPARE_OPS = new Set(["$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin"]);
+const COMPARE_OPS: ReadonlySet<string> = new Set([
+  "$eq",
+  "$ne",
+  "$gt",
+  "$gte",
+  "$lt",
+  "$lte",
+  "$in",
+  "$nin",
+]);
 
-/** A numeric string as its number; any other value as it is. */
-function numericComparand(value: unknown): unknown {
+/** A numeric string as its number (an array element-wise); any other value as it is. */
+export function numericComparand(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(numericComparand);
   return typeof value === "string" && NUMERIC_RE.test(value) ? Number(value) : value;
 }
@@ -314,10 +370,20 @@ function numericComparand(value: unknown): unknown {
  * `{ total: { $gt: "5" } }` matched nothing there.
  */
 export function numericComparands(value: unknown): unknown {
-  if (!isPlainObject(value)) return numericComparand(value);
+  return mapComparands(value, numericComparand);
+}
+
+/**
+ * A filter / `$having` entry (a bare value or an operator map) with `one`
+ * applied to each comparand: the bare value, or the operand of an operator
+ * comparing with the field's values (`$in` / `$nin` arrays as a whole);
+ * any other operator's operand as it is.
+ */
+export function mapComparands(value: unknown, one: (comparand: unknown) => unknown): unknown {
+  if (!isPlainObject(value)) return one(value);
   const out: Record<string, unknown> = {};
   for (const [op, operand] of Object.entries(value)) {
-    out[op] = COMPARE_OPS.has(op) ? numericComparand(operand) : operand;
+    out[op] = COMPARE_OPS.has(op) ? one(operand) : operand;
   }
   return out;
 }
@@ -378,13 +444,14 @@ export function guardFilterValues(meta: TableMetadata, filter: FilterExpr | unde
 }
 
 /**
- * `$having` values: an aggregate alias is a number (`count`,
- * `countDistinct`, `sum`, `avg`, an expression) or its source field's type
- * (`min` / `max`, `first` / `last`; `sum` / `avg` of a decimal field, since
- * 0.1.207), a calendar-bucket alias a string label, any other key a
- * `$groupBy` field's own type. A numeric string is accepted for a number or
- * decimal alias and reaches the adapter as a number ({@link numericComparands})
- * — but for a `first` / `last` of a decimal, the stored value, as written.
+ * `$having` values: an aggregate alias takes what it holds — a count is an
+ * integer; a `min` / `max` / `first` / `last` its source field's type; a
+ * `sum` / `avg` / expression by {@link aliasKind} (a number, or — over a
+ * decimal or long — that kind: `sum` of a long any integer, as the sum may
+ * pass the int64 range, `avg` of one a decimal; since 0.1.209); a calendar-bucket alias a string label; any other
+ * key a `$groupBy` field's own type. A numeric string is accepted for a
+ * number alias and reaches the adapter as a number; an exact-kind alias's
+ * comparand reaches it as the kind's text (`exactComparand`).
  */
 export function guardHavingValues(
   meta: TableMetadata,
@@ -392,14 +459,30 @@ export function guardHavingValues(
 ): void {
   if (!controls?.$having) return;
   const aliases = new Map<string, TValueType>();
+  const fdOf = (field: string) => meta.descriptorByPath.get(field);
   if (Array.isArray(controls.$select)) {
     for (const item of controls.$select) {
       if (isAggregateOfExpr(item) || isSelectArithExpr(item)) {
         aliases.set(item.$as, NUMBER);
       } else if (isAggregateExpr(item)) {
-        const fd = valueSourceField(item, (field) => meta.descriptorByPath.get(field));
-        const counts = item.$fn === "count" || item.$fn === "countDistinct";
-        aliases.set(resolveAlias(item), fd ? valueTypeOf(meta, fd) : counts ? INTEGER : NUMBER);
+        const alias = resolveAlias(item);
+        if (item.$fn === "count" || item.$fn === "countDistinct") {
+          aliases.set(alias, INTEGER);
+          continue;
+        }
+        const fd = typeof item.$field === "string" ? fdOf(item.$field) : undefined;
+        const pick = item.$fn !== "sum" && item.$fn !== "avg";
+        const kind = aliasKind(item, (field) => fieldKind(fdOf(field)));
+        aliases.set(
+          alias,
+          pick && fd
+            ? valueTypeOf(meta, fd)
+            : kind === "long"
+              ? LONG_SUM
+              : kind
+                ? KIND_VALUES[kind]
+                : NUMBER,
+        );
       } else if (isBucketExpr(item)) {
         aliases.set(resolveAlias(item), STRING);
       }

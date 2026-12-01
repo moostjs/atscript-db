@@ -243,17 +243,22 @@ export const annotations: TAnnotationsTree = {
           return errors;
         }
         let wrongType = false;
+        let exactKind: string | undefined;
         if (isRef(definition)) {
           const def = doc.unwindType(definition.id!, definition.chain)?.def;
           if (isPrimitive(def) && !["string", "number"].includes(def.config.type as string)) {
             wrongType = true;
+            const type = def.config.type as string;
+            if (type === "long" || type === "decimal") exactKind = type;
           }
         } else {
           wrongType = true;
         }
         if (wrongType) {
           errors.push({
-            message: `[db.mongo] _id must be of type string, number or mongo.objectId`,
+            message:
+              `[db.mongo] _id must be of type string, number or mongo.objectId` +
+              (exactKind ? ` — a ${exactKind} key is another @meta.id field next to _id` : ""),
             severity: 1,
             range: _id.token("identifier")!.range,
           });

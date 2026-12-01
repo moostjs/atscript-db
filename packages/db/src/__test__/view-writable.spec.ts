@@ -384,9 +384,10 @@ describe("a writable view's served type (/meta)", () => {
       "remaining",
     ]);
     const props = (serializeMetaType(fx.VwTaskRowForm) as any).type.props;
-    expect(props.title.metadata["meta.readonly"]).toBeUndefined();
     expect(props.title.metadata["meta.label"]).toBe("Title");
-    expect(props.customerName.metadata["meta.readonly"]).toBe(true);
+    // (the read-only set is served as `/meta` `fields[p].readOnly` — no injected marker, 0.1.209)
+    expect(props.title.metadata["meta.readonly"]).toBeUndefined();
+    expect(props.customerName.metadata["meta.readonly"]).toBeUndefined();
   });
 
   it("the browser-safe @atscript/db/meta entry exports the same helpers (a client marks the fields itself)", () => {
@@ -396,16 +397,20 @@ describe("a writable view's served type (/meta)", () => {
     expect(viewEntryType(fx.VwTask)).toBeUndefined();
   });
 
-  it("serves its own fields with @meta.readonly and the table's fields as the table's props", () => {
+  // Why: since 0.1.209 the write model is served once — `/meta` `fields[p].readOnly` — and the
+  // served type carries only declared metadata (no injected `@meta.readonly` on own fields).
+  it("serves its own fields as declared (no injected @meta.readonly) and the table's fields as the table's props", () => {
     const props = (serializeMetaType(fx.VwTaskRow) as any).type.props;
-    expect(props.customerName.metadata["meta.readonly"]).toBe(true);
-    expect(props.remaining.metadata).toMatchObject({ "meta.readonly": true, "db.compute": true });
+    expect(props.customerName.metadata["meta.readonly"]).toBeUndefined();
+    expect(props.remaining.metadata["meta.readonly"]).toBeUndefined();
+    expect(props.remaining.metadata["db.compute"]).toBe(true);
     expect(props.id.metadata).toEqual((serializeMetaType(fx.VwTask) as any).type.props.id.metadata);
     expect(props.version.metadata["db.column.version"]).toBe(true);
     expect(props.customerId.metadata["db.rel.FK"]).toBe(true);
     expect(props.title.metadata["meta.readonly"]).toBeUndefined();
     const host = (serializeMetaType(fx.VwCodedRows) as any).type.props.badge.metadata;
-    expect(host).toMatchObject({ "meta.readonly": true, "db.compute.host": ["code"] });
+    expect(host["meta.readonly"]).toBeUndefined();
+    expect(host["db.compute.host"]).toEqual(["code"]);
   });
 
   it("an unmarked view's fields are served as declared — it takes no writes to mark", () => {
@@ -413,17 +418,15 @@ describe("a writable view's served type (/meta)", () => {
     expect(props.title.metadata["meta.readonly"]).toBeUndefined();
   });
 
-  it("the caller's annotationOverrides still apply, over the marker", () => {
+  it("the caller's annotationOverrides apply as given", () => {
     const props = (
       serializeMetaType(fx.VwTaskRow, {
         refDepth: 0.5,
         annotationOverrides: (t) =>
-          t === fx.VwTaskRow.type.props.get("remaining")
-            ? { "meta.readonly": undefined }
-            : undefined,
+          t === fx.VwTaskRow.type.props.get("remaining") ? { "meta.readonly": true } : undefined,
       }) as any
     ).type.props;
-    expect(props.remaining.metadata["meta.readonly"]).toBeUndefined();
-    expect(props.customerName.metadata["meta.readonly"]).toBe(true);
+    expect(props.remaining.metadata["meta.readonly"]).toBe(true);
+    expect(props.customerName.metadata["meta.readonly"]).toBeUndefined();
   });
 });

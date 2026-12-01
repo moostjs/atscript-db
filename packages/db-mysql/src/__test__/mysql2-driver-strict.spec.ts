@@ -122,6 +122,41 @@ describe("Mysql2Driver JSON columns", () => {
     expect(typeCast({ type: "VAR_STRING" }, () => "next")).toBe("next");
   });
 
+  // Since 0.1.209: DECIMAL is its exact text (a JS number rounded it past 15 significant
+  // digits) — also under a pool's `decimalNumbers`, which mysql2 reads from the pool config
+  // only; BIGINT keeps `supportBigNumbers` — a number when exact, else text.
+  it("reads DECIMAL as its exact text and BIGINT with supportBigNumbers", async () => {
+    const opts = await driverPoolOptions();
+    for (const type of ["NEWDECIMAL", "DECIMAL"]) {
+      const field = { type, string: () => "12345678901234567.89" };
+      expect(opts.typeCast(field, () => 12345678901234568)).toBe("12345678901234567.89");
+    }
+    expect([opts.supportBigNumbers, opts.bigNumberStrings]).toEqual([true, false]);
+  });
+
+  // Why: a pre-created pool keeps its own config — mysql2 takes typeCast and
+  // supportBigNumbers per query over it, so a long past 2^53 is never rounded and a
+  // DECIMAL never becomes a float on a pool without those settings.
+  it("a pre-created pool gets the row parsing with every query", async () => {
+    const calls: any[] = [];
+    const query = async (opts: unknown) => (calls.push(opts), [[{ n: 1 }]]);
+    const conn = { query, release() {}, destroy() {} };
+    const pool = { execute() {}, on() {}, query, getConnection: async () => conn };
+    const driver = new Mysql2Driver(pool as never);
+    await driver.all("SELECT ?", [undefined]);
+    await driver.get("SELECT 1");
+    await driver.run("UPDATE t SET a = 1");
+    await (await driver.getConnection()).all("SELECT 2", [5n]);
+    expect(calls).toHaveLength(4);
+    for (const opts of calls) {
+      expect(opts).toMatchObject({ supportBigNumbers: true, typeCast: expect.any(Function) });
+    }
+    expect(calls[0]).toMatchObject({ sql: "SELECT ?", values: [null] });
+    expect(calls[3]).toMatchObject({ sql: "SELECT 2", values: [5n] });
+    const field = { type: "DECIMAL", string: () => "0.10" };
+    expect(calls[0].typeCast(field, () => 0.1)).toBe("0.10");
+  });
+
   // Since 0.1.177: mysql2 warns "interpreted as BINARY" whenever `string()` is
   // asked for the encoding the column reports, so `string("utf8")` warned once
   // per JSON cell per row on a JSON column reported with a utf8mb4 charset (a

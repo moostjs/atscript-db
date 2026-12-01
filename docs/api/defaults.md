@@ -56,7 +56,7 @@ Some defaults need to be computed at insert time. Atscript provides three portab
 
 ### `@db.default.increment` — Auto-Incrementing Integer
 
-Generates sequential integers (1, 2, 3, ...). The field must be a number type. An optional argument sets the starting value:
+Generates sequential integers (1, 2, 3, ...). The field must be a `number` or, since 0.1.209, a [`long`](/api/tables#exact-numbers) — its values (and `insertedId`) are then their integer text (`"1"`, `"2"`), the type for a 64-bit key shared with Java or Python. An optional argument sets the starting value:
 
 ```atscript
 @db.default.increment
@@ -65,6 +65,10 @@ id: number
 // With optional start value:
 @db.default.increment 1000
 id: number
+
+// A 64-bit key — "1", "2", …
+@db.default.increment
+id: long
 ```
 
 ### `@db.default.uuid` — Random UUID

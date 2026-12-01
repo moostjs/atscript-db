@@ -13,9 +13,10 @@ import type { TDbFieldMeta } from "../types";
 import type { TableMetadata } from "../table/table-metadata";
 import {
   SUPPORTED_AGGREGATE_FNS,
-  numericAliases,
-  numericKind,
-  valueSourceField,
+  aliasKind,
+  aliasSourceField,
+  fieldKind,
+  type TAliasKind,
 } from "./aggregate-fns";
 import {
   isBucketableField,
@@ -139,9 +140,9 @@ export function innerAggregateQuery(query: NestedAggregateQuery): AggregateQuery
 /**
  * What an inner column holds, for the outer level's schema rules: a plain
  * `$groupBy` key reads its field; a `min` / `max` / `first` / `last` its
- * source field's value, and so does a `sum` / `avg` of a decimal field (a
- * decimal, since 0.1.207). Other columns (counts, number sums, expressions,
- * bucket labels) have no field.
+ * source field's value, and so does a `sum` / `avg` of an exact-kind field
+ * (a decimal or long, read as text). Other columns (counts, number sums,
+ * expressions, bucket labels) have no field.
  */
 export interface TInnerColumnSource {
   /** `key` — a plain inner `$groupBy` field; `computed` — an inner alias (buckets included). */
@@ -149,13 +150,17 @@ export interface TInnerColumnSource {
   /** The field whose values the column holds, when it holds one field's values. */
   fd?: TDbFieldMeta;
   /**
-   * The column holds numbers — a number field's values, a count, a sum, an
-   * average, an expression, a `min` / `max` of a decimal (since 0.1.207): a
-   * condition's comparand of an inner alias holding them is a number. A
-   * decimal key and a `first` / `last` of a decimal hold the stored value
-   * (MongoDB and the memory adapter keep a decimal as its text).
+   * What the column holds ({@link TAliasKind}, since 0.1.209): JS numbers (a
+   * number field's values, a count, a sum or average of numbers, an
+   * expression), a decimal's or long's text (such a key, a `min` / `max` /
+   * `first` / `last` of one, a `sum` of one, an `avg` of one — a decimal),
+   * or booleans. A condition's comparand of a `number` column is a number,
+   * one of an exact-kind column that kind's text. Whether the outer level
+   * may `sum` / `avg` / compute over the column is uniqu's verdict
+   * (`resolveNested` with {@link metaIsNumericField}): an inner `sum` /
+   * `avg` of a decimal or long is no number there, so those are refused.
    */
-  numeric?: true;
+  holds?: TAliasKind;
 }
 
 /**
@@ -172,25 +177,27 @@ export function innerColumnSources(
   const select = Array.isArray(stage.$select) ? (stage.$select as unknown[]) : [];
   const computed = new Map<string, TInnerColumnSource>();
   const fieldOf = (field: string) => meta.descriptorByPath.get(field);
-  const numeric = numericAliases(select, (field) => numericKind(fieldOf(field)));
+  const kindOf = (field: string) => fieldKind(fieldOf(field));
   for (const item of select) {
     if (item === null || typeof item !== "object") continue;
     const alias = resolveAlias(item as never) as unknown;
     if (typeof alias !== "string" || !alias) continue;
-    const fd = valueSourceField(item, fieldOf);
+    const fd = aliasSourceField(item, fieldOf);
+    const holds = aliasKind(item, kindOf);
     computed.set(alias, {
       kind: "computed",
       ...(fd && { fd }),
-      ...(numeric.has(alias) && { numeric: true as const }),
+      ...(holds && { holds }),
     });
   }
   for (const key of Array.isArray(stage.$groupBy) ? (stage.$groupBy as unknown[]) : []) {
     if (typeof key !== "string" || computed.has(key) || out.has(key)) continue;
     const fd = fieldOf(key);
+    const holds = fieldKind(fd);
     out.set(key, {
       kind: "key",
       ...(fd && { fd }),
-      ...(numericKind(fd) === "number" && { numeric: true as const }),
+      ...(holds && { holds }),
     });
   }
   for (const [name, source] of computed) out.set(name, source);

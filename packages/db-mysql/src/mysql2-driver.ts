@@ -21,7 +21,15 @@ export function sanitizeParams(params?: unknown[]): unknown[] {
  * Custom type-casting for mysql2 result columns to maintain cross-adapter consistency.
  *
  * - TIMESTAMP/DATETIME → epoch milliseconds (number) instead of Date objects
- * - DECIMAL/NEWDECIMAL → number instead of string
+ * - DECIMAL/NEWDECIMAL → its exact text (since 0.1.209; a JS number before,
+ *   which rounded past 15 significant digits), whatever a pool's
+ *   `decimalNumbers`: a `decimal` field reads it as it is (`"12.50"` of a
+ *   `DECIMAL(10,2)`), a `number` field stored as DECIMAL — and every
+ *   aggregate alias / view column holding numbers — is converted by the
+ *   adapter
+ * - BIGINT keeps mysql2's `supportBigNumbers` reading: a JS number when it
+ *   is exact, its text beyond 2^53 — counts and ids stay numbers, a `long`
+ *   is exact
  * - JSON → its text (since 0.1.155), as MariaDB's `LONGTEXT` JSON and SQLite
  *   return it: the relational mapper parses JSON text, so a JSON string value
  *   is not mistaken for JSON text. Done here as well as with `jsonStrings`:
@@ -47,10 +55,25 @@ function atscriptTypeCast(field: any, next: () => any): any {
     return utcDatetimeToEpochMs(str);
   }
   if (field.type === "NEWDECIMAL" || field.type === "DECIMAL") {
-    const str = field.string();
-    return str === null ? null : Number(str);
+    return field.string();
   }
   return next();
+}
+
+/**
+ * The options of every query the driver runs (since 0.1.209): mysql2 takes
+ * `typeCast` and `supportBigNumbers` per query over the pool's own, so a
+ * pre-created pool reads rows as a pool the driver creates does — a DECIMAL
+ * as its exact text, a BIGINT beyond 2^53 as its text (a `long` never
+ * rounded), a TIMESTAMP as epoch ms, JSON as text.
+ */
+function queryOf(sql: string, params?: unknown[]): import("mysql2").QueryOptions {
+  return {
+    sql,
+    values: sanitizeParams(params),
+    supportBigNumbers: true,
+    typeCast: atscriptTypeCast,
+  };
 }
 
 /** Options of {@link Mysql2Driver}. */
@@ -125,6 +148,10 @@ function ensureStrict(pool: import("mysql2/promise").Pool): void {
  * argument to opt out. A pre-created `Pool` is covered too: connections it
  * opened earlier get the statement when they are first acquired through it.
  *
+ * A pre-created `Pool` reads rows the driver's way too (since 0.1.209: the
+ * `typeCast` and `supportBigNumbers` go with every query); keep its
+ * `bigNumberStrings` off, so counts and ids read as numbers.
+ *
  * Requires `mysql2` to be installed:
  * ```bash
  * pnpm add mysql2
@@ -177,7 +204,7 @@ export class Mysql2Driver implements TMysqlDriver {
 
   async run(sql: string, params?: unknown[]): Promise<TMysqlRunResult> {
     const pool = await this.getPool();
-    const [result] = await pool.query(sql, sanitizeParams(params));
+    const [result] = await pool.query(queryOf(sql, params));
     const header = result as import("mysql2").ResultSetHeader;
     return {
       affectedRows: header.affectedRows ?? 0,
@@ -188,13 +215,13 @@ export class Mysql2Driver implements TMysqlDriver {
 
   async all<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]> {
     const pool = await this.getPool();
-    const [rows] = await pool.query(sql, sanitizeParams(params));
+    const [rows] = await pool.query(queryOf(sql, params));
     return rows as T[];
   }
 
   async get<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T | null> {
     const pool = await this.getPool();
-    const [rows] = await pool.query(sql, sanitizeParams(params));
+    const [rows] = await pool.query(queryOf(sql, params));
     return (rows as T[])[0] ?? null;
   }
 
@@ -208,7 +235,7 @@ export class Mysql2Driver implements TMysqlDriver {
     const conn = await pool.getConnection();
     return {
       async run(sql: string, params?: unknown[]): Promise<TMysqlRunResult> {
-        const [result] = await conn.query(sql, sanitizeParams(params));
+        const [result] = await conn.query(queryOf(sql, params));
         const header = result as import("mysql2").ResultSetHeader;
         return {
           affectedRows: header.affectedRows ?? 0,
@@ -217,11 +244,11 @@ export class Mysql2Driver implements TMysqlDriver {
         };
       },
       async all<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]> {
-        const [rows] = await conn.query(sql, sanitizeParams(params));
+        const [rows] = await conn.query(queryOf(sql, params));
         return rows as T[];
       },
       async get<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T | null> {
-        const [rows] = await conn.query(sql, sanitizeParams(params));
+        const [rows] = await conn.query(queryOf(sql, params));
         return (rows as T[])[0] ?? null;
       },
       async exec(sql: string): Promise<void> {

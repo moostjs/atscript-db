@@ -161,7 +161,7 @@ describe("the field gate covers every operand", () => {
         {
           path: "$select",
           code: "INVALID_QUERY",
-          message: `Field "${field}" is not numeric — arithmetic needs a number field (not decimal, timestamp or text)`,
+          message: `Field "${field}" is not numeric — arithmetic needs a number field (not decimal, long, timestamp or text)`,
         },
       ]);
     }

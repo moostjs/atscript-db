@@ -70,6 +70,8 @@ export {
   jsonDollarPath,
   sqlTimeZoneLiteral,
   toSqlValue,
+  longParam,
+  viewNumberReadsText,
   refActionToSql,
   foreignKeySql,
   defaultValueForType,

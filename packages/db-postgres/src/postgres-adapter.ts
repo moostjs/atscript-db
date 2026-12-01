@@ -19,6 +19,7 @@ import {
   searchIndexNotFoundMessage,
   splitFulltextFields,
   uniqueKeyTuple,
+  numericToNumber,
 } from "@atscript/db";
 import type {
   AtscriptDbView,
@@ -91,6 +92,7 @@ import {
   buildKeyViolationCount,
   writeLimitWhere,
   unquoteSqlStringLiteral,
+  viewNumberReadsText,
 } from "@atscript/db-sql-tools";
 
 import { mapIgnoredBatch } from "./insert-ignore";
@@ -150,10 +152,13 @@ const GEO_PROBE_SQL = `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname =
     WHERE a.attrelid = to_regclass($1::text) AND a.attnum > 0 AND NOT a.attisdropped
       AND a.attname = ANY($2::text[])) AS "columns"`;
 
-const identity = (value: unknown): unknown => value;
-
 /** A column type node-postgres parses on read. */
 const PG_JSON_TYPE = /^\s*jsonb?\s*$/i;
+
+/** A `number` column type PostgreSQL returns as text (the driver reads NUMERIC exactly, since 0.1.209). */
+const PG_NUMERIC_TYPE = /^\s*(?:numeric|decimal)\b/i;
+/** The column types a `number` view column reads as text: NUMERIC, and INT8 past 2^53. */
+const PG_VIEW_TEXT_TYPE = /^\s*(?:numeric|decimal|bigint|int8)\b/i;
 
 /** A JSON string value as JSON text — see `formatValue`. */
 function reencodeJsonString(value: unknown): unknown {
@@ -821,6 +826,16 @@ export class PostgresAdapter extends BaseDbAdapter {
    * Converts vector fields between JavaScript `number[]` and pgvector text format `[1,2,3]`.
    * The pg driver serializes JS arrays as PostgreSQL array literals `{1,2,3}` which is
    * invalid for the pgvector `vector` type — it expects bracket-delimited `[1,2,3]`.
+   *
+   * Exact kinds (since 0.1.209): a `decimal` (NUMERIC, read as its exact
+   * text) and a `long` (BIGINT, read as a number within ±2^53 and as text
+   * beyond) need no formatter — the core makes both text, and their text
+   * comparands are bound untyped, so PostgreSQL compares them as the
+   * column's type, exactly. A `number` stored as NUMERIC (`@db.column.precision`,
+   * a `@db.pg.type` override) and every `number` column of a view (a `SUM` /
+   * `AVG` of integers is a NUMERIC, a view column may read a NUMERIC source)
+   * is read back as a JS number; any other `number` column has no read
+   * formatter.
    */
   override formatValue(field: TDbFieldMeta): TValueFormatterPair | undefined {
     if (this._vectorFields.has(field.path)) {
@@ -870,7 +885,15 @@ export class PostgresAdapter extends BaseDbAdapter {
     // is re-encoded so that parse gives the string back. A text column
     // (`@db.pg.type 'TEXT'`) already returns the JSON text.
     if (field.storage === "json" && !field.encrypted && PG_JSON_TYPE.test(this.typeMapper(field))) {
-      return { toStorage: identity, fromStorage: reencodeJsonString };
+      return { fromStorage: reencodeJsonString };
+    }
+    // A number read as text (since 0.1.209): a NUMERIC column; on a view also
+    // an aggregate / computed column and a BIGINT one (INT8 past 2^53 is text)
+    if (field.designType === "number" && !field.encrypted && field.storage !== "json") {
+      const readsText = this._table.isView
+        ? viewNumberReadsText(field, (f) => PG_VIEW_TEXT_TYPE.test(this.typeMapper(f)))
+        : PG_NUMERIC_TYPE.test(this.typeMapper(field));
+      if (readsText) return { fromStorage: numericToNumber };
     }
     return undefined;
   }
@@ -1040,7 +1063,11 @@ export class PostgresAdapter extends BaseDbAdapter {
    */
   private async _lockKeyedRows(rows: Array<Record<string, unknown>>): Promise<Set<number>> {
     const keySets = this._table.uniqueKeySets.filter((f) => f.length > 0);
-    const rowTuples = rows.map((row) => keySets.map((fields) => uniqueKeyTuple(row, fields)));
+    // (decimal / long parts by value: a stored "1.50" is the key "1.5")
+    const exact = this._table.getMetadata().exactFields;
+    const rowTuples = rows.map((row) =>
+      keySets.map((fields) => uniqueKeyTuple(row, fields, exact)),
+    );
     const order = (this._pk().cols.length > 0 ? this._pk().cols : keySets[0]!)
       .map((c) => qi(c))
       .join(", ");
@@ -1073,7 +1100,7 @@ export class PostgresAdapter extends BaseDbAdapter {
       const found = await this._exec().all(sql, params).catch(rethrowPgError);
       for (const doc of found) {
         keySets.forEach((fields, k) => {
-          const tuple = uniqueKeyTuple(doc, fields);
+          const tuple = uniqueKeyTuple(doc, fields, exact);
           if (tuple !== undefined) lockedTuples[k]!.add(tuple);
         });
       }
@@ -1098,9 +1125,15 @@ export class PostgresAdapter extends BaseDbAdapter {
     const keySets = this._table.uniqueKeySets;
     const returning = [...new Set(keySets.flat())];
     const returningCols = new Set(returning);
+    // A `long` key comes back as the canonical text it was written as (since 0.1.209)
     const nonTextKeyCols = new Set(
       this._table.fieldDescriptors
-        .filter((f) => returningCols.has(f.physicalName) && !isTextKeyType(this.typeMapper(f)))
+        .filter(
+          (f) =>
+            returningCols.has(f.physicalName) &&
+            f.designType !== "long" &&
+            !isTextKeyType(this.typeMapper(f)),
+        )
         .map((f) => f.physicalName),
     );
     const returningSuffix =

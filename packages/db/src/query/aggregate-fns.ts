@@ -9,6 +9,7 @@ import {
 } from "@uniqu/core";
 
 import { DbError } from "../db-error";
+import { exactKindOf } from "../shared/exact";
 import type { TDbFieldMeta } from "../types";
 
 /**
@@ -48,64 +49,109 @@ export function isFirstLast(item: unknown): item is AggregateExpr & { $fn: "firs
 export const SOURCE_VALUE_FNS: ReadonlySet<string> = new Set(["min", "max", "first", "last"]);
 
 /**
- * The functions whose result over a decimal field is a decimal (`sum` / `avg`,
- * since 0.1.207): it reads back as a decimal string on every adapter, like a
- * {@link SOURCE_VALUE_FNS} result of one.
+ * What a computed alias — or an inner column of a two-level aggregate —
+ * holds (since 0.1.209): JS numbers, the exact kinds' text (`decimal`,
+ * `long`), or booleans. Reads coerce an alias to its kind
+ * (`coerceAliasValues`); a `$having` comparand of a `number` alias is a
+ * number, one of an exact-kind alias the kind's text (then the adapter's
+ * `exactComparand`).
  */
-export const DECIMAL_VALUE_FNS: ReadonlySet<string> = new Set(["sum", "avg"]);
+export type TAliasKind = "number" | "decimal" | "long" | "boolean";
 
 /**
- * The field whose type a single-field aggregate's value has — the field of a
- * {@link SOURCE_VALUE_FNS} entry, or of a {@link DECIMAL_VALUE_FNS} entry over a
- * decimal (since 0.1.207) — by `fdOf`; `undefined` for any other entry (a
- * count, a number's sum or average, a field list, an expression).
+ * The {@link TAliasKind} of `fd`'s values: a `number` (timestamps included),
+ * a `decimal`, a `long` or a `boolean` field; `undefined` for any other
+ * (text, JSON, an encrypted field — its column holds ciphertext).
+ * @since 0.1.209
  */
-export function valueSourceField(
+export function fieldKind(fd: TDbFieldMeta | undefined): TAliasKind | undefined {
+  switch (fd?.designType) {
+    case "number":
+    case "integer": {
+      return "number";
+    }
+    case "decimal":
+    case "long":
+    case "boolean": {
+      return fd.designType;
+    }
+    default: {
+      return undefined;
+    }
+  }
+}
+
+/**
+ * The {@link TAliasKind} of one `$select` entry, `kindOf` naming what a
+ * source field (or inner column) holds — the one rule for reads and
+ * `$having` (since 0.1.209):
+ * - `count`, `countDistinct`, an aggregate over an expression and a
+ *   group-level expression → `number`;
+ * - `min` / `max` / `first` / `last` → the source's kind;
+ * - `sum` → the source's kind when it is exact (`decimal`, `long`), else `number`;
+ * - `avg` → `decimal` over a decimal or a long (an average of integers is
+ *   fractional), else `number`.
+ *
+ * `undefined` for an entry that is no computed alias, or a pick of a source
+ * of no kind (text).
+ */
+export function aliasKind(
+  item: unknown,
+  kindOf: (field: string) => TAliasKind | undefined,
+): TAliasKind | undefined {
+  if (isAggregateOfExpr(item) || isSelectArithExpr(item)) return "number";
+  if (!isAggregateExpr(item)) return undefined;
+  if (item.$fn === "count" || item.$fn === "countDistinct") return "number";
+  if (typeof item.$field !== "string") return undefined;
+  const kind = kindOf(item.$field);
+  const exact = exactKindOf(kind);
+  switch (item.$fn) {
+    case "sum": {
+      return exact ?? "number";
+    }
+    case "avg": {
+      return exact ? "decimal" : "number";
+    }
+    default: {
+      return kind;
+    }
+  }
+}
+
+/**
+ * The computed `$select` aliases by {@link aliasKind} (entries of no kind are
+ * left out) — reads coerce them, `$having` converts their comparands.
+ * @since 0.1.209
+ */
+export function aliasKinds(
+  select: unknown,
+  kindOf: (field: string) => TAliasKind | undefined,
+): Map<string, TAliasKind> {
+  const out = new Map<string, TAliasKind>();
+  if (!Array.isArray(select)) return out;
+  for (const item of select as unknown[]) {
+    const kind = aliasKind(item, kindOf);
+    if (kind === undefined) continue;
+    out.set(isAggregateExpr(item) ? resolveAlias(item) : (item as { $as: string }).$as, kind);
+  }
+  return out;
+}
+
+/**
+ * The field whose values a single-field aggregate's column holds — the
+ * source of a {@link SOURCE_VALUE_FNS} entry, or of a `sum` / `avg` over an
+ * exact kind (its value is that kind's text) — by `fdOf`; `undefined` for a
+ * count, a number's sum or average, a field list or an expression.
+ * @since 0.1.209
+ */
+export function aliasSourceField(
   item: unknown,
   fdOf: (field: string) => TDbFieldMeta | undefined,
 ): TDbFieldMeta | undefined {
   if (!isAggregateExpr(item) || typeof item.$field !== "string") return undefined;
   const fd = fdOf(item.$field);
   if (SOURCE_VALUE_FNS.has(item.$fn)) return fd;
-  return DECIMAL_VALUE_FNS.has(item.$fn) && fd?.designType === "decimal" ? fd : undefined;
-}
-
-/** What a column holds, as {@link numericAliases} reads it: numbers, decimals, or neither. */
-export type TNumericKind = "number" | "decimal" | undefined;
-
-/** `fd`'s {@link TNumericKind}: a `number` (timestamps included) or a `decimal` field. */
-export function numericKind(fd: TDbFieldMeta | undefined): TNumericKind {
-  return fd?.designType === "number" || fd?.designType === "decimal" ? fd.designType : undefined;
-}
-
-/**
- * The computed `$select` aliases whose values are numbers (since 0.1.207):
- * `count`, `countDistinct`, `sum`, `avg`, an expression, a `min` / `max`
- * of a column `kindOf` says holds numbers or decimals, and a `first` /
- * `last` of one holding numbers — a `first` / `last` of a decimal is the
- * stored value, which MongoDB and the memory adapter keep as its text. A
- * calendar bucket's label is a string. A `$having` comparand of such an
- * alias is compared as a number.
- */
-export function numericAliases(
-  select: unknown,
-  kindOf: (field: string) => TNumericKind,
-): Set<string> {
-  const out = new Set<string>();
-  if (!Array.isArray(select)) return out;
-  for (const item of select as unknown[]) {
-    if (isAggregateOfExpr(item) || isSelectArithExpr(item)) {
-      out.add(item.$as);
-    } else if (isAggregateExpr(item)) {
-      const kind = typeof item.$field === "string" ? kindOf(item.$field) : undefined;
-      const numeric =
-        !SOURCE_VALUE_FNS.has(item.$fn) ||
-        kind === "number" ||
-        (kind === "decimal" && (item.$fn === "min" || item.$fn === "max"));
-      if (numeric) out.add(resolveAlias(item));
-    }
-  }
-  return out;
+  return exactKindOf(fd?.designType) && (item.$fn === "sum" || item.$fn === "avg") ? fd : undefined;
 }
 
 /**

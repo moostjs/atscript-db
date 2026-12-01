@@ -181,14 +181,14 @@ When **all** fields are aggregated (no plain fields), there is no `GROUP BY` —
 
 ## Type Constraints
 
-| Annotation              | Allowed field types | Validates at |
-| ----------------------- | ------------------- | ------------ |
-| `@db.agg.sum`           | `number`, `decimal` | Compile time |
-| `@db.agg.avg`           | `number`, `decimal` | Compile time |
-| `@db.agg.count`         | `number`            | Compile time |
-| `@db.agg.countDistinct` | `number`            | Compile time |
-| `@db.agg.min`           | Any comparable      | —            |
-| `@db.agg.max`           | Any comparable      | —            |
+| Annotation              | Allowed field types                                                  | Validates at |
+| ----------------------- | -------------------------------------------------------------------- | ------------ |
+| `@db.agg.sum`           | `number`, `decimal`, `long` (since 0.1.209 — an exact sum)           | Compile time |
+| `@db.agg.avg`           | `number`, `decimal` (declare the average of a `long` as a `decimal`) | Compile time |
+| `@db.agg.count`         | `number`                                                             | Compile time |
+| `@db.agg.countDistinct` | `number`                                                             | Compile time |
+| `@db.agg.min`           | Any comparable                                                       | —            |
+| `@db.agg.max`           | Any comparable                                                       | —            |
 
 Atscript validates type compatibility at build time — annotating a `string` field with `@db.agg.sum` produces a compile error.
 

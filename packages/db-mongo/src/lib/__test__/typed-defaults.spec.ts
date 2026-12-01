@@ -1,4 +1,5 @@
 import type { TColumnDiff, TDbFieldMeta } from "@atscript/db";
+import { Decimal128 } from "mongodb";
 import { describe, it, expect, beforeAll, afterEach, vi } from "vite-plus/test";
 
 import { MongoAdapter } from "../mongo-adapter";
@@ -6,7 +7,8 @@ import { syncColumnsImpl } from "../mongo-schema-sync";
 import { createTestSpace, prepareFixtures } from "./test-utils";
 
 // `@db.default 0` / `true` / `"active"` / `10.50`: added fields are
-// backfilled with the value an insert fills — typed, a decimal as its string.
+// backfilled with the value an insert stores — typed, a decimal as a
+// Decimal128 written as declared (since 0.1.209; before: its string).
 
 const mongo = createTestSpace();
 
@@ -41,8 +43,9 @@ describe("[mongo] typed @db.default literals", () => {
       enabled: true,
       archived: false,
       status: "active",
-      price: "10.50",
+      price: Decimal128.fromString("10.50"),
     });
+    expect(String(sets.price)).toBe("10.50");
   });
 });
 

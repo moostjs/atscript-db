@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vite-plus/test";
 
-import type { DbQuery, TDbFieldMeta } from "@atscript/db";
+import type { DbQuery, TDbFieldMeta, TValueFormatterPair } from "@atscript/db";
 import { MongoAdapter } from "../mongo-adapter";
 import { buildMongoFilter } from "../mongo-filter";
 import { createTestSpace, prepareFixtures } from "./test-utils";
@@ -56,7 +56,7 @@ afterEach(() => {
 describe("[mongo] geoPoint storage mapping (formatValue)", () => {
   it("wraps [lng, lat] tuples into GeoJSON Points on the write path", () => {
     const fd = table.fieldDescriptors.find((f: TDbFieldMeta) => f.path === "geo")!;
-    const pair = adapter.formatValue(fd)!;
+    const pair = adapter.formatValue(fd) as Required<TValueFormatterPair>;
     expect(pair.toStorage([-122.42, 37.77])).toEqual({
       type: "Point",
       coordinates: [-122.42, 37.77],
@@ -68,7 +68,7 @@ describe("[mongo] geoPoint storage mapping (formatValue)", () => {
 
   it("unwraps GeoJSON Points back to tuples on the read path", () => {
     const fd = table.fieldDescriptors.find((f: TDbFieldMeta) => f.path === "geo")!;
-    const pair = adapter.formatValue(fd)!;
+    const pair = adapter.formatValue(fd) as Required<TValueFormatterPair>;
     expect(pair.fromStorage({ type: "Point", coordinates: [1, 2] })).toEqual([1, 2]);
     expect(pair.fromStorage("not-geo")).toBe("not-geo");
   });

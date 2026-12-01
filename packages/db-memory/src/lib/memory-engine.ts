@@ -1,8 +1,8 @@
-import { deletePath } from "@atscript/db";
+import { compareExact, deletePath } from "@atscript/db";
 import type { NullsPlacement } from "@uniqu/core";
 
 import { cloneValue } from "./memory-clone";
-import { pathReader } from "./memory-filter";
+import { exactPathReader, pathReader } from "./memory-filter";
 
 /**
  * Pure, store-agnostic core of the in-memory query engine: the `$sort`
@@ -49,16 +49,30 @@ export function compareLeaves(a: unknown, b: unknown): number {
 }
 
 /**
+ * {@link compareLeaves} for an exact kind (a `decimal` / `long`, kept as its
+ * text; since 0.1.209): two numbers order by value (`compareExact` — `"9"`
+ * before `"10"`, at any number of digits); a value that is no number falls
+ * back to {@link compareLeaves}.
+ */
+export function compareExactLeaves(a: unknown, b: unknown): number {
+  if (a === null || a === undefined || b === null || b === undefined) return compareLeaves(a, b);
+  const c = compareExact(a, b);
+  return Number.isNaN(c) ? compareLeaves(a, b) : Math.sign(c);
+}
+
+/**
  * {@link compareLeaves} with a NULL placement: `'first'` / `'last'` put
  * `null`/`undefined` before / after every value, and `desc` reverses only the
  * comparison of two values (since 0.1.153). Without `nulls`, nil is the
- * smallest value and `desc` reverses everything, as before.
+ * smallest value and `desc` reverses everything, as before. `compare` orders
+ * two values ({@link compareExactLeaves} for an exact kind, since 0.1.209).
  */
 export function compareSortKey(
   a: unknown,
   b: unknown,
   desc: boolean,
   nulls: NullsPlacement | undefined,
+  compare: (a: unknown, b: unknown) => number = compareLeaves,
 ): number {
   if (nulls) {
     const aNil = a === null || a === undefined;
@@ -68,7 +82,7 @@ export function compareSortKey(
       return (aNil ? -1 : 1) * (nulls === "first" ? 1 : -1);
     }
   }
-  const cmp = compareLeaves(a, b);
+  const cmp = compare(a, b);
   return desc ? -cmp : cmp;
 }
 
@@ -116,6 +130,9 @@ export { deletePath };
  * - `nulls` (since 0.1.153) — the `$nulls` control: a `$sort` key with an
  *   entry puts `null`/missing values `'first'` or `'last'` in either
  *   direction; a key without one keeps them smallest.
+ * - `exactPaths` (since 0.1.209) — the sort keys holding an exact kind (a
+ *   `decimal` / `long`, kept as its text): ordered by value
+ *   ({@link compareExactLeaves}), not as text.
  *
  * NEVER mutates the input array. Each row's sort keys are read ONCE (O(n)) and
  * its `tieBreak` only when two rows tie on every key — not inside the
@@ -127,12 +144,17 @@ export function sortRows(
   tieBreak?: (row: Record<string, unknown>) => string | number,
   topK?: number,
   nulls?: Partial<Record<string, NullsPlacement>>,
+  exactPaths?: ReadonlySet<string>,
 ): Record<string, unknown>[] {
   const keys = $sort ? Object.entries($sort) : [];
   if (keys.length === 0) {
     return rows;
   }
-  const readers = keys.map(([field]) => pathReader(field));
+  // An exact kind's value identity is read once per row, ordered by value per compare.
+  const readers = keys.map(([field]) => exactPathReader(field, exactPaths));
+  const comparators = keys.map(([field]) =>
+    exactPaths?.has(field) ? compareExactLeaves : compareLeaves,
+  );
   const desc = keys.map(([, dir]) => dir === -1);
   const placement = nulls
     ? keys.map(([field]) => (Object.hasOwn(nulls, field) ? nulls[field] : undefined))
@@ -149,7 +171,7 @@ export function sortRows(
   }));
   const compare = (a: SortEntry, b: SortEntry): number => {
     for (let i = 0; i < desc.length; i++) {
-      const cmp = compareSortKey(a.keys[i], b.keys[i], desc[i]!, placement[i]);
+      const cmp = compareSortKey(a.keys[i], b.keys[i], desc[i]!, placement[i], comparators[i]);
       if (cmp !== 0) {
         return cmp;
       }

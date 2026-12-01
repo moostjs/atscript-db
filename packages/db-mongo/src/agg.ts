@@ -10,6 +10,7 @@ import {
   DbError,
   aggregateColumns,
   evaluateExpr,
+  exactKindOf,
   type DbControls,
   type DbQuery,
   type FilterExpr,
@@ -26,8 +27,8 @@ import type { Document } from "mongodb";
 import {
   asDecimal,
   buildAccumulator,
-  decimalComparands,
   distinctCountExpr,
+  nullWhenEmpty,
 } from "./lib/mongo-accumulator";
 import { buildMongoFilter, mongoFilterStages, type TMongoFilterOptions } from "./lib/mongo-filter";
 import { rowOrderStages, sortStages } from "./lib/mongo-sort";
@@ -35,14 +36,13 @@ import { exprToMongo, orNull, whereToExpr } from "./lib/mongo-view-expr";
 
 /**
  * The condition of a conditional aggregate as an aggregation expression, or
- * `undefined`; `decimals` are the row columns holding `Decimal128`s (the
- * inner level's, at the outer level of a two-level aggregate —
- * {@link decimalAliases}).
+ * `undefined`. Its comparands arrive in storage form: a decimal / long
+ * field's a `Decimal128` / `Long` (the field's formatter), an exact inner
+ * column's at the outer level of a two-level aggregate a `Decimal128` (the
+ * core's `exactComparand`, since 0.1.209).
  */
-function conditionOf(where: unknown, decimals: ReadonlySet<string>): Document | undefined {
-  return where === undefined
-    ? undefined
-    : whereToExpr(decimalComparands(where as FilterExpr, decimals));
+function conditionOf(where: unknown): Document | undefined {
+  return where === undefined ? undefined : whereToExpr(where as FilterExpr);
 }
 
 /**
@@ -76,50 +76,19 @@ const asDouble = (path: string): Document => ({ $toDouble: `$${path}` });
 
 /**
  * The operand a single-field aggregate reads: `"*"` for `count(*)`, the field
- * path — or, for a `sum` / `avg` / `min` / `max` of a decimal, which is stored
- * as its text, the text read as a `Decimal128` ({@link asDecimal}, since
- * 0.1.207): exact, and ordered by value. The core reads it back as a decimal
- * string.
+ * path — for a `sum` / `avg` of a `decimal` or `long` field read as a
+ * `Decimal128` ({@link asDecimal}; longs since 0.1.209): exact. A `min` /
+ * `max` / `first` / `last` reads the stored `Decimal128` / `Long`, ordered by
+ * value. The core reads the result back as the alias kind's text.
  */
 function sourceOperand(expr: AggregateExpr, select: DbControls["$select"]): unknown {
   const field = expr.$field as string;
   if (field === "*") return "*";
-  return readsDecimal(expr, select) ? asDecimal(`$${field}`) : `$${field}`;
+  const exact =
+    (expr.$fn === "sum" || expr.$fn === "avg") &&
+    exactKindOf(select?.sources.get(field)?.designType) !== undefined;
+  return exact ? asDecimal(`$${field}`) : `$${field}`;
 }
-
-/** Whether `expr` is a `sum` / `avg` / `min` / `max` of a decimal — a `Decimal128` ({@link sourceOperand}). */
-function readsDecimal(expr: AggregateExpr, select: DbControls["$select"]): boolean {
-  return (
-    typeof expr.$field === "string" &&
-    expr.$fn !== "count" &&
-    expr.$fn !== "countDistinct" &&
-    select?.sources.get(expr.$field)?.designType === "decimal"
-  );
-}
-
-/**
- * The columns of a level's rows that hold `Decimal128`s (since 0.1.207): its
- * `sum` / `avg` / `min` / `max` of a decimal ({@link readsDecimal}) and, at
- * the outer level of a two-level aggregate, a group key or `first` / `last`
- * of an inner one — a `$having` comparand of one is compared as a
- * `Decimal128` ({@link decimalComparands}).
- */
-function decimalAliases(controls: DbControls): Set<string> {
-  const select = controls.$select;
-  const out = new Set<string>();
-  for (const expr of select?.aggregates ?? []) {
-    if (readsDecimal(expr, select)) out.add(resolveAlias(expr));
-  }
-  const inner = controls.$from ? decimalAliases(controls.$from) : undefined;
-  if (inner?.size) {
-    for (const key of (controls.$groupBy ?? []) as string[]) if (inner.has(key)) out.add(key);
-    for (const fl of select?.firstLast ?? []) if (inner.has(fl.column)) out.add(fl.alias);
-  }
-  return out;
-}
-
-/** Prefix of the hidden `$group` field counting a sum's non-null values. */
-const NON_NULL_PREFIX = "__as_n_";
 
 // ── Calendar buckets ─────────────────────────────────────────────────────────
 
@@ -299,19 +268,11 @@ function buildGroupedStages(
   for (const [field, idKey] of groupKeys) {
     project[field] = `$_id.${idKey}`;
   }
-  // `$sum` of no (non-null) value is 0 in MongoDB, NULL in SQL and the memory
-  // adapter: count the values next to the sum and project null over none. A
+  // A sum over no (non-null) value is null, as in SQL (`nullWhenEmpty`); a
   // conditional sum counts only the values of the rows its condition matches.
-  const nullWhenEmpty = (alias: string, value: unknown, where: Document | undefined): Document => {
-    const count = `${NON_NULL_PREFIX}${alias}`;
-    groupStage[count] = buildAccumulator("count", value, where);
-    return { $cond: [{ $eq: [`$${count}`, 0] }, null, `$${alias}`] };
-  };
-  // (the rows of the outer level of a two-level aggregate are the inner level's)
-  const rowDecimals = controls.$from ? decimalAliases(controls.$from) : new Set<string>();
   for (const expr of controls.$select?.aggregates ?? []) {
     const alias = resolveAlias(expr);
-    const where = conditionOf(expr.$where, rowDecimals);
+    const where = conditionOf(expr.$where);
     groupStage[alias] = toAccumulator(expr, where, controls.$select);
     // countDistinct accumulates a set — `$project` turns it into its size, so
     // `$having` and `$sort` (which run after it) compare a number.
@@ -319,15 +280,15 @@ function buildGroupedStages(
       expr.$fn === "countDistinct"
         ? distinctCountExpr(`$${alias}`)
         : expr.$fn === "sum"
-          ? nullWhenEmpty(alias, sourceOperand(expr, controls.$select), where)
+          ? nullWhenEmpty(groupStage, alias, sourceOperand(expr, controls.$select), where)
           : 1;
   }
   for (const e of controls.$select?.exprAggregates ?? []) {
     // sum / avg / min / max over a per-row expression: IEEE double, NULL / ÷0 → null
     const value = exprToMongo(e.expr, asDouble);
-    const where = conditionOf(e.where, rowDecimals);
+    const where = conditionOf(e.where);
     groupStage[e.alias] = buildAccumulator(e.fn, value, where);
-    project[e.alias] = e.fn === "sum" ? nullWhenEmpty(e.alias, value, where) : 1;
+    project[e.alias] = e.fn === "sum" ? nullWhenEmpty(groupStage, e.alias, value, where) : 1;
   }
   for (const fl of firstLast) {
     groupStage[fl.alias] = { [`$${fl.fn}`]: orNull(`$${fl.column}`) };
@@ -343,11 +304,10 @@ function buildGroupedStages(
     pipeline.push({ $addFields: { [e.alias]: exprToMongo(e.expr, asDouble) } });
   }
 
-  // $having (post-aggregation filter, aliases are top-level after $project)
+  // $having (post-aggregation filter, aliases are top-level after $project; an
+  // exact-kind alias's comparands are `Decimal128`s — the core's `exactComparand`)
   if (controls.$having) {
-    pipeline.push({
-      $match: buildMongoFilter(decimalComparands(controls.$having, decimalAliases(controls))),
-    });
+    pipeline.push({ $match: buildMongoFilter(controls.$having) });
   }
 
   return pipeline;

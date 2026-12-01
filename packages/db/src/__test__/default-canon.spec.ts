@@ -48,6 +48,10 @@ describe("sameDefaultValue — canonical, type-aware default comparison", () => 
     // decimals: a DECIMAL column's scale
     [t("decimal"), "0.00", "0"],
     [t("decimal"), "10.5", "10.50"],
+    // exact kinds by value, at any number of digits (since 0.1.209)
+    [t("decimal"), "12345678901234567.890", "12345678901234567.89"],
+    [t("long"), "9223372036854775807", "9223372036854775807"],
+    [t("long"), "+9007199254740993", "9007199254740993"],
     // JSON-stored values: parsed, keys sorted
     [t("json", "json"), '{"a": 1, "b": 2}', '{"b":2,"a":1}'],
     [t("array", "json"), "[ ]", "[]"],
@@ -84,6 +88,11 @@ describe("sameDefaultValue — canonical, type-aware default comparison", () => 
     [t("number"), "abc", "abc "],
     [t("json", "json"), '{"a":1}', '{"a":2}'],
     [t("json", "json"), "not json", "not json "],
+    // Why: a JS number hides a change past the 15th digit (since 0.1.209 exact kinds compare exactly)
+    [t("decimal"), "12345678901234567.89", "12345678901234567.88"],
+    [t("long"), "9007199254740993", "9007199254740992"],
+    [t("long"), "9223372036854775807", "9223372036854775806"],
+    [t("long"), "abc", "abc "],
     // strings stay strings: `1.0` is not `1` for a text column
     [t("string"), "1", "1.0"],
     [t("string"), "true", "1"],

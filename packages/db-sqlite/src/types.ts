@@ -9,6 +9,23 @@ export interface TSqliteRunResult {
 }
 
 /**
+ * Per-statement options of {@link TSqliteDriver.run} / `all` / `get` (since 0.1.209).
+ */
+export interface TSqliteStatementOptions {
+  /**
+   * Return every INTEGER value of the statement as a `bigint` (and a `run`'s
+   * `lastInsertRowid` too) instead of a JS number, which rounds an integer
+   * beyond 2^53. The adapter sets it on the row reads and inserts of a table
+   * or view that has a `long` column — the core then reads a long as its
+   * text, a `number` as a number, a boolean as a boolean. REAL and TEXT values
+   * are unaffected. better-sqlite3: `statement.safeIntegers(true)`;
+   * node:sqlite: `statement.setReadBigInts(true)`. A driver that ignores it
+   * reads a long beyond ±2^53 rounded.
+   */
+  bigInts?: boolean;
+}
+
+/**
  * Minimal driver interface for SQLite engines.
  *
  * Intentionally synchronous — SQLite is an embedded engine with no network I/O.
@@ -24,17 +41,25 @@ export interface TSqliteDriver {
    * Execute a SQL statement that doesn't return rows.
    * Used for INSERT, UPDATE, DELETE, CREATE, DROP, etc.
    */
-  run(sql: string, params?: unknown[]): TSqliteRunResult;
+  run(sql: string, params?: unknown[], opts?: TSqliteStatementOptions): TSqliteRunResult;
 
   /**
    * Execute a query and return all matching rows.
    */
-  all<T = Record<string, unknown>>(sql: string, params?: unknown[]): T[];
+  all<T = Record<string, unknown>>(
+    sql: string,
+    params?: unknown[],
+    opts?: TSqliteStatementOptions,
+  ): T[];
 
   /**
    * Execute a query and return the first matching row, or null.
    */
-  get<T = Record<string, unknown>>(sql: string, params?: unknown[]): T | null;
+  get<T = Record<string, unknown>>(
+    sql: string,
+    params?: unknown[],
+    opts?: TSqliteStatementOptions,
+  ): T | null;
 
   /**
    * Execute raw SQL without returning results.

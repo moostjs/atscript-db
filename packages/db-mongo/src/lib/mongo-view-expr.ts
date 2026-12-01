@@ -12,6 +12,8 @@ import {
 } from "@atscript/db";
 import type { Document } from "mongodb";
 
+import { isBsonNumber } from "./mongo-exact";
+
 /**
  * Resolves a predicate field ref to an aggregation expression operand:
  * `"$path"` for a field of the current document, `"$$var"` for a `$lookup`
@@ -89,25 +91,39 @@ export function fieldCompareExpr(op: string, x: unknown, y: unknown): Document {
  * - `and` / `or` / `not` map directly — so `not (x > 1)` is TRUE for a null
  *   `x` here while SQL yields UNKNOWN (documented divergence);
  * - `matches` is rejected (`$regexMatch` needs MongoDB 4.2).
+ *
+ * `literalOf` (since 0.1.209) gives a literal compared with `ref` its
+ * storage form — a `Decimal128` against a decimal or long source.
  * @since 0.1.136
  */
-export function queryNodeToExpr(node: AtscriptQueryNode, pathOf: TViewExprPathOf): Document {
+export function queryNodeToExpr(
+  node: AtscriptQueryNode,
+  pathOf: TViewExprPathOf,
+  literalOf?: (ref: AtscriptQueryFieldRef, value: unknown) => unknown,
+): Document {
   if ("$and" in node) {
     return {
-      $and: (node as { $and: AtscriptQueryNode[] }).$and.map((n) => queryNodeToExpr(n, pathOf)),
+      $and: (node as { $and: AtscriptQueryNode[] }).$and.map((n) =>
+        queryNodeToExpr(n, pathOf, literalOf),
+      ),
     };
   }
   if ("$or" in node) {
     return {
-      $or: (node as { $or: AtscriptQueryNode[] }).$or.map((n) => queryNodeToExpr(n, pathOf)),
+      $or: (node as { $or: AtscriptQueryNode[] }).$or.map((n) =>
+        queryNodeToExpr(n, pathOf, literalOf),
+      ),
     };
   }
   if ("$not" in node) {
-    return { $not: [queryNodeToExpr((node as { $not: AtscriptQueryNode }).$not, pathOf)] };
+    return {
+      $not: [queryNodeToExpr((node as { $not: AtscriptQueryNode }).$not, pathOf, literalOf)],
+    };
   }
 
   const comp = node as { left: AtscriptQueryFieldRef; op: string; right?: unknown };
   const x = pathOf(comp.left);
+  const stored = (value: unknown) => literal(literalOf ? literalOf(comp.left, value) : value);
 
   switch (comp.op) {
     case "$exists": {
@@ -115,14 +131,14 @@ export function queryNodeToExpr(node: AtscriptQueryNode, pathOf: TViewExprPathOf
     }
     case "$in": {
       const values = Array.isArray(comp.right) ? comp.right : [comp.right];
-      return { $in: [x, values.map((v) => literal(v))] };
+      return { $in: [x, values.map((v) => stored(v))] };
     }
     case "$nin": {
       const values = Array.isArray(comp.right) ? comp.right : [comp.right];
       if (values.length === 0) {
         return { $literal: true } as Document;
       }
-      return guarded([x], { $not: [{ $in: [x, values.map((v) => literal(v))] }] });
+      return guarded([x], { $not: [{ $in: [x, values.map((v) => stored(v))] }] });
     }
     case "$regex": {
       throw new Error("matches is not supported in view predicates");
@@ -146,7 +162,7 @@ export function queryNodeToExpr(node: AtscriptQueryNode, pathOf: TViewExprPathOf
     return { $literal: false } as Document;
   }
 
-  const value = literal(comp.right);
+  const value = stored(comp.right);
   if (op === "$eq") {
     return { $eq: [x, value] };
   }
@@ -291,9 +307,15 @@ function eqCond(x: unknown, value: unknown): TCond {
   return { $cond: [{ $isArray: x }, { $in: [v, x] }, { $eq: [x, v] }] };
 }
 
-/** The comparison-class test of a range operand: only values of the operand's BSON class compare. */
+/**
+ * The comparison-class test of a range operand: only values of the operand's
+ * BSON class compare — a number (a `Decimal128` / `Long` comparand of a
+ * decimal or long included) with any numeric BSON type.
+ */
 function sameClass(v: unknown, value: unknown): TCond {
-  if (typeof value === "number" || typeof value === "bigint") return { $isNumber: v };
+  if (typeof value === "number" || typeof value === "bigint" || isBsonNumber(value)) {
+    return { $isNumber: v };
+  }
   return { $eq: [{ $type: v }, { $type: valueOf(value) }] };
 }
 

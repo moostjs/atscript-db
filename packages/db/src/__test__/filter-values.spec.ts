@@ -136,6 +136,30 @@ describe("filter values — number fields", () => {
     await expectRejected(items, { n: "Infinity" }, "n");
   });
 
+  // Why: a number comparand becomes a JS number — "1e400" would reach the engine as
+  // Infinity (since 0.1.209 it is refused like any value the field cannot hold).
+  it("refuses numeric text beyond a JS number on number and integer fields", async () => {
+    const { items, calls } = tables();
+    await expectRejected(items, { n: "1e400" }, "n", /expected a number, got "1e400"/);
+    await expectRejected(items, { n: { $gt: "-1e400" } }, "n");
+    await expectRejected(items, { n: { $in: [1, "1e400"] } }, "n");
+    await expectRejected(items, { qty: "9".repeat(400) }, "qty");
+    expect(calls().filter((c) => c.method === "findMany")).toHaveLength(0);
+    await expectAccepted(items, { n: "1e300" });
+    // A decimal is exact text, never read as a JS number.
+    await expectAccepted(items, { price: "1e400" });
+  });
+
+  // Why: filter values are request input — the numeric check must not backtrack
+  // quadratically on a long digit run (CPU DoS).
+  it("checks a long numeric-looking value in linear time", async () => {
+    const { items } = tables();
+    const started = performance.now();
+    await expectRejected(items, { n: `${"1".repeat(50_000)}x` }, "n");
+    await expectRejected(items, { price: `${"1".repeat(50_000)}.x` }, "price");
+    expect(performance.now() - started).toBeLessThan(50);
+  });
+
   it("`@expect.int` on a nullable number makes it an integer field", async () => {
     const { items, calls } = tables();
     await expectRejected(items, { seq: "1.5" }, "seq", /expected an integer, got "1.5"/);
@@ -305,6 +329,7 @@ describe("filter values — aggregates", () => {
       "expected an integer",
     );
     expect((await having({ anyFlag: "x" })).errors[0]!.message).toContain("expected a boolean");
+    expect((await having({ total: { $gt: "1e400" } })).errors[0]!.path).toBe("total");
   });
 
   it("valid $having values and the aggregate's filter pass", async () => {

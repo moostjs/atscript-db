@@ -177,6 +177,48 @@ Vector embedding fields use the core `db.vector` primitive (`number[]`, register
 embedding: db.vector
 ```
 
+## Field Types {#field-types}
+
+| Atscript type    | Stored as (BSON)                         | Read as                                                    |
+| ---------------- | ---------------------------------------- | ---------------------------------------------------------- |
+| `string`         | string                                   | string                                                     |
+| `number`         | int32 / double (as the driver writes it) | number                                                     |
+| `decimal`        | **Decimal128**                           | string — the Decimal128's text, its scale as written       |
+| `long`           | **Int64** (`Long`)                       | string — the integer's text                                |
+| `boolean`        | bool                                     | boolean                                                    |
+| `mongo.objectId` | ObjectId (top-level), hex string nested  | hex string                                                 |
+| `db.geoPoint`    | GeoJSON `Point`                          | `[lng, lat]` (a coordinate pair stored before still reads) |
+| arrays           | array                                    | array                                                      |
+| nested objects   | embedded document                        | object                                                     |
+
+### Decimal128 and Int64 {#decimal128}
+
+Since 0.1.209 a [`decimal`](/api/tables#exact-numbers) is stored as a `Decimal128` and a [`long`](/api/tables#exact-numbers) as an Int64, so the server compares, sorts, groups, indexes and aggregates them **by value**: `"9" < "10"`, and `"1.0"` and `"1.00"` are one group and one unique key. In JS both stay strings.
+
+- **Written as given.** A decimal keeps its scale: `"12.50"` is stored and read as `"12.50"`. A long is its canonical integer text, stored exactly over the whole 64-bit range.
+- **Up to 34 significant digits.** That is the most a `Decimal128` holds. A decimal with more, in a write or in a filter, is refused with `INVALID_QUERY` (HTTP 400); it is never rounded.
+- **Read** as the `Decimal128`'s text with any exponent written out: `"0.00000005"`, never `"5E-8"`. A long reads as its integer text, also beyond 2^53.
+- **Filters** take a number, numeric text or a bigint for a decimal, and canonical text or a safe-integer number for a long (`{ big: "9007199254740993" }`, `{ big: { $gt: 5 } }`). Each is compared with the stored value as a `Decimal128` / `Long`.
+- **Nested objects** follow the same rule at any depth: writes, patches, filters and reads. **Inside an array or a `@db.json` value**, a decimal or long is part of that value: it is stored and compared as the text you wrote.
+- **Aggregates.** `sum` and `avg` of a decimal or long run in `Decimal128`, so they are exact: a long `sum` never overflows to a double, and an `avg` of a long is a decimal. `min`, `max`, `first` and `last` read the stored value and order it by value. A `$having` comparand of such an alias is a `Decimal128`.
+- **Views** keep the `Decimal128` / Int64 values. A view field declared `number` over a decimal or long source reads a double.
+- **Indexes.** A unique index over an optional decimal or long field is partial on `$type: "number"`.
+- **`_id` cannot be a `long` or a `decimal`.** It must be a string, a number or `mongo.objectId`. Declare such a key as another `@meta.id` field next to `_id`; it gets a unique index, and `findById` resolves it.
+
+::: warning No data migration
+Before 0.1.209 a decimal was stored as its **text**, and the upgrade does not convert it. Old text still reads, and `sum` / `avg` still count it. Range filters, sorts, equality, groups and unique indexes skip or misorder it, because the server compares a string with a number by type, not by value.
+
+Convert each decimal field once. Use the [physical name](#renamed-fields) for a `@db.column` field, and a dotted path for a nested one:
+
+```js
+db.collection("prices").updateMany({ amount: { $type: "string" } }, [
+  { $set: { amount: { $toDecimal: "$amount" } } },
+]);
+```
+
+Then run schema sync **once with `--force`** (`run(types, { force: true })`). A unique index over an optional decimal field changes its partial filter from `$type: "string"` to `"number"`, and a regular sync does not see that change. Every managed view is recreated once as well (render revision 4).
+:::
+
 ## Primary Keys & \_id
 
 MongoDB always uses `_id` as the document primary key. The adapter enforces this regardless of your schema:
@@ -194,11 +236,11 @@ await users.findById("507f1f77bcf86cd799439011"); // string -> ObjectId
 await users.findById(42); // by @meta.id field
 ```
 
-**ID types**: ObjectId (default), string, or number.
+**ID types**: ObjectId (default), string, or number. A `long` or `decimal` `_id` is refused (a compile error under `@db.mongo.collection`, an error when the table is built otherwise); declare such a key as another `@meta.id` field — see [Decimal128 and Int64](#decimal128).
 
 ## Auto-Increment
 
-The `@db.default.increment` annotation enables auto-increment behavior for numeric fields:
+The `@db.default.increment` annotation enables auto-increment behavior for `number` and `long` fields:
 
 ```atscript
 @meta.id
@@ -206,11 +248,13 @@ The `@db.default.increment` annotation enables auto-increment behavior for numer
 id: number
 ```
 
+On a `long` field (since 0.1.209) the allocated value is stored as an Int64 and returned as its text (`insertedId: "1"`). The counter itself counts in JS numbers, so it starts past 2^53 − 1 only if you seed it there: a fresh counter whose field already holds a larger value is refused with `NOT_SUPPORTED`.
+
 The adapter uses an `__atscript_counters` collection for atomic sequence allocation via `findOneAndUpdate` with `$inc`. Each counter is keyed by `{collection}.{field}`.
 
 - On `insertOne`, the counter is atomically incremented by 1 and the value is assigned.
 - On `insertMany`, the counter is incremented by the batch size to pre-allocate a range. Values are assigned in order.
-- Inside a transaction the allocation runs on its session (since 0.1.151): a rollback returns the values, and two transactions allocating for the same field conflict and are retried like any write conflict. Before 0.1.151 the counter moved outside the transaction.
+- The counter advances outside any transaction, like a SQL sequence: concurrent transactions inserting into the table never conflict on it, and a rollback leaves a gap. Inside a transaction, the first allocation for a table finds the highest existing value including the rows the transaction itself inserted.
 - If a document already has an explicit value for the field, that value is used as-is and no counter allocation occurs. Note: this does **not** advance the counter, so subsequent auto-incremented values may collide with manually provided ones. Pair with `@db.index.unique` to catch duplicates.
 
 ::: warning
@@ -247,8 +291,10 @@ const result = await users.findMany({
 });
 ```
 
+A `decimal`, `long` or `db.geoPoint` inside an embedded object is stored like a top-level one: `Decimal128`, Int64 or GeoJSON, at any depth (since 0.1.209). This covers writes, patches, filters and reads. Inside an array or a `@db.json` value it is stored as written. A nested `mongo.objectId` stays a hex string.
+
 ::: tip
-The `@db.json` annotation has no effect on MongoDB — there is no flattening to override. You can still use it for documentation purposes, but it does not change storage behavior.
+The `@db.json` annotation does not change how MongoDB stores the object — there is no flattening to override. Its leaves are part of one JSON value, though: a `decimal` or `long` inside is stored as written (text), as on the other adapters.
 :::
 
 Dotted paths into `@db.json` objects and arrays of objects (`prefs.theme`, `items.sku`) are real query paths here: they are listed in `/meta.fields` and accepted by filters, `$sort`, `$select` and `$groupBy` (SQL adapters reject them with 400). The array / `@db.json` column itself is filterable (implicit `$in` on arrays) but **never sortable** — since 0.1.128 `$sort=tags` / `$sort=prefs` is rejected with 400 (`canSortField` vetoes array and JSON design types; min/max-element ordering is a footgun for generic sort headers), and `/meta` says `sortable: false`. Navigation descendants (`author.name`) are no longer listed in `/meta.fields` since 0.1.128 — load relations with `$with`.
@@ -306,6 +352,8 @@ MongoDB uses aggregation pipelines for array patch operations instead of the rea
 Operator items are passed to the pipeline as literals (since 0.1.180), so a string that starts with `$` is stored as it was sent, and the operators of one field apply in the [documented order](/api/update-patch#embedded-array-patches). In an array without `@expect.array.key`, an element equals an item whatever the order of its objects' properties, at any depth, as on the other adapters (since 0.1.182; before, the pipeline compared embedded documents in their stored property order). See [Keyless Object Arrays](/api/update-patch#keyless-object-arrays). This is transparent to your code — the same patch API works across all adapters, but MongoDB executes updates atomically on the server using `$concatArrays`, `$filter`, `$map`, and other aggregation operators.
 
 [`updateMany` with `$insert`, `$upsert`, `$update` or `$remove`](/api/update-patch#array-ops-update-many) (since 0.1.182), or one that writes a field inside an embedded object — a `$replace` inside a nested object, a [merge-strategy object](/api/update-patch#merge-strategy) or a field operator in one (since 0.1.183; before, a plain `$set` threw `Cannot create field … in element {…: null}` on an object stored as `null`, and replaced the outer object of a [merge-strategy object inside a replaced one](/api/update-patch#merge-inside-a-replaced-object) whole), sends that pipeline in one `updateMany` statement, so every matching document is patched from its own stored values — per batch of matching `_id`s when the filter holds [relational predicates](#relational-predicates). A patch that sets nothing (an operator with an empty item list on a collection without a version column) returns the match count with `modifiedCount: 0`. Any other `updateMany` — a top-level `$replace` included, a plain set of the array — runs as a plain `updateMany` with `$set` / `$inc` / `$mul`.
+
+A patched `db.geoPoint`, top-level or nested, replaces the stored point whole, even a coordinate pair stored before (since 0.1.209; before, the patch changed nothing).
 
 See [Patch Operations](/api/update-patch) for the full API.
 
@@ -762,7 +810,9 @@ Null semantics follow SQL:
 - `matches` is not supported in join conditions (`$regexMatch` needs MongoDB 4.2); it still works in `@db.view.filter`, which is a regular `$match`.
 - `@db.view.filter` and `@db.view.having` use [query](../api/queries) semantics: `!=` also matches documents where the field is null or missing, `exists` means "holds a value" (a stored `null` counts as absent), `not exists` its negation, and `matches` accepts `/pattern/flags`.
 - A field-to-field comparison in `@db.view.filter` / `@db.view.having` (`` `Item.qty > Item.cap` ``, any of `=`, `!=`, `<`, `<=`, `>`, `>=`) is false when either field is null or missing, as on SQL and in join conditions (since 0.1.137; before, a missing field compared below every value, so `7 > missing` matched).
-- Aggregates: `sum` over a group with no non-null value is `null`, as on SQL (since 0.1.148; it was `0`).
+- Aggregates: `sum` over a group with no non-null value is `null`, as on SQL (since 0.1.209 in views; grouped queries since 0.1.148). A conditional `sum` over no matching row stays `0`, as SQL's `COALESCE(…, 0)`.
+- A decimal or long source keeps its `Decimal128` / Int64 value in the view; `sum` / `avg` of one is exact, and a view field declared `number` over one reads a double. A literal compared with a decimal or long field in `@db.view.filter`, `@db.view.having`, a conditional aggregate or a join condition is a `Decimal128` (`` `amount >= 0.1` `` means the decimal 0.1, not the double just above it). See [Decimal128 and Int64](#decimal128).
+- Since 0.1.209 every managed view has render revision 4, so a sync recreates each view once after the upgrade.
 
 ::: tip Indexes
 The pipeline `$lookup` form can't use an index on MongoDB before 5.0. Keep the join field required and the condition a single `=` when the joined collection is large.
@@ -789,6 +839,7 @@ Since 0.1.147 a [first-row join](/views/#first-row-joins) always uses the pipeli
 - **Vector search requires Atlas M10+** — minimum tier for vector search indexes
 - **No materialized views** — `@db.view.materialized` creates a plain (on-demand) view and [`refresh()`](/views/querying-views#refreshing-materialized-views) does nothing; see [Views](#views)
 - **Transactions require replica set** — standalone MongoDB instances cannot use transactions, so a write filtered by a [relational predicate](#relational-predicates) is not atomic there
+- **Decimals up to 34 significant digits** — the `Decimal128` limit; a longer value is refused with 400 (see [Decimal128 and Int64](#decimal128))
 - **Embeddings are external** — pass pre-computed vectors to `vectorSearch()`, the adapter does not generate them
 - **Atlas Search indexes build asynchronously** — they may take a few seconds to become available after creation
 

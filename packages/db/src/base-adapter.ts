@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import type { TExactKind } from "./shared/exact";
 import type {
   TAtscriptAnnotatedType,
   TMetadataMap,
@@ -335,7 +336,8 @@ export abstract class BaseDbAdapter {
    *   no id rather than a wrong one (`dbGeneratedId`, e.g. a rowid, never names
    *   a composite-key row);
    * - otherwise (no primary key, or one the adapter adds such as `_id`):
-   *   `dbGeneratedId`.
+   *   `dbGeneratedId` — a bigint (a rowid a driver reads in bigint mode, e.g.
+   *   SQLite on a table with a `long`; since 0.1.209) as its number.
    */
   protected _resolveInsertedId(
     data: Record<string, unknown>,
@@ -346,7 +348,9 @@ export abstract class BaseDbAdapter {
     if (metaIdPhysical)
       return this._readForm(metaIdPhysical, data[metaIdPhysical] ?? dbGeneratedId);
     const pkFields = this._table.primaryKeys;
-    if (pkFields.length < 2) return dbGeneratedId;
+    if (pkFields.length < 2) {
+      return typeof dbGeneratedId === "bigint" ? Number(dbGeneratedId) : dbGeneratedId;
+    }
     const id: Record<string, unknown> = {};
     for (const field of pkFields) {
       const column = this._table.physicalPath(field);
@@ -2227,6 +2231,7 @@ export abstract class BaseDbAdapter {
    * Can return:
    * - A bare function: used as `toStorage` only (write + filter paths)
    * - A `TValueFormatterPair`: `toStorage` for writes/filters, `fromStorage` for reads
+   *   (either may be omitted — `toStorage` since 0.1.209)
    * - `undefined`: no formatting needed
    *
    * This avoids per-value method dispatch — only fields that need formatting
@@ -2237,4 +2242,19 @@ export abstract class BaseDbAdapter {
   formatValue?(
     field: TDbFieldMeta,
   ): TValueFormatterPair | ((value: unknown) => unknown) | undefined;
+
+  /**
+   * A `$having` comparand of an exact-kind alias — a `sum` / `avg` / `min` /
+   * `max` / `first` / `last` holding a `decimal` or a `long`
+   * (`aliasKinds`), or an inner column holding one at the outer level of a
+   * two-level aggregate — as the engine compares it with the aggregate's
+   * value. `text` is the comparand as the kind's text (a number written out,
+   * a long canonical); the result reaches the adapter's filter renderer in
+   * its place. Implement it when the engine cannot compare a computed exact
+   * value with text by value (SQLite: a number / BigInt; MongoDB: a
+   * `Decimal128`; MySQL: an exact numeric literal). Without it the text is
+   * used. Row filters on columns use {@link formatValue} instead.
+   * @since 0.1.209
+   */
+  exactComparand?(kind: TExactKind, text: string): unknown;
 }

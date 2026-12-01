@@ -21,9 +21,11 @@ import {
   resolveFulltextIndex,
   searchIndexNotFoundMessage,
   splitFulltextFields,
+  numericToNumber,
 } from "@atscript/db";
 import type {
   AtscriptDbView,
+  TExactKind,
   DbErrorCode,
   DbSpace,
   TDbDeleteResult,
@@ -96,7 +98,9 @@ import {
   viewReadSource,
   type TSqlFromSource,
   buildKeyViolationCount,
+  longParam,
   unquoteSqlStringLiteral,
+  viewNumberReadsText,
 } from "@atscript/db-sql-tools";
 
 import { buildWhere } from "./filter-builder";
@@ -118,6 +122,7 @@ import {
   mysqlTemporalFsp,
   mysqlBytesPerChar,
   mysqlCharLength,
+  mysqlDecimalParam,
   mysqlDefaultLiteral,
   mysqlValueLiteral,
   mysqlGeoDistanceExpr,
@@ -208,7 +213,24 @@ const TZ_PROBE_SQL =
   "SELECT CONVERT_TZ('2040-06-01 12:00:00', '+00:00', ?) IS NULL AS missing, " +
   "TIMESTAMPDIFF(MINUTE, '2040-06-01 12:00:00', CONVERT_TZ('2040-06-01 12:00:00', '+00:00', '+01:00')) AS shift";
 
-const isZero = (v: unknown) => v === 0 || v === "0";
+const isZero = (v: unknown) => v === 0 || v === "0" || v === 0n;
+
+/** A `number` column type MySQL returns as text (mysql2 reads DECIMAL exactly, since 0.1.209). */
+const DECIMAL_SQL_TYPE = /^\s*(?:decimal|numeric|dec|fixed)\b/i;
+
+/** No row: {@link MysqlAdapter._generatedIdOf} resolves an id the database generated. */
+const NO_ROW: Record<string, unknown> = Object.freeze({});
+
+/**
+ * A driver's `insertId` as a bigint; `0n` for none. mysql2 (`supportBigNumbers`)
+ * gives a number only when it is exact, else its text.
+ */
+function insertIdOf(insertId: unknown): bigint {
+  return (typeof insertId === "number" && Number.isInteger(insertId)) ||
+    (typeof insertId === "string" && /^\d+$/.test(insertId))
+    ? BigInt(insertId)
+    : 0n;
+}
 
 /** A live numeric column type (`INFORMATION_SCHEMA.COLUMNS.COLUMN_TYPE`). */
 const NUMERIC_SQL_TYPE =
@@ -931,6 +953,17 @@ export class MysqlAdapter extends BaseDbAdapter {
    * `@db.mysql.type` TIMESTAMP / DATETIME override) — the formatter converts
    * epoch ms to a UTC datetime string for the wire protocol, with
    * milliseconds when the column has fractional seconds.
+   *
+   * Exact kinds (since 0.1.209): a `decimal` is bound as an exact numeric
+   * literal ({@link mysqlDecimalParam}) and a `long` as a bigint (mysql2
+   * writes both unquoted) — MySQL compares a quoted string with a DECIMAL or
+   * BIGINT as a DOUBLE, so text would match a 20-digit decimal's or a long's
+   * neighbours. Both read as mysql2 returns them (DECIMAL text; BIGINT a
+   * number, or its text beyond 2^53), made text by the core. A `number`
+   * stored as DECIMAL (`@db.column.precision`, a `@db.mysql.type` override)
+   * and every `number` column of a view (a `SUM` / `AVG` of integers is a
+   * DECIMAL, a view column may read a DECIMAL source) is read back as a JS
+   * number; any other `number` column has no read formatter.
    */
   override formatValue(
     field: TDbFieldMeta,
@@ -954,7 +987,39 @@ export class MysqlAdapter extends BaseDbAdapter {
         fromStorage: (value: unknown) => mysqlGeoValueToPoint(value) ?? value,
       };
     }
-    return undefined;
+    if (field.encrypted || field.storage === "json") {
+      return undefined;
+    }
+    switch (field.designType) {
+      case "decimal": {
+        return mysqlDecimalParam;
+      }
+      case "long": {
+        return longParam;
+      }
+      case "number": {
+        // read as text (since 0.1.209): a DECIMAL column; on a view also an
+        // aggregate / computed column
+        const decimal = (f: TDbFieldMeta) => DECIMAL_SQL_TYPE.test(mysqlTypeFromField(f));
+        const readsText = this._table.isView ? viewNumberReadsText(field, decimal) : decimal(field);
+        return readsText ? { fromStorage: numericToNumber } : undefined;
+      }
+      default: {
+        return undefined;
+      }
+    }
+  }
+
+  /**
+   * A `$having` comparand of an exact-kind alias (since 0.1.209): as the
+   * column's own comparands — a decimal an exact numeric literal, a long a
+   * bigint (integer text beyond int64 — a `sum` of longs may compare with
+   * one — an exact numeric literal) — compared with the aggregate (a DECIMAL,
+   * a BIGINT) by value.
+   */
+  override exactComparand(kind: TExactKind, text: string): unknown {
+    const long = kind === "long" ? longParam(text) : undefined;
+    return typeof long === "bigint" ? long : mysqlDecimalParam(text);
   }
 
   // ── Error mapping ─────────────────────────────────────────────────────────
@@ -1248,15 +1313,27 @@ export class MysqlAdapter extends BaseDbAdapter {
     insertId: unknown,
     step: TIncrementStep,
   ): Promise<unknown[]> {
-    const first = Number(insertId);
+    // bigint arithmetic: a `long` key's ids are exact past 2^53 (since 0.1.209)
+    const first = insertIdOf(insertId);
     // one row has no stride: skip the read
-    const stride = group.generated && group.rows.length > 1 && first > 0 ? await step() : 1;
+    const stride = group.generated && group.rows.length > 1 && first > 0n ? await step() : 1;
     // A composite key's AUTO_INCREMENT part is exact only for a one-row statement.
     const partId = group.rows.length === 1 ? insertId : undefined;
     return group.rows.map((row, i) => {
-      const generatedId = first > 0 ? first + i * stride : 0;
+      const generatedId = first > 0n ? this._generatedIdOf(first + BigInt(i * stride)) : 0;
       return group.generated ? generatedId : this._insertedIdOf(row, generatedId, partId);
     });
+  }
+
+  /**
+   * A generated AUTO_INCREMENT id in its read form (since 0.1.209): a `long`
+   * key's text (the key column's read rule — exact past 2^53), else a number.
+   */
+  private _generatedIdOf(id: bigint): unknown {
+    const column = this._incrementPk().column;
+    return column !== undefined && this._table.getMetadata().longFields.has(column)
+      ? this._resolveInsertedId(NO_ROW, id)
+      : Number(id);
   }
 
   /**
@@ -1372,7 +1449,11 @@ export class MysqlAdapter extends BaseDbAdapter {
     rows: Array<Record<string, unknown>>,
   ): Promise<Map<number, number>> {
     const keySets = this._table.uniqueKeySets.filter((f) => f.length > 0);
-    const rowTuples = rows.map((row) => keySets.map((fields) => uniqueKeyTuple(row, fields)));
+    // (decimal / long parts by value: a stored "1.50" is the key "1.5")
+    const exact = this._table.getMetadata().exactFields;
+    const rowTuples = rows.map((row) =>
+      keySets.map((fields) => uniqueKeyTuple(row, fields, exact)),
+    );
     const used = keySets.map((_, k) => rowTuples.some((t) => t[k] !== undefined));
     if (!used.includes(true)) return new Map();
 
@@ -1411,7 +1492,7 @@ export class MysqlAdapter extends BaseDbAdapter {
       const found = await this._exec().all(sql, params);
       for (const doc of found) {
         keySets.forEach((fields, k) => {
-          const tuple = uniqueKeyTuple(doc, fields);
+          const tuple = uniqueKeyTuple(doc, fields, exact);
           if (tuple !== undefined) storedTuples[k]!.add(tuple);
         });
       }

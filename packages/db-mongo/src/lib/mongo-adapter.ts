@@ -9,6 +9,7 @@ import {
   ALL_VIEW_CAPABILITIES,
   ALL_BUCKET_UNITS,
   BaseDbAdapter,
+  DbError,
   constraintViolation,
   getPath,
   uniqueKeyTuple,
@@ -43,7 +44,9 @@ import {
   defaultFulltextIndex,
   containsRelationFilter,
   resolveDesignType,
-  toDecimalString,
+  exactKindOf,
+  jsonValueAncestor,
+  type TExactKind,
   type AtscriptDbView,
   type TReadColumnsKind,
 } from "@atscript/db";
@@ -63,6 +66,7 @@ import { ObjectId } from "mongodb";
 import type { AggregateFn, BucketUnit } from "@uniqu/core";
 import type { TViewCapability } from "@atscript/db";
 import { dedupeProjection } from "./projection-dedupe";
+import { exactLiteral, exactToStorage, isBsonNumber } from "./mongo-exact";
 import { hasNullsPlacement, sortStages } from "./mongo-sort";
 import { isArrayPath, joinPath } from "./path-utils";
 import {
@@ -215,9 +219,6 @@ export interface TMongoAdapterOptions {
   viewJoinPruning?: boolean;
 }
 
-/** The view aggregates a decimal is projected as text by (`buildViewPipeline`). */
-const DECIMAL_VIEW_AGGS = ["db.agg.sum", "db.agg.avg", "db.agg.min", "db.agg.max"] as const;
-
 export class MongoAdapter extends BaseDbAdapter {
   private _collection?: Collection<any>;
 
@@ -260,6 +261,12 @@ export class MongoAdapter extends BaseDbAdapter {
 
   /** Unique fields accumulated during onFieldScanned, returned via getMetadataOverrides. */
   private _pendingUniqueFields: string[] = [];
+  /**
+   * Paths holding a JSON value — an array, a `@db.json` field — recorded
+   * during onFieldScanned: a leaf below one is part of that value, stored as
+   * written, never formatted ({@link formatValue}).
+   */
+  private _jsonValuePaths = new Set<string>();
   /** {@link _patcherMaps}' memo. */
   private _patcherMapsMemo?: {
     src: Map<string, TAtscriptAnnotatedType>;
@@ -584,15 +591,13 @@ export class MongoAdapter extends BaseDbAdapter {
 
   /**
    * See BaseDbAdapter.viewRenderRevision. 2 = 0.1.137 (null-guarded field filters, nested document paths);
-   * 3 = 0.1.207, for a view with a `sum` / `avg` / `min` / `max` column of a decimal only (aggregated as a
-   * `Decimal128`, projected as its text) — every other view keeps 2, so only those are recreated.
+   * 3 = 0.1.207 (decimal aggregate views only); 4 = 0.1.209, every view: decimals and longs stay
+   * `Decimal128` / `Long` in the view, an unconditional `sum` over no value is null, a `number` column over
+   * a decimal or long source is a double, predicate literals compared with one are `Decimal128`s.
    * BUMP whenever `buildViewPipeline` output changes for an unchanged view definition.
    */
   override viewRenderRevision(): string {
-    const view = this._table as AtscriptDbView | undefined;
-    const decimal =
-      view?.isView && !view.isExternal && view.getViewColumnMappings().some((c) => c.decimal);
-    return decimal ? "3" : "2";
+    return "4";
   }
 
   override getValidatorPlugins(): ReturnType<BaseDbAdapter["getValidatorPlugins"]> {
@@ -624,19 +629,23 @@ export class MongoAdapter extends BaseDbAdapter {
    * formatters, so id envelopes (`@DbActionID` row loading), FK filters
    * (`{ leadId: '<hex>' }`), and inserted documents match natively stored
    * ObjectIds — and reads return the hex strings the declared type promises.
-   * Top-level fields only: nested values skip the write/read formatter passes,
-   * so a nested formatter would coerce filters against un-coerced storage.
+   * Top-level fields only: a nested id has always been stored as its hex text.
    *
-   * A view's `sum` / `avg` / `min` / `max` of a decimal is projected as its
-   * `Decimal128`'s text, which may be exponent notation (`"5E-8"`): it reads
-   * as a decimal string (`toDecimalString`, since 0.1.207).
+   * Stores a `decimal` as a `Decimal128` and a `long` as an Int64 (since
+   * 0.1.209; `mongo-exact.ts`), at any depth of plain nested objects — reads
+   * need no decoding (the core turns either into its text).
+   *
+   * Never a leaf inside a JSON value (an array, a `@db.json` field) or an
+   * encrypted one: that value is stored as written, so a filter on the leaf
+   * compares what is stored.
    */
   override formatValue(field: TDbFieldMeta) {
-    if (
-      field.designType === "decimal" &&
-      DECIMAL_VIEW_AGGS.some((k) => field.type.metadata.has(k))
-    ) {
-      return { toStorage: (value: unknown) => value, fromStorage: toDecimalString };
+    if (field.encrypted || jsonValueAncestor(field.path, this._jsonValuePaths) !== undefined) {
+      return undefined;
+    }
+    const kind = exactKindOf(field.designType);
+    if (kind) {
+      return exactToStorage(kind, field.path);
     }
     if (field.isGeoPoint) {
       return {
@@ -659,6 +668,16 @@ export class MongoAdapter extends BaseDbAdapter {
       return { toStorage: objectIdToStorage, fromStorage: objectIdFromStorage };
     }
     return undefined;
+  }
+
+  /**
+   * A `$having` comparand of an exact-kind alias (since 0.1.209): a
+   * `Decimal128` for a decimal and a long alike — the server compares it with
+   * the aggregate's `Decimal128` (a `sum` / `avg`) or the stored `Decimal128`
+   * / `Long` (a `min` / `max` / `first` / `last`) by value.
+   */
+  override exactComparand(_kind: TExactKind, text: string): unknown {
+    return exactLiteral(text, "$having");
   }
 
   // Uses default 'db.__topLevelArray' tag from base adapter
@@ -911,9 +930,23 @@ export class MongoAdapter extends BaseDbAdapter {
     _type: unknown,
     metadata: TMetadataMap<AtscriptMetadata>,
   ): void {
+    const type = _type as TAtscriptAnnotatedType;
     // Track _id presence (set by @db.mongo.collection or explicit _id field)
     if (field === "_id") {
       this._hasExplicitId = true;
+      // (the compiler reports it under @db.mongo.collection; this covers any collection)
+      const kind = exactKindOf(resolveDesignType(type));
+      if (kind) {
+        throw new Error(
+          `[db.mongo] _id can't be a ${kind} in collection "${this._table.tableName}" — _id is a string, number or mongo.objectId; declare the ${kind} key as another @meta.id field`,
+        );
+      }
+    }
+    // A JSON value — core's `isJsonValueField`: an array (`T[] | null` too) or
+    // a `@db.json` field — its leaves are stored as written (formatValue)
+    const designType = resolveDesignType(type);
+    if (designType === "array" || designType === "json" || metadata.has("db.json")) {
+      this._jsonValuePaths.add(field);
     }
     // @meta.id on non-_id fields:
     // - Always add a unique index so findById can resolve by this field
@@ -1526,7 +1559,7 @@ export class MongoAdapter extends BaseDbAdapter {
       if (fields.length > 0) {
         const nextValues = await this._allocateIncrementValues(fields, 1);
         for (const physical of fields) {
-          data[physical] = nextValues.get(physical) ?? 1;
+          data[physical] = this._storageForm(physical, nextValues.get(physical) ?? 1);
         }
       }
     }
@@ -1619,7 +1652,11 @@ export class MongoAdapter extends BaseDbAdapter {
       ["_id"],
       ...this._table.uniqueKeySets.filter((f) => !(f.length === 1 && f[0] === "_id")),
     ];
-    const rowTuples = data.map((row) => keySets.map((fields) => uniqueKeyTuple(row, fields)));
+    // (decimal / long parts by value: a stored Decimal128 "1.5" is the key "1.500")
+    const exact = this._table.getMetadata().exactFields;
+    const rowTuples = data.map((row) =>
+      keySets.map((fields) => uniqueKeyTuple(row, fields, exact)),
+    );
     const projection = Object.fromEntries(keySets.flat().map((f) => [f, 1]));
 
     const stored = keySets.map(() => new Set<string>());
@@ -1643,7 +1680,7 @@ export class MongoAdapter extends BaseDbAdapter {
         .toArray();
       for (const doc of found) {
         keySets.forEach((fields, k) => {
-          const tuple = uniqueKeyTuple(doc as Record<string, unknown>, fields);
+          const tuple = uniqueKeyTuple(doc as Record<string, unknown>, fields, exact);
           if (tuple !== undefined) stored[k]!.add(tuple);
         });
       }
@@ -2009,7 +2046,21 @@ export class MongoAdapter extends BaseDbAdapter {
     return result;
   }
 
-  /** Reads current max value for a single field via $group aggregation. */
+  /**
+   * An allocated `@db.default.increment` value in its storage form — the
+   * column's write formatter applied (a `long` field's is an Int64, since
+   * 0.1.209). The insert's own values are formatted before they reach here.
+   */
+  private _storageForm(physical: string, value: number): unknown {
+    const fmt = this._table.getMetadata().toStorageFormatters?.get(physical);
+    return fmt ? fmt(value) : value;
+  }
+
+  /**
+   * Reads current max value for a single field via $group aggregation. A
+   * `long` field's maximum beyond 2^53 (a `Long` — smaller ones are read as
+   * numbers) is refused: the counter allocates JS numbers.
+   */
   private async _getCurrentFieldMax(field: string): Promise<number> {
     const alias = `max__${field.replace(/\./g, "__")}`;
     const agg = await this.collection
@@ -2022,6 +2073,14 @@ export class MongoAdapter extends BaseDbAdapter {
       const val = agg[0][alias];
       if (typeof val === "number") {
         return val;
+      }
+      if (isBsonNumber(val)) {
+        throw new DbError("NOT_SUPPORTED", [
+          {
+            path: field,
+            message: `@db.default.increment on "${field}" cannot continue past 2^53 - 1 (the stored maximum is ${val.toString()})`,
+          },
+        ]);
       }
     }
     return 0;
@@ -2058,7 +2117,7 @@ export class MongoAdapter extends BaseDbAdapter {
       for (const physical of allFields) {
         if (item[physical] === undefined || item[physical] === null) {
           const next = fieldCounters.get(physical) ?? 1;
-          item[physical] = next;
+          item[physical] = this._storageForm(physical, next);
           fieldCounters.set(physical, next + 1);
         }
       }

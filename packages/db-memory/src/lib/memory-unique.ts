@@ -1,4 +1,4 @@
-import { pathReader } from "./memory-filter";
+import { exactPathReader } from "./memory-filter";
 
 type TRow = Record<string, unknown>;
 
@@ -21,16 +21,21 @@ export interface RecordedUniqueIndex {
   entries: Map<string, Set<string>>;
 }
 
-/** Builds an empty {@link RecordedUniqueIndex}. */
+/**
+ * Builds an empty {@link RecordedUniqueIndex}. A member in `exactFields` (a
+ * `decimal` / `long` kept as its text; since 0.1.209) is read as its value
+ * identity, so `"1.0"` and `"1.00"` collide as they do in SQL.
+ */
 export function recordUniqueIndex(
   name: string,
   fields: string[],
   optionalFields: Set<string>,
+  exactFields?: ReadonlySet<string>,
 ): RecordedUniqueIndex {
   return {
     name,
     fields,
-    readers: fields.map((field) => pathReader(field)),
+    readers: fields.map((field) => exactPathReader(field, exactFields)),
     optional: fields.map((field) => optionalFields.has(field)),
     entries: new Map(),
   };

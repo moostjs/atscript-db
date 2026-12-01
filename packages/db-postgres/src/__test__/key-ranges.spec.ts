@@ -118,7 +118,8 @@ describe("[postgres] by-id reads — an out-of-range integer key matches no row"
     const { table, driver } = tableOf(fx.KrInt);
     expect(await table.findById("2147483647")).toBeNull();
     const select = driver.calls.find((c) => c.sql.includes('"kr_ints"'));
-    expect(select?.params).toContain("2147483647");
+    // (a numeric-string comparand of a number field is bound as a number since 0.1.209)
+    expect(select?.params).toContain(2147483647);
   });
 
   it("composite keys: either part out of range is no read", async () => {

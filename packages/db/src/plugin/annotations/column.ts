@@ -620,11 +620,15 @@ export const dbColumnAnnotations: TAnnotationsTree = {
     measure: new AnnotationSpec({
       description:
         "Marks a field as a measure — aggregatable in aggregate queries " +
-        "(sum, avg, count, min, max). Only valid on numeric or decimal fields.",
+        "(sum, avg, count, min, max). Only valid on number, decimal or long fields.",
       nodeType: ["prop"],
       passedWhenReferred: false,
       validate(token, _args, doc) {
-        return validateFieldBaseType(token, doc, "@db.column.measure", ["number", "decimal"]);
+        return validateFieldBaseType(token, doc, "@db.column.measure", [
+          "number",
+          "decimal",
+          "long",
+        ]);
       },
     }),
 
@@ -814,8 +818,9 @@ export const dbColumnAnnotations: TAnnotationsTree = {
 
     increment: new AnnotationSpec({
       description: annotationExample(
-        "Auto-incrementing integer default. Each adapter maps this to its native mechanism " +
-          "(e.g., `AUTO_INCREMENT` in MySQL, `INTEGER PRIMARY KEY` in SQLite, counter collection in MongoDB).",
+        "Auto-incrementing integer default on a `number` or `long` field. Each adapter maps this to its native mechanism " +
+          "(e.g., `AUTO_INCREMENT` in MySQL, `INTEGER PRIMARY KEY` in SQLite, counter collection in MongoDB). " +
+          "On a `long` field the generated id is its integer text.",
         "@db.default.increment",
         "id: number.int",
         "",
@@ -833,7 +838,10 @@ export const dbColumnAnnotations: TAnnotationsTree = {
           "Starting value for the auto-increment sequence. Adapter-specific behavior; some adapters may ignore this.",
       },
       validate(token, args, doc) {
-        const errors = validateFieldBaseType(token, doc, "db.default.increment", "number");
+        const errors = validateFieldBaseType(token, doc, "db.default.increment", [
+          "number",
+          "long",
+        ]);
         // Schema sync refuses a primary-key change that demotes an auto-increment
         // column (MySQL cannot keep AUTO_INCREMENT off a key) — flag it at compile time.
         const field = annotationTarget(token, doc);

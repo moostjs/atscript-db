@@ -18,6 +18,7 @@ export const SEARCH_PROBLEM = {
   floatViewField:
     "is a floating-point number — declare it number.int (or a sized integer) or add @expect.int",
   decimal: "is a decimal",
+  long: "is a long (an exact 64-bit integer) — filter it by value instead",
 } as const;
 
 /** Problem for a primitive of another base type (`boolean`, …). */
@@ -45,6 +46,7 @@ export function searchKindOf(d: TSearchFieldDescriptor): TSearchMemberKind | { p
   const { base } = d;
   if (base === undefined || base === "string") return "text";
   if (base === "decimal") return { problem: SEARCH_PROBLEM.decimal };
+  if (base === "long") return { problem: SEARCH_PROBLEM.long };
   if (base !== "number" && base !== "integer") return { problem: otherBaseProblem(base) };
   if (d.tags && TIMESTAMP_TAGS.some((t) => d.tags!.has(t))) {
     return { problem: SEARCH_PROBLEM.timestamp };

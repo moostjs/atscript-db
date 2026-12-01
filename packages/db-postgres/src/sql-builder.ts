@@ -622,6 +622,10 @@ export function pgTypeFromField(field: TDbFieldMeta): string {
       }
       return "NUMERIC(10,2)";
     }
+    case "long": {
+      // a signed 64-bit integer (since 0.1.209); an identity with @db.default.increment
+      return "BIGINT";
+    }
     case "boolean": {
       return "BOOLEAN";
     }

@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import type { TSqliteDriver, TSqliteRunResult } from "./types";
+import type { TSqliteDriver, TSqliteRunResult, TSqliteStatementOptions } from "./types";
 
 export interface TBetterSqlite3DriverOptions extends Record<string, unknown> {
   /** Load the optional `sqlite-vec` extension. */
@@ -67,6 +67,8 @@ export class BetterSqlite3Driver implements TSqliteDriver {
   /** LRU of prepared statements by SQL text (Map insertion order = recency). */
   private readonly _stmts = new Map<string, TStatement>();
   private readonly _maxStmts: number;
+  /** Statements whose `safeIntegers` is on (a fresh statement's is off). */
+  private readonly _bigIntStmts = new WeakSet<TStatement>();
 
   constructor(
     pathOrDb: string | import("better-sqlite3").Database,
@@ -118,8 +120,23 @@ export class BetterSqlite3Driver implements TSqliteDriver {
     return stmt;
   }
 
-  run(sql: string, params?: unknown[]): TSqliteRunResult {
+  /**
+   * {@link _prepare}, with `safeIntegers` set as `opts.bigInts` asks (since
+   * 0.1.209) — toggled only when it differs from the statement's state.
+   */
+  private _statement(sql: string, opts: TSqliteStatementOptions | undefined): TStatement {
     const stmt = this._prepare(sql);
+    const bigInts = opts?.bigInts === true;
+    if (bigInts !== this._bigIntStmts.has(stmt)) {
+      stmt.safeIntegers(bigInts);
+      if (bigInts) this._bigIntStmts.add(stmt);
+      else this._bigIntStmts.delete(stmt);
+    }
+    return stmt;
+  }
+
+  run(sql: string, params?: unknown[], opts?: TSqliteStatementOptions): TSqliteRunResult {
+    const stmt = this._statement(sql, opts);
     const result = params ? stmt.run(...params) : stmt.run();
     return {
       changes: result.changes,
@@ -127,13 +144,21 @@ export class BetterSqlite3Driver implements TSqliteDriver {
     };
   }
 
-  all<T = Record<string, unknown>>(sql: string, params?: unknown[]): T[] {
-    const stmt = this._prepare(sql);
+  all<T = Record<string, unknown>>(
+    sql: string,
+    params?: unknown[],
+    opts?: TSqliteStatementOptions,
+  ): T[] {
+    const stmt = this._statement(sql, opts);
     return (params ? stmt.all(...params) : stmt.all()) as T[];
   }
 
-  get<T = Record<string, unknown>>(sql: string, params?: unknown[]): T | null {
-    const stmt = this._prepare(sql);
+  get<T = Record<string, unknown>>(
+    sql: string,
+    params?: unknown[],
+    opts?: TSqliteStatementOptions,
+  ): T | null {
+    const stmt = this._statement(sql, opts);
     return ((params ? stmt.get(...params) : stmt.get()) as T) ?? null;
   }
 

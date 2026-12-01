@@ -50,6 +50,15 @@ export interface TViewSource {
    */
   jsonColumn?: true;
   /**
+   * Set when the path is, or lies inside, a JSON value — a `@db.json` field,
+   * an array or a structured mixed union — whose leaves are stored as
+   * written, not as their declared type's storage form (a `decimal` there is
+   * text, never a MongoDB `Decimal128`). Both adapter families (relational:
+   * with {@link jsonColumn} / {@link jsonPath}).
+   * @since 0.1.209
+   */
+  inJsonValue?: true;
+  /**
    * `true` when the value may be absent: the path or an ancestor segment is
    * optional, or it reads inside a JSON-stored value.
    */
@@ -291,8 +300,14 @@ export function resolveViewSource(
   }
   const designType = resolveDesignType(node);
 
+  const inJsonValue = jsonRoot === undefined ? {} : { inJsonValue: true as const };
   if (nestedObjects) {
-    return { column: documentPath(idx.documentColumnMap, logicalPath), designType, optional };
+    return {
+      column: documentPath(idx.documentColumnMap, logicalPath),
+      designType,
+      optional,
+      ...inJsonValue,
+    };
   }
 
   const encrypted = findAncestorInSet(logicalPath, idx.encrypted);
@@ -308,12 +323,13 @@ export function resolveViewSource(
       jsonRoot.includes("."),
     );
     return jsonRoot === logicalPath
-      ? { column, designType, optional, jsonColumn: true }
+      ? { column, designType, optional, jsonColumn: true, ...inJsonValue }
       : {
           column,
           jsonPath: logicalPath.slice(jsonRoot.length + 1).split("."),
           designType,
           optional,
+          ...inJsonValue,
         };
   }
   if (designType === "object" && !idx.encrypted.has(logicalPath)) {

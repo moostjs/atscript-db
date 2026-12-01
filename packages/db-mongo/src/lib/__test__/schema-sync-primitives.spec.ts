@@ -312,7 +312,12 @@ describe("[mongo] view pipeline — $lookup forms, join kinds, physical paths", 
       _id: { city: "$profile.city" },
       orders: { $sum: { $cond: [{ $gt: ["$__joined_mv_orders.id", null] }, 1, 0] } },
       total: { $sum: "$__joined_mv_orders.amount" },
+      // (an unconditional sum counts its values: over none it is NULL, since 0.1.209)
+      __as_n_total: { $sum: { $cond: [{ $gt: ["$__joined_mv_orders.amount", null] }, 1, 0] } },
       customers: { $sum: 1 },
+    });
+    expect(pipeline.find((s) => s.$addFields)).toEqual({
+      $addFields: { total: { $cond: [{ $eq: ["$__as_n_total", 0] }, null, "$total"] } },
     });
     expect(pipeline.find((s) => s.$match && s.$match.customers)).toEqual({
       $match: { customers: { $gt: 0 } },

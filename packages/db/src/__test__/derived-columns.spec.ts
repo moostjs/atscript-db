@@ -496,10 +496,12 @@ describe("views over a derived column", () => {
       designType: "string",
       optional: true,
     });
+    // (a JSON leaf on the document layout — stored as written, since 0.1.209)
     expect(resolveViewSource(fx.DvOrder, "region", true)).toEqual({
       column: "meta_json.region",
       designType: "string",
       optional: true,
+      inJsonValue: true,
     });
   });
 });

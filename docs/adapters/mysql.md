@@ -51,11 +51,10 @@ const driver = new Mysql2Driver({
   connectionLimit: 10,
 });
 
-// Pre-created mysql2/promise Pool instance — give it the settings below
-// (`jsonStrings: true` at least, since 0.1.155: a JSON string value read
-// from a pool that parses JSON fails to parse again, or changes type)
+// Pre-created mysql2/promise Pool instance — the driver passes its row
+// parsing with every query (since 0.1.209; see Driver Type Casting)
 import mysql from "mysql2/promise";
-const pool = mysql.createPool({ host: "localhost", database: "mydb", jsonStrings: true });
+const pool = mysql.createPool({ host: "localhost", database: "mydb" });
 const driver = new Mysql2Driver(pool);
 ```
 
@@ -163,7 +162,8 @@ The editor completes the common engines and character sets, but the lists are no
 | `number` with `@db.default.increment` | `BIGINT`                                  | `AUTO_INCREMENT`                                                                                                                                              |
 | `number` with `@db.default.now`       | `TIMESTAMP`                               | `DEFAULT CURRENT_TIMESTAMP`; whole seconds — see [Fractional seconds](#fractional-seconds)                                                                    |
 | `boolean`                             | `TINYINT(1)`                              | Stored as `0` / `1`                                                                                                                                           |
-| `decimal`                             | `DECIMAL(p,s)`                            | Defaults to `DECIMAL(10,2)`                                                                                                                                   |
+| `decimal`                             | `DECIMAL(p,s)`                            | Defaults to `DECIMAL(10,2)`; read and compared exactly — see [Exact numbers](#exact-numbers)                                                                  |
+| `long`                                | `BIGINT`                                  | `AUTO_INCREMENT` with `@db.default.increment`; `BIGINT UNSIGNED` with `@db.mysql.unsigned`                                                                    |
 | Nested objects                        | Flattened `__` columns                    | `address.city` becomes `address__city`                                                                                                                        |
 | `T \| null`                           | The column of `T`, nullable               | Unions of objects are flattened; see [Nullable and Union Fields](/api/storage#unions)                                                                         |
 | `@db.json`                            | `JSON`                                    | Stored as a single JSON column; descendant paths are not queryable (400 since 0.1.128)                                                                        |
@@ -173,6 +173,15 @@ The editor completes the common engines and character sets, but the lists are no
 | `db.geoPoint`                         | `POINT SRID 4326`                         | Native geographic point. See [Geo Search](/search/geo-search)                                                                                                 |
 
 To filter, sort or group by a leaf inside a `@db.json` column, expose it as a [typed view field](/views/#reading-json-leaves).
+
+### Exact numbers: `decimal` and `long` {#exact-numbers}
+
+Both are strings in JS and exact on MySQL ([the shared rules](/api/tables#exact-numbers)). Since 0.1.209:
+
+- **A `decimal` reads mysql2's own text**, at the column's scale: `"12.50"` written to a `DECIMAL(10,2)` reads `"12.50"`. Every digit is kept — `DECIMAL` is no longer read through a JS number (which rounded past 15 significant digits). An `avg` reads with MySQL's scale (`"2.0000"`); compare decimals by value, not as strings.
+- **A `long` is a `BIGINT`**, exact over the whole 64-bit range; `sum` is exact (a `DECIMAL`) and `avg` is a decimal. Generated `AUTO_INCREMENT` ids of a long key read as text, exact past 2^53, multi-row inserts included.
+- **Comparands are bound by value.** MySQL compares a quoted string with a `DECIMAL` or `BIGINT` as a double, which would match a 20-digit decimal's or a large long's neighbours. A decimal is therefore sent as an exact numeric literal (`amount > 12345678901234567.88`, built only from a validated plain number) and a long as an unquoted integer — in filters, `$in`, writes and [`$having`](/api/aggregation#decimal-aggregates).
+- **A `number` stays a JS number**: a `number` column stored as `DECIMAL` (`@db.column.precision`, a `@db.mysql.type` override), a view's `number` column and a `number` aggregate (a `sum` of integers is a `DECIMAL`) are converted from the text; other `number` columns are read as mysql2 returns them.
 
 ### uuid columns {#uuid-columns}
 
@@ -382,12 +391,12 @@ Under `explicit_defaults_for_timestamp = OFF` a required `TIMESTAMP` column with
 `Mysql2Driver` installs a custom `typeCast` and a few pool defaults so query results are predictable JS values, not driver-default strings:
 
 - **`TIMESTAMP` / `DATETIME` → `number`** (epoch milliseconds). Reads parse the UTC datetime string back to a number, fractional seconds included; writes accept epoch ms and emit `'YYYY-MM-DD HH:MM:SS'`, plus `.fff` on a column with fractional seconds (see below).
-- **`DECIMAL` / `NEWDECIMAL` → `number`** instead of `string`. Be aware that values outside JS safe-number range may lose precision — keep `decimal` columns within `~15` significant digits if you rely on this.
+- **`DECIMAL` / `NEWDECIMAL` → their exact text** (since 0.1.209, whatever a pool's `decimalNumbers`; a `number` before, which rounded past 15 significant digits). See [Exact numbers](#exact-numbers).
 - **`timezone: '+00:00'`** is set on the pool so all timestamp operations are UTC.
 - **`jsonStrings: true`** (since 0.1.155, and the same in the `typeCast`) — `JSON` columns come back as text, as on MariaDB, and atscript-db parses them, so a JSON value that is a string stays a string. Since 0.1.177 the read no longer makes mysql2 print its `JSON column … is interpreted as BINARY` console warning for JSON read through a view column or a JSON expression.
-- **`supportBigNumbers: true`**, **`bigNumberStrings: false`** — `BIGINT` values within `Number.MAX_SAFE_INTEGER` come back as `number`; out-of-range values come back as **`string`** (preserves full precision without truncation). Coerce to `BigInt` yourself if you need arithmetic on those values.
+- **`supportBigNumbers: true`**, **`bigNumberStrings: false`** — `BIGINT` values within `Number.MAX_SAFE_INTEGER` come back as `number`; out-of-range values come back as **`string`** (preserves full precision without truncation). Counts and ids stay numbers, and a `long` field reads as its text either way. For exact 64-bit values in your model, declare `long` rather than a `number`.
 
-If you pre-create your own `mysql2/promise` `Pool` and pass it to `Mysql2Driver`, type casting becomes the caller's responsibility — replicate the settings above if you want the same behavior.
+If you pre-create your own `mysql2/promise` `Pool` and pass it to `Mysql2Driver`, the driver passes its `typeCast` and `supportBigNumbers: true` with every query (since 0.1.209) — mysql2 takes both per query over the pool's own settings — so rows read as above: a `long` beyond 2^53 is never rounded, a `DECIMAL` never becomes a float, JSON is text. Keep the pool's `bigNumberStrings` off, so counts and ids read as numbers. (Before 0.1.209 a pre-created pool kept its own row parsing.)
 
 For a last-modified time use `number.timestamp.updated` (or [`@db.onUpdate.now`](/api/defaults#on-update)): atscript-db writes the time in every update it runs, as on the other adapters, and the column gets no `ON UPDATE` clause. Add `@db.mysql.onUpdate "CURRENT_TIMESTAMP"` when updates made outside atscript-db (raw SQL) must set it too — MySQL then also sets it itself whenever a row's values change, an explicit value in the statement winning:
 

@@ -44,10 +44,11 @@ const OWNERS = [
   { id: 10, name: "Olga" },
   { id: 11, name: "Oscar" },
 ];
-// String ids: the mock adapter compares strictly and URL ids arrive as strings.
+// Number ids: a URL id's text reaches the (strictly comparing) mock adapter as a
+// number — the core converts a numeric-string comparand of a number field.
 const ACCOUNTS = [
-  { id: "1", name: "Alpha", password: "p", points: 5, profile__bio: "a", ownerId: 10 },
-  { id: "2", name: "Beta", password: "p", points: 0, profile__bio: "b", ownerId: 11 },
+  { id: 1, name: "Alpha", password: "p", points: 5, profile__bio: "a", ownerId: 10 },
+  { id: 2, name: "Beta", password: "p", points: 0, profile__bio: "b", ownerId: 11 },
 ];
 
 /**

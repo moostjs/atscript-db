@@ -23,12 +23,8 @@ import {
   type TViewPlan,
   type TViewJoin,
 } from "../query/query-tree";
-import {
-  AGG_ANNOTATIONS,
-  DECIMAL_VALUE_FNS,
-  SOURCE_VALUE_FNS,
-  type TDbAggregateFn,
-} from "../query/aggregate-fns";
+import { AGG_ANNOTATIONS, type TDbAggregateFn } from "../query/aggregate-fns";
+import { exactKindOf, type TExactKind } from "../shared/exact";
 import {
   resolveViewSource,
   sourceFieldMetadata,
@@ -93,11 +89,12 @@ export interface TViewColumnMapping {
   /** Source field for the aggregate function ('*' for COUNT(*)). */
   aggField?: string;
   /**
-   * Set on a `sum` / `avg` / `min` / `max` column over a `decimal` field: its
-   * value is a decimal. A document adapter storing a decimal as its text
-   * reads the text as a decimal number to aggregate it (since 0.1.207).
+   * The exact kind (`decimal` / `long`) of a column whose source field holds
+   * one — a plain column, or a `sum` / `avg` / `min` / `max` over one (never
+   * a count, a computed column or a JSON leaf). Since 0.1.209 (replaces
+   * 0.1.207's `decimal: true`, which only marked aggregates over a decimal).
    */
-  decimal?: true;
+  exact?: TExactKind;
   /**
    * Row predicate of a conditional aggregate — the `@db.agg.*` 2nd argument:
    * only rows where it holds are aggregated. Refs resolve like
@@ -879,11 +876,8 @@ export class AtscriptDbView<
         joinNullable,
         fieldType.metadata.has("db.json"),
       );
-      if (agg && source.designType === "decimal") {
-        if (SOURCE_VALUE_FNS.has(agg.aggFn) || DECIMAL_VALUE_FNS.has(agg.aggFn)) {
-          mapping.decimal = true;
-        }
-      }
+      // A count holds a number, whatever it counts
+      if (agg?.aggFn === "count" || agg?.aggFn === "countDistinct") delete mapping.exact;
       mappings.push(agg ? { ...mapping, ...agg } : mapping);
     }
 
@@ -949,6 +943,8 @@ export class AtscriptDbView<
     if (joinNullable || source.optional || source.designType === "unknown") {
       mapping.nullable = true;
     }
+    const exact = source.inJsonValue ? undefined : exactKindOf(source.designType);
+    if (exact) mapping.exact = exact;
     if (source.jsonPath) {
       if (!isJsonLeafType(source.designType)) {
         throw new Error(

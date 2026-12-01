@@ -7,7 +7,7 @@ import {
 } from "../../shared/annotation-utils";
 import { siblingFieldValues } from "../lsp-scopes";
 
-const UNIT_HOST_TYPES = ["decimal", "number"];
+const UNIT_HOST_TYPES = ["decimal", "long", "number"];
 
 export const dbUnitAnnotations: TAnnotationsTree = {
   unit: {
@@ -16,7 +16,7 @@ export const dbUnitAnnotations: TAnnotationsTree = {
         "Hard-coded **unit of measure** for this quantity field. Use when a table " +
           "stores all values for this field in a single, fixed unit.\n\n" +
           "For per-row units, use `@db.unit.ref 'fieldName'` instead.\n\n" +
-          "Valid on `decimal` and `number` fields. Unlike `@db.amount.currency`, the " +
+          "Valid on `decimal`, `long` and `number` fields. Unlike `@db.amount.currency`, the " +
           "unit code is free-form (`'kg'`, `'rpm'`, `'qps'`, …) — no ISO-style validation.\n\n" +
           "Aggregations on a unit-tagged field do not need grouping when the unit is a " +
           "fixed literal — the constraint is satisfied schema-wide.",
@@ -49,7 +49,7 @@ export const dbUnitAnnotations: TAnnotationsTree = {
         "Binds this quantity to a **sibling field** that holds its unit. Use when " +
           "different rows may carry different units (e.g. mixed kg/lb measurements).\n\n" +
           "The referenced field must be a `string`.\n\n" +
-          "Valid on `decimal` and `number` fields. Aggregating this field forces the " +
+          "Valid on `decimal`, `long` and `number` fields. Aggregating this field forces the " +
           "referenced unit field into `$groupBy` at runtime — summing rows with " +
           "different units is rejected.",
         "unit: string",

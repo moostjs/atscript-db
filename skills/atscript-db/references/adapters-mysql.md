@@ -13,7 +13,7 @@ const driver = new Mysql2Driver("mysql://root:@localhost:3306/app");
 // PoolOptions
 const driver2 = new Mysql2Driver({ host: "localhost", database: "app", connectionLimit: 10 });
 
-// Pre-created mysql2/promise Pool (you must install typeCast yourself for cross-adapter consistency)
+// Pre-created mysql2/promise Pool (0.1.209: the driver's typeCast + supportBigNumbers go with every query)
 import mysql from "mysql2/promise";
 const pool = mysql.createPool({ host: "localhost", database: "app" });
 const driver3 = new Mysql2Driver(pool);
@@ -30,10 +30,20 @@ When `Mysql2Driver` creates the pool itself it sets:
 
 - `timezone: "+00:00"` — write/read in UTC.
 - `supportBigNumbers: true`, `bigNumberStrings: false`.
-- `jsonStrings: true` (0.1.155, also enforced in the driver's `typeCast`) — `JSON` columns read as text (like MariaDB / SQLite) and parsed by atscript-db, so a JSON string value stays a string. A pre-created pool passed to `Mysql2Driver` needs `jsonStrings: true` too.
-- `typeCast`: `TIMESTAMP` / `DATETIME` → epoch ms `number` (via `utcDatetimeToEpochMs`); `DECIMAL` / `NEWDECIMAL` → `number`.
+- `jsonStrings: true` (0.1.155, also enforced in the driver's `typeCast`) — `JSON` columns read as text (like MariaDB / SQLite) and parsed by atscript-db, so a JSON string value stays a string.
+- `typeCast`: `TIMESTAMP` / `DATETIME` → epoch ms `number` (via `utcDatetimeToEpochMs`). `DECIMAL` / `NEWDECIMAL` → exact text, whatever `decimalNumbers` (0.1.209; earlier `number`, rounded past 15 digits).
 
-Pre-created pools bypass these — install equivalents yourself for cross-adapter consistency.
+Pre-created pools (0.1.209): `typeCast` + `supportBigNumbers: true` are passed with EVERY query (mysql2 takes both per query over the pool config) → same row parsing as a driver-created pool (long exact past 2^53, DECIMAL text, JSON text). Keep the pool's `bigNumberStrings` off (counts / ids stay numbers). ≤ 0.1.208 a pre-created pool kept its own parsing.
+
+### Exact kinds (0.1.209) — shared rules: SKILL.md invariant 46, [queries.md](queries.md), [aggregation.md](aggregation.md)
+
+| #   | Rule                                                                                                                                                                                                                                                                       |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `decimal` → `DECIMAL(p,s)` (default `(10,2)`), read as mysql2's text at the column scale (`"12.50"`); `avg` → `"2.0000"`. Compare by value, never as text.                                                                                                                 |
+| 2   | `long` → `BIGINT` (`BIGINT UNSIGNED` with `@db.mysql.unsigned`); `@db.default.increment` → `AUTO_INCREMENT`, generated ids are text, exact past 2^53 (multi-row inserts included).                                                                                         |
+| 3   | MySQL compares quoted text with DECIMAL/BIGINT as a DOUBLE → comparands are bound by value: a decimal as an exact numeric literal (built only from a validated plain number, ≤ 65 digits; longer → bound as text), a long as a bigint — filters, `$in`, writes, `$having`. |
+| 4   | A `number` stored as `DECIMAL` (`@db.column.precision`, `@db.mysql.type`), every view `number` column and every `number` aggregate alias (`SUM`/`AVG` of ints = DECIMAL) are converted to a JS number; plain `number` columns: no per-cell work.                           |
+| 5   | `number.int.int64` and `long` are both `BIGINT` — switching is no type change.                                                                                                                                                                                             |
 
 ## Register the plugin
 

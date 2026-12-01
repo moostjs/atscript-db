@@ -39,6 +39,7 @@ import {
   unlistedFilterOp,
   unsupportedOperatorMessage,
   vectorIndexNotFoundMessage,
+  writableViewReadOnlyFields,
 } from "@atscript/db";
 import { Get, HttpError, MoostHttp, Query, Url } from "@moostjs/event-http";
 import { current, routeParamsKey, useRouteParams, type EventContext } from "@wooksjs/event-core";
@@ -4584,6 +4585,8 @@ export class AsDbReadableController<
     // kind. Nested-object parents and navigation paths are never listed.
     const capabilities = this.capabilities;
     const fields: TMetaResponse["fields"] = {};
+    // A writable view's own fields — no part of its write model (since 0.1.209).
+    const own = writableViewReadOnlyFields(this.readable.type);
     for (const [path, cap, fd] of capabilities.entries()) {
       const entry: TFieldMeta = { sortable: cap.sortable, filterable: cap.filterable };
       if (cap.filterOps) {
@@ -4631,11 +4634,16 @@ export class AsDbReadableController<
         // follow the column's normal capability.
         entry.computed = true;
       }
+      if (fd.derived || fd.computed || own.has(path.split(".", 1)[0]!)) {
+        // Not in the model's write model (since 0.1.209): a write drops the
+        // key — UIs render it read-only and never send it.
+        entry.readOnly = true;
+      }
       fields[path] = entry;
     }
     // A view's @db.compute.host fields: no column — selectable only (since 0.1.205)
     for (const path of this._hostFields.keys()) {
-      fields[path] = { sortable: false, filterable: false, hostComputed: true };
+      fields[path] = { sortable: false, filterable: false, hostComputed: true, readOnly: true };
     }
 
     return {

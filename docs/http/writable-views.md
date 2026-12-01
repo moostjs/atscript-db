@@ -52,7 +52,7 @@ With [`Prefer: return=representation`](./crud#post-insert-representation) (opted
 `/meta` serves one type — the view:
 
 - **Inherited fields** are the table's fields, with the table's annotations (`db.default.increment`, `db.column.version`, `db.rel.FK`, labels, `expect.*`).
-- **The view's own fields** carry `"meta.readonly": true`, plus `"db.compute": true` on a computed column and `"db.compute.host": [inputs]` on a host-computed field. Forms show them read-only, and [client preflight](./client#validation) lets a write leave them out.
+- **The view's own fields** are [`fields[name].readOnly: true`](./crud#meta-read-only) (since 0.1.209 — before, `type` carried an injected `"meta.readonly": true` on them); `type` serves them as declared, with `"db.compute": true` on a computed column and `"db.compute.host": [inputs]` on a host-computed field. Forms show them read-only and never send them, and [client preflight](./client#validation) lets a write leave them out.
 - **`crud`** lists the writes; **`primaryKeys`**, **`preferredId`** and **`versionColumn`** are the table's; **`relations`** are the ones the view inherits.
 
 ## Row overlays

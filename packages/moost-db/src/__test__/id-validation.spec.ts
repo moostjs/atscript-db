@@ -69,6 +69,21 @@ describe("validateSingleId", () => {
     expect(() => validateSingleId({ id: "42" }, numberPkSource)).toThrow(ValidatorError);
   });
 
+  // Why: a long id is its canonical integer text (since 0.1.209) — a JSON number above 2^53 is
+  // already rounded by the time it arrives, so numbers and non-canonical text are refused.
+  it("a long ID takes canonical int64 text only", () => {
+    const longPkSource = makeSource(
+      [{ fields: ["id"], source: "primaryKey" }],
+      [{ path: "id", designType: "long" }],
+    );
+    for (const id of ["9223372036854775807", "-9223372036854775808", "0", "9007199254740993"]) {
+      expect(() => validateSingleId({ id }, longPkSource), id).not.toThrow();
+    }
+    for (const id of [42, "9223372036854775808", "+5", "007", "1.5", "-0"]) {
+      expect(() => validateSingleId({ id }, longPkSource), String(id)).toThrow(ValidatorError);
+    }
+  });
+
   it("accepts a JSON object for composite ID", () => {
     expect(() =>
       validateSingleId({ tenantId: "acme", userId: "u1" }, compositePkSource),

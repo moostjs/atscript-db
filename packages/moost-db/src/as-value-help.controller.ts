@@ -4,7 +4,7 @@ import type {
   TAtscriptTypeObject,
 } from "@atscript/typescript/utils";
 import type { FilterExpr, NullsPlacement, TCrudPermissions, TMetaResponse } from "@atscript/db";
-import { isEmptyObject, isPlainObject } from "@atscript/db";
+import { exactKindOf, isEmptyObject, isPlainObject } from "@atscript/db";
 import { buildMemoryPredicate, projectRow } from "@atscript/db-memory";
 import { Get, HttpError, Query, Url } from "@moostjs/event-http";
 import { Inherit, Moost, Param } from "moost";
@@ -99,6 +99,13 @@ export abstract class AsValueHelpController<
   /** The `@meta.id` field name on the bound interface, if any. */
   protected readonly primaryKey: string | undefined;
 
+  /**
+   * Top-level fields holding an exact kind (`decimal`, `long` — text in JS):
+   * an in-memory filter or sort over the rows compares them by value (since
+   * 0.1.209).
+   */
+  protected readonly exactFields: ReadonlySet<string>;
+
   constructor(boundType: T, controllerName: string, app: Moost, opts?: { canonical?: boolean }) {
     super(boundType, controllerName, app, "value-help", opts);
     assertNoValueHelpActions(this.constructor);
@@ -106,6 +113,7 @@ export abstract class AsValueHelpController<
     const fieldMeta = new Map<string, Map<string, unknown>>();
     const explicitlySearchable: string[] = [];
     const stringProps: string[] = [];
+    const exactFields = new Set<string>();
     let primaryKey: string | undefined;
     const interfaceSearchable = boundType.metadata.has("ui.dict.searchable");
     const asObj = boundType.type as TAtscriptTypeObject;
@@ -116,10 +124,12 @@ export abstract class AsValueHelpController<
         if (!primaryKey && meta.has("meta.id")) primaryKey = name;
         const designType = (prop.type as { designType?: string }).designType;
         if (designType === "string") stringProps.push(name);
+        if (exactKindOf(designType)) exactFields.add(name);
         if (meta.has("ui.dict.searchable")) explicitlySearchable.push(name);
       }
     }
     this.fieldMeta = fieldMeta;
+    this.exactFields = exactFields;
     this.primaryKey = primaryKey;
     this.searchableFields =
       explicitlySearchable.length > 0
@@ -237,7 +247,10 @@ export abstract class AsValueHelpController<
     ]);
     if (item instanceof HttpError) return item;
     if (overlay && !isEmptyObject(overlay)) {
-      if (!buildMemoryPredicate(overlay)(item as Record<string, unknown>)) {
+      // (an exact kind compared by value, as /query compares it)
+      if (
+        !buildMemoryPredicate(overlay, undefined, this.exactFields)(item as Record<string, unknown>)
+      ) {
         return notFoundError();
       }
     }

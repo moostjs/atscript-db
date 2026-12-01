@@ -1,6 +1,5 @@
-import { isPrimitive, type FilterExpr } from "@atscript/db";
 import { assertAggregateFn } from "@atscript/db/agg";
-import { Decimal128, type Document } from "mongodb";
+import type { Document } from "mongodb";
 
 import { notNullExpr } from "./mongo-view-expr";
 
@@ -59,58 +58,43 @@ export function buildAccumulator(
 }
 
 /**
- * A decimal stored as its text, read as a `Decimal128` — exact, ordered by
- * value — for a `sum` / `avg` / `min` / `max` of it (since 0.1.207: `$sum` /
- * `$avg` skip text, `$min` / `$max` compare it as text). A value that is no
- * decimal text (`""`) reads as null, like a missing one, instead of failing
- * the pipeline.
+ * The operand of a `sum` / `avg` of a `decimal` or `long` field, read as a
+ * `Decimal128` (since 0.1.207; longs since 0.1.209): exact, where `$sum`
+ * over Int64 values overflows to a double and `$avg` of them is a double. A
+ * stored `Decimal128` is unchanged, a decimal stored as text by an earlier
+ * version is read by its value; a value that is no number (`""`) reads as
+ * null, like a missing one, instead of failing the pipeline.
  */
 export function asDecimal(src: unknown): Document {
   return { $convert: { input: src, to: "decimal", onError: null, onNull: null } };
 }
 
-/** Operators whose operand is compared with the column's values. */
-const COMPARE_OPS = new Set(["$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin"]);
-
-/** A number or numeric text as a `Decimal128` (an array element-wise); any other value as it is. */
-function toDecimal128(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(toDecimal128);
-  if (typeof value === "number" ? !Number.isFinite(value) : typeof value !== "string") return value;
-  try {
-    return Decimal128.fromString(String(value).trim());
-  } catch {
-    return value;
-  }
+/**
+ * `src` as a double — a `Decimal128` / `Long` (a `number` view column over a
+ * decimal / long source, since 0.1.209); null when it is no number.
+ */
+export function asDoubleOrNull(src: unknown): Document {
+  return { $convert: { input: src, to: "double", onError: null, onNull: null } };
 }
 
+/** Prefix of the hidden `$group` field counting a sum's non-null values. */
+const NON_NULL_PREFIX = "__as_n_";
+
 /**
- * `filter` (a `$having` or a `$where` over aggregate rows) with the
- * comparands of the `columns` holding `Decimal128`s ({@link asDecimal}'s
- * results) as `Decimal128`s (since 0.1.207): MongoDB compares a
- * `Decimal128` with a double exactly, so `19.99` — the double just below —
- * would never equal the decimal 19.99.
+ * `$sum` of no (non-null) value is 0 in MongoDB, NULL in SQL and the memory
+ * adapter: adds a hidden count of `operand`'s values (of the rows `where`
+ * matches) to `group` and returns the sum `alias` read as null over none —
+ * for a stage after `$group`.
  */
-export function decimalComparands(filter: FilterExpr, columns: ReadonlySet<string>): FilterExpr {
-  if (columns.size === 0 || !filter || typeof filter !== "object") return filter;
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(filter as Record<string, unknown>)) {
-    if (key === "$and" || key === "$or") {
-      out[key] = (value as FilterExpr[]).map((f) => decimalComparands(f, columns));
-    } else if (key === "$not") {
-      out[key] = decimalComparands(value as FilterExpr, columns);
-    } else if (!columns.has(key)) {
-      out[key] = value;
-    } else if (isPrimitive(value) || Array.isArray(value)) {
-      out[key] = toDecimal128(value);
-    } else {
-      const ops: Record<string, unknown> = {};
-      for (const [op, operand] of Object.entries(value as Record<string, unknown>)) {
-        ops[op] = COMPARE_OPS.has(op) ? toDecimal128(operand) : operand;
-      }
-      out[key] = ops;
-    }
-  }
-  return out as FilterExpr;
+export function nullWhenEmpty(
+  group: Document,
+  alias: string,
+  operand: unknown,
+  where?: Document,
+): Document {
+  const count = `${NON_NULL_PREFIX}${alias}`;
+  group[count] = buildAccumulator("count", operand, where);
+  return { $cond: [{ $eq: [`$${count}`, 0] }, null, `$${alias}`] };
 }
 
 /**

@@ -2541,12 +2541,14 @@ export class AtscriptDbTable<
     opts?: TDbInsertIgnoreOptions,
   ): Promise<TDbInsertManyIgnoreResult> {
     const keySets = this.uniqueKeySets;
+    const exact = this._meta.exactFields;
     const seen = keySets.map(() => new Set<string>());
     const conflictAt = new Set<number>();
     const send: number[] = [];
     for (let i = 0; i < prepared.length; i++) {
       const row = prepared[i]!;
-      const tuples = keySets.map((fields) => uniqueKeyTuple(row, fields));
+      // (exact-kind parts by value: "8.0" and "8.00" are one key)
+      const tuples = keySets.map((fields) => uniqueKeyTuple(row, fields, exact));
       if (tuples.some((t, k) => t !== undefined && seen[k]!.has(t))) {
         conflictAt.add(i);
         continue;

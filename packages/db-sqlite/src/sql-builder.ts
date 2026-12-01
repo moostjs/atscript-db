@@ -26,6 +26,7 @@ import {
   derivedColumnExpr,
   parseRegexString,
   jsonDollarPath,
+  arithOverflowError,
 } from "@atscript/db-sql-tools";
 
 // Re-export shared utilities for consumers that import from this package
@@ -216,7 +217,21 @@ export const sqliteDialect: SqlDialect = {
   countDistinctColumns: (columns) =>
     `COUNT(DISTINCT CASE WHEN ${columns.map((c) => `${c} IS NOT NULL`).join(" AND ")} THEN json_array(${columns.join(", ")}) END)`,
   createViewPrefix: "CREATE VIEW IF NOT EXISTS",
+  // `SUM()` of INTEGERs beyond 64 bits throws `integer overflow` (a `long` column, since
+  // 0.1.209) — the "Arithmetic overflow" 400 PostgreSQL and MySQL answer an overflow with
+  mapQueryError(error: unknown) {
+    return isIntegerOverflow(error) ? arithOverflowError() : undefined;
+  },
 };
+
+/** Whether `error` is SQLite's `integer overflow` (a `SUM()` of INTEGERs beyond 64 bits). */
+function isIntegerOverflow(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error as { code?: unknown }).code === "SQLITE_ERROR" &&
+    error.message === "integer overflow"
+  );
+}
 
 // ── JSON leaf extraction (views) ────────────────────────────────────────────
 
@@ -388,7 +403,9 @@ export function sqliteTypeFromDesignType(designType: string): string {
     case "decimal": {
       return "REAL";
     }
-    case "boolean": {
+    case "boolean":
+    case "long": {
+      // a `long` is a 64-bit INTEGER (since 0.1.209) — exact, read with bigints
       return "INTEGER";
     }
     case "string": {
@@ -399,6 +416,15 @@ export function sqliteTypeFromDesignType(designType: string): string {
       return "TEXT";
     }
   }
+}
+
+/**
+ * Whether a primary key of `designType` is an INTEGER (the rowid alias, and
+ * `AUTOINCREMENT` with `@db.default.increment`): a `number` or — since
+ * 0.1.209 — a `long`.
+ */
+export function isIntegerKeyType(designType: string): boolean {
+  return designType === "number" || designType === "integer" || designType === "long";
 }
 
 /**
@@ -422,7 +448,7 @@ export function buildCreateTable(
     // Numeric primary keys must be INTEGER (not REAL) for SQLite rowid alias / auto-increment
     const sqlType =
       options?.typeMapper?.(field) ??
-      (field.isPrimaryKey && (field.designType === "number" || field.designType === "integer")
+      (field.isPrimaryKey && isIntegerKeyType(field.designType)
         ? "INTEGER"
         : sqliteTypeFromDesignType(field.designType));
 
@@ -438,7 +464,7 @@ export function buildCreateTable(
       if (
         field.defaultValue?.kind === "fn" &&
         field.defaultValue.fn === "increment" &&
-        (field.designType === "number" || field.designType === "integer")
+        isIntegerKeyType(field.designType)
       ) {
         def += " AUTOINCREMENT";
       }

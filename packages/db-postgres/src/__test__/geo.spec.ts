@@ -260,9 +260,9 @@ describe("[postgres] geo without schema sync in this process", () => {
 
   it("a filter value on the geo column resolves the same way", async () => {
     const { driver, table } = makeTable(GeoPlace, catalog(true, "jsonb"));
-    const formatted = table.dbAdapter
-      .formatValue(table.fieldDescriptors.find((f: any) => f.path === "geo")!)!
-      .toStorage(SF);
+    const formatted = table.dbAdapter.formatValue(
+      table.fieldDescriptors.find((f: any) => f.path === "geo")!,
+    )!.toStorage!(SF);
     await table.dbAdapter.findMany({ filter: { geo: formatted }, controls: {} });
     const select = driver.calls.findLast((c) => c.sql.startsWith("SELECT"))!;
     expect(select.params).toEqual([SF]);

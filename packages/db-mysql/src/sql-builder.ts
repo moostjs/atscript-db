@@ -42,12 +42,64 @@ import {
   orderByList,
   writeLimitCount,
 } from "@atscript/db-sql-tools";
+import { exactKey } from "@atscript/db";
 import { BUCKET_MAX_INSTANT, BUCKET_MIN_INSTANT } from "@uniqu/core";
 
 import { mysqlName, mysqlOnUpdateExpr } from "./annotation-values";
 
 // Re-export shared utilities for consumers that import from this package
 export { refActionToSql, defaultValueForType };
+
+/** A plain number: what {@link MysqlExactNumber} may put into SQL text. */
+const EXACT_NUMBER_RE = /^-?\d+(?:\.\d+)?$/;
+
+/** The most digits of a MySQL exact value (DECIMAL(65)) — a longer literal is a DOUBLE. */
+const MAX_EXACT_DIGITS = 65;
+
+/**
+ * A `decimal` bound as an exact numeric literal (since 0.1.209): mysql2
+ * inlines `toSqlString()` unquoted, so MySQL takes it as a DECIMAL — a
+ * quoted string compared with a DECIMAL column or aggregate is compared as a
+ * DOUBLE, which matches a 20-digit value's neighbours. Its text is a plain
+ * number by construction (re-checked here, never trusted from the caller), so
+ * nothing else can reach the SQL text. `toString()` is the same text (key
+ * tuples of insert-ignore).
+ */
+export class MysqlExactNumber {
+  private constructor(private readonly text: string) {}
+
+  /**
+   * `value` — a decimal's text as the core hands it (a write, a filter
+   * comparand: lenient forms like `" 5 "` or `"1e3"` included) — as an exact
+   * literal of its value ({@link exactKey}), or `undefined` when it is no
+   * number (an operator payload such as `$exists: true`) or has more digits
+   * than a MySQL DECIMAL holds.
+   */
+  static of(value: unknown): MysqlExactNumber | undefined {
+    if (typeof value !== "string") return undefined;
+    const key = exactKey(value);
+    if (key === undefined || !EXACT_NUMBER_RE.test(key)) return undefined;
+    return key.replace(/[-.]/g, "").length <= MAX_EXACT_DIGITS
+      ? new MysqlExactNumber(key)
+      : undefined;
+  }
+
+  toSqlString(): string {
+    return this.text;
+  }
+
+  toString(): string {
+    return this.text;
+  }
+}
+
+/**
+ * The toStorage of a MySQL `decimal` column (since 0.1.209): its text as a
+ * {@link MysqlExactNumber}; anything else as it is.
+ */
+export function mysqlDecimalParam(value: unknown): unknown {
+  return MysqlExactNumber.of(value) ?? value;
+}
 
 /**
  * A MySQL string literal: quotes doubled and backslashes escaped — MySQL
@@ -427,7 +479,8 @@ export const mysqlDialect: SqlDialect = {
   derivedMergeHint(alias: string) {
     return `/*+ MERGE(${qi(alias)}) */`;
   },
-  toValue: toSqlValue,
+  // an exact decimal literal (since 0.1.209) is mysql2's to inline — never JSON
+  toValue: (value: unknown) => (value instanceof MysqlExactNumber ? value : toSqlValue(value)),
   toParam(value: unknown) {
     if (value === undefined) {
       return null;
@@ -959,6 +1012,10 @@ export function mysqlTypeFromField(field: TDbFieldMeta, keyed = false): string {
         return `DECIMAL(${precision.precision},${precision.scale})`;
       }
       return "DECIMAL(10,2)";
+    }
+    case "long": {
+      // a signed 64-bit integer (since 0.1.209); AUTO_INCREMENT with @db.default.increment
+      return unsigned ? "BIGINT UNSIGNED" : "BIGINT";
     }
     case "boolean": {
       return "TINYINT(1)";

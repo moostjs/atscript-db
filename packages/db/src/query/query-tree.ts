@@ -85,29 +85,32 @@ export interface TViewPlan {
 /**
  * Translates a JS-emitted query tree into a FilterExpr.
  * Resolves field references (type + field path) to physical column names
- * via the provided resolver function.
+ * via the provided resolver function. `literalOf` (since 0.1.209) gives a
+ * literal compared with `ref` — not a `matches` pattern — the form the
+ * engine compares it in (an exact-kind literal as the engine's decimal).
  */
 export function translateQueryTree(
   node: AtscriptQueryNode,
   resolveField: (ref: AtscriptQueryFieldRef) => string,
+  literalOf?: (ref: AtscriptQueryFieldRef, value: unknown) => unknown,
 ): FilterExpr {
   if ("$and" in node) {
     return {
       $and: (node as { $and: AtscriptQueryNode[] }).$and.map((n) =>
-        translateQueryTree(n, resolveField),
+        translateQueryTree(n, resolveField, literalOf),
       ),
     } as FilterExpr;
   }
   if ("$or" in node) {
     return {
       $or: (node as { $or: AtscriptQueryNode[] }).$or.map((n) =>
-        translateQueryTree(n, resolveField),
+        translateQueryTree(n, resolveField, literalOf),
       ),
     } as FilterExpr;
   }
   if ("$not" in node) {
     return {
-      $not: translateQueryTree((node as { $not: AtscriptQueryNode }).$not, resolveField),
+      $not: translateQueryTree((node as { $not: AtscriptQueryNode }).$not, resolveField, literalOf),
     } as FilterExpr;
   }
 
@@ -127,7 +130,8 @@ export function translateQueryTree(
     return { [leftField]: { $exists: comp.right !== false } } as FilterExpr;
   }
 
-  return { [leftField]: { [comp.op]: comp.right } } as FilterExpr;
+  const value = literalOf && comp.op !== "$regex" ? literalOf(comp.left, comp.right) : comp.right;
+  return { [leftField]: { [comp.op]: value } } as FilterExpr;
 }
 
 /**

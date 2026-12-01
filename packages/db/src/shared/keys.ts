@@ -1,3 +1,4 @@
+import { exactKey } from "./exact";
 import { getPath, isPlainObject } from "./object";
 
 /**
@@ -57,17 +58,21 @@ export function rowMatchesKey(row: Record<string, unknown>, key: Record<string, 
 /**
  * Identity of the key tuple `fields` of `row` for uniqueness checks, or
  * `undefined` when any component is null / missing (a NULL never collides).
- * Equal across driver representations (see {@link keyString}).
+ * Equal across driver representations (see {@link keyString}). A field in
+ * `exactFields` (`TableMetadata.exactFields`: a `decimal` / `long`; since
+ * 0.1.209) is keyed by its value ({@link exactKey}) — `"1.5"`, `"1.50"` and a
+ * stored `Decimal128` of either are one key, as a unique index has them.
  */
 export function uniqueKeyTuple(
   row: Record<string, unknown>,
   fields: readonly string[],
+  exactFields?: Pick<ReadonlyMap<string, unknown>, "has">,
 ): string | undefined {
   const parts: string[] = [];
   for (const field of fields) {
     const value = getPath(row, field);
     if (value === undefined || value === null) return undefined;
-    parts.push(keyString(value));
+    parts.push((exactFields?.has(field) ? exactKey(value) : undefined) ?? keyString(value));
   }
   return JSON.stringify(parts);
 }

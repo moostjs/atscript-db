@@ -5,6 +5,7 @@ import {
   ALL_BUCKET_UNITS,
   ALL_ISOLATION_LEVELS,
   BaseDbAdapter,
+  canonicalLong,
   DbError,
   constraintViolation,
   isConflict,
@@ -36,7 +37,13 @@ import type {
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 
 import { cloneValue } from "./memory-clone";
-import { buildMemoryPredicate, getPath, pathReader, prepareRelationSets } from "./memory-filter";
+import {
+  buildMemoryPredicate,
+  exactIdentity,
+  exactPathReader,
+  getPath,
+  prepareRelationSets,
+} from "./memory-filter";
 import type { MemoryRowLoader, RelationSets } from "./memory-filter";
 import { compileProjection, paginate, setPath, sortRows } from "./memory-engine";
 import {
@@ -97,8 +104,11 @@ interface MemoryTableState {
    * so reads stop resolving pinned primary keys by direct lookup.
    */
   opaquePk: boolean;
-  /** Per-field `@db.default.increment` counters (physical name → last value). */
-  incrementCounters: Map<string, number>;
+  /**
+   * Per-field `@db.default.increment` counters (physical name → last value;
+   * a bigint for a `long` field, since 0.1.209).
+   */
+  incrementCounters: Map<string, number | bigint>;
 }
 
 /** Table/view name → state: one in-memory database. */
@@ -141,12 +151,15 @@ export class MemoryAdapter extends BaseDbAdapter {
   /** Memoized compiled readers of {@link _physicalPkFields}. */
   private _pkReadersCache?: Array<(row: TRow) => unknown>;
 
+  /** Memoized {@link _exactPaths}. */
+  private _exactPathsCache?: ReadonlySet<string>;
+
   /**
    * Memoized map of PHYSICAL field name → optional `start` for every field
    * carrying `@db.default.increment`. Stable per adapter (see
    * {@link _incrementFields}).
    */
-  private _incrementFieldsCache?: Map<string, number | undefined>;
+  private _incrementFieldsCache?: Map<string, { start?: number; long: boolean }>;
 
   /**
    * Provider (read-through) backing closure. When set, this adapter is
@@ -303,7 +316,26 @@ export class MemoryAdapter extends BaseDbAdapter {
 
   /** Compiled readers of {@link _physicalPkFields} (memoized like it). */
   private _pkReaders(): Array<(row: TRow) => unknown> {
-    return (this._pkReadersCache ??= this._physicalPkFields().map((field) => pathReader(field)));
+    // An exact-kind key part is stored under its value identity ("1.0" = "1.00").
+    const exact = this._exactPaths();
+    return (this._pkReadersCache ??= this._physicalPkFields().map((field) =>
+      exactPathReader(field, exact),
+    ));
+  }
+
+  /**
+   * PHYSICAL paths of the fields holding an exact kind — a `decimal` or a
+   * `long`, stored as its text (the core's `exactFields`) — which the engine
+   * compares, sorts, groups and keys by value (since 0.1.209): filters,
+   * `$sort`, unique indexes, primary keys, aggregates. Memoized like
+   * {@link _physicalPkFields}.
+   */
+  private _exactPaths(): ReadonlySet<string> {
+    if (this._exactPathsCache) return this._exactPathsCache;
+    // (an adapter used without a table has no fields)
+    const table = this._table as typeof this._table | undefined;
+    if (!table) return new Set();
+    return (this._exactPathsCache = new Set(table.getMetadata().exactFields.keys()));
   }
 
   /**
@@ -324,15 +356,15 @@ export class MemoryAdapter extends BaseDbAdapter {
    * MUST fill it in. Mongo does not override `nativeDefaultFns()` /
    * `supportsNativeValueDefaults()` for increment, so neither does this adapter.
    */
-  private _incrementFields(): Map<string, number | undefined> {
+  private _incrementFields(): Map<string, { start?: number; long: boolean }> {
     if (this._incrementFieldsCache) {
       return this._incrementFieldsCache;
     }
-    const fields = new Map<string, number | undefined>();
+    const fields = new Map<string, { start?: number; long: boolean }>();
     for (const fd of this._table.fieldDescriptors) {
       const def = fd.defaultValue;
       if (def?.kind === "fn" && def.fn === "increment") {
-        fields.set(fd.physicalName, def.start);
+        fields.set(fd.physicalName, { start: def.start, long: fd.designType === "long" });
       }
     }
     this._incrementFieldsCache = fields;
@@ -356,19 +388,36 @@ export class MemoryAdapter extends BaseDbAdapter {
    *   counter.
    * - Explicit value present → keep it, but advance the counter to
    *   `max(counter, value)` so a later auto value can never collide with it.
+   * - A `long` field (since 0.1.209) counts in a bigint — exact past 2^53 —
+   *   and gets the value's integer text.
    */
-  private _applyIncrements(counters: Map<string, number>, row: Record<string, unknown>): void {
+  private _applyIncrements(
+    counters: Map<string, number | bigint>,
+    row: Record<string, unknown>,
+  ): void {
     const fields = this._incrementFields();
     if (fields.size === 0) {
       return;
     }
-    for (const [physical, start] of fields) {
+    for (const [physical, { start, long }] of fields) {
+      const current = row[physical];
+      if (long) {
+        const base = (counters.get(physical) as bigint | undefined) ?? BigInt(start ?? 1) - 1n;
+        if (current === undefined || current === null) {
+          row[physical] = String(base + 1n);
+          counters.set(physical, base + 1n);
+        } else {
+          // Explicit id: never let a future auto value reuse it.
+          const text = canonicalLong(current);
+          if (text !== undefined && BigInt(text) > base) counters.set(physical, BigInt(text));
+        }
+        continue;
+      }
       // `base` already defaults to `floor` when the counter is unset, and every
       // counter write below keeps it >= floor, so `base >= floor` is invariant —
       // the next auto value is simply `base + 1` (no `Math.max(base, floor)`).
       const floor = (start ?? 1) - 1;
-      const base = counters.get(physical) ?? floor;
-      const current = row[physical];
+      const base = (counters.get(physical) as number | undefined) ?? floor;
       if (current === undefined || current === null) {
         const next = base + 1;
         row[physical] = next;
@@ -420,7 +469,12 @@ export class MemoryAdapter extends BaseDbAdapter {
     if (pinned.size !== fields.length) {
       return undefined;
     }
-    return JSON.stringify(fields.map((field) => pinned.get(field)));
+    const exact = this._exactPaths();
+    return JSON.stringify(
+      fields.map((field) =>
+        exact.has(field) ? exactIdentity(pinned.get(field)) : pinned.get(field),
+      ),
+    );
   }
 
   // ── Provider (read-through) mode ─────────────────────────────────────────
@@ -526,7 +580,9 @@ export class MemoryAdapter extends BaseDbAdapter {
     filter: FilterExpr,
     own?: Promise<Record<string, unknown>[]>,
   ): Promise<RelationSets | undefined> {
-    return prepareRelationSets(filter, this._snapshotLoader(own));
+    return prepareRelationSets(filter, this._snapshotLoader(own), (adapter) =>
+      adapter instanceof MemoryAdapter ? adapter._exactPaths() : undefined,
+    );
   }
 
   // ── CRUD ────────────────────────────────────────────────────────────────
@@ -692,7 +748,7 @@ export class MemoryAdapter extends BaseDbAdapter {
     if (expectedVersion !== undefined && versionColumn === undefined) {
       throw new Error("expectedVersion requires a versioned table");
     }
-    const match = buildMemoryPredicate(filter, relationSets);
+    const match = buildMemoryPredicate(filter, relationSets, this._exactPaths());
     const matched: Array<{ key: string; row: Record<string, unknown> }> = [];
     if (!state) {
       return matched;
@@ -929,7 +985,7 @@ export class MemoryAdapter extends BaseDbAdapter {
     $nulls: Partial<Record<string, NullsPlacement>> | undefined,
     topK?: number,
   ): Record<string, unknown>[] {
-    return sortRows(rows, this._withPkTieBreak($sort), undefined, topK, $nulls);
+    return sortRows(rows, this._withPkTieBreak($sort), undefined, topK, $nulls, this._exactPaths());
   }
 
   /** `$sort` plus the primary-key fields it leaves out, in its last key's direction. */
@@ -1004,7 +1060,7 @@ export class MemoryAdapter extends BaseDbAdapter {
    */
   private async _filteredRows(query: DbQuery, limit?: number): Promise<Record<string, unknown>[]> {
     if (!containsRelationFilter(query.filter)) {
-      const match = buildMemoryPredicate(query.filter);
+      const match = buildMemoryPredicate(query.filter, undefined, this._exactPaths());
       if (!this._provider && this._loadRows === MemoryAdapter.prototype._loadRows) {
         const state = this._peekState();
         if (!state) {
@@ -1027,7 +1083,7 @@ export class MemoryAdapter extends BaseDbAdapter {
     // propagates — through the predicates that share it, or the await below).
     own.catch(() => {});
     const sets = await this._relationSets(query.filter, own);
-    return (await own).filter(buildMemoryPredicate(query.filter, sets));
+    return (await own).filter(buildMemoryPredicate(query.filter, sets, this._exactPaths()));
   }
 
   async findOne(query: DbQuery): Promise<Record<string, unknown> | null> {
@@ -1085,7 +1141,7 @@ export class MemoryAdapter extends BaseDbAdapter {
    * rejects a grouped search before dispatch.
    */
   override async aggregate(query: DbQuery): Promise<Array<Record<string, unknown>>> {
-    return aggregateRows(await this._filteredRows(query), query.controls ?? {});
+    return aggregateRows(await this._filteredRows(query), query.controls ?? {}, this._exactPaths());
   }
 
   /**
@@ -1274,6 +1330,7 @@ export class MemoryAdapter extends BaseDbAdapter {
         index.name,
         index.fields.map((f) => f.name),
         new Set(index.fields.filter((f) => f.optional).map((f) => f.name)),
+        this._exactPaths(),
       );
       let holds = true;
       for (const [key, row] of state.rows) {

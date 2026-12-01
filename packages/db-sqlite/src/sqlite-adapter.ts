@@ -1,4 +1,4 @@
-import type { TMetadataMap } from "@atscript/typescript/utils";
+import type { TAtscriptAnnotatedType, TMetadataMap } from "@atscript/typescript/utils";
 import {
   ALL_AGGREGATE_FNS,
   ALL_VIEW_CAPABILITIES,
@@ -14,7 +14,10 @@ import {
   describeFulltext,
   splitFulltextFields,
   defaultFulltextIndex,
+  resolveDesignType,
   toDecimalString,
+  numericToNumber,
+  exactKindOf,
 } from "@atscript/db";
 import { resolveAggregateSearch, resolveAlias } from "@atscript/db/agg";
 import type {
@@ -24,6 +27,7 @@ import type {
   TFieldOps,
   TReferencingForeignKey,
   TDbIsolationLevel,
+  TExactKind,
 } from "@atscript/db";
 import type {
   TDbDeleteResult,
@@ -84,6 +88,7 @@ import {
   type TSqlFromSource,
   type TVectorMetric,
   buildKeyViolationCount,
+  longParam,
   unquoteSqlStringLiteral,
 } from "@atscript/db-sql-tools";
 
@@ -100,6 +105,7 @@ import {
   defaultValueToSqlLiteral,
   esc,
   haversineDistanceExpr,
+  isIntegerKeyType,
   similarityToVecMetric,
   sqliteCollateClause,
   sqliteDerivedClause,
@@ -113,7 +119,7 @@ import {
   type SqliteTxGate,
   type SqliteTxWaitOptions,
 } from "./tx-gate";
-import type { TSqliteDriver } from "./types";
+import type { TSqliteDriver, TSqliteStatementOptions } from "./types";
 import { registerBucketFunction } from "./calendar-bucket";
 import {
   ftsLanguageWarning,
@@ -152,6 +158,18 @@ function mapBusy(error: unknown): unknown {
       })
     : error;
 }
+
+/**
+ * A statement's driver error as the `DbError` it means: `SQLITE_BUSY` →
+ * {@link mapBusy}'s `LOCK_TIMEOUT`, an `integer overflow` (a `SUM()` of a
+ * `long` beyond 64 bits, since 0.1.209) → the "Arithmetic overflow" 400.
+ */
+function mapStatementError(error: unknown): unknown {
+  return sqliteDialect.mapQueryError?.(error, false) ?? mapBusy(error);
+}
+
+/** The {@link TSqliteStatementOptions} of a row read / insert of a table with a `long` column. */
+const BIG_INTS: TSqliteStatementOptions = Object.freeze({ bigInts: true });
 
 /** Runs the synchronous `fn`, rethrowing an `SQLITE_BUSY` as {@link mapBusy}'s `LOCK_TIMEOUT`. */
 function busyMapped<R>(fn: () => R): R {
@@ -226,9 +244,10 @@ function roundComputedDecimal(value: unknown): unknown {
 
 /**
  * The aliases of an aggregate level holding a computed decimal
- * ({@link roundComputedDecimal}): a `sum` / `avg` of a decimal and, at the
- * outer level of a two-level aggregate, a `min` / `max` / `first` / `last`
- * or group key over an inner one.
+ * ({@link roundComputedDecimal}): a `sum` / `avg` of a decimal, an `avg` of a
+ * `long` (a `REAL`; since 0.1.209 — a long's `sum` is an exact INTEGER) and,
+ * at the outer level of a two-level aggregate, a `min` / `max` / `first` /
+ * `last` or group key over an inner one.
  */
 function computedDecimals(controls: DbControls): Set<string> {
   const select = controls.$select;
@@ -236,9 +255,12 @@ function computedDecimals(controls: DbControls): Set<string> {
   const out = new Set<string>();
   for (const expr of select?.aggregates ?? []) {
     const field = expr.$field;
-    if (typeof field !== "string" || select!.sources.get(field)?.designType !== "decimal") continue;
+    if (typeof field !== "string") continue;
+    const designType = select!.sources.get(field)?.designType;
+    if (!exactKindOf(designType)) continue;
     const pick = expr.$fn === "min" || expr.$fn === "max";
-    if (expr.$fn === "sum" || expr.$fn === "avg" || (pick && inner?.has(field))) {
+    const computed = expr.$fn === "avg" || (expr.$fn === "sum" && designType === "decimal");
+    if (computed || (pick && inner?.has(field))) {
       out.add(resolveAlias(expr));
     }
   }
@@ -391,11 +413,21 @@ export class SqliteAdapter extends BaseDbAdapter {
     this._hasBucketFn = registerBucketFunction(driver);
   }
 
+  /**
+   * Whether a scanned field is a `long` (since 0.1.209) — the table's INTEGERs
+   * are then read as bigints ({@link _rowOpts}), so its `number` fields read
+   * through a `fromStorage` ({@link formatValue}). Known before the
+   * formatters are built; a superset of `longFields` (a long inside a JSON or
+   * encrypted value counts too), so a bigint never reaches a number field.
+   */
+  private _hasLong = false;
+
   override onFieldScanned(
     field: string,
-    _type: unknown,
+    type: unknown,
     metadata: TMetadataMap<AtscriptMetadata>,
   ): void {
+    if (type && resolveDesignType(type as TAtscriptAnnotatedType) === "long") this._hasLong = true;
     const vectorMeta = metadata.get("db.search.vector") as
       | { dimensions: number; similarity?: string; indexName?: string }
       | undefined;
@@ -423,6 +455,18 @@ export class SqliteAdapter extends BaseDbAdapter {
   }
 
   /**
+   * A `$having` comparand of an exact-kind alias (since 0.1.209): a decimal
+   * as its number (a `REAL`, like the column — an aggregate has no affinity,
+   * so text never equals it), a long as a BigInt (an `INTEGER`; integer
+   * text beyond int64 — a `sum` of longs may compare with one — as a decimal,
+   * never a silent `BigInt("")` `0n`).
+   */
+  override exactComparand(kind: TExactKind, text: string): unknown {
+    const long = kind === "long" ? longParam(text) : undefined;
+    return typeof long === "bigint" ? long : decimalToReal(text);
+  }
+
+  /**
    * A vector field (since 0.1.178): with sqlite-vec a Float32 BLOB
    * ({@link float32Blob}), the column type `typeMapper` gives it — the mapper
    * hands the formatter JSON text, converted when it holds an array of
@@ -442,6 +486,12 @@ export class SqliteAdapter extends BaseDbAdapter {
    * compared as the number ({@link decimalToReal}, since 0.1.207); an
    * aggregation view's `sum` / `avg` of one reads to 15 significant digits
    * ({@link roundComputedDecimal}).
+   *
+   * A `long` column is an INTEGER (since 0.1.209): its canonical text is
+   * written and compared as a bigint ({@link longParam}) — exact, and by
+   * value against a column without the INTEGER affinity too (a view's
+   * `SUM`). On a table or view with a long, INTEGERs are read as bigints
+   * ({@link _rowOpts}): its `number` fields read them back as numbers.
    */
   override formatValue(
     field: TDbFieldMeta,
@@ -453,10 +503,16 @@ export class SqliteAdapter extends BaseDbAdapter {
         ? { toStorage: decimalToReal, fromStorage: roundComputedDecimal }
         : decimalToReal;
     }
+    if (field.storage !== "json" && !field.encrypted) {
+      if (field.designType === "long") {
+        return longParam;
+      }
+      if (this._hasLong && (field.designType === "number" || field.designType === "integer")) {
+        return { fromStorage: numericToNumber };
+      }
+    }
     if (!this._vectorFields.has(field.path)) {
-      return isNumberArrayField(field)
-        ? { toStorage: (value: unknown) => value, fromStorage: decodeFloat32Blob }
-        : undefined;
+      return isNumberArrayField(field) ? { fromStorage: decodeFloat32Blob } : undefined;
     }
     return {
       toStorage: (value: unknown) => {
@@ -562,9 +618,24 @@ export class SqliteAdapter extends BaseDbAdapter {
       }
       return await this._gate.runWhenFree(fn, this._waitOpts());
     } catch (error) {
-      throw mapBusy(error);
+      throw mapStatementError(error);
     }
   }
+
+  /**
+   * The statement options of a row read or an insert of this table / view
+   * (since 0.1.209): {@link BIG_INTS} when it has a `long` column
+   * (`TableMetadata.longFields`) — its INTEGERs read exactly, as bigints
+   * (the core reads a long as its text, a `number` through {@link formatValue}'s
+   * `fromStorage`) — else none, so every other statement runs as before.
+   */
+  private _rowOpts(): TSqliteStatementOptions | undefined {
+    this._bigInts ??= this._table.getMetadata().longFields.size > 0;
+    return this._bigInts ? BIG_INTS : undefined;
+  }
+
+  /** {@link _rowOpts}' answer, once the table's metadata is built. */
+  private _bigInts?: boolean;
 
   /**
    * Holds the connection for the duration of `fn` WITHOUT opening a
@@ -736,7 +807,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     const { sql, params } = this._insertSql.build(this.resolveTableName(), data);
     this._log(sql, params);
     const result = await this._stmt(() =>
-      this._wrapConstraintError(() => this.driver.run(sql, params), data),
+      this._wrapConstraintError(() => this.driver.run(sql, params, this._rowOpts()), data),
     );
     return { insertedId: this._resolveInsertedId(data, result.lastInsertRowid) };
   }
@@ -757,7 +828,10 @@ export class SqliteAdapter extends BaseDbAdapter {
         for (const row of data) {
           const { sql, params } = this._insertSql.build(tableName, row);
           this._log(sql, params);
-          const result = this._wrapConstraintError(() => this.driver.run(sql, params), row);
+          const result = this._wrapConstraintError(
+            () => this.driver.run(sql, params, this._rowOpts()),
+            row,
+          );
           out.push(this._resolveInsertedId(row, result.lastInsertRowid));
         }
         return out;
@@ -787,7 +861,7 @@ export class SqliteAdapter extends BaseDbAdapter {
         const params = built.params;
         this._log(sql, params);
         const result = await this._stmt(() =>
-          this._wrapConstraintError(() => this.driver.run(sql, params), row),
+          this._wrapConstraintError(() => this.driver.run(sql, params, this._rowOpts()), row),
         );
         slots.push(
           result.changes === 0
@@ -806,14 +880,14 @@ export class SqliteAdapter extends BaseDbAdapter {
     const controls = { ...query.controls, $limit: 1 };
     const { sql, params } = buildSelect(this._readSource(query, "rows"), where, controls);
     this._log(sql, params);
-    return this._stmt(() => this.driver.get(sql, params));
+    return this._stmt(() => this.driver.get(sql, params, this._rowOpts()));
   }
 
   async findMany(query: DbQuery): Promise<Array<Record<string, unknown>>> {
     const where = buildWhere(query.filter);
     const { sql, params } = buildSelect(this._readSource(query, "rows"), where, query.controls);
     this._log(sql, params);
-    return this._stmt(() => this.driver.all(sql, params));
+    return this._stmt(() => this.driver.all(sql, params, this._rowOpts()));
   }
 
   /**
@@ -833,7 +907,9 @@ export class SqliteAdapter extends BaseDbAdapter {
       partitionBy,
     );
     this._log(sql, params);
-    return stripPartitionRowNumber(await this._stmt(() => this.driver.all(sql, params)));
+    return stripPartitionRowNumber(
+      await this._stmt(() => this.driver.all(sql, params, this._rowOpts())),
+    );
   }
 
   /**
@@ -856,7 +932,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     this._log(sql, params);
     this._log(countSql, where.params);
     return this._stmt(() => ({
-      data: this.driver.all(sql, params),
+      data: this.driver.all(sql, params, this._rowOpts()),
       count: this.driver.get<{ cnt: number }>(countSql, where.params)?.cnt ?? 0,
     }));
   }
@@ -900,7 +976,7 @@ export class SqliteAdapter extends BaseDbAdapter {
 
     const { sql, params } = buildAggregateSelect(tableName, where, query.controls);
     this._log(sql, params);
-    const rows = await this._stmt(() => this.driver.all(sql, params));
+    const rows = await this._stmt(() => this.driver.all(sql, params, this._rowOpts()));
     const computed = computedDecimals(query.controls);
     if (computed.size > 0) {
       for (const row of rows) {
@@ -1458,7 +1534,7 @@ export class SqliteAdapter extends BaseDbAdapter {
       return this._detectVectorSupport() ? "BLOB" : "TEXT";
     }
     // Numeric primary keys must be INTEGER (not REAL) for SQLite rowid alias
-    if (field.isPrimaryKey && (field.designType === "number" || field.designType === "integer")) {
+    if (field.isPrimaryKey && isIntegerKeyType(field.designType)) {
       return "INTEGER";
     }
     return sqliteTypeFromDesignType(field.designType);
@@ -1607,7 +1683,7 @@ export class SqliteAdapter extends BaseDbAdapter {
         searchRankOrder(sqliteDialect, { ...plan.exact, pkColumns: this._pkColumns() }),
       );
       this._log(sql, params);
-      return this._stmt(() => this.driver.all(sql, params));
+      return this._stmt(() => this.driver.all(sql, params, this._rowOpts()));
     }
 
     const fts = this._ftsTableName(plan.index.name);
@@ -1669,7 +1745,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     }
 
     this._log(sql, params);
-    return this._stmt(() => this.driver.all(sql, params));
+    return this._stmt(() => this.driver.all(sql, params, this._rowOpts()));
   }
 
   override async searchWithCount(
@@ -2138,7 +2214,9 @@ export class SqliteAdapter extends BaseDbAdapter {
   ): Array<Record<string, unknown>> {
     const { sql, params } = buildVectorSearchSelect(sqliteDialect, base.source, base);
     this._log(sql, params);
-    return this.driver.all(sql, params).map((row) => addVectorScore(row, base.metric));
+    return this.driver
+      .all(sql, params, this._rowOpts())
+      .map((row) => addVectorScore(row, base.metric));
   }
 
   /** Resolves a vector index (by name or first available) and its partition fields. */
@@ -2322,7 +2400,7 @@ export class SqliteAdapter extends BaseDbAdapter {
       this._prepareGeoSearch(point, query, indexName),
     );
     this._log(sql, params);
-    const rows = await this._stmt(() => this.driver.all(sql, params));
+    const rows = await this._stmt(() => this.driver.all(sql, params, this._rowOpts()));
     return rows.map((row) => renameGeoDistance(row));
   }
 
@@ -2343,7 +2421,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     this._log(sql, params);
     this._log(countFrag.sql, countFrag.params);
     const { rows, countRow } = await this._stmt(() => ({
-      rows: this.driver.all(sql, params),
+      rows: this.driver.all(sql, params, this._rowOpts()),
       countRow: this.driver.get<{ cnt: number }>(countFrag.sql, countFrag.params),
     }));
     return {

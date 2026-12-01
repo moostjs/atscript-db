@@ -38,6 +38,19 @@ describe("derived columns over HTTP", () => {
     expect(Object.values(meta.fields).filter((f: any) => f.derived).length).toBe(5);
   });
 
+  // Why: a derived column is no part of the write model — `/meta` says so with the same flag
+  // every producer uses (`readOnly`, since 0.1.209); ordinary fields carry none.
+  it("/meta marks derived fields readOnly, and only them", async () => {
+    const meta = await bind().controller.meta();
+    for (const [name, field] of Object.entries(meta.fields)) {
+      expect((field as { readOnly?: true }).readOnly, name).toBe(
+        (field as { derived?: true }).derived,
+      );
+    }
+    expect(meta.fields.customerId).toMatchObject({ derived: true, readOnly: true });
+    expect(meta.fields.status).not.toHaveProperty("readOnly");
+  });
+
   it("insert and update drop supplied derived values", async () => {
     const { controller, adapter } = bind();
     await controller.insert({

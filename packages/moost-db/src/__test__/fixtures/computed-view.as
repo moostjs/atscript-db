@@ -24,3 +24,23 @@ export interface CvPay {
     @db.compute `coalesce(bonus, 0) + salaryBand`
     total: number
 }
+
+// A computed column over a write-only operand (plan risk: readOnly AND writeOnly in /meta)
+@db.table 'cv_secrets'
+export interface CvSecret {
+    @meta.id
+    id: number
+
+    @db.writeOnly
+    pin: number
+}
+
+@db.view 'cv_secret_view'
+@db.view.for CvSecret
+export interface CvSecretView {
+    id: CvSecret.id
+    pin: CvSecret.pin
+
+    @db.compute `pin * 2`
+    doubled: number
+}

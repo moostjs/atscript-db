@@ -55,7 +55,7 @@ import type {
   TTableResolver,
   TWriteTableResolver,
 } from "../types";
-import { isFirstLast, valueSourceField } from "../query/aggregate-fns";
+import { aliasKinds, fieldKind, isFirstLast, type TAliasKind } from "../query/aggregate-fns";
 import type { AggregateControlsCheck, AggregateOwn, AggregateRows } from "../query/aggregate-types";
 import { TableMetadata } from "./table-metadata";
 import {
@@ -118,6 +118,7 @@ import { aggregateColumns } from "../query/uniqu-select";
 import { computedAliases } from "../query/aggregate-expr";
 import { NullsSource } from "../query/nulls";
 import { geoIndexNotFoundMessage } from "../shared/index-messages";
+import { canonicalLong } from "../shared/exact";
 import { deletePath, isEmptyObject, selfOrAncestor } from "../shared/object";
 import { rowMatchesKey } from "../shared/keys";
 import { storedValuesFilter } from "../query/normalize-filter";
@@ -240,7 +241,8 @@ export function resolveDesignType(fieldType: TAtscriptAnnotatedType): string {
 /**
  * The JS value of a `@db.default` literal (the `value` of a
  * `{ kind: "value" }` default) for a field of `designType`: the text itself
- * for a `string` or `decimal` field (a decimal is a string at runtime),
+ * for a `string`, `decimal` or `long` field (a decimal and a long are strings
+ * at runtime — `JSON.parse` would round a long beyond 2^53; since 0.1.209),
  * otherwise the literal parsed as JSON (`"0"` → `0`, `"true"` → `true`,
  * `"[]"` → `[]`). A literal that is not valid JSON is returned as is, so the
  * validator reports it against the field.
@@ -248,7 +250,7 @@ export function resolveDesignType(fieldType: TAtscriptAnnotatedType): string {
  * @since 0.1.170
  */
 export function parseDefaultLiteral(designType: string, literal: string): unknown {
-  if (designType === "string" || designType === "decimal") return literal;
+  if (designType === "string" || designType === "decimal" || designType === "long") return literal;
   try {
     return JSON.parse(literal) as unknown;
   } catch {
@@ -396,6 +398,8 @@ function withInnerKeys(query: AggregateQuery): AggregateQuery {
  *   (the adapter's `prepareId` converts it); an integer field (`number.int`
  *   and its sizes, `number.timestamp`, `@expect.int`, `@db.default.increment`
  *   / `@db.default.now`) whole numbers only (`'1.5'` is none);
+ * - a `long` its canonical integer text (`canonicalLong`: integer text or a
+ *   safe-integer number; since 0.1.209);
  * - a boolean exactly `true` / `false` (since 0.1.192);
  * - an object or array an object;
  * - anything else text, with the field's `@normalize.*` applied (like a
@@ -412,6 +416,9 @@ function keyPartValue(
       const fd = meta.descriptorByPath.get(field);
       const numeric = typeof raw === "number" || typeof raw === "string";
       return numeric && fd && acceptsFilterValue(meta, fd, raw) ? raw : undefined;
+    }
+    case "long": {
+      return canonicalLong(raw);
     }
     case "boolean": {
       const value = raw === "true" ? true : raw === "false" ? false : raw;
@@ -1173,10 +1180,10 @@ export class AtscriptDbReadable<
   private _fromRead(
     rows: Record<string, unknown>[],
     controls: TReadControls | undefined,
-    aliasFields?: ReadonlyMap<string, TDbFieldMeta>,
+    aliasKinds?: ReadonlyMap<string, TAliasKind>,
   ): Record<string, unknown>[] {
     const out = this._fieldMapper.reconstructRows(rows, this._meta, controls);
-    if (aliasFields?.size) coerceAliasValues(out, aliasFields);
+    if (aliasKinds?.size) coerceAliasValues(out, aliasKinds);
     return out;
   }
 
@@ -1799,7 +1806,7 @@ export class AtscriptDbReadable<
     return this._fromAggregateRead(
       results,
       query.controls,
-      this._aliasFields($select),
+      this._aliasKinds($select),
       computedAliases($select),
     );
   }
@@ -1809,16 +1816,16 @@ export class AtscriptDbReadable<
    * (`aliases`) kept out of the column path: an alias named like a column
    * (`count(*):paid` next to a boolean `paid`, an alias equal to a renamed
    * column's physical name) is the alias's value, never formatted, coerced or
-   * renamed as that column. `aliasFields` ({@link _aliasFields}) are coerced
-   * like their field after.
+   * renamed as that column. `kinds` ({@link _aliasKinds}) are coerced by
+   * what each alias holds after.
    */
   private _fromAggregateRead(
     rows: Record<string, unknown>[],
     controls: TReadControls,
-    aliasFields: ReadonlyMap<string, TDbFieldMeta>,
+    kinds: ReadonlyMap<string, TAliasKind>,
     aliases: ReadonlySet<string>,
   ): Record<string, unknown>[] {
-    if (aliases.size === 0) return this._fromRead(rows, controls, aliasFields);
+    if (aliases.size === 0) return this._fromRead(rows, controls, kinds);
     const kept = rows.map((row) => {
       const values: Array<[string, unknown]> = [];
       for (const alias of aliases) {
@@ -1833,7 +1840,7 @@ export class AtscriptDbReadable<
     out.forEach((row, i) => {
       for (const [alias, value] of kept[i]!) row[alias] = value;
     });
-    if (aliasFields.size) coerceAliasValues(out, aliasFields);
+    if (kinds.size) coerceAliasValues(out, kinds);
     return out;
   }
 
@@ -2012,21 +2019,17 @@ export class AtscriptDbReadable<
     );
     const results = await this.adapter.aggregate(dbQuery);
     // The outer computed columns, and outer keys that are inner computed columns, are no table
-    // columns: such a key is coerced like the field whose values it holds (an inner `max` of a
-    // boolean, a `sum` of a decimal), as the outer aggregates over it are.
+    // columns: such a key is coerced by what it holds (an inner `max` of a boolean, a `sum` of
+    // a decimal), as the outer aggregates over it are.
     const aliases = computedAliases(outer.controls.$select);
-    const aliasFields = this._aliasFields(
-      outer.controls.$select,
-      (field) => columns.get(field)?.fd,
-    );
+    const kinds = this._aliasKinds(outer.controls.$select, (field) => columns.get(field)?.holds);
     for (const key of outer.controls.$groupBy) {
       const source = columns.get(key);
       if (source?.kind !== "computed") continue;
       aliases.add(key);
-      const type = source.fd?.designType;
-      if (type === "boolean" || type === "decimal") aliasFields.set(key, source.fd!);
+      if (source.holds !== undefined) kinds.set(key, source.holds);
     }
-    return this._fromAggregateRead(results, outer.controls, aliasFields, aliases);
+    return this._fromAggregateRead(results, outer.controls, kinds, aliases);
   }
 
   /**
@@ -2054,26 +2057,19 @@ export class AtscriptDbReadable<
   }
 
   /**
-   * The computed aliases of one source field whose value reads back typed —
-   * `min` / `max` / `first` / `last` of a boolean or a decimal, and `sum` /
-   * `avg` of a decimal (since 0.1.207) — with that field's descriptor: the
-   * aggregate row's value is coerced like the column's own on read (a decimal
-   * is a string on every adapter). `fdOf` names the source (a table field; an
-   * inner column at the outer level of a two-level aggregate).
+   * What each computed alias of `select` holds ({@link aliasKinds}, since
+   * 0.1.209) — its value is coerced by it on read: a `number` alias to a JS
+   * number (engines may return numeric text or a bigint), a `decimal` /
+   * `long` alias to its text, a `boolean` alias to a boolean. `kindOf` names
+   * what a source holds (a table field; an inner column at the outer level
+   * of a two-level aggregate).
    */
-  private _aliasFields(
+  private _aliasKinds(
     select: AggregateQuery["controls"]["$select"],
-    fdOf: (field: string) => TDbFieldMeta | undefined = (field) =>
-      this._meta.descriptorByPath.get(field),
-  ): Map<string, TDbFieldMeta> {
-    const out = new Map<string, TDbFieldMeta>();
-    for (const item of (select ?? []) as unknown[]) {
-      const fd = valueSourceField(item, fdOf);
-      if (fd?.designType === "boolean" || fd?.designType === "decimal") {
-        out.set(resolveAlias(item as never), fd);
-      }
-    }
-    return out;
+    kindOf: (field: string) => TAliasKind | undefined = (field) =>
+      fieldKind(this._meta.descriptorByPath.get(field)),
+  ): Map<string, TAliasKind> {
+    return aliasKinds(select, kindOf);
   }
 
   // ── Search ──────────────────────────────────────────────────────────────

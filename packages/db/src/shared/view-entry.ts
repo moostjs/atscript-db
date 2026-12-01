@@ -50,8 +50,8 @@ export function inheritedFields(type: TAtscriptAnnotatedType): ReadonlySet<strin
  * declares itself — join columns, `@db.compute` and `@db.compute.host` fields —
  * rather than inherits from its entry ({@link inheritedFields}). A write
  * through the view's controller drops them; `/meta` serves them with
- * `@meta.readonly`. An `annotate … as` copy of the view has the view's set
- * (since 0.1.208). Empty for any other type.
+ * `fields[path].readOnly` (since 0.1.209). An `annotate … as` copy of the
+ * view has the view's set (since 0.1.208). Empty for any other type.
  * @since 0.1.205
  */
 export function writableViewReadOnlyFields(type: TAtscriptAnnotatedType): ReadonlySet<string> {

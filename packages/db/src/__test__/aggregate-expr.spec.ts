@@ -301,7 +301,7 @@ describe("numeric operand rules (QX1 / QX2)", () => {
       const err = await rejection(table.aggregate(grouped([rowSum(field)])));
       expect(err.code).toBe("INVALID_QUERY");
       expect(messages(err)).toEqual([
-        `Field "${field}" is not numeric — arithmetic needs a number field (not decimal, timestamp or text)`,
+        `Field "${field}" is not numeric — arithmetic needs a number field (not decimal, long, timestamp or text)`,
       ]);
     },
   );
@@ -337,7 +337,7 @@ describe("numeric operand rules (QX1 / QX2)", () => {
       }),
     );
     expect(messages(err)).toEqual([
-      'Field "status" is not numeric — arithmetic needs a number field (not decimal, timestamp or text)',
+      'Field "status" is not numeric — arithmetic needs a number field (not decimal, long, timestamp or text)',
     ]);
   });
 

@@ -17,10 +17,6 @@ import { prepareFixtures } from "./test-utils";
 function toBool(value: unknown): unknown {
   return value === null || value === undefined ? value : !!value;
 }
-function toDecimalString(value: unknown): unknown {
-  if (value === null || value === undefined) return value;
-  return typeof value === "number" ? String(value) : value;
-}
 function setNestedValue(obj: Record<string, unknown>, dotPath: string, value: unknown): void {
   const parts = dotPath.split(".");
   let current: Record<string, unknown> = obj;
@@ -68,12 +64,8 @@ function legacyReconstruct(row: Record<string, unknown>, meta: TableMetadata) {
     let raw = row[physical];
     const fromFmt = fromFmts?.get(physical);
     if (fromFmt && raw !== null && raw !== undefined) raw = fromFmt(raw);
-    const value =
-      fd.designType === "boolean"
-        ? toBool(raw)
-        : fd.designType === "decimal"
-          ? toDecimalString(raw)
-          : raw;
+    // (a decimal / long column is read by its fromStorage formatter — the core's step, since 0.1.209)
+    const value = fd.designType === "boolean" ? toBool(raw) : raw;
     if (fd.storage === "json") {
       setNestedValue(result, fd.path, typeof value === "string" ? JSON.parse(value) : value);
     } else if (fd.storage === "flattened") {

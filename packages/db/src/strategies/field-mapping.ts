@@ -20,8 +20,16 @@ import { rewriteIntegerRegex } from "../query/integer-regex";
 import { rewriteObjectNullTests } from "../query/object-null";
 import { normalizeFilterEquality } from "../query/normalize-filter";
 import { arithToExprNode, computedAliases } from "../query/aggregate-expr";
-import { numericAliases, numericKind } from "../query/aggregate-fns";
-import { numericComparands } from "../query/filter-values";
+import { aliasKinds, fieldKind, type TAliasKind } from "../query/aggregate-fns";
+import { mapComparands, numericComparands } from "../query/filter-values";
+import {
+  EXACT_STEPS,
+  exactKindOf,
+  numericToNumber,
+  readLong,
+  toDecimalString,
+  type TExactKind,
+} from "../shared/exact";
 import {
   UniquSelect,
   type TExprAggregate,
@@ -188,63 +196,95 @@ export function toBool(value: unknown): unknown {
 }
 
 /**
- * Coerces the computed aliases of aggregate rows (`min` / `max` / `first` /
- * `last` of one boolean or decimal field, `sum` / `avg` of a decimal one)
- * the way a column of that type is coerced on read — the row reverse path
- * cannot, as an alias is no column.
- * @since 0.1.148
+ * Coerces the computed aliases of aggregate rows by what each holds
+ * ({@link TAliasKind}, `aliasKinds`): a `number` alias read as engine text
+ * or a bigint becomes a JS number, a `decimal` its text (`toDecimalString`),
+ * a `long` its integer text, a `boolean` a JS boolean — the row reverse
+ * path cannot, as an alias is no column.
+ * @since 0.1.148 — kinds since 0.1.209
  */
 export function coerceAliasValues(
   rows: Array<Record<string, unknown>>,
-  aliases: ReadonlyMap<string, TDbFieldMeta>,
+  kinds: ReadonlyMap<string, TAliasKind>,
 ): void {
   for (const row of rows) {
-    for (const [alias, fd] of aliases) {
-      if (alias in row) {
-        row[alias] = fd.designType === "boolean" ? toBool(row[alias]) : toDecimalString(row[alias]);
-      }
+    for (const [alias, kind] of kinds) {
+      if (!(alias in row)) continue;
+      const value = row[alias];
+      if (value === null || value === undefined) continue;
+      row[alias] = ALIAS_READS[kind](value);
     }
   }
 }
 
-/** A number's text in exponent notation: `5e-8`, `1.5e+21`, a `Decimal128`'s `0E-8`. */
-const EXPONENT_RE = /^([+-]?)(\d+)(?:\.(\d*))?e([+-]?\d+)$/i;
+/** {@link coerceAliasValues}' read step per alias kind. */
+const ALIAS_READS: Record<TAliasKind, (value: unknown) => unknown> = {
+  number: numericToNumber,
+  decimal: toDecimalString,
+  long: readLong,
+  boolean: toBool,
+};
 
 /**
- * A decimal as read from storage → its decimal string, never in exponent
- * notation (since 0.1.207): a string as it is, a number by `String()` (the
- * shortest text of that double), any other value — a bigint, an engine's
- * decimal object such as MongoDB's `Decimal128` (since 0.1.207) — by its
- * `toString()`; then exponent notation is written out: `5e-8` →
- * `"0.00000005"`, `Decimal128`'s `"0E-8"` → `"0.00000000"` (its scale
- * kept), `"1E+2"` → `"100"`.
+ * A `$having` entry of an exact-kind alias (a bare value or an operator map)
+ * with every comparand — `$in` / `$nin` elements included — as the kind's
+ * text (a number written out, a long canonical), then through the adapter's
+ * `exactComparand` hook (since 0.1.209).
  */
-export function toDecimalString(value: unknown): unknown {
-  if (value === null || value === undefined) {
-    return value;
+function exactComparands(
+  value: unknown,
+  kind: TExactKind,
+  hook: ((kind: TExactKind, text: string) => unknown) | undefined,
+): unknown {
+  const write = EXACT_STEPS[kind].write;
+  const one = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(one);
+    const text = write(v);
+    return hook && typeof text === "string" ? hook(kind, text) : text;
+  };
+  return mapComparands(value, one);
+}
+
+/**
+ * `value` (the object at `segments[0..depth)`) with the leaf at
+ * `segments[depth..]` formatted by `fmt`: walks plain objects only, and
+ * copies each object on the way to a changed leaf (a missing, `null` or
+ * non-plain step leaves `value` as it is).
+ */
+function withNestedLeaf(
+  value: unknown,
+  segments: readonly string[],
+  depth: number,
+  fmt: (value: unknown) => unknown,
+): unknown {
+  if (!isPlainObject(value)) return value;
+  const key = segments[depth]!;
+  if (!Object.hasOwn(value, key)) return value;
+  const child = value[key];
+  const next =
+    depth === segments.length - 1
+      ? child === null || child === undefined
+        ? child
+        : fmt(child)
+      : withNestedLeaf(child, segments, depth + 1, fmt);
+  return next === child ? value : { ...value, [key]: next };
+}
+
+/** Formats the leaf at `segments` of a read row in place (plain objects only). */
+function readNestedLeaf(
+  row: Record<string, unknown>,
+  segments: readonly string[],
+  fmt: (value: unknown) => unknown,
+): void {
+  let current: unknown = row;
+  const last = segments.length - 1;
+  for (let i = 0; i < last; i++) {
+    if (!isPlainObject(current)) return;
+    current = current[segments[i]!];
   }
-  const text =
-    typeof value === "string"
-      ? value
-      : typeof value === "number" || typeof value === "bigint"
-        ? String(value)
-        : (value as { toString(): string }).toString();
-  const match = EXPONENT_RE.exec(text);
-  if (!match) {
-    return text;
-  }
-  const [, sign, int, fraction = "", exponent] = match;
-  const digits = int! + fraction;
-  // where the decimal point falls in `digits`
-  const point = int!.length + Number(exponent);
-  const plain =
-    point <= 0
-      ? `0.${"0".repeat(-point)}${digits}`
-      : point >= digits.length
-        ? digits + "0".repeat(point - digits.length)
-        : `${digits.slice(0, point)}.${digits.slice(point)}`;
-  const unsigned = plain.replace(/^0+(?=\d)/, "");
-  return sign === "-" ? `-${unsigned}` : unsigned;
+  if (!isPlainObject(current)) return;
+  const leaf = current[segments[last]!];
+  if (leaf !== null && leaf !== undefined) current[segments[last]!] = fmt(leaf);
 }
 
 // ── Abstract base ───────────────────────────────────────────────────────────
@@ -362,9 +402,7 @@ export abstract class FieldMappingStrategy {
               controls.$having,
               meta,
               aliases,
-              numericAliases(controls.$select, (name) =>
-                numericKind(meta.descriptorByPath.get(name)),
-              ),
+              aliasKinds(controls.$select, (name) => fieldKind(meta.descriptorByPath.get(name))),
             )
           : undefined,
       },
@@ -389,7 +427,7 @@ export abstract class FieldMappingStrategy {
     inner: DbQuery,
     columns: ReadonlyMap<
       string,
-      { kind: "key" | "computed"; fd?: TDbFieldMeta; numeric?: boolean }
+      { kind: "key" | "computed"; fd?: TDbFieldMeta; holds?: TAliasKind }
     >,
     resolution: {
       outer: {
@@ -407,18 +445,15 @@ export abstract class FieldMappingStrategy {
     // Names of conditions that are no table field: inner computed columns and outer aliases.
     const notFields = new Set(outerAliases);
     for (const [name, source] of columns) if (source.kind === "computed") notFields.add(name);
-    // Those holding numbers: the inner columns that do, and the outer aliases over them.
-    const numericColumn = (name: string) => columns.get(name)?.numeric === true;
-    const numeric = numericAliases(controls.$select, (name) =>
-      columns.get(name)?.fd?.designType === "decimal"
-        ? "decimal"
-        : numericColumn(name)
-          ? "number"
-          : undefined,
-    );
-    for (const name of notFields) if (numericColumn(name)) numeric.add(name);
+    // What they hold: the inner computed columns' kinds, and the outer aliases over them.
+    const holds = (name: string) => columns.get(name)?.holds;
+    const kinds = aliasKinds(controls.$select, holds);
+    for (const name of notFields) {
+      const kind = holds(name);
+      if (kind !== undefined && !kinds.has(name)) kinds.set(name, kind);
+    }
     const condition = (filter: unknown) =>
-      this.translateHaving(filter as FilterExpr, meta, notFields, numeric);
+      this.translateHaving(filter as FilterExpr, meta, notFields, kinds);
     const { buckets, exprs, rowOrder } = resolution.outer;
 
     const select = (controls.$select as unknown[] | undefined)?.map((item: unknown) => {
@@ -492,14 +527,17 @@ export abstract class FieldMappingStrategy {
    * `$having` with physical keys — except the computed output `aliases`,
    * which stay as written (an alias equal to a renamed field's name,
    * `first(raisedAt):raisedAt`, is the alias, exactly as in `$sort`). The
-   * comparands of the `numeric` aliases (those holding numbers) reach the
-   * adapter as numbers — a numeric string converted (since 0.1.207).
+   * comparands of an alias reach the adapter by what it holds (`kinds`):
+   * a `number` alias's as numbers — a numeric string converted (since
+   * 0.1.207); an exact-kind (`decimal` / `long`) alias's as that kind's text
+   * through the adapter's `exactComparand` hook (since 0.1.209) — never a
+   * JS number, which would round them.
    */
   private translateHaving(
     having: FilterExpr,
     meta: TableMetadata,
     aliases: ReadonlySet<string>,
-    numeric: ReadonlySet<string>,
+    kinds: ReadonlyMap<string, TAliasKind>,
   ): FilterExpr {
     if (aliases.size === 0 || !having || typeof having !== "object") {
       return this.translateCondition(having, meta);
@@ -509,12 +547,19 @@ export abstract class FieldMappingStrategy {
     for (const [key, value] of Object.entries(having as Record<string, unknown>)) {
       if (key === "$and" || key === "$or") {
         out[key] = (value as FilterExpr[]).map((f) =>
-          this.translateHaving(f, meta, aliases, numeric),
+          this.translateHaving(f, meta, aliases, kinds),
         );
       } else if (key === "$not") {
-        out[key] = this.translateHaving(value as FilterExpr, meta, aliases, numeric);
+        out[key] = this.translateHaving(value as FilterExpr, meta, aliases, kinds);
       } else if (aliases.has(key)) {
-        out[key] = numeric.has(key) ? numericComparands(value) : value;
+        const kind = kinds.get(key);
+        const exact = exactKindOf(kind);
+        out[key] =
+          kind === "number"
+            ? numericComparands(value)
+            : exact
+              ? exactComparands(value, exact, meta.exactComparand)
+              : value;
       } else {
         fields[key] = value;
       }
@@ -736,7 +781,7 @@ export abstract class FieldMappingStrategy {
     if (!filter || typeof filter !== "object") {
       return filter;
     }
-    if (!meta.toStorageFormatters && meta.columnMap.size === 0 && meta.derivedFields.size === 0) {
+    if (!meta.filterFormatters && meta.columnMap.size === 0 && meta.derivedFields.size === 0) {
       return filter;
     }
 
@@ -800,24 +845,20 @@ export abstract class FieldMappingStrategy {
   }
 
   /**
-   * Coerces field values from storage representation to JS types
-   * (booleans from 0/1, decimals from number to string).
+   * Coerces field values from storage representation to JS types (booleans
+   * from 0/1). Decimal and long columns are read by their `fromStorage`
+   * formatter, where the core's step follows the adapter's (since 0.1.209).
    */
   protected coerceFieldValues(
     row: Record<string, unknown>,
     meta: TableMetadata,
   ): Record<string, unknown> {
-    if (meta.booleanFields.size === 0 && meta.decimalFields.size === 0) {
+    if (meta.booleanFields.size === 0) {
       return row;
     }
     for (const field of meta.booleanFields) {
       if (field in row) {
         row[field] = toBool(row[field]);
-      }
-    }
-    for (const field of meta.decimalFields) {
-      if (field in row) {
-        row[field] = toDecimalString(row[field]);
       }
     }
     return row;
@@ -903,9 +944,12 @@ export abstract class FieldMappingStrategy {
   /**
    * Applies adapter-specific value formatting to a single filter value.
    * Handles direct values, operator objects ({$gt: v}), and $in/$nin arrays.
+   * A numeric-string comparand of a `number` column is a JS number first
+   * (since 0.1.209): engines that compare by type (MongoDB, memory) would
+   * match nothing, and a URL literal a double cannot hold arrives as text.
    */
   protected formatFilterValue(physicalName: string, value: unknown, meta: TableMetadata): unknown {
-    const fmt = meta.toStorageFormatters?.get(physicalName);
+    const fmt = meta.filterFormatters?.get(physicalName);
     if (!fmt) {
       return value;
     }
@@ -1181,6 +1225,47 @@ export class DocumentFieldMapper extends FieldMappingStrategy {
       }
     }
     return this.formatWriteValues(data, meta);
+  }
+
+  /**
+   * {@link FieldMappingStrategy.formatWriteValues} plus the formatters of
+   * nested document paths (since 0.1.209): a key naming the path itself
+   * (`"a.b"`, a decomposed patch) is formatted like a top-level one; a key
+   * naming an ancestor (`a`, or `"a.b"` for `a.b.c`) has its plain nested
+   * objects walked — never an array or a JSON value — and every object on the
+   * way to a changed leaf is copied, so the caller's payload is not touched.
+   */
+  protected override formatWriteValues(
+    data: Record<string, unknown>,
+    meta: TableMetadata,
+  ): Record<string, unknown> {
+    super.formatWriteValues(data, meta);
+    for (const { segments, toStorage } of meta.nestedFormatters) {
+      if (!toStorage) continue;
+      for (let depth = segments.length - 1; depth >= 1; depth--) {
+        const key = depth === 1 ? segments[0]! : segments.slice(0, depth).join(".");
+        if (!Object.hasOwn(data, key)) continue;
+        data[key] = withNestedLeaf(data[key], segments, depth, toStorage);
+        break;
+      }
+    }
+    return data;
+  }
+
+  /**
+   * {@link FieldMappingStrategy.applyFromStorageFormatters} plus the
+   * formatters of nested document paths, applied in place by walking plain
+   * nested objects (since 0.1.209; never an array or a JSON value).
+   */
+  protected override applyFromStorageFormatters(
+    row: Record<string, unknown>,
+    meta: TableMetadata,
+  ): Record<string, unknown> {
+    super.applyFromStorageFormatters(row, meta);
+    for (const { segments, fromStorage } of meta.nestedFormatters) {
+      if (fromStorage) readNestedLeaf(row, segments, fromStorage);
+    }
+    return row;
   }
 
   /** Patch keys (top-level or decomposed dotted) to document paths. */

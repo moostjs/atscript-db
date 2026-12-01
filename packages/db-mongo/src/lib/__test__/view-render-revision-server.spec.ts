@@ -46,7 +46,7 @@ describe("MongoDB view render revision", () => {
 
     const store = (sync as unknown as { store: any }).store;
     const stored = await store.readTableSnapshot("mv_store_zips", true);
-    expect(stored.renderRevision).toBe("2");
+    expect(stored.renderRevision).toBe("4");
 
     // Put the view back into its 0.1.136 state: pipeline, snapshot, schema hash
     const { renderRevision: _, ...legacy } = stored;
@@ -72,9 +72,29 @@ describe("MongoDB view render revision", () => {
       .getView(fx.MvStoreZips)
       .findMany({ filter: {}, controls: { $sort: { id: 1 } } } as never);
     expect(rows).toEqual([{ id: 1, zip: "75001" }]);
-    expect((await store.readTableSnapshot("mv_store_zips", true)).renderRevision).toBe("2");
+    expect((await store.readTableSnapshot("mv_store_zips", true)).renderRevision).toBe("4");
 
     // Nothing left to do afterwards
     expect((await sync.plan(types)).status).toBe("up-to-date");
+  });
+
+  // Why: 0.1.209 moves every managed view to revision 4 (decimals / longs kept
+  // native, empty sums null) — a view synced at revision 2 or 3 is recreated
+  // exactly once, and the next sync finds nothing to do.
+  it("recreates a view synced at revision 2 or 3 once, then is up to date", async () => {
+    const types = [fx.MvStore, fx.MvStoreZips];
+    const sync = new SchemaSync(space);
+    expect((await sync.plan(types)).status).toBe("up-to-date");
+    const store = (sync as unknown as { store: any }).store;
+    for (const old of ["2", "3"]) {
+      const stored = await store.readTableSnapshot("mv_store_zips", true);
+      await store.writeTableSnapshot("mv_store_zips", { ...stored, renderRevision: old });
+      await store.writeHash(`0.1.208-${old}`);
+      const plan = await sync.plan(types);
+      expect(plan.entries.find((e) => e.name === "mv_store_zips")?.status).toBe("alter");
+      expect((await sync.run(types)).status).toBe("synced");
+      expect((await store.readTableSnapshot("mv_store_zips", true)).renderRevision).toBe("4");
+      expect((await sync.plan(types)).status).toBe("up-to-date");
+    }
   });
 });

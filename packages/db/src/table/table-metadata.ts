@@ -11,7 +11,9 @@ import { NAV_PROP_ANNOTATIONS } from "@atscript/core/nav";
 import type { BaseDbAdapter } from "../base-adapter";
 import type { TRelationFilterHost } from "../query/relation-filter";
 import type { TGenericLogger } from "../logger";
-import { isJsonValueField } from "../query/buckets";
+import { isJsonValueField, jsonValueAncestor } from "../query/buckets";
+import { numericComparand } from "../query/filter-values";
+import { EXACT_STEPS, exactKindOf, type TExactKind } from "../shared/exact";
 import { hostComputeInputs } from "../query/host-select";
 import { computedOperands } from "../query/query-tree";
 import { tableNameOf } from "../rel/relation-helpers";
@@ -86,6 +88,17 @@ export function documentPath(columnMap: ReadonlyMap<string, string>, path: strin
   if (dot === -1) return columnMap.get(path) ?? path;
   const top = columnMap.get(path.slice(0, dot));
   return top === undefined ? path : top + path.slice(dot);
+}
+
+/**
+ * A formatter of a nested document path (document adapters, since 0.1.209 —
+ * {@link TableMetadata.nestedFormatters}): the physical path's segments and
+ * the column's `toStorage` / `fromStorage`.
+ */
+export interface TNestedFormatter {
+  segments: readonly string[];
+  toStorage?: (value: unknown) => unknown;
+  fromStorage?: (value: unknown) => unknown;
 }
 
 /** The `__`-separated parent prefix of a dotted path (`a.b.c` → `a__b__`), `""` for a top-level path. */
@@ -354,7 +367,12 @@ export class TableMetadata {
   jsonFields = new Set<string>();
   selectExpansion = new Map<string, string[]>();
   booleanFields = new Set<string>();
-  decimalFields = new Set<string>();
+  /**
+   * Physical columns of `long` fields (relational adapters; since 0.1.209) —
+   * e.g. for a driver that must read 64-bit integers exactly (as a bigint)
+   * from the statements of a table that has one.
+   */
+  longFields = new Set<string>();
   allPhysicalFields: string[] = [];
   /** Precomputed parent path → child physical column names for fast null-setting. */
   childrenByParent = new Map<string, string[]>();
@@ -363,8 +381,46 @@ export class TableMetadata {
   requiresMappings = false;
   /** True when the only mappings needed are simple `@db.column` renames (no nesting/JSON). */
   onlyColumnRenames = false;
+  /**
+   * Per-column write / comparand formatters (physical name → fn): the
+   * adapter's `formatValue` `toStorage` — for a `decimal` / `long` column
+   * composed after the core's step (a number written as decimal text, a
+   * long as its canonical text; since 0.1.209).
+   */
   toStorageFormatters?: Map<string, (value: unknown) => unknown>;
+  /**
+   * Per-column read formatters (physical name → fn): the adapter's
+   * `formatValue` `fromStorage` — for a `decimal` / `long` column followed by
+   * the core's step (an engine number / bigint / decimal or `Long` object →
+   * text; a string passes through; since 0.1.209).
+   */
   fromStorageFormatters?: Map<string, (value: unknown) => unknown>;
+  /**
+   * Per-column filter comparand formatters (physical name → fn; since
+   * 0.1.209): {@link toStorageFormatters}, and for a plain `number` column
+   * (scalar storage, not encrypted) a numeric-string comparand made a JS
+   * number first (then its `toStorage`, if any).
+   */
+  filterFormatters?: Map<string, (value: unknown) => unknown>;
+  /**
+   * Columns holding an exact kind (physical name → kind; since 0.1.209): the
+   * `decimal` / `long` columns the core reads, writes and compares by their
+   * kind ({@link toStorageFormatters}) — scalar, not encrypted, not inside a
+   * JSON value.
+   */
+  exactFields = new Map<string, TExactKind>();
+  /**
+   * The adapter's `exactComparand` hook (bound), used for the `$having`
+   * comparands of exact-kind aliases (since 0.1.209).
+   */
+  exactComparand?: (kind: TExactKind, text: string) => unknown;
+  /**
+   * Document adapters (nested objects): the formatters whose column is a
+   * nested document path, with the path pre-split — writes and reads walk
+   * plain nested objects to apply them (never arrays or JSON values; since
+   * 0.1.209). Empty on relational adapters (a nested leaf is a column).
+   */
+  nestedFormatters: ReadonlyArray<TNestedFormatter> = [];
 
   // ── Unified leaf field indexes — derived from fieldDescriptors ──────────
 
@@ -1453,8 +1509,8 @@ export class TableMetadata {
         const dt = resolveDesignType(fieldType);
         if (dt === "boolean") {
           this.booleanFields.add(physicalName);
-        } else if (dt === "decimal") {
-          this.decimalFields.add(physicalName);
+        } else if (dt === "long") {
+          this.longFields.add(physicalName);
         }
       }
     }
@@ -1698,37 +1754,75 @@ export class TableMetadata {
     );
     this.storedDescriptors = Object.freeze(descriptors.filter((fd) => !fd.ignored && !fd.derived));
 
-    // Build value formatters from adapter hook — per column (a derived field
-    // on a document adapter shares its physical path with the source leaf,
-    // which has its own — nested: none — formatting rules)
+    this._buildFormatters(adapter, descriptors);
+  }
+
+  /**
+   * Builds the per-column value formatters — the adapter's `formatValue`,
+   * per column (a derived field on a document adapter shares its physical
+   * path with the source leaf, which has its own formatting rules) — and
+   * composes the core's per-designType steps into them (since 0.1.209):
+   *
+   * - `decimal` / `long` (a scalar column, not encrypted, not inside a JSON
+   *   value): writes and comparands go through the core step
+   *   ({@link writeDecimal} / {@link writeLong}) BEFORE the adapter's
+   *   `toStorage`; reads through the core step ({@link readDecimal} /
+   *   {@link readLong}) AFTER the adapter's `fromStorage` — so every read
+   *   path (rows, inserted ids) gets the kind's text;
+   * - `number` (same conditions): a numeric-string filter comparand becomes a
+   *   number ({@link filterFormatters}).
+   *
+   * On document adapters, the formatters of nested document paths are also
+   * listed in {@link nestedFormatters} (outside arrays and JSON values).
+   */
+  private _buildFormatters(adapter: BaseDbAdapter, descriptors: readonly TDbFieldMeta[]): void {
     const fmtHook = adapter.formatValue?.bind(adapter);
-    if (fmtHook) {
-      for (const fd of this.columnDescriptors) {
-        const fmt = fmtHook(fd);
-        if (fmt) {
-          if (typeof fmt === "function") {
-            // Bare function = toStorage only (backward compat)
-            if (!this.toStorageFormatters) {
-              this.toStorageFormatters = new Map();
-            }
-            this.toStorageFormatters.set(fd.physicalName, fmt);
-          } else {
-            if (fmt.toStorage) {
-              if (!this.toStorageFormatters) {
-                this.toStorageFormatters = new Map();
-              }
-              this.toStorageFormatters.set(fd.physicalName, fmt.toStorage);
-            }
-            if (fmt.fromStorage) {
-              if (!this.fromStorageFormatters) {
-                this.fromStorageFormatters = new Map();
-              }
-              this.fromStorageFormatters.set(fd.physicalName, fmt.fromStorage);
-            }
-          }
-        }
+    const jsonValues = new Set<string>();
+    for (const fd of descriptors) if (isJsonValueField(fd)) jsonValues.add(fd.path);
+    const nested: TNestedFormatter[] = [];
+    for (const fd of this.columnDescriptors) {
+      const fmt = fmtHook?.(fd);
+      let toStorage = typeof fmt === "function" ? fmt : fmt?.toStorage;
+      let fromStorage = typeof fmt === "function" ? undefined : fmt?.fromStorage;
+      const inJsonValue = jsonValueAncestor(fd.path, jsonValues) !== undefined;
+      // A scalar the core reads, writes and compares by its type
+      const scalar = !fd.encrypted && !isJsonValueField(fd) && !inJsonValue;
+      const kind = scalar ? exactKindOf(fd.designType) : undefined;
+      if (kind) {
+        this.exactFields.set(fd.physicalName, kind);
+        const { write: coreWrite, read: coreRead } = EXACT_STEPS[kind];
+        const adapterTo = toStorage;
+        const adapterFrom = fromStorage;
+        toStorage = adapterTo ? (value) => adapterTo(coreWrite(value)) : coreWrite;
+        fromStorage = adapterFrom ? (value) => coreRead(adapterFrom(value)) : coreRead;
+      }
+      if (toStorage) {
+        (this.toStorageFormatters ??= new Map()).set(fd.physicalName, toStorage);
+      }
+      const numeric = scalar && (fd.designType === "number" || fd.designType === "integer");
+      const stored = toStorage;
+      const filterFormat = numeric
+        ? stored
+          ? (value: unknown) => stored(numericComparand(value))
+          : numericComparand
+        : stored;
+      if (filterFormat) {
+        (this.filterFormatters ??= new Map()).set(fd.physicalName, filterFormat);
+      }
+      if (fromStorage) {
+        (this.fromStorageFormatters ??= new Map()).set(fd.physicalName, fromStorage);
+      }
+      if (
+        this.nestedObjects &&
+        (toStorage || fromStorage) &&
+        fd.physicalName.includes(".") &&
+        !inJsonValue
+      ) {
+        nested.push({ segments: fd.physicalName.split("."), toStorage, fromStorage });
       }
     }
+    this.nestedFormatters = nested;
+    this.exactComparand = adapter.exactComparand?.bind(adapter);
   }
 
   /**

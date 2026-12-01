@@ -1,4 +1,5 @@
 import {
+  exactKindOf,
   isFieldRef,
   translateQueryTree,
   type AtscriptDbView,
@@ -12,10 +13,12 @@ import type { Document } from "mongodb";
 
 import {
   asDecimal,
+  asDoubleOrNull,
   buildAccumulator,
-  decimalComparands,
   distinctCountExpr,
+  nullWhenEmpty,
 } from "./mongo-accumulator";
+import { exactLiteral } from "./mongo-exact";
 import { buildMongoFilter } from "./mongo-filter";
 import { JOINED_PREFIX } from "./mongo-types";
 import { exprToMongo, orNull, queryNodeToExpr } from "./mongo-view-expr";
@@ -35,9 +38,14 @@ function joinedAs(table: string): string {
  * 3. aggregates → `$group` (+ `$addFields` turning `countDistinct` sets into
  *    their sizes, + `@db.view.having` → `$match`) + `$project`, otherwise a
  *    flat `$project`. A conditional aggregate's predicate reads the same
- *    pipeline paths (SQL null semantics — `queryNodeToExpr`). A `sum` /
- *    `avg` / `min` / `max` of a decimal (`decimal` mapping) aggregates the
- *    text as a `Decimal128` and projects the result's text (since 0.1.207).
+ *    pipeline paths (SQL null semantics — `queryNodeToExpr`).
+ *
+ * Decimals and longs (since 0.1.209): the view keeps the stored `Decimal128`
+ * / `Long` (the view's field formatters read them as text); a `sum` / `avg`
+ * of one aggregates it as a `Decimal128` (exact); a `number` view column over
+ * one projects a double; a predicate literal compared with one is a
+ * `Decimal128`. An unconditional `sum` over no (non-null) value is null, as
+ * in SQL — a conditional one stays 0 (SQL's `COALESCE(…, 0)`).
  *
  * All field paths are PHYSICAL document paths (`@db.column` renames), joined
  * tables live under `__joined_<scope>` — the physical collection, or the
@@ -57,6 +65,14 @@ export function buildViewPipeline(
   const plan = variant?.plan ?? view.viewPlan;
   const columns = variant?.columns ?? view.getViewColumnMappings();
   const pipeline: Document[] = [];
+  // A literal compared with a decimal / long source is a `Decimal128` (never
+  // one inside a JSON value: stored as written)
+  const literalOf = (ref: AtscriptQueryFieldRef, value: unknown): unknown => {
+    const { source } = view.resolveRefSource(ref);
+    return !source.inJsonValue && exactKindOf(source.designType)
+      ? exactLiteral(value, ref.field)
+      : value;
+  };
 
   // Path prefix of each table's fields in the pipeline document: `""` for
   // the entry, `__joined_<table>.` once a join has run
@@ -71,7 +87,7 @@ export function buildViewPipeline(
   };
 
   for (const join of plan.joins) {
-    pipeline.push(buildLookup(view, join, prefixes));
+    pipeline.push(buildLookup(view, join, prefixes, literalOf));
     pipeline.push({
       $unwind: {
         path: `$${joinedAs(join.scope)}`,
@@ -83,7 +99,7 @@ export function buildViewPipeline(
 
   // $match for view filter (query-operator semantics: `!=` also matches null / missing)
   if (plan.filter) {
-    pipeline.push({ $match: viewMatch(plan.filter, pathOf) });
+    pipeline.push({ $match: viewMatch(plan.filter, pathOf, literalOf) });
   }
 
   /** A column's source field as an aggregation operand. */
@@ -94,6 +110,11 @@ export function buildViewPipeline(
   // `$group` key it merges missing with null into ONE group.
   const colValue = (col: TViewColumnMapping): unknown =>
     col.nullable ? orNull(colSourceField(col)) : colSourceField(col);
+  // A `number` view column over a decimal / long source (`exact`) projects a double
+  const numberPaths = new Set<string>();
+  for (const fd of view.fieldDescriptors) if (fd.designType === "number") numberPaths.add(fd.path);
+  const projected = (col: TViewColumnMapping, value: unknown): unknown =>
+    col.exact && numberPaths.has(col.viewPath) ? asDoubleOrNull(value) : value;
   // A computed column's expression, `leaf` rendering a non-computed operand
   // column (cast to double, like SQL's CAST per leaf); computed operands are
   // inlined, each rendered once (one `leaf` mode per pipeline: grouped or flat)
@@ -120,7 +141,9 @@ export function buildViewPipeline(
     const group: Record<string, unknown> = { _id: {} };
     const project: Record<string, unknown> = { _id: 0 };
 
-    const distinctSizes: Record<string, unknown> = {};
+    // Before HAVING and the computed columns: countDistinct sets → their
+    // sizes, an unconditional sum over no value → null
+    const settled: Record<string, unknown> = {};
     const computed: Record<string, unknown> = {};
     for (const col of columns) {
       if (col.expr !== undefined) {
@@ -131,35 +154,31 @@ export function buildViewPipeline(
         project[col.viewColumn] = `$${col.viewColumn}`;
       } else if (col.aggFn) {
         const predicate = col.aggFilter
-          ? queryNodeToExpr(col.aggFilter, (ref) => `$${pathOf(ref)}`)
+          ? queryNodeToExpr(col.aggFilter, (ref) => `$${pathOf(ref)}`, literalOf)
           : undefined;
-        // `'*'` is count's only (validated where the mapping is built). A
-        // decimal's text is aggregated as a `Decimal128` and projected back as
-        // its exact text (since 0.1.207), after HAVING compared it by value.
+        // `'*'` is count's only (validated where the mapping is built). A sum
+        // / average of a decimal or long is a `Decimal128` (exact).
         const source = col.aggField === "*" ? "*" : colSourceField(col);
-        group[col.viewColumn] = buildAccumulator(
-          col.aggFn,
-          col.decimal ? asDecimal(source) : source,
-          predicate,
-          col.viewColumn,
-        );
-        project[col.viewColumn] = col.decimal
-          ? { $toString: `$${col.viewColumn}` }
-          : `$${col.viewColumn}`;
+        const exactMean = (col.aggFn === "sum" || col.aggFn === "avg") && col.exact !== undefined;
+        const operand = exactMean ? asDecimal(source) : source;
+        group[col.viewColumn] = buildAccumulator(col.aggFn, operand, predicate, col.viewColumn);
+        project[col.viewColumn] = projected(col, `$${col.viewColumn}`);
         if (col.aggFn === "countDistinct") {
-          distinctSizes[col.viewColumn] = distinctCountExpr(`$${col.viewColumn}`);
+          settled[col.viewColumn] = distinctCountExpr(`$${col.viewColumn}`);
+        } else if (col.aggFn === "sum" && !predicate) {
+          settled[col.viewColumn] = nullWhenEmpty(group, col.viewColumn, operand);
         }
       } else {
         (group._id as Record<string, unknown>)[col.viewColumn] = colValue(col);
-        project[col.viewColumn] = `$_id.${col.viewColumn}`;
+        project[col.viewColumn] = projected(col, `$_id.${col.viewColumn}`);
       }
     }
 
     pipeline.push({ $group: group });
-    // countDistinct sets → their sizes, BEFORE the HAVING `$match` (which
-    // would otherwise compare an array)
-    if (Object.keys(distinctSizes).length > 0) {
-      pipeline.push({ $addFields: distinctSizes });
+    // BEFORE the HAVING `$match` (which would otherwise compare a set, or a
+    // sum of no value as 0)
+    if (Object.keys(settled).length > 0) {
+      pipeline.push({ $addFields: settled });
     }
     // Computed columns over the group's values (sizes included), BEFORE HAVING
     if (Object.keys(computed).length > 0) {
@@ -176,7 +195,7 @@ export function buildViewPipeline(
     const project: Record<string, unknown> = { _id: 0 };
     for (const col of columns) {
       project[col.viewColumn] =
-        col.expr === undefined ? colValue(col) : computedExpr(col, colValue);
+        col.expr === undefined ? projected(col, colValue(col)) : computedExpr(col, colValue);
     }
     pipeline.push({ $project: project });
   }
@@ -201,6 +220,7 @@ function buildLookup(
   view: AtscriptDbView,
   join: TViewJoin,
   outer: ReadonlyMap<string, string>,
+  literalOf: (ref: AtscriptQueryFieldRef, value: unknown) => unknown,
 ): Document {
   const scope = join.scope;
   const as = joinedAs(scope);
@@ -234,7 +254,7 @@ function buildLookup(
     return `$$${varName}`;
   };
 
-  const expr = queryNodeToExpr(join.condition, pathOf);
+  const expr = queryNodeToExpr(join.condition, pathOf, literalOf);
   const pipeline: Document[] = [{ $match: { $expr: expr } }];
   if (join.first) {
     // The first matching row by the ordering (primary key last); BSON order
@@ -301,38 +321,37 @@ function simpleJoinFields(
  * over pipeline paths: the shared query translation (`translateQueryTree` →
  * `buildMongoFilter`), so operators mean what they mean in queries (`exists`
  * = holds a value, `matches` takes `/re/flags`); a field-to-field comparison
- * becomes `$expr`. A literal compared with one of the `decimals` paths (a
- * `Decimal128` there) is a `Decimal128` ({@link decimalComparands}).
+ * becomes `$expr`. `literalOf` gives a literal compared with a `Decimal128` /
+ * `Long` its `Decimal128` form.
  */
 function viewMatch(
   node: AtscriptQueryNode,
   pathOf: (ref: AtscriptQueryFieldRef) => string,
-  decimals: ReadonlySet<string> = new Set(),
+  literalOf: (ref: AtscriptQueryFieldRef, value: unknown) => unknown,
 ) {
-  const filter = decimalComparands(translateQueryTree(node, pathOf), decimals);
-  return buildMongoFilter(filter, { fieldOperands: true });
+  return buildMongoFilter(translateQueryTree(node, pathOf, literalOf), { fieldOperands: true });
 }
 
 /**
  * `@db.view.having` as a `$match` after `$group`: refs name view fields —
  * aggregates are top-level, dimensions under `_id`. A literal compared with
- * a decimal aggregate (a `Decimal128` there) is a `Decimal128` (since
- * 0.1.207: `high >= 19.99` compared the double just below 19.99).
+ * a column over a decimal or long source (a `Decimal128` / `Long` there) is
+ * a `Decimal128` (since 0.1.207: `high >= 19.99` compared the double just
+ * below 19.99).
  */
 function havingMatch(
   node: AtscriptQueryNode,
   colMap: ReadonlyMap<string, TViewColumnMapping>,
 ): Document {
-  const decimals = new Set<string>();
-  for (const col of colMap.values()) if (col.decimal) decimals.add(col.viewColumn);
+  const colOf = (ref: AtscriptQueryFieldRef) => (ref.type ? undefined : colMap.get(ref.field));
   return viewMatch(
     node,
     (ref) => {
-      const col = ref.type ? undefined : colMap.get(ref.field);
+      const col = colOf(ref);
       if (!col) return ref.field;
       // Aggregates and computed columns are top-level after `$group`
       return col.aggFn || col.expr !== undefined ? col.viewColumn : `_id.${col.viewColumn}`;
     },
-    decimals,
+    (ref, value) => (colOf(ref)?.exact ? exactLiteral(value, ref.field) : value),
   );
 }

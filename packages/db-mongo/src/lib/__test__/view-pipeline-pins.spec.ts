@@ -7,8 +7,9 @@ import { prepareFixtures } from "./test-utils";
 
 // The pipelines and viewOn of every pre-existing managed view fixture, captured
 // from the 0.1.140 build (packages/db-mongo/dist) — views without aliases or
-// view sources must render byte-identically after 0.1.141, and the render
-// revision stays "2" (no blanket recreate on upgrade).
+// view sources must render byte-identically after 0.1.141. One deliberate
+// change since: an unconditional sum counts its values and is NULL over none
+// (0.1.209, `MvCustomerOrders`); the render revision is "4" for every view.
 
 const PINNED_0_1_140: Record<string, { viewOn: string; pipeline: unknown[] }> = {
   MvCustomerByCode: {
@@ -231,8 +232,26 @@ const PINNED_0_1_140: Record<string, { viewOn: string; pipeline: unknown[] }> = 
           total: {
             $sum: "$__joined_mv_orders.amount",
           },
+          __as_n_total: {
+            $sum: {
+              $cond: [
+                {
+                  $gt: ["$__joined_mv_orders.amount", null],
+                },
+                1,
+                0,
+              ],
+            },
+          },
           customers: {
             $sum: 1,
+          },
+        },
+      },
+      {
+        $addFields: {
+          total: {
+            $cond: [{ $eq: ["$__as_n_total", 0] }, null, "$total"],
           },
         },
       },
@@ -461,19 +480,25 @@ beforeAll(async () => {
 });
 
 describe("MongoDB view pipelines — unchanged for pre-existing views (0.1.141)", () => {
-  it("renders every 0.1.140 fixture pipeline byte-identically and keeps viewRenderRevision 2", () => {
+  // Why: a view without a decimal / long or an unconditional sum renders as it
+  // always did — revision 4 (0.1.209) recreates it once, with the same pipeline.
+  it("renders every 0.1.140 fixture pipeline byte-identically; every view is at revision 4", () => {
     const space = new DbSpace(() => new MongoAdapter({} as never));
     for (const [name, pinned] of Object.entries(PINNED_0_1_140)) {
       const view = space.getView(views[name] ?? ignore[name]);
       expect(view.viewPlan.entryTable, name).toBe(pinned.viewOn);
       expect(JSON.stringify(buildViewPipeline(view)), name).toBe(JSON.stringify(pinned.pipeline));
-      expect(view.dbAdapter.viewRenderRevision()).toBe("2");
+      expect(view.dbAdapter.viewRenderRevision()).toBe("4");
     }
   });
 });
 
-describe("MongoDB view pipelines — decimal aggregates (0.1.207)", () => {
-  it("aggregates a decimal's text as a Decimal128 and projects its text; only such a view moves to revision 3", () => {
+describe("MongoDB view pipelines — decimal aggregates (0.1.209)", () => {
+  // Why: the view keeps the stored Decimal128 (the field formatters read it as
+  // text — no `$toString`), sums / averages stay exact (`$convert` reads text an
+  // earlier version stored, too), min / max read the field natively, and a sum
+  // over no value is null before HAVING; one revision for every view.
+  it("keeps Decimal128 values, aggregates sum / avg as Decimal128, nulls an empty sum; revision 4", () => {
     const space = new DbSpace(() => new MongoAdapter({} as never));
     const view = space.getView(ledger.AeLedgerTotals);
     const decimal = { $convert: { input: "$amount", to: "decimal", onError: null, onNull: null } };
@@ -482,23 +507,25 @@ describe("MongoDB view pipelines — decimal aggregates (0.1.207)", () => {
         $group: {
           _id: { grp: "$grp" },
           total: { $sum: decimal },
+          __as_n_total: { $sum: { $cond: [{ $gt: [decimal, null] }, 1, 0] } },
           mean: { $avg: decimal },
-          low: { $min: decimal },
-          high: { $max: decimal },
+          low: { $min: "$amount" },
+          high: { $max: "$amount" },
         },
       },
+      { $addFields: { total: { $cond: [{ $eq: ["$__as_n_total", 0] }, null, "$total"] } } },
       {
         $project: {
           _id: 0,
           grp: "$_id.grp",
-          total: { $toString: "$total" },
-          mean: { $toString: "$mean" },
-          low: { $toString: "$low" },
-          high: { $toString: "$high" },
+          total: "$total",
+          mean: "$mean",
+          low: "$low",
+          high: "$high",
         },
       },
     ]);
-    expect(view.dbAdapter.viewRenderRevision()).toBe("3");
-    expect(space.getTable(ledger.AeLedger).dbAdapter.viewRenderRevision()).toBe("2");
+    expect(view.dbAdapter.viewRenderRevision()).toBe("4");
+    expect(space.getTable(ledger.AeLedger).dbAdapter.viewRenderRevision()).toBe("4");
   });
 });

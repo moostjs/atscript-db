@@ -57,18 +57,26 @@ SQLite has **no adapter-specific annotations**. All generic `@db.*` annotations 
 
 Atscript types map to SQLite column types as follows:
 
-| Atscript Type       | SQLite Type                           | Notes                                                                                       |
-| ------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `string`            | `TEXT`                                |                                                                                             |
-| `number`            | `REAL`                                | `INTEGER` for primary keys (aliases `rowid`)                                                |
-| `decimal`           | `REAL`                                | Runtime value is string: the double's shortest text; a `sum` / `avg` reads with 15 digits   |
-| `boolean`           | `INTEGER`                             | Stored as `0` / `1`                                                                         |
-| arrays              | `TEXT`                                | JSON-serialized                                                                             |
-| nested objects      | flattened columns                     | `parent__child` naming convention                                                           |
-| `T \| null`         | the column of `T`                     | nullable; see [Nullable and Union Fields](/api/storage#unions)                              |
-| `@db.json` fields   | `TEXT`                                | JSON-serialized                                                                             |
-| `@db.search.vector` | `BLOB` with `sqlite-vec`, else `TEXT` | Float32 with `sqlite-vec` (since 0.1.178), else JSON; see [Vector storage](#vector-storage) |
-| `db.geoPoint`       | `TEXT`                                | JSON `[lng, lat]`; haversine-based [geo search](/search/geo-search)                         |
+| Atscript Type       | SQLite Type                           | Notes                                                                                                      |
+| ------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `string`            | `TEXT`                                |                                                                                                            |
+| `number`            | `REAL`                                | `INTEGER` for primary keys (aliases `rowid`)                                                               |
+| `decimal`           | `REAL`                                | A string: the double's shortest text — exact to 15 significant digits; see [Exact numbers](#exact-numbers) |
+| `long`              | `INTEGER`                             | A string, exact over 64 bits; `INTEGER PRIMARY KEY AUTOINCREMENT` with `@db.default.increment`             |
+| `boolean`           | `INTEGER`                             | Stored as `0` / `1`                                                                                        |
+| arrays              | `TEXT`                                | JSON-serialized                                                                                            |
+| nested objects      | flattened columns                     | `parent__child` naming convention                                                                          |
+| `T \| null`         | the column of `T`                     | nullable; see [Nullable and Union Fields](/api/storage#unions)                                             |
+| `@db.json` fields   | `TEXT`                                | JSON-serialized                                                                                            |
+| `@db.search.vector` | `BLOB` with `sqlite-vec`, else `TEXT` | Float32 with `sqlite-vec` (since 0.1.178), else JSON; see [Vector storage](#vector-storage)                |
+| `db.geoPoint`       | `TEXT`                                | JSON `[lng, lat]`; haversine-based [geo search](/search/geo-search)                                        |
+
+### Exact numbers: `decimal` and `long` {#exact-numbers}
+
+Both are strings in JS ([the shared rules](/api/tables#exact-numbers)); SQLite stores them differently:
+
+- **A `long` is an `INTEGER`**, exact over the whole 64-bit range (since 0.1.209). It is written and compared as a bigint, so filters, `$in`, sorting and [`$having`](/api/aggregation#decimal-aggregates) work by value at ±2^63. The statements that read a table or view with a `long` column read its integers as bigints (the driver's [`bigInts`](#custom-drivers) option); the adapter turns them back into the long's text, `number`s and booleans. A `sum` past 2^63 fails with `INVALID_QUERY` (`Arithmetic overflow`, a 400) instead of a 500 — SQLite checks the running total, so a sum whose final value fits can still fail when an intermediate total passes ±2^63, depending on the order rows are scanned (PostgreSQL and MySQL sum exactly); an `avg` is a decimal with 15 significant digits.
+- **A `decimal` is a `REAL`** (a double): exact to **15 significant digits**. It reads back as the double's shortest text — `"12.50"` reads `"12.5"`, `"12345678901234567.89"` reads `"12345678901234568"`. Keep values within 15 significant digits on SQLite, or use PostgreSQL / MySQL (exact `NUMERIC` / `DECIMAL`) or MongoDB (`Decimal128`) when every digit matters.
 
 ## Features
 
@@ -388,9 +396,13 @@ The `SqliteAdapter` accepts any object implementing `TSqliteDriver`. This lets y
 
 ```typescript
 interface TSqliteDriver {
-  run(sql: string, params?: unknown[]): { changes: number; lastInsertRowid: number | bigint };
-  all<T>(sql: string, params?: unknown[]): T[];
-  get<T>(sql: string, params?: unknown[]): T | null;
+  run(
+    sql: string,
+    params?: unknown[],
+    opts?: { bigInts?: boolean },
+  ): { changes: number; lastInsertRowid: number | bigint };
+  all<T>(sql: string, params?: unknown[], opts?: { bigInts?: boolean }): T[];
+  get<T>(sql: string, params?: unknown[], opts?: { bigInts?: boolean }): T | null;
   exec(sql: string): void;
   close(): void;
   /** Optional — registers a scalar SQL function; needed for calendar buckets (since 0.1.132). */
@@ -406,6 +418,8 @@ interface TSqliteDriver {
 
 When `hasVectorExt` is omitted, the adapter probes the connection by running `SELECT vec_version()` on first vector access. Set the flag explicitly to skip the probe.
 
+`opts.bigInts` (since 0.1.209) asks for every INTEGER of that statement — and a `run`'s `lastInsertRowid` — as a `bigint`. The adapter sets it on the row reads and inserts of a table or view with a [`long`](#exact-numbers) column only. better-sqlite3: `statement.safeIntegers(true)`; `node:sqlite`: `statement.setReadBigInts(true)`. A driver that ignores it reads a long beyond ±2^53 rounded.
+
 The adapter recognises [contention](#concurrency-and-transactions) by the errors your driver throws. An error whose `code` starts with `SQLITE_BUSY` (as `better-sqlite3` sets it), or whose numeric `errcode` has the primary result code `SQLITE_BUSY` (`(errcode & 0xff) === 5`, as `node:sqlite` sets it), becomes the retryable `DbError("LOCK_TIMEOUT")` (since 0.1.177). A driver that throws errors with neither property keeps them as they are, and a retry loop keyed on `retryable` never retries them.
 
 Example using Node.js built-in `node:sqlite`:
@@ -415,18 +429,21 @@ import { SqliteAdapter } from "@atscript/db-sqlite";
 import { DatabaseSync } from "node:sqlite";
 
 const nodeDb = new DatabaseSync(":memory:");
+const prepare = (sql, opts) => {
+  const stmt = nodeDb.prepare(sql);
+  stmt.setReadBigInts(opts?.bigInts === true); // exact `long` columns
+  return stmt;
+};
 const driver = {
-  run(sql, params) {
-    const stmt = nodeDb.prepare(sql);
-    return stmt.run(...(params ?? []));
+  run(sql, params, opts) {
+    const { changes, lastInsertRowid } = prepare(sql, opts).run(...(params ?? []));
+    return { changes: Number(changes), lastInsertRowid };
   },
-  all(sql, params) {
-    const stmt = nodeDb.prepare(sql);
-    return stmt.all(...(params ?? []));
+  all(sql, params, opts) {
+    return prepare(sql, opts).all(...(params ?? []));
   },
-  get(sql, params) {
-    const stmt = nodeDb.prepare(sql);
-    return stmt.get(...(params ?? [])) ?? null;
+  get(sql, params, opts) {
+    return prepare(sql, opts).get(...(params ?? [])) ?? null;
   },
   exec(sql) {
     nodeDb.exec(sql);
@@ -557,6 +574,7 @@ A [`@db.column.derived`](/api/storage#derived-columns) field (since 0.1.141) is 
 - **No database schemas** — the `@db.schema` annotation is ignored (SQLite has no schema namespaces).
 - **Vector search is opt-in via `sqlite-vec`** — see [Vector Search](#vector-search). Without the extension, `@db.search.vector` fields are stored as JSON `TEXT` and `vectorSearch()` throws.
 - **No native boolean type** — booleans are stored as `INTEGER` (`0`/`1`).
+- **`decimal` is a double** — exact to 15 significant digits (see [Exact numbers](#exact-numbers)); `long` is exact.
 - **No native array/JSON operations** — array patch operators (`$insert`, `$remove`, …) use generic [read-modify-write](/api/update-patch#read-modify-write) instead of native operations. In `updateMany` (since 0.1.182) that is one `UPDATE` per matched row, in one transaction — see [Array operators in `updateMany`](/api/update-patch#array-ops-update-many).
 - **Synchronous driver** — both `better-sqlite3` and `node:sqlite` are synchronous; the adapter wraps calls in promises for the async `BaseDbAdapter` contract.
 - **No native UUID generation** — UUIDs must be generated application-side.

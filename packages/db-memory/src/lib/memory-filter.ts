@@ -3,7 +3,9 @@ import {
   walkFilter,
   DbError,
   getPath,
+  compareExact,
   containsRelationFilter,
+  exactKey,
   forEachResolvedRelation,
   isResolvedRelationFilter,
   INTEGER_REGEX_OP,
@@ -231,6 +233,74 @@ function evalRelational(fieldValue: unknown, op: string, value: unknown): boolea
   }
 }
 
+// ── Exact kinds (decimal / long, since 0.1.209) ─────────────────────────────
+
+/**
+ * The value identity of an exact-kind leaf (`exactKey`: `"1.0"`, `"1.00"`
+ * and `1` are one value) — the leaf as it is when it is no number.
+ */
+export function exactIdentity(value: unknown): unknown {
+  return value === null || value === undefined ? value : (exactKey(value) ?? value);
+}
+
+/**
+ * {@link pathReader} of `field` — reading its value identity
+ * ({@link exactIdentity}) when `exact` lists it (an exact-kind column).
+ */
+export function exactPathReader(
+  field: string,
+  exact: ReadonlySet<string> | undefined,
+): (row: Record<string, unknown>) => unknown {
+  const read = pathReader(field);
+  return exact?.has(field) ? (row) => exactIdentity(read(row)) : read;
+}
+
+/**
+ * The comparison of a leaf on a path holding an exact kind: equality, `$in`
+ * and ranges by value ({@link exactIdentity}, `compareExact`); `null`, a
+ * `RegExp`, `$exists` and a value that is no number keep the plain rules.
+ */
+function exactComparison(
+  read: (row: Record<string, unknown>) => unknown,
+  op: string,
+  value: unknown,
+): Predicate | undefined {
+  switch (op) {
+    case "$eq":
+    case "$ne": {
+      if (value === null || value instanceof RegExp) return undefined;
+      const key = exactIdentity(value);
+      const eq = (row: Record<string, unknown>) => exactIdentity(read(row)) === key;
+      return op === "$eq" ? eq : (row) => !eq(row);
+    }
+    case "$in":
+    case "$nin": {
+      if (!Array.isArray(value)) return undefined;
+      const isIn = compileIn(value.map(exactIdentity));
+      return op === "$in"
+        ? (row) => isIn(exactIdentity(read(row)))
+        : (row) => !isIn(exactIdentity(read(row)));
+    }
+    case "$gt":
+    case "$gte":
+    case "$lt":
+    case "$lte": {
+      if (value == null) return () => false;
+      const bound = exactIdentity(value);
+      return (row) => {
+        const fieldValue = read(row);
+        if (fieldValue === undefined || fieldValue === null) return false;
+        const c = compareExact(fieldValue, bound);
+        if (Number.isNaN(c)) return evalRelational(fieldValue, op, value);
+        return op === "$gt" ? c > 0 : op === "$gte" ? c >= 0 : op === "$lt" ? c < 0 : c <= 0;
+      };
+    }
+    default: {
+      return undefined;
+    }
+  }
+}
+
 /**
  * Visitor that assembles an in-memory {@link Predicate} from a `FilterExpr`.
  *
@@ -240,7 +310,20 @@ function evalRelational(fieldValue: unknown, op: string, value: unknown): boolea
  * the leaf/composition SEMANTICS below are this adapter's own, JS-native
  * contract.
  */
-const memoryVisitor: FilterVisitor<Predicate> = {
+function memoryVisitor(exactPaths: ReadonlySet<string> | undefined): FilterVisitor<Predicate> {
+  return {
+    ...baseVisitor,
+    comparison(field, op, value): Predicate {
+      if (exactPaths?.has(field)) {
+        const exact = exactComparison(pathReader(field), op as string, value);
+        if (exact) return exact;
+      }
+      return baseVisitor.comparison(field, op, value);
+    },
+  };
+}
+
+const baseVisitor: FilterVisitor<Predicate> = {
   // A row matches iff EVERY child matches. Empty `$and` → always true
   // (vacuous truth; also how `walkFilter` normalizes an empty node).
   and(children: Predicate[]): Predicate {
@@ -360,6 +443,9 @@ export type RelationSets = ReadonlyMap<ResolvedRelationFilter, ReadonlySet<strin
 /** Loads the rows of the table an adapter serves (one snapshot per call site's choosing). */
 export type MemoryRowLoader = (adapter: BaseDbAdapter) => Promise<Record<string, unknown>[]>;
 
+/** The exact-kind paths of the table an adapter serves (see {@link buildMemoryPredicate}). */
+export type MemoryExactPathsOf = (adapter: BaseDbAdapter) => ReadonlySet<string> | undefined;
+
 /**
  * Identity of the key tuple `fields` of `row` (dot-paths read nested), or
  * `undefined` when a component is `null` / missing — a NULL key component
@@ -474,26 +560,30 @@ function relationPredicate(
 export async function prepareRelationSets(
   filter: FilterExpr | undefined,
   load: MemoryRowLoader,
+  exactPathsOf?: MemoryExactPathsOf,
 ): Promise<RelationSets | undefined> {
   if (!containsRelationFilter(filter)) {
     return undefined;
   }
   const sets = new Map<ResolvedRelationFilter, Set<string>>();
-  await prepareLevel(filter, load, sets);
+  await prepareLevel(filter, { load, exactPathsOf, sets });
   return sets;
 }
 
+/** What preparing one operation's relational predicates shares. */
+interface TPrepareContext {
+  load: MemoryRowLoader;
+  exactPathsOf?: MemoryExactPathsOf;
+  sets: Map<ResolvedRelationFilter, Set<string>>;
+}
+
 /** Prepares the predicates at one level of `filter` (and, recursively, their operands). */
-async function prepareLevel(
-  filter: unknown,
-  load: MemoryRowLoader,
-  sets: Map<ResolvedRelationFilter, Set<string>>,
-): Promise<void> {
+async function prepareLevel(filter: unknown, ctx: TPrepareContext): Promise<void> {
   const nodes: ResolvedRelationFilter[] = [];
   forEachResolvedRelation(filter, (node) => nodes.push(node), false);
   for (const node of nodes) {
-    if (!sets.has(node)) {
-      sets.set(node, await correlationSet(node, load, sets));
+    if (!ctx.sets.has(node)) {
+      ctx.sets.set(node, await correlationSet(node, ctx));
     }
   }
 }
@@ -502,24 +592,22 @@ async function prepareLevel(
 async function matchingRows(
   adapter: BaseDbAdapter,
   filter: FilterExpr | undefined,
-  load: MemoryRowLoader,
-  sets: Map<ResolvedRelationFilter, Set<string>>,
+  ctx: TPrepareContext,
 ): Promise<Record<string, unknown>[]> {
-  const rows = await load(adapter);
+  const rows = await ctx.load(adapter);
   if (!filter || Object.keys(filter).length === 0) {
     return rows;
   }
-  await prepareLevel(filter, load, sets);
-  return rows.filter(buildMemoryPredicate(filter, sets));
+  await prepareLevel(filter, ctx);
+  return rows.filter(buildMemoryPredicate(filter, ctx.sets, ctx.exactPathsOf?.(adapter)));
 }
 
 /** The source correlation tuples that have a related row matching `node`. */
 async function correlationSet(
   node: ResolvedRelationFilter,
-  load: MemoryRowLoader,
-  sets: Map<ResolvedRelationFilter, Set<string>>,
+  ctx: TPrepareContext,
 ): Promise<Set<string>> {
-  const targets = await matchingRows(node.target.adapter, node.filter, load, sets);
+  const targets = await matchingRows(node.target.adapter, node.filter, ctx);
   const result = new Set<string>();
   if (node.kind === "store") throw noJoinKeys(node);
   if (!node.junction) {
@@ -542,7 +630,7 @@ async function correlationSet(
   }
   const toTarget = junction.toTarget.map((p) => p.junction);
   const toSource = junction.toSource.map((p) => p.junction);
-  for (const row of await matchingRows(junction.adapter, junction.filter, load, sets)) {
+  for (const row of await matchingRows(junction.adapter, junction.filter, ctx)) {
     const targetKey = correlationKey(row, toTarget);
     if (targetKey === undefined || !targetKeys.has(targetKey)) continue;
     const sourceKey = correlationKey(row, toSource);
@@ -563,14 +651,23 @@ async function correlationSet(
  * since 0.1.147) needs `relationSets` — prepared internally by
  * `MemoryAdapter` from the related tables; a standalone call on such a
  * filter throws `REL_FILTER_NOT_SUPPORTED`.
+ *
+ * `exactPaths` (since 0.1.209) are the paths holding an exact kind — a
+ * `decimal` or `long`, kept as its text — compared by value: `"1.0"` equals
+ * `"1.00"`, `"9"` is less than `"10"`, at any number of digits.
  */
-export function buildMemoryPredicate(filter: FilterExpr, relationSets?: RelationSets): Predicate {
+export function buildMemoryPredicate(
+  filter: FilterExpr,
+  relationSets?: RelationSets,
+  exactPaths?: ReadonlySet<string>,
+): Predicate {
+  const own = exactPaths?.size ? memoryVisitor(exactPaths) : baseVisitor;
   const visitor: FilterVisitor<Predicate> = relationSets
     ? {
-        ...memoryVisitor,
+        ...own,
         relation: (field, op, operand) => relationPredicate(relationSets, field, op, operand),
       }
-    : memoryVisitor;
+    : own;
   const predicate = walkFilter(filter, visitor);
   return predicate ?? (() => true);
 }

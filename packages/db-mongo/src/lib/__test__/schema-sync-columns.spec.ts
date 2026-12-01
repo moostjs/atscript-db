@@ -192,9 +192,10 @@ describe("[mongo] syncColumnsImpl — @db.default literal coercion", () => {
     expect(typeof (update as any).$set.label).toBe("string");
   });
 
-  // A decimal is a string at runtime: `@db.default 10.50` / `"10.50"` is
-  // backfilled as "10.50", like an insert fills it (was the number 10.5).
-  it("keeps a decimal default as its string", async () => {
+  // A decimal default is its literal's text, never a number (was 10.5): a
+  // column of the table then stores it through its formatter — a Decimal128
+  // (typed-defaults.spec); this field is no column, so the text is written.
+  it("keeps a decimal default's text", async () => {
     const proto = pickField(table, "primitive");
     const decField: TDbFieldMeta = {
       ...proto,

@@ -169,7 +169,7 @@ export function checkAggregateExprs(
     if (!numericField(name)) {
       issues.push({
         path: "$select",
-        message: `Field "${name}" is not numeric — arithmetic needs a number field (not decimal, timestamp or text)`,
+        message: `Field "${name}" is not numeric — arithmetic needs a number field (not decimal, long, timestamp or text)`,
       });
     }
   };

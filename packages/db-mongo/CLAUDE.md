@@ -15,6 +15,7 @@ src/
     index.ts                  - Re-exports MongoAdapter, createAdapter
     mongo-adapter.ts          - MongoAdapter class: MongoDB adapter for DbSpace (CRUD, indexes, transactions)
     collection-patcher.ts     - CollectionPatcher: converts patch payloads into MongoDB aggregation pipelines
+    mongo-exact.ts            - decimal → Decimal128 / long → Int64 codec (formatValue, exactComparand, view literals)
     validate-plugins.ts       - Validator plugins for ObjectId and unique array items
     logger.ts                 - TGenericLogger interface and NoopLogger
     __test__/                 - Tests and .as fixture files

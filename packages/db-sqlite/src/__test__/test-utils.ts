@@ -7,7 +7,7 @@ import { prepareFixtures as prepare } from "@atscript/typescript/test-utils";
 import dbPlugin from "@atscript/db/plugin";
 
 import type { BetterSqlite3Driver } from "../better-sqlite3-driver";
-import type { TSqliteDriver, TSqliteRunResult } from "../types";
+import type { TSqliteDriver, TSqliteRunResult, TSqliteStatementOptions } from "../types";
 
 export async function prepareFixtures() {
   const fixturesDir = path.join(path.dirname(import.meta.url.slice(7)), "fixtures");
@@ -25,17 +25,25 @@ export class RecordingDriver implements TSqliteDriver {
   /** Every `run` / `all` / `get` statement, in order — clear with `statements.length = 0`. */
   readonly statements: string[] = [];
   constructor(protected readonly inner: BetterSqlite3Driver) {}
-  run(sql: string, params?: unknown[]): TSqliteRunResult {
+  run(sql: string, params?: unknown[], opts?: TSqliteStatementOptions): TSqliteRunResult {
     this.statements.push(sql);
-    return this.inner.run(sql, params);
+    return this.inner.run(sql, params, opts);
   }
-  all<T = Record<string, unknown>>(sql: string, params?: unknown[]): T[] {
+  all<T = Record<string, unknown>>(
+    sql: string,
+    params?: unknown[],
+    opts?: TSqliteStatementOptions,
+  ): T[] {
     this.statements.push(sql);
-    return this.inner.all<T>(sql, params);
+    return this.inner.all<T>(sql, params, opts);
   }
-  get<T = Record<string, unknown>>(sql: string, params?: unknown[]): T | null {
+  get<T = Record<string, unknown>>(
+    sql: string,
+    params?: unknown[],
+    opts?: TSqliteStatementOptions,
+  ): T | null {
     this.statements.push(sql);
-    return this.inner.get<T>(sql, params);
+    return this.inner.get<T>(sql, params, opts);
   }
   exec(sql: string): void {
     this.execs.push(sql);

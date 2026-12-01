@@ -54,7 +54,11 @@ export interface TMongoSchemaSyncHost {
     >;
     readonly flatMap: ReadonlyMap<string, TAtscriptAnnotatedType>;
     readonly isExternal?: boolean;
-    getMetadata(): { documentPath(path: string): string };
+    getMetadata(): {
+      documentPath(path: string): string;
+      /** Per-column write formatters (physical name → fn) — a default is backfilled in its storage form. */
+      readonly toStorageFormatters?: ReadonlyMap<string, (value: unknown) => unknown>;
+    };
   };
   readonly _mongoIndexes: ReadonlyMap<string, TMongoIndex>;
   /** A field's `@db.column.collate` (physical or logical path); see {@link indexCollation}. */
@@ -335,7 +339,7 @@ export async function syncColumnsImpl(
   // stores nothing on a document adapter and schema sync leaves it out of
   // the diff — `TableMetadata.columnDescriptors`.)
   for (const field of diff.added) {
-    const value = resolveSyncDefault(field);
+    const value = resolveSyncDefault(host, field);
     if (value !== undefined) {
       await defaultBackfill(host, field.path, value);
     }
@@ -476,7 +480,7 @@ function pathCrossesArray(host: TMongoSchemaSyncHost, logicalPath: string): bool
 }
 
 /** Resolves a field's default value for bulk $set during column sync. */
-function resolveSyncDefault(field: TDbFieldMeta): unknown {
+function resolveSyncDefault(host: TMongoSchemaSyncHost, field: TDbFieldMeta): unknown {
   if (!field.defaultValue) {
     // No @db.default.* — leave existing docs alone. For optional fields this
     // matches Mongo's "missing = absent" semantics; for required fields the
@@ -485,9 +489,11 @@ function resolveSyncDefault(field: TDbFieldMeta): unknown {
     return undefined;
   }
   if (field.defaultValue.kind === "value") {
-    // The insert path's coercion, so backfilled values match what new
-    // inserts would produce (a decimal stays its string).
-    return parseDefaultLiteral(field.designType, field.defaultValue.value);
+    // The insert path's coercion and storage form, so backfilled values match
+    // what new inserts store (a decimal a `Decimal128`, a long an Int64).
+    const value = parseDefaultLiteral(field.designType, field.defaultValue.value);
+    const toStorage = host._table.getMetadata().toStorageFormatters?.get(field.physicalName);
+    return toStorage ? toStorage(value) : value;
   }
   // Function defaults (increment, uuid, now) can't be bulk-applied retroactively
   return undefined;
@@ -930,12 +936,12 @@ function bsonPresentTypes(designType?: string): string | string[] {
       // ObjectId. Match both so neither representation escapes the constraint.
       return ["objectId", "string"];
     case "number":
-      // The "number" alias matches int, long, double, and decimal.
-      return "number";
     case "decimal":
-      // A decimal is stored as its text (until 0.1.207 this was "number",
-      // which matched no stored value: the index held no row, enforced nothing).
-      return "string";
+    case "long":
+      // The "number" alias matches int, long, double, and decimal: a decimal
+      // is a Decimal128, a long an Int64 (since 0.1.209 — in 0.1.207–0.1.208
+      // a decimal was stored as its text, and this was "string").
+      return "number";
     case "boolean":
       return "bool";
     default:

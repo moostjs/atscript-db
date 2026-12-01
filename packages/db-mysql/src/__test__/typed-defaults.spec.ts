@@ -24,7 +24,7 @@ describe("MysqlAdapter — typed @db.default literals", () => {
       .map((c) => c.sql)
       .find((s) => s.startsWith("CREATE TABLE"));
     expect(create).toMatchInlineSnapshot(
-      `"CREATE TABLE IF NOT EXISTS \`typed_defaults\` (\`id\` DOUBLE PRIMARY KEY, \`attempts\` INT NOT NULL DEFAULT 0, \`delta\` DOUBLE NOT NULL DEFAULT -1.5, \`enabled\` TINYINT(1) NOT NULL DEFAULT 1, \`archived\` TINYINT(1) NOT NULL DEFAULT 0, \`status\` VARCHAR(255) NOT NULL DEFAULT 'active', \`price\` DECIMAL(10,2) NOT NULL DEFAULT 10.5) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"`,
+      `"CREATE TABLE IF NOT EXISTS \`typed_defaults\` (\`id\` DOUBLE PRIMARY KEY, \`attempts\` INT NOT NULL DEFAULT 0, \`delta\` DOUBLE NOT NULL DEFAULT -1.5, \`enabled\` TINYINT(1) NOT NULL DEFAULT 1, \`archived\` TINYINT(1) NOT NULL DEFAULT 0, \`status\` VARCHAR(255) NOT NULL DEFAULT 'active', \`price\` DECIMAL(10,2) NOT NULL DEFAULT 10.50) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"`,
     );
   });
 });

@@ -127,8 +127,8 @@ describe("MongoDB views — join kinds", () => {
   it("aggregates over a left join (count of a field skips unmatched rows)", async () => {
     expect(await rows(fx.MvCustomerOrders, { city: 1 })).toEqual([
       { city: "Lyon", orders: 1, total: 7, customers: 1 },
-      // $sum over no values is 0 on MongoDB (SQL: NULL)
-      { city: "Nowhere", orders: 0, total: 0, customers: 1 },
+      // a sum over no values is NULL, as in SQL (since 0.1.209; before: 0)
+      { city: "Nowhere", orders: 0, total: null, customers: 1 },
       { city: "Paris", orders: 1, total: 10, customers: 2 },
     ]);
   });

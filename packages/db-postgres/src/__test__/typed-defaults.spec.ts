@@ -24,7 +24,7 @@ describe("PostgresAdapter — typed @db.default literals", () => {
       .map((c) => c.sql)
       .find((s) => s.startsWith("CREATE TABLE"));
     expect(create).toMatchInlineSnapshot(
-      `"CREATE TABLE IF NOT EXISTS "typed_defaults" ("id" DOUBLE PRECISION PRIMARY KEY, "attempts" INTEGER NOT NULL DEFAULT 0, "delta" DOUBLE PRECISION NOT NULL DEFAULT -1.5, "enabled" BOOLEAN NOT NULL DEFAULT true, "archived" BOOLEAN NOT NULL DEFAULT false, "status" VARCHAR(255) NOT NULL DEFAULT 'active', "price" NUMERIC(10,2) NOT NULL DEFAULT 10.5)"`,
+      `"CREATE TABLE IF NOT EXISTS "typed_defaults" ("id" DOUBLE PRECISION PRIMARY KEY, "attempts" INTEGER NOT NULL DEFAULT 0, "delta" DOUBLE PRECISION NOT NULL DEFAULT -1.5, "enabled" BOOLEAN NOT NULL DEFAULT true, "archived" BOOLEAN NOT NULL DEFAULT false, "status" VARCHAR(255) NOT NULL DEFAULT 'active', "price" NUMERIC(10,2) NOT NULL DEFAULT 10.50)"`,
     );
   });
 });

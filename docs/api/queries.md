@@ -207,6 +207,7 @@ await tasks.findMany({ filter: { priority: { $gte: "high" } } });
 | `number`                                    | a number or a numeric string (`5`, `"5"`, `"-1.5"`, `"1e3"`)                                                          |
 | an integer field (below)                    | a whole number or an integer string (`5`, `"5"`) — not `5.5`. Timestamps are epoch milliseconds, not ISO date strings |
 | `decimal`                                   | a number or a numeric string (`"12.50"`)                                                                              |
+| `long`                                      | a safe-integer number, a bigint, or integer text within the signed 64-bit range (`5`, `"9223372036854775807"`)        |
 | `boolean`                                   | `true` / `false`, `0` / `1`                                                                                           |
 | `string`, every `string.*`, string literals | a string, number or boolean                                                                                           |
 | a union (`number \| boolean`)               | what any member accepts                                                                                               |
@@ -217,11 +218,13 @@ await tasks.findMany({ filter: { priority: { $gte: "high" } } });
 - **Always accepted:** `null` (`{ f: null }`, `{ f: { $ne: null } }`) and class instances such as `Date` or a MongoDB `ObjectId`.
 - **Never checked:** `@db.json` fields and their contents, nested-object parents, `db.geoPoint` and `$exists` (a boolean, see [Existence](#existence)).
 - **Literal unions are checked by their primitive type**, not by membership: `{ status: "unknown" }` on `'open' | 'closed'` is valid and matches nothing.
-- **`$regex`** (and a bare `RegExp` value) needs a field that holds strings — or an integer field, which matches the number's decimal text — and a string or `RegExp` pattern. A float, decimal or timestamp field is refused.
-- **Accepted values are passed on unchanged.** A numeric string compares as a number on the SQL adapters but matches nothing on MongoDB and memory, which compare types strictly — pass values of the declared type.
+- **`$regex`** (and a bare `RegExp` value) needs a field that holds strings — or an integer field, which matches the number's decimal text — and a string or `RegExp` pattern. A float, decimal, long or timestamp field is refused.
+- **A numeric string on a `number` field is a number** (since 0.1.209): `{ score: "5" }` and `{ score: { $in: ["1", "2.5"] } }` compare as numbers on every adapter — MongoDB and memory matched nothing before, as they compare types strictly. An unquoted URL literal a double cannot hold (`score=12345678901234567`) arrives as text and is converted the same way.
+- **`decimal` and `long` comparands are text** (since 0.1.209): a number is written out (`1.5` → `"1.5"`), a `long` is made canonical (`5`, `5n` and `" +05"` all become `"5"`), a decimal string is passed as written. Every adapter compares them **by value**, never as text: `"10" > "9"`, and `"1.0"` equals `"1.00"`. See [Exact numbers](/api/tables#exact-numbers).
+- **`long` refuses** a fractional or out-of-range value, a number beyond 2^53 (already rounded) and `$regex`.
 - **PostgreSQL checks integer ranges.** A whole number outside the range of its `SMALLINT`, `INTEGER` or `BIGINT` column passes this check, and PostgreSQL refuses it with `INVALID_QUERY` (`Numeric value out of range`; since 0.1.195).
 
-The same check covers view columns (aggregates and [computed columns](/views/computed-columns), by their declared type), `$having` (aggregate aliases: numbers, counts: integers; `min` / `max`: the source field's type; [calendar-bucket](/api/calendar-buckets) labels: strings), the operands of [relational filters](#relational-filters) (the path is prefixed with the relation, `issues.severity`) and the filters of `updateMany` / `deleteMany`. An unknown or unfilterable field keeps its own error (see [Nested Field Filters](#nested-field-filters)).
+The same check covers view columns (aggregates and [computed columns](/views/computed-columns), by their declared type), `$having` (aggregate aliases: numbers, counts: integers; `min` / `max` / `first` / `last`: the source field's type; `sum` / `avg` of a decimal or long: a decimal, `sum` of a long: a long; [calendar-bucket](/api/calendar-buckets) labels: strings), the operands of [relational filters](#relational-filters) (the path is prefixed with the relation, `issues.severity`) and the filters of `updateMany` / `deleteMany`. An unknown or unfilterable field keeps its own error (see [Nested Field Filters](#nested-field-filters)).
 
 ## Logical Operators
 

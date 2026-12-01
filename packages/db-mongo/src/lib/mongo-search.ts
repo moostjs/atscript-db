@@ -749,7 +749,12 @@ function buildVectorSearchPlan(
 /** Comparison operators `$vectorSearch.filter` evaluates like `$match`. */
 const VECTOR_FILTER_OPS = new Set(["$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin"]);
 
-/** A value `$vectorSearch.filter` compares like `$match` (no `null`, arrays, regexes). */
+/**
+ * A value `$vectorSearch.filter` compares like `$match` (no `null`, arrays,
+ * regexes): a `long`'s Int64 included (since 0.1.209); a `decimal`'s
+ * `Decimal128` is no type the vector index filters on — such a condition
+ * runs after the search.
+ */
 function isVectorFilterValue(value: unknown): boolean {
   switch (typeof value) {
     case "string":
@@ -758,7 +763,11 @@ function isVectorFilterValue(value: unknown): boolean {
     case "number":
       return Number.isFinite(value);
     case "object":
-      return (value instanceof Date && !Number.isNaN(value.getTime())) || value instanceof ObjectId;
+      return (
+        (value instanceof Date && !Number.isNaN(value.getTime())) ||
+        value instanceof ObjectId ||
+        (value as { _bsontype?: unknown } | null)?._bsontype === "Long"
+      );
     default:
       return false;
   }

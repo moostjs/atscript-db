@@ -613,13 +613,26 @@ export function defineAggregateExprCases(name: string, table: () => TAggregateEx
         $rowOrder: { id: 1 },
         $sort: { ticketId: 1 },
       });
-      expect(rows).toEqual([
+      // A decimal reads as the engine's text — the column's scale on PostgreSQL /
+      // MySQL ("3.50"), the shortest text on SQLite ("3.5") — so compare by value.
+      const byValue = (v: unknown) => {
+        if (v !== null) expect(typeof v).toBe("string");
+        return v === null ? null : Number(v);
+      };
+      expect(
+        rows.map((row) => ({
+          ...row,
+          costMin: byValue(row.costMin),
+          costMax: byValue(row.costMax),
+          costLast: byValue(row.costLast),
+        })),
+      ).toEqual([
         {
           ticketId: 1,
           flagMin: false,
           flagMax: true,
-          costMin: "1.25",
-          costMax: "3.5",
+          costMin: 1.25,
+          costMax: 3.5,
           flagFirst: true,
           costLast: null,
         },
@@ -627,19 +640,19 @@ export function defineAggregateExprCases(name: string, table: () => TAggregateEx
           ticketId: 2,
           flagMin: false,
           flagMax: true,
-          costMin: "6.25",
-          costMax: "7.5",
+          costMin: 6.25,
+          costMax: 7.5,
           flagFirst: false,
-          costLast: "6.25",
+          costLast: 6.25,
         },
         {
           ticketId: 3,
           flagMin: false,
           flagMax: false,
-          costMin: "9",
-          costMax: "9",
+          costMin: 9,
+          costMax: 9,
           flagFirst: false,
-          costLast: "9",
+          costLast: 9,
         },
       ]);
     });
@@ -755,9 +768,9 @@ export interface TLedgerTotalsView {
  * The decimal aggregate cases (since 0.1.207): `sum` / `avg` / `min` / `max` of
  * a decimal are exact decimal strings on every adapter (SQLite, whose decimal
  * is a REAL, to 15 significant digits), never in exponent notation, `min` /
- * `max` compare numerically, a `$having` comparand of a numeric alias may be
- * a numeric string and compares by value — a `first` / `last` of a decimal
- * with the stored value's text. `ledger` returns the `AeLedger` table once
+ * `max` compare numerically, a `$having` comparand of a decimal alias may be
+ * a number or numeric text and compares by value (since 0.1.209, the
+ * comparand reaches the adapter as text — its `exactComparand` hook). `ledger` returns the `AeLedger` table once
  * {@link LEDGER_ROWS} are inserted; `totals` the `AeLedgerTotals` aggregation
  * view, on an adapter that has views.
  */
@@ -817,7 +830,7 @@ export function defineDecimalAggregateCases(
       expect(await having({ mean: { $in: ["9.5", "0.000000025"] } })).toEqual(["b", "f"]);
     });
 
-    it("$having: a first / last of a decimal compares with the stored value's text", async () => {
+    it("$having: a first / last of a decimal compares with the comparand's text", async () => {
       const having = async ($having: Record<string, unknown>) =>
         groupsOf(
           await run({
@@ -852,15 +865,27 @@ export function defineDecimalAggregateCases(
           $select: [
             { $fn: "min", $field: "total", $as: "low" },
             { $fn: "max", $field: "total", $as: "high" },
-            { $fn: "sum", $field: "total", $as: "all" },
             { $fn: "count", $field: "*", $where: { total: { $gt: "5" } }, $as: "big" },
           ],
         },
         withoutF,
       );
-      expect(decimalRows(rows, "big", ["low", "high", "all"])).toEqual([
-        [2, "0.1", "1234567890123.46", "1234567890142.86"],
-      ]);
+      expect(decimalRows(rows, "big", ["low", "high"])).toEqual([[2, "0.1", "1234567890123.46"]]);
+    });
+
+    // Why: an inner sum / avg of a decimal is exact text, no number — an outer sum, avg or
+    // arithmetic over it would run in doubles, so it is refused (uniqu `resolveNested`, 0.1.209).
+    it("two-level: an outer sum / avg / expression over an inner decimal sum is refused", async () => {
+      const from = { $groupBy: ["grp"], $select: ["grp", sum] };
+      for (const outer of [
+        { $fn: "sum", $field: "total", $as: "all" },
+        { $fn: "avg", $field: "total", $as: "all" },
+        { $fn: "max", $expr: arith("*", "total", 2), $as: "all" },
+      ]) {
+        await expect(run({ $from: from, $groupBy: [], $select: [outer] })).rejects.toMatchObject({
+          code: "INVALID_QUERY",
+        });
+      }
     });
 
     it("two-level: a condition on an inner decimal column compares by value", async () => {

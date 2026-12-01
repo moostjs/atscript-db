@@ -15,3 +15,6 @@ export type {
   THostComputeContext,
   THostComputeFn,
 } from "./query/host-select";
+// Exact kinds (`decimal`, `long`; since 0.1.209): canonical long text, value identity and order.
+export { canonicalLong, compareExact, exactKey, toDecimalString } from "./shared/exact";
+export type { TExactKind } from "./shared/exact";

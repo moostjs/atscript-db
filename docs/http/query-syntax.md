@@ -355,7 +355,7 @@ See [Relations & Search in URLs](./advanced) for details on `$with`, `$search`, 
 
 A URL value gets its type from how it is written, not from your `.as` schema:
 
-- **Numbers** — an unquoted number is a number: `priority=3` is `3`. Quoted, it is a string: `priority='3'` is `"3"`
+- **Numbers** — an unquoted number is a number: `priority=3` is `3`. Quoted, it is a string: `priority='3'` is `"3"`. An unquoted literal a JS number cannot hold exactly — an integer beyond 2^53 (`id=9007199254740993`), a fraction a double would change — stays its text, so a `long` or `decimal` filter is exact; on a `number` field the server converts it to a number (`@uniqu/url` 0.3)
 - **Booleans** — `completed=true` is `true`, `completed=false` is `false`
 - **Null** — `assigneeId=null` is `null`
 - **Strings** — any other value, bare or quoted: `status=active`, `name='json-w1'`
@@ -376,7 +376,8 @@ The server then checks every value against the field's type (since 0.1.147, see 
 }
 ```
 
-- A quoted number on a number field (`priority='3'`) and an unquoted one on a string field (`code=123`) are accepted. MongoDB and the memory adapter compare types strictly, so they match only the form that fits the field — write numbers bare and quote numeric strings.
+- A quoted number on a number field (`priority='3'`) is a number filter on every adapter (since 0.1.209; MongoDB and memory matched nothing before), and an unquoted one on a string field (`code=123`) is accepted.
+- `decimal` and `long` fields take numbers bare or quoted (`price>'12.50'`, `big=9223372036854775807`) and compare them by value — see [Exact numbers](/api/tables#exact-numbers). A long takes whole numbers within the 64-bit range only: `big=1.5` is a 400.
 - Timestamps (`number.timestamp`) take epoch milliseconds: `createdAt>=1767225600000`. An ISO date (`createdAt>='2026-01-01'`) is a 400.
 - Integer fields (`number.int`, timestamps, auto-increment ids, a view's count column) take whole numbers: `qty>5.5` is a 400.
 - Boolean fields take `true`, `false`, `0` or `1`.

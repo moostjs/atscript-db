@@ -115,7 +115,7 @@ export class AsJsonValueHelpController<
     //    Only build/apply when a filter is actually present (mirrors the old
     //    guard and keeps the no-filter path allocation-free).
     if (controls.filter && Object.keys(controls.filter).length > 0) {
-      const predicate = buildMemoryPredicate(controls.filter);
+      const predicate = buildMemoryPredicate(controls.filter, undefined, this.exactFields);
       rows = rows.filter((row) => predicate(row as Record<string, unknown>));
     }
 
@@ -130,6 +130,7 @@ export class AsJsonValueHelpController<
         undefined,
         undefined,
         controls.controls.$nulls,
+        this.exactFields,
       ) as DataType[];
     }
 

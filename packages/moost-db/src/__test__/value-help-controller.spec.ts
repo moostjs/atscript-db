@@ -386,3 +386,53 @@ describe("AsJsonValueHelpController — regression guards after the engine swap"
     expect(result).toEqual([STATUSES[2]]);
   });
 });
+
+describe("AsJsonValueHelpController — exact kinds (since 0.1.209)", () => {
+  // Why: a decimal / long column of a static list is text in JS — sorted and compared as text,
+  // "10" would precede "9" and "1.0" would differ from "1.00"; they go by value instead.
+  it("sorts and filters decimal / long props by value", async () => {
+    const type = makeValueHelpType({
+      props: {
+        id: { designType: "string", annotations: { "meta.id": true } },
+        rate: { designType: "decimal" },
+        big: { designType: "long" },
+      },
+    });
+    const rows = [
+      { id: "a", rate: "10", big: "9007199254740993" },
+      { id: "b", rate: "9.5", big: "10" },
+      { id: "c", rate: "1.00", big: "9" },
+    ];
+    const ctrl = new AsJsonValueHelpController<typeof type, any>(type, rows, makeApp());
+    const sorted = await callQuery(ctrl, {}, { $sort: { rate: 1 } });
+    expect(sorted.data.map((r) => r.id)).toEqual(["c", "b", "a"]);
+    const longs = await callQuery(ctrl, { big: { $gt: "9" } }, { $sort: { big: -1 } });
+    expect(longs.data.map((r) => r.id)).toEqual(["a", "b"]);
+    const eq = await callQuery(ctrl, { rate: "1" });
+    expect(eq.data.map((r) => r.id)).toEqual(["c"]);
+  });
+
+  // Why: /one applies the scope overlay in memory too — compared as text, "100000.5" < "2000"
+  // let an out-of-scope row through a range overlay that /query (by value) keeps out.
+  it("the /one scope overlay compares decimal / long props by value", async () => {
+    const type = makeValueHelpType({
+      props: {
+        id: { designType: "string", annotations: { "meta.id": true } },
+        rate: { designType: "decimal" },
+      },
+    });
+    class Scoped extends AsJsonValueHelpController<typeof type, any> {
+      protected override transformFilter(filter: any) {
+        return { $and: [filter, { rate: { $lt: "2000" } }] } as any;
+      }
+    }
+    const rows = [
+      { id: "big", rate: "100000.5" },
+      { id: "small", rate: "99.5" },
+    ];
+    const ctrl = new Scoped(type, rows, makeApp());
+    expect(((await ctrl.runGetOne("big")) as HttpError).body.statusCode).toBe(404);
+    expect(await ctrl.runGetOne("small")).toEqual(rows[1]);
+    expect(((await ctrl.runQuery("")) as any[]).map((r) => r.id)).toEqual(["small"]);
+  });
+});

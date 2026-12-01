@@ -269,6 +269,20 @@ export interface TFieldMeta {
    */
   writeOnly?: boolean;
   /**
+   * Present (true) when the field is read, never written, through this
+   * endpoint (since 0.1.209) — the counterpart of {@link writeOnly}. The
+   * server marks every field not in the model's write model: a
+   * `@db.column.derived` field, a `@db.compute` or `@db.compute.host` view
+   * field, and a `@db.view.writable` view's own fields (join columns,
+   * computed fields); a permission overlay may mark more. A write payload
+   * carrying it is accepted and the key is dropped (a field operator —
+   * `$inc` / `$mul` — on a derived column is a 400). UIs render it read-only
+   * and never send it. `derived` / `computed` / `hostComputed` say why.
+   * A read-only endpoint marks the same fields, not every field — its
+   * `crud` already says it takes no writes.
+   */
+  readOnly?: true;
+  /**
    * Present (true) when the field is index-backed (explicit `@db.index*`,
    * primary key or unique field). Advisory only — a hint for UIs that want to
    * steer users toward cheap sort keys; it never affects whether a `$sort`
@@ -291,16 +305,15 @@ export interface TFieldMeta {
   numeric?: true;
   /**
    * Present (true) when the field is a `@db.column.derived` column: its value
-   * is computed from a `@db.json` field of the same row and is never written
-   * — a write payload carrying it is accepted and the key is dropped. UIs
-   * render it read-only. Since 0.1.141.
+   * is computed from a `@db.json` field of the same row — why it is
+   * {@link readOnly} (since 0.1.209). Since 0.1.141.
    */
   derived?: true;
   /**
    * Present (true) when the field is a computed view column (`@db.compute`):
    * its value is arithmetic over other fields of the view, evaluated by the
-   * database. Advisory — sorting / filtering follow `sortable` / `filterable`.
-   * Since 0.1.147.
+   * database — why it is {@link readOnly} (since 0.1.209). Sorting /
+   * filtering follow `sortable` / `filterable`. Since 0.1.147.
    */
   computed?: true;
   /**
@@ -313,8 +326,9 @@ export interface TFieldMeta {
    * Present (true) for a view's host-computed field (`@db.compute.host`): no
    * column — the host serving the view fills it after each read. Name it in
    * `$select` to receive it; it is never filterable, sortable or groupable
-   * (`FIELD_HOST_COMPUTED`). Its definition is in `type`, where
-   * `db.compute.host` lists the fields it reads. Since 0.1.205.
+   * (`FIELD_HOST_COMPUTED`), and it is {@link readOnly} (since 0.1.209).
+   * Its definition is in `type`, where `db.compute.host` lists the fields it
+   * reads. Since 0.1.205.
    */
   hostComputed?: true;
 }
@@ -992,8 +1006,11 @@ export interface TDbFieldMeta {
 // ── Value Formatters ─────────────────────────────────────────────────────
 
 export interface TValueFormatterPair {
-  /** Converts a JS value to storage representation (write + filter paths). */
-  toStorage: (value: unknown) => unknown;
+  /**
+   * Converts a JS value to storage representation (write + filter paths).
+   * Optional since 0.1.209: a read-only pair leaves writes as they are.
+   */
+  toStorage?: (value: unknown) => unknown;
   /** Converts a storage value back to JS representation (read path). */
   fromStorage: (value: unknown) => unknown;
 }

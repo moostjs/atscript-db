@@ -52,15 +52,15 @@ The **inner columns** are every inner `$groupBy` key (selected or not) and every
 
 The inner level is checked exactly like a standalone grouped query — field visibility and capabilities, `@db.writeOnly`, encryption, [strict dimensions / measures](./aggregation#dimensions-and-measures-strict-mode), quantity references. Then both levels are resolved, and the outer level must read inner columns only. Strict mode does not apply to the outer level: its columns are inner results, not table fields. Over HTTP, an outer condition or order on an inner `$groupBy` field still meets that field's [filter / sort policy](/http/permissions#aggregates).
 
-| Mistake                                                                         | Error (`INVALID_QUERY`, entry `code`)                 |
-| ------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| A `$from` inside `$from`                                                        | `AGG_NESTED_DEPTH`                                    |
-| A control that is not valid at its level, or a `$from` that is not an object    | `AGG_NESTED_CONTROL`                                  |
-| An inner level without `$groupBy`                                               | `AGG_NESTED_UNGROUPED`                                |
-| Two inner (or outer result) columns with one name                               | `AGG_NESTED_DUPLICATE_COLUMN`                         |
-| An outer name that is not an inner column — a table field included              | `AGG_NESTED_UNKNOWN_COLUMN`                           |
-| An outer `sum` / `avg` / expression / bucket over a column that holds no number | `AGG_NESTED_NOT_NUMERIC`                              |
-| An outer bucket over an inner column that holds no timestamp                    | `Cannot bucket "x" — not a timestamp column of $from` |
+| Mistake                                                                                                                                                                | Error (`INVALID_QUERY`, entry `code`)                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| A `$from` inside `$from`                                                                                                                                               | `AGG_NESTED_DEPTH`                                    |
+| A control that is not valid at its level, or a `$from` that is not an object                                                                                           | `AGG_NESTED_CONTROL`                                  |
+| An inner level without `$groupBy`                                                                                                                                      | `AGG_NESTED_UNGROUPED`                                |
+| Two inner (or outer result) columns with one name                                                                                                                      | `AGG_NESTED_DUPLICATE_COLUMN`                         |
+| An outer name that is not an inner column — a table field included                                                                                                     | `AGG_NESTED_UNKNOWN_COLUMN`                           |
+| An outer `sum` / `avg` / expression / bucket over a column that holds no number — an inner `sum` / `avg` of a `decimal` or `long` included (exact text, since 0.1.209) | `AGG_NESTED_NOT_NUMERIC`                              |
+| An outer bucket over an inner column that holds no timestamp                                                                                                           | `Cannot bucket "x" — not a timestamp column of $from` |
 
 `$from` anywhere but an aggregate query — `findMany`, `count`, `/pages`, a `$with` relation, a [query target](/http/query-targets) — is rejected, never ignored. An adapter without two-level aggregates answers `AGG_NESTED_NOT_SUPPORTED` (HTTP 400); [`/meta.nestedAggregates`](/http/crud#get-meta) says whether an endpoint takes them.
 
@@ -83,7 +83,7 @@ const spend = await orders.aggregate({
 spend[0].avgSpent; // number
 ```
 
-A query built at run time — a value typed `NestedAggregateQuery`, or an inner level kept in a variable typed `AggregateStage` — is passed with a cast (`orders.aggregate(query as never)`), and its rows are `Record<string, unknown>`. An inner `sum` over a `decimal` is a [decimal](./aggregation#decimal-aggregates) column: an outer `min` / `max` / `first` / `last` over it reads back as a decimal string. Its type is `string`, so an outer `sum` / `avg` over it does not compile; cast the query if you need it — it runs, and answers a decimal string too.
+A query built at run time — a value typed `NestedAggregateQuery`, or an inner level kept in a variable typed `AggregateStage` — is passed with a cast (`orders.aggregate(query as never)`), and its rows are `Record<string, unknown>`. An inner `sum` / `avg` over a `decimal` or `long` is an [exact](./aggregation#decimal-aggregates) column: an outer `min` / `max` / `first` / `last` over it reads back as its text and compares by value. It holds no number, so an outer `sum` / `avg` / expression over it does not compile and is refused at run time (`AGG_NESTED_NOT_NUMERIC`, since 0.1.209 — it ran in doubles before); aggregate the table rows in one level instead.
 
 The two-level types are exported by `@atscript/db` and `@atscript/db/agg`, so you need no import from the query-language package:
 

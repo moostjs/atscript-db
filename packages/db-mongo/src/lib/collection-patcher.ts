@@ -336,7 +336,12 @@ export class CollectionPatcher {
       const flatType = this.collection.flatMap.get(key);
       const topLevelArray = flatType?.metadata?.get("db.__topLevelArray") as boolean | undefined;
       const isObjectValue = typeof value === "object" && value !== null && !Array.isArray(value);
-      if (isObjectValue && topLevelArray && !flatType?.metadata?.has("db.json")) {
+      if (
+        isObjectValue &&
+        topLevelArray &&
+        !flatType?.metadata?.has("db.json") &&
+        !isGeoJsonPoint(value)
+      ) {
         this.parseArrayPatch(key, value, flatType!);
       } else if (isObjectValue && this.collection.mergePaths.has(key)) {
         this.flattenPayload(value, key);
@@ -377,7 +382,12 @@ export class CollectionPatcher {
       // An array operator on an array of this object (since 0.1.180; before,
       // the operator object itself was stored as the field's value)
       const childFlatType = this.collection.flatMap.get(childKey);
-      if (childIsObject && !propIsJson && childFlatType?.metadata?.get("db.__topLevelArray")) {
+      if (
+        childIsObject &&
+        !propIsJson &&
+        childFlatType?.metadata?.get("db.__topLevelArray") &&
+        !isGeoJsonPoint(childValue)
+      ) {
         this.parseArrayPatch(childKey, childValue, childFlatType);
         continue;
       }
@@ -683,10 +693,27 @@ export class CollectionPatcher {
 /**
  * Whether a plain-object patch value replaces the stored object instead of
  * merging into it: a `@db.json` object, or a union of objects / `T | null`
- * whose member may switch (since 0.1.155). A field the patcher cannot type
- * (e.g. under a `@db.column` name) keeps the merge.
+ * whose member may switch (since 0.1.155); a `db.geoPoint` in its GeoJSON
+ * storage form (since 0.1.209 — it may replace a stored coordinate pair). A
+ * field the patcher cannot type (e.g. under a `@db.column` name) keeps the
+ * merge.
  */
 function replacesWhole(value: unknown, type: TAtscriptAnnotatedType | undefined): boolean {
+  if (isGeoJsonPoint(value)) return true;
   if (!type || !isPlainObject(value)) return false;
   return type.metadata?.has("db.json") || type.type.kind === "union";
+}
+
+/**
+ * A `db.geoPoint` as the adapter's formatter stores it — a GeoJSON Point:
+ * one value, never an array patch (since 0.1.209; before, a patched point was
+ * read as an operator object without operators, and nothing was written).
+ */
+function isGeoJsonPoint(value: unknown): boolean {
+  return (
+    isPlainObject(value) &&
+    value.type === "Point" &&
+    Array.isArray(value.coordinates) &&
+    Object.keys(value).length === 2
+  );
 }

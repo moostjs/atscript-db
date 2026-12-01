@@ -98,7 +98,7 @@ The database layer never sends a host field to the adapter: a `$select` naming o
 
 | Where                           | What                                                                                                                                                                                   |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fields[name]`                  | `{ sortable: false, filterable: false, hostComputed: true }` — a UI shows the column, never a sort or filter on it                                                                     |
+| `fields[name]`                  | `{ sortable: false, filterable: false, hostComputed: true, readOnly: true }` — a UI shows the column, never a sort or filter on it, and never sends it (`readOnly` since 0.1.209)      |
 | `type` — the field's `metadata` | `"db.compute.host": ["ownerId"]` — the input list (`[]` for a bare marker), so any host knows what to read; display annotations (`meta.label`, `db.amount.currency`, …) travel with it |
 
 A `@db.compute` column is served as `"db.compute": true` (the expression stays on the server). A host field whose input is hidden from the caller is left out of `fields` and `type` alike, so the served input list never names a hidden field.

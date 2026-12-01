@@ -369,18 +369,23 @@ describe("/meta serves one type: the view", () => {
     }
   });
 
-  it("the view's own fields carry @meta.readonly, with their compute markers", async () => {
+  // Why: the write model is served once, as `fields[p].readOnly` (since 0.1.209) — the served
+  // type keeps the declared metadata only (no injected `@meta.readonly`).
+  it("the view's own fields are readOnly in fields, and the served type carries no injected @meta.readonly", async () => {
     const { send, tickets } = await boot();
-    const props = propsOf((await send("GET", `${tickets}/meta`)).body);
-    expect(props.ownerName.metadata).toMatchObject({
-      "meta.label": "Owner name",
-      "meta.readonly": true,
-    });
-    expect(props.remaining.metadata).toMatchObject({ "db.compute": true, "meta.readonly": true });
-    expect(props.unread.metadata).toMatchObject({
-      "db.compute.host": ["id"],
-      "meta.readonly": true,
-    });
+    const meta = (await send("GET", `${tickets}/meta`)).body as TMetaResponse;
+    const props = propsOf(meta);
+    expect(props.ownerName.metadata["meta.label"]).toBe("Owner name");
+    expect(props.remaining.metadata["db.compute"]).toBe(true);
+    expect(props.unread.metadata["db.compute.host"]).toEqual(["id"]);
+    for (const name of ["ownerName", "remaining", "unread"]) {
+      expect(props[name].metadata["meta.readonly"]).toBeUndefined();
+      expect(meta.fields[name]?.readOnly, name).toBe(true);
+    }
+    // the table's own (inherited) fields stay writable
+    for (const name of ["id", "code", "title", "ownerId", "version"]) {
+      expect(meta.fields[name]?.readOnly, name).toBeUndefined();
+    }
   });
 
   it("crud lists the writes, identity and versionColumn are the table's, relations are present", async () => {
@@ -393,8 +398,17 @@ describe("/meta serves one type: the view", () => {
     expect(meta.preferredId).toEqual(["id"]);
     expect(meta.versionColumn).toBe("version");
     expect(meta.relations.map((r) => r.name).toSorted()).toEqual(["comments", "owner"]);
-    expect(meta.fields.unread).toEqual({ sortable: false, filterable: false, hostComputed: true });
-    expect(meta.fields.remaining).toMatchObject({ computed: true, filterable: true });
+    expect(meta.fields.unread).toEqual({
+      sortable: false,
+      filterable: false,
+      hostComputed: true,
+      readOnly: true,
+    });
+    expect(meta.fields.remaining).toMatchObject({
+      computed: true,
+      filterable: true,
+      readOnly: true,
+    });
   });
 });
 

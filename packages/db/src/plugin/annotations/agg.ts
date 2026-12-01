@@ -131,9 +131,10 @@ export const dbAggAnnotations: TAnnotationsTree = {
   agg: {
     sum: aggSpec(
       "sum",
-      "Declares a view field as SUM of a source column.",
+      "Declares a view field as SUM of a source column. The sum of a `decimal` or `long` " +
+        "column is exact — declare the view field with the source's type.",
       { description: "Source column name to sum." },
-      ["number", "decimal"],
+      ["number", "decimal", "long"],
     ),
     avg: aggSpec(
       "avg",

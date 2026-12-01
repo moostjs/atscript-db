@@ -8,6 +8,7 @@ import type {
 import { serializeDefaultValue, type TFieldSnapshot, type TTableSnapshot } from "./schema-hash";
 import { fkKey } from "./fk-diff";
 import { stableJson } from "../shared/object";
+import { compareExact, exactKey } from "../shared/exact";
 
 /**
  * Why a derived column (desired, live, or both) must be dropped and re-added,
@@ -93,9 +94,12 @@ export function sameDefaultValue(
       return a !== undefined && a === canonicalBoolean(desired);
     }
     case "number":
-    case "integer":
-    case "decimal": {
+    case "integer": {
       return sameNumber(live, desired, liveType);
+    }
+    case "decimal":
+    case "long": {
+      return sameExact(live, desired, liveType);
     }
     default: {
       return false;
@@ -162,6 +166,29 @@ function sameNumber(live: string, desired: string, liveType: string | undefined)
   }
   const rounded = roundDecimal(d, Number(scale));
   return rounded !== undefined && Number(rounded) === a;
+}
+
+/**
+ * {@link sameNumber} for a `decimal` / `long` default (since 0.1.209): the
+ * two literals compared by value, exactly (`compareExact`) — never through a
+ * JS number, which hides a change at the 16th significant digit — or, on a
+ * column of a fixed scale, the model value rounded half-up to that scale.
+ * Live text an engine quotes or casts (`'12.50'::numeric`) is unwrapped by
+ * the caller's `reportedDefault` hook first; anything else is no number and
+ * never equal.
+ */
+function sameExact(live: string, desired: string, liveType: string | undefined): boolean {
+  const l = live.trim();
+  const d = desired.trim();
+  if (compareExact(l, d) === 0) {
+    return true;
+  }
+  const scale = liveType ? SCALED_TYPE_RE.exec(liveType.trim())?.[1] : undefined;
+  if (scale === undefined || exactKey(l) === undefined) {
+    return false;
+  }
+  const rounded = roundDecimal(d.replace(/^\+/, ""), Number(scale));
+  return rounded !== undefined && compareExact(rounded, l) === 0;
 }
 
 /** `value` (a plain decimal literal) rounded half-up to `scale` fraction digits, exactly. */

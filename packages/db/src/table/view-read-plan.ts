@@ -67,7 +67,7 @@ export interface TRowPreservingHost extends TViewPrunerHost {
 }
 
 /** Design types whose `=` compares one scalar to one scalar on every engine. */
-const SCALAR_TYPES = new Set(["string", "number", "boolean", "decimal", "bigint"]);
+const SCALAR_TYPES = new Set(["string", "number", "boolean", "decimal", "long", "bigint"]);
 
 /** The comparisons of a pure conjunction (nested `$and`s flattened), or `undefined` for any `$or` / `$not`. */
 function conjuncts(
@@ -101,7 +101,7 @@ function literalMatches(value: unknown, designType: string): boolean {
     case "string":
       return designType === "string";
     case "number":
-      return designType === "number" || designType === "decimal";
+      return designType === "number" || designType === "decimal" || designType === "long";
     case "boolean":
       return designType === "boolean";
     default:
