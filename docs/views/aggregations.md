@@ -130,7 +130,7 @@ On SQL, each one becomes `FN(CASE WHEN <condition> THEN <field> END)`. On MongoD
 | `@db.view.having` can filter on a conditional alias (`paidOrders > 0`).                                               | The SQL builder repeats the whole `CASE` expression in `HAVING`.                                |
 
 ::: tip Unconditional SUM over only nulls
-Without a condition, a group whose values are all null sums to `NULL` on SQL and to `0` on MongoDB. This is a long-standing difference between the engines and is unchanged. Use a conditional `sum` when you need `0` everywhere.
+Without a condition, a group whose values are all null sums to `NULL` on every adapter — MongoDB views included since 0.1.209 (they answered `0` before). Use a conditional `sum` when you need `0`.
 :::
 
 ## Derived Ratios
