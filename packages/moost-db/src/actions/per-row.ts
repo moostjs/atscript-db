@@ -7,7 +7,7 @@ import type { TDbActionDisabledVerdict } from "./types";
  * non-empty string disables it with that reason.
  *
  * ```ts
- * @DbAction<Order>('archive', {
+ * @DbAction<typeof Order>('archive', {
  *   requiredFields: ['status'],
  *   disabled: perRow(r => r.status === 'archived'),
  * })

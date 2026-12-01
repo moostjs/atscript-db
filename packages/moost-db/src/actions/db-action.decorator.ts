@@ -27,7 +27,8 @@ import type { DbActionOpts, FlatKey, TDbActionDisabledVerdict, TOnDisabledRows }
  * is undefined and emits a warning. Throws on a value-help controller
  * (since 0.1.143 — value-help controllers do not support actions).
  *
- * Generic over `TRow` (annotate at the call site: `@DbAction<Order>(...)`)
+ * Generic over `TRow`, the annotated type (annotate at the call site:
+ * `@DbAction<typeof Order>(...)`)
  * and `R` (the literal `requiredFields` tuple, inferred via `const R`).
  * The `disabled` predicate's `rows` argument is type-narrowed to
  * `Pick<FlatOf<TRow>, R[number]>[]`.

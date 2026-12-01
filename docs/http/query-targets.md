@@ -12,7 +12,7 @@ import { DbAction, DbActionTarget, type TDbActionTarget } from "@atscript/moost-
 @TableController(IssueTable)
 export class IssuesController extends AsDbController<typeof IssueTable> {
   @Post("actions/close")
-  @DbAction<Issue>("close", {
+  @DbAction<typeof Issue>("close", {
     label: "Close",
     requiredFields: ["status"],
     disabled: perRow((r) => r.status === "closed" && "Already closed"),

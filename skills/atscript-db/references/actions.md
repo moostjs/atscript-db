@@ -169,7 +169,7 @@ Every row-returning read endpoint (`GET /query`, `/pages`, `/one`, `/one/:id`, i
 
 ## DbActionOpts
 
-`@DbAction<TRow, const R>(name, opts)` — annotate `<TRow>` at the call site (TS decorators can't infer it from the enclosing class). `R` is the literal `requiredFields` tuple (inferred via `const R`).
+`@DbAction<TRow, const R>(name, opts)` — annotate `<TRow>` at the call site with the annotated type (`typeof Order`; the instance type `Order` narrows rows to nothing) (TS decorators can't infer it from the enclosing class). `R` is the literal `requiredFields` tuple (inferred via `const R`).
 
 | Opt              | Type                                                                | Semantics                                                                                                                                                                                                                                                                                                                           |
 | ---------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -196,7 +196,7 @@ Lift a per-row predicate into batch shape; polarity preserved (`true` = disabled
 ```ts
 import { perRow } from "@atscript/moost-db";
 
-@DbAction<Order, ["status"]>("archive", {
+@DbAction<typeof Order, ["status"]>("archive", {
   requiredFields: ["status"],
   disabled: perRow((o) => o.status === "archived"),
 })
@@ -225,7 +225,7 @@ export class UsersController extends AsDbController<typeof User> {
 @TableController(ordersTable)
 export class OrdersController extends AsDbController<typeof Order> {
   @Post("actions/ship")
-  @DbAction<Order, ["status"]>("ship", {
+  @DbAction<typeof Order, ["status"]>("ship", {
     label: "Ship",
     intent: "primary",
     requiredFields: ["status"], // REQUIRED with `disabled`; narrows row arg
@@ -265,7 +265,7 @@ export class UsersController extends AsDbController<typeof User> {
 @Controller()
 export class AdminController {
   @Post("orders/ship")
-  @DbAction<Order, ["status"]>("ship", {
+  @DbAction<typeof Order, ["status"]>("ship", {
     label: "Ship",
     table: ordersTable, // REQUIRED — no AsDbReadableController extends
     requiredFields: ["status"],
@@ -461,7 +461,7 @@ identifier-shape fields ∪ preferredId ∪ requiredFields
 Other table columns are absent (and `requiredFields` hidden by `hasField`, 0.1.143). `requiredFields` is the only knob — there is no auto-deps tracker. Rows outside the row overlay are not loaded ([§ Row scoping](#row-scoping-01143)).
 
 ```ts
-@DbAction<Order, ["archived", "orderNumber"]>("archive", {
+@DbAction<typeof Order, ["archived", "orderNumber"]>("archive", {
   requiredFields: ["archived", "orderNumber"],
   disabled: (orders) => orders.map((o) => o.archived === true),
 })

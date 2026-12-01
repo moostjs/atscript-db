@@ -548,7 +548,7 @@ The re-read ignores the row overlay (`transformOne` / `transformFilter`). Call i
 
 ```typescript
 @Post("actions/rename")
-@DbAction<Order>("rename", { label: "Rename" })
+@DbAction<typeof Order>("rename", { label: "Rename" })
 async rename(@DbActionID() id: { id: string }, @InputForm(RenameForm) input: RenameForm) {
   // the action gate already checked the row is in the caller's scope;
   // the store applies the write only while the row still has `input.version`

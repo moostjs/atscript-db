@@ -624,7 +624,7 @@ export class TodoController extends AsDbController<typeof Todo> {
 
 ```typescript
 @Post("actions/archive")
-@DbAction<Todo, ["deletedAt"]>("archive", {
+@DbAction<typeof Todo, ["deletedAt"]>("archive", {
   label: "Archive",
   intent: "negative",
   requiredFields: ["deletedAt"],

@@ -8,7 +8,7 @@ A `'rows'` action declaring `queryTarget` also accepts `{ query: { q, exclude?, 
 import { DbAction, DbActionTarget, perRow, type TDbActionTarget } from "@atscript/moost-db";
 
 @Post("actions/close")
-@DbAction<Issue>("close", {
+@DbAction<typeof Issue>("close", {
   label: "Close",
   requiredFields: ["status"],
   disabled: perRow((r) => r.status === "closed" && "Already closed"),

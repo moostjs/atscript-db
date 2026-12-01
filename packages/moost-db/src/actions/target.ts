@@ -104,7 +104,7 @@ export function useDbActionTarget<Row = Record<string, unknown>>(
  *
  * ```ts
  * @Post("actions/close")
- * @DbAction<Issue>("close", { label: "Close", queryTarget: true })
+ * @DbAction<typeof Issue>("close", { label: "Close", queryTarget: true })
  * async close(@DbActionTarget() target: TDbActionTarget<Issue>) {
  *   for await (const { ids } of target.batches()) await closeIssues(ids)
  *   return target.summary()

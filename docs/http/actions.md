@@ -390,7 +390,7 @@ Use these when the action has a server-side handler.
 
 Marks a method as an action. Does **not** register an HTTP route — pair it with `@Post(...)`. The `name` is the action's stable identifier surfaced to the UI.
 
-The decorator is generic over `TRow` (the bound table's row type) and `R` (the literal `requiredFields` tuple). Annotate `<TRow>` at the call site — TS decorators can't infer it from the enclosing controller's class generic. `R` is captured via `const R` from the `requiredFields` literal.
+The decorator is generic over `TRow` (the bound table's annotated type — `typeof Order`, not the instance type `Order`) and `R` (the literal `requiredFields` tuple). Annotate `<TRow>` at the call site — TS decorators can't infer it from the enclosing controller's class generic. `R` is captured via `const R` from the `requiredFields` literal.
 
 | Option           | Type                                                                | Description                                                                                                                                                                                                                                                                                                                       |
 | ---------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -746,7 +746,7 @@ import { ordersTable } from "./db";
 @TableController(ordersTable)
 export class OrdersController extends AsDbController<typeof Order> {
   @Post("actions/ship")
-  @DbAction<Order, ["status"]>("ship", {
+  @DbAction<typeof Order, ["status"]>("ship", {
     label: "Ship",
     intent: "primary",
     requiredFields: ["status"],
@@ -770,7 +770,7 @@ The predicate signature is `(rows: Pick<FlatOf<TRow>, R[number]>[]) => (boolean 
 - **Type-narrowed row arg** — only fields listed in `requiredFields` are visible. Reading another field is a TS error.
 
 ::: tip Annotate `<TRow>` and `requiredFields` at the call site
-TypeScript decorators can't infer `TRow` from the enclosing class generic. Use the explicit form `@DbAction<Order, ["status"]>("ship", { ... })` so the predicate's row arg is type-narrowed and `requiredFields` becomes a literal tuple. Without `<TRow>`, the row arg falls back to `any[]` and you lose the field-narrowing safety net.
+TypeScript decorators can't infer `TRow` from the enclosing class generic. Use the explicit form `@DbAction<typeof Order, ["status"]>("ship", { ... })` so the predicate's row arg is type-narrowed and `requiredFields` becomes a literal tuple. Without `<TRow>`, the row arg falls back to `any[]` and you lose the field-narrowing safety net.
 :::
 
 ::: warning `requiredFields` is mandatory when `disabled` is set
@@ -784,7 +784,7 @@ Most predicates are per-row in spirit; `perRow()` lifts a per-row function into 
 ```typescript
 import { perRow } from "@atscript/moost-db";
 
-@DbAction<Order, ["status"]>("archive", {
+@DbAction<typeof Order, ["status"]>("archive", {
   label: "Archive",
   requiredFields: ["status"],
   disabled: perRow((o) => o.status === "archived"),
@@ -798,7 +798,7 @@ Equivalent to `disabled: (rows) => rows.map(o => o.status === "archived")`. Use 
 Return a string instead of `true` to say **why** the action is disabled for that row. The string is the human-readable reason; `false` still means enabled:
 
 ```typescript
-@DbAction<Order, ["status"]>("ship", {
+@DbAction<typeof Order, ["status"]>("ship", {
   label: "Ship",
   requiredFields: ["status"],
   disabled: perRow((o) => {
@@ -830,7 +830,7 @@ The gate already loaded the row(s) to evaluate `disabled`. The same loaded row(s
 import { DbAction, DbActionID, DbActionRow } from "@atscript/moost-db";
 
 @Post("actions/ship")
-@DbAction<Order, ["status"]>("ship", {
+@DbAction<typeof Order, ["status"]>("ship", {
   label: "Ship",
   requiredFields: ["status"],
   disabled: (orders) => orders.map((o) => o.status !== "processing"),
@@ -863,7 +863,7 @@ Identifiers whose row didn't resolve (no DB match, or outside the controller's [
 
 ```typescript
 @Post("actions/archive")
-@DbAction<Order, ["archived"]>("archive", {
+@DbAction<typeof Order, ["archived"]>("archive", {
   label: "Archive Selected",
   requiredFields: ["archived"],
   disabled: (orders) => orders.map((o) => o.archived === true),
@@ -899,7 +899,7 @@ When the requirement isn't met, discovery emits a `[moost-db actions]` warning a
 @Controller()
 export class AdminController {
   @Post("orders/ship")
-  @DbAction<Order, ["status"]>("ship", {
+  @DbAction<typeof Order, ["status"]>("ship", {
     label: "Ship",
     table: ordersTable, // ← required
     requiredFields: ["status"],
@@ -920,7 +920,7 @@ export class AdminController {
 3. **`$actions=true` augmentation** — when a read endpoint is asked to compute `$actions`, the server widens `$select` to include all `requiredFields` across the controller's row/rows-level actions, runs the predicates, then strips fields the caller didn't request. See [`$actions=true`](#actions-augmentation).
 
 ```typescript
-@DbAction<Order, ["status", "tenantId"]>("ship", {
+@DbAction<typeof Order, ["status", "tenantId"]>("ship", {
   label: "Ship",
   requiredFields: ["status", "tenantId"],
   disabled: (orders) =>
@@ -1115,7 +1115,7 @@ import { ordersTable } from "./db";
 export class OrdersController extends AsDbController<typeof Order> {
   @Post("actions/refund")
   @Authenticate(adminGuard)
-  @DbAction<Order, ["status", "paidAmount"]>("refund", {
+  @DbAction<typeof Order, ["status", "paidAmount"]>("refund", {
     label: "Refund",
     intent: "negative",
     requiredFields: ["status", "paidAmount"],
