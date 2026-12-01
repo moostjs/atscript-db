@@ -14,6 +14,7 @@ import { isViewType } from "../rel/relation-helpers";
 import { inheritedFromEntry } from "../shared/view-entry";
 import type {
   DbQuery,
+  TDbDefaultFn,
   TDbDeleteResult,
   TDbFieldMeta,
   TDbForeignKey,
@@ -399,6 +400,19 @@ export class ViewReadThroughAdapter extends BaseDbAdapter {
 
   override supportsRelationFilters(mode: "read" | "write"): boolean {
     return this.entryAdapter.supportsRelationFilters(mode);
+  }
+
+  // The view's model checks (store defaults, foreign keys) are the entry's.
+  override nativeDefaultFns(): ReadonlySet<TDbDefaultFn> {
+    return this.entryAdapter.nativeDefaultFns();
+  }
+
+  override supportsNativeValueDefaults(): boolean {
+    return this.entryAdapter.supportsNativeValueDefaults();
+  }
+
+  override supportsNativeForeignKeys(): boolean {
+    return this.entryAdapter.supportsNativeForeignKeys();
   }
 
   override sharesStoreWith(other: BaseDbAdapter): boolean {

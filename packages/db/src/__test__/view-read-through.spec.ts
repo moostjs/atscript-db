@@ -4,7 +4,7 @@ import { BaseDbAdapter, DbSpace } from "../index";
 import { computeViewSnapshot } from "../schema/schema-hash";
 import { planViewSync } from "../schema/sync-executor";
 import { ViewReadThroughAdapter } from "../table/view-read-through";
-import type { DbQuery } from "../types";
+import type { DbQuery, TDbDefaultFn } from "../types";
 import { MockAdapter, NestedMockAdapter, prepareFixtures } from "./test-utils";
 
 // Read-through views (since 0.1.205): a backend without native views
@@ -24,6 +24,13 @@ beforeAll(async () => {
 class NoViewsAdapter extends NestedMockAdapter {
   override supportsNativeViews(): boolean {
     return false;
+  }
+}
+
+/** A backend without native views whose store assigns keys (`@db.default.store`). */
+class StoreKeyedNoViewsAdapter extends NoViewsAdapter {
+  override nativeDefaultFns(): ReadonlySet<TDbDefaultFn> {
+    return new Set([...super.nativeDefaultFns(), "store"]);
   }
 }
 
@@ -228,5 +235,22 @@ describe("the view snapshot records read-through", () => {
     expect(await changed(throughView, nativeView)).toBe(true);
     expect(await changed(nativeView, throughView)).toBe(true);
     expect(await changed(throughView, throughView)).toBe(false);
+  });
+});
+
+describe("the view's model checks are its entry adapter's", () => {
+  it('a view over a table with a store-assigned key reads through on an adapter that lists "store"', async () => {
+    const space = new DbSpace(() => new StoreKeyedNoViewsAdapter());
+    const view = space.getView(fx.RtStoreKeyedRows);
+    expect(view.dbAdapter.nativeDefaultFns().has("store")).toBe(true);
+    await expect(view.findMany({ filter: {}, controls: {} })).resolves.toEqual([]);
+  });
+
+  it("supportsNativeForeignKeys and supportsNativeValueDefaults answer the entry's", () => {
+    const space = new DbSpace(() => new StoreKeyedNoViewsAdapter());
+    const view = space.getView(fx.RtStoreKeyedRows);
+    const entry = space.getTable(fx.RtStoreKeyed).dbAdapter;
+    expect(view.dbAdapter.supportsNativeForeignKeys()).toBe(entry.supportsNativeForeignKeys());
+    expect(view.dbAdapter.supportsNativeValueDefaults()).toBe(entry.supportsNativeValueDefaults());
   });
 });

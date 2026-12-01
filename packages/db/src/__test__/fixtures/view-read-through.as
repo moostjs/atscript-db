@@ -144,3 +144,17 @@ export interface RtExternal {
 @db.view.for RtTask
 @db.view.filter `RtTask.status not in ('done', null)`
 export interface RtNullList extends RtTask {}
+
+// a table whose key the store assigns, and a projection view over it
+@db.table 'rt_store_keyed'
+export interface RtStoreKeyed {
+    @meta.id
+    @db.default.store
+    id: string
+
+    title: string
+}
+
+@db.view 'rt_store_keyed_rows'
+@db.view.for RtStoreKeyed
+export interface RtStoreKeyedRows extends RtStoreKeyed {}
