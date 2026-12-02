@@ -591,7 +591,7 @@ watch(() => route.path, setupScrollAnimations);
             <h2 class="section-heading section-heading-center">Part of a model-driven stack.</h2>
             <p class="story-desc story-desc-center">
               One <code>.as</code> file powers TypeScript types, runtime validation, DB schema, REST
-              routes, forms and tables. Three sites, one source of truth.
+              routes, forms and tables. Four sites, one source of truth.
             </p>
             <div class="stack-grid">
               <a href="https://atscript.dev" class="stack-card">
@@ -609,6 +609,15 @@ watch(() => route.path, setupScrollAnimations);
                   Forms, smart tables and multi-step flows — rendered from <code>.as</code>.
                 </div>
                 <span class="stack-card-host">ui.atscript.dev →</span>
+              </a>
+              <a href="https://odata.atscript.dev" class="stack-card">
+                <div class="stack-card-tag">odata</div>
+                <div class="stack-card-name">Atscript OData</div>
+                <div class="stack-card-note">
+                  Typed OData v2/v4 apps: models from <code>$metadata</code>, Vue tables, forms and
+                  value helps.
+                </div>
+                <span class="stack-card-host">odata.atscript.dev →</span>
               </a>
               <a href="https://moost.org" class="stack-card">
                 <div class="stack-card-tag">runtime</div>
@@ -633,8 +642,12 @@ watch(() => route.path, setupScrollAnimations);
   margin: 0 auto;
 }
 .section-heading {
+  font-family: var(--font-display);
+  font-stretch: 112%;
   font-size: 26px;
-  font-weight: 700;
+  font-weight: 760;
+  line-height: 1.06;
+  letter-spacing: -0.02em;
   color: var(--vp-c-text-1);
   margin-bottom: 16px;
 }
@@ -936,9 +949,11 @@ watch(() => route.path, setupScrollAnimations);
 .hero-kicker {
   margin: 0 0 12px;
   color: var(--vp-c-brand-1);
+  font-family: var(--font-display);
+  font-stretch: 125%;
   font-size: 13px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
 }
 .kicker-link {
@@ -949,11 +964,16 @@ watch(() => route.path, setupScrollAnimations);
 .kicker-link:hover {
   text-decoration-thickness: 2px;
 }
+.hero-name,
+.hero-text {
+  font-family: var(--font-display);
+  font-stretch: 110%;
+  font-weight: 820;
+  letter-spacing: -0.02em;
+}
 .hero-name {
   font-size: 84px;
-  font-weight: 600;
-  letter-spacing: -1px;
-  line-height: 1.1;
+  line-height: 1;
   color: var(--vp-c-brand-1);
   margin-bottom: 8px;
 }
@@ -969,7 +989,6 @@ watch(() => route.path, setupScrollAnimations);
 }
 .hero-text {
   font-size: 20px;
-  font-weight: 700;
   color: var(--vp-c-text-1);
   line-height: 1.3;
   max-width: 600px;
@@ -1019,6 +1038,11 @@ watch(() => route.path, setupScrollAnimations);
 .action {
   flex-shrink: 0;
   padding: 6px;
+}
+.action .VPButton {
+  font-family: var(--font-display);
+  font-stretch: 112%;
+  font-weight: 650;
 }
 
 /* ════════════════════ Story Sections ════════════════════ */
@@ -1723,7 +1747,7 @@ watch(() => route.path, setupScrollAnimations);
 }
 @media (min-width: 720px) {
   .stack-grid {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
   }
 }
 .stack-card {
@@ -1769,8 +1793,10 @@ watch(() => route.path, setupScrollAnimations);
   background: rgba(174, 153, 252, 0.14);
 }
 .stack-card-name {
+  font-family: var(--font-display);
+  font-stretch: 108%;
   font-size: 20px;
-  font-weight: 700;
+  font-weight: 720;
   color: var(--vp-c-text-1);
 }
 .stack-card-note {

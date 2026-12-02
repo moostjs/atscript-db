@@ -343,6 +343,7 @@ export default defineConfig({
         items: [
           { text: "Atscript", link: "https://atscript.dev" },
           { text: "Atscript UI", link: "https://ui.atscript.dev" },
+          { text: "Atscript OData", link: "https://odata.atscript.dev" },
           { text: "Moost", link: "https://moost.org" },
         ],
       },
