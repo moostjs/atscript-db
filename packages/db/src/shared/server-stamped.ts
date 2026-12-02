@@ -23,3 +23,31 @@ export function isServerStampedOnUpdate(metadata: { has(key: string): boolean })
   }
   return false;
 }
+
+/**
+ * The annotations whose column the database fills when an insert leaves it
+ * out — `@db.default <value>`, `.increment`, `.uuid`, `.now` and `.store` —
+ * so the field is optional on insert whatever its type says.
+ * Dependency-free, like {@link SERVER_STAMPED_ON_UPDATE_KEYS}.
+ * @since 0.1.210
+ */
+export const DEFAULTED_ON_INSERT_KEYS: ReadonlySet<string> = new Set([
+  "db.default",
+  "db.default.increment",
+  "db.default.uuid",
+  "db.default.now",
+  "db.default.store",
+]);
+
+/**
+ * Whether a field's metadata gives its column a database default
+ * (`@db.default*`), so an insert may leave it out — e.g. to keep it optional
+ * and unset on a create form.
+ * @since 0.1.210
+ */
+export function isDefaultedOnInsert(metadata: { has(key: string): boolean }): boolean {
+  for (const key of DEFAULTED_ON_INSERT_KEYS) {
+    if (metadata.has(key)) return true;
+  }
+  return false;
+}

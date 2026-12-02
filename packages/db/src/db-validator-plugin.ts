@@ -20,6 +20,7 @@ import { getKeyProps } from "./patch/patch-types";
 import { mergeStrategyPaths } from "./shared/merge-paths";
 import { isNavRelation, stopAtNav } from "./shared/nav-relation";
 import { findAncestorInSet, isPlainObject } from "./shared/object";
+import { isDefaultedOnInsert } from "./shared/server-stamped";
 import { columnUnionBase, soleUnionMember } from "./shared/union-shape";
 import { type TViaEntryOp, VIA_ENTRY_OPS, viaEntryWrite } from "./shared/via-entry";
 
@@ -375,11 +376,7 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
       // `.now` is server-managed only in a replace and honours the defaulted /
       // union-base lookup, `.inc` always and on the prop's own metadata.
       const serverManaged =
-        has("db.default") ||
-        has("db.default.increment") ||
-        has("db.default.uuid") ||
-        has("db.default.now") ||
-        has("db.default.store") ||
+        isDefaultedOnInsert({ has }) ||
         (dbCtx.mode === "replace" && has("db.onUpdate.now")) ||
         meta.has("db.column.version") ||
         meta.has("db.compute") ||

@@ -68,6 +68,8 @@ Server and client share the plugin — same partial logic, same ref-depth gate. 
 
 `isServerStampedOnUpdate(metadata)` / `SERVER_STAMPED_ON_UPDATE_KEYS` (0.1.163, `@atscript/db/validator`, no compiler dependency): `true` when the field has `@db.onUpdate.now` or `@db.onUpdate.inc` — the server overwrites it on every update; use it in UI/plugin code (e.g. read-only in edit forms) instead of listing the keys.
 
+`isDefaultedOnInsert(metadata)` / `DEFAULTED_ON_INSERT_KEYS` (0.1.210, same entry): `true` for `@db.default`, `.increment`, `.uuid`, `.now`, `.store` — the database fills the column when an insert omits it, so the insert validator treats it as optional; use it (e.g. create forms leave such fields unset) instead of matching `db.default*` keys.
+
 ## Error shape
 
 Every entry also carries `code` + `params` (db plugin codes since 0.1.170, `DB_VALIDATOR_MESSAGES`; client preflight entries keep them) — translation rules → [i18n.md](i18n.md).

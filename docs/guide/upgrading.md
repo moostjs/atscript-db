@@ -6,6 +6,14 @@ outline: deep
 
 Changes that need action or attention when you upgrade. Each entry links to the page that documents the current behavior.
 
+## 0.1.210 {#v0-1-210}
+
+Requires `@atscript/core`, `@atscript/typescript` and `unplugin-atscript` 0.2.32.
+
+### New
+
+- **`isDefaultedOnInsert(metadata)` and `DEFAULTED_ON_INSERT_KEYS`** in `@atscript/db/validator`: `true` when a field carries `@db.default`, `.increment`, `.uuid`, `.now` or `.store`, so an insert may leave it out. The db validator uses the same set. See [Client-Side Validation](/http/client#validation).
+
 ## 0.1.209 {#v0-1-209}
 
 Requires `@atscript/core`, `@atscript/typescript` and `unplugin-atscript` 0.2.31 (the `long` primitive) and `@uniqu/core` / `@uniqu/url` 0.3.0. Regenerate the `.as.d.ts` files after the upgrade. Upgrade HTTP clients with the server: a served type can now carry `designType: "long"`, which an older `@atscript/typescript` runtime refuses (`Unknown type "long"`).

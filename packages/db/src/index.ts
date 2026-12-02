@@ -70,6 +70,8 @@ export {
   $remove,
   SERVER_STAMPED_ON_UPDATE_KEYS,
   isServerStampedOnUpdate,
+  DEFAULTED_ON_INSERT_KEYS,
+  isDefaultedOnInsert,
 } from "./validator";
 export type {
   DbValidationContext,
