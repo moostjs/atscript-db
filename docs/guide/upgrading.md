@@ -6,6 +6,14 @@ outline: deep
 
 Changes that need action or attention when you upgrade. Each entry links to the page that documents the current behavior.
 
+## 0.1.212 {#v0-1-212}
+
+Requires `@atscript/core`, `@atscript/typescript` and `unplugin-atscript` 0.2.34.
+
+### Fixes
+
+- **The model manifest and `export annotate`.** Since atscript 0.2.34, `export annotate User { … }` re-exports `User` from the block's file. The generated manifest now lists each table or view once, from the file that declares it. A file that re-exports the type through a block no longer adds a second import (`User_1`). A table declared without `export` and exported by a block in its own file is no longer left out.
+
 ## 0.1.210 {#v0-1-210}
 
 Requires `@atscript/core`, `@atscript/typescript` and `unplugin-atscript` 0.2.32.

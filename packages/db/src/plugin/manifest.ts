@@ -72,10 +72,12 @@ export async function generateModelManifest(
     let specifier = path.relative(manifestDir, docPath).split(path.sep).join("/");
     if (!specifier.startsWith(".")) specifier = `./${specifier}`;
 
-    for (const [exportName, node] of [...doc.exports.entries()].toSorted(([a], [b]) =>
-      a.localeCompare(b),
-    )) {
-      if (!isDbSourceDecl(node)) continue;
+    for (const exportName of [...doc.exports.keys()].toSorted((a, b) => a.localeCompare(b))) {
+      // An export may be an `export annotate` block (atscript 0.2.34): list the declaration it
+      // stands for, once — from the file that declares it, not from each file re-exporting it.
+      const decl = doc.exportedDeclaration(exportName);
+      if (!decl || decl.doc !== doc || !isDbSourceDecl(decl.node)) continue;
+      const node = decl.node;
       let alias = exportName;
       for (let n = 1; usedAliases.has(alias); n++) {
         alias = `${exportName}_${n}`;

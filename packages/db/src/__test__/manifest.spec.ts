@@ -21,13 +21,39 @@ function makeNode(annotations: { name: string; args: { text: string }[] }[]): TS
   };
 }
 
+type TStubDoc = {
+  exports: Map<string, TStubNode>;
+  exportedDeclaration: (name: string) => { doc: TStubDoc; node: TStubNode } | undefined;
+};
+
+/**
+ * An `export annotate` block standing for the name (atscript 0.2.34): the export map holds the
+ * block (with the block's own annotations), and the name resolves to a declaration — in another
+ * file (`from`), or in this file (`local`, the declaration the block targets).
+ */
+const block = (
+  to: { from: string } | { local: TStubNode },
+  annotations: TStubNode["annotations"] = [],
+): TStubNode => ({ ...makeNode(annotations), to }) as TStubNode;
+
 function makeRepo(root: string, docs: Record<string, Record<string, TStubNode>>): AtscriptRepo {
+  const stubs = new Map<string, TStubDoc>();
+  for (const [uri, exports] of Object.entries(docs)) {
+    const doc: TStubDoc = {
+      exports: new Map(Object.entries(exports)),
+      exportedDeclaration(name) {
+        const node = doc.exports.get(name);
+        const to = (node as { to?: { from?: string; local?: TStubNode } } | undefined)?.to;
+        if (to?.from) return stubs.get(to.from)?.exportedDeclaration(name);
+        const target = to?.local ?? node;
+        return target && { doc, node: target };
+      },
+    };
+    stubs.set(uri, doc);
+  }
   return {
     root,
-    openDocument: async (uri: string) => {
-      const doc = docs[uri];
-      return doc ? { exports: new Map(Object.entries(doc)) } : undefined;
-    },
+    openDocument: async (uri: string) => stubs.get(uri),
   } as unknown as AtscriptRepo;
 }
 
@@ -109,6 +135,38 @@ describe("generateModelManifest", () => {
     expect(content).toContain("[User, User_1]");
     // No views → still a (typed) empty tuple, not a bare mutable array.
     expect(content).toContain("export const dbViews = [] as const");
+  });
+
+  // WHY: since atscript 0.2.34 `export annotate User {}` re-exports `User` from the block's
+  // file. The manifest listed every exported name, so a table re-exported by a block file
+  // was imported twice (`User` and `User_1`), registering the same table twice.
+  it("lists a table once, from the file declaring it, not from files re-exporting it", async () => {
+    const repo = makeRepo("/proj", {
+      "file:///proj/user.as": { User: table("users") },
+      // `@db.space 'ui' export annotate User {}`: the block carries a db annotation of its own
+      "file:///proj/user.ui.as": {
+        User: block({ from: "file:///proj/user.as" }, [
+          { name: "db.table", args: [{ text: "users" }] },
+        ]),
+      },
+    });
+    const output = makeOutput(["file:///proj/user.as", "file:///proj/user.ui.as"]);
+    await generateModelManifest({ path: "manifest.ts" }, output, "dts", repo);
+    const content = output.at(-1)!.content;
+    expect(content).toContain('import { User } from "./user.as"');
+    expect(content).not.toContain("user.ui.as");
+    expect(content).not.toContain("User_1");
+  });
+
+  // WHY: a table declared without `export` and exported by an `export annotate` block of its own
+  // file — the export map holds the block, which carries no `@db.table` — was left out.
+  it("lists a table its own file exports through an export annotate block", async () => {
+    const repo = makeRepo("/proj", {
+      "file:///proj/order.as": { Order: block({ local: table("orders") }) },
+    });
+    const output = makeOutput(["file:///proj/order.as"]);
+    await generateModelManifest({ path: "manifest.ts" }, output, "dts", repo);
+    expect(output.at(-1)!.content).toContain('import { Order } from "./order.as"');
   });
 
   it("does nothing for non-dts formats (narrowed special-purpose builds)", async () => {
