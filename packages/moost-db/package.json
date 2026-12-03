@@ -1,6 +1,6 @@
 {
   "name": "@atscript/moost-db",
-  "version": "0.1.211",
+  "version": "0.1.212",
   "description": "Generic database controller for Moost with Atscript.",
   "keywords": [
     "annotations",
