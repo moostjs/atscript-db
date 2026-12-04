@@ -66,7 +66,8 @@ describe("aggregate() arithmetic and first / last", () => {
       expectTypeOf<Row["rev"]>().toEqualTypeOf<number | null>();
       expectTypeOf<Row["avg"]>().toEqualTypeOf<number | null>();
       expectTypeOf<Row["oldestTitle"]>().toEqualTypeOf<string>();
-      expectTypeOf<Row["newestAt"]>().toEqualTypeOf<number | undefined>();
+      // an optional field: a missing value answers null (uniqu 0.4.2), never undefined
+      expectTypeOf<Row["newestAt"]>().toEqualTypeOf<number | null>();
     }
   });
 
