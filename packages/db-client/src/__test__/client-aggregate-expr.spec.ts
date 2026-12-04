@@ -115,7 +115,7 @@ describe("aggregate() without grouping ($groupBy: [])", () => {
       });
       type Row = Awaited<typeof rows>[number];
       expectTypeOf<Row["n"]>().toEqualTypeOf<number>();
-      expectTypeOf<Row["total"]>().toEqualTypeOf<number>();
+      expectTypeOf<Row["total"]>().toEqualTypeOf<number | null>();
       // @ts-expect-error — no plain field is selected, so none is on the row
       void (null as unknown as Row).ticketId;
     }

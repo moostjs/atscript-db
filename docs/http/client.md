@@ -32,7 +32,7 @@ When you provide `<typeof User>`, all methods become fully typed:
 - **Filters** check field names against the model's own properties
 - **`$sort`** keys are constrained to valid field names, and so are [`$nulls`](/api/queries#nulls) keys (since 0.1.153; sent as the URL suffix, `$sort=-closedAt:last`)
 - **`$with`** entries are constrained to declared navigation properties
-- **Controls** are closed to the read keywords (`ReadControls<T>`, since 0.1.213): a misspelled one (`$sortt`) is a compile error, alone or beside valid ones; an untyped `Client` passes any `$`-keyword through
+- **Controls** are closed to the read keywords (`ReadControls<T>`, since 0.1.213): a misspelled one (`$sortt`) is a compile error, alone or beside valid ones, and inside a `$with` entry's `controls` too (since 0.1.214); an untyped `Client` passes any `$`-keyword through
 - **Primary key** type flows through `one()` and `remove()`
 - **Insert/update data** is checked against the model's field types
 
@@ -341,7 +341,7 @@ const [totals] = await orders.aggregate({
     ],
   },
 });
-// totals.revenue and totals.orders are number; over no matching row: { revenue: null, orders: 0 }
+// totals.revenue is number | null, totals.orders is number; over no matching row: { revenue: null, orders: 0 }
 ```
 
 [Calendar buckets](/api/calendar-buckets) go in `$select` in object form; the client serializes them to `bucket(…)` (since 0.1.132):

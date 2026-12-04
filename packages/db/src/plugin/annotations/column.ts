@@ -607,8 +607,8 @@ export const dbColumnAnnotations: TAnnotationsTree = {
         };
 
         // D1: a top-level field of a @db.table — not a nested one, an annotate
-        // block's chained entry included; a top-level entry of a block that
-        // lands nowhere is not checked
+        // block's chained entry or an entry of a block on a type that is no
+        // interface included
         const field = annotationTarget(token, doc);
         const owner = getDbTableOwner(token, doc);
         if (isNestedField(token, doc) || (field && owner?.countAnnotations("db.table") === 0)) {

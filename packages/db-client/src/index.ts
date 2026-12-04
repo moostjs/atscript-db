@@ -95,6 +95,7 @@ export type {
   AggregateStage,
   NestedAggregateQuery,
   NestedAggregateResult,
+  DecimalText,
   StageRow,
   ValidNested,
   AggregateControls,

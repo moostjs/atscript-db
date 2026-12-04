@@ -322,18 +322,22 @@ async function storedRowsByKey(
 }
 
 /**
- * Whether `value` names the same `field` value as the `stored` one in the
- * database's own comparison (a case-insensitive collation: `"ABC"` = `"abc"`).
- * Strings only; `field` undefined (a composite key) → `false`.
+ * Whether `value` names the same `field` value of `table` as the `stored`
+ * one: the same key, or strings the database compares equal (a
+ * case-insensitive collation: `"ABC"` = `"abc"`) — the one rule of every
+ * nested write that must name the row a stored key references (a TO patch,
+ * and since 0.1.214 a TO replace, per key part). `table` undefined (no
+ * writable table) → the same key only.
  */
-async function sameStoredKey(
-  table: TWritableTable,
-  field: string | undefined,
+export async function sameStoredKey(
+  table: TWritableTable | undefined,
+  field: string,
   stored: unknown,
   value: unknown,
 ): Promise<boolean> {
+  if (sameKey(value, stored)) return true;
   return (
-    field !== undefined &&
+    table !== undefined &&
     typeof stored === "string" &&
     typeof value === "string" &&
     storedWith(table, { [field]: stored }, field, value)
@@ -1336,7 +1340,7 @@ export async function planPatchNestedTo(
         },
       ]);
     }
-    const targetField = to.fk.targetFields.length === 1 ? to.fk.targetFields[0] : undefined;
+    const targetField = to.fk.targetFields[0]!;
 
     const entries: TNestedToPatchPlan["entries"] = [];
     for (let j = 0; j < parents.length; j++) {
@@ -1356,7 +1360,6 @@ export async function planPatchNestedTo(
       const payloadFk = item[fkField];
       if (
         payloadFk !== undefined &&
-        !sameKey(payloadFk, stored) &&
         !(await sameStoredKey(to.targetTable, targetField, stored, payloadFk))
       ) {
         throw new DbError("INVALID_QUERY", [
@@ -1379,24 +1382,21 @@ export async function planPatchNestedTo(
       }
 
       const patch = { ...parents[j] };
-      if (targetField !== undefined) {
-        const nestedKey = patch[targetField];
-        if (
-          nestedKey !== undefined &&
-          !sameKey(nestedKey, stored) &&
-          !(await sameStoredKey(to.targetTable, targetField, stored, nestedKey))
-        ) {
-          throw new DbError("INVALID_QUERY", [
-            {
-              path: `${navField}.${targetField}`,
-              message:
-                `Cannot patch relation '${navField}' — '${targetField}' does not match the ` +
-                `currently referenced record`,
-            },
-          ]);
-        }
-        patch[targetField] = stored;
+      const nestedKey = patch[targetField];
+      if (
+        nestedKey !== undefined &&
+        !(await sameStoredKey(to.targetTable, targetField, stored, nestedKey))
+      ) {
+        throw new DbError("INVALID_QUERY", [
+          {
+            path: `${navField}.${targetField}`,
+            message:
+              `Cannot patch relation '${navField}' — '${targetField}' does not match the ` +
+              `currently referenced record`,
+          },
+        ]);
       }
+      patch[targetField] = stored;
       entries.push({ index, patch });
     }
     if (entries.length > 0) {

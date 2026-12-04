@@ -153,7 +153,7 @@ Doubles make equality on fractions fragile — compare ranges (`$gte`) rather th
 - **No inline aggregates.** `sum(a)/count(*)` is not an expression: name each aggregate in `$select`, then combine the aliases. This keeps one kind of operand per scope.
 - **Names resolve once.** A group-level expression may reference entries in any order but not itself (`Expression cycle: a → b → a`); an alias that is neither an aggregate/expression alias nor a `$groupBy` field is `Expression "x" references "y" — name an aggregate alias or a $groupBy field`. A calendar-bucket alias is a text label (`Bucket "w" is a text label and cannot be used in arithmetic`). The expression must use at least one name (a constant is rejected), and has at most 64 nodes and depth 16.
 - **Grouped queries only.** An expression in a plain `findMany` / `query` is `Expressions and first()/last() are only valid in grouped queries`. Per-row computed values on plain reads are not provided: **declare a [view with `@db.compute`](/views/computed-columns)** when you want a value that is computed per row, sortable and filterable across requests.
-- **No per-aggregate condition.** There is no `{ $fn, $field, $where }`; a conditional aggregate (`count where status = 'open'`) is a [view aggregate](/views/aggregation-views) (a `@db.agg.*` annotation with a condition), or a separate query with the condition in `filter`.
+- **Conditions go on aggregates.** `{ $fn, $expr, $where, $as }` aggregates only the rows matching `$where`, like `{ $fn, $field, $where, $as }` — see [Conditional aggregates](#conditional-aggregates). A group-level expression (`{ $expr, $as }`) takes no `$where` (`$where applies to aggregates only, not to the group-level expression "x"`): put the condition on the aggregates it names.
 - **Aliases** follow the aggregate rule — identifier shape, unique among `$select` aliases, not equal to a field name — and an expression alias cannot be a `$groupBy` entry. The prefix `__as_` is reserved for the engine's own columns and is rejected in any alias, and so is `_id` (the group key of document stores) — `INVALID_QUERY` on every adapter.
 - **Size.** One expression has at most 64 nodes and depth 16; a group-level expression is limited to 256 nodes once the aliases it names are inlined, and all the expressions of one query together to 1024 expanded nodes. A `$select` entry carries either `$field` or `$expr`, never both.
 - **`$sort`, `$having`, `$skip` / `$limit`, `$count`** work on an expression alias like on an aggregate alias. `$having` is rendered over the expression itself on every adapter.
@@ -244,6 +244,7 @@ const funnel = await orders.aggregate({
 
 - `$where` is a filter in the [query filter language](./queries) and takes `$as` (required). It works on every aggregate (`count`, `sum`, `avg`, `min`, `max`, `countDistinct`, a field list) and on `{ $fn, $expr }`; not on `first` / `last`, and not on a calendar bucket.
 - A condition selects exactly the rows the same filter returns on that adapter — `aggregate(f, x | w)` aggregates what `aggregate(f ∧ w, x)` does. A row the same filter would not return does not contribute; how `NULL` and missing values, `$ne`, `$nin` and `$not` read follows the adapter's filter (on SQL a `NULL` comparison is never true; on MongoDB and memory `$ne: v` matches a missing value). A `count` over no matching row is `0`; `sum`, `avg`, `min`, `max` are `null`.
+- In TypeScript a conditional aggregate other than `count` / `countDistinct` is typed `| null` (since 0.1.214), in a grouped query too: a group may hold no matching row. A conditional `sum` over a `number` field is `number | null`; read it as `row.revenue ?? 0`.
 - Its fields pass the same checks as the query filter: unknown or hidden fields, `@db.writeOnly`, encrypted fields (`ENC_FIELD_FILTER`), the table's filter policy and value types. Relational predicates (`$some` / `$none`) and `$geoWithin` are not available in a condition.
 - The alias is an ordinary aggregate alias: use it in `$having`, `$sort` and expressions.
 
@@ -266,8 +267,10 @@ const [totals] = await orders.aggregate({
     ],
   },
 });
-// over no matching row: { revenue: null, orders: 0 }
+// totals.revenue is number | null, totals.orders is number; over no matching row: { revenue: null, orders: 0 }
 ```
+
+The rows are typed as they are returned (since 0.1.214): in an ungrouped query every aggregate but `count` / `countDistinct` — `sum`, `avg`, `min`, `max`, `first`, `last` — is `| null`, and the expressions are `number | null` as always. Read a total as `totals.revenue ?? 0`.
 
 ## Result rows
 
@@ -303,7 +306,7 @@ const [totals] = await orders.aggregate({
 - **`$groupBy`** entries are fields or the aliases of calendar buckets in `$select`; **`$select`** fields and aggregate `$field`s are fields; **`$sort`** keys are `$groupBy` keys or `$select` fields and aliases (default aliases such as `count_star` included). A name that is none of these does not compile, at the name.
 - **`sum` / `avg`** take `number`, `decimal` and `long` fields only (since 0.1.213): over a `string`, `boolean` or any other field they do not compile. `count`, `countDistinct`, `min`, `max`, `first` and `last` take any field.
 - **The controls** are the keywords below and `$search` / `$index` (`DbAggregateControls`): a misspelled one does not compile, alone or beside valid ones (since 0.1.213).
-- **Rows** are typed from `$select`: a grouped field keeps its type, `count` / `countDistinct` are `number`, `sum` / `avg` are `number` — `decimal` / `long` over a [`decimal` or `long`](#decimal-aggregates) field (a string at run time) — and `min` / `max` / `first` / `last` take the field's type. A grouped nested leaf is typed nested, as it is returned (`"stats.views"` → `row.stats.views`); aliases stay top-level. A two-level query's rows are typed from its inner columns ([Two-Level Aggregates — Types](./two-level-aggregates#types)).
+- **Rows** are typed from `$select`: a grouped field keeps its type, `count` / `countDistinct` are `number`, `sum` / `avg` of a `number` field are `number` — `number | null` when the field is optional or nullable (a group whose values are all `null` sums to `null`, since 0.1.214) — and `min` / `max` / `first` / `last` take the field's type. Over a [`decimal` or `long`](#decimal-aggregates) field (a string at run time) `sum` takes the field's type and `avg` is decimal text, `DecimalText` (the same type as `decimal`; an `avg` of a `long` was typed `long` before 0.1.214). An aggregate other than `count` / `countDistinct` is `| null` where it may read no row (since 0.1.214): in an [ungrouped query](#ungrouped) and when it has a [`$where`](#conditional-aggregates). A grouped nested leaf is typed nested, as it is returned (`"stats.views"` → `row.stats.views`); aliases stay top-level. A two-level query's rows are typed from its inner columns ([Two-Level Aggregates — Types](./two-level-aggregates#types)).
 
 ```typescript
 const rows = await orders.aggregate({

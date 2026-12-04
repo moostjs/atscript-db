@@ -44,7 +44,7 @@ Over HTTP: `GET /orders/query?status=paid&$from=($groupBy=region,customerId&$sel
 The **inner columns** are every inner `$groupBy` key (selected or not) and every computed alias of the inner `$select`. The outer level names only those: an outer `$groupBy` entry, a plain outer `$select` entry, an aggregate `$field`, a bucket source, an expression operand, a `$where` key and a `$rowOrder` key are all inner columns. `$having` and `$sort` name the outer result — outer `$groupBy` keys and outer aliases.
 
 - The outer level may **group by an inner alias** (`$groupBy: ["orders"]` → customers per order count) and **bucket an inner timestamp column** — a timestamp `$groupBy` key, or the `min` / `max` / `first` / `last` of a timestamp field (`{ $bucket: "month", $field: "lastOrderAt", $as: "month" }`).
-- Without an outer `$groupBy` (or with `[]`) every inner row is aggregated into one row, like an [ungrouped query](./aggregation#ungrouped).
+- Without an outer `$groupBy` (or with `[]`) every inner row is aggregated into one row, like an [ungrouped query](./aggregation#ungrouped), and is typed like one: every outer aggregate but `count` / `countDistinct` is `| null` (since 0.1.214).
 - Both levels take every entry kind of a grouped query: [field lists](./aggregation#distinct-combinations), [conditions](./aggregation#conditional-aggregates), [arithmetic](./aggregation#arithmetic-expressions), [`first` / `last`](./aggregation#representative-row-first-last), [calendar buckets](./calendar-buckets). Outer `first` / `last` order the inner rows by the outer `$rowOrder`, ties broken by the inner `$groupBy` columns.
 - Depth is fixed at two: a `$from` has no `$from` of its own. `$with` is not available.
 
@@ -56,7 +56,7 @@ The inner level is checked exactly like a standalone grouped query — field vis
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
 | A `$from` inside `$from`                                                                                                                                               | `AGG_NESTED_DEPTH`                                    |
 | A control that is not valid at its level, or a `$from` that is not an object                                                                                           | `AGG_NESTED_CONTROL`                                  |
-| An inner level without `$groupBy`                                                                                                                                      | `AGG_NESTED_UNGROUPED`                                |
+| An inner level without `$groupBy`, or with `$groupBy: []` (a compile error in TypeScript)                                                                              | `AGG_NESTED_UNGROUPED`                                |
 | Two inner (or outer result) columns with one name                                                                                                                      | `AGG_NESTED_DUPLICATE_COLUMN`                         |
 | An outer name that is not an inner column — a table field included                                                                                                     | `AGG_NESTED_UNKNOWN_COLUMN`                           |
 | An outer `sum` / `avg` / expression / bucket over a column that holds no number — an inner `sum` / `avg` of a `decimal` or `long` included (exact text, since 0.1.209) | `AGG_NESTED_NOT_NUMERIC`                              |
@@ -66,7 +66,7 @@ The inner level is checked exactly like a standalone grouped query — field vis
 
 ## Types {#types}
 
-`table.aggregate()` and `view.aggregate()` accept the two-level query as it is written above, with no cast (since 0.1.177). Since 0.1.207 the call is checked like a [single-level one](./aggregation#types): the inner `$groupBy` names fields, every outer name must be an inner column (a table field is not one), an outer `sum` / `avg` / expression must read a numeric inner column, and the rows are typed from the inner columns:
+`table.aggregate()` and `view.aggregate()` accept the two-level query as it is written above, with no cast (since 0.1.177). Since 0.1.207 the call is checked like a [single-level one](./aggregation#types): the inner `$groupBy` names fields, every outer name must be an inner column (a table field is not one), an outer `sum` / `avg` / expression must read a numeric inner column, and the rows are typed from the inner columns. Since 0.1.214 an empty inner `$groupBy` (`$from: { $groupBy: [] }`) does not compile, and the outer aggregates are typed as a [single level's](./aggregation#types) are: every one but `count` / `countDistinct` is `| null` with no outer `$groupBy` (or `[]`) or with a `$where`, and a `sum` / `avg` over an inner column that may be `null` (an inner conditional aggregate, an inner `sum` of an optional field) is `number | null`:
 
 ```typescript
 const spend = await orders.aggregate({
@@ -81,6 +81,22 @@ const spend = await orders.aggregate({
   },
 });
 spend[0].avgSpent; // number
+
+const overall = await orders.aggregate({
+  filter: { status: "paid" },
+  controls: {
+    $from: {
+      $groupBy: ["customerId"],
+      $select: [{ $fn: "sum", $field: "amount", $as: "spent" }],
+    },
+    $select: [
+      { $fn: "avg", $field: "spent", $as: "avgSpent" },
+      { $fn: "count", $field: "*", $as: "customers" },
+    ],
+  },
+});
+overall[0].avgSpent; // number | null — no outer $groupBy: one row, null over no customer
+overall[0].customers; // number
 ```
 
 A query built at run time — a value typed `NestedAggregateQuery`, or an inner level kept in a variable typed `AggregateStage` — is passed with a cast (`orders.aggregate(query as never)`), and its rows are `Record<string, unknown>`. An inner `sum` / `avg` over a `decimal` or `long` is an [exact](./aggregation#decimal-aggregates) column: an outer `min` / `max` / `first` / `last` over it reads back as its text and compares by value. It holds no number, so an outer `sum` / `avg` / expression over it does not compile and is refused at run time (`AGG_NESTED_NOT_NUMERIC`, since 0.1.209 — it ran in doubles before); aggregate the table rows in one level instead.

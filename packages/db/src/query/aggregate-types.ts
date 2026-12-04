@@ -71,15 +71,25 @@ type NestFields<R, F extends string> = [Extract<F, `${string}.${string}`>] exten
     : never;
 
 /**
+ * The `$groupBy` of `Q`, or an empty tuple: a query without one is ungrouped (one
+ * row, even over no input).
+ */
+type GroupByOf<Q> = Q extends { controls: { $groupBy: infer G extends readonly unknown[] } }
+  ? G
+  : [];
+
+/**
  * The rows an aggregate query `Q` over the fields `T` answers: a two-level
  * query's by `NestedAggregateResult`, a flat one's by `AggregateResult` over its
- * literal `$select`; `Record<string, unknown>` rows without a literal `$select`.
- * A dotted field (`"stats.views"`) is nested in the row, like on `findMany`.
+ * literal `$select` and its `$groupBy` (since 0.1.214: an ungrouped query's value
+ * aggregates are `| null`, its counts stay `number`); `Record<string, unknown>`
+ * rows without a literal `$select`. A dotted field (`"stats.views"`) is nested in
+ * the row, like on `findMany`.
  */
 export type AggregateRows<T, Q> = Q extends NestedShape
   ? NestFields<NestedAggregateResult<T, Q>, SelectedFields<Q>>[]
   : Q extends { controls: { $select: infer S extends readonly (string | ComputedExpr)[] } }
-    ? NestFields<AggregateResult<T, S>, Extract<S[number], string>>[]
+    ? NestFields<AggregateResult<T, S, GroupByOf<Q>>, Extract<S[number], string>>[]
     : Record<string, unknown>[];
 
 /**

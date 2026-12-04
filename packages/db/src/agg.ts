@@ -11,6 +11,7 @@ export type {
   AggregateQuery,
   AggregateResult,
   AggregateStage,
+  DecimalText,
   NestedAggregateControls,
   NestedAggregateQuery,
   NestedAggregateResult,

@@ -6,6 +6,23 @@ outline: deep
 
 Changes that need action or attention when you upgrade. Each entry links to the page that documents the current behavior.
 
+## 0.1.214 {#v0-1-214}
+
+Requires `@uniqu/core` / `@uniqu/url` 0.4.1. Its changes are type-only: see [Types](#types-0-1-214).
+
+### Fixes
+
+- **A db annotation in a block over an `annotate … as` copy is checked.** After `export annotate Order as OrderImport {}`, a `@db.*` annotation in `annotate OrderImport { … }` (or in `annotate OrderImport as … { … }`) compiled unchecked; it is now checked on the copy's field like one in `annotate Order { … }` — `@db.writable.create` on the primary key, `@db.column.derived` on a view's field or `@db.onUpdate.inc` on an optional field are compile errors there too. `@db.writable.*`, `@db.onUpdate.inc`, `@db.column.derived`, `@db.compute` and `@db.compute.host` in a block on a type that is no interface (`type Shape = { … }`) are refused like the same annotation written in that type. See [Annotations in annotate blocks](/adapters/annotations#annotate-blocks).
+- **A replace's `@db.rel.to` object linked by a `@db.writable.create` key compares the key as the database does.** Under a case-insensitive collation, an object naming `"ABC"` where the stored key is `"abc"` was taken for another row: dropped under `unwritable: "strip"`, refused with `FIELD_NOT_WRITABLE` under `"reject"`. It is the linked row now, as on a patch. See [What each write does](/api/write-lifecycle#what-each-write-does).
+
+### Types {#types-0-1-214}
+
+- **An aggregate that may read no row is typed `| null`**, as it is returned. Every aggregate other than `count` / `countDistinct` — `sum`, `avg`, `min`, `max`, `first`, `last` — is `| null` in an ungrouped query (`$groupBy: []`, or a two-level query's outer level without `$groupBy`: one row even over no input), and when it has a `$where`, in a grouped query too. A `sum` / `avg` of an optional or nullable `number` field is `number | null`. This holds for `aggregate()` on a typed table and on the client. Code that reads such a value as a `number` no longer compiles: write `row.total ?? 0`, and expect `number | null` in type assertions. See [Grouped Queries — Types](/api/aggregation#types).
+- **`avg` of a `long` is typed `DecimalText`** (the same type as `decimal`), not `long`: an average of integers is fractional and comes back as a decimal string. `avg` of a `decimal` is still `decimal`. `DecimalText` is exported by `@atscript/db`, `@atscript/db/agg` and `@atscript/db-client`, so no import from `@uniqu/core` is needed.
+- **An empty inner `$groupBy`** (`$from: { $groupBy: [] }`) is a compile error; it was refused at run time (`AGG_NESTED_UNGROUPED`). See [Two-Level Aggregates — Types](/api/two-level-aggregates#types).
+- **A misspelled keyword in a `$with` entry's controls is a compile error**, beside valid ones too (`{ name: "issues", controls: { $limit: 5, $sortt: { id: 1 } } }`), on a typed table's reads and the client's. See [Type-Safe Generics](/api/queries#type-safe-generics).
+- **`AggregateResult<T, Select, GroupBy>`** takes the query's `$groupBy` as an optional third argument; without it the rows are typed as grouped. `AggregateRows<T, Q>` passes it. A signature of your own that types an ungrouped query with `AggregateResult` passes `[]`.
+
 ## 0.1.213 {#v0-1-213}
 
 Requires `@atscript/core`, `@atscript/typescript` and `unplugin-atscript` 0.2.35 and `@uniqu/core` / `@uniqu/url` 0.4.0. Their changes are type-only: see [Types](#types-0-1-213).

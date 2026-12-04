@@ -48,10 +48,11 @@ annotate Post {
 
 - `annotate Post { … }` writes into `Post`: the checks see `Post`'s fields, inherited ones included, with the block's annotations applied.
 - `annotate Post as AdminPost { … }` declares a copy of `Post` with the block's annotations added. It is a `@db.table` when `Post` is.
+- A block over such a copy — `annotate AdminPost { … }`, or a copy of it, `annotate AdminPost as Moderated { … }` — writes into the copy: the checks see the copy's fields with the block's annotations applied (since 0.1.214; before, it was not checked).
 - Type-level annotations at the top of the block (`@db.table.sortable 'manual'`, `@db.depth.limit 2`) are checked on that interface.
 - A check sees the interface as declared plus the block it is written in. It does not see other `annotate` blocks on the same interface, and an annotation written on the field does not see blocks: keep annotations that depend on each other — a `@db.rel.FK` and its `@db.rel.to`, a table's version column and the second one — in one place.
 - A relation reads the other table as declared: `@db.rel.from`, `@db.rel.via` and a foreign key's target key find that table's `@db.rel.FK`, `@meta.id` or `@db.index.unique` only on the table itself, so relations spanning blocks on two different interfaces are not supported. A relation to the block's own interface — a self-reference such as `parent` / `children` — can be completed in one block.
-- Only these are checked. A db annotation on a nested entry (`address.city`), in a block on a type that is no interface, or on another `annotate … as` copy is applied, but not checked — except the ones only a top-level field takes (`@db.writable.*`, `@db.onUpdate.inc`, `@db.column.derived`, `@db.compute`, `@db.compute.host`): they are refused on a nested entry (since 0.1.213).
+- Only these are checked. A db annotation on a nested entry (`address.city`) or in a block on a type that is no interface (`type Shape = { … }`) is applied, but not checked — except the ones only a top-level field takes (`@db.writable.*`, `@db.onUpdate.inc`, `@db.column.derived`, `@db.compute`, `@db.compute.host`): they are refused there, like the same annotation written inside a nested object (on a nested entry since 0.1.213, in a block on a type that is no interface since 0.1.214).
 
 ## Tables & Columns
 

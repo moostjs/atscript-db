@@ -56,6 +56,7 @@ import {
   hasNavValue,
   preflightNestedLevels,
   preflightNestedWrite,
+  sameStoredKey,
 } from "../rel/nested-writer";
 import { type DbValidationContext } from "../db-validator-plugin";
 import { dbValidatorOptions, type ValidatorMode } from "../validator";
@@ -101,6 +102,7 @@ import type {
   NullableOptional,
   TValidateRowsError,
   TDbForeignKey,
+  TDbRelation,
   TFkLookupTarget,
 } from "../types";
 import {
@@ -238,6 +240,7 @@ type TWriteTarget = Record<string, unknown> | null | undefined;
 /** A TO relation as a write pins it — see `AtscriptDbTable._toRelations`. */
 interface TToRelation {
   navField: string;
+  relation: TDbRelation;
   /** The local foreign-key fields… */
   fks: readonly string[];
   /** …and the target field each references. */
@@ -1246,7 +1249,7 @@ export class AtscriptDbTable<
         // Phase 1: TO dependencies (replace parents). Skipped for an item whose
         // main replace cannot match (missing row / stale `$cas`). After a guard
         // only its own TO objects can still be unwritable: server code's, dropped.
-        const toApplied = this._gateNestedTo(
+        const toApplied = await this._gateNestedTo(
           items,
           nestedTo,
           targets,
@@ -2488,6 +2491,7 @@ export class AtscriptDbTable<
         const fk = this._findFKForRelation(relation);
         out.push({
           navField,
+          relation,
           fks: fk?.localFields ?? [],
           targets: fk?.targetFields ?? [],
         });
@@ -2813,25 +2817,27 @@ export class AtscriptDbTable<
    *
    * A TO object linked by a `@db.writable.create` foreign key (since
    * 0.1.213) may name only the row the stored key references (the related
-   * row sent back as read): naming another would change the key — dropped, or
+   * row sent back as read; a key the database compares equal, {@link
+   * sameStoredKey}): naming another would change the key — dropped, or
    * `FIELD_NOT_WRITABLE` at the key under `unwritable: "reject"` (`mode`
    * overrides the space's: `"strip"` for a write guard's objects — the
    * caller's are gated before the guard, {@link _gateCallerNestedTo}). An
    * object without the referenced key is left to the replace's own refusal.
    */
-  private _gateNestedTo(
+  private async _gateNestedTo(
     items: Array<Record<string, unknown>>,
     nestedTo: boolean[],
     targets: TWriteTarget[],
     expectedVersions: ReadonlyArray<TDbVersion | undefined>,
     mode: "strip" | "reject" = this._unwritable,
-  ): boolean[] {
+  ): Promise<boolean[]> {
     const versionField = this._meta.versionField;
     const createOnly = this._meta.createOnly;
     const links = this._toLinksBy(createOnly);
     const refused: TDbErrorEntry[] = [];
-    const kept = items.map((item, i) => {
-      if (!nestedTo[i]) return false;
+    const kept = items.map(() => false);
+    for (const [i, item] of items.entries()) {
+      if (!nestedTo[i]) continue;
       const row = targets[i];
       const expected = expectedVersions[i];
       const matches =
@@ -2841,13 +2847,18 @@ export class AtscriptDbTable<
           sameKey(row[versionField], expected));
       if (!matches) {
         for (const { navField } of this._toRelations()) delete item[navField];
-        return false;
+        continue;
       }
       let dropped = false;
-      for (const { navField, fks, targets: referenced } of links) {
+      for (const link of links) {
+        const { navField, fks, targets: referenced } = link;
         const nested = item[navField];
         if (!isPlainObject(nested) || !isExistingTarget(nested, referenced)) continue;
-        if (fks.every((fk, k) => sameKey(nested[referenced[k]!], row[fk]))) continue;
+        if (await this._namesLinkedRow(link, nested, row)) {
+          // The linked row keeps its stored key text, as on a patch.
+          for (const [k, fk] of fks.entries()) nested[referenced[k]!] = row[fk];
+          continue;
+        }
         if (mode === "strip") {
           delete item[navField];
           dropped = true;
@@ -2860,10 +2871,28 @@ export class AtscriptDbTable<
           }
         }
       }
-      return !dropped || this._carriesNestedTo(item);
-    });
+      kept[i] = !dropped || this._carriesNestedTo(item);
+    }
     if (refused.length > 0) throw new DbError("FIELD_NOT_WRITABLE", refused);
     return kept;
+  }
+
+  /**
+   * Whether TO object `nested` of `link` names the row `row`'s foreign key
+   * references — each key part as the database compares it ({@link
+   * sameStoredKey}, the rule of a nested TO patch).
+   */
+  private async _namesLinkedRow(
+    link: TToRelation,
+    nested: Record<string, unknown>,
+    row: Record<string, unknown>,
+  ): Promise<boolean> {
+    const table = this._writeTableResolver?.(link.relation.targetType());
+    for (const [k, fk] of link.fks.entries()) {
+      const field = link.targets[k]!;
+      if (!(await sameStoredKey(table, field, row[fk], nested[field]))) return false;
+    }
+    return true;
   }
 
   /**
@@ -2882,7 +2911,7 @@ export class AtscriptDbTable<
     const nestedTo = items.map((item) => this._carriesNestedTo(item));
     if (!nestedTo.some(Boolean)) return;
     const stored = (await guardCtx.currentAll()) as TWriteTarget[];
-    this._gateNestedTo(items, nestedTo, stored, expectedVersions);
+    await this._gateNestedTo(items, nestedTo, stored, expectedVersions);
   }
 
   /**

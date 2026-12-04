@@ -37,6 +37,7 @@ export type {
   AggregateControls,
   AggregateQuery,
   AggregateResult,
+  DecimalText,
   // two-level aggregates (re-exported since 0.1.177)
   AggregateStage,
   NestedAggregateControls,

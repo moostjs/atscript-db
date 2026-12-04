@@ -68,6 +68,25 @@ describe("aggregate() query typing", () => {
     }
   });
 
+  it("types an ungrouped flat query's sum `number | null` and its count `number`", async () => {
+    if (Math.random() > 2) {
+      // WHY: an ungrouped query (`$groupBy: []`) answers one row even over no input,
+      // its sum null then (a count is 0) — the row must be typed as the runtime returns it.
+      const rows = await orders.aggregate({
+        filter: { status: "paid" },
+        controls: {
+          $groupBy: [],
+          $select: [
+            { $fn: "sum", $field: "amount", $as: "total" },
+            { $fn: "count", $field: "*", $as: "n" },
+          ],
+        },
+      });
+      expectTypeOf(rows[0]!.total).toEqualTypeOf<number | null>();
+      expectTypeOf(rows[0]!.n).toEqualTypeOf<number>();
+    }
+  });
+
   it("types a sum / avg of a decimal as a decimal (a string: the value every adapter answers)", async () => {
     if (Math.random() > 2) {
       const rows = await issues.aggregate({
@@ -252,7 +271,7 @@ describe("aggregate() query typing", () => {
           $select: [{ $fn: "avg", $field: "t", $as: "avgTotal" }],
         },
       });
-      expectTypeOf(rows[0]!.avgTotal).toEqualTypeOf<number>();
+      expectTypeOf(rows[0]!.avgTotal).toEqualTypeOf<number | null>();
     }
   });
 
@@ -290,6 +309,7 @@ describe("aggregate() query typing", () => {
       const { rows, inner } = typed({
         controls: {
           $from: { $groupBy: ["region"], $select: [{ $fn: "sum", $field: "amount", $as: "t" }] },
+          $groupBy: ["region"],
           $select: ["region", { $fn: "avg", $field: "t", $as: "avgT" }],
         },
       });

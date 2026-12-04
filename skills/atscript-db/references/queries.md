@@ -12,7 +12,7 @@ interface Uniquery<Own, Nav> {
 }
 ```
 
-Typed reads (`findMany`, `findOne`, `findById`, `count`, `findManyWithCount`, search / vector / geo) take `DbReadQuery<Own, Nav>` = `Uniquery` + `$rank`, `$fuzzy` (Mongo Atlas), `$threshold`, `$maxDistance`, `$minDistance` (`DbReadControls`, 0.1.213). A typed table's controls are CLOSED: a misspelled keyword is a compile error, alone or beside valid ones. An untyped table passes any `$`-key. Generic code over `AtscriptDbReadable<T>` passes a run-time query as `DbReadQuery<any, any>` (`Uniquery<any, any>` does not fit).
+Typed reads (`findMany`, `findOne`, `findById`, `count`, `findManyWithCount`, search / vector / geo) take `DbReadQuery<Own, Nav>` = `Uniquery` + `$rank`, `$fuzzy` (Mongo Atlas), `$threshold`, `$maxDistance`, `$minDistance` (`DbReadControls`, 0.1.213). A typed table's controls are CLOSED: a misspelled keyword is a compile error, alone or beside valid ones — inside a `$with` entry's `controls` too (0.1.214). An untyped table passes any `$`-key. Generic code over `AtscriptDbReadable<T>` passes a run-time query as `DbReadQuery<any, any>` (`Uniquery<any, any>` does not fit).
 
 ## Filter operators
 

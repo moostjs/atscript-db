@@ -93,3 +93,20 @@ export interface NcComment {
 
     body: string
 }
+
+// A TO relation linked by a create-only key: a replace's nested object may
+// name only the row the stored key references — as the database compares it.
+@db.table 'nc_badges'
+export interface NcBadge {
+    @meta.id
+    id: number
+
+    @db.rel.FK 'item'
+    @db.writable.create
+    itemCode?: NcCode.code
+
+    @db.rel.to 'item'
+    item?: NcCode
+
+    title: string
+}

@@ -10,7 +10,8 @@ import dbPlugin from "../plugin";
 // A db annotation on a top-level field is checked on the field it ends up on,
 // in the type it ends up in, whether it is written on the field or in an
 // `annotate` block (since 0.1.194): `annotate T { … }` writes into T,
-// `annotate T as U { … }` into U — a copy of T that answers to T's name. Same
+// `annotate T as U { … }` into U — a copy of T that answers to T's name —, and
+// a block over the copy (`annotate U { … }`, since 0.1.214) into U too. Same
 // checks, same messages and severities; the error sits on the annotation as
 // written. A nested entry is applied but not checked.
 
@@ -41,10 +42,12 @@ async function diagnosticsIn(files: Record<string, string>): Promise<TDiagnostic
 }
 
 /**
- * The three placements of the annotations `source` marks on one top-level
+ * The four placements of the annotations `source` marks on one top-level
  * field (`@@ @a | @b 'x' @@ field: Type` — the annotations, then the field):
  * written on the field; in `annotate <type> { … }`; in `annotate <type> as
- * <type>Copy { … }`. `lines`: the lines of the annotations in the blocks.
+ * <type>Copy { … }`; in `annotate <type>Copy { … }` over an empty copy.
+ * `lines`: the lines of the annotations in the blocks (in the last one, one
+ * line further down).
  */
 function placements(source: string, type: string) {
   const marker = /^([ \t]*)@@ (.*?) @@ (\S+?)([?:].*)$/m.exec(source);
@@ -62,6 +65,7 @@ function placements(source: string, type: string) {
     inline,
     mutating: `${bare}\nannotate ${type} {\n${entry}\n}\n`,
     alias: `${bare}\nexport annotate ${type} as ${type}Copy {\n${entry}\n}\n`,
+    overCopy: `${bare}\nexport annotate ${type} as ${type}Copy {}\nannotate ${type}Copy {\n${entry}\n}\n`,
     lines: annotations.map((_, i) => first + i),
   };
 }
@@ -74,14 +78,17 @@ function shape(list: TDiagnostic[]): string[] {
 /** Diagnostics of each placement: severity + message, and the lines they sit on in the blocks. */
 async function diagnosticsOfPlacements(source: string, type: string) {
   const p = placements(source, type);
-  const [inline, mutating, alias] = await Promise.all(
-    [p.inline, p.mutating, p.alias].map((text) => diagnosticsIn({ "fixture.as": text })),
+  const [inline, mutating, alias, overCopy] = await Promise.all(
+    [p.inline, p.mutating, p.alias, p.overCopy].map((text) =>
+      diagnosticsIn({ "fixture.as": text }),
+    ),
   );
   return {
     inline: shape(inline),
     mutating: shape(mutating),
     alias: shape(alias),
-    blockLines: [...mutating, ...alias].map((d) => d.line),
+    overCopy: shape(overCopy),
+    blockLines: [...mutating, ...alias].map((d) => d.line).concat(overCopy.map((d) => d.line - 1)),
     lines: p.lines,
   };
 }
@@ -292,6 +299,64 @@ export interface Doc {
     @@ @db.onUpdate.inc @@ revision?: number
 }`,
   ],
+  // WHY: the rules that read the field a top-level-only annotation sits on were skipped in a block over an `annotate … as` copy (it landed nowhere) — every placement must refuse alike.
+  [
+    "@db.writable.create on the primary key",
+    "Doc",
+    `
+@db.table 'ab_docs'
+export interface Doc {
+    @meta.id
+    @@ @db.writable.create @@ id: string
+}`,
+  ],
+  [
+    "@db.column.derived on a view's field",
+    "OrderStats",
+    `
+@db.table 'ab_orders'
+export interface Order {
+    @meta.id
+    id: string
+    status: string
+}
+@db.view.for Order
+export interface OrderStats {
+    @@ @db.column.derived @@ status: Order.status
+}`,
+  ],
+  [
+    "@db.compute.host on a table's field",
+    "Doc",
+    `
+@db.table 'ab_docs'
+export interface Doc {
+    @meta.id
+    id: string
+    @@ @db.compute.host @@ label?: string
+}`,
+  ],
+  [
+    "@db.compute on a table's field",
+    "Doc",
+    `
+@db.table 'ab_docs'
+export interface Doc {
+    @meta.id
+    id: string
+    amount: number
+    @@ @db.compute \`amount * 2\` @@ doubled: number
+}`,
+  ],
+  // WHY: an entry of a block on a type that is no interface lands on no table's field — the top-level-only annotations refuse it like one written there, never leave it unchecked (since 0.1.214).
+  [
+    "@db.writable.create on a field of a type that is no interface",
+    "Shape",
+    `
+type Shape = {
+    @@ @db.writable.create @@ label: string
+}`,
+  ],
   [
     "@db.json on a primitive",
     "Doc",
@@ -396,6 +461,7 @@ describe("db annotations in annotate blocks are checked on the field they land o
     expect(result.inline).toEqual([]);
     expect(result.mutating).toEqual([]);
     expect(result.alias).toEqual([]);
+    expect(result.overCopy).toEqual([]);
   });
 
   it.each(REFUSED)(
@@ -405,6 +471,8 @@ describe("db annotations in annotate blocks are checked on the field they land o
       expect(result.inline.length).toBeGreaterThan(0);
       expect(result.mutating).toEqual(result.inline);
       expect(result.alias).toEqual(result.inline);
+      // WHY: a block over an `annotate … as` copy checks the copy's field (since 0.1.214) — before, it was not checked at all.
+      expect(result.overCopy).toEqual(result.inline);
       for (const line of result.blockLines) expect(result.lines).toContain(line);
     },
   );

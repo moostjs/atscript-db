@@ -61,7 +61,7 @@ describe("aggregate() — field lists and conditions", () => {
       type Row = Awaited<typeof rows>[number];
       expectTypeOf<Row["region"]>().toEqualTypeOf<string>();
       expectTypeOf<Row["countDistinct_customerId_status"]>().toEqualTypeOf<number>();
-      expectTypeOf<Row["paid"]>().toEqualTypeOf<number>();
+      expectTypeOf<Row["paid"]>().toEqualTypeOf<number | null>();
     }
   });
 

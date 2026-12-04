@@ -34,11 +34,13 @@ import { SEARCH_PROBLEM, searchKindOf } from "./search-fields";
  *
  * - written on its node (a field, an interface, …): that node;
  * - in an `annotate` block: the node it lands on in the {@link landBlock
- *   landed copy} of the interface the block writes into — an entry's
- *   annotation the top-level field it names, a top-level one the interface;
+ *   landed copy} of the interface the block writes into (or of the
+ *   `annotate … as` copy of one) — an entry's annotation the top-level field
+ *   it names, a top-level one the interface;
  * - `undefined` for anything else in a block — a nested entry
- *   (`address.city`), a block on a type that is no interface: such an
- *   annotation is applied, but not checked.
+ *   (`address.city`), an unknown one, a block on a type that is no interface:
+ *   such an annotation is applied, but not checked (the top-level rule,
+ *   {@link isNestedField}, refuses the first and the last).
  *
  * Without `doc` (a doc-optional helper called without one) the node it is
  * written on, an annotate block's entry included.
@@ -78,7 +80,10 @@ function entryBlock(ref: SemanticRefNode, doc: AtscriptDoc): SemanticAnnotateNod
 
 /** The landed copy of an `annotate` block (see {@link landBlock}). */
 interface TLanding {
-  /** The declared interface the block writes into. */
+  /**
+   * The declared interface the block writes into (through an `annotate … as`
+   * copy: the copied one).
+   */
   decl: SemanticNode;
   /** The interface the block writes into, with the block's annotations applied. */
   type: SemanticInterfaceNode;
@@ -98,7 +103,7 @@ const landings = new WeakMap<
  * (inherited ones included) with the block's top-level entries applied —
  * what the checks of an annotation in the block see, as they see a declared
  * interface. `undefined` when the block's target, as the compiler resolves
- * it, is no interface.
+ * it, is no interface nor an `annotate … as` copy of one.
  *
  * - `annotate T { … }` writes into T (`AtscriptDoc.blockTarget`): T's fields
  *   with the block's annotations over T's own (`AtscriptDoc.overlayAnnotations`,
@@ -108,6 +113,9 @@ const landings = new WeakMap<
  *   over T's (`AtscriptDoc.evalAnnotationsForNode`). U is a `@db.table` when
  *   T is, and it answers to T's name: the references in its fields, and the
  *   foreign keys to its rows, name T.
+ * - a block over an `annotate … as` copy (`annotate U { … }`, `annotate U as
+ *   V { … }`) writes into the copy as landed (since 0.1.214): it answers to
+ *   T's name too.
  *
  * Other blocks writing into the same interface are not applied (an
  * annotation written on the field does not see them either).
@@ -116,28 +124,49 @@ function landBlock(block: SemanticAnnotateNode, doc: AtscriptDoc): TLanding | un
   const epoch = documentsEpoch();
   const known = landings.get(block);
   if (known?.epoch === epoch) return known.landing;
+  // (re-entered while it is built — a copy reaching itself — it lands nowhere)
+  landings.set(block, { epoch, landing: undefined });
   const landing = buildLanding(block, doc);
   landings.set(block, { epoch, landing });
   return landing;
 }
 
-function buildLanding(block: SemanticAnnotateNode, doc: AtscriptDoc): TLanding | undefined {
-  const target = block.isMutating ? doc.blockTarget(block) : doc.declTarget(block.targetName);
+/**
+ * What `block` writes into ({@link landBlock}): the declared interface
+ * (`decl`) and the interface its annotations go over (`base`), declared in
+ * `doc` — `decl` itself, or the landed copy when the block's target is an
+ * `annotate … as` copy.
+ */
+function blockBase(
+  block: SemanticAnnotateNode,
+  doc: AtscriptDoc,
+): { decl: SemanticNode; base: SemanticNode; doc: AtscriptDoc } | undefined {
+  const owner = doc.blockTarget(block);
+  if (owner?.node && isAnnotate(owner.node) && !owner.node.isMutating) {
+    const copy = landBlock(owner.node, owner.doc);
+    return copy && { decl: copy.decl, base: copy.type, doc: owner.doc };
+  }
+  const target = block.isMutating ? owner : doc.declTarget(block.targetName);
   const decl = target && ("node" in target ? target.node : target.def);
-  if (!target || !isInterface(decl)) return undefined;
-  const fields = getTypeFields(decl, target.doc) ?? new Map<string, SemanticPropNode>();
+  return target && isInterface(decl) ? { decl, base: decl, doc: target.doc } : undefined;
+}
+
+function buildLanding(block: SemanticAnnotateNode, doc: AtscriptDoc): TLanding | undefined {
+  const target = blockBase(block, doc);
+  if (!target) return undefined;
+  const fields = getTypeFields(target.base, target.doc) ?? new Map<string, SemanticPropNode>();
   // (a nested entry lands nowhere: it is not checked; a repeated entry is a compile error)
   const entries = new Map(
     block.annotatedEntries.filter((entry) => !entry.hasChain).map((entry) => [entry.id!, entry]),
   );
 
   const type = new SemanticInterfaceNode();
-  const name = decl.token("identifier");
+  const name = target.base.token("identifier");
   if (name) type.carryToken(name, "identifier");
   setAnnotations(
     type,
     block.isMutating
-      ? doc.overlayAnnotations(decl.annotations, block.annotations ?? [])
+      ? doc.overlayAnnotations(target.base.annotations, block.annotations ?? [])
       : doc.evalAnnotationsForNode(block),
   );
 
@@ -158,7 +187,7 @@ function buildLanding(block: SemanticAnnotateNode, doc: AtscriptDoc): TLanding |
   const struct = new SemanticStructureNode();
   struct.setProps(props);
   type.carryDefinition(struct);
-  return { decl, type, fields: landed };
+  return { decl: target.decl, type, fields: landed };
 }
 
 /**
@@ -499,15 +528,18 @@ export function getDbTableOwner(token: Token, doc?: AtscriptDoc): SemanticNode |
  * Whether the annotation's field is below the top level — the rule of the
  * annotations a table or view reads on its own top-level fields only (since
  * 0.1.213): a field of a nested object (of any structure that is not an
- * interface's, {@link getDbTableOwner}), or a chained entry of an `annotate`
- * block (`address.street`). An entry is decided by itself: any other entry
- * names a top-level field, also when its block lands nowhere
- * ({@link annotationTarget} — a block over an `annotate … as` copy), where
- * the checks that read the field skip it.
+ * interface's, {@link getDbTableOwner}), a chained entry of an `annotate`
+ * block (`address.street`), or (since 0.1.214) an entry of a block that lands
+ * nowhere ({@link landBlock}: on a type that is no interface) — never left
+ * unchecked. An unknown block target or entry is the compiler's error.
  */
 export function isNestedField(token: Token, doc: AtscriptDoc): boolean {
   const node = token.parentNode;
-  if (isRef(node) && node.hasChain) return true;
+  if (isRef(node)) {
+    if (node.hasChain) return true;
+    const block = entryBlock(node, doc);
+    if (block && !landBlock(block, doc)) return !!doc.blockTarget(block)?.node;
+  }
   return !!annotationTarget(token, doc) && !isInterface(getDbTableOwner(token, doc));
 }
 

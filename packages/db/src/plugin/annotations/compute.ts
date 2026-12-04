@@ -108,8 +108,8 @@ function validateCompute(token: Token, args: Token[], doc: AtscriptDoc): TMessag
     errors.push({ message, severity: 1, range });
 
   // VC1: a top-level field of a managed view (an annotate block's chained
-  // entry is nested; a top-level entry of a block that lands nowhere is not
-  // checked), typed `number`, not an aggregate / JSON / ignored field
+  // entry is nested, and so is an entry of a block on a type that is no
+  // interface), typed `number`, not an aggregate / JSON / ignored field
   const prop = annotationTarget(token, doc);
   const view = getDbTableOwner(token, doc);
   if (isNestedField(token, doc) || (prop && view?.countAnnotations("db.view.for") === 0)) {
@@ -275,8 +275,8 @@ function validateComputeHost(token: Token, args: Token[], doc: AtscriptDoc): TMe
     errors.push({ message, severity: 1, range });
 
   // H1: a top-level field of a view interface — not a table, not a nested
-  // object, an annotate block's chained entry included; a top-level entry of
-  // a block that lands nowhere is not checked
+  // object, an annotate block's chained entry or an entry of a block on a
+  // type that is no interface included
   const prop = annotationTarget(token, doc);
   if (isNestedField(token, doc) || (prop && !isViewField(prop))) {
     error("@db.compute.host is only valid on a top-level field of a @db.view");

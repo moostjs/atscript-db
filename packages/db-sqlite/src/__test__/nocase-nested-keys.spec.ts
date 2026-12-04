@@ -4,7 +4,7 @@ import { SchemaSync } from "@atscript/db/sync";
 
 import { SqliteAdapter } from "../sqlite-adapter";
 import { BetterSqlite3Driver } from "../better-sqlite3-driver";
-import { prepareFixtures } from "./test-utils";
+import { caught, prepareFixtures } from "./test-utils";
 
 // Keys under a case-insensitive collation (`@db.column.collate 'nocase'`;
 // MySQL's default): the database treats "abc" and "ABC" as one key, and the
@@ -106,5 +106,43 @@ describe("nested writes over case-insensitive keys", () => {
         (e: { code?: string }) => e,
       );
     expect(error?.code).toBe("INVALID_QUERY");
+  });
+
+  // WHY: one rule decides "same linked row" on every write path — a replace's TO object linked by a create-only key that names the stored key in another case is the linked row, as on patch; before 0.1.214 the replace took it for another row (dropped under strip, FIELD_NOT_WRITABLE under reject).
+  it("TO replace: a create-only key echoed in another case names the linked row, in both unwritable modes", async () => {
+    const spaces = {
+      strip: new DbSpace(() => new SqliteAdapter(driver), { unwritable: "strip" }),
+      reject: new DbSpace(() => new SqliteAdapter(driver), { unwritable: "reject" }),
+    };
+    for (const [id, unwritable] of [
+      [1, "strip"],
+      [2, "reject"],
+    ] as const) {
+      const codes = spaces[unwritable].getTable(fx.NcCode);
+      const badges = spaces[unwritable].getTable(fx.NcBadge);
+      const code = `${unwritable}-abc`;
+      await codes.insertOne({ code, label: "old" });
+      await badges.insertOne({ id, itemCode: code, title: "b" });
+      await badges.replaceOne({
+        id,
+        title: "b2",
+        item: { code: code.toUpperCase(), label: "new" },
+      });
+      // WHY: the replace wrote the caller's "STRIP-ABC" over the stored key text, so the
+      // relation (joined by exact key) lost the linked row; it keeps its stored text, as on a patch.
+      expect(await codes.findById(code)).toMatchObject({ code, label: "new" });
+      expect(await badges.findById(id)).toMatchObject({ itemCode: code, title: "b2" });
+      expect(
+        await badges.findOne({ filter: { id }, controls: { $with: [{ name: "item" }] } }),
+      ).toMatchObject({ item: { code, label: "new" } });
+    }
+    // another key is still another row (badge 2 links "reject-abc")
+    await spaces.reject.getTable(fx.NcCode).insertOne({ code: "zzz" });
+    const error = await caught(
+      spaces.reject
+        .getTable(fx.NcBadge)
+        .replaceOne({ id: 2, title: "b3", item: { code: "zzz", label: "x" } }),
+    );
+    expect(error.code).toBe("FIELD_NOT_WRITABLE");
   });
 });
