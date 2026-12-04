@@ -68,6 +68,32 @@ describe("Client.aggregate() — the controls", () => {
     }
   });
 
+  it("refuses sum / avg over a string field (since 0.1.213)", () => {
+    if (never()) {
+      const orders = new Client<typeof CaOrder>("/api/orders");
+      void orders.aggregate({
+        // @ts-expect-error "status" is a string: no sum
+        controls: { $groupBy: ["cafeId"], $select: [{ $fn: "sum", $field: "status", $as: "s" }] },
+      });
+    }
+  });
+
+  it("closes the controls: a misspelled keyword fails alone or beside valid ones (since 0.1.213)", () => {
+    if (never()) {
+      const orders = new Client<typeof CaOrder>("/api/orders");
+      // @ts-expect-error "$sortt" is no aggregate keyword
+      void orders.aggregate({ controls: { $groupBy: ["status"], $sortt: { status: 1 } } });
+      void orders.aggregate({
+        // @ts-expect-error "$sortt" beside a valid keyword
+        controls: { $groupBy: ["status"], $limit: 5, $sortt: { status: 1 } },
+      });
+      // a grouped text search: `$search` / `$index`
+      void orders.aggregate({ controls: { $groupBy: ["status"], $search: "x", $index: "text" } });
+      // an untyped client passes any $-keyword through
+      void new Client("/api/x").aggregate({ controls: { $groupBy: ["a"], $custom: 1 } });
+    }
+  });
+
   it("sorts by a $groupBy key, a computed alias, a default alias and a bucket alias", () => {
     if (never()) {
       const orders = new Client<typeof CaOrder>("/api/orders");
@@ -88,7 +114,7 @@ describe("Client.aggregate() — the controls", () => {
 });
 
 describe("Client.aggregate() — the rows", () => {
-  it("infers flat rows: a dimension's type, counts, a decimal sum / avg as a string", () => {
+  it("infers flat rows: a dimension's type, counts, a decimal sum / avg as a decimal", () => {
     if (never()) {
       const orders = new Client<typeof CaOrder>("/api/orders");
       const rows = orders.aggregate({
@@ -107,8 +133,8 @@ describe("Client.aggregate() — the rows", () => {
       type Row = Awaited<typeof rows>[number];
       expectTypeOf<Row["status"]>().toEqualTypeOf<string>();
       expectTypeOf<Row["orders"]>().toEqualTypeOf<number>();
-      expectTypeOf<Row["revenue"]>().toEqualTypeOf<string>();
-      expectTypeOf<Row["avgTotal"]>().toEqualTypeOf<string>();
+      expectTypeOf<Row["revenue"]>().toEqualTypeOf<decimal>();
+      expectTypeOf<Row["avgTotal"]>().toEqualTypeOf<decimal>();
       expectTypeOf<Row["kg"]>().toEqualTypeOf<number>();
       // @ts-expect-error a misspelled alias is not a row field
       void (null as unknown as Row).ordrs;

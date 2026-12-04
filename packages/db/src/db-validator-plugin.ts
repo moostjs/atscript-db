@@ -20,7 +20,7 @@ import { getKeyProps } from "./patch/patch-types";
 import { mergeStrategyPaths } from "./shared/merge-paths";
 import { isNavRelation, stopAtNav } from "./shared/nav-relation";
 import { findAncestorInSet, isPlainObject } from "./shared/object";
-import { isDefaultedOnInsert } from "./shared/server-stamped";
+import { isDefaultedOnInsert, writableIn } from "./shared/server-stamped";
 import { columnUnionBase, soleUnionMember } from "./shared/union-shape";
 import { type TViaEntryOp, VIA_ENTRY_OPS, viaEntryWrite } from "./shared/via-entry";
 
@@ -342,6 +342,14 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
       return handleNavField(ctx, def, value, dbCtx, isTo, isFrom, !isTo && !isFrom);
     }
 
+    // ── Insert: a `@db.writable.update` field is never required nor validated ─
+    // (since 0.1.213) — its value is the insert's gate's: dropped or refused
+    // before validation (a nested row's by its own table, after this
+    // validation of the whole tree).
+    if (dbCtx.mode === "insert" && !writableIn(def.metadata, "insert")) {
+      return true;
+    }
+
     // ── Insert/Replace: accept undefined for auto-generated/defaulted fields ─
     // A union / tuple member is not the field: its annotations (a
     // `number.timestamp.created` member's `@db.default.now` in
@@ -374,14 +382,17 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
       // single source of truth for both the server validators and db-client.
       // The two `onUpdate` keys stay explicit (not `isServerStampedOnUpdate`):
       // `.now` is server-managed only in a replace and honours the defaulted /
-      // union-base lookup, `.inc` always and on the prop's own metadata.
+      // union-base lookup, `.inc` always and on the prop's own metadata. A
+      // `@db.writable.create` field (since 0.1.213) is never required by a
+      // replace: the stored value is kept.
       const serverManaged =
         isDefaultedOnInsert({ has }) ||
         (dbCtx.mode === "replace" && has("db.onUpdate.now")) ||
         meta.has("db.column.version") ||
         meta.has("db.compute") ||
         meta.has("db.onUpdate.inc") ||
-        meta.has("db.column.derived");
+        meta.has("db.column.derived") ||
+        (dbCtx.mode === "replace" && !writableIn(meta, "update"));
       const hasFK = meta.has("db.rel.FK");
       // A keyless replace (`replaceMany(filter, data)`) picks its rows by the
       // filter: the payload need not name the row's own primary key.

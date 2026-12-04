@@ -21,6 +21,7 @@ import { resolveDesignType, resolveDefaultFromMetadata } from "./db-readable";
 import { resolveViewSource } from "./view-source";
 import { DERIVED_INCOMPATIBLE, isJsonLeafType } from "../shared/derived-rules";
 import { mergeStrategyPaths } from "../shared/merge-paths";
+import { CREATE_ONLY_KEY, UPDATE_ONLY_KEY } from "../shared/server-stamped";
 import { navTargetType, stopAtNav } from "../shared/nav-relation";
 import { inheritedFields } from "../shared/view-entry";
 import { findAncestorInSet, selfOrAncestor } from "../shared/object";
@@ -316,11 +317,25 @@ export class TableMetadata {
    */
   onUpdateNow = new Set<string>();
   /**
-   * Top-level `number.timestamp.created` fields (since 0.1.165): set by the
-   * insert only — a replace keeps the stored value, a replace or patch
-   * payload's value is dropped.
+   * Top-level fields never written after the insert — no patch or replace
+   * sets them, whoever sends the value (a write guard included), and a
+   * replace keeps the stored one: `number.timestamp.created` (since 0.1.165)
+   * and `@db.writable.create` fields (since 0.1.213, {@link createOnly}). The
+   * one set the patch's SET, the replace's columns and
+   * `TDbFieldMeta.insertOnly` read.
    */
   insertOnly = new Set<string>();
+  /**
+   * Top-level `@db.writable.create` fields (since 0.1.213), all in
+   * {@link insertOnly}: a caller's value in a patch or replace is dropped or
+   * refused (the space's `unwritable`).
+   */
+  createOnly = new Set<string>();
+  /**
+   * Top-level `@db.writable.update` fields (since 0.1.213): never set by the
+   * insert — its value is dropped or refused (the space's `unwritable`).
+   */
+  updateOnly = new Set<string>();
   /**
    * Top-level fields annotated with `@db.onUpdate.inc`: `0` on insert, `+1` in
    * the same statement on every update and replace.
@@ -973,6 +988,20 @@ export class TableMetadata {
       this.onUpdateInc.add(fieldName);
       if (!this.defaults.has(fieldName)) {
         this.defaults.set(fieldName, { kind: "value", value: "0" });
+      }
+    }
+
+    // @db.writable.create / .update — the write lifecycle of a top-level field
+    for (const key of [CREATE_ONLY_KEY, UPDATE_ONLY_KEY]) {
+      if (!metadata.has(key)) continue;
+      if (fieldName.includes(".")) {
+        throw new Error(`@${key} on "${fieldName}" must sit on a top-level field of the table`);
+      }
+      if (key === UPDATE_ONLY_KEY) {
+        this.updateOnly.add(fieldName);
+      } else {
+        this.createOnly.add(fieldName);
+        this.insertOnly.add(fieldName);
       }
     }
 
@@ -1727,7 +1756,8 @@ export class TableMetadata {
         derived: this.derivedFields.get(path),
         computed: computedMeta(rootType, path),
         hostComputed: hostInputs && { inputs: hostInputs },
-        insertOnly: this.insertOnly.has(path) || undefined,
+        // A replace keeps the stored value — of every column of a create-only object too.
+        insertOnly: this.insertOnly.has(path.split(".", 1)[0]!) || undefined,
       });
     }
 

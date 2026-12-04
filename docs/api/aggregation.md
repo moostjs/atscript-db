@@ -301,7 +301,9 @@ const [totals] = await orders.aggregate({
 
 - **`filter`** takes the table's fields, and [relational predicates](./queries#relational-filters) on its navigation keys, whose operand is typed by the related table — a misspelled field does not compile.
 - **`$groupBy`** entries are fields or the aliases of calendar buckets in `$select`; **`$select`** fields and aggregate `$field`s are fields; **`$sort`** keys are `$groupBy` keys or `$select` fields and aliases (default aliases such as `count_star` included). A name that is none of these does not compile, at the name.
-- **Rows** are typed from `$select`: a grouped field keeps its type, `count` / `countDistinct` are `number`, `sum` / `avg` are `number` — `string` over a [`decimal` or `long`](#decimal-aggregates) — and `min` / `max` / `first` / `last` take the field's type. A grouped nested leaf is typed nested, as it is returned (`"stats.views"` → `row.stats.views`); aliases stay top-level. A two-level query's rows are typed from its inner columns ([Two-Level Aggregates — Types](./two-level-aggregates#types)).
+- **`sum` / `avg`** take `number`, `decimal` and `long` fields only (since 0.1.213): over a `string`, `boolean` or any other field they do not compile. `count`, `countDistinct`, `min`, `max`, `first` and `last` take any field.
+- **The controls** are the keywords below and `$search` / `$index` (`DbAggregateControls`): a misspelled one does not compile, alone or beside valid ones (since 0.1.213).
+- **Rows** are typed from `$select`: a grouped field keeps its type, `count` / `countDistinct` are `number`, `sum` / `avg` are `number` — `decimal` / `long` over a [`decimal` or `long`](#decimal-aggregates) field (a string at run time) — and `min` / `max` / `first` / `last` take the field's type. A grouped nested leaf is typed nested, as it is returned (`"stats.views"` → `row.stats.views`); aliases stay top-level. A two-level query's rows are typed from its inner columns ([Two-Level Aggregates — Types](./two-level-aggregates#types)).
 
 ```typescript
 const rows = await orders.aggregate({
@@ -322,7 +324,7 @@ rows[0].count_star; // number
 rows[0].status; // ✗ type error — not grouped, not selected
 ```
 
-An untyped table (`AtscriptDbTable` without a type argument) accepts any field and answers `Record<string, any>` rows. The check types are exported by `@atscript/db` for your own signatures: `AggregateCheck<T, Q>`, `AggregateControlsCheck<T, C>`, `AggregateRows<T, Q>` and `AggregateOwn<O>`; the HTTP client uses the same ones.
+An untyped table (`AtscriptDbTable` without a type argument) accepts any field and any `$`-keyword, and answers `Record<string, any>` rows. The check types are exported by `@atscript/db` for your own signatures: `AggregateCheck<T, Q>`, `AggregateControlsCheck<T, C>`, `AggregateRows<T, Q>`, `AggregateOwn<O>` and `DbAggregateControls<T>`; the HTTP client uses the same ones.
 
 A query built at run time — a value typed `AggregateQuery` or `NestedAggregateQuery`, or controls with a non-literal `$groupBy` (`string[]`) — cannot be checked: pass it with a cast, and the rows are `Record<string, unknown>`:
 

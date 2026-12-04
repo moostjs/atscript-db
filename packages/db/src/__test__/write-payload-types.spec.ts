@@ -2,6 +2,7 @@ import { describe, it, expectTypeOf } from "vite-plus/test";
 
 import { $inc, $insert, $mul, $remove } from "../ops";
 import type { AtscriptDbTable } from "../table/db-table";
+import type { TDbPatch } from "../patch/patch-types";
 import type { DbInsert, DbPatch, DbRow } from "../types";
 import type { UsersTable } from "./fixtures/test-table.as";
 
@@ -112,5 +113,47 @@ describe("DbPatch field operators", () => {
     expectTypeOf<{ id: 1 }>().toMatchTypeOf<DbPatch<Product>>();
     expectTypeOf<{ id: 1; note: null }>().toMatchTypeOf<DbPatch<Product>>();
     expectTypeOf<{ id: 1; name: null }>().not.toMatchTypeOf<DbPatch<Product>>();
+  });
+});
+
+describe("patches of decimal / long fields (since 0.1.213)", () => {
+  interface Priced {
+    id: number;
+    price: decimal;
+    big: long;
+    totals: decimal[];
+    ids: long[];
+    parts: { amount: decimal; count: long };
+    lines: { sku: string; qty: number }[];
+  }
+
+  it("a decimal / long value is whole: a string, never an object", () => {
+    const a: TDbPatch<Priced> = { price: "12.50", big: "9007199254740993" };
+    const b: DbPatch<Priced> = { id: 1, price: "12.50", big: "1" };
+    void [a, b];
+    // @ts-expect-error an object is no decimal
+    const bad: TDbPatch<Priced> = { price: {} };
+    // @ts-expect-error an object is no long
+    const bad2: TDbPatch<Priced> = { big: { length: 2 } };
+    void [bad, bad2];
+    expectTypeOf<TDbPatch<Priced>["price"]>().toEqualTypeOf<decimal | undefined>();
+    expectTypeOf<TDbPatch<Priced>["big"]>().toEqualTypeOf<long | undefined>();
+  });
+
+  it("$remove / $update items of a decimal[] / long[] are values, never objects", () => {
+    const a: TDbPatch<Priced> = { totals: { $remove: ["1.5"] }, ids: { $update: ["7"] } };
+    const b: DbPatch<Priced> = { id: 1, totals: { $remove: ["1.5"] }, ids: { $remove: ["7"] } };
+    void [a, b];
+    // @ts-expect-error an object is no decimal element
+    const bad: TDbPatch<Priced> = { totals: { $remove: [{}] } };
+    // @ts-expect-error an object is no long element
+    const bad2: DbPatch<Priced> = { id: 1, ids: { $remove: [{}] } };
+    void [bad, bad2];
+  });
+
+  it("an object field / element still takes a partial object", () => {
+    const a: TDbPatch<Priced> = { parts: { amount: "3" }, lines: { $update: [{ sku: "a" }] } };
+    const b: DbPatch<Priced> = { id: 1, lines: { $remove: [{ sku: "a" }] } };
+    void [a, b];
   });
 });

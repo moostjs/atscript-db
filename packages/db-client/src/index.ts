@@ -8,7 +8,12 @@ export {
 // The types `Client`'s signatures name (since 0.1.196), for `ClientLike` implementers.
 export type { ReadRow, InsertedRow, SingleInsertOf } from "./client";
 // The aggregate typing, shared with the server's `aggregate()` (from @atscript/db since 0.1.207).
-export type { AggregateCheck, AggregateControlsCheck, AggregateRows } from "@atscript/db";
+export type {
+  AggregateCheck,
+  AggregateControlsCheck,
+  AggregateRows,
+  DbAggregateControls,
+} from "@atscript/db";
 export { MetaStore, clearMetaStore, defaultMetaStore } from "./meta-store";
 export type { MetaStoreOptions } from "./meta-store";
 export {
@@ -95,6 +100,7 @@ export type {
   AggregateControls,
   NestedAggregateControls,
   UniqueryInsights,
+  ValidControls,
 } from "./types";
 
 // Calendar-bucket label helpers (from @uniqu/core): list or step through

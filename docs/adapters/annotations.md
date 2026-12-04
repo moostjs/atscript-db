@@ -10,7 +10,7 @@ Complete reference for all `@db.*` annotations available in `.as` files. Generic
 
 ## Annotations never travel across field refs
 
-A field that references another interface's field (an FK like `authorId: User.id`, or a view/dict field) inherits the target's **value and presentation** annotations (`@meta.label`, `@expect.*`, UI hints, literal `@db.amount.currency`/`@db.unit` tags) — but **never** its structural `@db.*` annotations. All `@db.index.*`, `@db.column.*`, `@db.default.*`, `@db.rel.*`, `@db.search.*`, `@db.agg.*`, `@db.encrypted`, `@db.json`, `@db.ignore`, and adapter-specific field annotations describe the storage of the table that declares them and stay there.
+A field that references another interface's field (an FK like `authorId: User.id`, or a view/dict field) inherits the target's **value and presentation** annotations (`@meta.label`, `@expect.*`, UI hints, literal `@db.amount.currency`/`@db.unit` tags) — but **never** its structural `@db.*` annotations. All `@db.index.*`, `@db.column.*`, `@db.default.*`, `@db.writable.*`, `@db.rel.*`, `@db.search.*`, `@db.agg.*`, `@db.encrypted`, `@db.json`, `@db.ignore`, and adapter-specific field annotations describe the storage of the table that declares them and stay there.
 
 The same holds for the annotations that describe an **entity** rather than a field — `@db.table` and `@db.table.*`, `@db.view` and `@db.view.*`, `@db.schema`, `@db.space`, `@db.http.path`, `@db.sync.method`, `@db.depth.limit`, and the interface-level adapter annotations: a field typed with a table (`customer?: Customer`) and a `@db.alias` type carry none of them (since 0.1.141 — before, they inherited the table's `db.table` and each was a second runtime entity of the same table). A plain `export type Admin = User` is `User` itself at runtime (since `@atscript/typescript` 0.2): the same entity under a second name, not a second one. Only the interface that declares `@db.table` / `@db.view` is a DB entity; [`isDbEntityType`](/sync/programmatic#syncing-a-module-namespace) is the runtime test.
 
@@ -51,7 +51,7 @@ annotate Post {
 - Type-level annotations at the top of the block (`@db.table.sortable 'manual'`, `@db.depth.limit 2`) are checked on that interface.
 - A check sees the interface as declared plus the block it is written in. It does not see other `annotate` blocks on the same interface, and an annotation written on the field does not see blocks: keep annotations that depend on each other — a `@db.rel.FK` and its `@db.rel.to`, a table's version column and the second one — in one place.
 - A relation reads the other table as declared: `@db.rel.from`, `@db.rel.via` and a foreign key's target key find that table's `@db.rel.FK`, `@meta.id` or `@db.index.unique` only on the table itself, so relations spanning blocks on two different interfaces are not supported. A relation to the block's own interface — a self-reference such as `parent` / `children` — can be completed in one block.
-- Only these are checked. A db annotation on a nested entry (`address.city`), in a block on a type that is no interface, or on another `annotate … as` copy is applied, but not checked.
+- Only these are checked. A db annotation on a nested entry (`address.city`), in a block on a type that is no interface, or on another `annotate … as` copy is applied, but not checked — except the ones only a top-level field takes (`@db.writable.*`, `@db.onUpdate.inc`, `@db.column.derived`, `@db.compute`, `@db.compute.host`): they are refused on a nested entry (since 0.1.213).
 
 ## Tables & Columns
 
@@ -262,6 +262,15 @@ interface Product {
   updatedAt: number // or: updatedAt: number.timestamp.updated
 }
 ```
+
+## Write Lifecycle {#write-lifecycle}
+
+| Annotation            | Applies To | Arguments | Description                                                                                                                      |
+| --------------------- | ---------- | --------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `@db.writable.create` | Field      | —         | Set by the insert, never changed after: a patch or replace drops (or refuses) the value and keeps the stored one (since 0.1.213) |
+| `@db.writable.update` | Field      | —         | Never set by the insert: an insert drops (or refuses) the value and never requires the field; updates write it (since 0.1.213)   |
+
+Dropped or refused is the space's [`unwritable`](/api/write-lifecycle#unwritable) option; where the flags may go is in [Create-only and Update-only Fields](/api/write-lifecycle#rules).
 
 ## Indexes
 

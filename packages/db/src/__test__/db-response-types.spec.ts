@@ -1,8 +1,9 @@
 import { describe, it, expectTypeOf } from "vite-plus/test";
 
-import type { NavPropsOf } from "../types";
+import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
+import type { DbReadQuery, NavPropsOf } from "../types";
 import type { AtscriptDbTable } from "../table/db-table";
-import type { DbResponse } from "../table/db-readable";
+import type { AtscriptDbReadable, DbResponse } from "../table/db-readable";
 import type { Author } from "./fixtures/rel-author.as";
 import type { ProfileTable, UsersTable } from "./fixtures/test-table.as";
 import type { Uniquery } from "../index";
@@ -241,5 +242,91 @@ describe("Reading methods — a literal $select array narrows the row", () => {
 
   it("an untyped row stays as it is", () => {
     expectTypeOf<DbResponse<unknown, {}, { controls: { $select: ["a"] } }>>().toBeUnknown();
+  });
+});
+
+// ── Closed read controls (since 0.1.213) ────────────────────────────────────
+
+declare const untypedTable: AtscriptDbTable;
+
+/** Generic code reading a table of any `T`: a query built at run time is a `DbReadQuery<any, any>`. */
+function readAny<T extends TAtscriptAnnotatedType>(
+  table: AtscriptDbReadable<T>,
+  q: DbReadQuery<any, any>,
+) {
+  return [
+    table.findMany(q),
+    table.count(q),
+    table.search("x", q),
+    table.vectorSearch([1], q),
+    table.geoSearchWithCount([0, 0], q),
+  ];
+}
+
+describe("Reading methods — closed read controls", () => {
+  it("refuses a misspelled control keyword, alone or beside valid ones", () => {
+    if (Math.random() > 2) {
+      // @ts-expect-error "$sortt" is no control keyword
+      void usersTable.findMany({ controls: { $sortt: { id: 1 } } });
+      // @ts-expect-error "$sortt" beside a valid keyword
+      void usersTable.findMany({ controls: { $limit: 5, $sortt: { id: 1 } } });
+      // @ts-expect-error findOne
+      void usersTable.findOne({ controls: { $select: ["id"], $sortt: { id: 1 } } });
+      // @ts-expect-error count
+      void usersTable.count({ controls: { $limit: 5, $sortt: { id: 1 } } });
+      // @ts-expect-error findManyWithCount
+      void usersTable.findManyWithCount({ controls: { $skip: 5, $limitt: 5 } });
+      // @ts-expect-error search
+      void usersTable.search("x", { controls: { $rank: false, $limitt: 5 } });
+      // @ts-expect-error vectorSearch
+      void usersTable.vectorSearch([1, 2], { controls: { $threshold: 0.5, $limitt: 5 } });
+      // @ts-expect-error vectorSearch, the index-name form
+      void usersTable.vectorSearch("idx", [1, 2], { controls: { $threshold: 0.5, $limitt: 5 } });
+      // @ts-expect-error geoSearch
+      void usersTable.geoSearch([0, 0], { controls: { $maxDistance: 100, $limitt: 5 } });
+      // @ts-expect-error findById
+      void usersTable.findById(1, { controls: { $select: ["id"], $sortt: { id: 1 } } });
+    }
+  });
+
+  it("accepts every read keyword", () => {
+    if (Math.random() > 2) {
+      void usersTable.findMany({
+        filter: { status: "active" },
+        controls: {
+          $select: ["id", "email"],
+          $sort: { createdAt: -1 },
+          $nulls: { bio: "last" },
+          $rowOrder: { id: 1 },
+          $skip: 10,
+          $limit: 5,
+          $count: false,
+          $having: {},
+        },
+      });
+      void authorTable.findOne({
+        controls: { $with: [{ name: "posts", controls: { $limit: 3 } }] },
+      });
+      void usersTable.count({ filter: { status: "active" }, controls: { $limit: 1 } });
+      void usersTable.search("x", { controls: { $rank: false, $sort: { id: 1 } } }, "idx");
+      void usersTable.searchWithCount("x", { controls: { $rank: false, $fuzzy: 1, $limit: 5 } });
+      void usersTable.vectorSearch([1, 2], { controls: { $threshold: 0.8, $limit: 5 } });
+      void usersTable.vectorSearchWithCount("idx", [1, 2], { controls: { $threshold: 0.8 } });
+      void usersTable.geoSearch([0, 0], { controls: { $maxDistance: 5000, $minDistance: 10 } });
+      void usersTable.geoSearchWithCount("geo", [0, 0], { controls: { $maxDistance: 5000 } });
+      void usersTable.findById(1, { controls: { $select: ["id"] }, lock: "update" });
+    }
+  });
+
+  it("generic code passes a query built at run time as DbReadQuery<any, any>", () => {
+    expectTypeOf(readAny).toBeFunction();
+  });
+
+  it("an untyped table passes any $-keyword through", () => {
+    if (Math.random() > 2) {
+      void untypedTable.findMany({ controls: { $limit: 5, $custom: 1 } });
+      void untypedTable.findOne({ controls: { $anything: true } });
+      void untypedTable.search("x", { controls: { $rank: false, $custom: 1 } });
+    }
   });
 });

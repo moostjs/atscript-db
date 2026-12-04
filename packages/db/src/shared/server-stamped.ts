@@ -51,3 +51,32 @@ export function isDefaultedOnInsert(metadata: { has(key: string): boolean }): bo
   }
   return false;
 }
+
+/** @internal The create-only key of {@link WRITABLE_KEYS} — the one spelling every reader uses. */
+export const CREATE_ONLY_KEY = "db.writable.create";
+
+/** @internal The update-only key of {@link WRITABLE_KEYS} — the one spelling every reader uses. */
+export const UPDATE_ONLY_KEY = "db.writable.update";
+
+/**
+ * The write-lifecycle annotations: `@db.writable.create` (set by the insert,
+ * never changed after) and `@db.writable.update` (never set by the insert,
+ * written by updates). A field without either is written both ways.
+ * Dependency-free, like {@link SERVER_STAMPED_ON_UPDATE_KEYS}.
+ * @since 0.1.213
+ */
+export const WRITABLE_KEYS: ReadonlySet<string> = new Set([CREATE_ONLY_KEY, UPDATE_ONLY_KEY]);
+
+/**
+ * Whether a field's metadata lets a `write` set it: an insert writes every
+ * field but a `@db.writable.update` one, an update (patch or replace) every
+ * field but a `@db.writable.create` one — e.g. to render the field read-only
+ * on a create or an edit form.
+ * @since 0.1.213
+ */
+export function writableIn(
+  metadata: { has(key: string): boolean },
+  write: "insert" | "update",
+): boolean {
+  return !metadata.has(write === "insert" ? UPDATE_ONLY_KEY : CREATE_ONLY_KEY);
+}

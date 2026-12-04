@@ -70,6 +70,8 @@ Server and client share the plugin — same partial logic, same ref-depth gate. 
 
 `isDefaultedOnInsert(metadata)` / `DEFAULTED_ON_INSERT_KEYS` (0.1.210, same entry): `true` for `@db.default`, `.increment`, `.uuid`, `.now`, `.store` — the database fills the column when an insert omits it, so the insert validator treats it as optional; use it (e.g. create forms leave such fields unset) instead of matching `db.default*` keys.
 
+`writableIn(metadata, "insert" | "update")` / `WRITABLE_KEYS` (0.1.213, same entry): whether a write may set a `@db.writable.*` field (forms: `false` → read-only, never sent) → [write-lifecycle.md](write-lifecycle.md).
+
 ## Error shape
 
 Every entry also carries `code` + `params` (db plugin codes since 0.1.170, `DB_VALIDATOR_MESSAGES`; client preflight entries keep them) — translation rules → [i18n.md](i18n.md).

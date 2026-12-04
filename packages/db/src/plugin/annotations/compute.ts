@@ -13,6 +13,7 @@ import {
   effectiveAnnotationNames,
   getDbTableOwner,
   getTypeFields,
+  isNestedField,
   isViewField,
   primitiveBaseType,
   validateExclusiveWith,
@@ -103,18 +104,20 @@ function findComputeCycle(
 
 function validateCompute(token: Token, args: Token[], doc: AtscriptDoc): TMessages {
   const errors: TMessages = [];
-  const prop = annotationTarget(token, doc);
-  if (!prop) return errors;
-  const field = prop.id ?? "field";
-  const view = getDbTableOwner(token, doc);
   const error = (message: string, range = token.range) =>
     errors.push({ message, severity: 1, range });
 
-  // VC1: a field of a managed view, typed `number`, not an aggregate / JSON / ignored field
-  if (!view || view.countAnnotations("db.view.for") === 0) {
+  // VC1: a top-level field of a managed view (an annotate block's chained
+  // entry is nested; a top-level entry of a block that lands nowhere is not
+  // checked), typed `number`, not an aggregate / JSON / ignored field
+  const prop = annotationTarget(token, doc);
+  const view = getDbTableOwner(token, doc);
+  if (isNestedField(token, doc) || (prop && view?.countAnnotations("db.view.for") === 0)) {
     error("@db.compute is only valid on a field of a @db.view.for view");
     return errors;
   }
+  if (!prop || !view) return errors;
+  const field = prop.id ?? "field";
   errors.push(...validateExclusiveWith(token, "@db.compute", EXCLUSIVE_WITH, doc));
   if (!isPlainNumber(prop, doc)) {
     error(`Field "${field}" has a @db.compute and must be typed \`number\``);
@@ -268,17 +271,19 @@ function hostInputProblem(view: SemanticNode, path: string, doc: AtscriptDoc): s
  */
 function validateComputeHost(token: Token, args: Token[], doc: AtscriptDoc): TMessages {
   const errors: TMessages = [];
-  const prop = annotationTarget(token, doc);
-  if (!prop) return errors;
-  const field = prop.id ?? "field";
   const error = (message: string, range = token.range) =>
     errors.push({ message, severity: 1, range });
 
-  // H1: a top-level field of a view interface — not a table, not a nested object
-  if (!isViewField(prop)) {
+  // H1: a top-level field of a view interface — not a table, not a nested
+  // object, an annotate block's chained entry included; a top-level entry of
+  // a block that lands nowhere is not checked
+  const prop = annotationTarget(token, doc);
+  if (isNestedField(token, doc) || (prop && !isViewField(prop))) {
     error("@db.compute.host is only valid on a top-level field of a @db.view");
     return errors;
   }
+  if (!prop) return errors;
+  const field = prop.id ?? "field";
   const view = getDbTableOwner(token, doc)!;
   const lines = (prop.annotations ?? []).filter((a) => a.name === "db.compute.host");
   const at = lines.findIndex((a) => a.token === token);

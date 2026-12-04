@@ -18,12 +18,15 @@ export { isPlainObject, isEmptyObject } from "./shared/object";
 // `@normalize.*` on write payloads (since 0.1.170) — shared by the write paths and db-client
 export { normalizeWritePayload } from "./shared/normalize-write";
 // Fields the server stamps on every update (`@db.onUpdate.now` / `.inc`), since 0.1.163,
-// and the columns it fills on insert (`@db.default*`), since 0.1.210
+// the columns it fills on insert (`@db.default*`), since 0.1.210, and the
+// write lifecycle (`@db.writable.create` / `.update`), since 0.1.213
 export {
   SERVER_STAMPED_ON_UPDATE_KEYS,
   isServerStampedOnUpdate,
   DEFAULTED_ON_INSERT_KEYS,
   isDefaultedOnInsert,
+  WRITABLE_KEYS,
+  writableIn,
 } from "./shared/server-stamped";
 // Where a patch may send a partial object (`@db.patch.strategy "merge"`), since 0.1.184
 export { mergeStrategyPaths } from "./shared/merge-paths";

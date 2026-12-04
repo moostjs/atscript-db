@@ -20,6 +20,7 @@ import type {
   TQueryPathOp,
   UniqueryControls,
   Uniquery,
+  DbReadQuery,
 } from "@atscript/db";
 import type { AtscriptDbTable } from "@atscript/db";
 import {
@@ -2397,7 +2398,9 @@ export class AsDbReadableController<
         const fields = [...select];
         if (!fields.every((f) => snapshotFields.has(f))) {
           const plain = (q: unknown) =>
-            this.readable.findMany(q as Uniquery<any, any>) as Promise<Record<string, unknown>[]>;
+            this.readable.findMany(q as DbReadQuery<any, any>) as Promise<
+              Record<string, unknown>[]
+            >;
           return byIds(plain, ids, undefined, fields);
         }
         // The kept paths per id shape (the fields plus the id's own keys), split once.
@@ -2605,8 +2608,8 @@ export class AsDbReadableController<
     );
     const findMany = (q: unknown): Promise<Record<string, unknown>[]> =>
       (strategy.kind === "search"
-        ? this.readable.search(strategy.term, q as Uniquery<any, any>, strategy.index)
-        : this.readable.findMany(q as Uniquery<any, any>)) as Promise<Record<string, unknown>[]>;
+        ? this.readable.search(strategy.term, q as DbReadQuery<any, any>, strategy.index)
+        : this.readable.findMany(q as DbReadQuery<any, any>)) as Promise<Record<string, unknown>[]>;
 
     const rows = await findMany({
       filter,
@@ -2965,7 +2968,7 @@ export class AsDbReadableController<
           $skip: undefined,
           $limit: 1,
         }),
-      } as Uniquery<any, any>;
+      } as DbReadQuery<any, any>;
       const { count } = await this.readable.searchWithCount(strategy.term, q, strategy.index);
       return count;
     }
@@ -2975,7 +2978,7 @@ export class AsDbReadableController<
         $skip: undefined,
         $limit: (controls.$limit as number | undefined) || 1000,
       }),
-    } as Uniquery<any, any>;
+    } as DbReadQuery<any, any>;
     const { count } = await (strategy.vectorField
       ? this.readable.vectorSearchWithCount(strategy.vectorField, strategy.vector, q)
       : this.readable.vectorSearchWithCount(strategy.vector, q));
@@ -3379,11 +3382,11 @@ export class AsDbReadableController<
    */
   private async _runReadWithActions<R extends { data: unknown[] }>(
     endpoint: Exclude<TDbDecorateEndpoint, "one">,
-    queryObj: Uniquery<any, any>,
+    queryObj: DbReadQuery<any, any>,
     controls: Record<string, unknown>,
     projected: TProjectedRead,
     exec: (
-      q: Uniquery<any, any>,
+      q: DbReadQuery<any, any>,
       strategy: Awaited<ReturnType<AsDbReadableController["_resolveReadStrategy"]>>,
     ) => Promise<R>,
   ): Promise<R> {
@@ -3396,7 +3399,7 @@ export class AsDbReadableController<
       ? ({
           ...queryObj,
           controls: { ...queryObj.controls, $select: prep.widenedSelect },
-        } as Uniquery<any, any>)
+        } as DbReadQuery<any, any>)
       : queryObj;
 
     const result = await exec(initialQuery, strategy);
@@ -3577,7 +3580,7 @@ export class AsDbReadableController<
     } else {
       filter = await this.resolveRowFilter(data);
     }
-    const query = { filter, controls: {} } as Uniquery<any, any>;
+    const query = { filter, controls: {} } as DbReadQuery<any, any>;
     const row = filter ? ((await readable.findOne(query)) as Record<string, unknown> | null) : null;
     return row === null ? notFoundError() : versionMismatchError(row[versionColumn] as TDbVersion);
   }
@@ -3609,7 +3612,7 @@ export class AsDbReadableController<
     return (await readable.findOne({
       filter: withOverlay(idFilter, overlay),
       controls,
-    } as Uniquery<any, any>)) as DataType | null;
+    } as DbReadQuery<any, any>)) as DataType | null;
   }
 
   /**
@@ -3756,7 +3759,7 @@ export class AsDbReadableController<
         return this.readable.count({
           filter,
           controls: { ...controls, $select: sealed.$select },
-        } as Uniquery<any, any>);
+        } as DbReadQuery<any, any>);
       }
       return this._countSearched(strategy, filter, controls, sealed);
     }
@@ -3771,7 +3774,7 @@ export class AsDbReadableController<
       controls: this._searchReadControls(controls, sealed, projected.select, {
         $limit: (controls.$limit as number | undefined) || 1000,
       }),
-    } as Uniquery<any, any>;
+    } as DbReadQuery<any, any>;
 
     const wrapped = await this._runReadWithActions(
       "query",
@@ -3806,7 +3809,7 @@ export class AsDbReadableController<
    * `@meta.id`) stays unordered. Only the plain read: text / vector search
    * keep their relevance order.
    */
-  private _pagesOrder(q: Uniquery<any, any>): Uniquery<any, any> {
+  private _pagesOrder(q: DbReadQuery<any, any>): DbReadQuery<any, any> {
     const controls = q.controls as Record<string, unknown> | undefined;
     const sort = controls?.$sort as Record<string, unknown> | undefined;
     const pk = this.readable.primaryKeys;
@@ -3867,7 +3870,7 @@ export class AsDbReadableController<
 
     const result = await this._runReadWithActions(
       "pages",
-      query as Uniquery<any, any>,
+      query as DbReadQuery<any, any>,
       controls,
       projected,
       async (q, strategy): Promise<{ data: DataType[]; count: number }> => {
@@ -3974,7 +3977,7 @@ export class AsDbReadableController<
           ? { $skip: (page - 1) * size, $limit: size }
           : { $limit: (controls.$limit as number | undefined) || 1000 }),
       },
-    } as Uniquery<any, any>;
+    } as DbReadQuery<any, any>;
 
     if (paginated) {
       const result = await this._runReadWithActions(

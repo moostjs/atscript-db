@@ -103,6 +103,33 @@ export interface HcT {
     ).toContain("[1] @db.compute.host is only valid on a top-level field of a @db.view");
   });
 
+  // WHY: an annotate block's nested entry lands below the top level — refused at compile time like one written there.
+  it("H1: a nested entry of an annotate block is refused", async () => {
+    expect(
+      await diagnostics(`${view(`    @db.ignore
+    extra?: {
+        label?: string
+    }`)}
+annotate HcRows {
+    @db.compute.host 'id'
+    extra.label
+}`),
+    ).toEqual(["[1] @db.compute.host is only valid on a top-level field of a @db.view"]);
+  });
+
+  // WHY: only a chained entry is nested — a block over an `annotate … as` copy names a top-level field.
+  it("H1: a top-level entry of a block over an annotate … as copy is accepted", async () => {
+    expect(
+      await diagnostics(`${view(`    @db.compute.host 'title'
+    label?: string`)}
+export annotate HcRows as HcRowsCopy {}
+annotate HcRowsCopy {
+    @db.compute.host 'id'
+    label
+}`),
+    ).toEqual([]);
+  });
+
   it("H2: the field must be optional — rows from the database never carry it", async () => {
     expect(
       await diagnostics(

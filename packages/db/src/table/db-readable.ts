@@ -16,18 +16,17 @@ import {
 } from "@atscript/typescript/utils";
 
 import type {
-  AggregateControls,
   AggregateFn,
   AggregateQuery,
   BucketUnit,
   ComparisonOp,
   FilterExpr,
-  NestedAggregateControls,
   NestedAggregateQuery,
   ResolvedRowOrderKey,
   UniqueryControls,
   UniqueryInsights,
   Uniquery,
+  ValidControls,
   WithRelation,
 } from "@uniqu/core";
 import { isAggregateExpr, isAggregateOfExpr, isBucketExpr, resolveAlias } from "@uniqu/core";
@@ -37,6 +36,8 @@ import { DbError, invalidQuery, notSupported, spaceClosedError } from "../db-err
 import type { TGenericLogger } from "../logger";
 import { NoopLogger } from "../logger";
 import type {
+  DbReadControls,
+  DbReadQuery,
   NullableOptional,
   TDbDefaultValue,
   TDbFieldMeta,
@@ -56,7 +57,12 @@ import type {
   TWriteTableResolver,
 } from "../types";
 import { aliasKinds, fieldKind, isFirstLast, type TAliasKind } from "../query/aggregate-fns";
-import type { AggregateControlsCheck, AggregateOwn, AggregateRows } from "../query/aggregate-types";
+import type {
+  AggregateControlsCheck,
+  AggregateOwn,
+  AggregateRows,
+  DbAggregateControls,
+} from "../query/aggregate-types";
 import { TableMetadata } from "./table-metadata";
 import {
   type FieldMappingStrategy,
@@ -433,6 +439,13 @@ function keyPartValue(
     }
   }
 }
+
+/**
+ * A typed read's query `Q` with each control a keyword of {@link DbReadControls}: a
+ * misspelled one fails to compile, beside valid ones too (since 0.1.213).
+ */
+type DbReadArg<Own, Nav extends Record<string, unknown>, Q> = Q &
+  ValidControls<DbReadControls<Own, Nav>, Q>;
 
 /**
  * Shared read-only database abstraction driven by Atscript annotations.
@@ -985,8 +998,8 @@ export class AtscriptDbReadable<
 
   /**
    * Physical column names of the insert-only fields (`number.timestamp.created`,
-   * since 0.1.165): a full replace keeps their stored values. Empty when
-   * there are none.
+   * since 0.1.165; `@db.writable.create`, since 0.1.213): a full replace
+   * keeps their stored values. Empty when there are none.
    *
    * @internal Adapter-facing surface; not part of the consumer API.
    */
@@ -1603,8 +1616,8 @@ export class AtscriptDbReadable<
    * })
    * ```
    */
-  public async findOne<Q extends Uniquery<OwnProps, NavType>>(
-    query: Q,
+  public async findOne<Q extends DbReadQuery<OwnProps, NavType>>(
+    query: DbReadArg<OwnProps, NavType, Q>,
     opts?: TReadLockOptions,
   ): Promise<DbResponse<DataType, NavType, Q> | null> {
     this._ensureBuilt();
@@ -1639,8 +1652,8 @@ export class AtscriptDbReadable<
    * {@link TReadLockOptions}. Sort by the primary key when locking several
    * rows, so concurrent transactions take the locks in the same order.
    */
-  public async findMany<Q extends Uniquery<OwnProps, NavType>>(
-    query: Q,
+  public async findMany<Q extends DbReadQuery<OwnProps, NavType>>(
+    query: DbReadArg<OwnProps, NavType, Q>,
     opts?: TReadLockOptions,
   ): Promise<Array<DbResponse<DataType, NavType, Q>>> {
     this._ensureBuilt();
@@ -1685,9 +1698,9 @@ export class AtscriptDbReadable<
   /**
    * Counts records matching the query.
    */
-  public async count(query?: Uniquery<OwnProps, NavType>): Promise<number> {
+  public async count(query?: DbReadQuery<OwnProps, NavType>): Promise<number> {
     this._ensureBuilt();
-    query ??= { filter: {}, controls: {} } as Uniquery<OwnProps, NavType>;
+    query ??= { filter: {}, controls: {} };
     this._guardQuery(query as Uniquery);
     return this.adapter.count(this._fieldMapper.translateQuery(query as Uniquery, this._meta));
   }
@@ -1695,8 +1708,8 @@ export class AtscriptDbReadable<
   /**
    * Finds records and total count in a single logical call.
    */
-  public async findManyWithCount<Q extends Uniquery<OwnProps, NavType>>(
-    query: Q,
+  public async findManyWithCount<Q extends DbReadQuery<OwnProps, NavType>>(
+    query: DbReadArg<OwnProps, NavType, Q>,
   ): Promise<{ data: Array<DbResponse<DataType, NavType, Q>>; count: number }> {
     this._ensureBuilt();
     this._guardQuery(query as Uniquery);
@@ -1748,11 +1761,7 @@ export class AtscriptDbReadable<
    * Translates field names, delegates to adapter.aggregate(),
    * then reverse-maps and applies fromStorage formatters on results.
    */
-  public aggregate<
-    const C extends
-      | AggregateControls<AggregateOwn<OwnProps>>
-      | NestedAggregateControls<AggregateOwn<OwnProps>>,
-  >(query: {
+  public aggregate<const C extends DbAggregateControls<AggregateOwn<OwnProps>>>(query: {
     filter?: FilterExpr<AggregateOwn<OwnProps>, NavType>;
     controls: C & AggregateControlsCheck<AggregateOwn<OwnProps>, C>;
     insights?: UniqueryInsights;
@@ -2144,9 +2153,9 @@ export class AtscriptDbReadable<
   /**
    * Full-text search with query translation and result reconstruction.
    */
-  public async search<Q extends Uniquery<OwnProps, NavType>>(
+  public async search<Q extends DbReadQuery<OwnProps, NavType>>(
     text: string,
-    query: Q,
+    query: DbReadArg<OwnProps, NavType, Q>,
     indexName?: string,
   ): Promise<Array<DbResponse<DataType, NavType, Q>>> {
     this._ensureBuilt();
@@ -2161,9 +2170,9 @@ export class AtscriptDbReadable<
   /**
    * Full-text search with count for paginated search results.
    */
-  public async searchWithCount<Q extends Uniquery<OwnProps, NavType>>(
+  public async searchWithCount<Q extends DbReadQuery<OwnProps, NavType>>(
     text: string,
-    query: Q,
+    query: DbReadArg<OwnProps, NavType, Q>,
     indexName?: string,
   ): Promise<{ data: Array<DbResponse<DataType, NavType, Q>>; count: number }> {
     this._ensureBuilt();
@@ -2196,10 +2205,10 @@ export class AtscriptDbReadable<
    * - `vectorSearch(vector, query?)` — uses default vector index
    * - `vectorSearch(indexName, vector, query?)` — targets a specific vector index
    */
-  public async vectorSearch<Q extends Uniquery<OwnProps, NavType>>(
+  public async vectorSearch<Q extends DbReadQuery<OwnProps, NavType>>(
     vectorOrIndex: number[] | string,
-    maybeVectorOrQuery?: number[] | Q,
-    maybeQuery?: Q,
+    maybeVectorOrQuery?: number[] | DbReadArg<OwnProps, NavType, Q>,
+    maybeQuery?: DbReadArg<OwnProps, NavType, Q>,
   ): Promise<Array<DbResponse<DataType, NavType, Q> & { $score: number }>> {
     const { vector, query, indexName } = this._resolveVectorSearchArgs<Q>(
       vectorOrIndex,
@@ -2222,10 +2231,10 @@ export class AtscriptDbReadable<
    * - `vectorSearchWithCount(vector, query?)` — uses default vector index
    * - `vectorSearchWithCount(indexName, vector, query?)` — targets a specific vector index
    */
-  public async vectorSearchWithCount<Q extends Uniquery<OwnProps, NavType>>(
+  public async vectorSearchWithCount<Q extends DbReadQuery<OwnProps, NavType>>(
     vectorOrIndex: number[] | string,
-    maybeVectorOrQuery?: number[] | Q,
-    maybeQuery?: Q,
+    maybeVectorOrQuery?: number[] | DbReadArg<OwnProps, NavType, Q>,
+    maybeQuery?: DbReadArg<OwnProps, NavType, Q>,
   ): Promise<{
     data: Array<DbResponse<DataType, NavType, Q> & { $score: number }>;
     count: number;
@@ -2296,10 +2305,10 @@ export class AtscriptDbReadable<
    * - `geoSearch(point, query?)` — uses the table's only geo index
    * - `geoSearch(indexName, point, query?)` — targets a specific geo index
    */
-  public async geoSearch<Q extends Uniquery<OwnProps, NavType>>(
+  public async geoSearch<Q extends DbReadQuery<OwnProps, NavType>>(
     pointOrIndex: [number, number] | string,
-    maybePointOrQuery?: [number, number] | Q,
-    maybeQuery?: Q,
+    maybePointOrQuery?: [number, number] | DbReadArg<OwnProps, NavType, Q>,
+    maybeQuery?: DbReadArg<OwnProps, NavType, Q>,
   ): Promise<Array<DbResponse<DataType, NavType, Q> & { $distance: number }>> {
     const { point, query, indexName } = this._resolveGeoSearchArgs<Q>(
       pointOrIndex,
@@ -2319,10 +2328,10 @@ export class AtscriptDbReadable<
    * - `geoSearchWithCount(point, query?)` — uses the table's only geo index
    * - `geoSearchWithCount(indexName, point, query?)` — targets a specific geo index
    */
-  public async geoSearchWithCount<Q extends Uniquery<OwnProps, NavType>>(
+  public async geoSearchWithCount<Q extends DbReadQuery<OwnProps, NavType>>(
     pointOrIndex: [number, number] | string,
-    maybePointOrQuery?: [number, number] | Q,
-    maybeQuery?: Q,
+    maybePointOrQuery?: [number, number] | DbReadArg<OwnProps, NavType, Q>,
+    maybeQuery?: DbReadArg<OwnProps, NavType, Q>,
   ): Promise<{
     data: Array<DbResponse<DataType, NavType, Q> & { $distance: number }>;
     count: number;
@@ -2442,8 +2451,11 @@ export class AtscriptDbReadable<
    */
   public async findById<
     Q extends { controls?: UniqueryControls<OwnProps, NavType> } = Record<string, never>,
-  >(id: IdType, query?: Q & TReadLockOptions): Promise<DbResponse<DataType, NavType, Q> | null> {
-    return this.findOneByRow(id, {
+  >(
+    id: IdType,
+    query?: Q & TReadLockOptions & ValidControls<UniqueryControls<OwnProps, NavType>, Q>,
+  ): Promise<DbResponse<DataType, NavType, Q> | null> {
+    return this.findOneByRow<{ controls?: UniqueryControls<OwnProps, NavType> }>(id, {
       controls: query?.controls,
       lock: query?.lock,
       wait: query?.wait,
@@ -2472,7 +2484,10 @@ export class AtscriptDbReadable<
     Q extends { controls?: UniqueryControls<OwnProps, NavType> } = Record<string, never>,
   >(
     id: unknown,
-    opts?: TRowResolveOptions & TReadLockOptions & Q,
+    opts?: TRowResolveOptions &
+      TReadLockOptions &
+      Q &
+      ValidControls<UniqueryControls<OwnProps, NavType>, Q>,
   ): Promise<DbResponse<DataType, NavType, Q> | null> {
     this._ensureBuilt();
     const controls = opts?.controls ?? {};

@@ -496,6 +496,22 @@ export function getDbTableOwner(token: Token, doc?: AtscriptDoc): SemanticNode |
 }
 
 /**
+ * Whether the annotation's field is below the top level — the rule of the
+ * annotations a table or view reads on its own top-level fields only (since
+ * 0.1.213): a field of a nested object (of any structure that is not an
+ * interface's, {@link getDbTableOwner}), or a chained entry of an `annotate`
+ * block (`address.street`). An entry is decided by itself: any other entry
+ * names a top-level field, also when its block lands nowhere
+ * ({@link annotationTarget} — a block over an `annotate … as` copy), where
+ * the checks that read the field skip it.
+ */
+export function isNestedField(token: Token, doc: AtscriptDoc): boolean {
+  const node = token.parentNode;
+  if (isRef(node) && node.hasChain) return true;
+  return !!annotationTarget(token, doc) && !isInterface(getDbTableOwner(token, doc));
+}
+
+/**
  * The structure holding the annotation's field ({@link annotationTarget};
  * `doc` since 0.1.194) — the one that DECLARES it, or for an annotate
  * block's field the one it lands in (see {@link getTypeFields} for the fields

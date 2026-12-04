@@ -804,6 +804,28 @@ export interface FxT {
     expect(messages).toContain('Field "int" has a @db.compute and must be typed `number`');
   });
 
+  // WHY: an annotate block's chained entry lands below the top level — refused like @db.compute written inside the nested object.
+  it("VC1: a nested entry of an annotate block is refused", async () => {
+    const source = (inline: string) => `${TICKETS}
+@db.view 'fx_n'
+@db.view.for FxTicket
+export interface FxN {
+    id: FxTicket.id
+    @db.ignore
+    extra?: {
+        ${inline}n?: number
+    }
+}
+`;
+    const refused = ["@db.compute is only valid on a field of a @db.view.for view"];
+    expect(await diagnosticsFor(source("@db.compute `id + 1`\n        "))).toEqual(refused);
+    expect(
+      await diagnosticsFor(
+        `${source("")}annotate FxN {\n    @db.compute \`id + 1\`\n    extra.n\n}\n`,
+      ),
+    ).toEqual(refused);
+  });
+
   it("VC2: rejects a qualified ref and a missing field", async () => {
     const messages = await computed(`
     @db.compute \`FxIssue.severity + nope\`

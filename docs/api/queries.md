@@ -614,7 +614,9 @@ Use `findManyWithCount()` to get both data and total count in one call — see [
 
 ## Type-Safe Generics
 
-Queries are fully typed. `findOne` and `findMany` accept a `Uniquery<OwnProps, NavType>` that constrains filter fields to own (non-navigation) properties — plus, since 0.1.147, [relational predicates](#relational-filters) on navigation properties. The return type `DbResponse` automatically strips navigation properties from the result unless you request them via `$with`, and keeps only the fields a literal [`$select`](#field-selection) array lists (since 0.1.207).
+Queries are fully typed. `findOne` and `findMany` accept a `DbReadQuery<OwnProps, NavType>` (before 0.1.213: `Uniquery<OwnProps, NavType>`) that constrains filter fields to own (non-navigation) properties — plus, since 0.1.147, [relational predicates](#relational-filters) on navigation properties. The return type `DbResponse` automatically strips navigation properties from the result unless you request them via `$with`, and keeps only the fields a literal [`$select`](#field-selection) array lists (since 0.1.207).
+
+The controls of a typed table are closed (since 0.1.213): the keywords above, `$rank` and `$fuzzy` (text search; `$fuzzy` on MongoDB Atlas), `$threshold` (vector search), `$maxDistance` / `$minDistance` (geo search) — `DbReadControls`. A misspelled keyword (`$sortt`) does not compile, alone or beside valid ones, on every read method. An untyped table (`AtscriptDbTable` without a type argument) passes any `$`-keyword through. Generic code reading a table of any `T` passes a query built at run time as `DbReadQuery<any, any>` (a `Uniquery<any, any>` does not fit).
 
 When the query type is a literal (not widened), TypeScript infers exactly which navigation properties are returned:
 

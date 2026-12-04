@@ -42,6 +42,15 @@ export interface TDbSpaceOptions {
    * @since 0.1.148
    */
   onClose?: () => void | Promise<void>;
+  /**
+   * What a write does with a field it may not set — a `@db.writable.create`
+   * field in a patch or replace, a `@db.writable.update` field in an insert:
+   * `"strip"` (default) drops it and writes the rest (a create-only column
+   * keeps its stored value); `"reject"` refuses the write with
+   * `DbError("FIELD_NOT_WRITABLE")`, one entry per field (moost-db: 400).
+   * @since 0.1.213
+   */
+  unwritable?: "strip" | "reject";
 }
 
 /**
@@ -116,6 +125,9 @@ export class DbSpace implements AsyncDisposable {
   /** Encryption service for `@db.encrypted` fields — validated eagerly at construction. */
   protected readonly _encryption?: DbEncryption;
 
+  /** {@link TDbSpaceOptions.unwritable}, handed to every table. */
+  private readonly _unwritable: "strip" | "reject" = "strip";
+
   /**
    * @param adapterFactory - Creates a fresh adapter per table/view.
    * @param loggerOrOptions - Either a logger (legacy signature) or a
@@ -134,6 +146,13 @@ export class DbSpace implements AsyncDisposable {
       if (options.encryption) {
         this._encryption = new DbEncryption(options.encryption);
       }
+      const unwritable = options.unwritable ?? "strip";
+      if (unwritable !== "strip" && unwritable !== "reject") {
+        throw new Error(
+          `DbSpace option "unwritable" must be "strip" or "reject", got ${JSON.stringify(unwritable)}`,
+        );
+      }
+      this._unwritable = unwritable;
     }
   }
 
@@ -176,6 +195,7 @@ export class DbSpace implements AsyncDisposable {
       readable.setCascadeResolver((tableName) => this._getCascadeTargets(tableName));
       readable.setFkLookupResolver((tableName) => this._getFkLookupTarget(tableName));
       readable.setEncryption(this._encryption);
+      readable.setUnwritable(this._unwritable);
       this._readables.set(type, readable as AtscriptDbReadable);
       this._handles.add(readable as AtscriptDbReadable);
     }

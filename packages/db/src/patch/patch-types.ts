@@ -6,9 +6,15 @@ export interface TArrayPatch<A extends readonly unknown[]> {
   $replace?: A;
   $insert?: A;
   $upsert?: A;
-  $update?: Array<Partial<TArrayElement<A>>>;
-  $remove?: Array<Partial<TArrayElement<A>>>;
+  $update?: Array<TPatchPart<TArrayElement<A>>>;
+  $remove?: Array<TPatchPart<TArrayElement<A>>>;
 }
+
+/**
+ * A scalar stays whole (a `decimal` / `long` is a string with a type-only marker, which
+ * `Partial` would open to `{}`); an object may be partial.
+ */
+type TPatchPart<V> = V extends string | number | boolean | bigint ? V : Partial<V>;
 
 type TArrayElement<ArrayType extends readonly unknown[]> =
   ArrayType extends ReadonlyArray<infer ElementType> ? ElementType : never;
@@ -16,10 +22,10 @@ type TArrayElement<ArrayType extends readonly unknown[]> =
 /**
  * Maps each property of T into a patch payload:
  * - Array properties become `TArrayPatch<T[K]>`
- * - Non-array properties become `Partial<T[K]>`
+ * - Object properties become `Partial<T[K]>`; scalar ones stay `T[K]`
  */
 export type TDbPatch<T> = {
-  [K in keyof T]?: T[K] extends Array<infer _> ? TArrayPatch<T[K]> : Partial<T[K]>;
+  [K in keyof T]?: T[K] extends Array<infer _> ? TArrayPatch<T[K]> : TPatchPart<T[K]>;
 };
 
 /**

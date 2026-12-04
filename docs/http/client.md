@@ -32,6 +32,7 @@ When you provide `<typeof User>`, all methods become fully typed:
 - **Filters** check field names against the model's own properties
 - **`$sort`** keys are constrained to valid field names, and so are [`$nulls`](/api/queries#nulls) keys (since 0.1.153; sent as the URL suffix, `$sort=-closedAt:last`)
 - **`$with`** entries are constrained to declared navigation properties
+- **Controls** are closed to the read keywords (`ReadControls<T>`, since 0.1.213): a misspelled one (`$sortt`) is a compile error, alone or beside valid ones; an untyped `Client` passes any `$`-keyword through
 - **Primary key** type flows through `one()` and `remove()`
 - **Insert/update data** is checked against the model's field types
 
@@ -136,9 +137,9 @@ Every member is required: a member added to `Client` is at once required of ever
 
 An implementation that builds its own `/meta` serves the `type` moost-db would with `serializeMetaType(type)` from `@atscript/db/meta` (since 0.1.197): the same annotations and reference shape (chains re-pointed to their terminal field), browser-safe. Its options default to `metaSerializeOptions()`, the same entry's starting point for a custom list. Such an implementation also emits [`fields[path].readOnly`](./crud#meta-read-only) (since 0.1.209) for the fields it never writes — for a writable view, `writableViewReadOnlyFields(type)` from the same entry lists its own fields; the served type carries no read-only marker.
 
-The types the methods' signatures name are exported for such implementations: `ReadRow<T, Q>` (a `query()` / `pages()` row), `InsertedRow<T>` (the row `insert(row, { returning: true })` answers), `ReadControls<T>` / `ReadQuery<T>` (the controls and query of the read methods, since 0.1.205), `SingleInsertOf<T>`, `WriteOf<T>` (the default write model, since 0.1.207), and for `aggregate()` `AggregateControls`, `NestedAggregateControls`, `UniqueryInsights`, `AggregateControlsCheck<T, C>`, `AggregateCheck<T, Q>` and `AggregateRows<T, Q>` (the last three from `@atscript/db` since 0.1.207). (`DecoratedRow` was removed in 0.1.205.)
+The types the methods' signatures name are exported for such implementations: `ReadRow<T, Q>` (a `query()` / `pages()` row), `InsertedRow<T>` (the row `insert(row, { returning: true })` answers), `ReadControls<T>` / `ReadQuery<T>` (the controls and query of the read methods, since 0.1.205), `ValidControls<C, Q>` (the keyword check the read methods intersect, since 0.1.213), `SingleInsertOf<T>`, `WriteOf<T>` (the default write model, since 0.1.207), and for `aggregate()` `DbAggregateControls` (since 0.1.213), `AggregateControls`, `NestedAggregateControls`, `UniqueryInsights`, `AggregateControlsCheck<T, C>`, `AggregateCheck<T, Q>` and `AggregateRows<T, Q>` (the last three from `@atscript/db` since 0.1.207). (`DecoratedRow` was removed in 0.1.205.)
 
-Since 0.1.207 `aggregate()` is generic over its controls, `aggregate<const C extends AggregateControls<OwnOf<T>> | NestedAggregateControls<OwnOf<T>>>(query: { filter?: FilterExpr<OwnOf<T>, NavOf<T>>; controls: C & AggregateControlsCheck<OwnOf<T>, C>; insights?: UniqueryInsights }, opts?: O): Promise<AggregateRows<OwnOf<T>, { controls: C }>>` — an implementation declares the same signature.
+Since 0.1.207 `aggregate()` is generic over its controls, `aggregate<const C extends DbAggregateControls<OwnOf<T>>>(query: { filter?: FilterExpr<OwnOf<T>, NavOf<T>>; controls: C & AggregateControlsCheck<OwnOf<T>, C>; insights?: UniqueryInsights }, opts?: O): Promise<AggregateRows<OwnOf<T>, { controls: C }>>` (before 0.1.213: `C extends AggregateControls<OwnOf<T>> | NestedAggregateControls<OwnOf<T>>`, which still fits) — an implementation declares the same signature.
 
 An implementation whose methods take per-call options of their own declares them as the third type parameter (since 0.1.199): an interface extending `TClientCallOptions`. `ClientLike<T, W, O>` types the last argument of `query`, `count`, `aggregate`, `pages`, `geoSearch`, `geoPages`, `one`, `insert` (with `onConflict` / `returning` added), `update`, `replace` and `remove` as `O`. Do not augment `TClientCallOptions` for this: the augmentation is global, so a plain `Client` would accept the option too and ignore it. Code typed `ClientLike<T>` still accepts such an implementation.
 
@@ -275,7 +276,7 @@ const stats = await orders.aggregate({
 });
 ```
 
-When `$groupBy` fields and `$select` are typed, the result type is inferred — `stats[0].total` is `number`, `stats[0].status` preserves the original field type, and a `sum` / `avg` of a `decimal` field is a `string` (the [decimal string](/api/aggregation#decimal-aggregates) the server answers). A `$groupBy` entry that is neither a field nor a bucket alias from `$select` is a type error (`ValidGroupBy`), and so is a `$sort` key that is neither a `$groupBy` key nor a `$select` field or alias (`ValidAggSort`, since 0.1.207).
+When `$groupBy` fields and `$select` are typed, the result type is inferred — `stats[0].total` is `number`, `stats[0].status` preserves the original field type, and a `sum` / `avg` of a `decimal` field is typed `decimal` (a string at run time: the [decimal string](/api/aggregation#decimal-aggregates) the server answers). A `$groupBy` entry that is neither a field nor a bucket alias from `$select` is a type error (`ValidGroupBy`), and so is a `$sort` key that is neither a `$groupBy` key nor a `$select` field or alias (`ValidAggSort`, since 0.1.207).
 
 Since 0.1.207 the `filter` is typed by the model too — a misspelled field is a compile error — and accepts [relational predicates](/api/queries#relational-filters), which the server runs on grouped queries as on reads. The check and the row types are the server's, and a query built at run time is passed with a cast (`query as never`) — see [Grouped Queries — Types](/api/aggregation#types).
 
@@ -1019,6 +1020,8 @@ await orders.update({ id: 1, amount: { $inc: 1 } }); // ClientValidationError at
 For form and plugin code, `@atscript/db/validator` exports `isServerStampedOnUpdate(metadata)` and the `SERVER_STAMPED_ON_UPDATE_KEYS` set behind it (since 0.1.163): `true` when a field carries `@db.onUpdate.now` or `@db.onUpdate.inc`, i.e. the server overwrites it on every update — e.g. to show it read-only in an edit form (`isServerStampedOnUpdate(validator.flatMap.get("updatedAt")!.metadata)`).
 
 Its insert-side counterpart is `isDefaultedOnInsert(metadata)` with the `DEFAULTED_ON_INSERT_KEYS` set (since 0.1.210): `true` when a field carries `@db.default`, `@db.default.increment`, `.uuid`, `.now` or `.store`, i.e. the database fills it when an insert leaves it out. The insert validator treats such a field as optional whatever its type says, so a create form can leave it unset.
+
+For a field written in one kind of write only (`@db.writable.create` / `.update`), `writableIn(metadata, "insert" | "update")` with the `WRITABLE_KEYS` set (since 0.1.213) answers whether that write may set it — render it read-only where it may not. See [Forms and `/meta`](/api/write-lifecycle#forms-and-meta).
 
 Patch preflight is **merge-aware** (since 0.1.124), mirroring the server's update validation exactly: a nested [`@db.patch.strategy 'merge'`](../api/update-patch#embedded-object-patches) block validates as a deep partial — absent required keys (e.g. server-stamped fields) pass, present keys are still type-checked — while non-merge nested objects keep full validation, since they are `$set` as a whole. Insert and replace always validate the full shape.
 

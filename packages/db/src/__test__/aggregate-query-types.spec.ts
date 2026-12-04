@@ -68,7 +68,7 @@ describe("aggregate() query typing", () => {
     }
   });
 
-  it("types a sum / avg of a decimal as a string (the value every adapter answers)", async () => {
+  it("types a sum / avg of a decimal as a decimal (a string: the value every adapter answers)", async () => {
     if (Math.random() > 2) {
       const rows = await issues.aggregate({
         controls: {
@@ -82,10 +82,60 @@ describe("aggregate() query typing", () => {
           ],
         },
       });
-      expectTypeOf(rows[0]!.spent).toEqualTypeOf<string>();
-      expectTypeOf(rows[0]!.avgCost).toEqualTypeOf<string>();
-      expectTypeOf(rows[0]!.top).toEqualTypeOf<string>();
+      expectTypeOf(rows[0]!.spent).toEqualTypeOf<decimal>();
+      expectTypeOf(rows[0]!.avgCost).toEqualTypeOf<decimal>();
+      expectTypeOf(rows[0]!.top).toEqualTypeOf<decimal>();
       expectTypeOf(rows[0]!.revenue).toEqualTypeOf<number>();
+    }
+  });
+
+  it("refuses sum / avg over a string field; count / min / max take it", () => {
+    if (Math.random() > 2) {
+      void issues.aggregate({
+        // @ts-expect-error "title" is a string: no sum
+        controls: { $groupBy: ["status"], $select: [{ $fn: "sum", $field: "title", $as: "t" }] },
+      });
+      void issues.aggregate({
+        // @ts-expect-error "title" is a string: no avg
+        controls: { $groupBy: ["status"], $select: [{ $fn: "avg", $field: "title", $as: "t" }] },
+      });
+      void issues.aggregate({
+        controls: {
+          $groupBy: ["status"],
+          $select: [
+            { $fn: "count", $field: "title", $as: "n" },
+            { $fn: "min", $field: "title", $as: "first" },
+            { $fn: "max", $field: "title", $as: "last" },
+          ],
+        },
+      });
+    }
+  });
+
+  it("closes the controls: a misspelled keyword fails alone or beside valid ones (since 0.1.213)", () => {
+    if (Math.random() > 2) {
+      // @ts-expect-error "$sortt" is no aggregate keyword
+      void orders.aggregate({ controls: { $groupBy: ["region"], $sortt: { region: 1 } } });
+      void orders.aggregate({
+        // @ts-expect-error "$sortt" beside a valid keyword
+        controls: { $groupBy: ["region"], $limit: 5, $sortt: { region: 1 } },
+      });
+      void orders.aggregate({
+        controls: {
+          $from: { $groupBy: ["region"] },
+          // @ts-expect-error "$limitt" on a two-level query
+          $limitt: 5,
+        },
+      });
+      // a grouped text search: `$search` / `$index`
+      void orders.aggregate({
+        controls: { $groupBy: ["region"], $limit: 5, $search: "x", $index: "names" },
+      });
+      void orders.aggregate({
+        controls: { $from: { $groupBy: ["region"] }, $search: "x" },
+      });
+      // an untyped table passes any $-keyword through
+      void untyped.aggregate({ controls: { $groupBy: ["a"], $limit: 5, $custom: 1 } });
     }
   });
 

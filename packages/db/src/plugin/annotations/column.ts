@@ -25,7 +25,9 @@ import {
   getParentStruct,
   getParentTypeName,
   getTypeFields,
+  isNestedField,
   isNullMember,
+  isViewField,
   primitiveBaseType,
   searchFieldVerdict,
   validateFieldBaseType,
@@ -33,6 +35,11 @@ import {
 } from "../../shared/annotation-utils";
 import { ENCRYPTED_INCOMPATIBLE } from "../../shared/search-fields";
 import { DERIVED_INCOMPATIBLE, JSON_LEAF_TYPES } from "../../shared/derived-rules";
+import {
+  CREATE_ONLY_KEY,
+  SERVER_STAMPED_ON_UPDATE_KEYS,
+  UPDATE_ONLY_KEY,
+} from "../../shared/server-stamped";
 import {
   encryptedTypeSearchProblem,
   isNavProp,
@@ -307,23 +314,93 @@ const ON_UPDATE_INC_INCOMPATIBLE: ReadonlyArray<[annotation: string, why: string
 function validateOnUpdateInc(token: Token, doc: AtscriptDoc): TMessages {
   const tag = "@db.onUpdate.inc";
   const errors = validateFieldBaseType(token, doc, tag, "number");
-  const field = annotationTarget(token, doc);
-  if (!field) return errors;
   const fail = (message: string) => {
     errors.push({ message, severity: 1, range: token.range });
   };
+  if (isNestedField(token, doc)) {
+    fail(`${tag} must sit on a top-level field of the table, not inside a nested object`);
+  }
+  const field = annotationTarget(token, doc);
+  if (!field) return errors;
   if (errors.length === 0 && !isIntegerField(field, doc)) {
     fail(`${tag} requires an integer field — use number.int (or @expect.int)`);
   }
   if (field.has("optional")) {
     fail(`${tag} requires a non-optional field — the counter is always populated (default 0)`);
   }
-  const struct = getParentStruct(token, doc);
-  if (!struct?.ownerNode || !isInterface(struct.ownerNode)) {
-    fail(`${tag} must sit on a top-level field of the table, not inside a nested object`);
-  }
   errors.push(...validateIncompatible(token, tag, ON_UPDATE_INC_INCOMPATIBLE, doc));
   return errors;
+}
+
+/**
+ * Compile-time rules of `@db.writable.create` / `.update` (since 0.1.213): a
+ * top-level field of an interface — not a navigation or view field, not the
+ * primary key or the version column, not both flags; not a field the caller
+ * never writes after all (a `number.timestamp.created`, a `@db.onUpdate.inc`
+ * counter) and a create-only field is not stamped on every update.
+ * `@db.column.derived` is in `DERIVED_INCOMPATIBLE`. The runtime mirror (top
+ * level) is in `TableMetadata`.
+ */
+function validateWritable(token: Token, doc: AtscriptDoc, key: string): TMessages {
+  const tag = `@${key}`;
+  const other = key === CREATE_ONLY_KEY ? UPDATE_ONLY_KEY : CREATE_ONLY_KEY;
+  const stamps: Array<[string, string]> =
+    key === CREATE_ONLY_KEY
+      ? [...SERVER_STAMPED_ON_UPDATE_KEYS].map((stamp) => [
+          stamp,
+          "the field is written on every update",
+        ])
+      : [["db.onUpdate.inc", "the server writes the counter, never the caller — use neither"]];
+  const errors = validateIncompatible(
+    token,
+    tag,
+    [
+      [other, "together they leave the field no write that sets it — use neither"],
+      ["meta.id", "the primary key identifies the row; its write lifecycle is fixed"],
+      ["db.column.version", "the version column is adapter-managed"],
+      ...stamps,
+    ],
+    doc,
+  );
+  const fail = (message: string) => {
+    errors.push({ message, severity: 1, range: token.range });
+  };
+  if (isNestedField(token, doc)) {
+    fail(`${tag} must sit on a top-level field of the table, not inside a nested object`);
+  }
+  const field = annotationTarget(token, doc);
+  if (!field) return errors;
+  if (isNavProp(field)) {
+    fail(`${tag} cannot mark a navigation field — related rows follow their own table's fields`);
+  } else if (isViewField(field)) {
+    fail(`${tag} cannot mark a view's own field — it is never written; mark the table's field`);
+  } else if (isCreatedTimestamp(field, doc)) {
+    fail(
+      `${tag} cannot mark a number.timestamp.created field — the server stamps it on create and no update changes it; use neither`,
+    );
+  }
+  return errors;
+}
+
+/** Whether a field is a `number.timestamp.created` (the runtime's `insertOnly` stamp). */
+function isCreatedTimestamp(field: SemanticNode, doc: AtscriptDoc): boolean {
+  const def = field.getDefinition();
+  if (!def || !isRef(def)) return false;
+  const leaf = doc.unwindRef(def)?.def;
+  return isPrimitive(leaf) && leaf.tags.has("created");
+}
+
+/** The `@db.writable.create` / `.update` spec (`key`): no argument, one per field. */
+function writableSpec(key: string, description: string): AnnotationSpec {
+  return new AnnotationSpec({
+    description,
+    nodeType: ["prop"],
+    passedWhenReferred: false,
+    multiple: false,
+    validate(token, _args, doc) {
+      return validateWritable(token, doc, key);
+    },
+  });
 }
 
 /** Whether a numeric field is an integer: `number.int`, an `integer` base or `@expect.int`. */
@@ -525,18 +602,20 @@ export const dbColumnAnnotations: TAnnotationsTree = {
       multiple: false,
       validate(token, _args, doc) {
         const errors = [] as TMessages;
-        const field = annotationTarget(token, doc);
-        if (!field) return errors;
         const fail = (message: string, severity: 1 | 2 = 1) => {
           errors.push({ message, severity, range: token.range });
         };
 
-        // D1: a top-level field of a @db.table
+        // D1: a top-level field of a @db.table — not a nested one, an annotate
+        // block's chained entry included; a top-level entry of a block that
+        // lands nowhere is not checked
+        const field = annotationTarget(token, doc);
         const owner = getDbTableOwner(token, doc);
-        if (!owner || !isInterface(owner) || owner.countAnnotations("db.table") === 0) {
+        if (isNestedField(token, doc) || (field && owner?.countAnnotations("db.table") === 0)) {
           fail("@db.column.derived is only valid on a top-level field of a @db.table interface");
           return errors;
         }
+        if (!field) return errors;
 
         // D8: exclusive with every annotation that needs a stored / writable column
         for (const [name, why] of DERIVED_INCOMPATIBLE) {
@@ -967,6 +1046,40 @@ export const dbColumnAnnotations: TAnnotationsTree = {
         return validateOnUpdateInc(token, doc);
       },
     }),
+  },
+
+  writable: {
+    create: writableSpec(
+      CREATE_ONLY_KEY,
+      annotationExample(
+        "The field is written **on create only**: an insert sets it, an update never " +
+          "changes it. A patch (`updateOne`, `bulkUpdate`, `updateMany`, HTTP `PATCH`) or " +
+          "replace (`replaceOne`, `bulkReplace`, `replaceMany`, HTTP `PUT`) that carries it " +
+          "has the value dropped and keeps the stored one — or is refused with " +
+          '`FIELD_NOT_WRITABLE` (HTTP 400) when the space is created with `unwritable: "reject"`. ' +
+          "A replace may leave it out. The key a patch finds its row by is no write." +
+          "\n\n**Constraints:** a top-level field of the table; not the primary key, the version " +
+          "column, a `number.timestamp.created`, `@db.onUpdate.*`, `@db.column.derived`, " +
+          "navigation or view field; not together with `@db.writable.update`.",
+        "@db.writable.create",
+        "orderType: string",
+      ),
+    ),
+    update: writableSpec(
+      UPDATE_ONLY_KEY,
+      annotationExample(
+        "The field is **never set on create**: an insert that carries it has the value " +
+          "dropped (a `@db.default*` still fills the column) — or is refused with " +
+          '`FIELD_NOT_WRITABLE` (HTTP 400) when the space is created with `unwritable: "reject"`. ' +
+          "An insert's `null` is no value: dropped, never refused. An insert never requires " +
+          "it. Patches and replaces write it as usual." +
+          "\n\n**Constraints:** a top-level field of the table; not the primary key, the version " +
+          "column, a `number.timestamp.created`, `@db.onUpdate.inc`, `@db.column.derived`, " +
+          "navigation or view field; not together with `@db.writable.create`.",
+        "@db.writable.update",
+        "approvedBy?: string",
+      ),
+    ),
   },
 
   json: new AnnotationSpec({

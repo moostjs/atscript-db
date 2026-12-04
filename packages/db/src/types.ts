@@ -9,6 +9,7 @@ import type {
   BucketUnit,
   FilterExpr as _FilterExpr,
   UniqueryControls as _UniqueryControls,
+  Uniquery as _Uniquery,
   UniqueryInsights,
   WithRelation,
 } from "@uniqu/core";
@@ -149,6 +150,49 @@ export interface TReadLockOptions {
   lock?: TDbLockMode;
   /** Behaviour on a row locked by another transaction (default `'block'`); requires `lock`. */
   wait?: TDbLockWait;
+}
+
+/**
+ * The controls of a typed read (the db-client's `ReadControls` build on it): uniqu's
+ * controls over the fields `T` and the relations `Nav`, and the search keywords below. A
+ * typed table's controls are closed: a misspelled keyword fails to compile. An untyped
+ * table's pass any `$`-keyword through.
+ *
+ * @since 0.1.213
+ */
+export type DbReadControls<
+  T,
+  Nav extends Record<string, unknown> = Record<string, unknown>,
+> = _UniqueryControls<T, Nav> & {
+  /**
+   * `false` — a text search computes no relevance score: rows come in `$sort` order, or
+   * primary-key order without one. A vector or geo search refuses it. Default `true`.
+   */
+  $rank?: boolean;
+  /**
+   * Text search on MongoDB Atlas: the typo tolerance of this read — `1` or `2` edits, `0`
+   * none — over the index's declared `fuzzy`.
+   */
+  $fuzzy?: number;
+  /** Vector search: the lowest `$score` a row is returned with. */
+  $threshold?: number;
+  /** Geo search: the farthest distance (meters) a row is returned at. */
+  $maxDistance?: number;
+  /** Geo search: the nearest distance (meters) a row is returned at. */
+  $minDistance?: number;
+};
+
+/**
+ * A typed read query: uniqu's query with {@link DbReadControls}. Generic code reading a
+ * table of any `T` passes a query built at run time as `DbReadQuery<any, any>`.
+ *
+ * @since 0.1.213
+ */
+export interface DbReadQuery<
+  T,
+  Nav extends Record<string, unknown> = Record<string, unknown>,
+> extends _Uniquery<T, Nav> {
+  controls?: DbReadControls<T, Nav>;
 }
 
 /**
@@ -917,7 +961,8 @@ export interface TDbFieldMeta {
   defaultValue?: TDbDefaultValue;
   /**
    * Set by the insert only — a top-level `number.timestamp.created` (since
-   * 0.1.165). A replace keeps the stored value: SQL adapters leave the
+   * 0.1.165), or a `@db.writable.create` field and every column of one
+   * (since 0.1.213). A replace keeps the stored value: SQL adapters leave the
    * column out of the replace's assignment, document adapters carry it over.
    */
   insertOnly?: boolean;

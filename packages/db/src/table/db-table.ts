@@ -19,6 +19,7 @@ import type { BaseDbAdapter } from "../base-adapter";
 import {
   CasMismatchError,
   DbError,
+  fieldNotWritableEntry,
   invalidQuery,
   notSupported,
   type TDbErrorEntry,
@@ -112,6 +113,7 @@ import {
 import { navTargetType } from "../shared/nav-relation";
 import { soleUnionMember } from "../shared/union-shape";
 import { findAncestorInSet, isEmptyObject, isPlainObject, mapItems } from "../shared/object";
+import { isExistingTarget } from "../shared/via-entry";
 
 import { guardFilter, guardPaths } from "../query/query-guards";
 import { relGuardState } from "../query/relation-filter";
@@ -232,6 +234,15 @@ type TInternalWriteOptions<Row> = TWriteOptions<Row> & {
 
 /** The stored row a write item targets (`null` = none), pinned once per call. */
 type TWriteTarget = Record<string, unknown> | null | undefined;
+
+/** A TO relation as a write pins it — see `AtscriptDbTable._toRelations`. */
+interface TToRelation {
+  navField: string;
+  /** The local foreign-key fields… */
+  fks: readonly string[];
+  /** …and the target field each references. */
+  targets: readonly string[];
+}
 
 /** Same keys, same key values (across driver representations). */
 function sameFilter(a: FilterExpr, b: FilterExpr): boolean {
@@ -532,6 +543,102 @@ export class AtscriptDbTable<
     this._fkLookupResolver = resolver;
   }
 
+  // ── Write lifecycle (`@db.writable.*`) ──────────────────────────────────
+
+  /** What a write does with a field it may not set — see `TDbSpaceOptions.unwritable`. */
+  private _unwritable: "strip" | "reject" = "strip";
+
+  /**
+   * @internal Set by the owning `DbSpace` after table creation — the mode is
+   * space-wide (`TDbSpaceOptions.unwritable`), never per table.
+   */
+  setUnwritable(mode: "strip" | "reject"): void {
+    this._unwritable = mode;
+  }
+
+  /**
+   * `@db.writable.create` / `.update` (since 0.1.213): the fields of `rows` a
+   * `write` may not set — a create-only field in an update (patch or
+   * replace), an update-only field in an insert — are dropped, or refused
+   * with `FIELD_NOT_WRITABLE` (one entry per field, `[i].` before the path
+   * of a batch) under `unwritable: "reject"` (`opts.mode` overrides the
+   * space's: `"strip"` for a write guard's values). Runs before validation,
+   * defaults and stamps ({@link _insertRows} for an insert). An insert's
+   * `null` is no value: dropped, never refused; an insert's nested TO object
+   * sets the foreign key it links by (dropped, or refused at the key).
+   * `opts.keyed` (a patch or replace by row): the fields that pick the row
+   * ({@link _rowFilters} with these options) are no write. Rows are changed
+   * in place.
+   */
+  private _gateUnwritable(
+    rows: ReadonlyArray<Record<string, unknown>>,
+    write: "insert" | "update",
+    opts: { keyed?: TWriteOptions<DataType>; mode?: "strip" | "reject" } = {},
+  ): void {
+    const insert = write === "insert";
+    const fields = insert ? this._meta.updateOnly : this._meta.createOnly;
+    if (fields.size === 0) return;
+    const strip = (opts.mode ?? this._unwritable) === "strip";
+    const links = insert ? this._toLinksBy(fields) : [];
+    // By path: a key sent with the TO object linked by it is one entry
+    const refused = new Map<string, TDbErrorEntry>();
+    rows.forEach((row, i) => {
+      const refuse = (field: string) => {
+        const path = rows.length > 1 ? `[${i}].${field}` : field;
+        if (!refused.has(path)) refused.set(path, fieldNotWritableEntry(path, field, write));
+      };
+      let picks: ReadonlySet<string> | undefined;
+      for (const field of fields) {
+        const value = row[field];
+        if (value === undefined) continue;
+        if (insert && value === null) {
+          delete row[field];
+          continue;
+        }
+        if (opts.keyed) {
+          picks ??= new Set(Object.keys(this._rowFilterOrEmpty(row, opts.keyed)));
+          if (picks.has(field)) continue;
+        }
+        if (strip) delete row[field];
+        else refuse(field);
+      }
+      for (const { navField, fks } of links) {
+        if (!isPlainObject(row[navField])) continue;
+        if (strip) delete row[navField];
+        else for (const fk of fks) if (fields.has(fk)) refuse(fk);
+      }
+    });
+    if (refused.size > 0) throw new DbError("FIELD_NOT_WRITABLE", [...refused.values()]);
+  }
+
+  /**
+   * The rows an insert of `payloads` validates and writes: each cloned
+   * (`clone`), gated ({@link _gateUnwritable}) and given its defaults — the
+   * one insert prep of every row an insert checks or writes, nested ones too.
+   */
+  private _insertRows(
+    payloads: ReadonlyArray<object>,
+    clone: (payload: object) => Record<string, unknown>,
+    now = Date.now(),
+  ): Array<Record<string, unknown>> {
+    const rows = payloads.map((p) => clone(p));
+    this._gateUnwritable(rows, "insert");
+    for (const row of rows) this._applyDefaults(row, now);
+    return rows;
+  }
+
+  /** {@link _rowFilters} of one row — `{}` when the row names no key. */
+  private _rowFilterOrEmpty(
+    row: Record<string, unknown>,
+    opts: TWriteOptions<DataType>,
+  ): FilterExpr {
+    try {
+      return this._rowFilters([row], opts)[0]!;
+    } catch {
+      return {};
+    }
+  }
+
   // ── Validation ────────────────────────────────────────────────────────────
 
   /**
@@ -633,14 +740,21 @@ export class AtscriptDbTable<
     for (let index = 0; index < rows.length; index++) {
       const raw = rows[index];
       let row: unknown = raw;
-      if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
-        const clone = _cloneWritePayload(raw);
-        delete clone.$cas;
-        if (mode !== "patch") this._applyDefaults(clone, now);
-        if (mode !== "insert") this._stampOnUpdate(clone, now, mode === "replace");
-        row = this._normalizeRow(clone, mode);
-      }
       try {
+        if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+          const clone =
+            mode === "insert"
+              ? this._insertRows([raw], _cloneWritePayload, now)[0]!
+              : _cloneWritePayload(raw);
+          delete clone.$cas;
+          if (mode !== "insert") {
+            // `@db.writable.*`: a patch or replace by row, like `bulkUpdate` / `bulkReplace`
+            this._gateUnwritable([clone], "update", { keyed: {} });
+            if (mode === "replace") this._applyDefaults(clone, now);
+            this._stampOnUpdate(clone, now, mode === "replace");
+          }
+          row = this._normalizeRow(clone, mode);
+        }
         if (validator.validate(row, true, ctx)) {
           valid.push({ index, row: row as Record<string, unknown> });
           continue;
@@ -880,10 +994,11 @@ export class AtscriptDbTable<
     return this._normalizeWrite(() =>
       this._inWriteTransaction(singleStatement, async () => {
         // Clone (dropping `undefined` props — deep at the root call only, the
-        // nested re-entries receive already-pruned subtrees) + apply defaults.
-        const clone = depth === 0 ? _cloneWritePayload : _shallowPrunedClone;
-        const now = Date.now();
-        let items = payloads.map((p) => this._applyDefaults(clone(p), now));
+        // nested re-entries receive already-pruned subtrees), gate + apply defaults.
+        let items = this._insertRows(
+          payloads,
+          depth === 0 ? _cloneWritePayload : _shallowPrunedClone,
+        );
         // before validation and every key comparison
         if (depth === 0) this._normalizeRows(items, "insert");
         if (ignore) this._linkToByKeyInIgnoreMode(items);
@@ -908,6 +1023,8 @@ export class AtscriptDbTable<
               opts,
             ),
           );
+          // A guard's value the insert cannot set is server code's: dropped, never refused.
+          this._gateUnwritable(items, "insert", { mode: "strip" });
           validateBatch(validator, items, ctx);
         }
 
@@ -1059,12 +1176,15 @@ export class AtscriptDbTable<
         const items = payloads.map((p, i) => {
           const c = clone(p);
           expectedVersions[i] = separateCas(c, versionColumn, this._casToken);
+          return c;
+        });
+        this._gateUnwritable(items, "update", { keyed: opts ?? {} });
+        for (const item of items) {
           // Stamps after defaults: `@db.onUpdate.inc` counters (defaulted to 0
           // for inserts) leave the payload — the adapter increments them.
-          const d = this._applyDefaults(c, now);
-          this._stampOnUpdate(d, now, true);
-          return d;
-        });
+          this._applyDefaults(item, now);
+          this._stampOnUpdate(item, now, true);
+        }
         // before validation and the row lookups by key
         if (depth === 0) this._normalizeRows(items, "replace");
 
@@ -1082,6 +1202,7 @@ export class AtscriptDbTable<
             this as AtscriptDbTable,
             opts,
           );
+          if (canNest) await this._gateCallerNestedTo(items, guardCtx, expectedVersions);
           await guard(guardCtx);
           validateBatch(validator, items, ctx);
         }
@@ -1123,8 +1244,15 @@ export class AtscriptDbTable<
         );
 
         // Phase 1: TO dependencies (replace parents). Skipped for an item whose
-        // main replace cannot match (missing row / stale `$cas`).
-        const toApplied = this._gateNestedTo(items, nestedTo, targets, expectedVersions);
+        // main replace cannot match (missing row / stale `$cas`). After a guard
+        // only its own TO objects can still be unwritable: server code's, dropped.
+        const toApplied = this._gateNestedTo(
+          items,
+          nestedTo,
+          targets,
+          expectedVersions,
+          guard ? "strip" : undefined,
+        );
         if (toApplied.some(Boolean)) {
           await batchReplaceNestedTo(host, items, maxDepth, depth);
         }
@@ -1149,7 +1277,7 @@ export class AtscriptDbTable<
           if (versionColumn !== undefined) {
             assertNoVersionWrites(data, versionColumn);
           }
-          const prepared = this._fieldMapper.prepareForWrite(data, this._meta, this.adapter);
+          const prepared = this._prepareReplace(data);
           const result = await this.adapter.replaceOne(
             this._fieldMapper.translateFilter(rowFilters[i]!, this._meta),
             prepared,
@@ -1257,9 +1385,10 @@ export class AtscriptDbTable<
         const cloned: Array<Record<string, unknown>> = payloads.map((p, i) => {
           const c = clone(p);
           expectedVersions[i] = separateCas(c, versionColumn, this._casToken);
-          this._stampOnUpdate(c, now, false);
           return c;
         });
+        this._gateUnwritable(cloned, "update", { keyed: opts ?? {} });
+        for (const c of cloned) this._stampOnUpdate(c, now, false);
         // before validation and the row lookups by key
         if (depth === 0) this._normalizeRows(cloned, "patch");
 
@@ -1304,7 +1433,7 @@ export class AtscriptDbTable<
           cloned.forEach((payload, i) => {
             if (
               expectedVersions[i] !== undefined &&
-              this._writesNoColumn(payload, rowFilters[i]!)
+              isEmptyObject(this._patchSetData(payload, rowFilters[i]!))
             ) {
               throw notSupported(
                 `A patch that writes no column of its row (key, $cas and relation data only) is a versioned touch, which increments a counter; "${versionColumn!}" is a version token issued by the store`,
@@ -1371,18 +1500,8 @@ export class AtscriptDbTable<
         for (let i = 0; i < cloned.length; i++) {
           const payload = cloned[i]!;
           const expectedVersion = expectedVersions[i];
-          const data = { ...payload } as Record<string, unknown>;
-          for (const navField of this._meta.navFields) {
-            delete data[navField];
-          }
           const filter = rowFilters[i]!;
-
-          // Strip filter keys from data — they identify the record, not in the SET clause
-          for (const key of Object.keys(filter)) {
-            delete data[key];
-          }
-          // Derived fields are computed, never SET (a row read back patches back as-is)
-          this._meta.stripDerived(data);
+          const data = this._patchSetData(payload, filter);
 
           // Reject direct writes to the version column (server-managed).
           if (versionColumn !== undefined) {
@@ -1728,6 +1847,7 @@ export class AtscriptDbTable<
       );
     }
     this._rejectNavWrite(dataCopy, "updateMany");
+    this._gateUnwritable([dataCopy], "update");
     const now = Date.now();
     this._stampOnUpdate(dataCopy, now, false);
     validateBatch(this.getValidator("bulkUpdate"), [dataCopy], {
@@ -1943,6 +2063,7 @@ export class AtscriptDbTable<
     this._guardMutationFilter(filter as FilterExpr);
     const dataCopy = this._normalizeRow(_cloneWritePayload(data), "replace");
     this._rejectNavWrite(dataCopy, "replaceMany");
+    this._gateUnwritable([dataCopy], "update");
     this._stampOnUpdate(dataCopy, Date.now(), true);
     validateBatch(this.getValidator("bulkReplace"), [dataCopy], {
       mode: "replace",
@@ -1963,9 +2084,28 @@ export class AtscriptDbTable<
     return this._normalizeWrite(() =>
       this.adapter.replaceMany(
         this._fieldMapper.translateFilter(filter as FilterExpr, this._meta),
-        this._fieldMapper.prepareForWrite(dataCopy, this._meta, this.adapter),
+        this._prepareReplace(dataCopy),
       ),
     );
+  }
+
+  /** {@link TDbFieldMeta.insertOnly} columns, physical (see {@link _prepareReplace}). */
+  private _insertOnlyColumns?: readonly string[];
+
+  /**
+   * A replace row as the adapter gets it: without its insert-only columns
+   * (every column of a `@db.writable.create` field — a default the replace
+   * filled, the key it found the row by, a guard's value — and the NULLs the
+   * flattening writes for an absent object's columns), so the row keeps its
+   * stored values.
+   */
+  private _prepareReplace(data: Record<string, unknown>): Record<string, unknown> {
+    const prepared = this._fieldMapper.prepareForWrite(data, this._meta, this.adapter);
+    this._insertOnlyColumns ??= this._meta.storedDescriptors
+      .filter((fd) => fd.insertOnly)
+      .map((fd) => fd.physicalName);
+    for (const column of this._insertOnlyColumns) delete prepared[column];
+    return prepared;
   }
 
   /**
@@ -2334,25 +2474,36 @@ export class AtscriptDbTable<
   }
 
   /**
-   * The TO relations with their single-field local foreign key (lazily
-   * listed) — what a write pins per item for its nested TO phase.
+   * The TO relations with their local foreign-key fields and the target
+   * fields they reference (lazily listed) — what a write pins per item for
+   * its nested TO phase.
    */
-  private _toRelationsCache?: Array<{ navField: string; fkField?: string }>;
+  private _toRelationsCache?: TToRelation[];
 
-  private _toRelations(): Array<{ navField: string; fkField?: string }> {
+  private _toRelations(): TToRelation[] {
     if (!this._toRelationsCache) {
-      const out: Array<{ navField: string; fkField?: string }> = [];
+      const out: TToRelation[] = [];
       for (const [navField, relation] of this._meta.relations) {
         if (relation.direction !== "to") continue;
         const fk = this._findFKForRelation(relation);
         out.push({
           navField,
-          fkField: fk?.localFields.length === 1 ? fk.localFields[0] : undefined,
+          fks: fk?.localFields ?? [],
+          targets: fk?.targetFields ?? [],
         });
       }
       this._toRelationsCache = out;
     }
     return this._toRelationsCache;
+  }
+
+  /**
+   * The TO relations a nested object of which sets one of `fields` — its
+   * local foreign key (`@db.writable.*`, since 0.1.213); none for no fields.
+   */
+  private _toLinksBy(fields: ReadonlySet<string>): TToRelation[] {
+    if (fields.size === 0) return [];
+    return this._toRelations().filter(({ fks }) => fks.some((f) => fields.has(f)));
   }
 
   /** Whether `item` carries nested FROM / VIA data (Phase 3 / 4 work). */
@@ -2376,7 +2527,7 @@ export class AtscriptDbTable<
   /**
    * Reads — once per write call, inside its transaction — the stored row
    * each item `need`s, by the item's record filter: its primary key, version
-   * and single-field TO foreign keys, in ONE read for the batch. A pre-image
+   * and TO foreign keys, in ONE read for the batch. A pre-image
    * the guard's `current(i)` already read by the same filter is reused.
    * `null` = no such row; `undefined` = not needed.
    */
@@ -2401,8 +2552,8 @@ export class AtscriptDbTable<
     const select = new Set<string>(this.primaryKeys);
     const versionField = this._meta.versionField;
     if (versionField !== undefined) select.add(versionField);
-    for (const { fkField } of this._toRelations()) {
-      if (fkField !== undefined) select.add(fkField);
+    for (const { fks } of this._toRelations()) {
+      for (const fk of fks) select.add(fk);
     }
     for (const i of pending) {
       for (const field in rowFilters[i]) select.add(field);
@@ -2629,16 +2780,23 @@ export class AtscriptDbTable<
   }
 
   /**
-   * Whether a patch writes no column of its row: nothing is left once its
-   * navigation fields, the keys of its row filter and derived fields are
-   * taken out (Phase 2 of `bulkUpdate` strips the same).
+   * What a patch SETs on its row (Phase 2 of `bulkUpdate`): a copy of
+   * `payload` without its navigation fields, the keys of its row `filter`
+   * (they identify the row), derived fields (computed — a row read back
+   * patches back as-is) and insert-only fields (never changed after the
+   * insert — a guard's value, see `TableMetadata.insertOnly`). Empty: the
+   * patch writes no column.
    */
-  private _writesNoColumn(payload: Record<string, unknown>, filter: FilterExpr): boolean {
+  private _patchSetData(
+    payload: Record<string, unknown>,
+    filter: FilterExpr,
+  ): Record<string, unknown> {
     const data = { ...payload };
     for (const navField of this._meta.navFields) delete data[navField];
     for (const key of Object.keys(filter)) delete data[key];
     this._meta.stripDerived(data);
-    return isEmptyObject(data);
+    for (const field of this._meta.insertOnly) delete data[field];
+    return data;
   }
 
   /** `separateCas`'s token flag: the version column is a store-issued token (since 0.1.196). */
@@ -2652,28 +2810,79 @@ export class AtscriptDbTable<
    * writes a related row for a replace that does nothing. Returns, per item,
    * whether its TO objects stay (a later 0-match for such an item is a
    * concurrent change and rolls back).
+   *
+   * A TO object linked by a `@db.writable.create` foreign key (since
+   * 0.1.213) may name only the row the stored key references (the related
+   * row sent back as read): naming another would change the key — dropped, or
+   * `FIELD_NOT_WRITABLE` at the key under `unwritable: "reject"` (`mode`
+   * overrides the space's: `"strip"` for a write guard's objects — the
+   * caller's are gated before the guard, {@link _gateCallerNestedTo}). An
+   * object without the referenced key is left to the replace's own refusal.
    */
   private _gateNestedTo(
     items: Array<Record<string, unknown>>,
     nestedTo: boolean[],
     targets: TWriteTarget[],
     expectedVersions: ReadonlyArray<TDbVersion | undefined>,
+    mode: "strip" | "reject" = this._unwritable,
   ): boolean[] {
     const versionField = this._meta.versionField;
-    return items.map((item, i) => {
+    const createOnly = this._meta.createOnly;
+    const links = this._toLinksBy(createOnly);
+    const refused: TDbErrorEntry[] = [];
+    const kept = items.map((item, i) => {
       if (!nestedTo[i]) return false;
       const row = targets[i];
       const expected = expectedVersions[i];
-      const kept =
+      const matches =
         !!row &&
         (expected === undefined ||
           versionField === undefined ||
           sameKey(row[versionField], expected));
-      if (!kept) {
+      if (!matches) {
         for (const { navField } of this._toRelations()) delete item[navField];
+        return false;
       }
-      return kept;
+      let dropped = false;
+      for (const { navField, fks, targets: referenced } of links) {
+        const nested = item[navField];
+        if (!isPlainObject(nested) || !isExistingTarget(nested, referenced)) continue;
+        if (fks.every((fk, k) => sameKey(nested[referenced[k]!], row[fk]))) continue;
+        if (mode === "strip") {
+          delete item[navField];
+          dropped = true;
+        } else {
+          for (const fk of fks) {
+            if (!createOnly.has(fk)) continue;
+            refused.push(
+              fieldNotWritableEntry(items.length > 1 ? `[${i}].${fk}` : fk, fk, "update"),
+            );
+          }
+        }
+      }
+      return !dropped || this._carriesNestedTo(item);
     });
+    if (refused.length > 0) throw new DbError("FIELD_NOT_WRITABLE", refused);
+    return kept;
+  }
+
+  /**
+   * A replace's TO objects as the caller sent them, gated ({@link
+   * _gateNestedTo}) in the space's mode BEFORE the write guard runs — against
+   * the stored rows of the guard's `currentAll()` (one read, which the guard
+   * and the target pin reuse). Only for a table linking a TO relation by a
+   * `@db.writable.create` key.
+   */
+  private async _gateCallerNestedTo(
+    items: Array<Record<string, unknown>>,
+    guardCtx: WriteGuardContext<unknown>,
+    expectedVersions: ReadonlyArray<TDbVersion | undefined>,
+  ): Promise<void> {
+    if (this._toLinksBy(this._meta.createOnly).length === 0) return;
+    const nestedTo = items.map((item) => this._carriesNestedTo(item));
+    if (!nestedTo.some(Boolean)) return;
+    const stored = (await guardCtx.currentAll()) as TWriteTarget[];
+    this._gateNestedTo(items, nestedTo, stored, expectedVersions);
   }
 
   /**
@@ -2772,8 +2981,11 @@ export class AtscriptDbTable<
     for (const field of this._meta.onUpdateInc) delete data[field];
     // `number.timestamp.created` (since 0.1.165): never written after the
     // insert — the caller's value (or the default a replace just filled in)
-    // is dropped; the adapter keeps the stored one.
-    for (const field of this._meta.insertOnly) delete data[field];
+    // is dropped; the adapter keeps the stored one. (A `@db.writable.create`
+    // value went through the gate: what is left is the key finding the row.)
+    for (const field of this._meta.insertOnly) {
+      if (!this._meta.createOnly.has(field)) delete data[field];
+    }
     for (const field of this._meta.onUpdateNow) {
       if (!field.includes(".")) {
         if (topLevel) data[field] = now;
@@ -2974,12 +3186,12 @@ export class AtscriptDbTable<
     const validator = this.getValidator("insert");
     const ctx: DbValidationContext = { mode: "insert", navFields: this._meta.navFields };
     // Children arrive from an already deep-pruned root payload: own keys only.
-    const prepared = items.map((raw) => this._applyDefaults(_shallowPrunedClone(raw)));
+    const prepared = this._insertRows(items, _shallowPrunedClone);
     validateBatch(validator, prepared, ctx);
 
-    // FK validation
+    // FK validation — of the rows as they will be written
     await this._integrity.validateForeignKeys(
-      items,
+      prepared,
       this._meta,
       this._fkLookupResolver,
       this._writeTableResolver,
@@ -3000,19 +3212,25 @@ export class AtscriptDbTable<
   ): Promise<void> {
     this._ensureBuilt();
     const { mode, stage, maxDepth, depth } = opts;
-    const carriesNav = [...this._meta.navFields].some((nav) => hasNavValue(entries, nav));
+    // An insert level's rows as its write prepares them (`_insertRows`). With
+    // update-only fields, before any check: the gate may drop a nested object,
+    // or refuse here, before the root writes. Otherwise only when checked.
+    let rows =
+      mode === "insert" && this._meta.updateOnly.size > 0
+        ? this._insertRows(entries, _shallowPrunedClone)
+        : entries;
+    const carriesNav = [...this._meta.navFields].some((nav) => hasNavValue(rows, nav));
     if (!carriesNav && !(stage === "fks" && opts.checkFks)) return;
     const canNest = depth < maxDepth && this._writeTableResolver !== undefined;
     const host = this as any as TNestedWriterHost;
     if (stage === "links" && !canNest) {
-      checkDepthOverflow(entries, maxDepth, this._meta);
+      checkDepthOverflow(rows, maxDepth, this._meta);
       return;
     }
     if (mode === "insert") {
-      const now = Date.now();
-      const rows = entries.map((e) => this._applyDefaults(_shallowPrunedClone(e), now));
+      if (rows === entries) rows = this._insertRows(entries, _shallowPrunedClone);
       if (stage === "links") {
-        await planNestedInsertLinks(host, entries, rows, opts.excludeFkTargetTables);
+        await planNestedInsertLinks(host, rows, rows, opts.excludeFkTargetTables);
       } else {
         if (opts.checkFks) {
           await this._integrity.validateForeignKeys(
@@ -3025,16 +3243,16 @@ export class AtscriptDbTable<
           );
         }
         if (canNest && carriesNav) {
-          await preValidateNestedFrom(host, entries, rows, opts.excludeFkTargetTables);
+          await preValidateNestedFrom(host, rows, rows, opts.excludeFkTargetTables);
         }
       }
     } else if (stage === "links") {
-      assertNestedWriteShapes(host, entries, mode);
+      assertNestedWriteShapes(host, rows, mode);
     }
     if (canNest && carriesNav) {
       await preflightNestedLevels(
         host,
-        entries,
+        rows,
         mode,
         stage,
         maxDepth,

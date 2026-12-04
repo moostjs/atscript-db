@@ -988,12 +988,14 @@ export async function planNestedFromVia(
   if (parentPKField === undefined) {
     return { owned, viaLinks };
   }
+  let childUpdateOnly = false;
   for (const [navField, relation] of host._meta.relations) {
     if (relation.direction === "to" || !hasNavValue(originals, navField)) {
       continue;
     }
     if (relation.direction === "from") {
       const from = resolveFromRelation(host, relation);
+      childUpdateOnly ||= !!from && from.targetTable.getMetadata().updateOnly.size > 0;
       if (!from?.remoteFK || from.remoteFK.fields.length !== 1) {
         continue;
       }
@@ -1024,6 +1026,12 @@ export async function planNestedFromVia(
     }
     await resolveViaLinkValues(via, linking, navField, viaLinks);
   }
+  // The FROM children the write inserts, as the plan's ownership tells them
+  // (at any depth — the root's checks of deeper levels count a keyed child as
+  // stored). Only a child table with update-only fields can refuse one.
+  if (childUpdateOnly) {
+    for (const set of nestedLevelSets(host, originals, mode, owned)) assertInsertLinkable(set);
+  }
   return { owned, viaLinks };
 }
 
@@ -1034,9 +1042,32 @@ interface TNestedLevelSet {
   navField: string;
   direction: TDbRelation["direction"];
   table: TWritableTable;
+  /** FROM: the child's foreign-key fields that link it to the parent. */
+  linkFields?: readonly string[];
   insert: Array<Record<string, unknown>>;
   replace: Array<Record<string, unknown>>;
   patch: Array<Record<string, unknown>>;
+}
+
+/**
+ * A FROM relation linked by a `@db.writable.update` foreign key takes no
+ * nested insert (since 0.1.213): linking the new child would set the key on
+ * create → `FIELD_NOT_WRITABLE` at the navigation, before any write, in both
+ * `unwritable` modes — never an orphan child, never a refusal at a field the
+ * caller did not send.
+ */
+function assertInsertLinkable(set: TNestedLevelSet): void {
+  if (set.direction !== "from" || set.insert.length === 0) return;
+  const updateOnly = set.table.getMetadata().updateOnly;
+  const field = set.linkFields?.find((f) => updateOnly.has(f));
+  if (field === undefined) return;
+  throw new DbError("FIELD_NOT_WRITABLE", [
+    {
+      path: set.navField,
+      message: `"${set.navField}" links by the update-only "${field}" (@db.writable.update) — a nested insert cannot set it`,
+      params: { field, write: "insert" },
+    },
+  ]);
 }
 
 /** The object entries of an operator list. */
@@ -1064,14 +1095,24 @@ function nestedLevelSets(
   for (const [navField, relation] of host._meta.relations) {
     if (!hasNavValue(originals, navField)) continue;
     const { direction } = relation;
+    const from =
+      direction === "from" ? requireFromRelation(host, relation, navField, originals) : undefined;
     const table =
       direction === "to"
         ? resolveToRelation(host, relation)?.targetTable
         : direction === "from"
-          ? requireFromRelation(host, relation, navField, originals)?.targetTable
+          ? from?.targetTable
           : requireViaRelation(host, relation, navField, originals)?.targetTable;
     if (!table) continue;
-    const set: TNestedLevelSet = { navField, direction, table, insert: [], replace: [], patch: [] };
+    const set: TNestedLevelSet = {
+      navField,
+      direction,
+      table,
+      linkFields: from?.remoteFK.fields,
+      insert: [],
+      replace: [],
+      patch: [],
+    };
     sets.push(set);
     if (direction === "to") {
       set[mode].push(...nestedToObjects(originals, navField).parents);
@@ -1157,6 +1198,7 @@ export async function preflightNestedLevels(
   owned?: TNestedFromViaPlan["owned"],
 ): Promise<void> {
   for (const set of nestedLevelSets(host, originals, mode, owned)) {
+    assertInsertLinkable(set);
     const { table } = set;
     if (!table._preflightNested) continue;
     const opts = { stage, maxDepth, depth: depth + 1, excludeFkTargetTables };
@@ -1173,7 +1215,7 @@ export async function preflightNestedLevels(
         await table._preflightNested!(set.patch, { ...opts, mode: "patch" });
       }
     };
-    await (set.direction === "from" ? wrapNestedError(set.navField, run) : run());
+    await wrapNestedError(set.navField, run);
   }
 }
 

@@ -409,7 +409,8 @@ describe("db annotations in annotate blocks are checked on the field they land o
     },
   );
 
-  it("a nested entry is applied but not checked", async () => {
+  // WHY: a nested entry lands on no top-level field — the top-level rule refuses it (since 0.1.213), the field checks skip it.
+  it("a nested entry is applied but not checked — except the top-level rule", async () => {
     const source = `
 @db.table 'ab_docs'
 export interface Doc {
@@ -423,7 +424,9 @@ annotate Doc {
     @db.onUpdate.inc
     stats.revision
 }`;
-    expect(await diagnosticsIn({ "fixture.as": source })).toEqual([]);
+    expect((await diagnosticsIn({ "fixture.as": source })).map((d) => d.message)).toEqual([
+      "@db.onUpdate.inc must sit on a top-level field of the table, not inside a nested object",
+    ]);
   });
 
   it("a nested entry's own annotations are still checked against each other", async () => {

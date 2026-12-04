@@ -72,6 +72,8 @@ export {
   isServerStampedOnUpdate,
   DEFAULTED_ON_INSERT_KEYS,
   isDefaultedOnInsert,
+  WRITABLE_KEYS,
+  writableIn,
 } from "./validator";
 export type {
   DbValidationContext,
@@ -122,6 +124,8 @@ export type {
   AggregateControlsCheck,
   AggregateOwn,
   AggregateRows,
+  // Since 0.1.213: the controls `aggregate()` takes (uniqu's, and a grouped `$search` / `$index`)
+  DbAggregateControls,
 } from "./query/aggregate-types";
 export { AtscriptDbTable } from "./table/db-table";
 export type { MutationFilter } from "./table/db-table";
@@ -302,6 +306,9 @@ export type {
   TDbLockWait,
   TDbReadLock,
   TReadLockOptions,
+  // Since 0.1.213: the controls / query of a typed read (the db-client's `ReadControls` build on them)
+  DbReadControls,
+  DbReadQuery,
   TDbIsolationLevel,
   TTransactionOptions,
 } from "./types";

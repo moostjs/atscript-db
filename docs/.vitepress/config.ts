@@ -212,6 +212,7 @@ const schemaApiSidebar = [
       { text: "Tables & Fields", link: "/api/tables" },
       { text: "Storage & Nested Objects", link: "/api/storage" },
       { text: "Defaults & Generated Values", link: "/api/defaults" },
+      { text: "Create-only & Update-only Fields", link: "/api/write-lifecycle" },
       { text: "Indexes & Constraints", link: "/api/indexes" },
       { text: "Field Encryption", link: "/api/encryption" },
       { text: "Foreign Keys", link: "/relations/" },

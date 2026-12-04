@@ -7,6 +7,7 @@ import {
 
 import { hostComputeInputs } from "../query/host-select";
 import { NUMBER_FORMAT_DB_KEYS } from "../shared/consts";
+import { WRITABLE_KEYS } from "../shared/server-stamped";
 import { applyTerminalRefs } from "./terminal-ref";
 
 /**
@@ -27,7 +28,8 @@ import { applyTerminalRefs } from "./terminal-ref";
  * `normalize.*` — db-client's preflight normalizes with it), `db.rel.*`, the `db.*`
  * keys the shared db validator plugin reads in db-client (`db.json`, `db.encrypted`,
  * `db.patch.strategy`, `db.default*`, `db.onUpdate.now` / `.inc`, `db.column.version`
- * and `.token`, `db.column.derived`) and the client-facing `db.http.path` /
+ * and `.token`, `db.column.derived`, `db.writable.create` / `.update`) and the
+ * client-facing `db.http.path` /
  * `db.writeOnly` / `db.sort.nulls` and the quantity keys a UI formats a number with
  * (`db.amount.currency` / `.ref`, `db.unit` / `.ref`, `db.column.precision`), and
  * the computed-view-field markers (`db.compute` as `true`, `db.compute.host` as
@@ -64,6 +66,9 @@ const META_DB_KEYS: ReadonlySet<string> = new Set([
   "db.column.derived",
   // A field's default NULL placement in sorts: UIs show it next to the sort.
   "db.sort.nulls",
+  // (since 0.1.213) the write lifecycle: forms render the field read-only in
+  // the write that may not set it, the db-client validator never requires it there.
+  ...WRITABLE_KEYS,
   ...NUMBER_FORMAT_DB_KEYS,
 ]);
 

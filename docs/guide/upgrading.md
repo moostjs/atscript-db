@@ -6,6 +6,32 @@ outline: deep
 
 Changes that need action or attention when you upgrade. Each entry links to the page that documents the current behavior.
 
+## 0.1.213 {#v0-1-213}
+
+Requires `@atscript/core`, `@atscript/typescript` and `unplugin-atscript` 0.2.35 and `@uniqu/core` / `@uniqu/url` 0.4.0. Their changes are type-only: see [Types](#types-0-1-213).
+
+### New
+
+- **`@db.writable.create` and `@db.writable.update`** — a field set by the insert and never changed after, or never set by the insert and written by updates. A write drops such a field when it may not set it (a replace keeps the stored value), or refuses it with `DbError("FIELD_NOT_WRITABLE")` (HTTP 400, one entry per field) on a space created with the new `unwritable: "reject"` option. The insert validator never requires an update-only field, the replace validator never a create-only one, and `/meta` serves both annotations. See [Create-only and Update-only Fields](/api/write-lifecycle).
+- **`writableIn(metadata, "insert" | "update")` and `WRITABLE_KEYS`** in `@atscript/db/validator`: whether a write may set a field — for a form that renders it read-only there. See [Forms and `/meta`](/api/write-lifecycle#forms-and-meta).
+
+### Custom adapters
+
+- **`TDbFieldMeta.insertOnly` and `insertOnlyPhysical` also list `@db.writable.create` fields** — every column of a create-only object included. A `replaceOne` that already keeps `number.timestamp.created` keeps them too; nothing to change.
+
+### Fixes
+
+- **A write guard's `number.timestamp.created` value is no longer written by a patch** — a replace already kept the stored value. See [Server code](/api/write-lifecycle#what-each-write-does).
+- **`@db.onUpdate.inc`, `@db.column.derived`, `@db.compute` and `@db.compute.host` on a nested entry of an `annotate` block** (`annotate Doc { @db.onUpdate.inc stats.revision }`) are compile errors, like the same annotation inside the nested object. They compiled unchecked; a counter or derived one then made the table refuse to build.
+
+### Types {#types-0-1-213}
+
+- **Typed controls are closed.** On a typed table or client, a control keyword the read does not take is a compile error, alone or beside valid ones (`{ $limit: 5, $sortt: { id: 1 } }`): `findMany`, `findOne`, `findById`, `count`, `findManyWithCount`, the text, vector and geo search methods, `aggregate()`, and the client's `query`, `pages`, `one`, `geoSearch`, `geoPages` and `aggregate`. The search keywords are declared: `$rank`, `$fuzzy`, `$threshold`, `$maxDistance` and `$minDistance` on the server's reads (`DbReadQuery` / `DbReadControls`, new in `@atscript/db`); the client's `ReadControls` adds `$search`, `$index`, `$vector` and `$actions`; `aggregate()` takes a grouped `$search` / `$index` (`DbAggregateControls`, new; the client re-exports it and uniqu's `ValidControls`). An untyped table or client still passes any `$`-keyword through: keep extension keywords there. See [Type-Safe Generics](/api/queries#type-safe-generics).
+- **Generic code that passes a `Uniquery<any, any>` to a table's read** (`table.findMany(q)` on an `AtscriptDbReadable<T>` of a generic `T`) no longer compiles: type the query `DbReadQuery<any, any>`.
+- **`sum` / `avg` take `number`, `decimal` and `long` fields only.** Over a `string`, `boolean` or other field, a typed `aggregate()` (server and client) does not compile; so does one over a `number | decimal` union field. `count`, `countDistinct`, `min`, `max`, `first` and `last` take any field. See [Grouped Queries — Types](/api/aggregation#types).
+- **A `sum` / `avg` / `min` / `max` of a `decimal` field is typed `decimal`, of a `long` field `long`** (atscript 0.2.35 marks both types), not `string`. The value is still a string and assigns to `string`; a strict assertion `expectTypeOf(row.total).toEqualTypeOf<string>()` fails: expect `decimal` / `long`.
+- **`TDbPatch` keeps a `decimal` / `long` field whole.** A scalar field (and a `$update` / `$remove` item of a `decimal[]` / `long[]`, in `TDbPatch` and `DbPatch`) takes the value, not `Partial` of it: `{ price: {} }` and `{ tags: { $remove: [{}] } }` no longer compile, and `patch.price` reads as `decimal | undefined`. Object fields and elements still take a partial object.
+
 ## 0.1.212 {#v0-1-212}
 
 Requires `@atscript/core`, `@atscript/typescript` and `unplugin-atscript` 0.2.34.

@@ -1,5 +1,5 @@
 import type { TViewJsonType } from "../types";
-import { SERVER_STAMPED_ON_UPDATE_KEYS } from "./server-stamped";
+import { SERVER_STAMPED_ON_UPDATE_KEYS, WRITABLE_KEYS } from "./server-stamped";
 
 /**
  * The rules the compiler plugin and the runtime share about entities and
@@ -41,6 +41,7 @@ export const DERIVED_INCOMPATIBLE: ReadonlyArray<[name: string, why: string]> = 
   ["db.json", "a derived column is a primitive leaf, not a JSON value"],
   ["db.ignore", "an ignored field has no column to derive"],
   ["db.writeOnly", "a derived column is never written"],
+  ...[...WRITABLE_KEYS].map((key): [string, string] => [key, "a derived column is never written"]),
   ["db.index.fulltext", "fulltext indexes need a stored text column"],
   ["db.index.geo", "a geo index needs a db.geoPoint column"],
   ["db.search.vector", "a vector index needs a stored embedding column"],

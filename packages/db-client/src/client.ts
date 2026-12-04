@@ -1,16 +1,16 @@
 import { buildUrl } from "@uniqu/url/builder";
 import type {
-  AggregateControls,
   FilterExpr,
-  NestedAggregateControls,
   Uniquery,
   UniqueryControls,
   UniqueryInsights,
+  ValidControls,
 } from "@uniqu/core";
 import type { TAtscriptAnnotatedType, TSerializedAnnotatedType } from "@atscript/typescript/utils";
 import type {
   AggregateControlsCheck,
   AggregateRows,
+  DbAggregateControls,
   TDbActionInfo,
   TDbActionTargetSummary,
   TDbAvailableActions,
@@ -59,6 +59,8 @@ type Own<T> = OwnOf<T>;
 type Nav<T> = NavOf<T>;
 type Id<T> = IdOf<T>;
 type Response<T, Q> = ClientResponse<T, Q>;
+/** A read query `Q` with each control a keyword of `ReadControls<T>` (since 0.1.213). */
+type ReadArg<T, Q> = Q & ValidControls<ReadControls<T>, Q>;
 /**
  * A `query()` / `pages()` row: the response over `T`, plus `$score` on a vector read
  * (`$search` with `$vector`, since 0.1.183): higher = closer, on the scale of `$threshold`.
@@ -175,7 +177,7 @@ export class Client<
    * read (`controls: { $search, $vector }`) types `$score` on every row.
    */
   async query<const Q extends ReadQuery<T> = ReadQuery<T>>(
-    query?: Q,
+    query?: ReadArg<T, Q>,
     opts?: O,
   ): Promise<ReadRow<T, Q>[]> {
     return this._get("query", query as Uniquery, opts?.signal) as Promise<ReadRow<T, Q>[]>;
@@ -226,12 +228,15 @@ export class Client<
    * Since 0.1.207 the type parameter is the controls (`C`): the `filter` is typed by `T`'s
    * fields — relation predicates (`$some` / `$none` / …) included — so a misspelled filter
    * field fails to compile; a flat query's `$sort` keys must be `$groupBy` keys or `$select`
-   * fields / aliases (`ValidAggSort`); `sum` / `avg` of a decimal is typed `string` (the
-   * server answers a decimal string). The check and the rows are `@atscript/db`'s
-   * `AggregateCheck` / `AggregateRows` (re-exported here). A query built at runtime (a
-   * value typed `AggregateQuery`) is passed with a cast (`query as never`).
+   * fields / aliases (`ValidAggSort`); `sum` / `avg` of a decimal is typed `decimal` (a
+   * string: the server answers a decimal string). Since 0.1.213 the controls are closed to
+   * the aggregate keywords (`DbAggregateControls`: uniqu's and a grouped `$search` /
+   * `$index`), and `sum` / `avg` take number, `decimal` and `long` fields only. The check
+   * and the rows are `@atscript/db`'s `AggregateCheck` / `AggregateRows` (re-exported here).
+   * A query built at runtime (a value typed `AggregateQuery`) is passed with a cast
+   * (`query as never`).
    */
-  async aggregate<const C extends AggregateControls<Own<T>> | NestedAggregateControls<Own<T>>>(
+  async aggregate<const C extends DbAggregateControls<Own<T>>>(
     query: {
       filter?: FilterExpr<Own<T>, Nav<T>>;
       controls: C & AggregateControlsCheck<Own<T>, C>;
@@ -251,7 +256,7 @@ export class Client<
    * {@link query}, `$score` on a vector read included.
    */
   async pages<const Q extends ReadQuery<T> = ReadQuery<T>>(
-    query?: Q,
+    query?: ReadArg<T, Q>,
     page = 1,
     size = 10,
     opts?: O,
@@ -276,7 +281,7 @@ export class Client<
    */
   async geoSearch<const Q extends ReadQuery<T> = ReadQuery<T>>(
     point: [number, number],
-    query?: Q,
+    query?: ReadArg<T, Q>,
     opts?: O,
   ): Promise<Array<Response<T, Q> & { $distance: number }>> {
     return this._get(
@@ -291,7 +296,7 @@ export class Client<
    */
   async geoPages<const Q extends ReadQuery<T> = ReadQuery<T>>(
     point: [number, number],
-    query?: Q,
+    query?: ReadArg<T, Q>,
     page = 1,
     size = 10,
     opts?: O,
@@ -318,7 +323,7 @@ export class Client<
     const Q extends { controls?: ReadControls<T> } = {
       controls?: ReadControls<T>;
     },
-  >(id: Id<T>, query?: Q, opts?: O): Promise<Response<T, Q> | null> {
+  >(id: Id<T>, query?: ReadArg<T, Q>, opts?: O): Promise<Response<T, Q> | null> {
     const controlStr = query?.controls
       ? buildUrl({ controls: query.controls as UniqueryControls })
       : "";

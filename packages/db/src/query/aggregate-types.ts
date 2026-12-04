@@ -2,10 +2,13 @@
 // `AtscriptDbReadable.aggregate()` and the db-client's `aggregate()` check a
 // literal query against, and the rows they answer. Type-only.
 import type {
+  AggregateControls,
   AggregateResult,
   ComputedExpr,
+  NestedAggregateControls,
   NestedAggregateResult,
   ValidAggSort,
+  ValidControls,
   ValidGroupBy,
   ValidNested,
 } from "@uniqu/core";
@@ -14,15 +17,28 @@ import type {
 type NestedShape = { controls: { $from: object } };
 
 /**
+ * The controls `aggregate()` takes over the fields `T` (since 0.1.213): uniqu's flat or
+ * two-level controls, and a grouped text search — `$search` (the term) and `$index` (the
+ * text index it uses).
+ */
+export type DbAggregateControls<T> = (AggregateControls<T> | NestedAggregateControls<T>) & {
+  $search?: string;
+  $index?: string;
+};
+
+/**
  * The check an aggregate query `Q` over the fields `T` must pass: a two-level
  * query (`controls.$from`) by `ValidNested`; a flat one by `ValidGroupBy` (each
  * `$groupBy` entry a field or a bucket alias) and `ValidAggSort` (each `$sort`
- * key a `$groupBy` key or a `$select` field or alias). Intersect it with the
- * inferred query: a name that fails maps to `never` and the call does not compile.
+ * key a `$groupBy` key or a `$select` field or alias); and each control a keyword
+ * of {@link DbAggregateControls} (`ValidControls`, since 0.1.213: a misspelled one
+ * fails beside valid ones too). Intersect it with the inferred query: a name that
+ * fails maps to `never` and the call does not compile.
  */
-export type AggregateCheck<T, Q> = Q extends NestedShape
+export type AggregateCheck<T, Q> = (Q extends NestedShape
   ? ValidNested<T, Q>
-  : ValidGroupBy<T, Q> & ValidAggSort<T, Q>;
+  : ValidGroupBy<T, Q> & ValidAggSort<T, Q>) &
+  ValidControls<DbAggregateControls<T>, Q>;
 
 /** {@link AggregateCheck} of the controls `C` alone. */
 export type AggregateControlsCheck<T, C> =

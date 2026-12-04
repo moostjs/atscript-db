@@ -12,6 +12,8 @@ interface Uniquery<Own, Nav> {
 }
 ```
 
+Typed reads (`findMany`, `findOne`, `findById`, `count`, `findManyWithCount`, search / vector / geo) take `DbReadQuery<Own, Nav>` = `Uniquery` + `$rank`, `$fuzzy` (Mongo Atlas), `$threshold`, `$maxDistance`, `$minDistance` (`DbReadControls`, 0.1.213). A typed table's controls are CLOSED: a misspelled keyword is a compile error, alone or beside valid ones. An untyped table passes any `$`-key. Generic code over `AtscriptDbReadable<T>` passes a run-time query as `DbReadQuery<any, any>` (`Uniquery<any, any>` does not fit).
+
 ## Filter operators
 
 All applied per-field unless inside `$and / $or / $not`. These ten are the whole set (`ComparisonOp` in `@uniqu/core`) — there is no `$like`, `$between`, `$contains` or `$startsWith`; use `$regex` for patterns and `$gte`+`$lte` for ranges. An unknown operator is rejected.
@@ -67,7 +69,7 @@ Every comparison value (bare, `$eq`/`$ne`/`$gt`/`$gte`/`$lt`/`$lte`, each `$in`/
 | array field (Mongo / memory)                                                                                        | element type; array operand → every element                                                                                                     |
 | `@db.json` + contents, object parents, `db.geoPoint`                                                                | never checked                                                                                                                                   |
 
-Typed filters (`FilterExpr<T>`) take `decimal` / `long` as text — both are `string` in TS, so types cannot widen them; number / bigint forms are for untyped callers (URL, JSON).
+Typed filters (`FilterExpr<T>`) take `decimal` / `long` as text — both are `string` in TS (with a type-only `__exactNumeric` marker since atscript 0.2.35; a plain string assigns), so types cannot widen them; number / bigint forms are for untyped callers (URL, JSON).
 
 Numeric-string comparand on a `number` field → JS number before the adapter (0.1.209, every adapter — Mongo/memory matched nothing before; uniqu 0.3 URL keeps `id=9007199254740993` as text). Exact kinds `decimal` / `long` ([docs → Exact numbers](https://db.atscript.dev/api/tables#exact-numbers)): strings in JS, compared/sorted/grouped/unique BY VALUE on every adapter (`"1.0"` = `"1.00"`, `"9"` < `"10"`), read as the ENGINE'S text (no canonicalization: PG `NUMERIC(10,2)` → `"12.50"`) → compare in app code with `compareExact` / `exactKey` (`@atscript/db/meta`), never `===` or `Number()`. Inside a JSON value (array, `@db.json`) they are plain JSON text. Not arithmetic operands, no `$inc`.
 

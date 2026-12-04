@@ -8,6 +8,16 @@ export type DbErrorCode =
   | "INVALID_QUERY"
   | "DEPTH_EXCEEDED"
   | "VERSION_COLUMN_WRITE"
+  /**
+   * A write carries a field its kind of write may not set — a
+   * `@db.writable.create` field in a patch or replace, a `@db.writable.update`
+   * field in an insert — on a space created with `unwritable: "reject"`; or a
+   * nested insert goes through a relation linked by an update-only foreign key
+   * (any space, at the relation's path). One entry per field, at its path,
+   * with `params` `{ field, write }` (`write`: `"insert"` or `"update"`).
+   * moost-db: 400. @since 0.1.213
+   */
+  | "FIELD_NOT_WRITABLE"
   | "CAS_EXHAUSTED"
   // ── touchMany: a key's row is stale or missing (moost-db maps it to 409) ──
   | "CAS_MISMATCH"
@@ -285,6 +295,22 @@ export function constraintViolation(
 /** @internal An `INVALID_QUERY` error with a single `{ path, message }` entry. */
 export function invalidQuery(path: string, message: string): DbError {
   return new DbError("INVALID_QUERY", [{ path, message }]);
+}
+
+/**
+ * @internal The `FIELD_NOT_WRITABLE` entry of `field` (at `path`) in a
+ * `write` that may not set it (since 0.1.213).
+ */
+export function fieldNotWritableEntry(
+  path: string,
+  field: string,
+  write: "insert" | "update",
+): TDbErrorEntry {
+  const message =
+    write === "insert"
+      ? `Field "${field}" is never set on create (@db.writable.update) — an insert cannot write it`
+      : `Field "${field}" is set on create only (@db.writable.create) — an update cannot write it`;
+  return { path, message, params: { field, write } };
 }
 
 /** @internal The error every handle of a closed `DbSpace` throws. */

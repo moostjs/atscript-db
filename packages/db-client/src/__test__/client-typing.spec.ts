@@ -10,6 +10,7 @@
 import { describe, it, expectTypeOf } from "vite-plus/test";
 
 import { Client } from "../client";
+import type { ClientLike } from "../index";
 
 // Synthetic Atscript-shaped type. Inlined here (not imported) to keep the
 // brand fields explicit and stable across fixture regeneration.
@@ -306,6 +307,53 @@ describe("Client<T> — generic typing (compile-only assertions)", () => {
       expectTypeOf<NonNullable<Meta["fields"][string]["hostComputed"]>>().toEqualTypeOf<true>();
       expectTypeOf<Meta>().not.toHaveProperty("decorations");
       expectTypeOf<Meta["fields"][string]>().not.toHaveProperty("decoration");
+    }
+  });
+
+  it("closed read controls: a misspelled keyword fails alone or beside valid ones (since 0.1.213)", () => {
+    if (!shouldRun()) {
+      const c = new Client<typeof Post>("/api/posts");
+      // @ts-expect-error — `$sortt` is no control keyword
+      void c.query({ controls: { $sortt: { id: 1 } } });
+      // @ts-expect-error — beside a valid keyword
+      void c.query({ controls: { $limit: 5, $sortt: { id: 1 } } });
+      // @ts-expect-error — `pages()`
+      void c.pages({ controls: { $limit: 5, $sortt: { id: 1 } } }, 1, 5);
+      // @ts-expect-error — `one()`
+      void c.one(1, { controls: { $select: ["id"], $sortt: { id: 1 } } });
+      // @ts-expect-error — the geo reads
+      void c.geoSearch([0, 0], { controls: { $maxDistance: 10, $limitt: 5 } });
+      // @ts-expect-error — `ClientLike` checks them the same way
+      void ({} as ClientLike<typeof Post>).query({ controls: { $limit: 5, $sortt: { id: 1 } } });
+
+      // every read keyword
+      void c.query({
+        filter: { title: "x" },
+        controls: {
+          $select: ["id", "title"],
+          $sort: { id: -1 },
+          $nulls: { title: "last" },
+          $rowOrder: { id: 1 },
+          $skip: 5,
+          $limit: 5,
+          $count: false,
+          $having: {},
+          $with: [{ name: "author" }],
+          $search: "cats",
+          $index: "posts_text",
+          $vector: "embedding",
+          $threshold: 0.8,
+          $rank: false,
+          $fuzzy: 1,
+          $actions: true,
+        },
+      });
+      void c.geoPages([0, 0], {
+        controls: { $maxDistance: 5000, $minDistance: 10, $index: "geo" },
+      });
+
+      // an untyped client passes any $-keyword through
+      void new Client("/api/anything").query({ controls: { $limit: 5, $custom: 1 } });
     }
   });
 });

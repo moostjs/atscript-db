@@ -17,6 +17,7 @@ import type {
 import type {
   DbInsert,
   DbPatch,
+  DbReadControls,
   DbResponse,
   DbRow,
   TDbInsertResult,
@@ -59,6 +60,8 @@ export type {
   AggregateControls,
   NestedAggregateControls,
   UniqueryInsights,
+  // the check the read signatures intersect (since 0.1.213)
+  ValidControls,
 } from "@uniqu/core";
 
 // ── Re-export CRUD result types from @atscript/db ───────────────────────────
@@ -299,17 +302,23 @@ type OmitKeys<X, K extends PropertyKey> = { [P in keyof X as P extends K ? never
  * The controls of a read over `T` — `query()`, `pages()`, `one()`, the geo
  * reads (since 0.1.205; before: `DecoratedControls`): `$select`, `$sort`,
  * `$with`, … typed by `T`'s fields (a view's `@db.compute.host` fields are
- * among them: selectable, never filtered or sorted — the server answers 400).
+ * among them: selectable, never filtered or sorted — the server answers 400),
+ * and the search keywords. A typed client's controls are closed (since
+ * 0.1.213): a misspelled keyword fails to compile; an untyped client's pass
+ * any `$`-keyword through. The keywords the server's reads take too (`$rank`,
+ * `$threshold`, …) are `@atscript/db`'s `DbReadControls`; the HTTP ones below.
  */
-export type ReadControls<T> = OmitKeys<UniqueryControls<OwnOf<T>, NavOf<T>>, "$with"> & {
+export type ReadControls<T> = OmitKeys<DbReadControls<OwnOf<T>, NavOf<T>>, "$with"> & {
   /** Relations to load; a readonly list (`as const`) too. */
   $with?: readonly TypedWithRelation<NavOf<T>>[];
-  /**
-   * `false` — a `$search` read computes no relevance score: rows come in
-   * `$sort` order, or primary-key order without one. A `$vector` read refuses
-   * it (400). Default `true`. Since 0.1.175.
-   */
-  $rank?: boolean;
+  /** Text search term; with `$vector`, the text a vector search embeds. */
+  $search?: string;
+  /** The search index `$search` uses (the geo reads: the geo index). */
+  $index?: string;
+  /** Vector search: the `@db.search.vector` field to search by (with `$search`). */
+  $vector?: string;
+  /** `true` — each row carries `$actions` / `$disabledReasons`. */
+  $actions?: boolean;
 };
 
 /** A read query over `T` — {@link ReadControls} for the controls. Since 0.1.205. */

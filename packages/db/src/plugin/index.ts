@@ -49,6 +49,7 @@ export const dbPlugin: (options?: TDbPluginOptions) => TAtscriptPlugin = (option
           column: dbColumnAnnotations.column,
           default: dbColumnAnnotations.default,
           onUpdate: dbColumnAnnotations.onUpdate,
+          writable: dbColumnAnnotations.writable,
           json: dbColumnAnnotations.json,
           ignore: dbColumnAnnotations.ignore,
           encrypted: dbColumnAnnotations.encrypted,

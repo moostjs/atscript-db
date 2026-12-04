@@ -186,6 +186,32 @@ const db = createAdapter("./data.db", {
 - Every connection that writes the table must load the extension too: the triggers that keep the FTS5 table current run the tokenizer on each insert, update and delete.
 - Search terms go through the same tokenizer as the indexed text, so a stemming tokenizer matches other forms of a word.
 
+##### Part-of-word matching (trigram) {#fulltext-trigram}
+
+FTS5's `trigram` tokenizer indexes every sequence of three characters, so a search term matches inside words: `$search: "Emm"` finds "Emma". Give it to a language in `ftsTokenizers`, and give that language to the indexes that should match parts of words — per index, with the index name in `@db.index.fulltext.language`:
+
+```atscript
+@db.table 'people'
+@db.index.fulltext.language "none", "ft_name"
+export interface Person {
+    @meta.id
+    id: number
+
+    @db.index.fulltext "ft_name"
+    name: string
+}
+```
+
+```typescript
+const db = createAdapter("./data.db", { ftsTokenizers: { none: "trigram" } });
+```
+
+- A term of 3 characters or more matches inside words (`Emm` → "Emma"), ignoring case. `"trigram case_sensitive 1"` matches case-sensitively.
+- `"trigram remove_diacritics 1"` folds accents: `emil` finds "Émile".
+- A term shorter than 3 characters matches nothing on its own, and is ignored in a search of several terms.
+- Quoted phrases, all terms or any term (`@db.index.fulltext.match "any"`) and a trailing `*` work as with the other tokenizers.
+- It is SQLite only, and an adapter option rather than an annotation: PostgreSQL (`pg_trgm`), MySQL (an ngram parser) and MongoDB Atlas (autocomplete) match parts of words with other kinds of index, so the `.as` model stays the same for every database.
+
 #### Prefix indexes {#fulltext-prefix}
 
 _Since 0.1.175._ A search term with a trailing `*` (`$search: "quo*"`) is a prefix search. It works without any setting, but on a large table FTS5 scans its term list for every prefix. The `ftsPrefix` adapter option builds FTS5 prefix indexes of the lengths you list, so prefix searches of those lengths read a prebuilt index, which suits search-as-you-type:

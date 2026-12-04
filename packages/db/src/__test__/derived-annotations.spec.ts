@@ -163,6 +163,41 @@ export interface DaPlain {
     ).toContain("@db.column.derived is only valid on a top-level field of a @db.table interface");
   });
 
+  // WHY: an annotate block's nested entry lands below the top level — refused at compile time like one written there.
+  it("D1: a nested entry of an annotate block is refused", async () => {
+    expect(
+      await messagesOf(
+        `${orders(`
+    nested: {
+        customerId: DaOrder.payload.customer.id
+    }
+`)}
+annotate DaOrder {
+    @db.column.derived
+    nested.customerId
+}
+`,
+      ),
+    ).toEqual(["@db.column.derived is only valid on a top-level field of a @db.table interface"]);
+  });
+
+  // WHY: only a chained entry is nested — a block over an `annotate … as` copy names a top-level field.
+  it("D1: a top-level entry of a block over an annotate … as copy is accepted", async () => {
+    expect(
+      await messagesOf(
+        `${orders(`
+    customerId: DaOrder.payload.customer.id
+`)}
+export annotate DaOrder as DaOrderCopy {}
+annotate DaOrderCopy {
+    @db.column.derived
+    customerId
+}
+`,
+      ),
+    ).toEqual([]);
+  });
+
   it("D2: the type must be a chain reference", async () => {
     expect(
       await messagesOf(
