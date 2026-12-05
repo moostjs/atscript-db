@@ -413,9 +413,8 @@ export class AsDbController<
   /**
    * Deletes by id (guard forwarded when overridden) and maps "nothing
    * deleted" to 404. Since 0.1.143 the row overlay ({@link rowOverlay}) is
-   * the delete's `scope`: the id is pinned among in-scope rows inside the
-   * table's transaction and an out-of-scope row is not deleted — a 404,
-   * exactly like a missing one.
+   * the delete's `scope`: the id resolves among in-scope rows only and an
+   * out-of-scope row is not deleted — a 404, exactly like a missing one.
    *
    * On a `@db.view.writable` view (since 0.1.205) the overlay is written in
    * the view's terms — it may name a join column or a `@db.compute` field

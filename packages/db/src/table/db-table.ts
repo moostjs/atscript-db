@@ -981,7 +981,7 @@ export class AtscriptDbTable<
     if (lockConflicts && !ignore) {
       throw invalidQuery("lockConflicts", 'lockConflicts requires onConflict "ignore"');
     }
-    // Read BEFORE the write opens its own transaction: whether the caller's
+    // Read BEFORE the write may open its own transaction: whether the caller's
     // transaction continues after this call (adapters avoid leaving locks then).
     const ignoreOpts: TDbInsertIgnoreOptions | undefined = ignore
       ? { inCallerTransaction: this.adapter.isInTransaction() }
@@ -994,7 +994,7 @@ export class AtscriptDbTable<
       checkDepthOverflow(payloads as Array<Record<string, unknown>>, maxDepth, this._meta);
     }
 
-    const singleStatement = !ignore && this._isSingleStatementWrite(payloads, depth, guard, check);
+    const singleStatement = this._isSingleStatementWrite(payloads, depth, guard, check);
     return this._normalizeWrite(() =>
       this._inWriteTransaction(singleStatement, async () => {
         // Clone (dropping `undefined` props — deep at the root call only, the
@@ -1760,7 +1760,10 @@ export class AtscriptDbTable<
    * the id addresses exactly ONE row, primary key first (since 0.1.143 — see
    * {@link resolveRowFilter}); an id that could name several rows is pinned
    * inside the transaction, so the guard, the cascade and the delete all see
-   * the same row.
+   * the same row. Without a guard or a core cascade, outside a caller's
+   * transaction (since 0.1.216), such an id is first deleted by the primary
+   * key alone — a row with that key is the row `findById` returns — in one
+   * statement; only when that deletes nothing is the id pinned.
    *
    * When the adapter does not support native foreign keys (e.g. MongoDB),
    * cascade and setNull actions are applied before the delete.
@@ -1807,9 +1810,28 @@ export class AtscriptDbTable<
       }
       return this.adapter.deleteOne(translated);
     };
-    return remapDeleteFkViolation(this.tableName, () =>
-      guard || needsCascade || candidates.length > 1 ? this.adapter.withTransaction(run) : run(),
-    );
+    /** One DELETE by `filter` under the scope — no read, no transaction. */
+    const deleteBy = (filter: FilterExpr) =>
+      this.adapter.deleteOne(
+        this._fieldMapper.translateFilter(this._andScope(filter, opts?.scope), this._meta),
+      );
+    return remapDeleteFkViolation(this.tableName, async () => {
+      if (guard || needsCascade) return this.adapter.withTransaction(run);
+      const first = candidates[0]!;
+      if (candidates.length === 1) return deleteBy(first);
+      // Key first — not inside a caller's transaction, where a DELETE that
+      // misses can still hold locks until it commits (MySQL gap locks).
+      if (
+        !this.adapter.isInTransaction() &&
+        this._isPkFilter(first) &&
+        this._mayBeStoredPk(first)
+      ) {
+        const result = await deleteBy(first);
+        if (result.deletedCount > 0) return result;
+      }
+      // Otherwise pin in a transaction (a row given the key meanwhile still wins there).
+      return this.adapter.withTransaction(run);
+    });
   }
 
   // ── Batch operations ──────────────────────────────────────────────────────
@@ -2446,10 +2468,10 @@ export class AtscriptDbTable<
    * no nested navigation data (multi-table phases), and FK integrity enforced
    * by the database (application-level FK checks read before writing). The
    * write then calls the adapter outside any transaction of its own — one
-   * `insertMany([row])` / `replaceOne` / `updateOne` / `nativePatch`, or a
-   * read-only `count` for an empty patch; the array-operator read-modify-write
-   * still opens a transaction for its pair. Adapters may rely on it: a
-   * single-row `insertMany` reached this way runs outside a transaction.
+   * `insertMany([row])` / `insertManyIgnore([row])` (since 0.1.216) /
+   * `replaceOne` / `updateOne` / `nativePatch`, or a read-only `count` for an
+   * empty patch; the array-operator read-modify-write still opens a
+   * transaction for its pair. Adapters may rely on it.
    */
   private _isSingleStatementWrite(
     payloads: readonly unknown[],
@@ -2480,6 +2502,24 @@ export class AtscriptDbTable<
       pkFields.length > 0 &&
       pkFields.every((f) => (filter as Record<string, unknown>)[f] !== undefined)
     );
+  }
+
+  /** The text primary key's own validator (lazy) — see {@link _mayBeStoredPk}. */
+  private _pkTextValidator?: Validator;
+
+  /**
+   * Whether the primary-key filter's value may be a key: a text value must
+   * pass the key field's validator (an email is no `string.uuid`); other
+   * kinds were typed when the id resolved. Decides only whether `deleteOne`
+   * tries the key first — never which row it deletes.
+   */
+  private _mayBeStoredPk(filter: FilterExpr): boolean {
+    const field = this.primaryKeys[0]!;
+    const value = (filter as Record<string, unknown>)[field];
+    const type = this.flatMap.get(field);
+    if (typeof value !== "string" || !type || resolveDesignType(type) !== "string") return true;
+    this._pkTextValidator ??= type.validator();
+    return this._pkTextValidator.validate(value, true);
   }
 
   /**

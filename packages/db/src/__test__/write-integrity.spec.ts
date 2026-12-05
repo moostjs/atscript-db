@@ -270,12 +270,29 @@ describe("PK-first id resolution", () => {
     const result = await slugs.deleteOne("abc");
     expect(result).toEqual({ deletedCount: 1 });
     expect(h.rows("wi_slugs").map((r) => r.id)).toEqual(["zz-b"]);
-    expect(h.log).toContain("begin"); // ambiguous id → pinned inside a transaction
+    // the primary key named a row: deleted by it alone, no pin (since 0.1.216)
+    expect(h.log).not.toContain("begin");
   });
 
   it("deleteOne falls back to the unique key when no row has that primary key", async () => {
     await slugs.deleteOne("a-own");
     expect(h.rows("wi_slugs").map((r) => r.id)).toEqual(["zz-b"]);
+  });
+
+  it("deleteOne: a row given the key after the key-first miss wins the pin", async () => {
+    // WHY: the fallback re-pins inside its own transaction, so the answer is
+    // the pin's at that moment — a row that got the primary key in between
+    // is found and preferred, never the unique-key namesake.
+    const adapter = slugs.dbAdapter as StoreAdapter;
+    const deleteOne = adapter.deleteOne.bind(adapter);
+    vi.spyOn(adapter, "deleteOne").mockImplementationOnce(async (filter: FilterExpr) => {
+      const result = await deleteOne(filter);
+      h.store.get("wi_slugs")!.push({ id: "a-own", slug: "late", title: "late", version: 0 });
+      return result;
+    });
+    expect(await slugs.deleteOne("a-own")).toEqual({ deletedCount: 1 });
+    expect(h.rows("wi_slugs").map((r) => r.id)).toEqual(["zz-b", "abc"]);
+    expect(h.log).toEqual(["begin", "commit"]);
   });
 
   it("the delete guard's filter and current() name the row the delete targets", async () => {

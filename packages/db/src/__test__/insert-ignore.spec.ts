@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from "vite-plus/test";
+import { describe, it, expect, beforeAll, vi } from "vite-plus/test";
 
 import { DbError } from "../db-error";
 import { DbSpace } from "../table/db-space";
@@ -328,5 +328,33 @@ describe("insertOne onConflict: ignore", () => {
   it("default insertOne keeps its shape", async () => {
     const { items } = setup();
     expect(await items.insertOne(row(1, "a") as any)).toEqual({ insertedId: 1 });
+  });
+
+  it("one row is a single statement: no transaction (a batch and app-level FK checks keep one)", async () => {
+    // WHY: since 0.1.216 a one-row ignore-insert follows the plain insert's
+    // single-statement rule — one atomic `insertManyIgnore([row])`, no wrap.
+    const space = new DbSpace(() => new IgnoreAdapter());
+    const codes = space.getTable(fx.IgCode) as AtscriptDbTable;
+    const items = space.getTable(fx.IgItem) as AtscriptDbTable;
+    const codeTx = vi.spyOn(codes.dbAdapter, "withTransaction");
+    expect(await codes.insertOne({ id: 1, code: "a" } as any, { onConflict: "ignore" })).toEqual({
+      insertedId: 1,
+      conflict: false,
+    });
+    expect(codeTx).not.toHaveBeenCalled();
+    await codes.insertMany(
+      [
+        { id: 2, code: "b" },
+        { id: 3, code: "c" },
+      ] as any,
+      {
+        onConflict: "ignore",
+      },
+    );
+    expect(codeTx).toHaveBeenCalledTimes(1);
+    // IgItem's foreign key is checked by the core (no native FKs): a read first
+    const itemTx = vi.spyOn(items.dbAdapter, "withTransaction");
+    await items.insertOne(row(1, "a") as any, { onConflict: "ignore" });
+    expect(itemTx).toHaveBeenCalledTimes(1);
   });
 });

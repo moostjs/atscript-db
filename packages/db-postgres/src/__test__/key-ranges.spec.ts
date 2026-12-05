@@ -147,9 +147,9 @@ describe("[postgres] by-id reads — an out-of-range integer key matches no row"
 // A filter value outside its integer column's range passes the core guard;
 // PostgreSQL's 22003 on it maps to INVALID_QUERY, as in `aggregate()`.
 describe("[postgres] 22003 on a read or a mutation filter", () => {
-  function failingWith(code: string) {
+  function failingWith(code: string, message = "pg error") {
     const fail = () => {
-      throw Object.assign(new Error("pg error"), { code });
+      throw Object.assign(new Error(message), { code });
     };
     const driver = createMockDriver({ allResult: fail, getResult: fail, runResponder: fail });
     const adapter = new PostgresAdapter(driver);
@@ -176,11 +176,83 @@ describe("[postgres] 22003 on a read or a mutation filter", () => {
     await expect(run(table, adapter)).rejects.toMatchObject(outOfRangeError);
   });
 
+  it("22P02 (text the column's type cannot read) is INVALID_QUERY on reads and writes", async () => {
+    // WHY: what prepareId cannot reach — a filter `?id=e@x`, a view's uuid
+    // key, a writable view's delete — reached the caller as a raw 22P02 (500).
+    const { table } = failingWith("22P02", 'invalid input syntax for type uuid: "e@x"');
+    const invalid = { code: "INVALID_QUERY", errors: [{ path: "", message: "Invalid uuid" }] };
+    await expect(table.findMany({ filter })).rejects.toMatchObject(invalid);
+    await expect(table.updateMany(filter, { label: "x" })).rejects.toMatchObject(invalid);
+    await expect(table.deleteMany(filter)).rejects.toMatchObject(invalid);
+    const other = failingWith("22P02", 'invalid input value for enum mood: "x"').table;
+    await expect(other.count({ filter })).rejects.toMatchObject({
+      code: "INVALID_QUERY",
+      errors: [{ message: "Invalid input value" }],
+    });
+  });
+
   it("other driver errors pass as they are", async () => {
     const { table } = failingWith("42P01");
     await expect(table.findMany({ filter })).rejects.toMatchObject({
       code: "42P01",
       message: "pg error",
     });
+  });
+});
+
+describe("[postgres] prepareId — a native uuid key column", () => {
+  const uuid = "0b5e9a1c-2f4d-4e8a-9c3b-7d6e5f4a3b2c";
+  const invalidUuid = expect.objectContaining({ code: "INVALID_QUERY" });
+
+  it("keeps every text PostgreSQL reads as a uuid and refuses the rest", () => {
+    // WHY: PostgreSQL raises 22P02 for other text against a uuid column, so
+    // such an id cannot name a key; every form its uuid input takes still can.
+    const { prepare } = tableOf(fx.KrToken);
+    const forms = [
+      uuid,
+      uuid.toUpperCase(),
+      uuid.replaceAll("-", ""),
+      `{${uuid}}`,
+      "0b5e-9a1c-2f4d-4e8a-9c3b-7d6e-5f4a-3b2c",
+    ];
+    for (const id of forms) expect(prepare("id", id)).toBe(id);
+    for (const id of ["e@x", `${uuid}0`, `-${uuid}`, `{${uuid}`, ` ${uuid}`, ""]) {
+      expect(() => prepare("id", id)).toThrow(invalidUuid);
+    }
+  });
+
+  it("an id that is no uuid resolves by the unique key alone: no 22P02, no key probe", async () => {
+    // WHY: the key candidate is dropped like an out-of-range integer, so
+    // findById / deleteOne never compare the uuid column with an email
+    // (PostgreSQL's 22P02 surfaced as a 500).
+    const { table, driver } = tableOf(fx.KrToken);
+    expect(table.resolveIdFilter("e@x")).toEqual({ email: "e@x" });
+    await table.findById("e@x");
+    await table.deleteOne("e@x");
+    const keyProbes = () => driver.calls.filter((c) => /"id" = \$\d/.test(c.sql));
+    expect(keyProbes()).toEqual([]);
+    await table.findById(uuid);
+    expect(keyProbes()).toHaveLength(1);
+  });
+
+  it("an insert keyed by text that is no uuid is INVALID_QUERY — no statement", async () => {
+    // WHY: like an out-of-range integer key, the write is refused before
+    // PostgreSQL's unmapped 22P02 (a 500) could reach the caller.
+    const { table, touched } = tableOf(fx.KrToken);
+    await expect(table.insertOne({ id: "e@x", email: "e@x" })).rejects.toMatchObject({
+      code: "INVALID_QUERY",
+    });
+    expect(touched()).toBe(false);
+  });
+
+  it("an update keyed by text that is no uuid is INVALID_QUERY — no statement", async () => {
+    // WHY: the update's own key is prepared like an id, so it is refused
+    // before any statement, as an out-of-range integer key is.
+    const { table, touched } = tableOf(fx.KrToken);
+    await expect(table.updateOne({ id: "e@x", email: "f@x" })).rejects.toMatchObject({
+      code: "INVALID_QUERY",
+      errors: [{ message: "Invalid uuid" }],
+    });
+    expect(touched()).toBe(false);
   });
 });

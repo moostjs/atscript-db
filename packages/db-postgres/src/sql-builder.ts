@@ -6,7 +6,7 @@ import type {
   TViewJsonType,
   TViewPlan,
 } from "@atscript/db";
-import { bucketTimeZoneUnavailable } from "@atscript/db";
+import { bucketTimeZoneUnavailable, DbError } from "@atscript/db";
 import type { SqlDialect, TGeoCircle, TSqlFragment } from "@atscript/db-sql-tools";
 import {
   buildInsert as _buildInsert,
@@ -150,6 +150,16 @@ function toPgValue(value: unknown): unknown {
 }
 
 /**
+ * `INVALID_QUERY` for text a column's type cannot read (SQLSTATE 22P02), or an
+ * id `prepareId` refuses for a native `uuid` key: "Invalid uuid".
+ */
+export function invalidTextError(type?: string): DbError {
+  return new DbError("INVALID_QUERY", [
+    { path: "", message: type ? `Invalid ${type}` : "Invalid input value" },
+  ]);
+}
+
+/**
  * Text a JSON column can take as it is (`SqlDialect.jsonFromText`): an
  * object / array (by its first characters), or a whole JSON string, number,
  * `true`, `false` or `null` — so `42 Main St` is no number.
@@ -211,7 +221,9 @@ export const pgDialect: SqlDialect = {
     `COUNT(DISTINCT CASE WHEN ${columns.map((c) => `${c} IS NOT NULL`).join(" AND ")} THEN (${columns.join(", ")}) END)`,
   /**
    * SQLSTATE 22003 (`numeric_value_out_of_range`), a double overflow in
-   * aggregate arithmetic or a value outside its integer column's range, is
+   * aggregate arithmetic or a value outside its integer column's range, and
+   * 22P02 (`invalid_text_representation`, since 0.1.216), text the column's
+   * type cannot read — an email against a `uuid` column — are
    * `INVALID_QUERY`; SQLSTATE 22023
    * (`invalid_parameter_value`, `time zone "…" not recognized`), raised by a
    * calendar bucket's `AT TIME ZONE '<tz>'`, is `BUCKET_TZ_UNAVAILABLE` — the
@@ -221,6 +233,13 @@ export const pgDialect: SqlDialect = {
   mapQueryError(error: unknown, arithmetic: boolean) {
     const err = error as { code?: unknown; message?: unknown } | null;
     if (err?.code === "22003") return arithmetic ? arithOverflowError() : numericOutOfRangeError();
+    if (err?.code === "22P02") {
+      const type =
+        typeof err.message === "string"
+          ? /invalid input syntax for type ([\w ]+)/.exec(err.message)?.[1]
+          : undefined;
+      return invalidTextError(type);
+    }
     const zone =
       err?.code === "22023" && typeof err.message === "string"
         ? /time zone "([^"]*)" not recognized/.exec(err.message)?.[1]

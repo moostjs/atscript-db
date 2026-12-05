@@ -2536,8 +2536,10 @@ export class AtscriptDbReadable<
    * - an object id carrying the complete primary key resolves by the primary
    *   key alone — exactly like a write payload is identified;
    * - otherwise the identifications are tried in order (primary key first,
-   *   then each unique index): the first one that matches a row wins and the
-   *   result is that row's exact primary-key filter;
+   *   then each unique index): the first one that matches a row as the
+   *   database compares (a case-insensitive key, numeric text for a number
+   *   key) wins — the row `findById` returns — and the result is that row's
+   *   exact primary-key filter;
    * - when none matches, the first identification is returned (it matches
    *   nothing, so callers answer "not found" as usual).
    *
@@ -2655,12 +2657,17 @@ export class AtscriptDbReadable<
       controls: { $select: [...select] },
     } as Uniquery<OwnProps, NavType>)) as Array<Record<string, unknown>>;
     if (rows.length === 0) return candidates[0]!;
-    for (const candidate of candidates) {
+    // The first candidate a row carries exactly wins when nothing can
+    // overrule it: it is the first candidate, or it names the only row read.
+    // Otherwise an earlier candidate may match another row only as the store
+    // compares (a case-insensitive collation, numeric text "0042" for the key
+    // 42) — probe in order, as `findById` does.
+    for (const [i, candidate] of candidates.entries()) {
       const row = rows.find((r) => rowMatchesKey(r, candidate as Record<string, unknown>));
-      if (row) return this._storedPkFilter(row) ?? candidate;
+      if (!row) continue;
+      if (i === 0 || rows.length === 1) return this._storedPkFilter(row) ?? candidate;
+      break;
     }
-    // Values the store compares differently than the key (e.g. a
-    // case-insensitive collation) — probe the candidates one by one.
     return this._probeIdCandidates(candidates, scope);
   }
 

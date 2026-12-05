@@ -6,6 +6,29 @@ outline: deep
 
 Changes that need action or attention when you upgrade. Each entry links to the page that documents the current behavior.
 
+## 0.1.216 {#v0-1-216}
+
+A performance release: two writes take fewer round trips. Results and errors are unchanged, except as noted below.
+
+### Faster
+
+- **`deleteOne` by an id that fits both the primary key and a unique index** (a text key next to a unique `email`) deletes by the primary key first, in one statement, when the delete has no `guard`, no [application-level cascade](/relations/referential-actions) and runs outside your own transaction. Before, it read the row inside a transaction first: four round trips on SQL (`BEGIN`, `SELECT`, `DELETE`, `COMMIT`) and three commands on MongoDB. When no row in scope has that key, the delete runs as before, so a delete by the unique key, or of a missing row, costs one more statement. That extra statement is skipped when the key field's validator rejects the id, such as an email for a `string.uuid` key. See [Which row an id addresses](/api/crud#id-resolution).
+- **A qualifying one-row insert with `onConflict: "ignore"` no longer opens a transaction**, like a plain one-row insert since 0.1.151. PostgreSQL, MySQL and SQLite send one `INSERT` instead of three statements; MongoDB sends one `insert` instead of `find`, `insert` and `commitTransaction`. The call still runs in a transaction with `returning`, a `guard` or `check`, nested navigation data, foreign keys the core checks (MongoDB, in-memory), and on MySQL for a `0` auto-increment key. Inside your own transaction nothing changes.
+
+### Changes
+
+- **An id addresses the row `findById` returns on every path.** The database may treat an id as equal to a key without the same text: under a case-insensitive key (`@db.column.collate 'nocase'`, a text key under MySQL's default collation), or as numeric text for a number key on SQL (`"0042"` for the key `42`). When another row's unique key equals the id exactly, `findById` returned the key row, but `deleteOne` (with or without a guard), a remove guard's `current()` and `resolveRowFilter` — so also moost-db's `DELETE` and action routes by id — addressed that other row. They all address the key row now, as [primary key first](/api/crud#id-resolution) states.
+- **On a MongoDB replica set, a one-document `onConflict: "ignore"` insert that collides with a stored value only under the field's collation** (`"ANN"` against a stored `"ann"` in a `'nocase'` unique field) returns `{ conflict: true }`. It threw `CONFLICT` before, because the call ran in a transaction, where such a collision is not skipped. A call that still runs in a transaction (several documents, or one of the cases above) still throws. See [Conflict-ignoring inserts](/adapters/mongodb#insert-ignore).
+
+### Fixes
+
+- **PostgreSQL: an id that is no uuid on a native `uuid` key** (`@db.pg.type 'uuid'`) no longer fails with the database's unmapped `22P02` (HTTP 500). `findById`, `deleteOne` and `/one` skip that key and resolve through a unique key, or find nothing; an insert or update keyed by such text throws `INVALID_QUERY` (HTTP 400), as an out-of-range integer key does.
+- **PostgreSQL's `22P02` (text a column's type cannot read) is `INVALID_QUERY` (HTTP 400)**, as `22003` is, on every read and write. A non-uuid value against a native `uuid` column in a filter (`?id=e@x`), as the key of a view, or in a writable view's delete reached the caller as a raw error (HTTP 500).
+
+### Custom adapters
+
+- **The core now calls `insertManyIgnore([row])` outside any transaction** for a qualifying one-row ignore-insert, as it calls `insertMany([row])`. Keep a one-row `insertManyIgnore` a single atomic statement. `opts.inCallerTransaction` is `false` there, as before. See [Creating adapters](/adapters/creating-adapters).
+
 ## 0.1.215 {#v0-1-215}
 
 Requires `@atscript/core`, `@atscript/typescript` and `unplugin-atscript` 0.2.36; `@atscript/moost-db` requires `moost` / `@moostjs/event-http` 0.7.15 and `@wooksjs/*` 0.8.10. A performance release: results, statements and errors are unchanged, except as noted below.

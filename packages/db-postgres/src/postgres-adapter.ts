@@ -124,6 +124,7 @@ import {
   quoteTableName,
   pgDialect,
   finalizeParams,
+  invalidTextError,
 } from "./sql-builder";
 import type { TPgConnection, TPgDriver, TPostgresAdapterOptions } from "./types";
 
@@ -233,6 +234,12 @@ const PG_INT_RANGE: Readonly<Record<string, readonly [bigint, bigint]>> = {
   BIGSERIAL: INT8_RANGE,
 };
 
+/**
+ * Text PostgreSQL reads as a `uuid`: 32 hex digits, a hyphen optional after
+ * each group of four (not after the last), the whole optionally in braces.
+ */
+const PG_UUID_TEXT = /^(?:\{[\da-f]{4}(?:-?[\da-f]{4}){7}\}|[\da-f]{4}(?:-?[\da-f]{4}){7})$/i;
+
 /** `value` as a bigint when it is an integer (a whole number, a bigint, integer text), else `undefined`. */
 function integerOf(value: unknown): bigint | undefined {
   if (typeof value === "bigint") return value;
@@ -297,8 +304,8 @@ function mapContention(error: unknown): unknown {
  * Rethrows a driver error of a data statement (all but `aggregate()`'s) as
  * the `DbError` it means, else as is: SQLSTATE 23505 (unique_violation) →
  * `CONFLICT`, 23503 (foreign_key_violation) → `FK_VIOLATION`, and what
- * `pgDialect.mapQueryError` maps — 22003 (numeric_value_out_of_range) →
- * `INVALID_QUERY`. Contention is mapped by the executor ({@link mapContention}).
+ * `pgDialect.mapQueryError` maps — 22003 (numeric_value_out_of_range) and
+ * 22P02 (invalid_text_representation) → `INVALID_QUERY`. Contention is mapped by the executor ({@link mapContention}).
  */
 function rethrowPgError(error: unknown): never {
   if (error && typeof error === "object" && "code" in error) {
@@ -432,6 +439,8 @@ export class PostgresAdapter extends BaseDbAdapter {
   private _nocaseColumns = new Set<string>();
   /** The value range of each integer column, keyed by its `flatMap` type (what {@link prepareId} gets). */
   private _intRanges = new Map<unknown, readonly [bigint, bigint]>();
+  /** The `flatMap` types of native `uuid` columns (`@db.pg.type 'uuid'`) — see {@link prepareId}. */
+  private _uuidKeys = new Set<unknown>();
   /** Whether citext extension has been provisioned (avoids redundant round-trips). */
   private _citextProvisioned = false;
 
@@ -661,11 +670,18 @@ export class PostgresAdapter extends BaseDbAdapter {
   }
 
   /**
-   * An integer id outside its key column's SMALLINT / INTEGER / BIGINT range
-   * throws: PostgreSQL would reject it (22003), so a by-id read matches no
-   * row. Every other id goes as it is.
+   * An integer id outside its key column's SMALLINT / INTEGER / BIGINT range,
+   * and text that is no uuid for a native `uuid` column, throw: PostgreSQL
+   * would reject them (22003 / 22P02), so a by-id read matches no row through
+   * that key. Every other id goes as it is.
    */
   override prepareId(id: unknown, fieldType: unknown): unknown {
+    if (this._uuidKeys.has(fieldType)) {
+      if (typeof id === "string" && !PG_UUID_TEXT.test(id)) {
+        throw invalidTextError("uuid");
+      }
+      return id;
+    }
     const range = this._intRanges.get(fieldType);
     if (!range) return id;
     const value = integerOf(id);
@@ -775,8 +791,10 @@ export class PostgresAdapter extends BaseDbAdapter {
         geo.push(fd.physicalName);
       }
       // Keyed by the flatMap entry: `fd.type` is the column type (the `T` of a `T | null`)
-      const range = isView ? undefined : PG_INT_RANGE[this.typeMapper(fd).trim().toUpperCase()];
+      const sqlType = isView ? undefined : this.typeMapper(fd).trim().toUpperCase();
+      const range = sqlType && PG_INT_RANGE[sqlType];
       if (range) this._intRanges.set(flatMap.get(fd.path), range);
+      if (sqlType === "UUID") this._uuidKeys.add(flatMap.get(fd.path));
     }
     this._geoColumnNames = geo;
     this._geoFields = geo.length > 0;

@@ -159,7 +159,7 @@ Each key part is read as the type of its field's column — in `/one/:id`, in `/
 
 A value the key field cannot hold matches no row: the endpoint answers `404` on every adapter without querying the database (since 0.1.194; see [Upgrading](/guide/upgrading#v0-1-194)).
 
-On PostgreSQL that includes an integer outside its key column's `SMALLINT`, `INTEGER` or `BIGINT` range, as [Type Mapping](/adapters/postgresql#type-mapping) gives it (since 0.1.195, see [Upgrading](/guide/upgrading#v0-1-195)). A view is not range-checked: its column types come from the source tables, so PostgreSQL refuses such an id and the endpoint answers `400` `INVALID_QUERY`.
+On PostgreSQL that includes an integer outside its key column's `SMALLINT`, `INTEGER` or `BIGINT` range, as [Type Mapping](/adapters/postgresql#type-mapping) gives it (since 0.1.195, see [Upgrading](/guide/upgrading#v0-1-195)), and text that is no uuid for a native `uuid` key, `@db.pg.type 'uuid'` (since 0.1.216). A view's key is not checked: its column types come from the source tables, so PostgreSQL refuses such an id and the endpoint answers `400` `INVALID_QUERY`. The same `400` answers any other lookup, filter (`?id=e@x`) or write that sends text a native `uuid` column cannot read (since 0.1.216; it was a `500`).
 
 ### GET /meta {#get-meta}
 

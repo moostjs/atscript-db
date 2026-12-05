@@ -144,7 +144,7 @@ await adapter.withTransaction(async () => {
 
 - **MySQL / PostgreSQL:** the stored conflicting rows are locked with `SELECT … FOR UPDATE`, in primary-key order, before the rest is inserted. Only rows that exist are locked (no gap locks), so a concurrent transaction doing the same waits for yours to commit instead of deadlocking. A row that a concurrent writer commits while the call runs is still skipped correctly: PostgreSQL locks it after the insert; on MySQL it keeps the shared lock of the failed `INSERT` (a later update can then deadlock — retry, see below).
 - **SQLite, MongoDB, in-memory:** accepted and ignored. SQLite's write lock already serializes writers; MongoDB has no row locks (a concurrent write to the same document aborts one transaction, which the driver retries).
-- Outside a caller's transaction it is a no-op: the call's own transaction ends when it returns. Without `onConflict: "ignore"` it throws `INVALID_QUERY`.
+- Outside a caller's transaction it is a no-op: no lock outlives the call (a qualifying one-row call opens no transaction at all since 0.1.216; one with `returning`, a `guard` or `check`, nested data, core-checked foreign keys, or a MySQL `0` auto-increment key still does). Without `onConflict: "ignore"` it throws `INVALID_QUERY`.
 - `updateOne` finds the row by the primary key when the payload carries it, else by a unique key. For a row that collided on a unique index while carrying a new primary key of its own, leave that key out: `updateOne({ email: rows[i].email, …patch })`.
 
 ::: tip Retry on DEADLOCK / LOCK_TIMEOUT
@@ -177,11 +177,13 @@ Add [`@db.table.preferredId.uniqueIndex`](/api/tables#preferred-identifier) to a
 
 An id always addresses **exactly one row, primary key first** (since 0.1.143). A scalar can be type-compatible with several identifications — with a string primary key next to a string unique `slug`, `"abc"` may be one row's `id` and another row's `slug`:
 
-1. The identifications are tried in order — primary key first, then each unique index. The first one that matches a row wins, and that row is then addressed by its exact primary key.
+1. The identifications are tried in order — primary key first, then each unique index. The first one that matches a row wins, as the database compares (under a case-insensitive key `"ABC"` matches the key `"abc"`; on SQL the numeric text `"0042"` matches the number key `42`), and that row is then addressed by its exact primary key.
 2. An object id that carries the complete primary key resolves by the primary key alone, like a write payload.
 3. When nothing matches, the id addresses no row (`findById` → `null`, `deleteOne` → `{ deletedCount: 0 }`).
 
-`findById`, `deleteOne` and the write guards' `current()` all follow this rule. `deleteOne` pins the row inside its transaction, so the guard, the cascade and the delete all see the same row.
+`findById`, `deleteOne` and the write guards' `current()` all follow this rule. With a [guard](#write-guards) or an [application-level cascade](/relations/referential-actions), `deleteOne` pins the row inside its transaction, so the guard, the cascade and the delete all see the same row.
+
+Without either, and outside your own transaction, `deleteOne` deletes by the primary key first (since 0.1.216): a row in scope with that key is the row the rule picks (the one `findById` returns), so one `DELETE` by the key is the whole delete. Only when it deletes nothing is the row pinned and deleted inside a transaction, so a delete by a unique key, or of a missing row, costs one statement more than the pinned delete alone. An id that the key field's validator rejects skips that first statement: an email on a table whose key is a `string.uuid` goes straight to the pin.
 
 **Row scope.** Pass `{ scope: filter }` (a row-level overlay such as a tenant filter) to `resolveRowFilter` or `deleteOne` and only rows matching it count while the identifications are tried: an out-of-scope row can never shadow an in-scope one, so the answer is exactly what it would be if that row did not exist. `resolveRowFilter` still returns the first identification when nothing in scope matches — AND the scope onto its result before reading. `deleteOne` also applies the scope to the delete itself: an out-of-scope row is not deleted (`{ deletedCount: 0 }`, and the guard's `current()` is `null`).
 

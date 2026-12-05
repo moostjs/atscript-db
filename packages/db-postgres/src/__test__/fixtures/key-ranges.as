@@ -65,3 +65,15 @@ export interface KrSeqView {
 
     label: KrSeq.label
 }
+
+// A native `uuid` key next to a text unique key (PostgreSQL rejects other
+// text for a uuid column).
+@db.table 'kr_tokens'
+export interface KrToken {
+    @meta.id
+    @db.pg.type 'uuid'
+    id: string
+
+    @db.index.unique 'kr_tokens_email'
+    email: string
+}
