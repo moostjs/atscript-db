@@ -54,6 +54,9 @@ const MODELS = {
 
 type TScope = (action: string) => FilterExpr | undefined | Promise<FilterExpr | undefined>;
 
+/** Calls of the `oneOverlay` controllers' `transformOne` (reset by the test that counts them). */
+let transformOneCalls = 0;
+
 const openRows = (rows: Array<{ status?: string }>) =>
   rows.map((r) => (r.status === "open" ? "already open" : false));
 
@@ -108,6 +111,7 @@ function defineBase({ hideSecret, oneOverlay }: Pick<TBootOpts, "hideSecret" | "
     @Inherit()
     class OneScoped extends Out {
       protected override transformOne(filter: FilterExpr): FilterExpr {
+        transformOneCalls++;
         return { $and: [filter, oneOverlay!] } as FilterExpr;
       }
     }
@@ -385,6 +389,23 @@ describe("actionRowScope — reflected in $actions (/one)", () => {
     const { get } = await boot({ scope: ownerU1 });
     expect((await get("one/1?$actions=true")).$actions).toEqual(["approve", "archive", "bulk"]);
     expect((await get("one/2?$actions=true")).$actions).toEqual(["archive", "bulk"]);
+  });
+
+  // WHY: `/one…$actions` resolved the row overlay twice — `transformOne({})` ran for the read and again for the action scopes; since 0.1.216 both share one.
+  it("/one with $actions resolves the row overlay once, the body unchanged", async () => {
+    const { get } = await boot({ scope: ownerU1, oneOverlay: { status: "open" } });
+    for (const path of ["one/1?$actions=true", "one?id=1&$actions=true"]) {
+      transformOneCalls = 0;
+      expect(await get(path)).toEqual({
+        id: 1,
+        owner: "u1",
+        status: "open",
+        secret: "ok",
+        $actions: ["approve", "archive", "bulk"],
+        $disabledReasons: { bulkReopen: "already open", reopen: "already open" },
+      });
+      expect(transformOneCalls, path).toBe(1);
+    }
   });
 
   it("/one with a $select excluding the key keeps the response shape", async () => {

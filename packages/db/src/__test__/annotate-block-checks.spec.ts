@@ -552,6 +552,381 @@ annotate Post {
   });
 });
 
+// A check that mirrors a runtime metadata read sees a field's annotations as
+// the runtime holds them (`AtscriptDoc.fieldAnnotations`, since 0.1.216): its
+// own, its type's and those of every mutating `annotate` block writing into
+// the field, from any file. An annotation written in such a block is checked
+// against that full set too.
+describe("checks see the annotations every block gives the field", () => {
+  /** A table `Item` (`p19_items`) with `fields` after its key. */
+  const table = (fields: string) =>
+    `@db.table 'p19_items'\nexport interface Item {\n    @meta.id\n    id: string\n${fields}\n}\n`;
+  /** A block on `name` imported from `./table`, with one entry. */
+  const block = (entry: string, name = "Item") =>
+    `import { ${name} } from './table'\n\nannotate ${name} {\n${entry}\n}\n`;
+  const VIEW_SOURCE = `@db.table 'p19_orders'
+export interface Order {
+    @meta.id
+    id: string
+    a: number
+    b: number
+}
+`;
+
+  /** `[case, files, expected]` — the annotation another file's block gives the field is seen. */
+  const CASES: Array<[string, Record<string, string>, string[]]> = [
+    [
+      // WHY: validateIncompatible read the field without its blocks — a second default from another file compiled.
+      "@db.default.store and a block's @db.default",
+      {
+        "table.as": table("    @db.default.store\n    code: string"),
+        "extra.as": block("    @db.default 'x'\n    code"),
+      },
+      ["table.as:4 @db.default.store cannot coexist with @db.default — a field has one default"],
+    ],
+    [
+      // WHY: a block's @db.default.uuid on a version token was not seen by the token's check.
+      "@db.column.version.token and a block's @db.default.uuid",
+      {
+        "table.as": table("    @db.column.version\n    @db.column.version.token\n    rev: string"),
+        "extra.as": block("    @db.default.uuid\n    rev"),
+      },
+      [
+        "table.as:5 @db.column.version.token cannot coexist with @db.default.uuid — a token is issued by the store",
+      ],
+    ],
+    [
+      // WHY: a merge strategy on a field a block makes @db.json never applies — the check missed the block.
+      `@db.patch.strategy "merge" and a block's @db.json`,
+      {
+        "table.as": table("    @db.patch.strategy 'merge'\n    info: {\n        a?: string\n    }"),
+        "extra.as": block("    @db.json\n    info"),
+      },
+      [
+        'table.as:4 @db.patch.strategy "merge" cannot coexist with @db.json — a JSON column is written as one value',
+      ],
+    ],
+    [
+      // WHY: a block's @db.default on a change counter was not seen by the counter's check.
+      "@db.onUpdate.inc and a block's @db.default",
+      {
+        "table.as": table("    @db.onUpdate.inc\n    count: number.int"),
+        "extra.as": block("    @db.default 1\n    count"),
+      },
+      ["table.as:4 @db.onUpdate.inc cannot coexist with @db.default — the counter starts at 0"],
+    ],
+    [
+      // WHY: isIntegerField missed a block's @expect.int — an integer counter was refused as a float.
+      "@db.onUpdate.inc on a number a block makes an integer",
+      {
+        "table.as": table("    @db.onUpdate.inc\n    count: number"),
+        "extra.as": block("    @expect.int\n    count"),
+      },
+      [],
+    ],
+    [
+      // WHY: only the block's flag saw the other one — the field's own @db.writable.create compiled clean.
+      "@db.writable.create and a block's @db.writable.update",
+      {
+        "table.as": table("    @db.writable.create\n    code?: string"),
+        "extra.as": block("    @db.writable.update\n    code"),
+      },
+      [
+        "table.as:4 @db.writable.create cannot coexist with @db.writable.update — together they leave the field no write that sets it — use neither",
+        "extra.as:3 @db.writable.update cannot coexist with @db.writable.create — together they leave the field no write that sets it — use neither",
+      ],
+    ],
+    [
+      // WHY: an index a block puts on an encrypted field was not seen by @db.encrypted's check.
+      "@db.encrypted and a block's @db.index.plain",
+      {
+        "table.as": table("    @db.encrypted\n    token?: string"),
+        "extra.as": block("    @db.index.plain\n    token"),
+      },
+      [
+        "table.as:4 @db.encrypted cannot coexist with @db.index.plain — indexes over ciphertext are meaningless",
+      ],
+    ],
+    [
+      // WHY: validateExclusiveWith missed the block's @db.unit.ref, and had no message for a block-given conflict.
+      "@db.unit and a block's @db.unit.ref",
+      {
+        "table.as": table("    unitCode: string\n    @db.unit 'kg'\n    weight: decimal"),
+        "extra.as": block("    @db.unit.ref 'unitCode'\n    weight"),
+      },
+      [
+        "table.as:5 @db.unit cannot coexist with @db.unit.ref, which an `annotate` block gives this field — pick one form, not both",
+        "extra.as:3 @db.unit.ref cannot coexist with @db.unit on the same field — pick one form, not both",
+      ],
+    ],
+    [
+      // WHY: validateExclusiveWith missed the block's @db.amount.currency.ref on a literal-currency field.
+      "@db.amount.currency and a block's @db.amount.currency.ref",
+      {
+        "table.as": table("    cur: string\n    @db.amount.currency 'EUR'\n    price: decimal"),
+        "extra.as": block("    @db.amount.currency.ref 'cur'\n    price"),
+      },
+      [
+        "table.as:5 @db.amount.currency cannot coexist with @db.amount.currency.ref, which an `annotate` block gives this field — pick one form, not both",
+        "extra.as:3 @db.amount.currency.ref cannot coexist with @db.amount.currency on the same field — pick one form, not both",
+      ],
+    ],
+    [
+      // WHY: @db.compute's exclusive rule missed a block's @db.ignore on the computed field.
+      "@db.compute and a block's @db.ignore",
+      {
+        "table.as": `${VIEW_SOURCE}@db.view.for Order
+export interface OrderView {
+    a: Order.a
+    b: Order.b
+    @db.compute \`a + b\`
+    total: number
+}`,
+        "extra.as": block("    @db.ignore\n    total", "OrderView"),
+      },
+      [
+        "table.as:11 @db.compute cannot coexist with @db.ignore, which an `annotate` block gives this field — pick one form, not both",
+      ],
+    ],
+    [
+      // WHY: searchFieldVerdict missed a block's @expect.int — an integer search column was refused as a float.
+      "@db.column.searchable on a number a block makes an integer",
+      {
+        "table.as": table("    @db.column.searchable\n    @db.index.plain\n    refNo: number"),
+        "extra.as": block("    @expect.int\n    refNo"),
+      },
+      [],
+    ],
+    [
+      // WHY: the fulltext member check reads searchFieldVerdict too — the block's @expect.int was missed.
+      "@db.index.fulltext on a number a block makes an integer",
+      {
+        "table.as": table("    @db.index.fulltext\n    @db.index.plain\n    refNo: number"),
+        "extra.as": block("    @expect.int\n    refNo"),
+      },
+      [],
+    ],
+    [
+      // WHY: H4 of @db.compute.host missed a column annotation a block gives the host-computed field.
+      "@db.compute.host and a block's @db.column.collate",
+      {
+        "table.as": `${VIEW_SOURCE}@db.view.for Order
+export interface OrderView {
+    a: Order.a
+    @db.compute.host
+    label?: string
+}`,
+        "extra.as": block("    @db.column.collate 'nocase'\n    label", "OrderView"),
+      },
+      [
+        "table.as:10 @db.compute.host cannot coexist with @db.column.collate — a host-computed field has no column",
+      ],
+    ],
+    [
+      // WHY: a writable view's own field a block makes @db.compute was required to be optional, and read as a missing table field.
+      "a writable view's field a block makes @db.compute",
+      {
+        "table.as": `${VIEW_SOURCE}@db.view.for Order
+@db.view.writable
+export interface OrderView extends Order {
+    total: number
+}`,
+        "extra.as": block("    @db.compute `a + b`\n    total", "OrderView"),
+      },
+      [],
+    ],
+    [
+      // WHY: an annotation in a block was checked against its own block only — another file's block was not seen.
+      "a block's @db.default.store and another block's @db.default",
+      {
+        "table.as": table("    code: string"),
+        "extra.as": block("    @db.default.store\n    code"),
+        "more.as": block("    @db.default 'x'\n    code"),
+      },
+      ["extra.as:3 @db.default.store cannot coexist with @db.default — a field has one default"],
+    ],
+    [
+      // WHY: neither block saw the other's currency form — both compiled clean.
+      "a block's @db.amount.currency and another block's @db.amount.currency.ref",
+      {
+        "table.as": table("    cur: string\n    price: decimal"),
+        "extra.as": block("    @db.amount.currency 'EUR'\n    price"),
+        "more.as": block("    @db.amount.currency.ref 'cur'\n    price"),
+      },
+      [
+        "extra.as:3 @db.amount.currency cannot coexist with @db.amount.currency.ref, which an `annotate` block gives this field — pick one form, not both",
+        "more.as:3 @db.amount.currency.ref cannot coexist with @db.amount.currency, which an `annotate` block gives this field — pick one form, not both",
+      ],
+    ],
+    [
+      // WHY: @db.writeOnly read only its own field — a block's @db.column.searchable compiled clean, then TableMetadata threw at runtime.
+      "@db.writeOnly and a block's @db.column.searchable",
+      {
+        "table.as": table("    @db.writeOnly\n    secret?: string"),
+        "extra.as": block("    @db.column.searchable\n    secret"),
+      },
+      [
+        "table.as:4 @db.writeOnly cannot coexist with @db.column.searchable — search results would reveal the sealed value",
+      ],
+    ],
+    [
+      // WHY: D8 of @db.column.derived read only its own field — a block's @db.ignore compiled clean, then threw at runtime.
+      "@db.column.derived and a block's @db.ignore",
+      {
+        "table.as": table(
+          "    @db.json\n    payload: {\n        customer: {\n            id: string\n        }\n    }\n    @db.column.derived\n    customerId: Item.payload.customer.id",
+        ),
+        "extra.as": block("    @db.ignore\n    customerId"),
+      },
+      [
+        "table.as:10 @db.column.derived cannot coexist with @db.ignore — an ignored field has no column to derive",
+      ],
+    ],
+    [
+      // WHY: @db.onUpdate.now read only its own field — a block's @db.column.version was not seen.
+      "@db.onUpdate.now and a block's @db.column.version",
+      {
+        "table.as": table("    @db.onUpdate.now\n    rev: number.int"),
+        "extra.as": block("    @db.column.version\n    rev"),
+      },
+      [
+        "table.as:4 @db.onUpdate.now cannot coexist with @db.column.version — the version column is adapter-managed",
+      ],
+    ],
+    [
+      // WHY: @db.ignore read only its own field — a block making it the primary key was not seen.
+      "@db.ignore and a block's @meta.id",
+      {
+        "table.as": table("    @db.ignore\n    code: string"),
+        "extra.as": block("    @meta.id\n    code"),
+      },
+      [
+        "table.as:4 @db.ignore cannot coexist with @meta.id — a field cannot be both a primary key and excluded from the database",
+      ],
+    ],
+    [
+      // WHY: the reset @db.default.store was still checked against the runtime set, which holds only the block's @db.default.
+      "a block resets @db.default.store and gives @db.default",
+      {
+        "table.as": table("    @db.default.store\n    code: string"),
+        "extra.as": block("    @annotate.reset 'db.default.store'\n    @db.default 'x'\n    code"),
+      },
+      [],
+    ],
+    [
+      // WHY: the reset @db.writeOnly was still checked against the block's @db.column.searchable.
+      "a block resets @db.writeOnly and gives @db.column.searchable",
+      {
+        "table.as": table("    @db.writeOnly\n    secret?: string"),
+        "extra.as": block(
+          "    @annotate.reset 'db.writeOnly'\n    @db.column.searchable\n    secret",
+        ),
+      },
+      [],
+    ],
+    [
+      // WHY: the reset @db.ignore was still checked against the same-file block's @meta.id.
+      "a same-file block resets @db.ignore and gives @meta.id",
+      {
+        "table.as": `${table("    @db.ignore\n    code: string")}annotate Item {
+    @annotate.reset 'db.ignore'
+    @meta.id
+    code
+}
+`,
+      },
+      [],
+    ],
+    [
+      // WHY: a later block resetting what an earlier one gave left the earlier block's annotation checked against the later one's.
+      "a block resets the @db.default.store an earlier block gave, and gives @db.default",
+      {
+        "table.as": table("    code: string"),
+        "a.as": `import { Item } from './table'\nexport type Marker = string\nannotate Item {\n    @db.default.store\n    code\n}\n`,
+        "b.as": `import { Item } from './table'\nimport { Marker } from './a'\nexport type Code = Marker\nannotate Item {\n    @annotate.reset 'db.default.store'\n    @db.default 'x'\n    code\n}\n`,
+      },
+      [],
+    ],
+    [
+      // WHY: validateExclusiveWith checked the reset @db.unit against the block's @db.unit.ref.
+      "a block resets @db.unit and gives @db.unit.ref",
+      {
+        "table.as": table("    unitCode: string\n    @db.unit 'kg'\n    weight: decimal"),
+        "extra.as": block("    @annotate.reset 'db.unit'\n    @db.unit.ref 'unitCode'\n    weight"),
+      },
+      [],
+    ],
+    [
+      // WHY: H4 checked the reset @db.compute.host against the column annotation the block gives.
+      "a block resets @db.compute.host and gives @db.column.collate",
+      {
+        "table.as": `${VIEW_SOURCE}@db.view.for Order
+export interface OrderView {
+    a: Order.a
+    @db.compute.host
+    label?: string
+}`,
+        "extra.as": block(
+          "    @annotate.reset 'db.compute.host'\n    @db.column.collate 'nocase'\n    label",
+          "OrderView",
+        ),
+      },
+      [],
+    ],
+    [
+      // WHY: a string @db.column.version read only its own field — the token a block gives was not seen.
+      "a string @db.column.version and a block's @db.column.version.token",
+      {
+        "table.as": table("    @db.column.version\n    rev: string"),
+        "extra.as": block("    @db.column.version.token\n    rev"),
+      },
+      [],
+    ],
+    [
+      // WHY: @db.column.version.token read only its own field — the @db.column.version a block gives was not seen.
+      "@db.column.version.token and a block's @db.column.version",
+      {
+        "table.as": table("    @db.column.version.token\n    rev: string"),
+        "extra.as": block("    @db.column.version\n    rev"),
+      },
+      [],
+    ],
+    [
+      // WHY: the warning read only its own field — the @meta.id a block gives an auto-increment field was not seen.
+      "@db.default.increment and a block's @meta.id",
+      {
+        "table.as": table("    @db.default.increment\n    seq: number"),
+        "extra.as": block("    @meta.id\n    seq"),
+      },
+      [],
+    ],
+    [
+      // WHY: a field the view inherits is its parent's node — the runtime set left out the view's same-file block, so an ignored field was read as a missing table field.
+      "a same-file block on a field the view inherits from a plain interface",
+      {
+        "view.as": `${VIEW_SOURCE}export interface Dto {
+    extra: string
+}
+@db.view.for Order
+export interface OrderView extends Dto {
+    a: Order.a
+}
+annotate OrderView {
+    @db.ignore
+    extra
+}
+`,
+      },
+      [],
+    ],
+  ];
+
+  it.each(CASES)("%s", async (_name, files, expected) => {
+    const found = (await diagnosticsIn(files)).map((d) => `${d.file}:${d.line} ${d.message}`);
+    expect(found.toSorted()).toEqual(expected.toSorted());
+  });
+});
+
 describe("cross-field rules see the other fields a block writes", () => {
   const POST = `${USER}
 @db.table 'ab_posts'

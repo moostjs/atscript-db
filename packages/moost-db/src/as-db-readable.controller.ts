@@ -2163,9 +2163,11 @@ export class AsDbReadableController<
     return result;
   }
 
+  /** `rowOverlay`: the request's row overlay, when the caller resolves it anyway (`/one`). */
   private async _prepareAugmentation(
     controls: Record<string, unknown>,
     projected: TProjectedRead,
+    rowOverlay = () => this.rowOverlay(),
   ): Promise<TAugmentationPrep | null> {
     if (!controls.$actions) return null;
     const [own, delegations] = await Promise.all([
@@ -2178,7 +2180,7 @@ export class AsDbReadableController<
     if (this._hasActionRowScope && envelopes.length > 0) {
       // Candidate-free, so it overlaps the read; the scope groups need the
       // read's rows (awaited in `_finishRows`).
-      scopeOverlay = this.rowOverlay();
+      scopeOverlay = rowOverlay();
       scopeOverlay.catch(() => {});
     }
     let resolvedProjection = projected.kept();
@@ -2697,17 +2699,11 @@ export class AsDbReadableController<
     if (body.dryRun !== undefined) {
       throw targetInvalid(label, "resolveQuery takes no `dryRun` — read `query.dryRun` yourself");
     }
-    let sameRoute = false;
-    try {
-      // Both the current controller and the one the params' own event was
-      // routed to must be this instance: a forked child (e.g. a
-      // `@DbActionsFrom` source hook) reads the view route's params through.
-      sameRoute =
-        (controllerOf(caller) as unknown) === this &&
-        (routedController(caller) as unknown) === this;
-    } catch {
-      /* not routed to a controller */
-    }
+    // Both the current controller and the one the params' own event was
+    // routed to must be this instance: a forked child (e.g. a
+    // `@DbActionsFrom` source hook) reads the view route's params through.
+    const sameRoute =
+      (controllerOf(caller) as unknown) === this && routedController(caller) === this;
     const fields = [...new Set([...ids, ...select])];
     const { rows, select: sealedSelect } = await this._resolveMatching({
       label,
@@ -3512,13 +3508,15 @@ export class AsDbReadableController<
    * @internal The one id of an id-addressed endpoint through
    * {@link resolveRowIds} (identity, at no cost, when it is not overridden)
    * and the row overlay it was resolved inside — computed once, for the
-   * endpoint's read or delete under that overlay.
+   * endpoint's read or delete under that overlay (`rowOverlay`: the one the
+   * caller shares).
    */
   protected async _resolveWithOverlay(
     id: TDbRowIdInput,
     purpose: Exclude<TDbRowIdPurpose, "action">,
+    rowOverlay = () => this.rowOverlay(),
   ): Promise<{ id: TDbRowIdInput; overlay: FilterExpr | undefined }> {
-    const overlay = await this.rowOverlay();
+    const overlay = await rowOverlay();
     if (!this[ROW_RESOLVES]) return { id, overlay };
     const [resolved] = await this._runResolveRowIds([id], { purpose, overlay });
     return { id: resolved, overlay };
@@ -4118,9 +4116,13 @@ export class AsDbReadableController<
       return projected;
     }
 
+    // One row overlay for the read and the action scopes: `transformOne` runs
+    // once, when the read starts it (the scopes wait for the envelopes first)
+    let rowOverlay: Promise<FilterExpr | undefined> | undefined;
+    const sharedOverlay = () => (rowOverlay ??= this.rowOverlay());
     const [prep, { id: resolvedId, overlay }] = await Promise.all([
-      this._prepareAugmentation(controls, projected),
-      this._resolveWithOverlay(id, "one"),
+      this._prepareAugmentation(controls, projected, sharedOverlay),
+      this._resolveWithOverlay(id, "one", sharedOverlay),
     ]);
     const readControls = { ...sealed, $select: prep?.widenedSelect ?? projected.select };
 

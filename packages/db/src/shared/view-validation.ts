@@ -715,8 +715,10 @@ function hostReadProblem(
  * A view field without a chain ref reads its entry's field of the same name:
  * an error when the entry has none, a warning when the primitive types
  * differ. Aggregates (their own field), computed, host-computed and ignored
- * fields read no same-named field — written on the field or landed by an
- * `annotate` block.
+ * fields read no same-named field — written on the field or given by an
+ * `annotate` block: from any file for a field the view declares
+ * ({@link effectiveAnnotationNames}; since 0.1.216), from the view's own file
+ * for one it inherits.
  */
 function sameNameProblems(
   owner: SemanticNode,
@@ -728,13 +730,16 @@ function sameNameProblems(
   range: NonNullable<ReturnType<SemanticNode["token"]>>["range"],
 ): TMessages {
   if (!entryName || !entryFields || isNavProp(prop)) return [];
-  // The field's own annotations and the ones `annotate View { … }` blocks land on it
-  const names = new Set((prop.annotations ?? []).map((a) => a.name));
-  for (const block of doc.structure().blocksOn(owner)) {
-    if (!block.rank) continue; // `annotate View as Copy` writes into the copy
-    for (const entry of block.entries) {
-      if (entry.names.length !== 1 || entry.names[0] !== fieldName) continue;
-      for (const a of entry.ref.annotations ?? []) names.add(a.name);
+  const names = effectiveAnnotationNames(prop, doc);
+  if (prop.ownerNode?.ownerNode !== owner) {
+    // An inherited field is its parent's node, which a block on the view does
+    // not write: the view's blocks in this file are matched by name
+    for (const block of doc.structure().blocksOn(owner)) {
+      if (!block.rank) continue; // `annotate View as Copy` writes into the copy
+      for (const entry of block.entries) {
+        if (entry.names.length !== 1 || entry.names[0] !== fieldName) continue;
+        for (const a of entry.ref.annotations ?? []) names.add(a.name);
+      }
     }
   }
   if (

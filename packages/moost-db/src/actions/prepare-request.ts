@@ -1,12 +1,8 @@
 import { cached, current, type EventContext } from "@wooksjs/event-core";
-import {
-  defineBeforeInterceptor,
-  TInterceptorPriority,
-  useControllerContext,
-  type TInterceptorDef,
-} from "moost";
+import { defineBeforeInterceptor, TInterceptorPriority, type TInterceptorDef } from "moost";
 
 import type { TDbRequestContext } from "../as-readable.controller";
+import { controllerOf } from "./controller-access";
 import { readCurrentActionMeta } from "./current-action";
 
 /** The action entry reads `prepareRequest` off the controller duck-typed (see `id-cache.controllerTable`). */
@@ -22,12 +18,7 @@ interface TPreparingController {
  * `prepareRequest` (nothing to await) or outside an action handler.
  */
 export const dbActionPreparedSlot = cached<Promise<void> | undefined>((ctx) => {
-  let ctrl: TPreparingController | null | undefined;
-  try {
-    ctrl = useControllerContext(ctx).getController() as TPreparingController | null | undefined;
-  } catch {
-    return undefined; // outside a controller (direct wook usage)
-  }
+  const ctrl = controllerOf(ctx) as TPreparingController | undefined;
   const prepare = ctrl?.prepareRequest;
   if (typeof prepare !== "function") return undefined;
   const action = readCurrentActionMeta(ctx)?.name;

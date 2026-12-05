@@ -148,6 +148,7 @@ export class AsDbController<
       ? writableViewReadOnlyFields(this.readable.type)
       : NO_FIELDS;
     const proto = AsDbController.prototype as AsDbController;
+    this._baseOnWrite = this.onWrite === proto.onWrite;
     this._writeArgs = this._hookArgs<TWriteOptions<any>>(
       this.guardWrite !== proto.guardWrite
         ? (ctx: TDbWriteGuardContext<DataType>) => this.guardWrite(ctx)
@@ -289,6 +290,8 @@ export class AsDbController<
    * a table.
    */
   private readonly _readOnlyFields: ReadonlySet<string>;
+  /** `onWrite` is not overridden: the body passes through it as is. */
+  private readonly _baseOnWrite: boolean;
   /** The table write call's trailing options — see {@link _hookArgs}. */
   private readonly _writeArgs: [] | [TWriteOptions<any>];
   /** `deleteOne`'s trailing options — see {@link _hookArgs}. */
@@ -329,16 +332,22 @@ export class AsDbController<
    * non-object is a 500 "Not saved"). A `@db.view.writable` view's read-only
    * fields are dropped from each item first (since 0.1.205), so a full view
    * row writes back; any other unknown key still fails the table's validator.
+   * An insert without an `onWrite` override is not normalized here: the
+   * table normalizes it at the write root, and nothing reads it before.
    */
   private async _writeBody(
     action: TDbWriteAction,
     payload: unknown,
     many: boolean,
   ): Promise<Record<string, unknown> | Array<Record<string, unknown>>> {
-    const body = this.table.normalizePayload(
-      this._writable(payload as Record<string, unknown> | Array<Record<string, unknown>>),
-      WRITE_MODE[action],
+    const writable = this._writable(
+      payload as Record<string, unknown> | Array<Record<string, unknown>>,
     );
+    const mode = WRITE_MODE[action];
+    const body =
+      this._baseOnWrite && mode === "insert"
+        ? writable
+        : this.table.normalizePayload(writable, mode);
     const data = await this._checkHook(this.onWrite(action, body), "Not saved");
     if (!hasWriteShape(data, many)) {
       throw new HttpError(500, "Not saved");

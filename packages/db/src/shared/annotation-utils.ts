@@ -98,6 +98,15 @@ const landings = new WeakMap<
 >();
 
 /**
+ * Each landed copy (see {@link landBlock}) of a field that a mutating block
+ * writes where the field is declared → that field, whose full set
+ * ({@link effectiveAnnotationNames}) holds every block's entries, this
+ * block's included. A field the interface inherits, or one of an `annotate …
+ * as` copy, is another node at runtime: its copy keeps the set it lands with.
+ */
+const declaredFields = new WeakMap<SemanticNode, SemanticPropNode>();
+
+/**
  * The landed copy of `annotate` block `block` (declared in `doc`): a
  * check-only copy of the interface the block writes into, its fields
  * (inherited ones included) with the block's top-level entries applied —
@@ -117,8 +126,9 @@ const landings = new WeakMap<
  *   V { … }`) writes into the copy as landed (since 0.1.214): it answers to
  *   T's name too.
  *
- * Other blocks writing into the same interface are not applied (an
- * annotation written on the field does not see them either).
+ * Other blocks writing into the same interface are not applied to the copy:
+ * {@link effectiveAnnotationNames} reads a field's full set (see
+ * {@link declaredFields}).
  */
 function landBlock(block: SemanticAnnotateNode, doc: AtscriptDoc): TLanding | undefined {
   const epoch = documentsEpoch();
@@ -181,6 +191,9 @@ function buildLanding(block: SemanticAnnotateNode, doc: AtscriptDoc): TLanding |
         : doc.mergeNodesAnnotations(annotations, entry.annotations!, true);
     }
     const copy = landProp(prop, annotations, target.doc);
+    if (block.isMutating && prop.ownerNode?.ownerNode === target.decl) {
+      declaredFields.set(copy, prop);
+    }
     props.push(copy);
     if (entry) landed.set(entry, copy);
   }
@@ -221,25 +234,27 @@ function setAnnotations(node: SemanticNode, annotations: TAnnotationTokens[] | u
 }
 
 /**
- * Names of a field's effective annotations: its own plus the ones it inherits
- * through its type ref (`price: Order.price`), with the `passedWhenReferred:
- * false` ones dropped — the set codegen writes into the field's runtime
- * metadata (`AtscriptDoc.evalAnnotationsForNode`, in the document declaring
- * the field). Compile checks that mirror a runtime metadata check read this,
- * not the own-only `countAnnotations`.
+ * Names of a field's effective annotations — the set its runtime metadata
+ * holds (`AtscriptDoc.fieldAnnotations`): its own over the ones it inherits
+ * through its type ref (`price: Order.price`, the `passedWhenReferred: false`
+ * ones dropped), and since 0.1.216 the entries of every mutating `annotate`
+ * block writing into the field, from any file. A {@link landBlock landed
+ * copy} of a field the block writes where it is declared reads as that field.
+ * A block's entry that lands nowhere (a nested one — {@link annotationTarget})
+ * is read on its own annotations. Compile checks that mirror a runtime
+ * metadata check read this, not the own-only `countAnnotations`.
  * @since 0.1.162
  */
 export function effectiveAnnotationNames(field: SemanticNode, doc?: AtscriptDoc): Set<string> {
-  const names = new Set(field.annotations?.map((a) => a.name));
   // Without a doc (callers built against <= 0.1.161) only the field's own annotations count.
-  const fieldDoc = doc?.declaringDoc(field, doc);
-  for (const a of fieldDoc?.evalAnnotationsForNode(field) ?? []) names.add(a.name);
-  return names;
+  if (!doc || isRef(field)) return new Set(field.annotations?.map((a) => a.name));
+  return new Set(doc.fieldAnnotations(declaredFields.get(field) ?? field)?.map((a) => a.name));
 }
 
 /**
  * Asserts the field carrying this annotation does not also carry any of
- * `others` — its own or inherited through its type ref (since 0.1.162).
+ * `others` — its own, inherited through its type ref (since 0.1.162) or
+ * given by an `annotate` block (since 0.1.216; {@link effectiveAnnotationNames}).
  */
 export function validateExclusiveWith(
   token: Token,
@@ -252,13 +267,21 @@ export function validateExclusiveWith(
   const field = annotationTarget(token, doc) ?? token.parentNode;
   if (!field) return errors;
   const effective = effectiveAnnotationNames(field, doc);
+  // (an annotation a block resets is not in the runtime set: nothing to conflict with)
+  if (!effective.has(token.text.slice(1))) return errors;
   for (const { key, displayName } of others) {
     if (!effective.has(key)) continue;
-    const inherited = field.countAnnotations(key) === 0;
+    const where =
+      field.countAnnotations(key) > 0
+        ? " on the same field"
+        : doc
+              ?.declaringDoc(field, doc)
+              .evalAnnotationsForNode(field, field.annotations, true)
+              ?.some((a) => a.name === key)
+          ? ", which this field inherits from its type reference"
+          : ", which an `annotate` block gives this field";
     errors.push({
-      message: inherited
-        ? `${selfName} cannot coexist with ${displayName ?? `@${key}`}, which this field inherits from its type reference — pick one form, not both`
-        : `${selfName} cannot coexist with ${displayName ?? `@${key}`} on the same field — pick one form, not both`,
+      message: `${selfName} cannot coexist with ${displayName ?? `@${key}`}${where} — pick one form, not both`,
       severity: 1,
       range: token.range,
     });
@@ -283,6 +306,8 @@ export function validateIncompatible(
   const field = annotationTarget(token, doc) ?? token.parentNode;
   if (!field) return [];
   const effective = effectiveAnnotationNames(field, doc);
+  // (an annotation a block resets is not in the runtime set: nothing to conflict with)
+  if (!effective.has(token.text.slice(1))) return [];
   return pairs
     .filter(([name]) => effective.has(name))
     .map(([name, why]) => ({

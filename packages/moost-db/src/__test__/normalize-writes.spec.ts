@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vite-plus/test";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vite-plus/test";
 import { createAdapter as createMemory } from "@atscript/db-memory";
 import type { DbSpace } from "@atscript/db";
 import { HttpError } from "@moostjs/event-http";
@@ -42,6 +42,29 @@ describe("@normalize.* over HTTP", () => {
     expect(await table.findById(1)).toMatchObject({ email: "ann@x.io", name: "Ann R" });
     await controller.update([{ id: 1, name: "  Ann P  " }]);
     expect(await table.findById(1)).toMatchObject({ name: "Ann P" });
+  });
+
+  // WHY: without an onWrite override, POST walked each row twice — moost-db normalized it for the (identity) hook, the table again at its write root; since 0.1.216 only the table does.
+  it("POST without an onWrite override normalizes each row once, storing the same values", async () => {
+    const { controller, table } = await bind();
+    const internals = table as unknown as {
+      _normalizeRow: (row: object, mode: string) => object;
+      _normalizeRows: (rows: object[], mode: string) => void;
+    };
+    const one = vi.spyOn(internals, "_normalizeRow");
+    const many = vi.spyOn(internals, "_normalizeRows");
+    await controller.insert({ id: 1, email: " Ann@X.io ", name: " Ann " });
+    await controller.insert([
+      { id: 2, email: " Bob@X.io ", name: " Bob " },
+      { id: 3, email: "CY@x.IO", name: "Cy  " },
+    ]);
+    const walks = one.mock.calls.length + many.mock.calls.reduce((n, [rows]) => n + rows.length, 0);
+    expect(walks).toBe(3);
+    expect(await table.findMany({ filter: {}, controls: { $sort: { id: 1 } } })).toEqual([
+      { id: 1, email: "ann@x.io", name: "Ann", version: 0 },
+      { id: 2, email: "bob@x.io", name: "Bob", version: 0 },
+      { id: 3, email: "cy@x.io", name: "Cy", version: 0 },
+    ]);
   });
 
   it("onWrite sees the body as the write stores it; the request body is untouched", async () => {

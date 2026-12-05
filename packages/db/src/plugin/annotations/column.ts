@@ -238,7 +238,7 @@ function validateVersionToken(token: Token, doc: AtscriptDoc): TMessages {
   const errors = validateFieldBaseType(token, doc, tag, "string");
   const field = annotationTarget(token, doc);
   if (!field) return errors;
-  if (field.countAnnotations("db.column.version") === 0) {
+  if (!effectiveAnnotationNames(field, doc).has("db.column.version")) {
     errors.push({
       message: `${tag} requires @db.column.version on the same field`,
       severity: 1,
@@ -618,11 +618,9 @@ export const dbColumnAnnotations: TAnnotationsTree = {
         if (!field) return errors;
 
         // D8: exclusive with every annotation that needs a stored / writable column
-        for (const [name, why] of DERIVED_INCOMPATIBLE) {
-          if (field.countAnnotations(name) > 0) {
-            fail(`@db.column.derived cannot coexist with @${name} — ${why}`);
-          }
-        }
+        errors.push(
+          ...validateIncompatible(token, "@db.column.derived", DERIVED_INCOMPATIBLE, doc),
+        );
 
         // D2/D3: the type is a chain reference into the enclosing table
         const definition = field.getDefinition();
@@ -785,7 +783,11 @@ export const dbColumnAnnotations: TAnnotationsTree = {
               ? ([] as TMessages)
               : validateFieldBaseType(token, doc, "@db.column.version", "number");
           // A string version is the store's: only with the token modifier (since 0.1.196)
-          if (base === "string" && field?.countAnnotations("db.column.version.token") === 0) {
+          if (
+            base === "string" &&
+            field &&
+            !effectiveAnnotationNames(field, doc).has("db.column.version.token")
+          ) {
             errors.push({
               message:
                 "@db.column.version on a string field: a string version is issued by the store — add @db.column.version.token",
@@ -924,7 +926,7 @@ export const dbColumnAnnotations: TAnnotationsTree = {
         // Schema sync refuses a primary-key change that demotes an auto-increment
         // column (MySQL cannot keep AUTO_INCREMENT off a key) — flag it at compile time.
         const field = annotationTarget(token, doc);
-        if (field && field.countAnnotations("meta.id") === 0) {
+        if (field && !effectiveAnnotationNames(field, doc).has("meta.id")) {
           errors.push({
             message: `@db.default.increment on a field without @meta.id — auto-increment columns must be primary-key columns for schema sync to manage them`,
             severity: 2,
@@ -1005,20 +1007,18 @@ export const dbColumnAnnotations: TAnnotationsTree = {
       passedWhenReferred: false,
       validate(token, args, doc) {
         const errors = validateFieldBaseType(token, doc, "@db.onUpdate.now", "number");
-        const field = annotationTarget(token, doc);
-        if (!field) return errors;
-        for (const [name, why] of [
-          ["meta.id", "the primary key identifies the row and is never updated"],
-          ["db.column.version", "the version column is adapter-managed"],
-        ]) {
-          if (field.countAnnotations(name) > 0) {
-            errors.push({
-              message: `@db.onUpdate.now cannot coexist with @${name} — ${why}`,
-              severity: 1,
-              range: token.range,
-            });
-          }
-        }
+        if (!annotationTarget(token, doc)) return errors;
+        errors.push(
+          ...validateIncompatible(
+            token,
+            "@db.onUpdate.now",
+            [
+              ["meta.id", "the primary key identifies the row and is never updated"],
+              ["db.column.version", "the version column is adapter-managed"],
+            ],
+            doc,
+          ),
+        );
         return errors;
       },
     }),
@@ -1126,16 +1126,13 @@ export const dbColumnAnnotations: TAnnotationsTree = {
     nodeType: ["prop"],
     passedWhenReferred: false,
     validate(token, _args, doc) {
-      const errors = [] as TMessages;
-      const field = annotationTarget(token, doc);
-      if (field && field.countAnnotations("meta.id") > 0) {
-        errors.push({
-          message: `@db.ignore cannot coexist with @meta.id — a field cannot be both a primary key and excluded from the database`,
-          severity: 1,
-          range: token.range,
-        });
-      }
-      return errors;
+      if (!annotationTarget(token, doc)) return [];
+      return validateIncompatible(
+        token,
+        "@db.ignore",
+        [["meta.id", "a field cannot be both a primary key and excluded from the database"]],
+        doc,
+      );
     },
   }),
 
@@ -1177,26 +1174,18 @@ export const dbColumnAnnotations: TAnnotationsTree = {
     passedWhenReferred: false,
     multiple: false,
     validate(token, _args, doc) {
-      const errors = [] as TMessages;
-      const field = annotationTarget(token, doc);
-      if (!field) return errors;
-      if (field.countAnnotations("meta.id") > 0) {
-        errors.push({
-          message: `@db.writeOnly cannot coexist with @meta.id — the primary key must be readable`,
-          severity: 1,
-          range: token.range,
-        });
-      }
-      for (const name of ["db.index.fulltext", "db.column.searchable"]) {
-        if (field.countAnnotations(name) > 0) {
-          errors.push({
-            message: `@db.writeOnly cannot coexist with @${name} — search results would reveal the sealed value`,
-            severity: 1,
-            range: token.range,
-          });
-        }
-      }
-      return errors;
+      if (!annotationTarget(token, doc)) return [];
+      const sealed = "search results would reveal the sealed value";
+      return validateIncompatible(
+        token,
+        "@db.writeOnly",
+        [
+          ["meta.id", "the primary key must be readable"],
+          ["db.index.fulltext", sealed],
+          ["db.column.searchable", sealed],
+        ],
+        doc,
+      );
     },
   }),
 };

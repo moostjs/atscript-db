@@ -1,6 +1,6 @@
 import { key, type EventContext } from "@wooksjs/event-core";
 import { HttpError } from "@moostjs/event-http";
-import { useControllerContext } from "moost";
+import { getControllerContext } from "moost";
 
 import { readCurrentActionMeta } from "./current-action";
 import type { IdValidationSource } from "./id-validation";
@@ -16,8 +16,9 @@ export interface TActionController {
   idSource?: IdValidationSource;
 }
 
-export function controllerOf(ctx: EventContext): TActionController | null | undefined {
-  return useControllerContext(ctx).getController() as TActionController | null | undefined;
+/** The event's controller instance; `undefined` outside a controller (direct wook usage). */
+export function controllerOf(ctx: EventContext): TActionController | undefined {
+  return getControllerContext<TActionController>(ctx)?.instance;
 }
 
 export function controllerTable(ctx: EventContext): unknown {

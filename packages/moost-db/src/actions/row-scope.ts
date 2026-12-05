@@ -59,12 +59,7 @@ export interface TScopeTable extends TRowsByIdSource {
  * plain controller has no row overlay or visibility hook. Once per event.
  */
 export const scopedControllerSlot = cached<TScopedController | null>((ctx) => {
-  let ctrl: TScopedController | null | undefined;
-  try {
-    ctrl = controllerOf(ctx) as TScopedController | null | undefined;
-  } catch {
-    return null; // outside a controller (direct wook usage) — nothing to scope by
-  }
+  const ctrl = controllerOf(ctx) as TScopedController | undefined;
   const table = controllerTable(ctx);
   if (!ctrl || table == null || getActionTable(ctx) !== table) return null;
   return ctrl;

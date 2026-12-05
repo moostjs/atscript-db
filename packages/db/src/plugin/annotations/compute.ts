@@ -295,8 +295,10 @@ function validateComputeHost(token: Token, args: Token[], doc: AtscriptDoc): TMe
         `Field "${field}" is host-computed and must be optional (${field}?: …) — the database never returns it`,
       );
     }
-    // H4: display annotations only (H3 — no column — is implied)
-    for (const name of effectiveAnnotationNames(prop, doc)) {
+    // H4: display annotations only (H3 — no column — is implied); none to
+    // check when a block resets @db.compute.host
+    const names = effectiveAnnotationNames(prop, doc);
+    for (const name of names.has("db.compute.host") ? names : []) {
       if (name === "meta.id" || (name.startsWith("db.") && !HOST_DISPLAY_KEYS.has(name))) {
         error(
           `@db.compute.host cannot coexist with @${name} — a host-computed field has no column`,

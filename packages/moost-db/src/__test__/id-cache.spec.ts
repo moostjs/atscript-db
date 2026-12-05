@@ -93,6 +93,20 @@ describe("Cached ID wook — single ID", () => {
     expect(body.message).toBe("Internal server error");
     expect(body.code).toBe("ACTION_TABLE_NOT_BOUND");
   });
+
+  // WHY: the controller is read with getControllerContext (since 0.1.216) — an event with no controller (direct wook usage) threw a raw `Key "controller.instance" is not set`.
+  it("an event with no controller context gets the same ACTION_TABLE_NOT_BOUND", async () => {
+    let caught: unknown;
+    await runInActionCtx('"a"', async () => {
+      try {
+        await current().get(dbActionIdSlot);
+      } catch (e) {
+        caught = e;
+      }
+    });
+    expect(caught).toBeInstanceOf(HttpError);
+    expect(((caught as HttpError).body as { code?: string }).code).toBe("ACTION_TABLE_NOT_BOUND");
+  });
 });
 
 describe("Cached ID wook — multi ID + skip-mode mutation", () => {

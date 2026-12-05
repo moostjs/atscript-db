@@ -17,8 +17,9 @@ function fieldWith(...names: string[]) {
   } as unknown as SemanticNode;
 }
 
+/** The `@x.self` annotation's token on `field` (a validate hook's token carries its text). */
 function tokenOn(field: SemanticNode) {
-  return { parentNode: field, range: {} } as unknown as Token;
+  return { parentNode: field, range: {}, text: "@x.self" } as unknown as Token;
 }
 
 describe("shared annotation helpers without a doc", () => {

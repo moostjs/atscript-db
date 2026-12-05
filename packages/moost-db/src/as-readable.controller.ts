@@ -17,6 +17,7 @@ import { metaSerializeOptions, nestDottedWith, serializeMetaType } from "@atscri
 import { Get, HttpError, prerenderJson } from "@moostjs/event-http";
 import { tryGetCurrent } from "@wooksjs/event-core";
 import {
+  getControllerContext,
   Moost,
   Param,
   useControllerContext,
@@ -755,13 +756,9 @@ export abstract class AsReadableController<
    * cached envelope.
    */
   private _withOwnHttpPath(meta: TMetaResponse): TMetaResponse {
-    let prefix: string | undefined;
-    try {
-      prefix = useControllerContext().getPrefix();
-    } catch {
-      return meta;
-    }
-    if (prefix === undefined || prefix === null) return meta;
+    const event = tryGetCurrent(); // none: a direct call
+    const prefix = event && getControllerContext(event)?.prefix;
+    if (prefix === undefined) return meta;
     const own = normalizeHttpPath(prefix);
     if (isParametricPath(own)) return meta;
     // The default serialize options are pure: the variant depends on the
