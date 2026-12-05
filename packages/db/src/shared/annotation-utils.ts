@@ -100,7 +100,7 @@ const landings = new WeakMap<
 /**
  * Each landed copy (see {@link landBlock}) of a field that a mutating block
  * writes where the field is declared → that field, whose full set
- * ({@link effectiveAnnotationNames}) holds every block's entries, this
+ * ({@link effectiveAnnotations}) holds every block's entries, this
  * block's included. A field the interface inherits, or one of an `annotate …
  * as` copy, is another node at runtime: its copy keeps the set it lands with.
  */
@@ -127,7 +127,7 @@ const declaredFields = new WeakMap<SemanticNode, SemanticPropNode>();
  *   T's name too.
  *
  * Other blocks writing into the same interface are not applied to the copy:
- * {@link effectiveAnnotationNames} reads a field's full set (see
+ * {@link effectiveAnnotations} reads a field's full set (see
  * {@link declaredFields}).
  */
 function landBlock(block: SemanticAnnotateNode, doc: AtscriptDoc): TLanding | undefined {
@@ -234,21 +234,42 @@ function setAnnotations(node: SemanticNode, annotations: TAnnotationTokens[] | u
 }
 
 /**
- * Names of a field's effective annotations — the set its runtime metadata
- * holds (`AtscriptDoc.fieldAnnotations`): its own over the ones it inherits
- * through its type ref (`price: Order.price`, the `passedWhenReferred: false`
- * ones dropped), and since 0.1.216 the entries of every mutating `annotate`
- * block writing into the field, from any file. A {@link landBlock landed
- * copy} of a field the block writes where it is declared reads as that field.
- * A block's entry that lands nowhere (a nested one — {@link annotationTarget})
- * is read on its own annotations. Compile checks that mirror a runtime
- * metadata check read this, not the own-only `countAnnotations`.
+ * A field's effective annotations — the set its runtime metadata holds
+ * (`AtscriptDoc.fieldAnnotations`): its own over the ones it inherits through
+ * its type ref (`price: Order.price`, the `passedWhenReferred: false` ones
+ * dropped), and the entries of every mutating `annotate` block writing into
+ * the field, from any file. For an annotation written in a block, pass
+ * `annotationTarget(token, doc) ?? token.parentNode`: a {@link landBlock landed
+ * copy} of a field the block writes where it is declared reads as that field,
+ * while a reference (a block's entry passed as is, or a nested one that lands
+ * nowhere) is read on its own annotations. Limits: a copy landed on an
+ * inherited field (`Item extends Base`, the block on `Item`) or on an
+ * `annotate … as` copy keeps the set it lands with — its own block, not the
+ * others; a top-level annotation's landed interface likewise. `opts.type:
+ * false` leaves out what the field inherits through its type reference or
+ * chain: its own annotations, its blocks' entries applied. The array may be
+ * shared (core's cache, or the node's own): do not mutate it.
+ * @since 0.1.217
+ */
+export function effectiveAnnotations(
+  field: SemanticNode,
+  doc: AtscriptDoc,
+  opts?: { type?: boolean },
+): TAnnotationTokens[] {
+  if (isRef(field)) return field.annotations ?? [];
+  return doc.fieldAnnotations(declaredFields.get(field) ?? field, opts) ?? [];
+}
+
+/**
+ * Names of a field's {@link effectiveAnnotations} (blocks' entries included
+ * since 0.1.216). Compile checks that mirror a runtime metadata check read
+ * this, not the own-only `countAnnotations`.
  * @since 0.1.162
  */
 export function effectiveAnnotationNames(field: SemanticNode, doc?: AtscriptDoc): Set<string> {
   // Without a doc (callers built against <= 0.1.161) only the field's own annotations count.
-  if (!doc || isRef(field)) return new Set(field.annotations?.map((a) => a.name));
-  return new Set(doc.fieldAnnotations(declaredFields.get(field) ?? field)?.map((a) => a.name));
+  if (!doc) return new Set(field.annotations?.map((a) => a.name));
+  return new Set(effectiveAnnotations(field, doc).map((a) => a.name));
 }
 
 /**

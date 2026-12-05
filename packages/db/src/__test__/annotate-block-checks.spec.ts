@@ -1,11 +1,12 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { build, getQueryScope, getValueCandidates } from "@atscript/core";
+import { type AtscriptDoc, build, getQueryScope, getValueCandidates } from "@atscript/core";
 import { tsPlugin } from "@atscript/typescript";
 import { describe, expect, it } from "vite-plus/test";
 
 import dbPlugin from "../plugin";
+import { annotationTarget, effectiveAnnotations } from "../shared/annotation-utils";
 
 // A db annotation on a top-level field is checked on the field it ends up on,
 // in the type it ends up in, whether it is written on the field or in an
@@ -22,8 +23,8 @@ interface TDiagnostic {
   message: string;
 }
 
-/** Diagnostics of several files: the file, the (0-based) line, the severity and the message of each. */
-async function diagnosticsIn(files: Record<string, string>): Promise<TDiagnostic[]> {
+/** Builds `files` (name → source) in a fresh dir: the repo, and the document of a file by name. */
+async function buildFiles(files: Record<string, string>) {
   const rootDir = mkdtempSync(join(tmpdir(), "annotate-block-"));
   for (const [name, source] of Object.entries(files)) writeFileSync(join(rootDir, name), source);
   const repo = await build({
@@ -31,6 +32,12 @@ async function diagnosticsIn(files: Record<string, string>): Promise<TDiagnostic
     entries: Object.keys(files),
     plugins: [tsPlugin(), dbPlugin()],
   });
+  return { repo, doc: (name: string) => repo.getDoc(`file://${join(rootDir, name)}`)! };
+}
+
+/** Diagnostics of several files: the file, the (0-based) line, the severity and the message of each. */
+async function diagnosticsIn(files: Record<string, string>): Promise<TDiagnostic[]> {
+  const { repo } = await buildFiles(files);
   return [...(await repo.diagnostics()).entries()].flatMap(([uri, messages]) =>
     messages.map((m) => ({
       file: uri.slice(uri.lastIndexOf("/") + 1),
@@ -39,6 +46,14 @@ async function diagnosticsIn(files: Record<string, string>): Promise<TDiagnostic
       message: m.message,
     })),
   );
+}
+
+/** Sorted names of the effective annotations of the node `doc`'s `@name` is checked on (its landed copy, in a block). */
+function effectiveNamesAt(doc: AtscriptDoc, name: string, opts?: { type?: boolean }): string[] {
+  const field = annotationTarget(doc.annotations.find((a) => a.name === name)!.token, doc)!;
+  return effectiveAnnotations(field, doc, opts)
+    .map((a) => a.name)
+    .toSorted();
 }
 
 /**
@@ -925,6 +940,45 @@ annotate OrderView {
     const found = (await diagnosticsIn(files)).map((d) => `${d.file}:${d.line} ${d.message}`);
     expect(found.toSorted()).toEqual(expected.toSorted());
   });
+
+  /** `Item.code` typed by an annotated alias, and two blocks on it in two files. */
+  const TWO_BLOCKS = {
+    "table.as": `@meta.description 'A code'\nexport type Code = string\n${table("    @meta.label 'Code'\n    code: Code")}`,
+    "a.as": block("    @meta.readonly\n    code"),
+    "b.as": block("    @meta.sensitive\n    code"),
+  };
+
+  it("effectiveAnnotations reads a block's landed copy as the declared field", async () => {
+    const { repo, doc } = await buildFiles(TWO_BLOCKS);
+    expect([...(await repo.diagnostics()).values()].flat()).toEqual([]);
+    // WHY: the copy alone reads as its own block over the field — block b's @meta.sensitive was not seen.
+    expect(effectiveNamesAt(doc("a.as"), "meta.readonly")).toEqual([
+      "meta.description",
+      "meta.label",
+      "meta.readonly",
+      "meta.sensitive",
+    ]);
+  });
+
+  it("effectiveAnnotations with { type: false } leaves out what the field inherits through its type", async () => {
+    const { doc } = await buildFiles(TWO_BLOCKS);
+    // WHY: a rule that counts only what the field is given (on it, or by its blocks) must not see the alias's @meta.description.
+    expect(effectiveNamesAt(doc("a.as"), "meta.readonly", { type: false })).toEqual([
+      "meta.label",
+      "meta.readonly",
+      "meta.sensitive",
+    ]);
+  });
+
+  it("effectiveAnnotations of a field the interface inherits keeps the set its copy lands with", async () => {
+    const { repo, doc } = await buildFiles({
+      ...TWO_BLOCKS,
+      "table.as": `export interface Base {\n    code: string\n}\n@db.table 'p19_items'\nexport interface Item extends Base {\n    @meta.id\n    id: string\n}\n`,
+    });
+    expect([...(await repo.diagnostics()).values()].flat()).toEqual([]);
+    // WHY: a block on an inherited field writes another node at runtime — no declared field maps the copy, so it reads as its own block over the field.
+    expect(effectiveNamesAt(doc("a.as"), "meta.readonly")).toEqual(["meta.readonly"]);
+  });
 });
 
 describe("cross-field rules see the other fields a block writes", () => {
@@ -1125,10 +1179,7 @@ annotate Post {
 }`;
 
   it("the scope of a query argument and the fields a sibling argument offers", async () => {
-    const rootDir = mkdtempSync(join(tmpdir(), "annotate-block-lsp-"));
-    writeFileSync(join(rootDir, "lsp.as"), SOURCE);
-    const repo = await build({ rootDir, entries: ["lsp.as"], plugins: [tsPlugin(), dbPlugin()] });
-    const doc = repo.getDoc(`file://${join(rootDir, "lsp.as")}`)!;
+    const doc = (await buildFiles({ "lsp.as": SOURCE })).doc("lsp.as");
     expect(doc.getDiagMessages().map((m) => m.message)).toEqual([]);
     const filter = doc.annotations.find((a) => a.name === "db.rel.filter")!;
     expect(getQueryScope(filter.args[0], doc)).toEqual({

@@ -6,6 +6,14 @@ outline: deep
 
 Changes that need action or attention when you upgrade. Each entry links to the page that documents the current behavior.
 
+## 0.1.217 {#v0-1-217}
+
+Requires `@atscript/core`, `@atscript/typescript` and `unplugin-atscript` 0.2.38. Nothing changes for applications: one new export for Atscript plugins.
+
+### New
+
+- **`effectiveAnnotations(field, doc, opts?)`** in `@atscript/db/shared`: the annotation tokens behind `effectiveAnnotationNames`, whose results are unchanged. It returns the field's annotations as its runtime metadata holds them, with the entries of every mutating `annotate` block. For an annotation written in a block, pass `annotationTarget(token, doc) ?? token.parentNode`: a block's entry passed as is reads only its own annotations, and a field inherited from another interface or an `annotate … as` copy sees only the block it is checked in. Use it when a check needs an annotation's arguments, not only its name. `{ type: false }` leaves out what the field inherits through its type reference or chain. See [Annotations in annotate blocks](/adapters/annotations#annotate-blocks).
+
 ## 0.1.216 {#v0-1-216}
 
 Requires `@atscript/core`, `@atscript/typescript` and `unplugin-atscript` 0.2.37; `@atscript/moost-db` requires `moost` / `@moostjs/event-http` 0.7.16 and `@wooksjs/*` 0.8.11. Mostly a performance release: two writes take fewer round trips. Results and errors are unchanged, except as noted below. Compile checks now see the annotations `annotate` blocks give a field, which can report new errors in your schema: see [Compile checks](#checks-0-1-216).
