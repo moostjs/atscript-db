@@ -19,8 +19,6 @@ import { BSONRegExp } from "mongodb";
 import { correlate } from "./lookup-join";
 import { fieldCompareExpr, integerRegexExpr, parseRegexString } from "./mongo-view-expr";
 
-const EMPTY: Filter<any> = {};
-
 /**
  * Earth radius in meters used by MongoDB's `$centerSphere` radians conversion
  * (Mongo documents dividing by 6378.1 km).
@@ -57,7 +55,7 @@ const mongoVisitor: FilterVisitor<Filter<any>> = {
   },
   and(children: Array<Filter<any>>): Filter<any> {
     if (children.length === 0) {
-      return EMPTY;
+      return {};
     }
     if (children.length === 1) {
       return children[0];
@@ -131,14 +129,14 @@ export function buildMongoFilter(
   }: { fieldOperands?: boolean; collation?: TMongoFieldCollation } = {},
 ): Filter<any> {
   if (!filter || Object.keys(filter).length === 0) {
-    return EMPTY;
+    return {};
   }
   const visitor = fieldOperands
     ? fieldOperandVisitor
     : collation
       ? collatedVisitor(collation)
       : mongoVisitor;
-  return walkFilter(filter, visitor) ?? EMPTY;
+  return walkFilter(filter, visitor) ?? {};
 }
 
 // ── Per-field collation, rendered explicitly ────────────────────────────────
@@ -324,8 +322,7 @@ function createPredicateRenderer() {
     };
     const pre =
       preParts.length > 0 ? buildMongoFilter(andFilters(...preParts), { collation }) : undefined;
-    const match =
-      postParts.length > 0 ? (walkFilter(andFilters(...postParts), visitor) ?? EMPTY) : EMPTY;
+    const match = postParts.length > 0 ? (walkFilter(andFilters(...postParts), visitor) ?? {}) : {};
     return { pre: isEmptyFilter(pre) ? undefined : pre, lookups, match, temp };
   };
 

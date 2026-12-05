@@ -6,6 +6,29 @@ outline: deep
 
 Changes that need action or attention when you upgrade. Each entry links to the page that documents the current behavior.
 
+## 0.1.215 {#v0-1-215}
+
+Requires `@atscript/core`, `@atscript/typescript` and `unplugin-atscript` 0.2.36; `@atscript/moost-db` requires `moost` / `@moostjs/event-http` 0.7.15 and `@wooksjs/*` 0.8.10. A performance release: results, statements and errors are unchanged, except as noted below.
+
+### Faster
+
+- **Writes skip relation work they don't need.** An insert, replace or patch on a table with relations no longer runs the nested-write steps when no row carries a navigation value.
+- **MongoDB reads with a `$limit` above 101 take their rows in one batch** instead of a first batch plus `getMore` round trips. This covers search, vector and geo reads, and `$with` over many parents. A read without `$limit` is unchanged.
+- **PostgreSQL and MySQL reuse an INSERT's statement text** for rows with the same columns, as SQLite already did.
+- **SQLite writes by exact primary key** (`updateOne`, `replaceOne`, `deleteOne` whose filter is exactly the key) address the row directly, without a `rowid` subquery, as PostgreSQL already did. They rely on the table's primary-key constraint, which `syncSchema` always creates; on a table created outside atscript without its declared key, such a write matches every row with that key.
+- In memory, an unsorted read with `$limit` stops at the end of its page. A read whose `$select` names plain fields skips computed-field resolution.
+
+### Fixes
+
+- **A MongoDB write checked against a version no longer leaks that version into other queries.** `buildMongoFilter({})` returned one shared object, and a version-checked write with an empty filter wrote its version key into it: later unfiltered reads and writes in the process filtered by that version. Every call now returns a fresh object. Only a direct adapter call with an empty filter reached it.
+- A MongoDB native patch on a table whose `_id` is declared `boolean` (or another non-key type) no longer throws `Unknown "_id" type`.
+
+### Custom adapters
+
+- `InsertSqlCache.buildMany(table, rows)` (`@atscript/db-sql-tools`) builds a multi-row INSERT and reuses the cached text for a one-row batch; `isExactKeyFilter(filter, keyColumns)` tells whether a filter is exactly a key equality.
+- `CollectionPatcher.prepareUpdate()` (`@atscript/db-mongo`) returns the update document and options without the `_id` filter that `preparePatch()` also builds.
+- The protected `_applyDefaults(data, now)` takes an optional third argument, the defaults' value makers built once per write call; an override with two parameters keeps working.
+
 ## 0.1.214 {#v0-1-214}
 
 Requires `@uniqu/core` / `@uniqu/url` 0.4.1. Its changes are type-only: see [Types](#types-0-1-214).

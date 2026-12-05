@@ -445,7 +445,7 @@ export function mysqlColumnCharsetClauses(
 
 /** Escapes a MySQL identifier by doubling backticks. */
 export function esc(name: string): string {
-  return name.replace(/`/g, "``");
+  return name.includes("`") ? name.replace(/`/g, "``") : name;
 }
 
 /** Backtick-quotes a single identifier. */

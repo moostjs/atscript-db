@@ -117,4 +117,28 @@ describe("InsertSqlCache", () => {
     }
     expect((cache as unknown as { _sql: Map<string, string> })._sql.size).toBeLessThanOrEqual(2);
   });
+
+  // WHY: buildMany answers a one-row INSERT whose column list is the row's
+  // own key list from the cached single-row text; every other batch is
+  // buildInsertMany's. Both must render the same statement.
+  it("buildMany renders exactly what buildInsertMany renders", () => {
+    for (const dialect of [pg, base]) {
+      const cache = new InsertSqlCache(dialect);
+      const cases: Array<[string, Array<Record<string, unknown>>, string[]]> = [
+        ["t", [{ id: 1, name: "a" }], ["id", "name"]],
+        ["t", [{ id: 2, name: "b" }], ["id", "name"]],
+        ["t", [{ name: "c", id: 3 }], ["id", "name"]],
+        ["t", [{ id: 4 }], ["id", "name"]],
+        ["t", [{ id: 5, name: "e", on: true }], ["id", "name"]],
+        ["t", [{ id: 6, name: "f" }, { id: 7 }], ["id", "name"]],
+        ["u", [{ id: 8, name: "g" }], ["id", "name"]],
+        ["t", [{}], []],
+      ];
+      for (const [table, rows, columns] of cases) {
+        expect(cache.buildMany(table, rows, columns)).toEqual(
+          buildInsertMany(dialect, table, rows, columns),
+        );
+      }
+    }
+  });
 });

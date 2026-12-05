@@ -98,6 +98,17 @@ describe("SqliteAdapter FTS5 Search", () => {
       expect(indexes[0].type).toBe("text");
     });
 
+    // WHY: the list is built once per table; every call must still hand out
+    // its own entries, as when each call built them.
+    it("returns entries a caller may change without affecting the next call", () => {
+      const first = adapter.getSearchIndexes();
+      const expected = structuredClone(first);
+      first[0]!.name = "changed";
+      first[0]!.fields!.push("changed");
+      first.push({ name: "extra" });
+      expect(adapter.getSearchIndexes()).toEqual(expected);
+    });
+
     it("should report searchable", () => {
       expect(adapter.isSearchable()).toBe(true);
     });

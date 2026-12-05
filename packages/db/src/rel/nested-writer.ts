@@ -1268,6 +1268,8 @@ function nestedWriteTables(
  * written) are given, its FROM children's types and foreign keys
  * ({@link preValidateNestedFrom}). Foreign keys into tables the write creates
  * rows in ({@link nestedWriteTables}) are left to the level that writes them.
+ * Called only for `originals` carrying navigation data (the table's
+ * `_carriesNav` gate).
  */
 export async function preflightNestedWrite(
   host: TNestedWriterHost,
@@ -1282,7 +1284,6 @@ export async function preflightNestedWrite(
 ): Promise<void> {
   const { maxDepth, depth, owned, rows } = opts;
   if (depth > 0 && !rows) return;
-  if (![...host._meta.relations.keys()].some((nav) => hasNavValue(originals, nav))) return;
   const written = nestedWriteTables(host, originals, mode, maxDepth, depth, owned);
   const levels = (stage: TNestedPreflight["stage"]) =>
     preflightNestedLevels(host, originals, mode, stage, maxDepth, depth, written, owned);

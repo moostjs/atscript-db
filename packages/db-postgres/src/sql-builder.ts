@@ -84,7 +84,7 @@ export interface TPgTableOptions {
 
 /** Escapes a PostgreSQL identifier by doubling double-quotes. */
 export function esc(name: string): string {
-  return name.replace(/"/g, '""');
+  return name.includes('"') ? name.replace(/"/g, '""') : name;
 }
 
 /** Double-quote-quotes a single identifier. */

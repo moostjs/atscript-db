@@ -1,4 +1,4 @@
-import { DbError, type BaseDbAdapter, type DbSpace } from "@atscript/db";
+import { DbError, UniquSelect, type BaseDbAdapter, type DbSpace } from "@atscript/db";
 import { describe, it, expect, beforeAll, beforeEach } from "vite-plus/test";
 
 import { cloneValue } from "../memory-clone";
@@ -480,5 +480,30 @@ describe("MemoryAdapter writes/reads ≡ the scan-based model", () => {
     } as never)) as TRow[];
     expect(page.count).toBe(50);
     expect(page.data).toEqual(full.slice(3, 7));
+  });
+
+  // WHY: an unsorted findMany with `$limit` stops matching after `$skip +
+  // $limit` rows instead of filtering the whole table for findManyWithCount's
+  // count. Its page must be findManyWithCount's.
+  it("unsorted findMany with $limit returns findManyWithCount's page", async () => {
+    await adapter.insertMany(
+      Array.from({ length: 50 }, (_, i) => ({ id: i, sku: `s${i}`, qty: i % 4 })),
+    );
+    for (const filter of [{}, { qty: 1 }, { qty: { $gte: 2 } }, { qty: 9 }]) {
+      for (const page of [
+        { $limit: 0 },
+        { $limit: 3 },
+        { $limit: 3, $skip: 2 },
+        { $limit: 20, $skip: 10 },
+        { $limit: 100 },
+        { $limit: 5, $skip: 60 },
+        { $limit: 5, $sort: {} },
+        { $limit: 4, $select: new UniquSelect({ sku: 1 }) },
+      ]) {
+        const query = { filter, controls: page } as never;
+        const { data } = (await adapter.findManyWithCount(query)) as { data: TRow[] };
+        expect(await adapter.findMany(query)).toEqual(data);
+      }
+    }
   });
 });

@@ -20,6 +20,7 @@ import { correlate } from "./lookup-join";
 import { buildMongoFilter, collationOfAdapter, mongoFilterStages } from "./mongo-filter";
 import { dedupeProjection } from "./projection-dedupe";
 import { sortStages } from "./mongo-sort";
+import { boundedBatch } from "./mongo-types";
 
 // ── Host interface ───────────────────────────────────────────────────────────
 
@@ -165,7 +166,10 @@ export async function loadRelationsImpl(
     }
     pipeline.push({ $project: project });
 
-    const results = await host.collection.aggregate(pipeline, host._getSessionOpts()).toArray();
+    // At most one document per source row (matched by its primary key)
+    const results = await host.collection
+      .aggregate(pipeline, { ...boundedBatch(rows.length), ...host._getSessionOpts() })
+      .toArray();
 
     await Promise.all(relMeta.map((meta) => toLogicalRows(results, meta)));
     mergeRelationResults(rows, results, primaryKeys, physicalKeys, relMeta);

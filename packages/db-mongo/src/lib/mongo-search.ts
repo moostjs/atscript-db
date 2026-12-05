@@ -18,7 +18,7 @@ import type {
   TSearchIndexInfo,
 } from "@atscript/db";
 import { resolveAggregateSearch } from "@atscript/db/agg";
-import { DEFAULT_INDEX_NAME } from "./mongo-types";
+import { DEFAULT_INDEX_NAME, boundedBatch } from "./mongo-types";
 import type { TMongoIndex, TSearchFieldMapping, TSearchIndex } from "./mongo-types";
 import {
   buildMongoFilter,
@@ -322,12 +322,15 @@ export async function geoSearchImpl(
   if (controls.$skip) {
     pipeline.push({ $skip: controls.$skip });
   }
-  pipeline.push({ $limit: (controls.$limit as number) || 1000 });
+  const limit = (controls.$limit as number) || 1000;
+  pipeline.push({ $limit: limit });
   pushProjection(pipeline, query.controls, DISTANCE_FIELD);
 
   host._log("aggregate (geoSearch)", pipeline);
   const rows = await wrapInvalidQuery(() =>
-    host.collection.aggregate(pipeline, host._getSessionOpts()).toArray(),
+    host.collection
+      .aggregate(pipeline, { ...boundedBatch(limit), ...host._getSessionOpts() })
+      .toArray(),
   );
   return rows.map((row) => renameComputed(row, DISTANCE_FIELD, "$distance"));
 }
@@ -933,17 +936,16 @@ async function runSearchPipeline(
   if (controls.$skip) {
     pipeline.push({ $skip: controls.$skip });
   }
-  if (controls.$limit) {
-    pipeline.push({ $limit: controls.$limit });
-  } else {
-    pipeline.push({ $limit: 1000 });
-  }
+  const limit = controls.$limit || 1000;
+  pipeline.push({ $limit: limit });
   if (cleanup) pipeline.push(cleanup);
   pushProjection(pipeline, controls, vector ? SCORE_FIELD : undefined);
 
   host._log(`aggregate (${label})`, pipeline);
   return wrapInvalidQuery(() =>
-    host.collection.aggregate(pipeline, host._getSessionOpts()).toArray(),
+    host.collection
+      .aggregate(pipeline, { ...boundedBatch(limit), ...host._getSessionOpts() })
+      .toArray(),
   );
 }
 

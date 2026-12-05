@@ -87,6 +87,7 @@ import {
 } from "./mongo-filter";
 import {
   DEFAULT_INDEX_NAME,
+  boundedBatch,
   mongoCollationOf,
   mongoIndexKey,
   type TPlainIndex,
@@ -189,6 +190,9 @@ function objectIdFromStorage(value: unknown): unknown {
  * predicates (see {@link MongoAdapter.supportsRelationFilters}).
  */
 const REL_WRITE_BATCH = 1000;
+
+/** The aggregate builders (`../agg`), loaded on the first aggregate — kept once loaded. */
+let aggModule: typeof import("../agg") | undefined;
 
 // ── Adapter ──────────────────────────────────────────────────────────────────
 
@@ -413,7 +417,7 @@ export class MongoAdapter extends BaseDbAdapter {
       buildMatchedProbe,
       emptyGroupRow,
       emptyGroupStages,
-    } = await import("../agg");
+    } = (aggModule ??= await import("../agg"));
     // The one group of an ungrouped aggregate over no rows, after `$having` / `$skip` / `$limit`.
     // It exists only when ZERO input rows matched: an empty result may also mean
     // the real group was filtered out by `$having` / `$skip` / `$limit`.
@@ -888,7 +892,7 @@ export class MongoAdapter extends BaseDbAdapter {
   private _patchPipeline(patch: unknown, ops: TFieldOps | undefined, versionColumn?: string) {
     const effectiveOps =
       versionColumn !== undefined ? { ...ops, inc: { ...ops?.inc, [versionColumn]: 1 } } : ops;
-    return new CollectionPatcher(this.getPatcherContext(), patch, effectiveOps).preparePatch();
+    return new CollectionPatcher(this.getPatcherContext(), patch, effectiveOps).prepareUpdate();
   }
 
   // ── Annotation scanning hooks ────────────────────────────────────────────
@@ -1402,7 +1406,7 @@ export class MongoAdapter extends BaseDbAdapter {
       return undefined;
     }
     if (expectedVersion !== undefined && versionColumn !== undefined) {
-      (mongoFilter as Record<string, unknown>)[versionColumn] = expectedVersion;
+      return { ...mongoFilter, [versionColumn]: expectedVersion };
     }
     return mongoFilter as Record<string, unknown>;
   }
@@ -2186,19 +2190,17 @@ export class MongoAdapter extends BaseDbAdapter {
     label: string,
     limit?: number,
   ): Promise<Array<Record<string, unknown>>> | undefined {
+    const controls = limit ? { ...query.controls, $limit: limit } : query.controls;
     const pruned = this._viewRead(query, "rows", () => [
       ...mongoFilterStages(query.filter, this._predicateFilterOpts),
-      ...pageStages(limit ? { ...query.controls, $limit: limit } : query.controls),
+      ...pageStages(controls),
     ]);
     return (
       pruned &&
-      this._readPipeline(
-        query,
-        pruned.pipeline,
-        `aggregate (${label})`,
-        pruned,
-        placedSortOptions(query.controls),
-      )
+      this._readPipeline(query, pruned.pipeline, `aggregate (${label})`, pruned, {
+        ...placedSortOptions(query.controls),
+        ...boundedBatch(controls?.$limit),
+      })
     );
   }
 
@@ -2212,12 +2214,17 @@ export class MongoAdapter extends BaseDbAdapter {
     label: string,
     limit?: number,
   ): Promise<Array<Record<string, unknown>>> {
+    const controls = limit ? { ...query.controls, $limit: limit } : query.controls;
     const pipeline = [
       ...mongoFilterStages(query.filter, this._predicateFilterOpts),
-      ...pageStages(limit ? { ...query.controls, $limit: limit } : query.controls),
+      ...pageStages(controls),
     ];
     this._log(`aggregate (${label})`, pipeline);
-    const opts = { ...placedSortOptions(query.controls), ...this._readOpts(query) };
+    const opts = {
+      ...placedSortOptions(query.controls),
+      ...boundedBatch(controls?.$limit),
+      ...this._readOpts(query),
+    };
     return wrapInvalidQuery(() => this.collection.aggregate(pipeline, opts).toArray());
   }
 
@@ -2231,6 +2238,7 @@ export class MongoAdapter extends BaseDbAdapter {
     }
     if (controls.$limit) {
       opts.limit = controls.$limit;
+      Object.assign(opts, boundedBatch(controls.$limit));
     }
     if (controls.$skip) {
       opts.skip = controls.$skip;

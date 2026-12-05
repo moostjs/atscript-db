@@ -526,10 +526,11 @@ export class MemoryAdapter extends BaseDbAdapter {
    * `structuredClone`, so a provider that returns objects it still holds is
    * protected from mutation by `reconstructFromRead`/callers.
    *
-   * A single logical read invokes the provider EXACTLY ONCE: `findMany`
-   * delegates to `findManyWithCount` (one `_filteredRows` ⇒ one `_loadRows`),
-   * and `findOne`/`count` each call `_filteredRows` once — so recompute-per-read
-   * AND single-snapshot-per-`findManyWithCount` both fall out for free.
+   * A single logical read invokes the provider EXACTLY ONCE: `findMany` and
+   * `findManyWithCount` share one pipeline (one `_filteredRows` ⇒ one
+   * `_loadRows`), and `findOne`/`count` each call `_filteredRows` once — so
+   * recompute-per-read AND single-snapshot-per-`findManyWithCount` both fall
+   * out for free.
    */
   protected _loadRows(): Record<string, unknown>[] | Promise<Record<string, unknown>[]> {
     if (this._provider) {
@@ -1098,9 +1099,12 @@ export class MemoryAdapter extends BaseDbAdapter {
   }
 
   async findMany(query: DbQuery): Promise<Array<Record<string, unknown>>> {
-    // Same single-snapshot pipeline as findManyWithCount; the O(1) count it also
-    // computes is discarded. One implementation so the two can never drift.
-    return (await this.findManyWithCount(query)).data;
+    // findManyWithCount's pipeline, uncounted. A subclass's findManyWithCount
+    // keeps serving every findMany.
+    if (this.findManyWithCount !== MemoryAdapter.prototype.findManyWithCount) {
+      return (await this.findManyWithCount(query)).data;
+    }
+    return (await this._page(query, false)).data;
   }
 
   async count(query: DbQuery): Promise<number> {
@@ -1117,13 +1121,31 @@ export class MemoryAdapter extends BaseDbAdapter {
   override async findManyWithCount(
     query: DbQuery,
   ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
+    return this._page(query, true);
+  }
+
+  /**
+   * The page of `query` over ONE filtered snapshot, with the number of rows
+   * matched — the pipeline of {@link findMany} and {@link findManyWithCount}.
+   * Not `counted`, an unsorted page with a `$limit` stops matching at its
+   * end (as an unsorted {@link findOne}): its first `$skip + $limit` matches
+   * in insertion order are the page, and the count is of those only.
+   */
+  private async _page(
+    query: DbQuery,
+    counted: boolean,
+  ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
     await this._lockScope(query.lock);
-    const filtered = await this._filteredRows(query);
     const { $sort, $nulls, $skip, $limit, $select } = this._readControls(query.controls ?? {});
-    const topK = $limit === undefined ? undefined : ($skip ?? 0) + $limit;
+    const start = $skip ?? 0;
+    const topK = $limit === undefined ? undefined : start + $limit;
+    const stopAt =
+      !counted && !hasSort($sort) && $limit !== undefined && $limit >= 0 && start >= 0
+        ? topK
+        : undefined;
+    const filtered = await this._filteredRows(query, stopAt);
     const sorted = this._sortRows(filtered, $sort, $nulls, topK);
-    const paged = paginate(sorted, $skip, $limit);
-    const data = paged.map(this._projector($select));
+    const data = paginate(sorted, $skip, $limit).map(this._projector($select));
     return { data, count: filtered.length };
   }
 

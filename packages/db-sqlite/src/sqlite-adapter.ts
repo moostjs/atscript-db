@@ -88,6 +88,7 @@ import {
   type TSqlFromSource,
   type TVectorMetric,
   buildKeyViolationCount,
+  isExactKeyFilter,
   longParam,
   unquoteSqlStringLiteral,
 } from "@atscript/db-sql-tools";
@@ -366,6 +367,8 @@ export class SqliteAdapter extends BaseDbAdapter {
 
   /** INSERT text per column signature (rows of one table share a handful of shapes). */
   private readonly _insertSql = new InsertSqlCache(sqliteDialect);
+  private _pkColumnsMemo?: { src: readonly string[]; cols: string[] };
+  private _searchIndexesMemo?: { src: Map<string, TDbIndex>; list: TSearchIndexInfo[] };
 
   // ── Vector search state ─────────────────────────────────────────────────
   /** Whether the SQLite connection has the sqlite-vec extension loaded. */
@@ -852,25 +855,26 @@ export class SqliteAdapter extends BaseDbAdapter {
   override async insertManyIgnore(
     data: Array<Record<string, unknown>>,
   ): Promise<TDbInsertIgnoreSlot[]> {
-    return this.withTransaction(async () => {
-      const slots: TDbInsertIgnoreSlot[] = [];
-      const tableName = this.resolveTableName();
-      for (const row of data) {
-        const built = this._insertSql.build(tableName, row);
-        const sql = `${built.sql} ON CONFLICT DO NOTHING`;
-        const params = built.params;
-        this._log(sql, params);
-        const result = await this._stmt(() =>
-          this._wrapConstraintError(() => this.driver.run(sql, params, this._rowOpts()), row),
-        );
-        slots.push(
-          result.changes === 0
+    // One synchronous run inserts every row (as insertMany); one row is one
+    // statement — atomic on its own, no transaction needed.
+    const run = () =>
+      this._stmt(() => {
+        const tableName = this.resolveTableName();
+        return data.map((row): TDbInsertIgnoreSlot => {
+          const built = this._insertSql.build(tableName, row);
+          const sql = `${built.sql} ON CONFLICT DO NOTHING`;
+          const params = built.params;
+          this._log(sql, params);
+          const result = this._wrapConstraintError(
+            () => this.driver.run(sql, params, this._rowOpts()),
+            row,
+          );
+          return result.changes === 0
             ? null
-            : { insertedId: this._resolveInsertedId(row, result.lastInsertRowid) },
-        );
-      }
-      return slots;
-    });
+            : { insertedId: this._resolveInsertedId(row, result.lastInsertRowid) };
+        });
+      });
+    return data.length === 1 ? run() : this.withTransaction(run);
   }
 
   // ── CRUD: Read ─────────────────────────────────────────────────────────────
@@ -996,17 +1000,12 @@ export class SqliteAdapter extends BaseDbAdapter {
     expectedVersion?: number,
     opts?: TDbUpdateOptions,
   ): Promise<TDbUpdateResult> {
-    const where = buildWhere(filter);
-    const tableName = this.resolveTableName();
+    const where = this._oneRowWhere(filter);
     const versionColumn = this._versionColumnFor(opts, expectedVersion);
-    const limitedWhere = {
-      sql: `rowid = (SELECT rowid FROM "${esc(tableName)}" WHERE ${where.sql} LIMIT 1)`,
-      params: where.params,
-    };
     const { sql, params } = buildUpdate(
-      tableName,
+      this.resolveTableName(),
       data,
-      limitedWhere,
+      where,
       ops,
       versionColumn,
       expectedVersion,
@@ -1030,6 +1029,22 @@ export class SqliteAdapter extends BaseDbAdapter {
   /** One writer at a time: the rowid pick and the write run as one statement, never interleaved. */
   override writeLimitIsAtomic(): boolean {
     return true;
+  }
+
+  /**
+   * The WHERE of a single-row write: `filter`'s narrowed to its first row —
+   * `rowid = (SELECT rowid … LIMIT 1)` — or `filter`'s own when it is an
+   * exact primary key, which pins at most one row already.
+   */
+  private _oneRowWhere(filter: FilterExpr): TSqlFragment {
+    const where = buildWhere(filter);
+    // before the key read: an adapter without a table throws its own error
+    const tableName = this.resolveTableName();
+    if (isExactKeyFilter(filter, this._pkColumns())) return where;
+    return {
+      sql: `rowid = (SELECT rowid FROM "${esc(tableName)}" WHERE ${where.sql} LIMIT 1)`,
+      params: where.params,
+    };
   }
 
   /** `where` narrowed to a bounded write's rows, or `where` itself when unbounded. */
@@ -1062,8 +1077,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     data: Record<string, unknown>,
     expectedVersion?: number,
   ): Promise<TDbUpdateResult> {
-    const where = buildWhere(filter);
-    const tableName = this.resolveTableName();
+    const where = this._oneRowWhere(filter);
     const versionColumn = this._table.versionColumnPhysical;
     // Use UPDATE instead of DELETE+INSERT to avoid triggering CASCADE deletes.
     // Full replace (since 0.1.128): every column is assigned — omitted ones
@@ -1075,14 +1089,10 @@ export class SqliteAdapter extends BaseDbAdapter {
       versionColumn,
       this._table.onUpdateIncPhysical,
     );
-    const limitedWhere = {
-      sql: `rowid = (SELECT rowid FROM "${esc(tableName)}" WHERE ${where.sql} LIMIT 1)`,
-      params: where.params,
-    };
     const { sql, params } = buildUpdate(
-      tableName,
+      this.resolveTableName(),
       full,
-      limitedWhere,
+      where,
       this._onUpdateIncOps(),
       versionColumn,
       expectedVersion,
@@ -1115,12 +1125,11 @@ export class SqliteAdapter extends BaseDbAdapter {
   // ── CRUD: Delete ───────────────────────────────────────────────────────────
 
   async deleteOne(filter: FilterExpr): Promise<TDbDeleteResult> {
-    const where = buildWhere(filter);
-    const tableName = this.resolveTableName();
-    const sql = `DELETE FROM "${esc(tableName)}" WHERE rowid = (SELECT rowid FROM "${esc(tableName)}" WHERE ${where.sql} LIMIT 1)`;
-    this._log(sql, where.params);
+    const where = this._oneRowWhere(filter);
+    const { sql, params } = buildDelete(this.resolveTableName(), where);
+    this._log(sql, params);
     const result = await this._stmt(() =>
-      this._wrapConstraintError(() => this.driver.run(sql, where.params)),
+      this._wrapConstraintError(() => this.driver.run(sql, params)),
     );
     return { deletedCount: result.changes };
   }
@@ -1634,6 +1643,18 @@ export class SqliteAdapter extends BaseDbAdapter {
   // ── FTS5 Full-Text Search ─────────────────────────────────────────────────
 
   override getSearchIndexes(): TSearchIndexInfo[] {
+    // Built once per table (the index set is fixed); callers get their own copies.
+    const src = this._table.indexes;
+    let memo = this._searchIndexesMemo;
+    if (memo?.src !== src) {
+      memo = this._searchIndexesMemo = { src, list: this._buildSearchIndexes() };
+    }
+    // The spread is the point: each caller owns its entries (in place would share them).
+    // oxlint-disable-next-line no-map-spread
+    return memo.list.map((entry) => ({ ...entry, fields: entry.fields && [...entry.fields] }));
+  }
+
+  private _buildSearchIndexes(): TSearchIndexInfo[] {
     const indexes: TSearchIndexInfo[] = [];
     // The first index of each type answers a request naming none.
     const ftAll = this._getFulltextIndexes();
@@ -1884,9 +1905,17 @@ export class SqliteAdapter extends BaseDbAdapter {
       : `bm25(${hidden}, ${weights.map((w) => String(w)).join(", ")})`;
   }
 
-  /** The physical primary-key columns — the relevance tie-breaker. */
+  /**
+   * The physical primary-key columns — the relevance tie-breaker and the key
+   * of a single-row write — built once per table.
+   */
   private _pkColumns(): string[] {
-    return this._table.primaryKeys.map((key) => this._table.physicalPath(key));
+    const src = this._table.primaryKeys;
+    let memo = this._pkColumnsMemo;
+    if (memo?.src !== src) {
+      memo = this._pkColumnsMemo = { src, cols: src.map((key) => this._table.physicalPath(key)) };
+    }
+    return memo.cols;
   }
 
   /**

@@ -90,6 +90,8 @@ export function resolveComputedSelect(
   fields: TBucketFieldSource,
   aggregate?: boolean,
 ): TComputedSelect {
+  // Nothing to resolve (every plain read): uniqu would answer exactly this.
+  if (!hasComputedSelect(controls)) return { buckets: [], exprs: [], rowOrder: undefined };
   // `_id` is the document id of grouped output on document stores (MongoDB's
   // `$group` key): every adapter rejects it as a computed alias, so they agree.
   const select = controls?.$select;
@@ -113,6 +115,27 @@ export function resolveComputedSelect(
     throw new DbError("INVALID_QUERY", [...idIssues, ...(res.ok ? [] : res.issues)]);
   }
   return { buckets: res.buckets, exprs: res.exprs, rowOrder: res.rowOrder };
+}
+
+/**
+ * Whether `controls` hold anything {@link resolveComputedSelect} resolves or
+ * refuses: a `$select` entry that is not a field name, a `$groupBy` or a
+ * `$rowOrder`. Without one, uniqu's resolver reports no issue (field names
+ * only collect; `$nulls` without `$rowOrder` is not judged) and resolves no
+ * bucket, expression or row order — whatever `aggregate` says.
+ */
+export function hasComputedSelect(
+  controls: { $select?: unknown; $groupBy?: unknown; $rowOrder?: unknown } | undefined,
+): boolean {
+  if (!controls) return false;
+  if (controls.$groupBy !== undefined || controls.$rowOrder !== undefined) return true;
+  const select = controls.$select;
+  if (!Array.isArray(select)) return false;
+  // An index loop, not `some`: a hole (sparse array) is no field name either.
+  for (let i = 0; i < select.length; i++) {
+    if (typeof select[i] !== "string") return true;
+  }
+  return false;
 }
 
 /** The names a computed alias may not shadow on this table (uniqu's `isField`). */

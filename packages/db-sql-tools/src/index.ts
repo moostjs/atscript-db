@@ -54,6 +54,7 @@ export {
   PARTITION_ROW_NUMBER_ALIAS,
   buildUpdate,
   buildDelete,
+  isExactKeyFilter,
   buildProjection,
   buildCreateView,
   derivedColumnExpr,

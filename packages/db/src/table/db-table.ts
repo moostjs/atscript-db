@@ -626,7 +626,8 @@ export class AtscriptDbTable<
   ): Array<Record<string, unknown>> {
     const rows = payloads.map((p) => clone(p));
     this._gateUnwritable(rows, "insert");
-    for (const row of rows) this._applyDefaults(row, now);
+    const makers = this._defaultMakers(now);
+    for (const row of rows) this._applyDefaults(row, now, makers);
     return rows;
   }
 
@@ -1034,7 +1035,9 @@ export class AtscriptDbTable<
         // Nav data for the FROM / VIA phases, read from the rows as the guard
         // left them (nav fields are stripped from `items` before the main
         // insert). Their LINK KEYS come from `items` / the inserted ids instead.
-        let originals = canNest ? items.map((item) => ({ ...item })) : [];
+        // No row carrying nav data → every nested phase is a no-op: skipped.
+        const nested = canNest && this._carriesNav(items);
+        let originals = nested ? items.map((item) => ({ ...item })) : [];
 
         // Encrypt @db.encrypted fields AFTER plaintext validation, BEFORE the adapter.
         await this._encryptItems(items, "write");
@@ -1044,16 +1047,16 @@ export class AtscriptDbTable<
         // Every nested link must be resolvable — checked (and existing VIA
         // targets read) BEFORE any write, the TO phase included.
         const host = this as any as TNestedWriterHost;
-        const viaLinks = canNest ? await planNestedInsertLinks(host, originals, items) : undefined;
+        const viaLinks = nested ? await planNestedInsertLinks(host, originals, items) : undefined;
         // …then those of every deeper level (the root checks the whole tree)
         // and the FROM children's types and foreign keys. A foreign key to a
         // table this write creates rows in is checked when those rows exist.
-        if (canNest) {
+        if (nested) {
           await preflightNestedWrite(host, originals, "insert", { maxDepth, depth, rows: items });
         }
 
         // Phase 1: Batch TO dependencies (they must exist before we can set our FKs)
-        if (canNest) {
+        if (nested) {
           await batchInsertNestedTo(host, items, maxDepth, depth);
         }
 
@@ -1083,7 +1086,7 @@ export class AtscriptDbTable<
           ignored = await this._insertIgnoring(prepared, ignoreOpts);
           const keep = ignored.inserted;
           items = keep.map((i) => items[i]!);
-          originals = canNest ? keep.map((i) => originals[i]!) : originals;
+          if (nested) originals = keep.map((i) => originals[i]!);
           prepared = keep.map((i) => prepared[i]!);
         }
 
@@ -1093,12 +1096,12 @@ export class AtscriptDbTable<
         if (_insertedRows) for (const item of items) _insertedRows.push(item);
 
         // Phase 3: Batch FROM dependents — linked by the written rows' keys
-        if (canNest) {
+        if (nested) {
           await batchInsertNestedFrom(host, originals, items, parentIds, maxDepth, depth);
         }
 
         // Phase 4: Batch VIA relations (insert targets + junction entries)
-        if (canNest) {
+        if (nested) {
           await batchInsertNestedVia(host, originals, items, parentIds, maxDepth, depth, viaLinks);
         }
 
@@ -1182,10 +1185,11 @@ export class AtscriptDbTable<
           return c;
         });
         this._gateUnwritable(items, "update", { keyed: opts ?? {} });
+        const makers = this._defaultMakers(now);
         for (const item of items) {
           // Stamps after defaults: `@db.onUpdate.inc` counters (defaulted to 0
           // for inserts) leave the payload — the adapter increments them.
-          this._applyDefaults(item, now);
+          this._applyDefaults(item, now, makers);
           this._stampOnUpdate(item, now, true);
         }
         // before validation and the row lookups by key
@@ -1211,7 +1215,9 @@ export class AtscriptDbTable<
         }
 
         // Nav data for the FROM / VIA phases, from the rows as the guard left them.
-        const originals = canNest ? items.map((item) => ({ ...item })) : [];
+        // No item carrying nav data → every nested phase is a no-op: skipped.
+        const nested = canNest && this._carriesNav(items);
+        const originals = nested ? items.map((item) => ({ ...item })) : [];
 
         // Encrypt @db.encrypted fields AFTER plaintext validation, BEFORE the adapter.
         await this._encryptItems(items, "write");
@@ -1223,12 +1229,10 @@ export class AtscriptDbTable<
 
         // FROM ownership checks BEFORE any write: a rejected nested operation
         // never leaves a partial write, transactions or not.
-        const nestedPlan = canNest
-          ? await planNestedFromVia(host, originals, "replace")
-          : undefined;
+        const nestedPlan = nested ? await planNestedFromVia(host, originals, "replace") : undefined;
         // The FROM children's types and foreign keys, and the checks of every
         // deeper level — before any write (see insertMany).
-        if (canNest) {
+        if (nested) {
           await preflightNestedWrite(host, originals, "replace", {
             maxDepth,
             depth,
@@ -1239,7 +1243,7 @@ export class AtscriptDbTable<
 
         // Each item's stored row, read once — for its check filter and its
         // nested TO gate.
-        const nestedTo = canNest ? items.map((item) => this._carriesNestedTo(item)) : [];
+        const nestedTo = nested ? items.map((item) => this._carriesNestedTo(item)) : [];
         const targets = await this._pinTargets(
           rowFilters,
           (i) => nestedTo[i] || (check !== undefined && !this._isPkFilter(rowFilters[i]!)),
@@ -1294,7 +1298,7 @@ export class AtscriptDbTable<
         }
 
         // Nested FROM / VIA phases only for the rows the main replace matched.
-        const matchedOriginals = canNest ? originals.filter((_, i) => matched[i]) : [];
+        const matchedOriginals = originals.filter((_, i) => matched[i]);
 
         // Phase 3: FROM dependencies (replace children)
         if (matchedOriginals.length > 0) {
@@ -1418,8 +1422,10 @@ export class AtscriptDbTable<
           validateBatch(validator, cloned, ctx);
         }
 
-        // Preserve originals for FROM/VIA phase (nav fields are stripped in Phase 2)
-        const originals = canNest ? cloned.map((p) => ({ ...p })) : [];
+        // Preserve originals for FROM/VIA phase (nav fields are stripped in Phase 2).
+        // No patch carrying nav data → every nested phase is a no-op: skipped.
+        const nested = canNest && this._carriesNav(cloned);
+        const originals = nested ? cloned.map((p) => ({ ...p })) : [];
 
         // Encrypt @db.encrypted fields AFTER plaintext validation, BEFORE the adapter.
         // Patch mode also rejects operator objects on encrypted fields (ENC_FIELD_PATCH_OP).
@@ -1449,7 +1455,7 @@ export class AtscriptDbTable<
         // Each item's stored row, read once — for its check filter, its nested
         // TO patch, and the primary key of an item addressed by a unique field
         // that carries nested FROM / VIA data (written by the parent's key).
-        const nestedTo = canNest ? cloned.map((payload) => this._carriesNestedTo(payload)) : [];
+        const nestedTo = nested ? cloned.map((payload) => this._carriesNestedTo(payload)) : [];
         const pkField = this.primaryKeys.length === 1 ? this.primaryKeys[0]! : undefined;
         const needsPk = originals.map(
           (original) =>
@@ -1471,8 +1477,8 @@ export class AtscriptDbTable<
 
         // FROM ownership / VIA link checks BEFORE any write: a rejected nested
         // operation never leaves a partial write, transactions or not.
-        const nestedPlan = canNest ? await planNestedFromVia(host, originals, "patch") : undefined;
-        if (canNest) {
+        const nestedPlan = nested ? await planNestedFromVia(host, originals, "patch") : undefined;
+        if (nested) {
           await preflightNestedWrite(host, originals, "patch", {
             maxDepth,
             depth,
@@ -1600,7 +1606,7 @@ export class AtscriptDbTable<
         if (toPlans.length > 0) {
           await applyPatchNestedTo(toPlans, maxDepth, depth, matched);
         }
-        const matchedOriginals = canNest ? originals.filter((_, i) => matched[i]) : [];
+        const matchedOriginals = originals.filter((_, i) => matched[i]);
 
         // Phase 3: FROM relation patches
         if (matchedOriginals.length > 0) {
@@ -2510,6 +2516,12 @@ export class AtscriptDbTable<
     return this._toRelations().filter(({ fks }) => fks.some((f) => fields.has(f)));
   }
 
+  /** Whether any of `rows` carries a (non-null) navigation value — any nested-write work. */
+  private _carriesNav(rows: Array<Record<string, unknown>>): boolean {
+    for (const nav of this._meta.navFields) if (hasNavValue(rows, nav)) return true;
+    return false;
+  }
+
   /** Whether `item` carries nested FROM / VIA data (Phase 3 / 4 work). */
   private _carriesNestedFromVia(item: Record<string, unknown>): boolean {
     for (const [navField, relation] of this._meta.relations) {
@@ -2928,16 +2940,15 @@ export class AtscriptDbTable<
    * in every object of an array on the way; a field inside a JSON value or an
    * array has no column default, so the SDK fills its function default too.
    * Every `now` default the SDK fills gets the one time `now` (one per write
-   * call, so `createdAt` / `updatedAt` of a new row are equal).
+   * call, so `createdAt` / `updatedAt` of a new row are equal). `makers` are
+   * `now`'s {@link _defaultMakers}: a call filling many rows takes them once.
    */
   protected _applyDefaults(
     data: Record<string, unknown>,
     now = Date.now(),
+    makers = this._defaultMakers(now),
   ): Record<string, unknown> {
-    const nativeFns = this.adapter.nativeDefaultFns();
-    for (const [field, def] of this._meta.defaults.entries()) {
-      const make = this._sdkDefaultMaker(field, def, nativeFns, now);
-      if (!make) continue;
+    for (const [field, make] of makers) {
       if (!field.includes(".")) {
         if (data[field] === undefined) data[field] = make();
       } else if (this._nestedDefaultFillable(field)) {
@@ -2945,6 +2956,20 @@ export class AtscriptDbTable<
       }
     }
     return data;
+  }
+
+  /**
+   * The defaults the SDK fills at `now`, with their makers ({@link
+   * _sdkDefaultMaker}) — taken once per write call, for every row it fills.
+   */
+  private _defaultMakers(now: number): Array<[string, () => unknown]> {
+    const nativeFns = this.adapter.nativeDefaultFns();
+    const makers: Array<[string, () => unknown]> = [];
+    for (const [field, def] of this._meta.defaults) {
+      const make = this._sdkDefaultMaker(field, def, nativeFns, now);
+      if (make) makers.push([field, make]);
+    }
+    return makers;
   }
 
   /**
@@ -3248,7 +3273,7 @@ export class AtscriptDbTable<
       mode === "insert" && this._meta.updateOnly.size > 0
         ? this._insertRows(entries, _shallowPrunedClone)
         : entries;
-    const carriesNav = [...this._meta.navFields].some((nav) => hasNavValue(rows, nav));
+    const carriesNav = this._carriesNav(rows);
     if (!carriesNav && !(stage === "fks" && opts.checkFks)) return;
     const canNest = depth < maxDepth && this._writeTableResolver !== undefined;
     const host = this as any as TNestedWriterHost;

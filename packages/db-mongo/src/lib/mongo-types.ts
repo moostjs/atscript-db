@@ -6,6 +6,23 @@ export const INDEX_PREFIX = "atscript__";
 export const DEFAULT_INDEX_NAME = "DEFAULT";
 export const JOINED_PREFIX = "__joined_";
 
+/** Documents in a cursor's first reply when the read sets no `batchSize` (the server's default). */
+const FIRST_BATCH = 101;
+
+/**
+ * The cursor options that return a read of at most `limit` documents in ONE
+ * reply: `batchSize: limit + 1` (the spare slot lets the server reach the end
+ * and close the cursor — no trailing `getMore`), only where the default first
+ * batch is too small for that. Only how the documents are split across
+ * replies changes — never which ones or their order; a reply stays capped at
+ * 16 MiB.
+ */
+export function boundedBatch(limit: unknown): { batchSize: number } | undefined {
+  return typeof limit === "number" && Number.isSafeInteger(limit) && limit >= FIRST_BATCH
+    ? { batchSize: limit + 1 }
+    : undefined;
+}
+
 // ── Index types ──────────────────────────────────────────────────────────────
 
 export interface TPlainIndex {

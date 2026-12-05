@@ -98,6 +98,7 @@ import {
   viewReadSource,
   type TSqlFromSource,
   buildKeyViolationCount,
+  InsertSqlCache,
   longParam,
   unquoteSqlStringLiteral,
   viewNumberReadsText,
@@ -110,8 +111,6 @@ import {
   buildCreateView,
   buildDelete,
   writeLimitClause,
-  buildInsert,
-  buildInsertMany,
   buildSelect,
   buildUpdate,
   buildAggregateSelect,
@@ -547,6 +546,8 @@ export class MysqlAdapter extends BaseDbAdapter {
   private _vectorThresholds = new Map<string, number>();
 
   // ── Per-table memos (the table metadata is built once per readable) ────
+  /** Single-row INSERT text per column list (one table per adapter). */
+  private readonly _insertSql = new InsertSqlCache(mysqlDialect);
   private _replaceColumnsMemo?: {
     src: readonly TDbFieldMeta[];
     cols: ReturnType<typeof replaceColumnsFor>;
@@ -1084,7 +1085,7 @@ export class MysqlAdapter extends BaseDbAdapter {
   // ── CRUD: Insert ──────────────────────────────────────────────────────────
 
   async insertOne(data: Record<string, unknown>): Promise<TDbInsertResult> {
-    const { sql, params } = buildInsert(this.resolveTableName(), data);
+    const { sql, params } = this._insertSql.build(this.resolveTableName(), data);
     this._log(sql, params);
     const result = await this._wrapConstraintError(() => this._exec().run(sql, params));
     return { insertedId: this._insertedIdOf(data, result.insertId, result.insertId) };
@@ -1148,7 +1149,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     group: TIdGroup,
     step: TIncrementStep,
   ): Promise<unknown[]> {
-    const { sql, params } = buildInsertMany(tableName, group.rows, columns);
+    const { sql, params } = this._insertSql.buildMany(tableName, group.rows, columns);
     this._log(sql, params);
     const result = await this._wrapConstraintError(() => exec.run(sql, params));
     return this._groupInsertedIds(group, result.insertId, step);
@@ -1648,7 +1649,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     group: TIdGroup,
     step: TIncrementStep,
   ): Promise<TDbInsertIgnoreSlot[] | undefined> {
-    const { sql, params } = buildInsertMany(tableName, group.rows, columns);
+    const { sql, params } = this._insertSql.buildMany(tableName, group.rows, columns);
     this._log(sql, params);
     try {
       const result = await this._wrapConstraintError(() => this._exec().run(sql, params));

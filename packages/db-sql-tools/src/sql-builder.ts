@@ -42,12 +42,34 @@ export class InsertSqlCache {
   ) {}
 
   build(table: string, data: Record<string, unknown>): TSqlFragment {
+    return this._build(table, data, Object.keys(data));
+  }
+
+  /**
+   * {@link buildInsertMany} of `rows` over `columns` — through {@link build}
+   * when that is the same statement: one row whose own keys are `columns`,
+   * in that order.
+   * @since 0.1.215
+   */
+  buildMany(
+    table: string,
+    rows: readonly Record<string, unknown>[],
+    columns: readonly string[],
+  ): TSqlFragment {
+    if (rows.length === 1) {
+      const keys = Object.keys(rows[0]!);
+      if (sameKeys(keys, columns)) return this._build(table, rows[0]!, keys);
+    }
+    return buildInsertMany(this._dialect, table, rows, columns);
+  }
+
+  /** {@link build} of `data`, whose own keys are `keys`. */
+  private _build(table: string, data: Record<string, unknown>, keys: string[]): TSqlFragment {
     if (table !== this._table) {
       this._sql.clear();
       this._table = table;
       this._lastKeys = undefined;
     }
-    const keys = Object.keys(data);
     let sql: string | undefined;
     if (this._lastKeys !== undefined && sameKeys(this._lastKeys, keys)) {
       sql = this._lastSql;
@@ -462,6 +484,51 @@ export function buildDelete(
 ): TSqlFragment {
   const sql = `DELETE FROM ${dialect.quoteTable(table)} WHERE ${where.sql}` + limitSql(limit);
   return finalizeParams(dialect, { sql, params: where.params });
+}
+
+/**
+ * Whether `filter` pins at most one row by itself: a plain object holding
+ * exactly the key columns `keyColumns` (a primary key, physical names), each
+ * equal to a scalar (`{ id: 5 }` or `{ id: { $eq: 5 } }`) — what the core
+ * sends for a by-id write. Such a filter needs no `LIMIT 1` re-keying
+ * subquery: the outer predicate is the key equality either way.
+ * @since 0.1.215
+ */
+export function isExactKeyFilter(filter: unknown, keyColumns: readonly string[]): boolean {
+  if (
+    keyColumns.length === 0 ||
+    typeof filter !== "object" ||
+    filter === null ||
+    Array.isArray(filter)
+  ) {
+    return false;
+  }
+  const f = filter as Record<string, unknown>;
+  if (Object.keys(f).length !== keyColumns.length) {
+    return false;
+  }
+  for (const col of keyColumns) {
+    if (!Object.hasOwn(f, col)) {
+      return false;
+    }
+    let value = f[col];
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      Object.getPrototypeOf(value) === Object.prototype
+    ) {
+      const ops = Object.keys(value);
+      if (ops.length !== 1 || ops[0] !== "$eq") {
+        return false;
+      }
+      value = (value as { $eq: unknown }).$eq;
+    }
+    const t = typeof value;
+    if (t !== "string" && t !== "number" && t !== "bigint" && t !== "boolean") {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**

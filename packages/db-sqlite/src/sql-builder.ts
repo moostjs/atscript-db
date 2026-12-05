@@ -51,7 +51,7 @@ export { toSqlValue as toSqliteValue };
 // ── SQLite identifier quoting ────────────────────────────────────────────────
 
 export function esc(name: string): string {
-  return name.replace(/"/g, '""');
+  return name.includes('"') ? name.replace(/"/g, '""') : name;
 }
 
 // ── SQLite dialect ───────────────────────────────────────────────────────────

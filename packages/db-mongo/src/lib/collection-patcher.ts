@@ -252,6 +252,26 @@ export class CollectionPatcher {
     this.filterObj = {
       _id: this.collection.prepareId(this.payload._id),
     };
+    const { updateFilter, updateOptions } = this.prepareUpdate();
+    return {
+      toArgs: (): [Filter<any>, UpdateFilter<any> | Document[], UpdateOptions] => [
+        this.filterObj,
+        updateFilter,
+        updateOptions,
+      ],
+      filter: this.filterObj,
+      updateFilter,
+      updateOptions,
+    };
+  }
+
+  /**
+   * The update half of {@link preparePatch}: the pipeline and its options,
+   * without the `_id` filter — for a caller that targets the document by a
+   * filter of its own (the adapter's patch paths).
+   * @since 0.1.215
+   */
+  public prepareUpdate(): { updateFilter: Document[]; updateOptions: UpdateOptions } {
     this.flattenPayload(this.payload);
     // Apply pre-separated field ops as aggregation expressions
     if (this.ops?.inc) {
@@ -264,17 +284,7 @@ export class CollectionPatcher {
         this._set(key, this._fieldOpExpr(key, "mul", this.ops.mul[key]!));
       }
     }
-    const updateFilter = this.updatePipeline;
-    return {
-      toArgs: (): [Filter<any>, UpdateFilter<any> | Document[], UpdateOptions] => [
-        this.filterObj,
-        updateFilter,
-        this.optionsObj,
-      ],
-      filter: this.filterObj,
-      updateFilter: updateFilter,
-      updateOptions: this.optionsObj,
-    };
+    return { updateFilter: this.updatePipeline, updateOptions: this.optionsObj };
   }
 
   // ---------------------------------------------------------------------------

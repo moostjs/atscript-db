@@ -90,6 +90,8 @@ import {
   orFragment,
   searchRankOrder,
   buildKeyViolationCount,
+  InsertSqlCache,
+  isExactKeyFilter,
   writeLimitWhere,
   unquoteSqlStringLiteral,
   viewNumberReadsText,
@@ -103,8 +105,6 @@ import {
   buildDropView,
   buildRefreshView,
   buildDelete,
-  buildInsert,
-  buildInsertMany,
   buildSelect,
   buildUpdate,
   buildAggregateSelect,
@@ -469,6 +469,8 @@ export class PostgresAdapter extends BaseDbAdapter {
   private _txExec?: { conn: TPgConnection; exec: TPgExecutor };
 
   // ── Per-table memos (the table metadata is built once per readable) ────
+  /** Single-row INSERT text per column list (one table per adapter). */
+  private readonly _insertSql = new InsertSqlCache(pgDialect);
   private _pkColumnsMemo?: { src: readonly string[]; cols: string[]; returning: string };
   private _replaceColumnsMemo?: {
     src: readonly TDbFieldMeta[];
@@ -912,7 +914,7 @@ export class PostgresAdapter extends BaseDbAdapter {
   // ── CRUD: Insert ──────────────────────────────────────────────────────────
 
   async insertOne(data: Record<string, unknown>): Promise<TDbInsertResult> {
-    const insert = buildInsert(this.resolveTableName(), data);
+    const insert = this._insertSql.build(this.resolveTableName(), data);
     // RETURNING the PK fields
     const sql = insert.sql + this._pk().returning;
     const params = insert.params;
@@ -945,7 +947,7 @@ export class PostgresAdapter extends BaseDbAdapter {
       const allIds: unknown[] = [];
 
       for (const batch of batches) {
-        const insert = buildInsertMany(tableName, batch, columns);
+        const insert = this._insertSql.buildMany(tableName, batch, columns);
         const sql = insert.sql + returningSuffix;
         const params = insert.params;
         this._log(sql, params);
@@ -1012,7 +1014,7 @@ export class PostgresAdapter extends BaseDbAdapter {
       const slots: TDbInsertIgnoreSlot[] = [];
 
       for (const batch of batches) {
-        const insert = buildInsertMany(tableName, batch, columns);
+        const insert = this._insertSql.buildMany(tableName, batch, columns);
         const sql = `${insert.sql} ON CONFLICT DO NOTHING${returningSuffix}`;
         // The savepoint lets an ambiguous chunk be undone and redone row by row.
         const savepoint = needsSavepoint(batch);
@@ -1041,7 +1043,7 @@ export class PostgresAdapter extends BaseDbAdapter {
         // (Only a savepointed chunk gets here — a one-row mapping is exact.)
         await this._exec().run(`ROLLBACK TO SAVEPOINT ${IGNORE_SAVEPOINT}`);
         for (const row of batch) {
-          const single = buildInsert(tableName, row);
+          const single = this._insertSql.build(tableName, row);
           const rowSql = `${single.sql} ON CONFLICT DO NOTHING${returningSuffix}`;
           this._log(rowSql, single.params);
           const rowResult = await this._wrapConstraintError(() =>
@@ -1237,46 +1239,6 @@ export class PostgresAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Whether `filter` pins at most one row by itself: a plain object holding
-   * exactly the primary-key columns, each equal to a scalar (`{ id: 5 }` or
-   * `{ id: { $eq: 5 } }`) — what the core sends for a by-id write. Such a
-   * filter needs no `LIMIT 1` re-keying subquery: the outer predicate is the
-   * PK equality either way.
-   */
-  private _isExactPkFilter(filter: FilterExpr): boolean {
-    const pk = this._pk().cols;
-    if (pk.length === 0 || typeof filter !== "object" || filter === null || Array.isArray(filter)) {
-      return false;
-    }
-    const f = filter as Record<string, unknown>;
-    if (Object.keys(f).length !== pk.length) {
-      return false;
-    }
-    for (const col of pk) {
-      if (!Object.hasOwn(f, col)) {
-        return false;
-      }
-      let value = f[col];
-      if (
-        typeof value === "object" &&
-        value !== null &&
-        Object.getPrototypeOf(value) === Object.prototype
-      ) {
-        const ops = Object.keys(value);
-        if (ops.length !== 1 || ops[0] !== "$eq") {
-          return false;
-        }
-        value = (value as { $eq: unknown }).$eq;
-      }
-      const t = typeof value;
-      if (t !== "string" && t !== "number" && t !== "bigint" && t !== "boolean") {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  /**
    * The predicate that narrows a single-row UPDATE/DELETE to the first row
    * matching `whereSql`: `<key> <op> (SELECT <cols> … LIMIT 1)`. Single-col
    * PKs use `<col> = (SELECT <col> …)`; composite PKs the row-constructor form
@@ -1311,7 +1273,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     // An exact primary-key filter already pins one row: no subquery.
     const where = buildWhere(filter);
     const tableName = this.resolveTableName();
-    const limitedWhere = this._isExactPkFilter(filter)
+    const limitedWhere = isExactKeyFilter(filter, this._pk().cols)
       ? where
       : {
           sql: this._limitOnePredicate(quoteTableName(tableName), where.sql),
@@ -1422,7 +1384,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     // `DELETE … WHERE <filter>` would. An exact primary-key filter already
     // pins one row: a plain `DELETE … WHERE <pk> = ?`.
     const where = buildWhere(filter);
-    if (this._isExactPkFilter(filter)) {
+    if (isExactKeyFilter(filter, this._pk().cols)) {
       return this._deleteWhere(where);
     }
     const quotedTable = quoteTableName(this.resolveTableName());
