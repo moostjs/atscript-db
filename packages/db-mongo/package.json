@@ -1,6 +1,6 @@
 {
   "name": "@atscript/db-mongo",
-  "version": "0.1.218",
+  "version": "0.1.219",
   "description": "Mongodb plugin for atscript.",
   "keywords": [
     "atscript",
