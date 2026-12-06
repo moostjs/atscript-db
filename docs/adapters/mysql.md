@@ -52,7 +52,7 @@ const driver = new Mysql2Driver({
 });
 
 // Pre-created mysql2/promise Pool instance — the driver passes its row
-// parsing with every query (since 0.1.209; see Driver Type Casting)
+// parsing with every query (see Driver Type Casting)
 import mysql from "mysql2/promise";
 const pool = mysql.createPool({ host: "localhost", database: "mydb" });
 const driver = new Mysql2Driver(pool);
@@ -60,11 +60,11 @@ const driver = new Mysql2Driver(pool);
 
 ### View reads skip unused joins {#view-join-pruning}
 
-Since 0.1.153 a read of a managed view skips the `left` joins it does not need — MySQL never removes an unused outer join on its own, so a view's `COUNT(*)` otherwise probes every joined table per row. See [Unused joins are skipped](/views/querying-views#performance-unused-joins-are-skipped) for the rules; opt out with `new MysqlAdapter(driver, { viewJoinPruning: false })` or `createAdapter(uri, { viewJoinPruning: false })`.
+A read of a managed view skips the `left` joins it does not need — MySQL never removes an unused outer join on its own, so a view's `COUNT(*)` otherwise probes every joined table per row. See [Unused joins are skipped](/views/querying-views#performance-unused-joins-are-skipped) for the rules; opt out with `new MysqlAdapter(driver, { viewJoinPruning: false })` or `createAdapter(uri, { viewJoinPruning: false })`.
 
 ### Strict mode per session {#strict-mode}
 
-Since 0.1.148 the driver appends `STRICT_TRANS_TABLES` to the session `sql_mode` of every connection its pool opens (the server's own modes stay; a session that already has `STRICT_TRANS_TABLES` or `STRICT_ALL_TABLES` is left alone). A server with a non-strict default — Amazon RDS for MySQL defaults to `NO_ENGINE_SUBSTITUTION` — therefore rejects a missing `NOT NULL` value, an out-of-range number and an over-long string, in plain inserts and in [ignore mode](#insert-ignore) alike, instead of storing a coerced default. Pass `strictMode: false` as the second argument to keep the server's `sql_mode`:
+The driver appends `STRICT_TRANS_TABLES` to the session `sql_mode` of every connection its pool opens (the server's own modes stay; a session that already has `STRICT_TRANS_TABLES` or `STRICT_ALL_TABLES` is left alone). A server with a non-strict default — Amazon RDS for MySQL defaults to `NO_ENGINE_SUBSTITUTION` — therefore rejects a missing `NOT NULL` value, an out-of-range number and an over-long string, in plain inserts and in [ignore mode](#insert-ignore) alike, instead of storing a coerced default. Pass `strictMode: false` as the second argument to keep the server's `sql_mode`:
 
 ```typescript
 const driver = new Mysql2Driver("mysql://root:pass@localhost:3306/mydb", { strictMode: false });
@@ -96,14 +96,14 @@ To use MySQL-specific annotations (`@db.mysql.*`), register the plugin in your A
 ```typescript
 import ts from "@atscript/typescript";
 import { dbPlugin } from "@atscript/db/plugin";
-import mysql from "@atscript/db-mysql/plugin";
+import { MysqlPlugin } from "@atscript/db-mysql/plugin";
 
 export default {
-  plugins: [ts(), dbPlugin(), mysql()],
+  plugins: [ts(), dbPlugin(), MysqlPlugin()],
 };
 ```
 
-`dbPlugin()` is **required** — it registers all portable `@db.*` annotations. The MySQL plugin (`mysql()`) is optional and only needed if you use `@db.mysql.engine`, `@db.mysql.charset`, `@db.mysql.collate`, `@db.mysql.unsigned`, `@db.mysql.type`, or `@db.mysql.onUpdate`. See [Setup](/guide/setup) for full configuration details.
+`dbPlugin()` is **required** — it registers all portable `@db.*` annotations. The MySQL plugin (`MysqlPlugin()`) is optional and only needed if you use `@db.mysql.engine`, `@db.mysql.charset`, `@db.mysql.collate`, `@db.mysql.unsigned`, `@db.mysql.type`, or `@db.mysql.onUpdate`. See [Setup](/guide/setup) for full configuration details.
 
 ## MySQL-Specific Annotations
 
@@ -166,8 +166,8 @@ The editor completes the common engines and character sets, but the lists are no
 | `long`                                | `BIGINT`                                  | `AUTO_INCREMENT` with `@db.default.increment`; `BIGINT UNSIGNED` with `@db.mysql.unsigned`                                                                    |
 | Nested objects                        | Flattened `__` columns                    | `address.city` becomes `address__city`                                                                                                                        |
 | `T \| null`                           | The column of `T`, nullable               | Unions of objects are flattened; see [Nullable and Union Fields](/api/storage#unions)                                                                         |
-| `@db.json`                            | `JSON`                                    | Stored as a single JSON column; descendant paths are not queryable (400 since 0.1.128)                                                                        |
-| Arrays                                | `JSON`                                    | Same — select the column as a whole; filters accept only `$exists` (since 0.1.132)                                                                            |
+| `@db.json`                            | `JSON`                                    | Stored as a single JSON column; descendant paths are not queryable (400)                                                                                      |
+| Arrays                                | `JSON`                                    | Same — select the column as a whole; filters accept only `$exists`                                                                                            |
 | `@db.default.uuid`                    | `CHAR(36)`                                | Generated client-side via `crypto.randomUUID()`; `VARCHAR(N)` with `@expect.maxLength` — see [uuid columns](#uuid-columns)                                    |
 | `@db.search.vector`                   | `VECTOR(N)`                               | On MySQL 9 and later and on every MariaDB server; `JSON` on MySQL 8 — see [Vector Support](#vector-support-mysql-9-0)                                         |
 | `db.geoPoint`                         | `POINT SRID 4326`                         | Native geographic point. See [Geo Search](/search/geo-search)                                                                                                 |
@@ -176,9 +176,9 @@ To filter, sort or group by a leaf inside a `@db.json` column, expose it as a [t
 
 ### Exact numbers: `decimal` and `long` {#exact-numbers}
 
-Both are strings in JS and exact on MySQL ([the shared rules](/api/tables#exact-numbers)). Since 0.1.209:
+Both are strings in JS and exact on MySQL ([the shared rules](/api/tables#exact-numbers)):
 
-- **A `decimal` reads mysql2's own text**, at the column's scale: `"12.50"` written to a `DECIMAL(10,2)` reads `"12.50"`. Every digit is kept — `DECIMAL` is no longer read through a JS number (which rounded past 15 significant digits). An `avg` reads with MySQL's scale (`"2.0000"`); compare decimals by value, not as strings.
+- **A `decimal` reads mysql2's own text**, at the column's scale: `"12.50"` written to a `DECIMAL(10,2)` reads `"12.50"`. Every digit is kept — `DECIMAL` is not read through a JS number (which would round past 15 significant digits). An `avg` reads with MySQL's scale (`"2.0000"`); compare decimals by value, not as strings.
 - **A `long` is a `BIGINT`**, exact over the whole 64-bit range; `sum` is exact (a `DECIMAL`) and `avg` is a decimal. Generated `AUTO_INCREMENT` ids of a long key read as text, exact past 2^53, multi-row inserts included.
 - **Comparands are bound by value.** MySQL compares a quoted string with a `DECIMAL` or `BIGINT` as a double, which would match a 20-digit decimal's or a large long's neighbours. A decimal is therefore sent as an exact numeric literal (`amount > 12345678901234567.88`, built only from a validated plain number) and a long as an unquoted integer — in filters, `$in`, writes and [`$having`](/api/aggregation#decimal-aggregates).
 - **A `number` stays a JS number**: a `number` column stored as `DECIMAL` (`@db.column.precision`, a `@db.mysql.type` override), a view's `number` column and a `number` aggregate (a `sum` of integers is a `DECIMAL`) are converted from the text; other `number` columns are read as mysql2 returns them.
@@ -187,26 +187,16 @@ Both are strings in JS and exact on MySQL ([the shared rules](/api/tables#exact-
 
 A string field with `@db.default.uuid` is `CHAR(36)` — as a primary key, a unique key or a plain column — and so is every `@db.rel.FK` column that references it (composite keys and `@db.rel.via` junction keys included). `@expect.maxLength` makes it `VARCHAR(N)`, and `@db.mysql.type` overrides both.
 
-Before 0.1.170 these columns were `VARCHAR(255)`. The next schema sync changes an existing one to `CHAR(36)` in place, together with the foreign-key columns that reference it:
+A schema sync that changes the type of such a key column (adding or removing `@expect.maxLength`, say) changes it in place, together with the foreign-key columns that reference it:
 
 - The foreign keys over a changing column are dropped first and re-created after, with their names and `ON DELETE` / `ON UPDATE` rules. They are re-created also when the change fails. A constraint that cannot be re-created makes the sync fail, and the error names it with the `ALTER TABLE … ADD CONSTRAINT` statement that restores it.
 - While a foreign key is dropped, writes to the referencing table are not checked against the key, and the rows written meanwhile are not checked when it is re-created. Sync while the tables are not being written, or check those rows afterwards.
-- When a foreign key would not fit the new type — its other column is not changed by the sync, say a table outside it — nothing is dropped, and MySQL refuses the change as before.
+- When a foreign key would not fit the new type — its other column is not changed by the sync, say a table outside it — nothing is dropped, and MySQL refuses the change.
 - MySQL rebuilds each table whose columns change, so writes to a large table wait until its rebuild is done. Re-creating the foreign keys rebuilds nothing.
 - Once a column is `CHAR(36)`, a write of a longer value into it fails (under strict mode, the driver's default).
-- A stored value longer than 36 characters fails the sync of that table: the entry is an `error`, and no value is cut. Shorten or remove such values and sync again, or keep the earlier type.
-- The earlier type is kept by declaring it:
+- A stored value longer than the new type allows fails the sync of that table: the entry is an `error`, and no value is cut. Shorten or remove such values and sync again.
 
-  ```atscript
-  @meta.id
-  @db.default.uuid
-  @db.mysql.type 'VARCHAR(255)'
-  id: string
-  ```
-
-  A foreign-key column takes the referenced column's type, so it stays `VARCHAR(255)` as well.
-
-`CHAR` drops trailing spaces: a stored id that ends in spaces loses them in the change, and two ids that differ only in trailing spaces collide in a unique key or the primary key, failing the sync of that table.
+`CHAR` drops trailing spaces: a stored id that ends in spaces loses them in a change to `CHAR(36)`, and two ids that differ only in trailing spaces collide in a unique key or the primary key, failing the sync of that table.
 
 ### Foreign keys over string columns {#string-foreign-keys}
 
@@ -240,6 +230,8 @@ export interface Article {
 ```
 
 The referenced side is known from the tables of the `DbSpace`: sync the referencing and the referenced tables together (schema sync of all your models does). Creating tables one by one with `ensureTable()` needs every table registered first — call `getTable()` for each before the first `ensureTable()`.
+
+When a string field gains its first reference, schema sync changes its `TEXT` column to `VARCHAR(255)` (`VARCHAR(N)` with `@expect.maxLength`) in place. Under the [strict conversions](#strict-conversions) that change fails while a stored value is longer than the new length: declare a large enough `@expect.maxLength` on the field first.
 
 When the last reference goes — the `@db.rel.FK` is removed, or the referencing table is — the column maps back to `TEXT`: schema sync drops the constraint (or the table) first, changes the column, and re-creates its indexes with the `(255)` prefix. Dropping a foreign key also drops the index MySQL created for it. MySQL also requires an index on the referenced column — make it the primary key or give it `@db.index.unique` — and a key longer than 768 characters (`@expect.maxLength` above that on `utf8mb4`) gets a prefix index and cannot be referenced.
 
@@ -311,7 +303,7 @@ SELECT * FROM `articles`
 WHERE `published` = ? AND MATCH(`title`, `body`) AGAINST(? IN NATURAL LANGUAGE MODE)
 ```
 
-`@db.index.fulltext.match "all"` (since 0.1.168) searches `IN BOOLEAN MODE` with every word required (`+word`; a `"phrase"` stays one required phrase; `word*` stays a required prefix, whatever its length). The text is split into words as InnoDB's full-text parser splits it: a word is a run of letters, numbers (`²` and `½` too), combining marks and `_`, and every other character — punctuation, apostrophes, the user's own boolean operators — separates words, so `the, quick` searches `the` and `quick`, and `O'Brien` searches `O` and `Brien`. MySQL's character table for this dates from Unicode 5.0 and covers only the Basic Multilingual Plane: characters outside it (emoji, `𝐀`) and characters added to Unicode later separate words too. Words shorter than 3 characters and InnoDB's default stop words (`the`, `is`, `on`, …) stay optional, because the server does not index them (a phrase made only of such words too); with a larger `innodb_ft_min_token_size` or a custom stop-word list a required word the server skips can still make the search match nothing. `@db.index.fulltext.language` has no effect: `FULLTEXT` has no per-index language, and schema sync logs a warning. See [Language and term matching](/search/#language-and-match).
+`@db.index.fulltext.match "all"` searches `IN BOOLEAN MODE` with every word required (`+word`; a `"phrase"` stays one required phrase; `word*` stays a required prefix, whatever its length). The text is split into words as InnoDB's full-text parser splits it: a word is a run of letters, numbers (`²` and `½` too), combining marks and `_`, and every other character — punctuation, apostrophes, the user's own boolean operators — separates words, so `the, quick` searches `the` and `quick`, and `O'Brien` searches `O` and `Brien`. MySQL's character table for this dates from Unicode 5.0 and covers only the Basic Multilingual Plane: characters outside it (emoji, `𝐀`) and characters added to Unicode later separate words too. Words shorter than 3 characters and InnoDB's default stop words (`the`, `is`, `on`, …) stay optional, because the server does not index them (a phrase made only of such words too); with a larger `innodb_ft_min_token_size` or a custom stop-word list a required word the server skips can still make the search match nothing. `@db.index.fulltext.language` has no effect: `FULLTEXT` has no per-index language, and schema sync logs a warning. See [Language and term matching](/search/#language-and-match).
 
 **Integer members** cannot live in a FULLTEXT index (MySQL error 1283) and are left out of it; they are matched by exact number instead. A text-only search keeps the shape above (MySQL's relevance order applies). When the whole search term is a whole number and the table has a primary key, the adapter combines each arm's access path as a primary-key set, because an `OR` next to `MATCH` would force a full scan:
 
@@ -323,7 +315,7 @@ WHERE `id` IN (SELECT `id` FROM (
 ) AS `_atscript_search`)
 ```
 
-A composite key uses a row-value `IN`; a table without a primary key falls back to a plain `OR`. Without a `$sort` the result is ordered explicitly (since 0.1.165): exact-number hits first, then `MATCH … AGAINST` relevance, then the primary key — also in the `UNION` form, which had no relevance order before. With `$rank: false` (since 0.1.175) `MATCH` only filters and the order is the primary key — see [Unranked search](/search/#unranked). `getSearchIndexes()` lists the index under its declared name (the `atscript__fulltext__<name>` key is an alias). An index of integer members only creates no FULLTEXT index. See [Text Search — Integer fields](/search/#integer-fields-exact-number-match).
+A composite key uses a row-value `IN`; a table without a primary key falls back to a plain `OR`. Without a `$sort` the result is ordered explicitly: exact-number hits first, then `MATCH … AGAINST` relevance, then the primary key — also in the `UNION` form, which had no relevance order before. With `$rank: false` `MATCH` only filters and the order is the primary key — see [Unranked search](/search/#unranked). `getSearchIndexes()` lists the index under its declared name (the `atscript__fulltext__<name>` key is an alias). An index of integer members only creates no FULLTEXT index. See [Text Search — Integer fields](/search/#integer-fields-exact-number-match).
 
 ::: info FULLTEXT column ordering
 MySQL FULLTEXT indexes do not support explicit column ordering. Atscript omits the ASC/DESC modifiers for FULLTEXT index fields automatically.
@@ -348,7 +340,7 @@ What a `@db.search.vector` field does on each server:
 - **Writes.** The adapter sends a vector as JSON text. A `VECTOR` column holds binary float32 values and takes text only through a conversion function (`STRING_TO_VECTOR()` on MySQL, `VEC_FromText()` on MariaDB), which the adapter does not call, so a vector cannot be stored in a `VECTOR(N)` column.
 - **Distance functions.** MySQL's only vector distance function, `DISTANCE()`, is available on MySQL HeatWave on OCI and MySQL AI, not in the Community or Commercial servers. MariaDB has `VEC_DISTANCE_EUCLIDEAN()` and `VEC_DISTANCE_COSINE()`, and no dot-product distance.
 - **`isVectorSearchable()`** reports `true` on MySQL 9 and later and on MariaDB, once the adapter has read the version (at schema sync or the first search), although the search fails there.
-- **`dotProduct`** indexes are refused with `DbError("INVALID_QUERY")` (HTTP 400) before any query runs, on MySQL 9 and later and on MariaDB (since 0.1.183).
+- **`dotProduct`** indexes are refused with `DbError("INVALID_QUERY")` (HTTP 400) before any query runs, on MySQL 9 and later and on MariaDB.
 - **Storing embeddings without searching them:** declare the field `number[]` without `@db.search.vector`. It is a `JSON` column on every server.
 
 ## In-Place Column Modification
@@ -361,18 +353,18 @@ ALTER TABLE `users` MODIFY COLUMN `age` INT UNSIGNED NOT NULL
 
 This means most schema changes do not require full table recreation. You only need `@db.sync.method 'recreate'` for rare structural changes that MySQL cannot handle in-place (e.g., reordering primary key columns).
 
-### Conversions are strict (since 0.1.140) {#strict-conversions}
+### Conversions are strict {#strict-conversions}
 
 Schema sync runs the statements that convert stored values — `MODIFY COLUMN`, the `NULL` backfill before `NOT NULL`, the primary-key rebuild and the `@db.sync.method 'recreate'` copy — with `STRICT_ALL_TABLES` added to the session `sql_mode`, and restores the session's previous mode afterwards. A value that does not convert fails the sync as an `error` entry and the table keeps its data:
 
 - changing `code: string` to `code: number` fails on a stored `'abc'`;
 - lowering `@expect.maxLength` below a stored value fails with `Data too long`.
 
-A number column that becomes a `TIMESTAMP` / `DATETIME` (a field gaining `@db.default.now`, such as `number.timestamp` → `number.timestamp.created`) — or the text column an earlier version created for a `number.timestamp.created | null` — holds epoch milliseconds, which `MODIFY COLUMN` would read as `YYYYMMDDhhmmss`. Since 0.1.155 the sync converts it through a temporary column instead: each value becomes the UTC datetime the adapter writes for it (in a text column, a value that is not a number is read as a datetime, as `MODIFY COLUMN` would) (milliseconds dropped unless the column has fractional seconds), the old column is dropped and the new one takes its name and position. A value the type cannot hold (a `TIMESTAMP` before 1970-01-01 00:00:01 or after 2038-01-19 UTC), or a drop the engine refuses (a foreign key on the column, a unique index it would leave with duplicates), fails the sync with the old column kept. A column that is part of the primary key before and after the sync is not converted: the table's sync fails before any DDL — convert it manually. A column entering or leaving the key in the same sync is converted (before the key swap / after it).
+A number or text column that becomes a `TIMESTAMP` / `DATETIME` (a field gaining `@db.default.now`, such as `number.timestamp` → `number.timestamp.created`) holds epoch milliseconds, which `MODIFY COLUMN` would read as `YYYYMMDDhhmmss`. The sync converts it through a temporary column instead: each value becomes the UTC datetime the adapter writes for it (in a text column, a value that is not a number is read as a datetime, as `MODIFY COLUMN` would) (milliseconds dropped unless the column has fractional seconds), the old column is dropped and the new one takes its name and position. A value the type cannot hold (a `TIMESTAMP` before 1970-01-01 00:00:01 or after 2038-01-19 UTC), or a drop the engine refuses (a foreign key on the column, a unique index it would leave with duplicates), fails the sync with the old column kept. A column that is part of the primary key before and after the sync is not converted: the table's sync fails before any DDL — convert it manually. A column entering or leaving the key in the same sync is converted (before the key swap / after it).
 
-Before 0.1.140 this depended on the server. A server whose `sql_mode` is not strict — Amazon RDS for MySQL defaults to `NO_ENGINE_SUBSTITUTION` — coerced `'abc'` to `0` and truncated text, and the sync reported success. Clean or migrate such values before changing the type. Your application's own connections are strict too since 0.1.148 ([Strict mode per session](#strict-mode)); with `strictMode: false` they keep the server's `sql_mode`.
+This does not depend on the server: on a server whose `sql_mode` is not strict — Amazon RDS for MySQL defaults to `NO_ENGINE_SUBSTITUTION` — the sync fails the same way. Clean or migrate such values before changing the type. Your application's own connections are strict too ([Strict mode per session](#strict-mode)); with `strictMode: false` they keep the server's `sql_mode`.
 
-### Column definitions (since 0.1.128)
+### Column definitions
 
 `CREATE TABLE`, `ADD COLUMN` and `MODIFY COLUMN` all render a column through one definition builder, so a `MODIFY` never silently resets an attribute it did not mention:
 
@@ -391,12 +383,14 @@ Under `explicit_defaults_for_timestamp = OFF` a required `TIMESTAMP` column with
 `Mysql2Driver` installs a custom `typeCast` and a few pool defaults so query results are predictable JS values, not driver-default strings:
 
 - **`TIMESTAMP` / `DATETIME` → `number`** (epoch milliseconds). Reads parse the UTC datetime string back to a number, fractional seconds included; writes accept epoch ms and emit `'YYYY-MM-DD HH:MM:SS'`, plus `.fff` on a column with fractional seconds (see below).
-- **`DECIMAL` / `NEWDECIMAL` → their exact text** (since 0.1.209, whatever a pool's `decimalNumbers`; a `number` before, which rounded past 15 significant digits). See [Exact numbers](#exact-numbers).
+- **`DECIMAL` / `NEWDECIMAL` → their exact text** (whatever a pool's `decimalNumbers`). See [Exact numbers](#exact-numbers).
 - **`timezone: '+00:00'`** is set on the pool so all timestamp operations are UTC.
-- **`jsonStrings: true`** (since 0.1.155, and the same in the `typeCast`) — `JSON` columns come back as text, as on MariaDB, and atscript-db parses them, so a JSON value that is a string stays a string. Since 0.1.177 the read no longer makes mysql2 print its `JSON column … is interpreted as BINARY` console warning for JSON read through a view column or a JSON expression.
+- **`jsonStrings: true`** (and the same in the `typeCast`) — `JSON` columns come back as text, as on MariaDB, and atscript-db parses them, so a JSON value that is a string stays a string. The read does not make mysql2 print its `JSON column … is interpreted as BINARY` console warning for JSON read through a view column or a JSON expression.
 - **`supportBigNumbers: true`**, **`bigNumberStrings: false`** — `BIGINT` values within `Number.MAX_SAFE_INTEGER` come back as `number`; out-of-range values come back as **`string`** (preserves full precision without truncation). Counts and ids stay numbers, and a `long` field reads as its text either way. For exact 64-bit values in your model, declare `long` rather than a `number`.
 
-If you pre-create your own `mysql2/promise` `Pool` and pass it to `Mysql2Driver`, the driver passes its `typeCast` and `supportBigNumbers: true` with every query (since 0.1.209) — mysql2 takes both per query over the pool's own settings — so rows read as above: a `long` beyond 2^53 is never rounded, a `DECIMAL` never becomes a float, JSON is text. Keep the pool's `bigNumberStrings` off, so counts and ids read as numbers. (Before 0.1.209 a pre-created pool kept its own row parsing.)
+If you pre-create your own `mysql2/promise` `Pool` and pass it to `Mysql2Driver`, the driver passes its `typeCast` and `supportBigNumbers: true` with every query — mysql2 takes both per query over the pool's own settings — so rows read as above: a `long` beyond 2^53 is never rounded, a `DECIMAL` never becomes a float, JSON is text. Keep the pool's `bigNumberStrings` off, so counts and ids read as numbers.
+
+A custom `TMysqlDriver` receives a `long` parameter as a `bigint` and a `decimal` parameter as an object with `toSqlString()`, the exact numeric literal, in filters, `$in`, `$having` and writes. mysql2's `query()` inlines both; a driver built on `execute()` or on another client must render them itself.
 
 For a last-modified time use `number.timestamp.updated` (or [`@db.onUpdate.now`](/api/defaults#on-update)): atscript-db writes the time in every update it runs, as on the other adapters, and the column gets no `ON UPDATE` clause. Add `@db.mysql.onUpdate "CURRENT_TIMESTAMP"` when updates made outside atscript-db (raw SQL) must set it too — MySQL then also sets it itself whenever a row's values change, an explicit value in the statement winning:
 
@@ -434,7 +428,7 @@ MySQL InnoDB enforces foreign key constraints natively. The adapter manages FK l
 1. **Before column operations**: Existing FK constraints are dropped to unblock `ALTER TABLE` operations that would otherwise fail due to FK dependencies
 2. **After column sync**: FK constraints are re-added based on the current schema definition
 
-Since 0.1.128 tables are synced parents-first, a foreign-key cycle is created with its inline constraints deferred to the FK pass, removed tables are dropped children-first (`FOREIGN_KEY_CHECKS=0` on a dedicated connection — the same connection `recreateTable` now uses for its whole copy-and-swap), and a removed table that an **unmanaged** table still references is reported as an `error` entry instead of being dropped underneath the constraint. If restoring `FOREIGN_KEY_CHECKS=1` fails after a drop, that connection is closed instead of returned to the pool (since 0.1.178), so no later query runs on it with the checks off. `Mysql2Driver` closes it; a custom driver's connection without `destroy()` can only be released. Since 0.1.180 the same holds for every schema step that changes a session setting: the `sql_mode` restore after a column change or a recreate, and the foreign-key-checks restore after a recreate or after foreign keys are re-created for a type change. When the step and the restore both fail, the step's error is the one thrown. Inside a transaction the step runs on the transaction's connection, which is closed when the transaction ends.
+Tables are synced parents-first, a foreign-key cycle is created with its inline constraints deferred to the FK pass, removed tables are dropped children-first (`FOREIGN_KEY_CHECKS=0` on a dedicated connection — the same connection `recreateTable` uses for its whole copy-and-swap), and a removed table that an **unmanaged** table still references is reported as an `error` entry instead of being dropped underneath the constraint. If restoring `FOREIGN_KEY_CHECKS=1` fails after a drop, that connection is closed instead of returned to the pool, so no later query runs on it with the checks off. `Mysql2Driver` closes it; a custom driver's connection without `destroy()` can only be released. The same holds for every schema step that changes a session setting: the `sql_mode` restore after a column change or a recreate, and the foreign-key-checks restore after a recreate or after foreign keys are re-created for a type change. When the step and the restore both fail, the step's error is the one thrown. Inside a transaction the step runs on the transaction's connection, which is closed when the transaction ends.
 
 Standalone FK sync is available via `syncForeignKeys()`, which reconciles existing FK constraints against the desired schema — dropping stale constraints and adding missing ones.
 
@@ -453,11 +447,11 @@ The `insertMany` method uses multi-row `INSERT INTO ... VALUES (...), (...)` for
 const result = await table.insertMany(largeDataset);
 ```
 
-All rows within a batch insert are wrapped in a transaction for atomicity. The column list is the union of every row's fields, and a row that omits a column gets its `DEFAULT` — up to 0.1.131 columns absent from the first row were dropped from the whole batch (see [Insert Many](/api/crud#insert-many)).
+All rows within a batch insert are wrapped in a transaction for atomicity. The column list is the union of every row's fields, and a row that omits a column gets its `DEFAULT` (see [Insert Many](/api/crud#insert-many)).
 
 ## Calendar Buckets {#calendar-buckets}
 
-[Calendar buckets](/api/calendar-buckets) (since 0.1.132) convert timestamps with `CONVERT_TZ`, which needs two things from the server for zones other than UTC:
+[Calendar buckets](/api/calendar-buckets) convert timestamps with `CONVERT_TZ`, which needs two things from the server for zones other than UTC:
 
 - **Time zone tables.** MySQL ships them empty. Load them from the system zoneinfo, and reload after tzdata updates:
 
@@ -487,9 +481,9 @@ Some distributions ship "slim" zoneinfo files that describe DST after 2037 with 
 
 Managed [views](/views/) are created with `CREATE OR REPLACE VIEW`. MySQL has no materialized views: `@db.view.materialized` creates a plain view, always live, and [`refresh()`](/views/querying-views#refreshing-materialized-views) does nothing.
 
-A view whose entry or join target lives in a `@db.schema` (another database) reads it as `` `schema`.`table` `` (since 0.1.205), and sync drops removed views and tables in their own database.
+A view whose entry or join target lives in a `@db.schema` (another database) reads it as `` `schema`.`table` ``, and sync drops removed views and tables in their own database.
 
-Since 0.1.147 a [first-row join](/views/#first-row-joins) renders as a correlated scalar subquery in the join's `ON` (no window functions):
+A [first-row join](/views/#first-row-joins) renders as a correlated scalar subquery in the join's `ON` (no window functions):
 
 ```sql
 LEFT JOIN `issues` AS `OldestOpenIssue`
@@ -503,11 +497,11 @@ It runs once per entry row; an index on the condition's join key plus the order 
 
 ## Derived Columns
 
-A [`@db.column.derived`](/api/storage#derived-columns) field (since 0.1.141) is a `GENERATED ALWAYS AS (…) VIRTUAL` column over `JSON_TYPE()` / `JSON_EXTRACT()` of its source (booleans compare the unquoted value to `'true'`; numbers are `+ 0`). A string leaf maps to `VARCHAR(255)` instead of `TEXT` so a plain or unique index over it needs no key prefix; `@db.column.collate` goes between the type and the generated clause. The definition never carries `NOT NULL` or `DEFAULT`, and in-place `MODIFY COLUMN` is never used on it: a changed extraction is `DROP COLUMN` + `ADD COLUMN` (managed indexes dropped first). Introspection reads `INFORMATION_SCHEMA.COLUMNS.EXTRA` (`VIRTUAL GENERATED` / `STORED GENERATED`, MariaDB included); a `recreateTable` copies every column but the generated ones.
+A [`@db.column.derived`](/api/storage#derived-columns) field is a `GENERATED ALWAYS AS (…) VIRTUAL` column over `JSON_TYPE()` / `JSON_EXTRACT()` of its source (booleans compare the unquoted value to `'true'`; numbers are `+ 0`). A string leaf maps to `VARCHAR(255)` instead of `TEXT` so a plain or unique index over it needs no key prefix; `@db.column.collate` goes between the type and the generated clause. The definition never carries `NOT NULL` or `DEFAULT`, and in-place `MODIFY COLUMN` is never used on it: a changed extraction is `DROP COLUMN` + `ADD COLUMN` (managed indexes dropped first). Introspection reads `INFORMATION_SCHEMA.COLUMNS.EXTRA` (`VIRTUAL GENERATED` / `STORED GENERATED`, MariaDB included); a `recreateTable` copies every column but the generated ones.
 
 ## Relational Predicates {#relational-predicates}
 
-[`$some` / `$none` filters](/api/queries#relational-filters) (since 0.1.147) render as correlated `EXISTS (SELECT 1 FROM … WHERE …)` / `NOT EXISTS` subqueries, in reads and in mutation filters.
+[`$some` / `$none` filters](/api/queries#relational-filters) render as correlated `EXISTS (SELECT 1 FROM … WHERE …)` / `NOT EXISTS` subqueries, in reads and in mutation filters.
 
 **Writes that read their own table.** MySQL refuses an `UPDATE` or `DELETE` whose subquery reads the table being changed (error 1093, `ER_UPDATE_TABLE_USED`) — for example `updateMany` on tickets filtered by `parent=$some(status=open)`, a relation from tickets to tickets. When a predicate at any depth reads the statement's own table, the adapter rewrites the statement to
 
@@ -523,10 +517,10 @@ which MySQL materializes first. The rewrite needs a primary key; a table without
 
 `insertMany(rows, { onConflict: "ignore" })` ([CRUD](/api/crud#insert-ignore)) first sends the chunk as ONE optimistic multi-row `INSERT`, so an all-new batch is a single statement per chunk. Only when that `INSERT` hits a duplicate key (errno 1062 / 1586) does the adapter look up the chunk's primary-key and unique-index values with ONE `SELECT`, skip the rows whose key is already stored, and send the survivors as one more multi-row `INSERT`, so dense duplicates cost three statements per chunk (the failed `INSERT`, the `SELECT`, the survivor `INSERT`). Only if the survivor `INSERT` still collides (a concurrent writer, or a collation-equal value) is the chunk **bisected**: each half is retried, recursively, until a single colliding row is skipped. A chunk that mixes rows with and without an explicit auto-increment primary key is cut into consecutive runs of one kind, one statement per run, executed in input order (so an earlier row wins a unique collision, even under a case-insensitive collation), because MySQL reports only the first generated id and an explicit value above the counter moves it; reported ids are always in input order. Generated ids follow the session's `@@auto_increment_increment`: a multi-row statement of generated ids reads it once per call (one extra `SELECT @@auto_increment_increment`) and reports `first + i * increment`. The adapter deliberately does **not** use `INSERT IGNORE` (it downgrades `NOT NULL`, foreign-key and truncation errors to warnings) or `ON DUPLICATE KEY UPDATE` (a no-op update is indistinguishable from an insert in the affected-rows count). Auto-increment values advance for skipped rows (gaps).
 
-- **Inside a caller's transaction (since 0.1.153) the lookup comes first.** A failed duplicate `INSERT` leaves InnoDB's **shared** lock on the stored row until `COMMIT`; if two transactions ignore-insert the same stored row and then update it, each waits for the other's shared lock and one dies with a deadlock. So when the call joins a transaction you opened (`withTransaction` around it), the adapter first runs the key `SELECT` (a non-locking consistent read — no lock on any stored row), then inserts only the missing rows, sorted by primary key, in one `INSERT`: an all-new batch costs two statements there instead of one. Standalone calls keep the optimistic single `INSERT` (their transaction ends with the call, so the lock is gone before anything else runs). A row committed by another transaction after your transaction's snapshot is invisible to the lookup; its `INSERT` collides, the bisect skips it, and that one row keeps the shared lock.
-- **`lockConflicts: true`** ([CRUD](/api/crud#insert-ignore-lock), since 0.1.153) additionally locks the stored rows the lookup found: `SELECT <pk> … WHERE <pk> IN (<found keys>) ORDER BY <pk> FOR UPDATE` — by the unique key instead for a row that collided only on a unique index, one statement per key. Only keys that exist are locked, so InnoDB takes record locks and no gap locks (a `FOR UPDATE` on missing keys would take gap locks, and two inserters of the same new key would then deadlock on insert intention). Concurrent callers doing the same queue on those rows. Two limits: a row that collides only at `INSERT` time (committed after your snapshot) keeps the failed `INSERT`'s shared lock, not an exclusive one; and a row deleted after your snapshot still looks stored to the lookup, so it is reported as a conflict (and its key, now missing, is locked with a gap lock). Lock order is ascending per insert chunk.
-- **Deadlocks and lock wait timeouts** (errno 1213 / 1205) throw `DbError("DEADLOCK" | "LOCK_TIMEOUT")` with `retryable: true` on every write since 0.1.153, and on every statement and `COMMIT` since 0.1.175 (the mysql2 error is the `DbError`'s `cause`) — retry the whole transaction ([Transactions](/api/transactions#retrying)). Since 0.1.178 the same applies to the schema-sync statements that run on a connection of their own (column changes and their backfills, the primary-key rebuild, the `recreate` copy, the JSON column copy) and to the drop of a removed table; a metadata lock held by a long transaction is the usual cause there. Inside `syncSchema` such a failure is the table's `error` entry, and the next run retries.
-- **Locking reads (since 0.1.162):** `{ lock: 'update' | 'share', wait? }` renders `FOR UPDATE` / `FOR SHARE` [`NOWAIT` / `SKIP LOCKED`] (MySQL 8). A NOWAIT failure (errno 3572) throws a retryable `LOCK_TIMEOUT` on the read. `withTransaction(fn, { isolation })` runs `SET TRANSACTION ISOLATION LEVEL …` before `START TRANSACTION`. See [Locking reads](/api/transactions#locking-reads).
+- **Inside a caller's transaction the lookup comes first.** A failed duplicate `INSERT` leaves InnoDB's **shared** lock on the stored row until `COMMIT`; if two transactions ignore-insert the same stored row and then update it, each waits for the other's shared lock and one dies with a deadlock. So when the call joins a transaction you opened (`withTransaction` around it), the adapter first runs the key `SELECT` (a non-locking consistent read — no lock on any stored row), then inserts only the missing rows, sorted by primary key, in one `INSERT`: an all-new batch costs two statements there instead of one. Standalone calls keep the optimistic single `INSERT` (their transaction ends with the call, so the lock is gone before anything else runs). A row committed by another transaction after your transaction's snapshot is invisible to the lookup; its `INSERT` collides, the bisect skips it, and that one row keeps the shared lock.
+- **`lockConflicts: true`** ([CRUD](/api/crud#insert-ignore-lock)) additionally locks the stored rows the lookup found: `SELECT <pk> … WHERE <pk> IN (<found keys>) ORDER BY <pk> FOR UPDATE` — by the unique key instead for a row that collided only on a unique index, one statement per key. Only keys that exist are locked, so InnoDB takes record locks and no gap locks (a `FOR UPDATE` on missing keys would take gap locks, and two inserters of the same new key would then deadlock on insert intention). Concurrent callers doing the same queue on those rows. Two limits: a row that collides only at `INSERT` time (committed after your snapshot) keeps the failed `INSERT`'s shared lock, not an exclusive one; and a row deleted after your snapshot still looks stored to the lookup, so it is reported as a conflict (and its key, now missing, is locked with a gap lock). Lock order is ascending per insert chunk.
+- **Deadlocks and lock wait timeouts** (errno 1213 / 1205) throw `DbError("DEADLOCK" | "LOCK_TIMEOUT")` with `retryable: true` on every statement and `COMMIT` (the mysql2 error is the `DbError`'s `cause`) — retry the whole transaction ([Transactions](/api/transactions#retrying)). The same applies to the schema-sync statements that run on a connection of their own (column changes and their backfills, the primary-key rebuild, the `recreate` copy, the JSON column copy) and to the drop of a removed table; a metadata lock held by a long transaction is the usual cause there. Inside `syncSchema` such a failure is the table's `error` entry, and the next run retries.
+- **Locking reads:** `{ lock: 'update' | 'share', wait? }` renders `FOR UPDATE` / `FOR SHARE` [`NOWAIT` / `SKIP LOCKED`] (MySQL 8). A NOWAIT failure (errno 3572) throws a retryable `LOCK_TIMEOUT` on the read. `withTransaction(fn, { isolation })` runs `SET TRANSACTION ISOLATION LEVEL …` before `START TRANSACTION`. See [Locking reads](/api/transactions#locking-reads).
 - **A generated id that collides is an error, not a conflict.** A duplicate on `PRIMARY` for a row that carried no primary key (a generated id, for instance an exhausted `AUTO_INCREMENT`) is rethrown as `CONFLICT`; it is never silently skipped. Duplicates of an explicit key or a unique index are the ignorable ones.
 - **`NO_AUTO_VALUE_ON_ZERO`.** When the session `sql_mode` contains it, an explicit `0` / `"0"` primary key is a value, not a request for a generated id. The adapter reads `sql_mode` once per call (only when a row carries such a `0`), on the same connection as the inserts.
 - **Strict `sql_mode` is assumed.** Ignore mode — like every write of this adapter — assumes `STRICT_TRANS_TABLES` (the MySQL 8 default) or `STRICT_ALL_TABLES`: a non-strict mode silently coerces a `NOT NULL` violation to the column default instead of failing. `Mysql2Driver` makes every session strict by default ([Strict mode per session](#strict-mode)), so the assumption holds. Only when you opt out with `strictMode: false` (or use another driver) and the adapter has a logger does it warn once per driver — at the first schema operation or insert-ignore — if the session `sql_mode` lacks a strict mode.
@@ -539,8 +533,9 @@ which MySQL materializes first. The rewrite needs a primary key; a table without
 - **`AUTO_INCREMENT` in a composite key must be the first key column** — InnoDB requires an auto-increment column to lead an index, so `(seq, tenantId)` works and `(tenantId, seq)` is refused at sync time (an `error` entry). The generated part is reported in `insertedId` for one-row inserts only; a multi-row insert reports `undefined` for it (see [Composite primary keys](/api/crud#insert-composite-id))
 - **Auto-increment gaps in batch inserts** — with `innodb_autoinc_lock_mode=2` (the MySQL 8.0+ default), concurrent inserts may cause gaps in auto-increment sequences during multi-row inserts
 - **No native boolean** — booleans are stored as `TINYINT(1)` (`0`/`1`)
+- **A column's character set is not compared by schema sync** — a field's `@db.mysql.charset` is written into the column definition when the column is created, and into any `MODIFY COLUMN` that another change of the column triggers. Changing only the annotation on an existing column changes nothing in the database.
 - **No vector search** — the search query fails on every current MySQL and MariaDB server, and on MySQL 9 and later and on MariaDB a vector cannot be written; see [Vector Support](#vector-support-mysql-9-0)
-- **Key length prefix** — InnoDB limits an index key part to 3072 bytes (`ROW_FORMAT=DYNAMIC`/`COMPRESSED`, the default since 5.7.7), i.e. **768 characters on `utf8mb4`** (1024 on `utf8mb3`, 3072 on `latin1`). Since 0.1.128 the adapter derives the prefix from the **mapped column type**: `VARCHAR(n)`/`CHAR(n)` within the limit get **no prefix**; longer ones get the full limit (`(768)` on utf8mb4); `TEXT`/`BLOB` families always get `(255)`; numeric, `ENUM`, `JSON`, `VECTOR`, geometry and `FULLTEXT` members never get one. Earlier releases put `(255)` on every string member — which failed on `VARCHAR(128)`/`CHAR(1)` (`ER_WRONG_SUB_KEY`) and, on a **unique** index over a `VARCHAR(300)`, silently enforced uniqueness over the first 255 characters only. The character set is the column's own (`@db.mysql.charset` on the field, a foreign-key column's referenced one), else the table's — a `latin1` `VARCHAR(1000)` is indexed in full. Live indexes whose prefix differs from the rule (`INFORMATION_SCHEMA.STATISTICS.SUB_PART`, with a prefix equal to the column's declared length treated as none) are rebuilt once; a column that changes to a type needing a prefix (a unique string losing its `@expect.maxLength`) has its full indexes dropped before the change and re-created with the prefix. Declare `@expect.maxLength` on unique string fields so they map to `VARCHAR(n)` and are indexed in full; a composite index whose members exceed 3072 bytes in total fails with the engine's `ER_TOO_LONG_KEY` as an `error` entry
+- **Key length prefix** — InnoDB limits an index key part to 3072 bytes (`ROW_FORMAT=DYNAMIC`/`COMPRESSED`, the default since 5.7.7), i.e. **768 characters on `utf8mb4`** (1024 on `utf8mb3`, 3072 on `latin1`). The adapter derives the prefix from the **mapped column type**: `VARCHAR(n)`/`CHAR(n)` within the limit get **no prefix**; longer ones get the full limit (`(768)` on utf8mb4); `TEXT`/`BLOB` families always get `(255)`; numeric, `ENUM`, `JSON`, `VECTOR`, geometry and `FULLTEXT` members never get one. The character set is the column's own (`@db.mysql.charset` on the field, a foreign-key column's referenced one), else the table's — a `latin1` `VARCHAR(1000)` is indexed in full. Live indexes whose prefix differs from the rule (`INFORMATION_SCHEMA.STATISTICS.SUB_PART`, with a prefix equal to the column's declared length treated as none) are rebuilt once; a column that changes to a type needing a prefix (a unique string losing its `@expect.maxLength`) has its full indexes dropped before the change and re-created with the prefix. Declare `@expect.maxLength` on unique string fields so they map to `VARCHAR(n)` and are indexed in full; a composite index whose members exceed 3072 bytes in total fails with the engine's `ER_TOO_LONG_KEY` as an `error` entry
 
 ## See Also
 

@@ -112,13 +112,13 @@ Combine filters, controls, and nesting inside parentheses:
 curl "http://localhost:3000/todos/query?\$with=comments(status=approved&\$sort=-createdAt&\$limit=3&\$with=author(\$select=name))"
 ```
 
-All [filter operators](./query-syntax) and control parameters work inside relation sub-queries — including [relational predicates](./query-syntax#relational-predicates) on the related table's own relations (`$with=comments(author=$some(role=staff))`, since 0.1.147). A sub-filter narrows the loaded rows; to narrow the parent rows by them, put the predicate in the parent filter instead (`comments=$some(status=approved)`).
+All [filter operators](./query-syntax) and control parameters work inside relation sub-queries — including [relational predicates](./query-syntax#relational-predicates) on the related table's own relations (`$with=comments(author=$some(role=staff))`). A sub-filter narrows the loaded rows; to narrow the parent rows by them, put the predicate in the parent filter instead (`comments=$some(status=approved)`).
 
 ### Validation
 
 The controller validates relation names against your schema:
 
-- **Unknown relation** — returns `400` with a list of available relations. Since 0.1.143 this runs at every level: a nested `$with` (`$with=author($with=org)`) is checked against the relations of its own target table, and the list names that level's relations. A dotted name (`$with=author.org`, since 0.1.165 loaded as `author($with=org)`) is rewritten into that nesting right after parsing, so it is checked, sealed and scoped level by level exactly like the nested form — and an unknown segment answers with that segment's name (`Unknown relation "org"`). A relation [`hasField`](./customization#hasfield) hides (checked at its full path, e.g. `author.org`) answers exactly like a nonexistent one. The check runs before the sub-query fields, so an unknown nested relation is never reported as `Unknown field "author.nope"`. A permission layer that rejects a relation itself should throw `unknownRelationError(name, visibleRelations)` from `@atscript/moost-db` — the single source of this wording.
+- **Unknown relation** — returns `400` with a list of available relations. This runs at every level: a nested `$with` (`$with=author($with=org)`) is checked against the relations of its own target table, and the list names that level's relations. A dotted name (`$with=author.org`, loaded as `author($with=org)`) is rewritten into that nesting right after parsing, so it is checked, sealed and scoped level by level exactly like the nested form — and an unknown segment answers with that segment's name (`Unknown relation "org"`). A relation [`hasField`](./customization#hasfield) hides (checked at its full path, e.g. `author.org`) answers exactly like a nonexistent one. The check runs before the sub-query fields, so an unknown nested relation is never reported as `Unknown field "author.nope"`. A permission layer that rejects a relation itself should throw `unknownRelationError(name, visibleRelations)` from `@atscript/moost-db` — the single source of this wording.
 - **FK field used as relation** — `$with=projectId` returns `400` (use the navigation property name instead, e.g., `$with=project`)
 
 ::: tip FK fields auto-included
@@ -200,7 +200,7 @@ The default comes from the index annotation (`@db.mongo.search.static`/`.dynamic
 
 ### Unranked Search
 
-_Since 0.1.175._ `$rank=false` skips relevance ranking: rows come in `$sort` order, or in primary-key order without one. Use it when your app orders the matches itself:
+`$rank=false` skips relevance ranking: rows come in `$sort` order, or in primary-key order without one. Use it when your app orders the matches itself:
 
 ```bash
 curl "http://localhost:3000/articles/query?\$search=mongodb&\$rank=false&\$select=id"
@@ -259,7 +259,7 @@ curl "http://localhost:3000/articles/query?\$vector=embedding&\$search=machine+l
 ]
 ```
 
-Rows come closest first. Since 0.1.183 each one carries `$score`: higher = closer, on the scale of `$threshold`, the same on every adapter and returned whatever the `$select`. Before 0.1.184 the adapter's own field came next to it: `_distance` on the SQL adapters, `_score` on MongoDB when a threshold applied. See [Result fields](/search/vector-search#result-fields).
+Rows come closest first. Each one carries `$score`: higher = closer, on the scale of `$threshold`, the same on every adapter and returned whatever the `$select`. See [Result fields](/search/vector-search#result-fields).
 
 ### With Threshold
 
@@ -337,7 +337,7 @@ curl "http://localhost:3000/orders/query?createdAt>1700000000&\$groupBy=region&\
 
 ### Without `$groupBy` — totals over the filtered set {#ungrouped}
 
-Aggregates in `$select` without a `$groupBy` compute **one row** over every row the filter matches (since 0.1.155 — before, `/query` rejected the request with a generic `400`):
+Aggregates in `$select` without a `$groupBy` compute **one row** over every row the filter matches:
 
 ```bash
 curl "http://localhost:3000/orders/query?status=paid&\$select=sum(amount):revenue,count(*):orders,avg(amount):avgOrder"
@@ -347,9 +347,9 @@ curl "http://localhost:3000/orders/query?status=paid&\$select=sum(amount):revenu
 [{ "revenue": 24350.5, "orders": 129, "avgOrder": 188.76 }]
 ```
 
-Over no matching row the one row has counts `0` and every other aggregate `null`. It is the ungrouped query of the core (`$groupBy: []`): every aggregate rule applies — a plain field in `$select` is a `400` (`must also appear in $groupBy`), `$having` filters the one row, `$count` returns `[{ "count": 1 }]` (or `0` when `$having` removes it). It passes the same gates as a grouped query: hidden fields, `@db.writeOnly` fields, the row overlay (`transformFilter`), and a `validateControls` override, which sees `controls.$groupBy` as `[]` (a check such as `if (controls.$groupBy)` blocks both; `prepareRequest`, which runs before, sees no `$groupBy`). `$with` and `$vector` are rejected as with `$groupBy`. Works on views too. Arithmetic (`sum(price*qty)`, `expr(total/n)` over aggregate aliases) and `first` / `last` with `$rowOrder` work here too (since 0.1.168; before, a `400` `… only valid in grouped queries`); arithmetic or a calendar bucket with no aggregate in `$select` stays a `400`.
+Over no matching row the one row has counts `0` and every other aggregate `null`. It is the ungrouped query of the core (`$groupBy: []`): every aggregate rule applies — a plain field in `$select` is a `400` (`must also appear in $groupBy`), `$having` filters the one row, `$count` returns `[{ "count": 1 }]` (or `0` when `$having` removes it). It passes the same gates as a grouped query: hidden fields, `@db.writeOnly` fields, the row overlay (`transformFilter`), and a `validateControls` override, which sees `controls.$groupBy` as `[]` (a check such as `if (controls.$groupBy)` blocks both; `prepareRequest`, which runs before, sees no `$groupBy`). `$with` and `$vector` are rejected as with `$groupBy`. Works on views too. Arithmetic (`sum(price*qty)`, `expr(total/n)` over aggregate aliases) and `first` / `last` with `$rowOrder` work here too; arithmetic or a calendar bucket with no aggregate in `$select` stays a `400`.
 
-`/pages` serves rows only: an aggregate there — `$groupBy`, or an aggregate in `$select` — is a `400` `Aggregate queries are only valid on /query` (since 0.1.155; before, the controls check rejected both with a generic message).
+`/pages` serves rows only: an aggregate there — `$groupBy`, or an aggregate in `$select` — is a `400` `Aggregate queries are only valid on /query`.
 
 ### With Sorting
 
@@ -361,11 +361,11 @@ curl "http://localhost:3000/orders/query?\$groupBy=status&\$select=status,sum(am
 
 ### Aggregate Functions
 
-The standard SQL aggregate functions are available: `count(*)`, `count(field)`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, and `countDistinct(field)` (distinct non-null values; [`/meta.aggregateFns`](./crud#get-meta) lists what the adapter supports). Any other function name is rejected with 400 (since 0.1.135), and so is `countDistinct(*)`. See [Grouped Queries — Aggregate functions](/api/aggregation#aggregate-functions) for their null handling.
+The standard SQL aggregate functions are available: `count(*)`, `count(field)`, `sum(field)`, `avg(field)`, `min(field)`, `max(field)`, and `countDistinct(field)` (distinct non-null values; [`/meta.aggregateFns`](./crud#get-meta) lists what the adapter supports). Any other function name is rejected with 400, and so is `countDistinct(*)`. See [Grouped Queries — Aggregate functions](/api/aggregation#aggregate-functions) for their null handling.
 
 ### Arithmetic and first / last {#aggregate-expressions}
 
-Compute with numbers in the same `$select` (since 0.1.148) — `sum(<arith>):alias` over a per-row expression, `expr(<arith>):alias` over the aliases of other entries — and read a representative row with `first(field)` / `last(field)` ordered by `$rowOrder`:
+Compute with numbers in the same `$select` — `sum(<arith>):alias` over a per-row expression, `expr(<arith>):alias` over the aliases of other entries — and read a representative row with `first(field)` / `last(field)` ordered by `$rowOrder`:
 
 ```bash
 curl "http://localhost:3000/issues/query?status=open&\$groupBy=ticketId&\$select=ticketId,count(*):open,sum(estimate):est,sum(price*qty):revenue,expr(est/open):avgEst,first(id):oldestId,first(title):oldestTitle&\$rowOrder=raisedAt&\$sort=-avgEst&\$having=avgEst>=2"
@@ -375,7 +375,7 @@ Every operand is checked like any other aggregate source — a field the caller 
 
 ### Distinct combinations and conditions {#conditional}
 
-`countDistinct(a,b)` counts distinct combinations of several fields — a row with any `null` field is not counted — and `fn(field|<filter>):alias` aggregates only the rows matching the filter after `|` (since 0.1.168):
+`countDistinct(a,b)` counts distinct combinations of several fields — a row with any `null` field is not counted — and `fn(field|<filter>):alias` aggregates only the rows matching the filter after `|`:
 
 ```bash
 curl "http://localhost:3000/orders/query?\$groupBy=region&\$select=region,countDistinct(customerId,productId):pairs,count(*|status=paid):paid,sum(amount|status=paid&qty>1):bulkRevenue&\$sort=-paid"
@@ -385,7 +385,7 @@ The text after the first `|` is a filter in the URL filter syntax; `:alias` is r
 
 ### Two-level aggregates ($from) {#from}
 
-`$from=( … )` holds an inner grouped query; the rest of the query aggregates its rows (since 0.1.168):
+`$from=( … )` holds an inner grouped query; the rest of the query aggregates its rows:
 
 ```bash
 curl "http://localhost:3000/orders/query?status=paid&\$from=(\$groupBy=region,customerId&\$select=sum(amount):spent,count(*):orders)&\$groupBy=region&\$select=region,count(*):customers,avg(spent):avgSpent&\$sort=-avgSpent"
@@ -405,7 +405,7 @@ Semantics and errors: [Two-Level Aggregates](/api/two-level-aggregates).
 
 ### Calendar Buckets
 
-Group a timestamp field by hour, day, week, month, quarter or year in a time zone with `bucket(field,unit[,tz][,weekStart]):alias` in `$select`, and list the alias in `$groupBy` (since 0.1.132):
+Group a timestamp field by hour, day, week, month, quarter or year in a time zone with `bucket(field,unit[,tz][,weekStart]):alias` in `$select`, and list the alias in `$groupBy`:
 
 ```bash
 curl "http://localhost:3000/tickets/query?\$select=bucket(openedAt,week,'Europe/Berlin',sun):week,count(*):n&\$groupBy=week&\$sort=week"
@@ -425,12 +425,12 @@ Each label is the `YYYY-MM-DD` local date the period starts on — for `hour` th
 ::: warning Restrictions
 
 - **Cannot combine with `$with`** — using `$groupBy` and `$with` together returns `400`
-- Only [aggregate controls](/api/aggregation#the-query) are accepted (plus `$actions`, which grouped rows ignore); any other is a `400` `Unknown aggregate control "$x"` (since 0.1.168)
+- Only [aggregate controls](/api/aggregation#the-query) are accepted (plus `$actions`, which grouped rows ignore); any other is a `400` `Unknown aggregate control "$x"`
 - Plain fields in `$select` must also appear in `$groupBy`
-- Rows with a `null` or missing grouped value form one group on every adapter (since 0.1.132 — MongoDB used to split them into two groups)
-- `$having` keys must be aggregate aliases or `$groupBy` fields — `$having=region>1` on a non-grouped column returns `400` with `$having key "region" must be an aggregate alias or a $groupBy field` (since 0.1.128)
-- Grouped keys of a flattened nested object come back nested — `$groupBy=stats.views` returns `{ "stats": { "views": 10 }, "cnt": 2 }` on every adapter (since 0.1.128)
-- `$count` on an aggregate query returns `[{ "count": N }]` where `N` is the number of groups that survive `$having` — `$groupBy=category&$select=category,sum(amount):total&$having=total>200&$count` counts the categories over 200 (since 0.1.129; before, SQL adapters ignored `$having` in the count and MongoDB returned `0` for an alias-based `$having`)
+- Rows with a `null` or missing grouped value form one group on every adapter
+- `$having` keys must be aggregate aliases or `$groupBy` fields — `$having=region>1` on a non-grouped column returns `400` with `$having key "region" must be an aggregate alias or a $groupBy field`
+- Grouped keys of a flattened nested object come back nested — `$groupBy=stats.views` returns `{ "stats": { "views": 10 }, "cnt": 2 }` on every adapter
+- `$count` on an aggregate query returns `[{ "count": N }]` where `N` is the number of groups that survive `$having` — `$groupBy=category&$select=category,sum(amount):total&$having=total>200&$count` counts the categories over 200
   :::
 
 ## Nested Writes via HTTP {#nested-writes}

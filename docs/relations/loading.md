@@ -96,6 +96,8 @@ const task = await taskTable.findById(42, {
 });
 ```
 
+A `$with` name that is no relation of the table throws `DbError("INVALID_QUERY")` with one entry `{ path: "$with", code: "UNKNOWN_RELATION", params: { relation } }` (message `Unknown relation "<name>" in $with`). Over HTTP it answers `400`.
+
 ## Loading Multiple Relations
 
 Pass multiple entries in the `$with` array to load several relations at once:
@@ -138,7 +140,7 @@ const projects = await projectTable.findMany({
 
 ### Dotted paths {#dotted-paths}
 
-A dotted name is the same nesting written short (since 0.1.165; before, it was silently skipped): `"tasks.assignee"` reads as `tasks` with `$with: [{ name: "assignee" }]`, at any depth. The entry's own `filter` / `controls` apply at the last level. Entries naming the same relation merge into one (the first entry's filter and controls win; nested `$with` lists are joined), and the string shorthand works for plain names too:
+A dotted name is the same nesting written short: `"tasks.assignee"` reads as `tasks` with `$with: [{ name: "assignee" }]`, at any depth. The entry's own `filter` / `controls` apply at the last level. Entries naming the same relation merge into one (the first entry's filter and controls win; nested `$with` lists are joined), and the string shorthand works for plain names too:
 
 ```typescript
 await projectTable.findMany({
@@ -175,13 +177,11 @@ The filter goes on the entry, not inside `controls` — there is no `$filter` co
 
 This loads each project's tasks sorted by `done` then `title`, limited to 10 incomplete tasks, each with their tags attached.
 
-`$sort`, `$skip` and `$limit` apply to the related rows of **each parent row** (since 0.1.147 on every adapter that loads relations through the core): above, every project gets up to 10 of its own tasks, not 10 tasks shared among all projects. An [adapter that reads relations inside the read](#in-read) refuses `$skip` and `$limit` inside `$with` (400 `NOT_SUPPORTED`) and applies `$sort` in its own request or refuses the request.
+`$sort`, `$skip` and `$limit` apply to the related rows of **each parent row** (on every adapter that loads relations through the core): above, every project gets up to 10 of its own tasks, not 10 tasks shared among all projects. An [adapter that reads relations inside the read](#in-read) refuses `$skip` and `$limit` inside `$with` (400 `NOT_SUPPORTED`) and applies `$sort` in its own request or refuses the request.
 
 - **FROM / VIA** — each parent row's related rows are sorted, then paged. On a VIA relation `$sort` orders the related rows themselves; without `$sort` they come in junction order.
 - **TO** — a parent row has at most one related row, so `$limit: 0` or a `$skip` of 1 or more loads `null`.
 - **Engines** — on SQLite, PostgreSQL and MySQL a paged TO / FROM relation is read with a `ROW_NUMBER()` window in one statement, which needs **SQLite ≥ 3.25** and **MySQL ≥ 8.0** (MariaDB ≥ 10.2). A paged VIA relation reads the related rows of the parent rows' junction entries and pages them in memory.
-
-Before 0.1.147, on every adapter but MongoDB, `$skip` / `$limit` paged the related rows of all parent rows together (`$limit: 1` gave one parent a row and the others none), and a VIA relation ignored `$sort`.
 
 ::: tip
 Per-relation controls are especially useful for FROM and VIA relations where you want to limit the number of loaded children. For example, loading only the 5 most recent comments on each post, or only active tags on a task.
@@ -209,9 +209,9 @@ const tasks = await taskTable.findMany({
 Primary key and foreign key fields used for joining are always included in the query, even if not listed in `$select`. They are needed internally to match related records to their parents. In the example above, `id` appears in the result even though only `name` was selected.
 :::
 
-The relation's `$select` takes every projection form — an array, an inclusion map (`{ name: 1 }`) or an exclusion map (`{ secret: 0 }`); an exclusion never drops a join key (since 0.1.143 on every adapter).
+The relation's `$select` takes every projection form — an array, an inclusion map (`{ name: 1 }`) or an exclusion map (`{ secret: 0 }`); an exclusion never drops a join key.
 
-The parent's own `$select` does not have to list the key a relation joins on either (since 0.1.143): the key — a TO relation's foreign key, the primary key a FROM / VIA relation is looked up by — is read for the join and removed from the returned rows again.
+The parent's own `$select` does not have to list the key a relation joins on either: the key — a TO relation's foreign key, the primary key a FROM / VIA relation is looked up by — is read for the join and removed from the returned rows again.
 
 ```typescript
 const tasks = await taskTable.findMany({
@@ -238,11 +238,11 @@ const projects = await projectTable.findMany({
 // projects[0].tasks → only incomplete tasks
 ```
 
-This is a query-time filter applied when loading the relation. It is different from [`@db.rel.filter`](./navigation#db-rel-filter), which is a permanent filter baked into the schema definition. Both can be active at the same time — the schema filter and the query-time filter are combined with `$and` (the schema filter is applied on every adapter since 0.1.147).
+This is a query-time filter applied when loading the relation. It is different from [`@db.rel.filter`](./navigation#db-rel-filter), which is a permanent filter baked into the schema definition. Both can be active at the same time — the schema filter and the query-time filter are combined with `$and`.
 
 ## Filtering Parents by Related Rows {#filtering-parents-by-related-rows}
 
-A `$with` filter narrows the **loaded children** — every project above is still returned. To narrow the **parents** by their related rows, use a [relational predicate](/api/queries#relational-filters) (since 0.1.147) in the parent's own filter:
+A `$with` filter narrows the **loaded children** — every project above is still returned. To narrow the **parents** by their related rows, use a [relational predicate](/api/queries#relational-filters) in the parent's own filter:
 
 ```typescript
 // Only projects that have an unfinished task — tasks are not loaded
@@ -333,7 +333,7 @@ Setting an FK to a non-existent ID results in a foreign key violation error. Via
 
 ## Adapters That Read Relations Inside the Read {#in-read}
 
-Since 0.1.196. Some stores return related rows in the same response as the rows — for example a remote service that embeds them. Their adapter declares [`supportsWithInRead()`](/adapters/creating-adapters#with-in-read): the core hands the whole `$with` tree to that one read and converts the related rows it returns, so no second read by a key list is made. For the caller nothing changes, with these limits:
+Some stores return related rows in the same response as the rows — for example a remote service that embeds them. Their adapter declares [`supportsWithInRead()`](/adapters/creating-adapters#with-in-read): the core hands the whole `$with` tree to that one read and converts the related rows it returns, so no second read by a key list is made. For the caller nothing changes, with these limits:
 
 - `$skip` / `$limit` inside a `$with` entry, at any depth, are refused with `NOT_SUPPORTED` (HTTP 400); page the root read instead.
 - A related table on another database or adapter is refused with `NOT_SUPPORTED`.
@@ -347,7 +347,9 @@ A server scope you add to a `$with` entry (a [`validateControls`](/http/customiz
 Under the hood, relation loading is adapter-specific:
 
 - **SQL adapters** (SQLite / PostgreSQL / MySQL) — **separate batched queries**. Each relation in `$with` triggers one additional query (two for VIA). No JOINs are emitted by the loader.
-- **MongoDB** — a single `$lookup` aggregation pipeline per relation (the adapter overrides `supportsNativeRelations()`). VIA relations chain two `$lookup` stages. MongoDB keeps this loader of its own: it does not use the core's `$with` plan (since 0.1.196), so a table resolver that returns no table for a relation's target skips that relation there instead of failing the read.
+- **MongoDB** — a single `$lookup` aggregation pipeline per relation (the adapter overrides `supportsNativeRelations()`). VIA relations chain two `$lookup` stages. MongoDB keeps this loader of its own: it does not use the core's `$with` plan, so a table resolver that returns no table for a relation's target skips that relation there instead of failing the read.
+
+The core's loader reads each related table through the table's resolver, which every table of a `DbSpace` has. A table built by hand without one (`new AtscriptDbTable(type, adapter)`) throws on a `$with` read: `Table "<name>" has no table resolver — $with needs one (tables of a DbSpace have it)`. A resolver that returns no table for a relation's target throws `Relation "<nav>" of "<table>": the table resolver returned no table for its target`. Both are plain `Error`s (HTTP 500): configuration faults.
 
 The descriptions below cover the SQL batching strategy. MongoDB's `$lookup` follows the same logical shape — same FK direction semantics, same composite-key support — but executes server-side.
 

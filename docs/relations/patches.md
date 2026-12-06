@@ -11,7 +11,7 @@ When using `updateOne` or `bulkUpdate` (PATCH), FROM and VIA navigation properti
 For single-table patch operations and embedded array patches, see [Update & Patch](/api/update-patch).
 
 ::: warning Requires `@db.depth.limit` on the parent table
-Relational patches that write related rows are nested writes — every `@db.rel.from` operator, and a `@db.rel.via` operator entry that creates or changes a target row. For them the parent table **must** declare `@db.depth.limit N`; otherwise the patch is rejected with HTTP 400 (`DEPTH_EXCEEDED`). Linking an existing target by key (`$insert: [{ id: 5 }]`, a key-only `$replace` entry) and `$remove` are not gated (since 0.1.199). See [Deep Operations § `@db.depth.limit`](./deep-operations#depth-limit) for the gate, and [§ Depth Control § `maxDepth`](./deep-operations#depth-control) for the runtime cap.
+Relational patches that write related rows are nested writes — every `@db.rel.from` operator, and a `@db.rel.via` operator entry that creates or changes a target row. For them the parent table **must** declare `@db.depth.limit N`; otherwise the patch is rejected with HTTP 400 (`DEPTH_EXCEEDED`). Linking an existing target by key (`$insert: [{ id: 5 }]`, a key-only `$replace` entry) and `$remove` are not gated. See [Deep Operations § `@db.depth.limit`](./deep-operations#depth-limit) for the gate, and [§ Depth Control § `maxDepth`](./deep-operations#depth-control) for the runtime cap.
 :::
 
 ## Where Relational Patches Apply
@@ -104,9 +104,9 @@ await tasks.updateOne({
 });
 ```
 
-An item whose primary key names one of this record's children updates that child. Every other item is inserted, with the FK automatically set to the parent's PK — an item without a primary key, and one whose key names no stored row (inserted with that key; since 0.1.170 — before, such an item was skipped).
+An item whose primary key names one of this record's children updates that child. Every other item is inserted, with the FK automatically set to the parent's PK — an item without a primary key, and one whose key names no stored row (inserted with that key).
 
-::: warning Children of this record only (since 0.1.143)
+::: warning Children of this record only
 `$update`, `$upsert` and `$replace` only ever touch children of the record being patched. A child primary key that exists under a **different** parent, or under no parent, is rejected with `CONFLICT` (HTTP 409) and nothing is written. The child is never re-parented or overwritten. `$update` entries must carry the child's primary key; an entry without it is rejected with `NOT_FOUND` (HTTP 400). Moving a child to another parent is a write on the child's own table.
 :::
 
@@ -121,7 +121,7 @@ await tasks.updateOne({
 });
 ```
 
-This uses identity-preserving diff-sync — children with matching PKs are updated in place, not deleted and re-created. Only children whose PKs are absent from the new set are deleted. An entry whose PK names no stored row is inserted with that key (since 0.1.170 — before, it was skipped). A PK that belongs to another parent's child is rejected with `CONFLICT` before anything is deleted.
+This uses identity-preserving diff-sync — children with matching PKs are updated in place, not deleted and re-created. Only children whose PKs are absent from the new set are deleted. An entry whose PK names no stored row is inserted with that key. A PK that belongs to another parent's child is rejected with `CONFLICT` before anything is deleted.
 
 ## VIA Relation Patches {#via}
 
@@ -171,7 +171,7 @@ Removes the **junction entry** only — the target record (`Tag`) is preserved. 
 await tasks.updateOne({ id: 1, tags: { $update: [{ id: 5, name: "renamed" }] } });
 ```
 
-Updates the target record. The junction entry is untouched. Since 0.1.143 the target must be **linked to this record already**; an unlinked target is rejected with `CONFLICT` (HTTP 409), whether or not it exists. Entries must carry the target's primary key.
+Updates the target record. The junction entry is untouched. The target must be **linked to this record already**; an unlinked target is rejected with `CONFLICT` (HTTP 409), whether or not it exists. Entries must carry the target's primary key.
 
 ### `$upsert` — Insert or Update Targets
 
@@ -187,7 +187,7 @@ await tasks.updateOne({
 });
 ```
 
-For items with a PK: the target record is updated. Since 0.1.143 it must already be linked to this record, otherwise the patch is rejected with `CONFLICT` and no link is created. Link an existing target with `$insert`. For items without a PK: a new target record is inserted and a junction entry is created.
+For items with a PK: the target record is updated. It must already be linked to this record, otherwise the patch is rejected with `CONFLICT` and no link is created. Link an existing target with `$insert`. For items without a PK: a new target record is inserted and a junction entry is created.
 
 ### `$replace` — Replace All Links
 
@@ -209,7 +209,7 @@ await tasks.updateOne({
 // UPDATE projects SET title = 'Updated Title' WHERE id = 2
 ```
 
-The nested object always patches the record the **stored** foreign key references. The FK is read inside the transaction. If it is `null`, the patch fails with `FK_VIOLATION`: a TO relation without a target cannot be patched. Since 0.1.143 two payloads are rejected with `INVALID_QUERY` (HTTP 400), and nothing is written:
+The nested object always patches the record the **stored** foreign key references. The FK is read inside the transaction. If it is `null`, the patch fails with `FK_VIOLATION`: a TO relation without a target cannot be patched. Two payloads are rejected with `INVALID_QUERY` (HTTP 400), and nothing is written:
 
 - a payload that changes the FK (`projectId: 3`) **and** carries a nested object for the same relation. Re-point first, then patch in a second call. Sending the unchanged FK value is fine.
 - a nested object whose own key (`project: { id: 3 }`) names a record other than the referenced one.
@@ -231,18 +231,19 @@ await tasks.updateOne({
 
 These rules apply to every nested write, whether PATCH, PUT, or insert:
 
-- **A `@db.rel.from` / `@db.rel.via` value is an array on insert and replace, an operator object on patch.** Anything else is a validation error: `TYPE_ARRAY` on insert / replace (for `@db.rel.via` since 0.1.199 — before, such a value was dropped silently), `NAV_PATCH_PLAIN_VALUE` on patch. Relation data inside a row that a patch's operator creates (a `$insert`, unkeyed `$upsert` or `$replace` item of a `@db.rel.from` relation) cannot be written in either form: the row's own insert refuses it, after the root row's patch — use a separate write for those related rows.
+- **A `@db.rel.from` / `@db.rel.via` value is an array on insert and replace, an operator object on patch.** Anything else is a validation error: `TYPE_ARRAY` on insert / replace, `NAV_PATCH_PLAIN_VALUE` on patch. Relation data inside a row that a patch's operator creates (a `$insert`, unkeyed `$upsert` or `$replace` item of a `@db.rel.from` relation) cannot be written in either form: the row's own insert refuses it, after the root row's patch — use a separate write for those related rows.
 - **Nested phases run only for rows the main write matched.** A patch or replace that matches nothing writes no related rows: a missing record, or a stale `$cas` version. This covers TO, FROM and VIA alike.
 - **A nested write only touches rows related to the record being written.** FROM operators only reach this record's children. VIA `$update` / `$upsert` only reach linked targets. A TO patch only reaches the currently referenced record. Violations are rejected (see the sections above) and roll the whole call back on transactional adapters.
 - **Nested re-entries get no guard, check or field-visibility predicate.** The `guard`, `check` and `isFieldVisible` [write options](/api/crud#write-guards) apply to the root call only. The related tables' rows are written with the table's own integrity rules. A permission layer that must authorize related tables should reject nested payloads up front.
-- **TO replace and VIA `$insert` / plain-array replace by PK are unchanged:** they may reference (and, for TO / VIA replace, overwrite) any row by its key. Authorizing that is the permission layer's job.
-- **An existing VIA target is linked by its stored value** (since 0.1.169). An entry carrying the target's whole primary key names an existing target; the junction gets the value stored in the field it references, read before anything is written. A different value in the entry answers `INVALID_QUERY`, a missing target `FK_VIOLATION`.
-- **Replace and patch link FROM / VIA children by the parent's primary key only** (since 0.1.169). `@db.rel.from` / `@db.rel.via` children are written through a single-field foreign key to the parent's primary key; any other link (a unique field, a composite parent or target) answers `INVALID_QUERY` before anything is written. A patch addressed by a unique field links them under the stored row's primary key. A replaced `@db.rel.to` object must carry the field its foreign key references.
+- **TO replace and VIA `$insert` / plain-array replace by PK are not restricted this way:** they may reference (and, for TO / VIA replace, overwrite) any row by its key. Authorizing that is the permission layer's job.
+- **An existing VIA target is linked by its stored value**. An entry carrying the target's whole primary key names an existing target; the junction gets the value stored in the field it references, read before anything is written. A different value in the entry answers `INVALID_QUERY`, a missing target `FK_VIOLATION`.
+- **Replace and patch link FROM / VIA children by the parent's primary key only**. `@db.rel.from` / `@db.rel.via` children are written through a single-field foreign key to the parent's primary key; any other link (a unique field, a composite parent or target) answers `INVALID_QUERY` before anything is written. A patch addressed by a unique field links them under the stored row's primary key. A replaced `@db.rel.to` object must carry the field its foreign key references.
+- **A `@db.rel.via` relation is written through single-field junction foreign keys.** If the junction's foreign key to this table, or to the target, is composite, a nested write through the relation (insert, replace or patch) answers `INVALID_QUERY` (`Nested writes to "<field>" need single-field junction foreign keys`) before anything is written.
 
-- **A relation with no foreign key to this table is refused, never skipped** (since 0.1.170). Nested data for a `@db.rel.from` whose child has no `@db.rel.FK` referencing this table — or a `@db.rel.via` whose junction lacks one — answers `INVALID_QUERY` before anything is written; before, it was dropped silently. The usual cause is a table that `extends` another table and inherits its relations: the compiler warns about each one on the extending table's `@db.table`. Declare such a relation on each table instead of inheriting it: an inherited field cannot be redeclared.
-- **Keys are matched the way the database compares them** (since 0.1.170). Under a case-insensitive collation (MySQL's default, `@db.column.collate 'nocase'`) a nested entry's key `"ABC"` names the stored `"abc"`: an existing VIA target is linked, a FROM child is replaced or patched — not deleted as an orphan of a replace, as it was before. A key the database itself treats as different stays different.
+- **A relation with no foreign key to this table is refused, never skipped**. Nested data for a `@db.rel.from` whose child has no `@db.rel.FK` referencing this table — or a `@db.rel.via` whose junction lacks one — answers `INVALID_QUERY` before anything is written. The usual cause is a table that `extends` another table and inherits its relations: the compiler warns about each one on the extending table's `@db.table`. Declare such a relation on each table instead of inheriting it: an inherited field cannot be redeclared.
+- **Keys are matched the way the database compares them**. Under a case-insensitive collation (MySQL's default, `@db.column.collate 'nocase'`) a nested entry's key `"ABC"` names the stored `"abc"`: an existing VIA target is linked, a FROM child is replaced or patched — not deleted as an orphan of a replace. A key the database itself treats as different stays different.
 
-Every rejection above is raised **before the first write** of the call: the FROM ownership, VIA link and TO foreign-key checks run as a planning step — one read per relation for the whole batch. Since 0.1.170 this holds at every nesting level: the checks the related tables would make when their own turn comes (links that cannot be resolved, a missing VIA target, a foreign key to a missing row on adapters that check them, a relation shape a replace cannot write) run for the whole tree before anything is written. One kind is left to the level that writes it: a foreign key into a table the same call also writes rows in (the record itself, a sibling, an earlier item of the batch) — the row it names may not exist yet, so it is checked when that level is written; on adapters without transactions a missing row there can still leave the levels above it written. Every other rejected nested operation never leaves a partial write, even on adapters without transactions (memory, standalone MongoDB). The planned FROM children are then written through filters that also pin their parent (`{ pk, fk: parentPK }`): a child moved to another record between the plan and the write is never touched, and the call fails with `CONFLICT` (rolled back on transactional adapters).
+Every rejection above is raised **before the first write** of the call: the FROM ownership, VIA link and TO foreign-key checks run as a planning step — one read per relation for the whole batch. This holds at every nesting level: the checks the related tables would make when their own turn comes (links that cannot be resolved, a missing VIA target, a foreign key to a missing row on adapters that check them, a relation shape a replace cannot write) run for the whole tree before anything is written. One kind is left to the level that writes it: a foreign key into a table the same call also writes rows in (the record itself, a sibling, an earlier item of the batch) — the row it names may not exist yet, so it is checked when that level is written; on adapters without transactions a missing row there can still leave the levels above it written. Every other rejected nested operation never leaves a partial write, even on adapters without transactions (memory, standalone MongoDB). The planned FROM children are then written through filters that also pin their parent (`{ pk, fk: parentPK }`): a child moved to another record between the plan and the write is never touched, and the call fails with `CONFLICT` (rolled back on transactional adapters).
 
 ## Plain Arrays Rejected on PATCH
 

@@ -3,18 +3,18 @@
 Requires the Mongo plugin in `atscript.config`:
 
 ```ts
-import { MongoPlugin } from "@atscript/db-mongo";
+import { MongoPlugin } from "@atscript/db-mongo/plugin";
 plugins: [ts(), dbPlugin(), MongoPlugin()];
 ```
 
 ## Collection-level
 
-| Annotation                 | Args                                                                       | Effect                                                                                                                                                 |
-| -------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `@db.mongo.collection`     | —                                                                          | Mark as Mongo collection. Auto-injects `_id: mongo.objectId` when the interface has no `@meta.id`.                                                     |
-| `@db.mongo.capped`         | `size: number, max?: number`                                               | Capped collection (bytes; optional doc limit).                                                                                                         |
-| `@db.mongo.search.dynamic` | `analyzer?: string, fuzzy?: number`                                        | Dynamic Atlas Search index (indexes all string fields). Refused (compile + metadata build, 0.1.162) when the collection has any `@db.encrypted` field. |
-| `@db.mongo.search.static`  | `analyzer?: string, fuzzy?: number, indexName?: string, strategy?: string` | Named static Atlas Search index. Combine with `@db.mongo.search.text` / `.autocomplete` on fields. `strategy` locks the query shape (see below).       |
+| Annotation                 | Args                                                                       | Effect                                                                                                                                           |
+| -------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@db.mongo.collection`     | —                                                                          | Mark as Mongo collection. Auto-injects `_id: mongo.objectId` when the interface has no `@meta.id`.                                               |
+| `@db.mongo.capped`         | `size: number, max?: number`                                               | Capped collection (bytes; optional doc limit).                                                                                                   |
+| `@db.mongo.search.dynamic` | `analyzer?: string, fuzzy?: number`                                        | Dynamic Atlas Search index (indexes all string fields). Refused (compile + metadata build) when the collection has any `@db.encrypted` field.    |
+| `@db.mongo.search.static`  | `analyzer?: string, fuzzy?: number, indexName?: string, strategy?: string` | Named static Atlas Search index. Combine with `@db.mongo.search.text` / `.autocomplete` on fields. `strategy` locks the query shape (see below). |
 
 ## Field-level
 
@@ -23,7 +23,7 @@ plugins: [ts(), dbPlugin(), MongoPlugin()];
 | `@db.mongo.search.text`         | `analyzer?: string, indexName?: string`                                                                                        | Include field in a named static Atlas Search index as a **word-matched** (`string`) field.                                                                                                                              |
 | `@db.mongo.search.autocomplete` | `indexName?: string, tokenization?: string, minGrams?: number, maxGrams?: number, foldDiacritics?: boolean, analyzer?: string` | Include field as a **prefix/typeahead** (`autocomplete`) field, double-mapped as `string` so exact-word hits still rank. `tokenization`: `edgeGram` (prefix, default) / `nGram` (substring) / `rightEdgeGram` (suffix). |
 
-`analyzer` (every search annotation): any Atlas analyzer name — completion lists the built-in `lucene.*` ones, the list is not closed (0.1.170; before: 14 names, others a compile error). An analyzer Atlas refuses fails the schema sync as an index error (0.1.170; before: every search-index create/update failure was swallowed). No Atlas Search (standalone server: `listSearchIndexes` fails) → search indexes skipped, as before.
+`analyzer` (every search annotation): any Atlas analyzer name — completion lists the built-in `lucene.*` ones, the list is not closed. An analyzer Atlas refuses fails the schema sync as an index error. No Atlas Search (standalone server: `listSearchIndexes` fails) → search indexes skipped.
 
 ### Search behavior is declared, not query-time
 
@@ -31,7 +31,7 @@ The index's matching behavior is **locked in the annotation** — that is how At
 
 - `fuzzy` (`0`/off · `1` · `2`) on `@db.mongo.search.static`/`.dynamic` is **query-time typo tolerance** applied to the emitted operator (not stored in the index definition). Override per request with the `$fuzzy` control.
 - `strategy` on `@db.mongo.search.static` fixes the query shape:
-  - `compound` (default) → wildcard `text` clause **plus** one `autocomplete` clause per autocomplete field (exact ranks above prefix). Degrades to plain `text` when the index has no autocomplete field — so unset behaves like before.
+  - `compound` (default) → wildcard `text` clause **plus** one `autocomplete` clause per autocomplete field (exact ranks above prefix). Degrades to plain `text` when the index has no autocomplete field.
   - `autocomplete` → **prefix/typeahead only** (autocomplete fields, no word-match clause). A single autocomplete field emits one `autocomplete` operator; several emit a `compound.should` of them.
   - `text` → **word matching only** — a single `text` operator over all string-mapped fields (autocomplete fields match via their companion `string` mapping).
 
@@ -60,18 +60,19 @@ export interface User {
 
 The logical name in `@db.mongo.search.static '…', fuzzy, 'users_exact'` is provisioned on Atlas as the physical index `atscript__search_text__users_exact`. Code running its own `$search` aggregation with the raw `mongodb` driver **must** pass the physical name — `$search` with the logical name silently returns zero documents. Import the helper instead of hardcoding: `mongoIndexKey('search_text', 'users_exact')` (and `INDEX_PREFIX`) are exported from `@atscript/db-mongo`. Full scheme in [adapters-mongo.md](adapters-mongo.md#managed-index-prefix--physical-index-names).
 
-## Replaced / removed (use the generic core annotation instead)
+## Generic core annotations
 
-| Old (no longer exists)        | Use instead                                                |
-| ----------------------------- | ---------------------------------------------------------- |
-| `@db.mongo.autoIndexes`       | removed — call `syncIndexes()` / `syncSchema()` explicitly |
-| `@db.mongo.search.vector`     | `@db.search.vector` (see [annotations.md](annotations.md)) |
-| `@db.mongo.search.filter`     | `@db.search.filter`                                        |
-| `@db.mongo.patch.strategy`    | `@db.patch.strategy` (see [patch.md](patch.md))            |
-| `@db.mongo.array.uniqueItems` | `@expect.array.uniqueItems` (from `@atscript/typescript`)  |
-| `@db.mongo.index.text`        | `@db.index.fulltext 'name', weight` (per-field weight)     |
-| `@mongo.index.plain`          | `@db.index.plain`                                          |
-| `@mongo.index.unique`         | `@db.index.unique`                                         |
+These have no `@db.mongo.*` variant:
+
+| Need                    | Use                                                        |
+| ----------------------- | ---------------------------------------------------------- |
+| Index creation          | explicit `syncIndexes()` / `syncSchema()` calls            |
+| Vector search           | `@db.search.vector` (see [annotations.md](annotations.md)) |
+| Vector pre-filter field | `@db.search.filter`                                        |
+| Patch strategy          | `@db.patch.strategy` (see [patch.md](patch.md))            |
+| Unique array items      | `@expect.array.uniqueItems` (from `@atscript/typescript`)  |
+| Text index              | `@db.index.fulltext 'name', weight` (per-field weight)     |
+| Plain / unique index    | `@db.index.plain` / `@db.index.unique`                     |
 
 ## Primitives added by the plugin
 
@@ -85,10 +86,10 @@ For vector fields, use the core `db.vector` primitive (registered by `dbPlugin()
 
 ## Divergence from SQL annotations
 
-- `@db.column` renames TOP-LEVEL document keys only (still costs the key-remapping perf price); on a nested field it — and `@db.column.renamed` — is ignored (since 0.1.137), the field stays at its logical path. See [adapters-mongo.md](./adapters-mongo.md) § Known limits.
+- `@db.column` renames TOP-LEVEL document keys only (still costs the key-remapping perf price); on a nested field it — and `@db.column.renamed` — is ignored, the field stays at its logical path. See [adapters-mongo.md](./adapters-mongo.md) § Known limits.
 - `@db.rel.onDelete` / `@db.rel.onUpdate` have no native enforcement; the generic layer emulates cascades (see [relations.md](relations.md)).
-- `@db.mongo.search.text` / `.autocomplete` need a field whose DECLARED TYPE holds only strings (0.1.188, compile error otherwise — also for an `annotate`-block entry): `string` / string primitives (`string.email`), string literals, `| null`, optional, arrays of those (a string field inside a nested object or an array of objects too). Refused: number, decimal, boolean, object, `unknown`, `mongo.objectId` (anywhere), a union / tuple with a non-string member. Message: `<ann> on "<field>" needs a field whose declared type holds only strings (a string, string literals, or an array of them), and this field holds <a number…>; <fix>`. Fix: integer (`number.int`, `@expect.int`, `@db.default.increment`) → list it in `@db.index.fulltext` (exact-number match); else annotate a string field.
-- `@db.index.fulltext` maps to a legacy `text` index (string members only; an index-backed integer member is matched by exact number next to `$text`, and in Atlas by an `equals` clause with a `number` mapping); for Atlas Search prefer `@db.mongo.search.static` + `@db.mongo.search.text`.
+- `@db.mongo.search.text` / `.autocomplete` need a field whose DECLARED TYPE holds only strings (compile error otherwise — also for an `annotate`-block entry): `string` / string primitives (`string.email`), string literals, `| null`, optional, arrays of those (a string field inside a nested object or an array of objects too). Refused: number, decimal, boolean, object, `unknown`, `mongo.objectId` (anywhere), a union / tuple with a non-string member. Message: `<ann> on "<field>" needs a field whose declared type holds only strings (a string, string literals, or an array of them), and this field holds <a number…>; <fix>`. Fix: integer (`number.int`, `@expect.int`, `@db.default.increment`) → list it in `@db.index.fulltext` (exact-number match); else annotate a string field.
+- `@db.index.fulltext` maps to a classic `text` index (string members only; an index-backed integer member is matched by exact number next to `$text`, and in Atlas by an `equals` clause with a `number` mapping); for Atlas Search prefer `@db.mongo.search.static` + `@db.mongo.search.text`.
 - Native FK constraints are not supported (`supportsNativeForeignKeys(): false`) → FK validation + cascades run in the application integrity strategy.
 - MongoDB is the one adapter where `supportsNestedObjects(): true` (override at `packages/db-mongo/src/lib/mongo-adapter.ts`) — nested objects are stored as-is, and patches become aggregation pipelines.
 

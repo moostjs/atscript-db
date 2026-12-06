@@ -6,7 +6,7 @@ outline: deep
 
 <!--@include: ../_experimental-warning.md-->
 
-Since 0.1.205 a view field can be **host-computed**: `@db.compute.host` declares a field the database has no column for. The host that serves the view fills it after each read — a moost-db controller's [`computeHost`](/http/customization#computehost), a browser client, any runtime serving the model. Because the `.as` model declares the field, every runtime that serves the view knows it has to compute it.
+A view field can be **host-computed**: `@db.compute.host` declares a field the database has no column for. The host that serves the view fills it after each read — a moost-db controller's [`computeHost`](/http/customization#computehost), a browser client, any runtime serving the model. Because the `.as` model declares the field, every runtime that serves the view knows it has to compute it.
 
 Use it for values the database cannot produce: an owner's display name from another service, an unread counter, a signed link, a label assembled from several columns.
 
@@ -98,7 +98,7 @@ The database layer never sends a host field to the adapter: a `$select` naming o
 
 | Where                           | What                                                                                                                                                                                   |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fields[name]`                  | `{ sortable: false, filterable: false, hostComputed: true, readOnly: true }` — a UI shows the column, never a sort or filter on it, and never sends it (`readOnly` since 0.1.209)      |
+| `fields[name]`                  | `{ sortable: false, filterable: false, hostComputed: true, readOnly: true }` — a UI shows the column, never a sort or filter on it, and never sends it                                 |
 | `type` — the field's `metadata` | `"db.compute.host": ["ownerId"]` — the input list (`[]` for a bare marker), so any host knows what to read; display annotations (`meta.label`, `db.amount.currency`, …) travel with it |
 
 A `@db.compute` column is served as `"db.compute": true` (the expression stays on the server). A host field whose input is hidden from the caller is left out of `fields` and `type` alike, so the served input list never names a hidden field.
@@ -113,7 +113,7 @@ The planning step is a pure, browser-safe function, so any host plans a read the
 | `requested`  | The host fields to compute: named (or not excluded) and visible with every input                          |
 | `inputsOnly` | Paths read only for the host — strip them from the rows after computing                                   |
 
-`source` is `{ hostComputedFields, preferredId, fallbackField? }` — a `Map` of host field → inputs, as `readable.hostComputedFields` gives it or as read from `/meta.type`. `hostComputeInputs(value)` (`@atscript/db/meta` and `@atscript/db`, since 0.1.207) turns a field's `db.compute.host` metadata value — of a compiled type or a served one — into its input list, the way the server reads it (`[]` for a bare marker). `visible(path)` is the caller's field visibility (default: everything); for an object input it means the whole subtree is visible. Always send `plan.select` to the backend, never the raw `$select`.
+`source` is `{ hostComputedFields, preferredId, fallbackField? }` — a `Map` of host field → inputs, as `readable.hostComputedFields` gives it or as read from `/meta.type`. `hostComputeInputs(value)` (`@atscript/db/meta` and `@atscript/db`) turns a field's `db.compute.host` metadata value — of a compiled type or a served one — into its input list, the way the server reads it (`[]` for a bare marker). `visible(path)` is the caller's field visibility (default: everything); for an object input it means the whole subtree is visible. Always send `plan.select` to the backend, never the raw `$select`.
 
 The neutral hook types are `THostComputeFn<V>` — `(rows: V[], ctx: THostComputeContext<V>) => void | Promise<void>` — and `THostComputeContext<V>`, whose `fields` is the set of host fields to fill. A host adds its own extras to the context (moost-db adds the endpoint, the projection and the controls).
 
@@ -151,6 +151,6 @@ for (const row of rows) for (const path of plan.inputsOnly) delete row[path]; //
 
 ## See Also
 
-- [`computeHost`](/http/customization#computehost) — the moost-db hook, and migrating from `@DbDecorations`
+- [`computeHost`](/http/customization#computehost) — the moost-db hook
 - [Writable Views](./writable-views) — a view as its table's read model, host fields included
 - [Computed Columns](./computed-columns) — values the database evaluates

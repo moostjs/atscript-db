@@ -12,7 +12,7 @@ Complete reference for all `@db.*` annotations available in `.as` files. Generic
 
 A field that references another interface's field (an FK like `authorId: User.id`, or a view/dict field) inherits the target's **value and presentation** annotations (`@meta.label`, `@expect.*`, UI hints, literal `@db.amount.currency`/`@db.unit` tags) — but **never** its structural `@db.*` annotations. All `@db.index.*`, `@db.column.*`, `@db.default.*`, `@db.writable.*`, `@db.rel.*`, `@db.search.*`, `@db.agg.*`, `@db.encrypted`, `@db.json`, `@db.ignore`, and adapter-specific field annotations describe the storage of the table that declares them and stay there.
 
-The same holds for the annotations that describe an **entity** rather than a field — `@db.table` and `@db.table.*`, `@db.view` and `@db.view.*`, `@db.schema`, `@db.space`, `@db.http.path`, `@db.sync.method`, `@db.depth.limit`, and the interface-level adapter annotations: a field typed with a table (`customer?: Customer`) and a `@db.alias` type carry none of them (since 0.1.141 — before, they inherited the table's `db.table` and each was a second runtime entity of the same table). A plain `export type Admin = User` is `User` itself at runtime (since `@atscript/typescript` 0.2): the same entity under a second name, not a second one. Only the interface that declares `@db.table` / `@db.view` is a DB entity; [`isDbEntityType`](/sync/programmatic#syncing-a-module-namespace) is the runtime test.
+The same holds for the annotations that describe an **entity** rather than a field — `@db.table` and `@db.table.*`, `@db.view` and `@db.view.*`, `@db.schema`, `@db.space`, `@db.http.path`, `@db.sync.method`, `@db.depth.limit`, and the interface-level adapter annotations: a field typed with a table (`customer?: Customer`) and a `@db.alias` type carry none of them. A plain `export type Admin = User` is `User` itself at runtime: the same entity under a second name, not a second one. Only the interface that declares `@db.table` / `@db.view` is a DB entity; [`isDbEntityType`](/sync/programmatic#syncing-a-module-namespace) is the runtime test.
 
 The sibling-ref quantity bindings — `@db.amount.currency.ref` and `@db.unit.ref` — also stay: they name a field of the **declaring** interface, which the referring interface may not have. A view that mirrors a measure and its currency/unit column re-declares the one-line `.ref` binding on its own field.
 
@@ -20,7 +20,7 @@ Practically: declaring `@db.index.unique` on `User.id` never creates an index on
 
 ## Annotations in `annotate` blocks {#annotate-blocks}
 
-A `@db.*` annotation written in an `annotate` block on a top-level field is checked like the same annotation written on the field: on the field the entry names, in the interface the block writes into, with the error on the annotation in the block (since 0.1.194). The block may be in another file than the interface — a generated `.as` file enriched in your own:
+A `@db.*` annotation written in an `annotate` block on a top-level field is checked like the same annotation written on the field: on the field the entry names, in the interface the block writes into, with the error on the annotation in the block. The block may be in another file than the interface — a generated `.as` file enriched in your own:
 
 ```atscript
 @db.table 'users'
@@ -48,12 +48,14 @@ annotate Post {
 
 - `annotate Post { … }` writes into `Post`: the checks see `Post`'s fields, inherited ones included, with the block's annotations applied.
 - `annotate Post as AdminPost { … }` declares a copy of `Post` with the block's annotations added. It is a `@db.table` when `Post` is.
-- A block over such a copy — `annotate AdminPost { … }`, or a copy of it, `annotate AdminPost as Moderated { … }` — writes into the copy: the checks see the copy's fields with the block's annotations applied (since 0.1.214; before, it was not checked).
+- A block over such a copy — `annotate AdminPost { … }`, or a copy of it, `annotate AdminPost as Moderated { … }` — writes into the copy: the checks see the copy's fields with the block's annotations applied.
 - Type-level annotations at the top of the block (`@db.table.sortable 'manual'`, `@db.depth.limit 2`) are checked on that interface.
-- A check of what one field can carry sees the field as the runtime does: its own annotations, its type's, and those of every `annotate` block writing into it, from any file (since 0.1.216). Such checks are two annotations that cannot sit together (`@db.default.store` and `@db.default`, `@db.unit` and `@db.unit.ref`, `@db.encrypted` and an index, `@db.writeOnly` and `@db.column.searchable`), an annotation that needs another on the field (`@db.column.version.token` and `@db.column.version`), whether a `number` is an integer (`@expect.int`), and whether a view's field reads a field of its table or, on a writable view, must be optional. This holds for an annotation written on the field and for one in a block. An annotation a block removes with `@annotate.reset` is not checked against the others. When a pick-one-form pair (`@db.unit` and `@db.unit.ref`, `@db.amount.currency` and `@db.amount.currency.ref`, `@db.compute` with an aggregate, `@db.json` or `@db.ignore`) conflicts through a block, the message reads ``…, which an `annotate` block gives this field``. In a block over an `annotate … as` copy, or on a field the interface inherits, the check sees that field as declared plus the block; for a field a view inherits, the view's blocks in its own file count too. So a conflict between such a field as declared and a block on an extending type or on an `annotate … as` copy is not a compile error: the table reports it when it is built, for the rules it checks there. Three rules still see the field as declared plus the block they are written in: the placement rules of `@db.column.version.exempt`, `@db.sort.nulls` on a `@db.json` or `@db.encrypted` field, and the relation kinds of one field (a foreign key and a navigation property, `@db.rel.via` or `@db.rel.store` with another relation).
+- A check of what one field can carry sees the field as the runtime does: its own annotations, its type's, and those of every `annotate` block writing into it, from any file. Such checks are two annotations that cannot sit together (`@db.default.store` and `@db.default`, `@db.unit` and `@db.unit.ref`, `@db.encrypted` and an index, `@db.writeOnly` and `@db.column.searchable`), an annotation that needs another on the field (`@db.column.version.token` and `@db.column.version`), whether a `number` is an integer (`@expect.int`), and whether a view's field reads a field of its table or, on a writable view, must be optional. This holds for an annotation written on the field and for one in a block. An annotation a block removes with `@annotate.reset` is not checked against the others. When a pick-one-form pair (`@db.unit` and `@db.unit.ref`, `@db.amount.currency` and `@db.amount.currency.ref`, `@db.compute` with an aggregate, `@db.json` or `@db.ignore`) conflicts through a block, the message reads ``…, which an `annotate` block gives this field``. In a block over an `annotate … as` copy, or on a field the interface inherits, the check sees that field as declared plus the block; for a field a view inherits, the view's blocks in its own file count too. So a conflict between such a field as declared and a block on an extending type or on an `annotate … as` copy is not a compile error: the table reports it when it is built, for the rules it checks there. Three rules still see the field as declared plus the block they are written in: the placement rules of `@db.column.version.exempt`, `@db.sort.nulls` on a `@db.json` or `@db.encrypted` field, and the relation kinds of one field (a foreign key and a navigation property, `@db.rel.via` or `@db.rel.store` with another relation).
 - Other checks see the interface as declared plus the block they are written in, not the other `annotate` blocks on the same interface: keep annotations that depend on each other across fields — a `@db.rel.FK` and its `@db.rel.to`, a table's version column and the second one — in one place.
 - A relation reads the other table as declared: `@db.rel.from`, `@db.rel.via` and a foreign key's target key find that table's `@db.rel.FK`, `@meta.id` or `@db.index.unique` only on the table itself, so relations spanning blocks on two different interfaces are not supported. A relation to the block's own interface — a self-reference such as `parent` / `children` — can be completed in one block.
-- Only these are checked. A db annotation on a nested entry (`address.city`) or in a block on a type that is no interface (`type Shape = { … }`) is applied, but not checked — except the ones only a top-level field takes (`@db.writable.*`, `@db.onUpdate.inc`, `@db.column.derived`, `@db.compute`, `@db.compute.host`): they are refused there, like the same annotation written inside a nested object (on a nested entry since 0.1.213, in a block on a type that is no interface since 0.1.214).
+- Only these are checked. A db annotation on a nested entry (`address.city`) or in a block on a type that is no interface (`type Shape = { … }`) is applied, but not checked — except the ones only a top-level field takes (`@db.writable.*`, `@db.onUpdate.inc`, `@db.column.derived`, `@db.compute`, `@db.compute.host`): they are refused there, like the same annotation written inside a nested object.
+
+For an Atscript plugin with checks of its own, `@atscript/db/shared` exports the same reading: `effectiveAnnotations(field, doc, opts?)` returns a field's annotation tokens as its runtime metadata holds them — its own, its type's, and the entries of every `annotate` block writing into it — and `effectiveAnnotationNames(field, doc)` their names. For an annotation written in a block, pass `annotationTarget(token, doc) ?? token.parentNode`. `{ type: false }` leaves out what the field inherits through its type reference or chain.
 
 ## Tables & Columns
 
@@ -67,17 +69,17 @@ annotate Post {
 | `@db.column`                | Field      | `name` (string)                        | Override the physical column name ([perf note](#db-column-perf))                                                                                                                                                                                                                                     |
 | `@db.column.renamed`        | Field      | `oldName` (string)                     | Previous column name for [schema sync](../sync/what-gets-synced) migration                                                                                                                                                                                                                           |
 | `@db.column.collate`        | Field      | `collation` (string)                   | Portable collation: `'binary'`, `'nocase'`, or `'unicode'`                                                                                                                                                                                                                                           |
-| `@db.column.derived`        | Field      | —                                      | A `string` / `number` / `boolean` leaf of a `@db.json` field of the same table as its own read-only, indexable column (`customerId: Order.payload.customer.id`) — see [Derived Columns](/api/storage#derived-columns) (since 0.1.141)                                                                |
+| `@db.column.derived`        | Field      | —                                      | A `string` / `number` / `boolean` leaf of a `@db.json` field of the same table as its own read-only, indexable column (`customerId: Order.payload.customer.id`) — see [Derived Columns](/api/storage#derived-columns)                                                                                |
 | `@db.column.precision`      | Field      | `precision` (number), `scale` (number) | Decimal precision/scale for DB storage (e.g., `DECIMAL(10,2)`)                                                                                                                                                                                                                                       |
 | `@db.column.dimension`      | Field      | —                                      | Mark as dimension field — groupable in [aggregate queries](../views/aggregations)                                                                                                                                                                                                                    |
 | `@db.column.measure`        | Field      | —                                      | Mark as measure field — aggregatable (sum, avg, count, min, max). `number`, `decimal` or `long` only                                                                                                                                                                                                 |
 | `@db.column.filterable`     | Field      | —                                      | Allow this field in client-side filter clauses when the table is in `@db.table.filterable 'manual'` mode (see below)                                                                                                                                                                                 |
 | `@db.column.sortable`       | Field      | —                                      | Allow this field in client-side sort keys when the table is in `@db.table.sortable 'manual'` mode (see below)                                                                                                                                                                                        |
 | `@db.column.version`        | Field      | —                                      | Mark a non-optional `int` field as the row's OCC version. Auto-bumped on every write that changes a non-exempt column; combine with inline `$cas` for conflict detection. See [Optimistic Concurrency](/api/versioning)                                                                              |
-| `@db.column.version.exempt` | Field      | —                                      | Mark a field as version-exempt: a patch writing only exempt fields does not bump the version (and adds no version check). Nested fields are covered by an exempt object; `$cas`, replace and `touchMany` still bump (since 0.1.150). See [Version-exempt fields](/api/versioning#version-exempt)     |
-| `@db.column.version.token`  | Field      | —                                      | On the string `@db.column.version` field: the version is an opaque token the store issues and moves on every write; needs an adapter with `supportsVersionTokens()` (since 0.1.196). See [Version tokens](/api/versioning#version-token)                                                             |
+| `@db.column.version.exempt` | Field      | —                                      | Mark a field as version-exempt: a patch writing only exempt fields does not bump the version (and adds no version check). Nested fields are covered by an exempt object; `$cas`, replace and `touchMany` still bump. See [Version-exempt fields](/api/versioning#version-exempt)                     |
+| `@db.column.version.token`  | Field      | —                                      | On the string `@db.column.version` field: the version is an opaque token the store issues and moves on every write; needs an adapter with `supportsVersionTokens()`. See [Version tokens](/api/versioning#version-token)                                                                             |
 | `@db.table.filterable`      | Interface  | `mode?` (`'auto'` \| `'manual'`)       | Filter-gating mode. `'auto'` (default) keeps all columns filterable; `'manual'` requires `@db.column.filterable` on each filterable field                                                                                                                                                            |
-| `@db.sort.nulls`            | Field      | `placement` (`'first'` \| `'last'`)    | Default NULL placement when a query sorts by this field without a `$nulls` entry (since 0.1.153, see below)                                                                                                                                                                                          |
+| `@db.sort.nulls`            | Field      | `placement` (`'first'` \| `'last'`)    | Default NULL placement when a query sorts by this field without a `$nulls` entry (see below)                                                                                                                                                                                                         |
 | `@db.table.sortable`        | Interface  | `mode?` (`'auto'` \| `'manual'`)       | Sort-gating mode. `'auto'` (default) keeps all columns sortable; `'manual'` requires `@db.column.sortable` on each sortable field                                                                                                                                                                    |
 | `@db.json`                  | Field      | —                                      | Store as a single JSON column instead of flattening                                                                                                                                                                                                                                                  |
 | `@db.ignore`                | Field      | —                                      | Exclude field from the database schema entirely                                                                                                                                                                                                                                                      |
@@ -115,7 +117,7 @@ If you control the database schema, prefer naming your Atscript fields to match 
 
 ## Query Gate
 
-By default, every column on a `@db.table` is filterable and sortable — this preserves back-compat for tables where the author hasn't thought about the query surface. When a table should expose a **narrow** query surface (e.g., a customer-facing reports endpoint), opt into manual mode:
+By default, every column on a `@db.table` is filterable and sortable. When a table should expose a **narrow** query surface (e.g., a customer-facing reports endpoint), opt into manual mode:
 
 ```atscript
 @db.table 'users'
@@ -139,29 +141,29 @@ Semantics:
 - `@db.table.sortable 'manual'` does the same for sort keys against `@db.column.sortable`.
 - `@db.table.filterable 'auto'` / `@db.table.sortable 'auto'` are documentary no-ops — they match the default behaviour when the annotation is absent, but make the author's intent explicit.
 - The two gates are independent: a table can opt into strict filtering while leaving sort open, or vice versa.
-- Without the annotation, behaviour is unchanged from previous releases — all columns are filterable/sortable.
+- Without the annotation, all columns are filterable/sortable.
 
-The `/meta` endpoint exposes a per-field capability entry in `fields[<path>]` so clients can show or hide query controls per column. Since 0.1.128 `fields` and the request gate are two projections of **one capability index**, so what `/meta` advertises is exactly what the server accepts:
+The `/meta` endpoint exposes a per-field capability entry in `fields[<path>]` so clients can show or hide query controls per column. `fields` and the request gate are two projections of **one capability index**, so what `/meta` advertises is exactly what the server accepts:
 
-- **`filterable`** — `true` when value comparisons (equality, ranges, `$in`, `$regex`, …) on the field are accepted: the adapter can compare the column (`canFilterField`) and the field is neither `@db.writeOnly` nor `@db.encrypted`; in `'manual'` mode additionally only for fields carrying `@db.column.filterable`. When the adapter restricts the field's operators ([`filterOps(fd)`](/adapters/creating-adapters#filter-ops), since 0.1.196), additionally only while a comparison operator remains.
-- **`filterOps`** (since 0.1.132) — present only when `filterable` is `false` but narrower operators still pass: the list of those operators. On SQL adapters a `@db.json` / array column reports `["$exists"]` and a `db.geoPoint` column `["$exists"]`, plus `"$geoWithin"` when the adapter is geo-searchable. Offer only these operators for the field in a filter UI. The same `@db.writeOnly` / `@db.encrypted` / `'manual'` rules apply, so a field blocked by one of them has no `filterOps` — existence would reveal whether a sealed value is set. See [Existence](/api/queries#existence). Since 0.1.196 an adapter that restricts a field's operators (`filterOps(fd)`, e.g. an adapter for a remote service) gets them listed here on a filterable field too: the operators of its list the field accepts. None of the bundled adapters restricts operators.
-- **`sortable`** — `true` when the adapter can sort the column (`canSortField`) and the field is neither `@db.writeOnly` nor `@db.encrypted`; in `'manual'` mode additionally only for fields carrying `@db.column.sortable`. In `'auto'` mode every adapter-sortable column is advertised (before 0.1.128 only index-backed fields were, although `$sort` on the others succeeded).
+- **`filterable`** — `true` when value comparisons (equality, ranges, `$in`, `$regex`, …) on the field are accepted: the adapter can compare the column (`canFilterField`) and the field is neither `@db.writeOnly` nor `@db.encrypted`; in `'manual'` mode additionally only for fields carrying `@db.column.filterable`. When the adapter restricts the field's operators ([`filterOps(fd)`](/adapters/creating-adapters#filter-ops)), additionally only while a comparison operator remains.
+- **`filterOps`** — present only when `filterable` is `false` but narrower operators still pass: the list of those operators. On SQL adapters a `@db.json` / array column reports `["$exists"]` and a `db.geoPoint` column `["$exists"]`, plus `"$geoWithin"` when the adapter is geo-searchable. Offer only these operators for the field in a filter UI. The same `@db.writeOnly` / `@db.encrypted` / `'manual'` rules apply, so a field blocked by one of them has no `filterOps` — existence would reveal whether a sealed value is set. See [Existence](/api/queries#existence). An adapter that restricts a field's operators (`filterOps(fd)`, e.g. an adapter for a remote service) gets them listed here on a filterable field too: the operators of its list the field accepts. None of the bundled adapters restricts operators.
+- **`sortable`** — `true` when the adapter can sort the column (`canSortField`) and the field is neither `@db.writeOnly` nor `@db.encrypted`; in `'manual'` mode additionally only for fields carrying `@db.column.sortable`. In `'auto'` mode every adapter-sortable column is advertised.
 - **`indexed`** — present (`true`) when the field is index-backed (explicit `@db.index*`, primary key, unique). Advisory only: a hint for UIs that prefer cheap sort keys; it never changes whether a `$sort` is accepted.
-- **`bucketable`** (since 0.1.132) — present (`true`) exactly when a [calendar bucket](/api/calendar-buckets) over the field is accepted — see [which fields can be bucketed](/api/calendar-buckets#which-fields-can-be-bucketed). The top-level `bucketUnits` lists the units that adapter supports.
+- **`bucketable`** — present (`true`) exactly when a [calendar bucket](/api/calendar-buckets) over the field is accepted — see [which fields can be bucketed](/api/calendar-buckets#which-fields-can-be-bucketed). The top-level `bucketUnits` lists the units that adapter supports.
 
 Adapter capability is a hard gate over the annotation policy: `@db.json` and array columns are never sortable on any adapter (SQL adapters accept only `$exists` on them; MongoDB and the memory adapter filter them natively). Nested-object parents (`contact`) and navigation paths (`assignee`, `assignee.name`) are never listed; on SQL adapters the descendants of a JSON column (`prefs.theme`) are not listed either — they are on MongoDB / memory, where dotted paths are native.
 
-::: tip Parity is enforced (since 0.1.128)
+::: tip Parity is enforced
 `sortable: true` ⇔ `$sort=<path>` is accepted and `filterable: true` ⇔ a value-comparison filter on `<path>` is accepted — on every adapter, mode and field kind. When `filterable` is `false`, a filter entry is accepted only if its operators are listed in `filterOps` (an `$exists` entry must be its only operator); when the adapter restricts the field's operators, the same holds with `filterable` `true` (a bare value is `$eq`). Everything else, and every path that is not listed, is rejected with HTTP 400 and the envelope `{ message, statusCode: 400, errors: [{ path, message }] }` naming the reason: missing annotation, adapter storage type, `@db.writeOnly`, navigation path (use `$with`), JSON descendant (select the parent), nested object (use one of its leaves). `$groupBy`, `$having` keys and aggregate fields use the physical capability only — the `'manual'` policy applies to filters and `$sort`.
 :::
 
-::: info Adapter capabilities are re-read (since 0.1.132)
-Some adapter capabilities are known only after schema sync — PostgreSQL detects PostGIS during sync. The capability index behind `/meta` and the request gate is rebuilt when those capabilities change. Up to 0.1.131 it was fixed when the controller was constructed, so a controller created before `syncSchema()` kept advertising and enforcing the pre-sync answer (for example, geo search unsupported) until restart.
+::: info Adapter capabilities are re-read
+Some adapter capabilities are known only after schema sync — PostgreSQL detects PostGIS during sync. The capability index behind `/meta` and the request gate is rebuilt when those capabilities change.
 :::
 
 ### `@db.sort.nulls` {#db-sort-nulls}
 
-Since 0.1.153. Where `null` / missing values of this field go when a query sorts by it and names no [`$nulls`](/api/queries#nulls) entry for it: `'first'` before every value, `'last'` after every value, in both sort directions.
+Where `null` / missing values of this field go when a query sorts by it and names no [`$nulls`](/api/queries#nulls) entry for it: `'first'` before every value, `'last'` after every value, in both sort directions.
 
 ```atscript
 @db.table 'tickets'
@@ -175,7 +177,7 @@ interface Ticket {
 ```
 
 - An explicit `$nulls` entry (URL `$sort=closedAt:first`) overrides it. It also applies to the `$rowOrder` of `first()` / `last()` and to a grouped `$sort` on the field.
-- **Nullable fields only.** On a required top-level table field the compiler warns and the default has no effect (the field is never `null`). A `T | null` field (since 0.1.155), a required leaf inside an optional object, and every view field can be `null` and are honoured.
+- **Nullable fields only.** On a required top-level table field the compiler warns and the default has no effect (the field is never `null`). A `T | null` field, a required leaf inside an optional object, and every view field can be `null` and are honoured.
 - An object, array, `@db.json` or `@db.encrypted` field is a compile error: it is not sortable.
 - The non-native placement costs the index its ORDER BY — see [Index use](/api/queries#nulls).
 - `/meta` keeps the annotation in the serialized `type` (`metadata["db.sort.nulls"]`) so a UI can show the placement next to the sort control. On an adapter without NULL placement support (`/meta.nullsPlacement` absent) the default is ignored.
@@ -209,7 +211,7 @@ Example: an author writes `@db.http.path '/authors'`; a consumer reading `type.m
 
 ## Depth Limit (security guard)
 
-`@db.depth.limit N` is a **security guard** on nested-write payloads — a declared ceiling on how deep a client can send nested inserts, replaces, or patches through `@db.rel.from` relations and, since 0.1.199, through `@db.rel.via` relations whose entries create or change rows. An entry that only links an existing row by its key (or unlinks one) is not counted — see [What counts as a level](../relations/deep-operations#depth-levels). Payloads deeper than `N` are rejected at the server boundary with HTTP 400 before any database access. Default when the annotation is absent is `0`, meaning no such nested writes are accepted at all; authors opt in explicitly to `N >= 1` when they want the server to accept deep writes.
+`@db.depth.limit N` is a **security guard** on nested-write payloads — a declared ceiling on how deep a client can send nested inserts, replaces, or patches through `@db.rel.from` relations and through `@db.rel.via` relations whose entries create or change rows. An entry that only links an existing row by its key (or unlinks one) is not counted — see [What counts as a level](../relations/deep-operations#depth-levels). Payloads deeper than `N` are rejected at the server boundary with HTTP 400 before any database access. Default when the annotation is absent is `0`, meaning no such nested writes are accepted at all; authors opt in explicitly to `N >= 1` when they want the server to accept deep writes.
 
 This annotation affects **only write acceptance**. It does not change `/meta` serialization, read/query behaviour, or wire shape (see the separate note below).
 
@@ -226,25 +228,25 @@ interface Author {
 }
 ```
 
-::: danger BREAKING CHANGE
-Tables **without** `@db.depth.limit` are now treated as `@db.depth.limit 0`: the server **rejects the nested writes described above** (HTTP 400), before reaching the database. Previously the server accepted arbitrary-depth nested writes via the implicit `nested-writer`. That implicit behaviour has been removed: tables that require nested writes must opt in explicitly with `@db.depth.limit N` for the appropriate `N`.
+::: warning Nested writes are opt-in
+Tables **without** `@db.depth.limit` are treated as `@db.depth.limit 0`: the server **rejects the nested writes described above** (HTTP 400), before reaching the database. Tables that require nested writes must opt in explicitly with `@db.depth.limit N` for the appropriate `N`.
 :::
 
 ::: info `/meta` FK ref shape is independent
-`/meta` always ships FK fields as shallow refs (`{ id, metadata }`) regardless of `@db.depth.limit`. The target's `db.http.path` is carried in the ref metadata, so clients can resolve value-help URLs and fetch the target's own `/meta` on demand when they need deeper structure. Nav-prop trees (`@db.rel.from` / `@db.rel.to` / `@db.rel.via`) are fully expanded in meta regardless of this annotation, so the write-payload shape clients need is unaffected. (Prior releases shipped `refDepth: 1` and coupled meta expansion to `@db.depth.limit`; that coupling has been removed.)
+`/meta` always ships FK fields as shallow refs (`{ id, metadata }`) regardless of `@db.depth.limit`. The target's `db.http.path` is carried in the ref metadata, so clients can resolve value-help URLs and fetch the target's own `/meta` on demand when they need deeper structure. Nav-prop trees (`@db.rel.from` / `@db.rel.to` / `@db.rel.via`) are fully expanded in meta regardless of this annotation, so the write-payload shape clients need is unaffected.
 :::
 
 ## Defaults
 
-| Annotation              | Applies To | Arguments                           | Description                                                                                                                                                                                   |
-| ----------------------- | ---------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@db.default`           | Field      | `value` (string, number or boolean) | Static default value — a literal of the field's type; a string on a non-string field is parsed as JSON                                                                                        |
-| `@db.default.increment` | Field      | `start?` (number)                   | Auto-incrementing integer (`number` or `long`)                                                                                                                                                |
-| `@db.default.uuid`      | Field      | —                                   | Random UUID string (requires string type)                                                                                                                                                     |
-| `@db.default.now`       | Field      | —                                   | Current timestamp (requires number or string type)                                                                                                                                            |
-| `@db.default.store`     | Field      | —                                   | The store fills the value when an insert leaves it out; needs an adapter that lists `"store"` in `nativeDefaultFns()` (since 0.1.196). See [Filled by the store](/api/defaults#default-store) |
-| `@db.onUpdate.now`      | Field      | —                                   | Set to the current time by every update (requires number type) — see [Update Timestamps](/api/defaults#on-update)                                                                             |
-| `@db.onUpdate.inc`      | Field      | —                                   | Change counter: `0` on insert, `+1` on every update (non-optional top-level integer; since 0.1.162) — see [Change Counter](/api/defaults#on-update-inc)                                       |
+| Annotation              | Applies To | Arguments                           | Description                                                                                                                                                                   |
+| ----------------------- | ---------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@db.default`           | Field      | `value` (string, number or boolean) | Static default value — a literal of the field's type; a string on a non-string field is parsed as JSON                                                                        |
+| `@db.default.increment` | Field      | `start?` (number)                   | Auto-incrementing integer (`number` or `long`)                                                                                                                                |
+| `@db.default.uuid`      | Field      | —                                   | Random UUID string (requires string type)                                                                                                                                     |
+| `@db.default.now`       | Field      | —                                   | Current timestamp (requires number or string type)                                                                                                                            |
+| `@db.default.store`     | Field      | —                                   | The store fills the value when an insert leaves it out; needs an adapter that lists `"store"` in `nativeDefaultFns()`. See [Filled by the store](/api/defaults#default-store) |
+| `@db.onUpdate.now`      | Field      | —                                   | Set to the current time by every update (requires number type) — see [Update Timestamps](/api/defaults#on-update)                                                             |
+| `@db.onUpdate.inc`      | Field      | —                                   | Change counter: `0` on insert, `+1` on every update (non-optional top-level integer) — see [Change Counter](/api/defaults#on-update-inc)                                      |
 
 ```atscript
 @db.table
@@ -267,10 +269,10 @@ interface Product {
 
 ## Write Lifecycle {#write-lifecycle}
 
-| Annotation            | Applies To | Arguments | Description                                                                                                                      |
-| --------------------- | ---------- | --------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `@db.writable.create` | Field      | —         | Set by the insert, never changed after: a patch or replace drops (or refuses) the value and keeps the stored one (since 0.1.213) |
-| `@db.writable.update` | Field      | —         | Never set by the insert: an insert drops (or refuses) the value and never requires the field; updates write it (since 0.1.213)   |
+| Annotation            | Applies To | Arguments | Description                                                                                                      |
+| --------------------- | ---------- | --------- | ---------------------------------------------------------------------------------------------------------------- |
+| `@db.writable.create` | Field      | —         | Set by the insert, never changed after: a patch or replace drops (or refuses) the value and keeps the stored one |
+| `@db.writable.update` | Field      | —         | Never set by the insert: an insert drops (or refuses) the value and never requires the field; updates write it   |
 
 Dropped or refused is the space's [`unwritable`](/api/write-lifecycle#unwritable) option; where the flags may go is in [Create-only and Update-only Fields](/api/write-lifecycle#rules).
 
@@ -334,17 +336,17 @@ interface Document {
 
 ## Relations
 
-| Annotation           | Applies To | Arguments          | Description                                                                                                                                                                                  |
-| -------------------- | ---------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@db.rel.FK`         | Field      | `alias?` (string)  | [Foreign key](../relations/) (field must use chain ref). **Dual role** — see note below                                                                                                      |
-| `@db.rel.to`         | Field      | `alias?` (string)  | Forward [navigation](../relations/navigation) (N:1, FK on this table)                                                                                                                        |
-| `@db.rel.from`       | Field      | `alias?` (string)  | Reverse [navigation](../relations/navigation) (1:N, FK on other table)                                                                                                                       |
-| `@db.rel.via`        | Field      | `junction` (ref)   | Many-to-many [navigation](../relations/navigation) through a junction table                                                                                                                  |
-| `@db.rel.store`      | Field      | —                  | [Navigation without foreign keys](../relations/navigation#db-rel-store), correlated by the store; only on an adapter that reads relations in-read; never written (since 0.1.196)             |
-| `@db.rel.onDelete`   | Field      | `action` (string)  | Referential action on parent delete                                                                                                                                                          |
-| `@db.rel.onUpdate`   | Field      | `action` (string)  | Referential action on parent update                                                                                                                                                          |
-| `@db.rel.filter`     | Field      | `condition` (expr) | [Static filter](../relations/navigation#db-rel-filter) on a navigation property — applied in `$with` and in `$some` / `$none` (since 0.1.147; ignored before)                                |
-| `@db.rel.filterable` | Field      | —                  | Lets HTTP clients filter parents by this relation with `$some` / `$none` ([details](../relations/navigation#db-rel-filterable), since 0.1.147). Nav fields only; not part of the schema hash |
+| Annotation           | Applies To | Arguments          | Description                                                                                                                                                                   |
+| -------------------- | ---------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@db.rel.FK`         | Field      | `alias?` (string)  | [Foreign key](../relations/) (field must use chain ref). **Dual role** — see note below                                                                                       |
+| `@db.rel.to`         | Field      | `alias?` (string)  | Forward [navigation](../relations/navigation) (N:1, FK on this table)                                                                                                         |
+| `@db.rel.from`       | Field      | `alias?` (string)  | Reverse [navigation](../relations/navigation) (1:N, FK on other table)                                                                                                        |
+| `@db.rel.via`        | Field      | `junction` (ref)   | Many-to-many [navigation](../relations/navigation) through a junction table                                                                                                   |
+| `@db.rel.store`      | Field      | —                  | [Navigation without foreign keys](../relations/navigation#db-rel-store), correlated by the store; only on an adapter that reads relations in-read; never written              |
+| `@db.rel.onDelete`   | Field      | `action` (string)  | Referential action on parent delete                                                                                                                                           |
+| `@db.rel.onUpdate`   | Field      | `action` (string)  | Referential action on parent update                                                                                                                                           |
+| `@db.rel.filter`     | Field      | `condition` (expr) | [Static filter](../relations/navigation#db-rel-filter) on a navigation property — applied in `$with` and in `$some` / `$none`                                                 |
+| `@db.rel.filterable` | Field      | —                  | Lets HTTP clients filter parents by this relation with `$some` / `$none` ([details](../relations/navigation#db-rel-filterable)). Nav fields only; not part of the schema hash |
 
 ```atscript
 @db.table
@@ -384,9 +386,9 @@ interface Task {
 - On a `@db.table` interface it drives **DB-relation semantics** — the relation loader pairs it with `@db.rel.to` / `@db.rel.from`, it participates in `@db.rel.via` junction resolution, and the integrity layer validates it at write time.
 - On any other interface (value-help dictionaries, WF forms, plain interfaces) it acts purely as the **value-help indicator**: the client-side picker resolver reads `@db.rel.FK` to decide which fields render a value-help picker, and the URL for the picker comes from the target's `@db.http.path`.
 
-The host-restriction rule was relaxed so the same annotation covers both cases — authors don't need a separate marker for value-help. All other validation rules still apply (the target must be a chain reference to a `@meta.id` or `@db.index.unique` field).
+The same annotation covers both cases — authors don't need a separate marker for value-help. All other validation rules still apply (the target must be a chain reference to a `@meta.id` or `@db.index.unique` field).
 
-Since 0.1.128 the marker also travels through **reference chains** in `/meta` and `/meta/form/:name`: a field declared as `code: Issue.code`, where `Issue.code: Dict.code` carries `@db.rel.FK`, is serialized with `ref` pointing at the terminal field (`Dict.code`, shallow `{ id, metadata }` at the unchanged `refDepth: 0.5`) and `db.rel.FK: true` — so value-help pickers on view fields target the dictionary, not the intermediate table. Only the serialized meta changes; the runtime type and the database constraints are untouched.
+The marker also travels through **reference chains** in `/meta` and `/meta/form/:name`: a field declared as `code: Issue.code`, where `Issue.code: Dict.code` carries `@db.rel.FK`, is serialized with `ref` pointing at the terminal field (`Dict.code`, shallow `{ id, metadata }` at `refDepth: 0.5`) and `db.rel.FK: true` — so value-help pickers on view fields target the dictionary, not the intermediate table. Only the serialized meta changes; the runtime type and the database constraints are untouched.
 
 ### Referential Action Values
 
@@ -402,17 +404,17 @@ For `@db.rel.onDelete` and `@db.rel.onUpdate`:
 
 ## Views
 
-| Annotation              | Applies To | Arguments                                                                             | Description                                                                                                                                                        |
-| ----------------------- | ---------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `@db.view`              | Interface  | `name?` (string)                                                                      | Mark as database [view](../views/) (defaults to interface name)                                                                                                    |
-| `@db.view.for`          | Interface  | `entry` (ref)                                                                         | Entry table — or [view](../views/#views-over-views) — of a managed view                                                                                            |
-| `@db.view.joins`        | Interface  | `target` (ref), `condition` (expr), `kind?` (`'inner'` \| `'left'`), `order?` (order) | Explicit join (repeatable, applied in order; [kinds & chains](../views/#joins)); an `order` makes it a [first-row join](../views/#first-row-joins) (since 0.1.147) |
-| `@db.alias`             | Type       | `target` (ref)                                                                        | [Join alias](../views/#join-aliases-and-self-joins) of a table or view                                                                                             |
-| `@db.view.filter`       | Interface  | `condition` (expr)                                                                    | View WHERE clause                                                                                                                                                  |
-| `@db.view.having`       | Interface  | `condition` (expr)                                                                    | Post-aggregation HAVING clause                                                                                                                                     |
-| `@db.view.materialized` | Interface  | —                                                                                     | [Materialized view](../views/view-types#materialized-views): native on PostgreSQL (stale until `refresh()`, since 0.1.205), a plain view elsewhere                 |
-| `@db.view.writable`     | Interface  | —                                                                                     | The view is its table's [read model](../views/writable-views): read through, written to its `@db.view.for` table; it must `extends` the table (since 0.1.205)      |
-| `@db.view.renamed`      | Interface  | `oldName` (string)                                                                    | Previous view name for [schema sync](../sync/what-gets-synced) migration                                                                                           |
+| Annotation              | Applies To | Arguments                                                                             | Description                                                                                                                                        |
+| ----------------------- | ---------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@db.view`              | Interface  | `name?` (string)                                                                      | Mark as database [view](../views/) (defaults to interface name)                                                                                    |
+| `@db.view.for`          | Interface  | `entry` (ref)                                                                         | Entry table — or [view](../views/#views-over-views) — of a managed view                                                                            |
+| `@db.view.joins`        | Interface  | `target` (ref), `condition` (expr), `kind?` (`'inner'` \| `'left'`), `order?` (order) | Explicit join (repeatable, applied in order; [kinds & chains](../views/#joins)); an `order` makes it a [first-row join](../views/#first-row-joins) |
+| `@db.alias`             | Type       | `target` (ref)                                                                        | [Join alias](../views/#join-aliases-and-self-joins) of a table or view                                                                             |
+| `@db.view.filter`       | Interface  | `condition` (expr)                                                                    | View WHERE clause                                                                                                                                  |
+| `@db.view.having`       | Interface  | `condition` (expr)                                                                    | Post-aggregation HAVING clause                                                                                                                     |
+| `@db.view.materialized` | Interface  | —                                                                                     | [Materialized view](../views/view-types#materialized-views): native on PostgreSQL (stale until `refresh()`), a plain view elsewhere                |
+| `@db.view.writable`     | Interface  | —                                                                                     | The view is its table's [read model](../views/writable-views): read through, written to its `@db.view.for` table; it must `extends` the table      |
+| `@db.view.renamed`      | Interface  | `oldName` (string)                                                                    | Previous view name for [schema sync](../sync/what-gets-synced) migration                                                                           |
 
 ```atscript
 @db.view
@@ -426,20 +428,20 @@ interface ActiveTaskView {
 }
 ```
 
-A managed view may `extends` its `@db.view.for` table instead of restating its fields — a [thin view](../views/#thin-views) (since 0.1.205); extending any other table or view is a compile error.
+A managed view may `extends` its `@db.view.for` table instead of restating its fields — a [thin view](../views/#thin-views); extending any other table or view is a compile error.
 
 ## Aggregation
 
-| Annotation              | Applies To | Arguments                               | Description                                                                                                                                     |
-| ----------------------- | ---------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@db.agg.sum`           | Field      | `field` (string), `condition?` (query)  | SUM of a source column (numeric/decimal only)                                                                                                   |
-| `@db.agg.avg`           | Field      | `field` (string), `condition?` (query)  | AVG of a source column (numeric/decimal only)                                                                                                   |
-| `@db.agg.count`         | Field      | `field?` (string), `condition?` (query) | COUNT — omit the field (or pass `'*'`) for `COUNT(*)`, provide a field name for non-null count                                                  |
-| `@db.agg.countDistinct` | Field      | `field` (string), `condition?` (query)  | `COUNT(DISTINCT field)` — distinct non-null values                                                                                              |
-| `@db.agg.min`           | Field      | `field` (string), `condition?` (query)  | MIN of a source column                                                                                                                          |
-| `@db.agg.max`           | Field      | `field` (string), `condition?` (query)  | MAX of a source column                                                                                                                          |
-| `@db.compute`           | Field      | `expression` (expr)                     | [Computed column](../views/computed-columns): arithmetic over the view's own fields (since 0.1.147)                                             |
-| `@db.compute.host`      | Field      | `input?` (string), repeatable           | [Host-computed field](../views/host-computed): no column, filled by the serving host after each read; each line names one input (since 0.1.205) |
+| Annotation              | Applies To | Arguments                               | Description                                                                                                                     |
+| ----------------------- | ---------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `@db.agg.sum`           | Field      | `field` (string), `condition?` (query)  | SUM of a source column (numeric/decimal only)                                                                                   |
+| `@db.agg.avg`           | Field      | `field` (string), `condition?` (query)  | AVG of a source column (numeric/decimal only)                                                                                   |
+| `@db.agg.count`         | Field      | `field?` (string), `condition?` (query) | COUNT — omit the field (or pass `'*'`) for `COUNT(*)`, provide a field name for non-null count                                  |
+| `@db.agg.countDistinct` | Field      | `field` (string), `condition?` (query)  | `COUNT(DISTINCT field)` — distinct non-null values                                                                              |
+| `@db.agg.min`           | Field      | `field` (string), `condition?` (query)  | MIN of a source column                                                                                                          |
+| `@db.agg.max`           | Field      | `field` (string), `condition?` (query)  | MAX of a source column                                                                                                          |
+| `@db.compute`           | Field      | `expression` (expr)                     | [Computed column](../views/computed-columns): arithmetic over the view's own fields                                             |
+| `@db.compute.host`      | Field      | `input?` (string), repeatable           | [Host-computed field](../views/host-computed): no column, filled by the serving host after each read; each line names one input |
 
 The optional `condition` makes the aggregate [conditional](../views/aggregations#conditional-aggregates): it reads only the rows the query matches, e.g. ``@db.agg.sum 'amount', `status = 'paid'` ``.
 
@@ -474,7 +476,7 @@ Bind a numeric field to its **dimension** (currency code, unit of measure) so th
 | `@db.unit`                | Field (`decimal\|long\|number`) | `code` (string)      | Hard-coded unit of measure (`'kg'`, `'rpm'`, `'qps'`, `'requests/sec'`). Free-form string — no shape validation. Schema-wide constant.                                                    |
 | `@db.unit.ref`            | Field (`decimal\|long\|number`) | `fieldName` (string) | Bind this quantity to a sibling field holding the per-row unit. Sibling must exist and resolve to a `string`.                                                                             |
 
-The sibling a `.ref` names is a field of the same interface, declared there or inherited through `extends` (since 0.1.192). The two forms (literal vs `.ref`) are mutually exclusive on the same field. Money-bearing fields must be `decimal` — floats lose cents. Quantity fields accept both `decimal` (weights, lengths) and `number` (counts, rates).
+The sibling a `.ref` names is a field of the same interface, declared there or inherited through `extends`. The two forms (literal vs `.ref`) are mutually exclusive on the same field. Money-bearing fields must be `decimal` — floats lose cents. Quantity fields accept both `decimal` (weights, lengths) and `number` (counts, rates).
 
 ### `db.currencyCode` primitive
 
@@ -621,7 +623,7 @@ These annotations require the `@atscript/db-mongo` plugin. See [MongoDB adapter]
 
 When `indexName` is omitted it defaults to `"DEFAULT"` — interface-level and field-level annotations referencing the same name are merged into one Atlas Search index. See [MongoDB adapter — Atlas Search](./mongodb#atlas-search).
 
-`@db.mongo.search.text` and `@db.mongo.search.autocomplete` need a field whose declared type holds only strings (a string, string literals, or an array of them); on any other field they are a compile error (since 0.1.188). See [Fields that hold strings](./mongodb#atlas-string-fields).
+`@db.mongo.search.text` and `@db.mongo.search.autocomplete` need a field whose declared type holds only strings (a string, string literals, or an array of them); on any other field they are a compile error. See [Fields that hold strings](./mongodb#atlas-string-fields).
 
 ```atscript
 // requires the @atscript/db-mongo plugin in atscript.config
@@ -650,7 +652,7 @@ interface Product {
 
 ## Editor support {#editor-support}
 
-In the Atscript VSCode extension (with `@atscript/core` 0.1.94 or later) the arguments that name fields and types get completion, hover, go-to-definition, find-references and rename. Each argument's editor scope is the one its diagnostics check:
+In the Atscript VSCode extension the arguments that name fields and types get completion, hover, go-to-definition, find-references and rename. Each argument's editor scope is the one its diagnostics check:
 
 | Argument                                           | Scope                                                                                                     |
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |

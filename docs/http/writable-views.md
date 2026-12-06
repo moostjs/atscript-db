@@ -4,7 +4,7 @@ outline: deep
 
 # Writable Views over HTTP
 
-Since 0.1.205 one controller can serve a table through its **read model**: bind `AsDbController` to a [`@db.view.writable`](/views/writable-views) view, and it reads through the view and writes to the view's `@db.view.for` table. The client gets join columns, computed and host-computed fields on every read, and writes the same rows back.
+One controller can serve a table through its **read model**: bind `AsDbController` to a [`@db.view.writable`](/views/writable-views) view, and it reads through the view and writes to the view's `@db.view.for` table. The client gets join columns, computed and host-computed fields on every read, and writes the same rows back.
 
 ```typescript
 import { AsDbController, TableController } from "@atscript/moost-db";
@@ -52,7 +52,7 @@ With [`Prefer: return=representation`](./crud#post-insert-representation) (opted
 `/meta` serves one type — the view:
 
 - **Inherited fields** are the table's fields, with the table's annotations (`db.default.increment`, `db.column.version`, `db.rel.FK`, labels, `expect.*`).
-- **The view's own fields** are [`fields[name].readOnly: true`](./crud#meta-read-only) (since 0.1.209 — before, `type` carried an injected `"meta.readonly": true` on them); `type` serves them as declared, with `"db.compute": true` on a computed column and `"db.compute.host": [inputs]` on a host-computed field. Forms show them read-only and never send them, and [client preflight](./client#validation) lets a write leave them out.
+- **The view's own fields** are [`fields[name].readOnly: true`](./crud#meta-read-only); `type` serves them as declared, with `"db.compute": true` on a computed column and `"db.compute.host": [inputs]` on a host-computed field. Forms show them read-only and never send them, and [client preflight](./client#validation) lets a write leave them out.
 - **`crud`** lists the writes; **`primaryKeys`**, **`preferredId`** and **`versionColumn`** are the table's; **`relations`** are the ones the view inherits.
 
 ## Row overlays
@@ -82,8 +82,6 @@ When a controller serves the table itself (`@TableController(Ticket)`), the tabl
 | A view **without** the marker under `AsDbController`         | `[moost-db] TicketsController: "ticket_rows" is a view — AsDbController writes, and a view has no table to write to. Serve it read-only with AsDbReadableController (@ReadableController / @ViewController), or mark it @db.view.writable (it must extend its @db.view.for table) to read through the view and write to that table.` |
 | A marked view whose rows are not one-to-one with its table's | `View "ticket_rows" cannot be its table's read model (@db.view.writable): …` — thrown by `db.getView()` and by the controller ([the row rule](/views/writable-views#the-row-rule))                                                                                                                                                   |
 | A view with `@db.compute.host` fields and no `computeHost`   | `[moost-db] TicketsController: "ticket_rows" declares @db.compute.host fields (unread) — implement computeHost(rows, ctx) to fill them`                                                                                                                                                                                              |
-
-Before 0.1.205 an unmarked view under `AsDbController` booted, answered reads, and threw on every write. It is now a boot error: mark the view, or serve it with `AsDbReadableController`.
 
 ## Typed client
 

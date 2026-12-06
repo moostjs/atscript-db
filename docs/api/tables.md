@@ -55,7 +55,7 @@ The `@meta.id` annotation takes no arguments. Every table should have at least o
 
 When a `number` field is the primary key, SQLite stores it as `INTEGER` rather than the default `REAL` so it can act as the table's row id.
 
-Only the table's own top-level fields form its key. A `@meta.id` inside an embedded object — an inline object, a type used as a field type (even one that is a `@db.table` itself), a `@db.json` object or an array item — identifies that object, not the row, and is ignored for the host's key. Before 0.1.155 it was added to the key; see [Upgrading](/guide/upgrading#v0-1-155-behavior).
+Only the table's own top-level fields form its key. A `@meta.id` inside an embedded object — an inline object, a type used as a field type (even one that is a `@db.table` itself), a `@db.json` object or an array item — identifies that object, not the row, and is ignored for the host's key.
 
 ```atscript
 interface OrderLine {
@@ -182,7 +182,7 @@ exactKey("1.50"); // "1.5" — a value identity, for maps and sets
 
 Nested objects and arrays have special storage modes — see [Storage & Nested Objects](/api/storage) for details.
 
-`table.jsonParents` (since 0.1.143) lists the logical paths the adapter stores as **one** JSON column — `@db.json` fields and arrays on the SQL adapters. The engine cannot address a sub-path of such a column in a projection, filter or sort, so a permission layer treats it atomically (visible whole or not at all). Navigation fields are never listed; document adapters (MongoDB) list none, since they store nested values natively.
+`table.jsonParents` lists the logical paths the adapter stores as **one** JSON column — `@db.json` fields and arrays on the SQL adapters. The engine cannot address a sub-path of such a column in a projection, filter or sort, so a permission layer treats it atomically (visible whole or not at all). Navigation fields are never listed; document adapters (MongoDB) list none, since they store nested values natively.
 
 ## Custom Column Names
 
@@ -247,11 +247,11 @@ await posts.findById("hello-world"); // resolves against slug
 await posts.findById({ id: 42 }); // PK still works
 ```
 
-With an explicit preferred identifier, scalar ids are routed **only** to the preferred field (deterministic) — they no longer fall back to other single-field unique indexes. Pass the argument-less form when the table has a single unique index group; the name is required only when there are multiple.
+With an explicit preferred identifier, scalar ids are routed **only** to the preferred field (deterministic) — they do not fall back to other single-field unique indexes. Pass the argument-less form when the table has a single unique index group; the name is required only when there are multiple.
 
 ### Hiding a unique key per request
 
-When a caller must not see a unique-indexed field (a per-request read scope), don't let that field address rows either — `findById`-style lookups would answer "a row with this value exists". Pass the visibility predicate and the id resolves as if that unique index did not exist (since 0.1.134):
+When a caller must not see a unique-indexed field (a per-request read scope), don't let that field address rows either — `findById`-style lookups would answer "a row with this value exists". Pass the visibility predicate and the id resolves as if that unique index did not exist:
 
 ```typescript
 const visible = (path: string) => path !== "email";
@@ -265,7 +265,7 @@ await table.updateOne({ email: "a@x.test", name: "X" }, { isFieldVisible: visibl
 Primary-key, `preferredId` and `@meta.id` fields always count as visible. `updateOne` / `replaceOne` apply the predicate only when the payload lacks its primary key (the unique-index fallback). The moost-db controllers pass it automatically from [`hasField`](/http/customization#hasfield).
 
 ::: tip Inherited unique indexes
-The `@db.index.unique` group may sit on a field the table inherits through `extends` (since 0.1.192; before, the compiler refused it with `@db.table.preferredId.uniqueIndex requires at least one @db.index.unique on a prop of this interface.`). `@db.table.preferredId.uniqueIndex` itself goes on the interface that carries `@db.table`: annotations on an interface are not inherited.
+The `@db.index.unique` group may sit on a field the table inherits through `extends`. `@db.table.preferredId.uniqueIndex` itself goes on the interface that carries `@db.table`: annotations on an interface are not inherited.
 :::
 
 ## Filter & Sort Gating

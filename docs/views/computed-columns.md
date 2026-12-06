@@ -4,7 +4,7 @@ outline: deep
 
 # Computed Columns
 
-Since 0.1.147 a field of a managed view can be **computed**: `@db.compute` declares closed arithmetic over the view's own fields — dimensions, aggregates, [first-row join](./#first-row-joins) fields and other computed fields. The database evaluates it, so the column sorts, filters and pages like any other column, through every query path, HTTP, `/meta` and db-client.
+A field of a managed view can be **computed**: `@db.compute` declares closed arithmetic over the view's own fields — dimensions, aggregates, [first-row join](./#first-row-joins) fields and other computed fields. The database evaluates it, so the column sorts, filters and pages like any other column, through every query path, HTTP, `/meta` and db-client.
 
 ```atscript
 @db.alias Issue
@@ -72,7 +72,7 @@ Identical on every adapter:
 
 Doubles make equality filters on fractional results fragile — prefer ranges (`avgEstimate>=2.5`) over `avgEstimate=2.5`.
 
-**Overflow.** A result beyond the double range (about ±1.8e308) behaves differently per adapter. PostgreSQL and MySQL (`DOUBLE value is out of range`) raise an error, so a single extreme row fails the whole view read; on PostgreSQL it is `INVALID_QUERY` "Numeric value out of range" (since 0.1.195). SQLite and MongoDB return `Infinity` / `-Infinity`. Keep operands in a range where the expression cannot overflow.
+**Overflow.** A result beyond the double range (about ±1.8e308) behaves differently per adapter. PostgreSQL and MySQL (`DOUBLE value is out of range`) raise an error, so a single extreme row fails the whole view read; on PostgreSQL it is `INVALID_QUERY` "Numeric value out of range". SQLite and MongoDB return `Infinity` / `-Infinity`. Keep operands in a range where the expression cannot overflow.
 
 ## Rules
 
@@ -93,22 +93,22 @@ Over HTTP a computed field is visible only while **every** operand is, including
 
 ## Querying
 
-A computed column is an ordinary column: sorting (`$sort`), filtering (`rank>=10`), `$select`, pagination, views over the view and `@db.view.having` all accept it. `/meta` lists it with `computed: true`, `readOnly: true` (since 0.1.209 — it is never written) and the normal `sortable` / `filterable` flags (both `true` for a number column) — see [Querying Views](./querying-views#filtering-and-sorting).
+A computed column is an ordinary column: sorting (`$sort`), filtering (`rank>=10`), `$select`, pagination, views over the view and `@db.view.having` all accept it. `/meta` lists it with `computed: true`, `readOnly: true` (it is never written) and the normal `sortable` / `filterable` flags (both `true` for a number column) — see [Querying Views](./querying-views#filtering-and-sorting).
 
 ## Adapters
 
-An adapter renders computed columns only when its [`viewCapabilities()`](/adapters/creating-adapters#view-capabilities) include `compute` — every bundled adapter does; otherwise sync refuses the view and the adapter's `ensureTable()` throws. SQL adapters cast each leaf (`CAST(x AS REAL | DOUBLE | DOUBLE PRECISION)`) and divide with `NULLIF(divisor, 0)`. MongoDB casts each leaf with `$toDouble` (MongoDB 4.0+), so int64 values past 2^53 round the same way as on SQL, and uses `$add` / `$subtract` / `$multiply` with a guarded `$divide`. The memory adapter has no native views and refuses a view with computed columns (since 0.1.205 — see [Read-through](./view-types#read-through-on-backends-without-native-views)).
+An adapter renders computed columns only when its [`viewCapabilities()`](/adapters/creating-adapters#view-capabilities) include `compute` — every bundled adapter does; otherwise sync refuses the view and the adapter's `ensureTable()` throws. SQL adapters cast each leaf (`CAST(x AS REAL | DOUBLE | DOUBLE PRECISION)`) and divide with `NULLIF(divisor, 0)`. MongoDB casts each leaf with `$toDouble` (MongoDB 4.0+), so int64 values past 2^53 round the same way as on SQL, and uses `$add` / `$subtract` / `$multiply` with a guarded `$divide`. The memory adapter has no native views and refuses a view with computed columns (see [Read-through](./view-types#read-through-on-backends-without-native-views)).
 
 ## Query-time arithmetic {#query-time}
 
-When the value is needed for one query rather than as a column of its own — an ad-hoc ratio or score over a `filter` the caller chose — the same arithmetic works inside [`aggregate()`](/api/aggregation#arithmetic-expressions) (since 0.1.148): `sum(price*qty)` per group, `expr(est/open)` over aggregate aliases, plus `first` / `last` for a representative row. Choose by where the value must live:
+When the value is needed for one query rather than as a column of its own — an ad-hoc ratio or score over a `filter` the caller chose — the same arithmetic works inside [`aggregate()`](/api/aggregation#arithmetic-expressions): `sum(price*qty)` per group, `expr(est/open)` over aggregate aliases, plus `first` / `last` for a representative row. Choose by where the value must live:
 
 - **A view with `@db.compute`** — a value that is **per row of the view**, or a ranking you sort, filter and page across requests (the global work queue above), with the same name in `/meta`, db-client and every query path.
 - **An aggregate expression** — an ad-hoc grouping with a caller-chosen `filter`. It is grouped queries only: arithmetic in a plain `findMany` / `query` is not provided, so a per-row computed value belongs in a view.
 
 ## Schema Sync
 
-The expression is part of the view's sync hash: changing an expression, an operand, or adding a computed field recreates the view (and its dependent views). Views without computed columns hash exactly as before — upgrading does not recreate them. See [View Types → Schema Sync](./view-types#schema-sync-behavior).
+The expression is part of the view's sync hash: changing an expression, an operand, or adding a computed field recreates the view (and its dependent views). See [View Types → Schema Sync](./view-types#schema-sync-behavior).
 
 ## Next Steps
 

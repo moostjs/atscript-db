@@ -51,14 +51,14 @@ Not every relationship is mandatory. Use `?` to make a foreign key nullable — 
 @db.rel.FK
 assigneeId?: User.id
 
-// the same optional foreign key, always present in the row type (since 0.1.165)
+// the same optional foreign key, always present in the row type
 @db.rel.FK
 reviewerId: User.id | null
 ```
 
 `Target.id | null` is accepted only with a single chain reference: a union with another type (`User.id | string`) is still refused.
 
-`/meta` serves both forms with the same `ref` and FK marker. The atscript-ui value-help picker reads the `| null` form only from its next release; until then, declare UI-facing optional foreign keys with `?`.
+`/meta` serves both forms with the same `ref` and FK marker. The atscript-ui value-help picker reads only the `?` form: declare UI-facing optional foreign keys with `?`.
 
 This is common for fields like "assignee" or "reviewer" where a record may not have a related parent yet. See [Loading Relations — Nullable FK Lifecycle](./loading#nullable-fk-lifecycle) for how null FKs behave at query time.
 
@@ -109,6 +109,8 @@ export interface OrderItem {
 ```
 
 Both `orderId` and `productId` reference fields on `Order` under the alias `'order'`, so they form a single composite FK that matches the composite primary key of the `Order` table.
+
+On a `@db.table`, a `@db.rel.FK` that names only some columns of a composite primary key is a compile error (`@db.rel.FK target 'Order.productId' is one column of a composite primary key — a foreign key must reference a unique column; …`), because a database constraint must reference a unique key. Cover every key column under one alias, or reference a field that is `@db.index.unique` on its own. For value help without a constraint, use [`@ui.valueHelp`](/adapters/value-help#ui-value-help).
 
 ## Complete Example
 
@@ -173,7 +175,7 @@ export interface Task {
 The `projectId` FK is required (every task must belong to a project) with cascade delete. The `assigneeId` FK is optional and aliased, with set-null on delete. The `ownerId` FK on `Project` is a simple required FK with no explicit referential action.
 
 ::: warning Nested writes require `@db.depth.limit`
-If you plan to insert/replace/patch a parent together with its 1:N (`@db.rel.from`) children, or with M:N (`@db.rel.via`) rows it creates or changes, in a single payload, you must add `@db.depth.limit N` on the parent table. Without it, nested writes are rejected with HTTP 400 (`DEPTH_EXCEEDED`). Linking existing M:N rows by key needs no annotation (since 0.1.199). See [Deep Operations § `@db.depth.limit`](./deep-operations#depth-limit).
+If you plan to insert/replace/patch a parent together with its 1:N (`@db.rel.from`) children, or with M:N (`@db.rel.via`) rows it creates or changes, in a single payload, you must add `@db.depth.limit N` on the parent table. Without it, nested writes are rejected with HTTP 400 (`DEPTH_EXCEEDED`). Linking existing M:N rows by key needs no annotation. See [Deep Operations § `@db.depth.limit`](./deep-operations#depth-limit).
 :::
 
 ## Next Steps

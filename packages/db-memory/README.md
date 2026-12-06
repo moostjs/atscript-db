@@ -19,7 +19,7 @@ In-memory adapter for `@atscript/db`. `MemoryAdapter` is a full `BaseDbAdapter` 
 - **Provider-backed (read-only) — the primary mode.** A table's rows come from a closure `() => Row[] | Promise<Row[]>` invoked at query time. This lets a _runtime-owned_ surface with no database — a "scheduled jobs" list zipped from Redis + a job registry, a job-runs snapshot, any computed set — be observed as a real atscript table (rendered in atscript-ui, carrying `@DbAction` row actions and `@InputForm`s) without acquiring a datastore. Writes throw.
 - **Stored (read-write) — a secondary convenience.** Rows live in a `Map`, giving a fast in-memory `DbSpace` for tests and trivial in-app tables. Full CRUD.
 
-Filter, sort, project, paginate, optimistic-concurrency (OCC) versioning, and primary-key + unique-index enforcement are all supported. Leaf-comparison semantics (regex, null, ordering) are **JS-native and documented** — deliberately not claimed identical to the SQL engines (see [Accepted limitations](#accepted-limitations-v1)).
+Filter, sort, project, paginate, optimistic-concurrency (OCC) versioning, and primary-key + unique-index enforcement are all supported. Leaf-comparison semantics (regex, null, ordering) are **JS-native and documented** — deliberately not claimed identical to the SQL engines (see [Accepted limitations](#accepted-limitations)).
 
 ## Installation
 
@@ -87,7 +87,7 @@ await users.findMany({
 | `MemoryProviderFn`                   | The provider closure type: `() => Row[] \| Promise<Row[]>`.                                         |
 | `buildMemoryPredicate(filter)`       | Compiles a `FilterExpr` into a JS-native `(row) => boolean` predicate (the engine's filter core).   |
 
-## Accepted limitations (v1)
+## Accepted limitations
 
 Deliberate — matching a real engine here is hard or impossible and unnecessary for the small computed surfaces this adapter targets. All are documented, none silent:
 

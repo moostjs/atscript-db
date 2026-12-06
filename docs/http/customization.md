@@ -14,46 +14,46 @@ This page is about **intercepting existing CRUD**. For exposing **new domain ope
 
 All hooks are protected methods with sensible defaults (pass-through or no-op). Override only the ones you need.
 
-| Hook                                    | Available On                          | Called When                                     | Purpose                                                             |
-| --------------------------------------- | ------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------- |
-| `prepareRequest(ctx)`                   | Both                                  | First, on every endpoint                        | Resolve per-request policy asynchronously (since 0.1.143)           |
-| `transformFilter(filter)`               | Both                                  | Before `/query` / `/pages` reads                | Modify filters (add tenant, soft-delete)                            |
-| `transformOne(filter)`                  | Both                                  | Before `/one` / `/one/:id` reads                | Filter overlay for id-based reads (defaults to `transformFilter`)   |
-| `transformRelationFilter(path, filter)` | Both                                  | Each client `$some` / `$none`                   | Row overlay of the related table (since 0.1.147)                    |
-| `transformProjection(projection)`       | Both                                  | Before every read                               | Restrict visible fields                                             |
-| `hasField(path)`                        | Both                                  | Every field a request references                | Hide fields per request — answered as `Unknown field`               |
-| `validateInsights(insights)`            | Both                                  | After query parsing                             | Field-level access control                                          |
-| `computeEmbedding(search, fieldName?)`  | Both                                  | When `$vector` is present                       | Convert text to embedding vector                                    |
-| `computeHost(rows, ctx)`                | Both                                  | After a row read that serves a host field       | Fill the view's `@db.compute.host` fields (required, since 0.1.205) |
-| `decorateRows(rows, ctx)`               | Both                                  | After every row read                            | Attach ad-hoc `$`-keys to rows                                      |
-| `resolveRowIds(ids, ctx)`               | Both (`"remove"` on `AsDbController`) | Before any id-addressed read, delete or action  | Map stale / alias ids to the row's current id (since 0.1.148)       |
-| `actionRowScope(action, ctx)`           | Both                                  | Action gate, `$actions` reads                   | Rows an action may run on (0.1.145; candidates in `ctx` 0.1.147)    |
-| `queryTargetScope(action)`              | Both                                  | Resolving a query target                        | Read scope "all matching rows" resolve under (since 0.1.147)        |
-| `onWrite(action, data)`                 | AsDbController                        | Before insert/replace/update                    | Transform or reject write data (untrusted body, outside any tx)     |
-| `onRemove(id)`                          | AsDbController                        | Before delete                                   | Allow or prevent deletion                                           |
-| `guardWrite(ctx)`                       | AsDbController                        | Inside the table's tx, validated                | Validated-stage checks / enrichment (since 0.1.128)                 |
-| `guardRemove(ctx)`                      | AsDbController                        | Inside the table's tx, id known                 | Validated-stage delete checks (since 0.1.128)                       |
-| `checkWrite(ctx)`                       | AsDbController                        | Inside the table's tx, after it                 | Post-write "WITH CHECK" on the written rows (since 0.1.143)         |
-| `withTransaction(fn)`                   | AsDbController                        | Called by you                                   | One transaction across several table ops in a custom route          |
-| `meta()`                                | Both                                  | On `GET /meta` request                          | Enrich the metadata response (cached)                               |
-| `getSerializeOptions()`                 | Both                                  | Serializing the `/meta` `type` and form schemas | Change the annotations served (default `metaSerializeOptions()`)    |
-| `applyMetaOverlay(meta)`                | Both                                  | Per request, after `meta()`                     | Per-principal `crud` / `actions` filtering (returns a clone)        |
-| `metaHttpCaching()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `ETag` / `Cache-Control` / `Vary` of `/meta`, or `false` (0.1.151)  |
-| `metaTranslation()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `false`: source texts ([i18n](./i18n#meta-translation), 0.1.170)    |
-| `buildActions()`                        | Both                                  | Building the cached `/meta` envelope            | The actions listed at all — on every action list (0.1.200)          |
-| `allowedActions(names)`                 | Both                                  | `$actions`, `/meta/actions`                     | Row-level actions the caller may run (0.1.145)                      |
-| `authorizeForm(name, actionNames)`      | Both                                  | On `GET /meta/form/:name`                       | Refuse a form per request — answered as an unknown form (0.1.143)   |
-| `init()`                                | Both                                  | On controller construction                      | One-time setup                                                      |
+| Hook                                    | Available On                          | Called When                                     | Purpose                                                           |
+| --------------------------------------- | ------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------------- |
+| `prepareRequest(ctx)`                   | Both                                  | First, on every endpoint                        | Resolve per-request policy asynchronously                         |
+| `transformFilter(filter)`               | Both                                  | Before `/query` / `/pages` reads                | Modify filters (add tenant, soft-delete)                          |
+| `transformOne(filter)`                  | Both                                  | Before `/one` / `/one/:id` reads                | Filter overlay for id-based reads (defaults to `transformFilter`) |
+| `transformRelationFilter(path, filter)` | Both                                  | Each client `$some` / `$none`                   | Row overlay of the related table                                  |
+| `transformProjection(projection)`       | Both                                  | Before every read                               | Restrict visible fields                                           |
+| `hasField(path)`                        | Both                                  | Every field a request references                | Hide fields per request — answered as `Unknown field`             |
+| `validateInsights(insights)`            | Both                                  | After query parsing                             | Field-level access control                                        |
+| `computeEmbedding(search, fieldName?)`  | Both                                  | When `$vector` is present                       | Convert text to embedding vector                                  |
+| `computeHost(rows, ctx)`                | Both                                  | After a row read that serves a host field       | Fill the view's `@db.compute.host` fields (required)              |
+| `decorateRows(rows, ctx)`               | Both                                  | After every row read                            | Attach ad-hoc `$`-keys to rows                                    |
+| `resolveRowIds(ids, ctx)`               | Both (`"remove"` on `AsDbController`) | Before any id-addressed read, delete or action  | Map stale / alias ids to the row's current id                     |
+| `actionRowScope(action, ctx)`           | Both                                  | Action gate, `$actions` reads                   | Rows an action may run on (candidates in `ctx`)                   |
+| `queryTargetScope(action)`              | Both                                  | Resolving a query target                        | Read scope "all matching rows" resolve under                      |
+| `onWrite(action, data)`                 | AsDbController                        | Before insert/replace/update                    | Transform or reject write data (untrusted body, outside any tx)   |
+| `onRemove(id)`                          | AsDbController                        | Before delete                                   | Allow or prevent deletion                                         |
+| `guardWrite(ctx)`                       | AsDbController                        | Inside the table's tx, validated                | Validated-stage checks / enrichment                               |
+| `guardRemove(ctx)`                      | AsDbController                        | Inside the table's tx, id known                 | Validated-stage delete checks                                     |
+| `checkWrite(ctx)`                       | AsDbController                        | Inside the table's tx, after it                 | Post-write "WITH CHECK" on the written rows                       |
+| `withTransaction(fn)`                   | AsDbController                        | Called by you                                   | One transaction across several table ops in a custom route        |
+| `meta()`                                | Both                                  | On `GET /meta` request                          | Enrich the metadata response (cached)                             |
+| `getSerializeOptions()`                 | Both                                  | Serializing the `/meta` `type` and form schemas | Change the annotations served (default `metaSerializeOptions()`)  |
+| `applyMetaOverlay(meta)`                | Both                                  | Per request, after `meta()`                     | Per-principal `crud` / `actions` filtering (returns a clone)      |
+| `metaHttpCaching()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `ETag` / `Cache-Control` / `Vary` of `/meta`, or `false`          |
+| `metaTranslation()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `false`: source texts ([i18n](./i18n#meta-translation))           |
+| `buildActions()`                        | Both                                  | Building the cached `/meta` envelope            | The actions listed at all — on every action list                  |
+| `allowedActions(names)`                 | Both                                  | `$actions`, `/meta/actions`                     | Row-level actions the caller may run                              |
+| `authorizeForm(name, actionNames)`      | Both                                  | On `GET /meta/form/:name`                       | Refuse a form per request — answered as an unknown form           |
+| `init()`                                | Both                                  | On controller construction                      | One-time setup                                                    |
 
 ::: info Deprecated hook
-`checkGates(parsed)` still runs after the field capability gate but is deprecated since 0.1.128: the gate derived from `/meta.fields` already rejects every unlisted or non-sortable / non-filterable path before it. Override the read hooks above, or the table-level `guard` options, instead.
+`checkGates(parsed)` still runs after the field capability gate but is deprecated: the gate derived from `/meta.fields` already rejects every unlisted or non-sortable / non-filterable path before it. Override the read hooks above, or the table-level `guard` options, instead.
 :::
 
 ## Request Preparation
 
 ### prepareRequest {#preparerequest}
 
-Since 0.1.143. The entry point for a permission layer that must resolve the caller's policy **asynchronously** — load scopes from a session store, evaluate grants — before the synchronous hooks ([`hasField`](#hasfield), [`validateControls`](#validateinsights), the capability gate) consult it. Not implemented by default; defining it switches it on, and it is awaited only then.
+The entry point for a permission layer that must resolve the caller's policy **asynchronously** — load scopes from a session store, evaluate grants — before the synchronous hooks ([`hasField`](#hasfield), [`validateControls`](#validateinsights), the capability gate) consult it. Not implemented by default; defining it switches it on, and it is awaited only then.
 
 ```typescript
 import { HttpError } from "@moostjs/event-http";
@@ -77,9 +77,9 @@ It runs once per request, before anything else looks at the request — twice on
 | `POST` / `PUT` / `PATCH` / `DELETE /:id`, `DELETE /?…` | `insert`, `replace`, `update`, `remove` | At handler start, before the shape gate, `onWrite` / `onRemove`       | —                   |
 | `/meta`, `/meta/form/:name`                            | `meta`, `metaForm`                      | First                                                                 | —                   |
 | Every `@DbAction` handler (row, rows and table level)  | `action` (`ctx.action` = the name)      | After the guards, before the action's ids are validated / rows loaded | —                   |
-| `GET /meta/actions/:id`, `/meta/actions?…`             | `availableActions` (since 0.1.145)      | First                                                                 | —                   |
+| `GET /meta/actions/:id`, `/meta/actions?…`             | `availableActions`                      | First                                                                 | —                   |
 
-On `query`, `pages` and `geo`, `ctx.filter` (since 0.1.147) carries the parsed client filter when the URL has one — read it to resolve the relations its [relational predicates](./permissions#relational-predicates) touch, next to `ctx.controls.$with`. It holds only the client's part: server-side filters are not in it. It is a deep-frozen copy: the request gate judges the original, so the hook can read it but not change it. The copy is made on first access; `ctx.hasRelationFilters` (a plain boolean on every read endpoint) tells whether the filter holds a relational predicate at all, so a hook that only cares about predicates can skip the copy.
+On `query`, `pages` and `geo`, `ctx.filter` carries the parsed client filter when the URL has one — read it to resolve the relations its [relational predicates](./permissions#relational-predicates) touch, next to `ctx.controls.$with`. It holds only the client's part: server-side filters are not in it. It is a deep-frozen copy: the request gate judges the original, so the hook can read it but not change it. The copy is made on first access; `ctx.hasRelationFilters` (a plain boolean on every read endpoint) tells whether the filter holds a relational predicate at all, so a hook that only cares about predicates can skip the copy.
 
 Value-help controllers call it too (`query`, `pages`, `one`). [Actions](./actions#preparerequest-on-actions) run it before anything reads their ids, rows or row overlay, so a permission layer needs no separate action guard. Every built-in route enters through `parseRequest(endpoint, url?)`: with a URL it parses the query string, coerces boolean controls (`$actions=true`) and hands the parsed controls to `prepareRequest`; without one (writes, `meta`) it only runs the hook. Custom routes you add to a subclass should do the same — `const { parsed, controls } = await this.parseRequest("query", url)`, or `await this.parseRequest("insert")`.
 
@@ -90,7 +90,7 @@ Value-help controllers call it too (`query`, `pages`, `one`). [Actions](./action
 
 #### Handlers that delegate authorization — `getDbEndpoint` {#getdbendpoint}
 
-Since 0.1.145. Some framework routes have no per-route permission of their own: `prepareRequest` authorizes them. Today that is `GET /meta/actions/:id` and `/meta/actions?…` ([available actions](./actions#available-actions)). A permission layer whose interceptor denies every handler it has no rule for should let these through without naming moost-db's methods. `getDbEndpoint(controller, method)` returns the `prepareRequest` endpoint a handler delegates to, or `undefined` for a handler authorized like any other route:
+Some framework routes have no per-route permission of their own: `prepareRequest` authorizes them. These are `GET /meta/actions/:id` and `/meta/actions?…` ([available actions](./actions#available-actions)). A permission layer whose interceptor denies every handler it has no rule for should let these through without naming moost-db's methods. `getDbEndpoint(controller, method)` returns the `prepareRequest` endpoint a handler delegates to, or `undefined` for a handler authorized like any other route:
 
 ```typescript
 import { getDbEndpoint } from "@atscript/moost-db";
@@ -157,15 +157,15 @@ protected transformOne(filter: FilterExpr): FilterExpr {
 
 If you only need to scope BOTH `/query` and `/one` the same way (the common case), override `transformFilter` alone — `transformOne` will pick it up automatically.
 
-Since 0.1.143 the overlay also scopes id resolution and deletes: `/one/:id`, `/one?…`, `DELETE /:id` and `DELETE /?…` resolve the id [primary key first](/api/crud#id-resolution) among in-scope rows only (an out-of-scope row never shadows an in-scope one), and a `DELETE` never removes an out-of-scope row — it answers `404` like a missing one.
+The overlay also scopes id resolution and deletes: `/one/:id`, `/one?…`, `DELETE /:id` and `DELETE /?…` resolve the id [primary key first](/api/crud#id-resolution) among in-scope rows only (an out-of-scope row never shadows an in-scope one), and a `DELETE` never removes an out-of-scope row — it answers `404` like a missing one.
 
-Since 0.1.143, `transformOne({})` also scopes the ids and rows of `@DbAction` handlers. An id outside it gets the same answer as a missing one. See [Actions § Row scoping](./actions#row-scoping).
+`transformOne({})` also scopes the ids and rows of `@DbAction` handlers. An id outside it gets the same answer as a missing one. See [Actions § Row scoping](./actions#row-scoping).
 
 `transformFilter` and `transformOne` may return [relational predicates](/api/queries#relational-filters) on any relation (`{ ticket: { $some: { teamId: currentTeam() } } }`) — server-side filters need no `@db.rel.filterable` and are not passed to `transformRelationFilter`.
 
 ### transformRelationFilter {#transformrelationfilter}
 
-Since 0.1.147. The row overlay of a related table inside a **client** [relational predicate](./permissions#relational-predicates). It receives the operand of each `$some` / `$none` the client sent and returns the operand to run. Default: identity.
+The row overlay of a related table inside a **client** [relational predicate](./permissions#relational-predicates). It receives the operand of each `$some` / `$none` the client sent and returns the operand to run. Default: identity.
 
 ```typescript
 @TableController(IssueTable)
@@ -226,7 +226,7 @@ This catches every reference to a restricted field — whether in a filter (`sal
 
 ### validateControls {#validatecontrols}
 
-Validates the parsed controls of a read (`type`: `query`, `pages`, `geo`, `getOne`, `nested`) against the endpoint's controls DTO — the hook for per-control authorization. An aggregate `/query` is checked against the [aggregate controls](./advanced#groupby) instead (an unknown one is a 400, since 0.1.168), and the inner level of a [two-level aggregate](/api/two-level-aggregates) is passed again on its own with `type: "nested"` — so a rule on `$groupBy` or `$select` sees the inner level's too (the root's name inner columns). Override it, call `super`, then add rules; return a string to reject with HTTP `400`. It may also rewrite `controls` in place, for example to conjoin a related table's row scope into each `$with` entry:
+Validates the parsed controls of a read (`type`: `query`, `pages`, `geo`, `getOne`, `nested`) against the endpoint's controls DTO — the hook for per-control authorization. An aggregate `/query` is checked against the [aggregate controls](./advanced#groupby) instead (an unknown one is a 400), and the inner level of a [two-level aggregate](/api/two-level-aggregates) is passed again on its own with `type: "nested"` — so a rule on `$groupBy` or `$select` sees the inner level's too (the root's name inner columns). Override it, call `super`, then add rules; return a string to reject with HTTP `400`. It may also rewrite `controls` in place, for example to conjoin a related table's row scope into each `$with` entry:
 
 ```typescript
 protected validateControls(controls: Record<string, unknown>, type: TDbControlsType) {
@@ -240,9 +240,9 @@ protected validateControls(controls: Record<string, unknown>, type: TDbControlsT
 }
 ```
 
-On a table whose adapter [reads relations inside the read](/relations/loading#in-read) (since 0.1.196), the scope you add reaches the adapter's request; the adapter applies it or refuses the read.
+On a table whose adapter [reads relations inside the read](/relations/loading#in-read), the scope you add reaches the adapter's request; the adapter applies it or refuses the read.
 
-Since 0.1.147 the [relational-predicate](./permissions#relational-predicates) gate judges the client's `$with` tree as recorded **before** this hook runs, so predicates you add here are not gated or counted as client input, and [`transformRelationFilter`](#transformrelationfilter) rewrites only the client's. Keep the client's filter object when you wrap it (as above): with `transformRelationFilter` overridden, a client `$with` predicate that was copied or dropped makes the request fail with 500 instead of running without its overlay.
+The [relational-predicate](./permissions#relational-predicates) gate judges the client's `$with` tree as recorded **before** this hook runs, so predicates you add here are not gated or counted as client input, and [`transformRelationFilter`](#transformrelationfilter) rewrites only the client's. Keep the client's filter object when you wrap it (as above): with `transformRelationFilter` overridden, a client `$with` predicate that was copied or dropped makes the request fail with 500 instead of running without its overlay.
 
 ### hasField {#hasfield}
 
@@ -255,9 +255,9 @@ protected hasField(path: string): boolean {
 }
 ```
 
-Since 0.1.133 every field reference is checked against it before any capability rule: filter keys (inside `^` / `!( )` groups and `$exists` included), `$sort`, `$select`, `$groupBy`, `$having`, aggregate and calendar-bucket fields, `$with` relation names and sub-query fields, and the `$search` fallback fields. Since 0.1.143 nested `$with` relation names are checked too, at their full path (`hasField("author.org")` for `$with=author($with=org)`), with the same `Unknown relation` answer. From 0.1.128 to 0.1.132 a hidden **stored column** skipped it, so a filter or sort on it still ran — a value oracle. Upgrade if you hide fields this way. Since 0.1.147 [relational predicates](./permissions#relational-predicates) are checked the same way: the relation at its path (`ticket`) and every operand field at its full path (`ticket.status`).
+Every field reference is checked against it before any capability rule: filter keys (inside `^` / `!( )` groups and `$exists` included), `$sort`, `$select`, `$groupBy`, `$having`, aggregate and calendar-bucket fields, `$with` relation names and sub-query fields, and the `$search` fallback fields. Nested `$with` relation names are checked too, at their full path (`hasField("author.org")` for `$with=author($with=org)`), with the same `Unknown relation` answer. [Relational predicates](./permissions#relational-predicates) are checked the same way: the relation at its path (`ticket`) and every operand field at its full path (`ticket.status`).
 
-Since 0.1.134 it also governs **row identification**: a unique index over a hidden field is not an identification, so it cannot be used to probe whether a row with a given value exists. It behaves as if the index did not exist:
+It also governs **row identification**: a unique index over a hidden field is not an identification, so it cannot be used to probe whether a row with a given value exists. It behaves as if the index did not exist:
 
 | Request                                             | With the unique key hidden                                                                   |
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------- |
@@ -267,25 +267,25 @@ Since 0.1.134 it also governs **row identification**: a unique index over a hidd
 | `PATCH /` without the PK, keyed by the hidden field | The payload identifies no row (`Missing primary key field …`)                                |
 | Action `ids` (`@DbActionID` / `@DbActionIDs`)       | Rejected like an unknown shape; the "must exactly match one of" list names visible keys only |
 
-The primary key and `preferredId` are always addressable — they are returned in every row anyway. Also since 0.1.134, the `"a" is a nested object — filter or sort on one of its leaves (…)` hint lists only visible leaves. When every leaf is hidden, the parent answers `Unknown field "a"`.
+The primary key and `preferredId` are always addressable — they are returned in every row anyway. The `"a" is a nested object — filter or sort on one of its leaves (…)` hint lists only visible leaves. When every leaf is hidden, the parent answers `Unknown field "a"`.
 
 It only rejects references. Pair it with:
 
 - [`transformProjection`](#transformprojection) to strip the hidden values from rows (a request without `$select` returns every column);
 - [`applyMetaOverlay`](./permissions) to prune `/meta`, which is cached and does not consult `hasField`.
 
-Since 0.1.143 an overridden `hasField` also gates the database's **indexes**, which search inside the engine and would otherwise rank or match on a hidden column:
+An overridden `hasField` also gates the database's **indexes**, which search inside the engine and would otherwise rank or match on a hidden column:
 
-| Request                                             | An index reading a hidden field is answered…                                                                                                                     |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `$search` + `$index=<name>` (native text search)    | like a nonexistent index: `400 Search index "<name>" not found`                                                                                                  |
-| `$search` without `$index` (the default text index) | like no index at all: `400 No search index available` (since 0.1.147 — it used to fall back to the substring search, see [Upgrading](/guide/upgrading#v0-1-147)) |
-| `$search` + `$vector[=<name>]`                      | like a nonexistent vector index: `400 Vector index "<name>" not found` (`No vector index available` without a name), before `computeEmbedding` runs              |
-| `GET /geo` (default geo index, or `$index=<name>`)  | like a missing geo index — the same `400` with `code: "GEO_INDEX_MISSING"` the core answers for an unknown one (the `code` since 0.1.166)                        |
+| Request                                             | An index reading a hidden field is answered…                                                                                                        |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `$search` + `$index=<name>` (native text search)    | like a nonexistent index: `400 Search index "<name>" not found`                                                                                     |
+| `$search` without `$index` (the default text index) | like no index at all: `400 No search index available`                                                                                               |
+| `$search` + `$vector[=<name>]`                      | like a nonexistent vector index: `400 Vector index "<name>" not found` (`No vector index available` without a name), before `computeEmbedding` runs |
+| `GET /geo` (default geo index, or `$index=<name>`)  | like a missing geo index — the same `400` with `code: "GEO_INDEX_MISSING"` the core answers for an unknown one                                      |
 
 Unknown index names get the same answers on a controller that overrides `hasField`, so the reply reveals nothing. A **`@db.column.derived`** field follows its source: it is visible only while its source path is (a derived copy of `settings.apiKey` disappears with `settings`), and one whose source is hidden is sealed out of every read projection for that request, exactly like a `@db.writeOnly` field — in joined `$with` rows too (the source is checked as `rel.<source>`) — and is never loaded for an action's `requiredFields`.
 
-`/meta` follows the same rule on its own (since 0.1.147): under an overridden `hasField` it leaves out of `searchIndexes` every index reading a hidden field, and turns `searchable` / `vectorSearchable` / `geoSearchable` off when the index a request naming none would use reads one (`searchable` stays on for the [`@db.column.searchable` fallback](./advanced#search-fallback) of a table without native search, while any of its fields is visible). The `crud.query` / `crud.pages` control lists drop what the gate would refuse: `index` and `fuzzy` when no text index is visible (nor the fallback), `vector` and `threshold` when no vector index is, `search` when neither is; `crud.geo` goes when no geo index is visible. Tables without native search keep the substring fallback over visible fields. The protected `indexFieldPaths()` lists every text / vector / geo index with the logical field paths it reads and which one is the default — read it to describe an index differently. An integer member of an `@db.index.fulltext` is an index field like any other: an index reading a hidden integer member is refused exactly like one reading a hidden string. Text and vector entries come from the adapter's `getSearchIndexes()` (`fields`, `isDefault`); an index whose coverage the adapter cannot tell (a dynamic document-search mapping) lists every field.
+`/meta` follows the same rule on its own: under an overridden `hasField` it leaves out of `searchIndexes` every index reading a hidden field, and turns `searchable` / `vectorSearchable` / `geoSearchable` off when the index a request naming none would use reads one (`searchable` stays on for the [`@db.column.searchable` fallback](./advanced#search-fallback) of a table without native search, while any of its fields is visible). The `crud.query` / `crud.pages` control lists drop what the gate would refuse: `index` and `fuzzy` when no text index is visible (nor the fallback), `vector` and `threshold` when no vector index is, `search` when neither is; `crud.geo` goes when no geo index is visible. Tables without native search keep the substring fallback over visible fields. The protected `indexFieldPaths()` lists every text / vector / geo index with the logical field paths it reads and which one is the default — read it to describe an index differently. An integer member of an `@db.index.fulltext` is an index field like any other: an index reading a hidden integer member is refused exactly like one reading a hidden string. Text and vector entries come from the adapter's `getSearchIndexes()` (`fields`, `isDefault`); an index whose coverage the adapter cannot tell (a dynamic document-search mapping) lists every field.
 
 ### computeEmbedding {#computeembedding}
 
@@ -313,7 +313,7 @@ See [Vector Search in URLs](./advanced#vector-search) for how this hook integrat
 
 ### computeHost {#computehost}
 
-Since 0.1.205. Fills the [host-computed fields](/views/host-computed) of the bound view — the fields its `.as` model declares with `@db.compute.host`, which the database has no column for. **Required** when the view declares any: a controller without it fails to construct (`[moost-db] TicketRowsController: "ticket_rows" declares @db.compute.host fields (ownerName) — implement computeHost(rows, ctx) to fill them`).
+Fills the [host-computed fields](/views/host-computed) of the bound view — the fields its `.as` model declares with `@db.compute.host`, which the database has no column for. **Required** when the view declares any: a controller without it fails to construct (`[moost-db] TicketRowsController: "ticket_rows" declares @db.compute.host fields (ownerName) — implement computeHost(rows, ctx) to fill them`).
 
 ```atscript
 @db.view 'ticket_rows'
@@ -357,35 +357,9 @@ When it runs:
 
 `/meta` lists each served host field in `fields` as `{ sortable: false, filterable: false, hostComputed: true }` and in `type` with its input list; a host field whose input the caller cannot see is left out of both — see [Host-Computed Fields → `/meta`](/views/host-computed#meta).
 
-#### Migrating from `@DbDecorations` {#migrating-from-dbdecorations}
-
-`@DbDecorations` was removed in 0.1.205. A declared decoration becomes a host-computed field of a view that extends the table:
-
-1. **Declare the fields on a view.** Move each key of the decorations interface onto a view that [`extends`](/views/#thin-views) the table, as an optional field with `@db.compute.host` — one line per entry of its `requires` list:
-
-   ```atscript
-   // before: @DbDecorations(TicketDecorations, { requires: { ownerName: ["ownerId"] } })
-   @db.view 'ticket_rows'
-   @db.view.for Ticket
-   @db.view.writable          // only if the controller also writes — see step 2
-   export interface TicketRow extends Ticket {
-       @meta.label 'Owner'
-       @db.compute.host 'ownerId'
-       ownerName?: string
-
-       @meta.label 'Unread'
-       @db.compute.host 'id'
-       unreadCount?: number.int
-   }
-   ```
-
-2. **Bind the controller to the view.** A read-only controller becomes `@ReadableController(TicketRow)`. A controller that also writes becomes `@TableController(TicketRow)` over a [writable view](./writable-views): it reads the view and writes the table.
-3. **Rename the hook.** The `decorateRows` body that filled the declared keys becomes `computeHost(rows, ctx)`; `ctx.decorations` becomes `ctx.fields`. Ad-hoc `$` keys stay in `decorateRows`.
-4. **Clients.** `/meta.decorations` and `fields[key].decoration` are gone: the fields are in `type` and `fields[key].hostComputed`. `Client<typeof Ticket, TicketDecorations>` becomes `Client<typeof TicketRow>` — or `Client<typeof TicketRow, typeof Ticket>` for a writable view ([Read and write models](./client#write-model)). A filter on one now answers `FIELD_HOST_COMPUTED` (was `FIELD_DISPLAY_ONLY`).
-
 ### decorateRows {#decoraterows}
 
-Since 0.1.136. A post-read hook for ad-hoc data that is not a field: a signed download URL, a flag computed from another service. It is not implemented by default — defining it in your subclass switches it on. It receives the final rows of one response and mutates them in place. It may be async, and one call covers the whole page, so batch your lookups:
+A post-read hook for ad-hoc data that is not a field: a signed download URL, a flag computed from another service. It is not implemented by default — defining it in your subclass switches it on. It receives the final rows of one response and mutates them in place. It may be async, and one call covers the whole page, so batch your lookups:
 
 ```typescript
 import type { TDbDecorateContext } from "@atscript/moost-db";
@@ -448,7 +422,7 @@ A hook that overwrites a column is the overlay the warning above describes. Pick
 
 ### resolveRowIds {#resolverowids}
 
-Since 0.1.148. A client may hold a stale key — a ticket key that was renamed, an alias. Override `resolveRowIds(ids, ctx)` to map such ids to the row's **current** id. One hook covers every id-addressed endpoint, so the alias policy lives in one place:
+A client may hold a stale key — a ticket key that was renamed, an alias. Override `resolveRowIds(ids, ctx)` to map such ids to the row's **current** id. One hook covers every id-addressed endpoint, so the alias policy lives in one place:
 
 | `ctx.purpose` | Endpoint                                                     | `ids`                                                                              |
 | ------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
@@ -508,7 +482,7 @@ With that, `/one`, `DELETE`, `/meta/actions` and a `'row'` action answer an unre
 
 ## Write Hooks
 
-Every built-in write endpoint runs the same pipeline (since 0.1.128):
+Every built-in write endpoint runs the same pipeline:
 
 ```
 prepareRequest (when implemented)
@@ -521,12 +495,12 @@ prepareRequest (when implemented)
 
 - **Shape gate** — the body must be a plain object (`POST`/`PUT`/`PATCH` with an object) or an array of plain objects (array bodies). `null`, primitives and `[1, "x"]` answer `400` with `errors: [{ path: "" | "[i]", message: "Expected an object" }]` before any hook runs. The gate is applied again to what `onWrite` returns: a hook that returns a non-object (or an object for a `*Many` action) aborts with `500 "Not saved"`, like returning `undefined`.
 - **`onWrite` / `onRemove`** keep their contract and run _outside_ any transaction (they coerce untrusted input; on MongoDB a transaction callback may re-run, so hooks with side effects stay out of it). `onWrite` receives the body with `@normalize.*` applied — see [onWrite](#onwrite).
-- **`guardWrite` / `guardRemove`** are the table's [write guards](/api/crud#write-guards): the override is passed as the `guard` option of the table call and runs _inside the table's transaction_, after defaults + validation. Overriding a guard is the switch — unmodified controllers pass no guard and pay nothing: the table is called exactly as before, no second validation.
+- **`guardWrite` / `guardRemove`** are the table's [write guards](/api/crud#write-guards): the override is passed as the `guard` option of the table call and runs _inside the table's transaction_, after defaults + validation. Overriding a guard is the switch — unmodified controllers pass no guard and pay nothing: the table is called without a guard, with no second validation.
 - **Built-in failures are thrown** as `HttpError` — see [Thrown errors](#thrown-errors).
 
 ### onWrite {#onwrite}
 
-Intercepts all write operations before they reach the database. The body arrives as the write will store it: the type's [`@normalize.*`](/api/crud#normalization) applied — `" Ann@X.io "` is `"ann@x.io"` here, as in `guardWrite` and `checkWrite` (since 0.1.173) — but not yet given defaults or validated. The request's own body object is not modified, and what you return is normalized and validated by the table. Return the (possibly modified) data to proceed — in the shape received: an object for the single actions, an array of objects for the `*Many` actions — or `undefined` to abort (HTTP `500 "Not saved"`; any other non-conforming return value aborts the same way). Return an `Error` instance (an `HttpError` for a chosen status) to respond with that error — since 0.1.128; it used to be passed on as data — or throw one.
+Intercepts all write operations before they reach the database. The body arrives as the write will store it: the type's [`@normalize.*`](/api/crud#normalization) applied — `" Ann@X.io "` is `"ann@x.io"` here, as in `guardWrite` and `checkWrite` — but not yet given defaults or validated. The request's own body object is not modified, and what you return is normalized and validated by the table. Return the (possibly modified) data to proceed — in the shape received: an object for the single actions, an array of objects for the `*Many` actions — or `undefined` to abort (HTTP `500 "Not saved"`; any other non-conforming return value aborts the same way). Return an `Error` instance (an `HttpError` for a chosen status) to respond with that error, or throw one.
 
 The `action` parameter identifies the operation:
 
@@ -645,12 +619,12 @@ protected transformFilter(filter: FilterExpr): FilterExpr {
 ```
 
 ::: tip Why not just `return undefined` from `onRemove`?
-The original "soft delete inside `onRemove`, return `undefined`" recipe still succeeds at the DB level — the row IS soft-deleted — but the HTTP response is `500 "Not deleted"`. Clients (including `@atscript/db-client`) treat that as a server error and may surface a generic failure toast. Use one of the patterns above to keep the wire response consistent with the actual outcome.
+A "soft delete inside `onRemove`, return `undefined`" recipe succeeds at the DB level — the row IS soft-deleted — but the HTTP response is `500 "Not deleted"`. Clients (including `@atscript/db-client`) treat that as a server error and may surface a generic failure toast. Use one of the patterns above to keep the wire response consistent with the actual outcome.
 :::
 
 ### guardWrite / guardRemove {#guardwrite}
 
-The validated stage (since 0.1.128). Override `guardWrite(ctx)` to check or enrich rows _after_ defaults and validation and _before_ the write, inside the table's own transaction: the override becomes the `guard` option of the table call ([`TWriteOptions.guard`](/api/crud#write-guards)), so it runs exactly once per endpoint call, and the table validates the rows again after it. A throw rolls the table's transaction back — including any rows the guard itself wrote through tables that joined it — and the error propagates unchanged. The OCC 404/409 disambiguation runs after the table call.
+The validated stage. Override `guardWrite(ctx)` to check or enrich rows _after_ defaults and validation and _before_ the write, inside the table's own transaction: the override becomes the `guard` option of the table call ([`TWriteOptions.guard`](/api/crud#write-guards)), so it runs exactly once per endpoint call, and the table validates the rows again after it. A throw rolls the table's transaction back — including any rows the guard itself wrote through tables that joined it — and the error propagates unchanged. The OCC 404/409 disambiguation runs after the table call.
 
 ```typescript
 import { HttpError } from "@moostjs/event-http";
@@ -738,7 +712,7 @@ protected override async guardWrite(ctx: TDbWriteGuardContext<Item>) {
 
 ### checkWrite {#checkwrite}
 
-Since 0.1.143. A row-level **WITH CHECK**: verify the rows a write produced, with the database's own filter semantics. The override becomes the table's [`check` write option](/api/crud#write-check) — same switch as `guardWrite` — and runs once per insert / replace / update call (bulk forms included), inside the table's transaction, **after** the main write and every nested-relation phase. Deletes never call it.
+A row-level **WITH CHECK**: verify the rows a write produced, with the database's own filter semantics. The override becomes the table's [`check` write option](/api/crud#write-check) — same switch as `guardWrite` — and runs once per insert / replace / update call (bulk forms included), inside the table's transaction, **after** the main write and every nested-relation phase. Deletes never call it.
 
 ```typescript
 import type { TDbWriteCheckContext } from "@atscript/moost-db";
@@ -878,7 +852,7 @@ async close(@DbActionID() id: { id: number }) {
 
 ### Thrown errors {#thrown-errors}
 
-Since 0.1.128 every built-in write failure is **thrown** as an `HttpError` — `500 "Not saved"` / `"Not deleted"`, `404`, the OCC `409`, the shape gate `400` — instead of being returned. The response is identical (Moost renders returned and thrown `HttpError`s the same way), but a throw also rolls back a transaction a subclass opened around `super.update()`. One nuance: when a handler _throws_, the HTTP router may fall through to a later route that also matches the request before responding; a _returned_ error responds immediately. This only matters when a catch-all route shadows a controller path.
+Every built-in write failure is **thrown** as an `HttpError` — `500 "Not saved"` / `"Not deleted"`, `404`, the OCC `409`, the shape gate `400` — so it rolls back a transaction a subclass opened around `super.update()`. One nuance: when a handler _throws_, the HTTP router may fall through to a later route that also matches the request before responding; a _returned_ error responds immediately. This only matters when a catch-all route shadows a controller path.
 
 | Case                                                       | Status                | Table transaction                                 |
 | ---------------------------------------------------------- | --------------------- | ------------------------------------------------- |
@@ -895,11 +869,9 @@ Since 0.1.128 every built-in write failure is **thrown** as an `HttpError` — `
 | SQLite transaction-gate wait timeout                       | 503                   | n/a                                               |
 | Success (POST / PUT / PATCH / DELETE)                      | 201 / 200 / 200 / 200 | committed                                         |
 
-The success statuses are those of moost 0.7 / wooks 0.8 (since 0.1.165; before, `PUT` answered `201` and `PATCH` / `DELETE` `202`).
-
 #### Answering like the core — `dbErrorToHttp` {#dberrortohttp}
 
-Since 0.1.166. A permission layer that should answer exactly as the core would — a hidden thing reported like a missing one — builds the same `DbError` and throws (or returns) `dbErrorToHttp(error)` from `@atscript/moost-db`. It produces the `HttpError` the validation interceptor sends for a thrown `DbError`: the status for its code (as in [Error Handling](./crud#error-handling)), the message, the error's `code`, and each entry's `path`, `message`, `code` and `params` (never `details`).
+A permission layer that should answer exactly as the core would — a hidden thing reported like a missing one — builds the same `DbError` and throws (or returns) `dbErrorToHttp(error)` from `@atscript/moost-db`. It produces the `HttpError` the validation interceptor sends for a thrown `DbError`: the status for its code (as in [Error Handling](./crud#error-handling)), the message, the error's `code`, and each entry's `path`, `message`, `code` and `params` (never `details`).
 
 ```typescript
 import { DbError, geoIndexNotFoundMessage } from "@atscript/db";
@@ -930,7 +902,7 @@ The base implementation caches its own result. Subclasses overriding with async 
 
 ### getSerializeOptions {#getserializeoptions}
 
-Returns the options the `type` of `/meta` and every `/meta/form/:name` schema are serialized with (both cached). The default is `metaSerializeOptions()` from `@atscript/db` (since 0.1.197): shallow references (`refDepth: 0.5`) and the [annotations `/meta` keeps](./crud#get-meta). Override it to serve more or fewer annotations, composed from the default rather than rewritten:
+Returns the options the `type` of `/meta` and every `/meta/form/:name` schema are serialized with (both cached). The default is `metaSerializeOptions()` from `@atscript/db`: shallow references (`refDepth: 0.5`) and the [annotations `/meta` keeps](./crud#get-meta). Override it to serve more or fewer annotations, composed from the default rather than rewritten:
 
 ```typescript
 import { metaSerializeOptions } from "@atscript/db";
@@ -947,7 +919,7 @@ protected override getSerializeOptions(): TSerializeOptions {
 }
 ```
 
-Keep the `db.*` keys db-client's validator reads (`db.json`, `db.encrypted`, `db.patch.strategy`, `db.default*`, `db.onUpdate.*`, `db.column.version*`, `db.column.derived`, `db.writeOnly`), or [client preflight](./client#validation) diverges from the server. To build the same `type` without a controller — a client that serves `/meta` itself — call `serializeMetaType(type, options?)` from `@atscript/db/meta` (browser-safe, since 0.1.197).
+Keep the `db.*` keys db-client's validator reads (`db.json`, `db.encrypted`, `db.patch.strategy`, `db.default*`, `db.onUpdate.*`, `db.column.version*`, `db.column.derived`, `db.writeOnly`), or [client preflight](./client#validation) diverges from the server. To build the same `type` without a controller — a client that serves `/meta` itself — call `serializeMetaType(type, options?)` from `@atscript/db/meta` (browser-safe).
 
 ### applyMetaOverlay {#applymetaoverlay}
 
@@ -981,15 +953,15 @@ The argument is the cached envelope shared across all requests. Mutating it leak
 `applyMetaOverlay` controls what the UI **renders**. It does NOT stop a client from hitting the underlying route — for real per-principal route enforcement, use Moost auth guards (`@Authenticate`) and the [server-side action gate](./actions#server-side-gate). See [Permissions](./permissions) for the broader contract.
 :::
 
-::: tip Keep `/meta` cacheable (since 0.1.151)
+::: tip Keep `/meta` cacheable
 `/meta` is serialized once and sent with an [ETag](./crud#meta-caching) only while the same object comes back for the same inputs. Return `meta` itself when nothing changes for the caller. If you build variants, memoize them and return them through `stableMeta(variant)` (exported by `@atscript/moost-db`; it deep-freezes the object and marks it reusable), and never build a new object for the same inputs. Freezing alone (`Object.freeze`) is not enough. A fresh object on every request is still correct; it is just re-serialized and sent without an ETag. In tests (`NODE_ENV=test`), in development (`NODE_ENV=development`) or with `ATSCRIPT_DB_FREEZE_META=1`, served `/meta` objects are deep-frozen, so an in-place mutation throws.
 :::
 
-May return a `Promise`. By default, the [`$actions`](./actions#actions-augmentation) augmentation and [`GET /meta/actions/:id`](./actions#available-actions) take their action set from this overlay through [`allowedActions`](#allowedactions). Since 0.1.143 they read the cached envelope through `applyMetaOverlay` directly (`resolveMeta()`), not through an overridden `meta()`, and without re-running [`prepareRequest`](#preparerequest).
+May return a `Promise`. By default, the [`$actions`](./actions#actions-augmentation) augmentation and [`GET /meta/actions/:id`](./actions#available-actions) take their action set from this overlay through [`allowedActions`](#allowedactions). They read the cached envelope through `applyMetaOverlay` directly (`resolveMeta()`), not through an overridden `meta()`, and without re-running [`prepareRequest`](#preparerequest).
 
 ### metaHttpCaching {#metahttpcaching}
 
-Since 0.1.151. Controls the HTTP caching headers of `GET /meta` and `GET /meta/form/:name` (behavior: [Caching and revalidation](./crud#meta-caching)). The default `{}` sends `Cache-Control: private, no-cache`, merges `Authorization` and `Cookie` into `Vary`, and adds a weak `ETag` with `304` revalidation.
+Controls the HTTP caching headers of `GET /meta` and `GET /meta/form/:name` (behavior: [Caching and revalidation](./crud#meta-caching)). The default `{}` sends `Cache-Control: private, no-cache`, merges `Authorization` and `Cookie` into `Vary`, and adds a weak `ETag` with `304` revalidation.
 
 ```typescript
 // No browser copy at all (shared machines, strict deployments):
@@ -1002,7 +974,7 @@ protected override metaHttpCaching() {
   return { vary: ["Authorization", "Cookie", "X-Tenant"] };
 }
 
-// The pre-0.1.151 response: no ETag, no 304, no caching headers.
+// No ETag, no 304, no caching headers.
 protected override metaHttpCaching() {
   return false as const;
 }
@@ -1013,13 +985,13 @@ protected override metaHttpCaching() {
 | `cacheControl` | `"private, no-cache"`         | `Cache-Control` value. A `Cache-Control` already set (e.g. by an interceptor) is kept. |
 | `vary`         | `["Authorization", "Cookie"]` | Merged into an existing `Vary` header (case-insensitive; `*` is left alone).           |
 
-A request with `If-None-Match: *` gets `304` whatever `metaHttpCaching()` returns (wooks 0.8 answers `*` for every `GET` `200`, since 0.1.165); with `false`, a real ETag is never matched.
+A request with `If-None-Match: *` gets `304` whatever `metaHttpCaching()` returns (wooks answers `*` for every `GET` `200`); with `false`, a real ETag is never matched.
 
 `TDbMetaHttpCaching` is exported from `@atscript/moost-db`. Keep `Vary` covering whatever identifies the caller (an API-key header, a tenant header). An after-interceptor that replaces the response body turns the ETag off for that response.
 
 ### buildActions {#buildactions}
 
-`buildActions()` returns the controller's discovered actions, the list `/meta.actions` is built from. Since 0.1.200 it is the one list **every** action surface starts from: `/meta.actions`, the [`$actions`](./actions#actions-augmentation) row decoration, [`GET /meta/actions/:id` / `?…`](./actions#available-actions), and the entries a view lists through [`@DbActionsFrom`](./view-actions). An action whose name it leaves out is listed nowhere; the per-request hooks (`applyMetaOverlay`, [`allowedActions`](#allowedactions)) then narrow what remains.
+`buildActions()` returns the controller's discovered actions, the list `/meta.actions` is built from. It is the one list **every** action surface starts from: `/meta.actions`, the [`$actions`](./actions#actions-augmentation) row decoration, [`GET /meta/actions/:id` / `?…`](./actions#available-actions), and the entries a view lists through [`@DbActionsFrom`](./view-actions). An action whose name it leaves out is listed nowhere; the per-request hooks (`applyMetaOverlay`, [`allowedActions`](#allowedactions)) then narrow what remains.
 
 ```typescript
 protected override buildActions() {
@@ -1030,11 +1002,10 @@ protected override buildActions() {
 
 - It runs when the cached `/meta` envelope is built — on first use, and again whenever `metaCacheKey()` or the app's `db.http.path` scope changes — never per request. Every list follows that build. Hide actions per caller in `applyMetaOverlay` or `allowedActions`.
 - It controls what is **listed**. The hidden action's own route still runs — guard it like any route. A view's [delegated query target](./view-actions#query-targets-on-delegated-actions) for it answers 403, since that route requires the source to list the action.
-- Before 0.1.200 a hidden row action still showed in `$actions` and `/meta/actions` unless `allowedActions` dropped it too.
 
 ### allowedActions {#allowedactions}
 
-Since 0.1.145. `allowedActions(names)` returns the subset of the row-level action `names` the caller may run. `$actions` and `GET /meta/actions/:id` list only those. `names` holds only the actions [`buildActions()`](#buildactions) lists (since 0.1.200). The default keeps the names that survive `applyMetaOverlay`, and returns every name without calling anything when `applyMetaOverlay` is not overridden. Override it when your permission layer can answer per action. `$actions` reads then skip building the whole `/meta` overlay (field pruning and so on) on every request:
+`allowedActions(names)` returns the subset of the row-level action `names` the caller may run. `$actions` and `GET /meta/actions/:id` list only those. `names` holds only the actions [`buildActions()`](#buildactions) lists. The default keeps the names that survive `applyMetaOverlay`, and returns every name without calling anything when `applyMetaOverlay` is not overridden. Override it when your permission layer can answer per action. `$actions` reads then skip building the whole `/meta` overlay (field pruning and so on) on every request:
 
 ```typescript
 protected override allowedActions(names: readonly string[]) {
@@ -1046,7 +1017,7 @@ It runs after [`prepareRequest`](#preparerequest). Names outside `names` are ign
 
 ### authorizeForm {#authorizeform}
 
-Since 0.1.143. `GET /meta/form/:name` serves the schema of an [action input form](./actions#input-form). Override `authorizeForm(name, actionNames)` to refuse it per request: return `false` (or a promise of it) and the response is the same [coded `404`](./crud#not-found) an unknown form gets, so a refused form's existence does not leak. `actionNames` lists the discovered actions whose input form is `name` — allow the form when the caller may run at least one of them. Default: `true`.
+`GET /meta/form/:name` serves the schema of an [action input form](./actions#input-form). Override `authorizeForm(name, actionNames)` to refuse it per request: return `false` (or a promise of it) and the response is the same [coded `404`](./crud#not-found) an unknown form gets, so a refused form's existence does not leak. `actionNames` lists the discovered actions whose input form is `name` — allow the form when the caller may run at least one of them. Default: `true`.
 
 ```typescript
 protected override authorizeForm(name: string, actionNames: readonly string[]) {
@@ -1078,7 +1049,7 @@ this.table; // AtscriptDbTable — full read/write access (table-bound controlle
 this.readable; // AtscriptDbReadable — read-only access (all controllers)
 ```
 
-Both controllers expose `this.readable` **and** the writable `this.table` — including `AsDbReadableController`, where named `@DbAction` handlers are the mutation surface. This is the canonical write access for the "generic reads + named actions" posture: no module-scope `db.getTable(Model)` needed. `this.table` throws for view-bound controllers — except over a [`@db.view.writable`](./writable-views) view, where it is the view's table (since 0.1.205). Writing a view row back through it, remove the view's own keys first (`writableViewReadOnlyFields(type)` from `@atscript/db`): the table's validator rejects them.
+Both controllers expose `this.readable` **and** the writable `this.table` — including `AsDbReadableController`, where named `@DbAction` handlers are the mutation surface. This is the canonical write access for the "generic reads + named actions" posture: no module-scope `db.getTable(Model)` needed. `this.table` throws for view-bound controllers — except over a [`@db.view.writable`](./writable-views) view, where it is the view's table. Writing a view row back through it, remove the view's own keys first (`writableViewReadOnlyFields(type)` from `@atscript/db`): the table's validator rejects them.
 
 ```typescript
 // In any hook or custom method

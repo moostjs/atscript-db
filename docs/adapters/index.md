@@ -80,16 +80,16 @@ Each adapter page covers detailed setup, driver options, and adapter-specific co
 
 Adapters declare their capabilities via boolean flags on the `BaseDbAdapter` class. The generic DB layer reads these flags and adapts its behavior automatically — for example, skipping client-side object flattening when the adapter stores nested objects natively, or falling back to application-level cascade logic when the database does not enforce foreign keys.
 
-| Flag                          | Description                                                            | PG  | SQLite | Mongo | MySQL | Memory |
-| ----------------------------- | ---------------------------------------------------------------------- | :-: | :----: | :---: | :---: | :----: |
-| `supportsNativeForeignKeys`   | DB enforces FK constraints                                             | Yes |  Yes   |  No   |  Yes  |   No   |
-| `supportsNestedObjects`       | Stores nested objects natively                                         | No  |   No   |  Yes  |  No   |  Yes   |
-| `supportsNativePatch`         | Has native array operations                                            | No  |   No   |  Yes  |  No   |   No   |
-| `supportsNativeRelations`     | Joins relations in one query                                           | No  |   No   |  Yes  |  No   |   No   |
-| `supportsRelationFilters`     | Renders `$some` / `$none` in reads and writes (since 0.1.147)          | Yes |  Yes   |  Yes  |  Yes  |  Yes   |
-| `supportsNativeValueDefaults` | DDL carries static defaults (deprecated 0.1.128 — no longer consulted) | Yes |  Yes   |  No   |  Yes  |   No   |
-| `supportsColumnModify`        | ALTER COLUMN type changes                                              | Yes |   No   |  N/A  |  Yes  |  N/A   |
-| `supportsNativeViews`         | Creates managed views in the store (since 0.1.205)                     | Yes |  Yes   |  Yes  |  Yes  |   No   |
+| Flag                          | Description                                              | PG  | SQLite | Mongo | MySQL | Memory |
+| ----------------------------- | -------------------------------------------------------- | :-: | :----: | :---: | :---: | :----: |
+| `supportsNativeForeignKeys`   | DB enforces FK constraints                               | Yes |  Yes   |  No   |  Yes  |   No   |
+| `supportsNestedObjects`       | Stores nested objects natively                           | No  |   No   |  Yes  |  No   |  Yes   |
+| `supportsNativePatch`         | Has native array operations                              | No  |   No   |  Yes  |  No   |   No   |
+| `supportsNativeRelations`     | Joins relations in one query                             | No  |   No   |  Yes  |  No   |   No   |
+| `supportsRelationFilters`     | Renders `$some` / `$none` in reads and writes            | Yes |  Yes   |  Yes  |  Yes  |  Yes   |
+| `supportsNativeValueDefaults` | DDL carries static defaults (deprecated — not consulted) | Yes |  Yes   |  No   |  Yes  |   No   |
+| `supportsColumnModify`        | ALTER COLUMN type changes                                | Yes |   No   |  N/A  |  Yes  |  N/A   |
+| `supportsNativeViews`         | Creates managed views in the store                       | Yes |  Yes   |  Yes  |  Yes  |   No   |
 
 ::: info How the generic layer uses these flags
 When `supportsNativeForeignKeys` is `false`, the generic layer implements cascade and set-null behavior in application code before deleting parent records. When `supportsNestedObjects` is `false`, nested objects are automatically flattened to `__`-separated column names (e.g., `address__city`). When `supportsNativePatch` is `true`, array patch operators (`$insert`, `$upsert`, `$update`, `$remove`) are delegated directly to the adapter instead of being decomposed into read-modify-write cycles.

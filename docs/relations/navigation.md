@@ -42,12 +42,12 @@ assignee?: User
 ```
 
 ::: tip Navigation paths are not columns
-`assignee.name` is not a column of `tasks`: filtering, sorting or selecting it at the root of a query is rejected (HTTP 400 / `INVALID_QUERY` since 0.1.128). Pick the tool by what you want to narrow:
+`assignee.name` is not a column of `tasks`: filtering, sorting or selecting it at the root of a query is rejected (HTTP 400 / `INVALID_QUERY`). Pick the tool by what you want to narrow:
 
-- **the tasks** by their assignee — a [relational predicate](/api/queries#relational-filters) on the relation: `{ assignee: { $some: { name: "x" } } }` (since 0.1.147; over HTTP `assignee=$some(name=x)`, which needs [`@db.rel.filterable`](#db-rel-filterable));
+- **the tasks** by their assignee — a [relational predicate](/api/queries#relational-filters) on the relation: `{ assignee: { $some: { name: "x" } } }` (over HTTP `assignee=$some(name=x)`, which needs [`@db.rel.filterable`](#db-rel-filterable));
 - **the loaded assignee** — `$with`: `$with=assignee($select=name)` to project, `$with=assignee(name=x)` to filter the related rows.
 
-A `@db.table` foreign key is a real constraint, so its target must be unique on its own: a column of a composite primary key is a compile error (since 0.1.148) unless it is also `@db.index.unique` or the FK columns together cover the whole key. The columns count over the table's fields, inherited ones included: an FK column the table inherits from a base — also a base that is no table — that its fields do not complete is reported on the table's `@db.table` (since 0.1.194). For value help over such a dictionary without a constraint, use the `@ui.valueHelp` annotation of `@atscript/ui`.
+A `@db.table` foreign key is a real constraint, so its target must be unique on its own: a column of a composite primary key is a compile error unless it is also `@db.index.unique` or the FK columns together cover the whole key. The columns count over the table's fields, inherited ones included: an FK column the table inherits from a base — also a base that is no table — that its fields do not complete is reported on the table's `@db.table`. For value help over such a dictionary without a constraint, use the `@ui.valueHelp` annotation of `@atscript/ui`.
 
 In `/meta`, `@db.rel.FK` also follows reference chains to their terminal field (see [annotations — dual role](../adapters/annotations#db-rel-fk-dual-role)).
 :::
@@ -229,7 +229,7 @@ The junction table must have at least two `@db.rel.FK` fields — one pointing t
 
 ## `@db.rel.store` — Relations Without Foreign Keys {#db-rel-store}
 
-Since 0.1.196. A navigation the **store** resolves by itself, with no foreign key in the model — for an adapter that reads related rows itself, e.g. a remote service that returns them in the same response. `T` is at most one related row, `T[]` many:
+A navigation the **store** resolves by itself, with no foreign key in the model — for an adapter that reads related rows itself, e.g. a remote service that returns them in the same response. `T` is at most one related row, `T[]` many:
 
 ```atscript
 @db.table 'teams'
@@ -275,10 +275,6 @@ Loading `comments` returns all comments for a post. Loading `visibleComments` on
 
 `@db.rel.filter` works with all navigation types — `@db.rel.to`, `@db.rel.from`, `@db.rel.via` and `@db.rel.store`. A query-time `$with` filter is ANDed with it, and `{ visibleComments: { $some: {} } }` means "has a visible comment".
 
-::: warning Applied at run time since 0.1.147
-Before 0.1.147 the annotation was validated but **ignored** when loading: `$with=visibleComments` returned every comment. It is now applied on every adapter, so such a relation returns fewer rows after the upgrade — the rows its declaration always described.
-:::
-
 On a `@db.rel.via` relation the expression may read the related type and the junction. Its top-level `and` conditions are split by the table they read: unqualified fields and the related type's fields filter the related rows, the junction's fields filter the links:
 
 ```atscript
@@ -295,7 +291,7 @@ The backtick-delimited syntax (`\`Comment.visible = true\``) follows the same ex
 
 ## `@db.rel.filterable` — Client Filters on a Relation {#db-rel-filterable}
 
-Since 0.1.147. Lets HTTP clients filter the parent rows by this relation with a [relational predicate](/api/queries#relational-filters) — `ticket=$some(status=open)` on `/query`, `/pages` and `/geo`. A flag, valid on `@db.rel.to` / `.from` / `.via` / `.store` fields only:
+Lets HTTP clients filter the parent rows by this relation with a [relational predicate](/api/queries#relational-filters) — `ticket=$some(status=open)` on `/query`, `/pages` and `/geo`. A flag, valid on `@db.rel.to` / `.from` / `.via` / `.store` fields only:
 
 ```atscript
 @db.table 'issues'
@@ -315,7 +311,7 @@ export interface Issue {
 - **HTTP opt-in only.** Without it, a client predicate on the relation answers `400 Filtering by related "ticket" rows is not permitted — add @db.rel.filterable to enable.` Loading it with `$with` needs no flag.
 - **Server-side code never needs it**: `transformFilter`, `actionRowScope` and direct table calls use predicates on any relation.
 - The related table's own rules still apply to the operand (visibility, encrypted and write-only fields, manual filter mode) — see [Permissions § Relational predicates](/http/permissions#relational-predicates).
-- `/meta.relations[]` marks opted-in relations with `filterable: true` — since 0.1.196 only when the table's adapter renders relational predicates (`supportsRelationFilters('read')`; every bundled adapter does). The flag is not part of the schema, so adding or removing it never triggers a sync.
+- `/meta.relations[]` marks opted-in relations with `filterable: true` — only when the table's adapter renders relational predicates (`supportsRelationFilters('read')`; every bundled adapter does). The flag is not part of the schema, so adding or removing it never triggers a sync.
 
 Opt in only where clients need it: a predicate filters the parent set and runs a correlated lookup per candidate row (index advice in [Queries § Relational filters](/api/queries#relational-filters)).
 
@@ -442,7 +438,7 @@ This loads all projects, each with its `owner` record, and each project's `tasks
 
 ### Resolving a Related Table
 
-`relatedTable(navField)` (since 0.1.134) returns the table a navigation property points to, taken from the same `DbSpace` — handy for reading its `primaryKeys` / `preferredId` or validating a path on it:
+`relatedTable(navField)` returns the table a navigation property points to, taken from the same `DbSpace` — handy for reading its `primaryKeys` / `preferredId` or validating a path on it:
 
 ```typescript
 const users = tasks.relatedTable("assignee");
@@ -453,7 +449,7 @@ It answers `undefined` when the name is not a navigation property of this table 
 
 ### The Foreign Key Behind a TO Relation {#foreign-key-of}
 
-`foreignKeyOf(relationName)` (since 0.1.143) returns the `@db.rel.FK` entry a `@db.rel.to` relation follows — paired exactly as loading and nested writes pair them: by alias when the relation has one, else by target table:
+`foreignKeyOf(relationName)` returns the `@db.rel.FK` entry a `@db.rel.to` relation follows — paired exactly as loading and nested writes pair them: by alias when the relation has one, else by target table:
 
 ```typescript
 tasks.foreignKeyOf("assignee"); // { fields: ['assigneeId'], targetTable: 'users', targetFields: ['id'], … }

@@ -52,7 +52,7 @@ The weight defaults to `1` when omitted. Weighted full-text search is supported 
 A member may also be an **integer** field, matched by exact number instead of by the text index. Rules (index-backing, accepted types, term syntax): [Text Search — Integer fields](/search/#integer-fields-exact-number-match).
 
 ::: tip
-The text language and whether a search needs every term or any term are set on the interface with `@db.index.fulltext.language` and `@db.index.fulltext.match` (since 0.1.168) — see [Language and term matching](/search/#language-and-match).
+The text language and whether a search needs every term or any term are set on the interface with `@db.index.fulltext.language` and `@db.index.fulltext.match` — see [Language and term matching](/search/#language-and-match).
 
 `@db.index.fulltext` sets up the index in the database. For search usage (querying against full-text indexes), see [Text Search](/search/).
 :::
@@ -83,7 +83,7 @@ email: string
 This creates a single index spanning both `name` and `email`, which speeds up queries that filter on both fields simultaneously.
 
 ::: info MySQL key length
-MySQL/InnoDB limits an index key part to 3072 bytes — 768 characters on `utf8mb4`. Since 0.1.128 the MySQL adapter prefixes only the members that need it: `VARCHAR(n)`/`CHAR(n)` within the limit are indexed in full, longer ones get a `(768)` prefix, `TEXT` columns always get `(255)`. A prefix on a **unique** index enforces uniqueness over the prefix only, so declare `@expect.maxLength` on unique string fields (they map to `VARCHAR(n)`) to keep uniqueness exact. See [MySQL — Limitations](/adapters/mysql#limitations).
+MySQL/InnoDB limits an index key part to 3072 bytes — 768 characters on `utf8mb4`. The MySQL adapter prefixes only the members that need it: `VARCHAR(n)`/`CHAR(n)` within the limit are indexed in full, longer ones get a `(768)` prefix, `TEXT` columns always get `(255)`. A prefix on a **unique** index enforces uniqueness over the prefix only, so declare `@expect.maxLength` on unique string fields (they map to `VARCHAR(n)`) to keep uniqueness exact. See [MySQL — Limitations](/adapters/mysql#limitations).
 :::
 
 ## Multiple Indexes Per Field
@@ -126,7 +126,7 @@ username: string
 | `'nocase'`  | Case-insensitive comparison            |
 | `'unicode'` | Full Unicode-aware sorting             |
 
-Each adapter translates these to its native collation. For example, PostgreSQL maps `'nocase'` to the `CITEXT` type, while SQLite uses the `NOCASE` collation; MongoDB builds the field's plain and unique indexes with the matching collation (since 0.1.151 — a `'nocase'` unique field then rejects case variants; see [MongoDB](/adapters/mongodb#schema-sync-notes)). See [Adapters](/adapters/) for adapter-specific collation details.
+Each adapter translates these to its native collation. For example, PostgreSQL maps `'nocase'` to the `CITEXT` type, while SQLite uses the `NOCASE` collation; MongoDB builds the field's plain and unique indexes with the matching collation (a `'nocase'` unique field then rejects case variants; see [MongoDB](/adapters/mongodb#schema-sync-notes)). See [Adapters](/adapters/) for adapter-specific collation details.
 
 ## Complete Example
 

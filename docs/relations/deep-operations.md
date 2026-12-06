@@ -117,7 +117,7 @@ await taskTable.insertOne({
 
 You never need to manually set `projectId` on the task or `taskId` on the comments — Atscript resolves the FK chain references from your schema and wires them up automatically.
 
-Each foreign-key field gets the value of the field it references in the row **as written** — after the [write guard](/api/crud#write-guards), defaults and the TO phase, with primary-key parts (generated ones included) from the inserted id: a generated key, a unique field such as `Project.code` (an SDK default like `@db.default.uuid` included), or every part of a [composite key](/relations/#composite-foreign-keys) (`@db.rel.FK 'line'` on `orderId` and `productId`). A value the payload carries for that foreign key is overwritten. A key that cannot be resolved fails the call with `FK_VIOLATION` (since 0.1.169): before anything is written when the referenced field is missing from the row (a non-key field only the database fills — an `increment`, a native `uuid` / `now` default — counts as missing), after the insert (rolled back) when the database generated a key part it does not report. Every level of the tree is checked before the root row is written (since 0.1.170 — before, only the root's own relations were). A `@db.rel.from` child whose parent key the database generates (a native `uuid` default on PostgreSQL / MySQL) is validated without that key and linked once the parent is written (since 0.1.170; before, such children failed validation). How replace and patch link nested rows, and how an existing `@db.rel.via` target is linked, is in [Nested write rules](./patches#nested-write-rules).
+Each foreign-key field gets the value of the field it references in the row **as written** — after the [write guard](/api/crud#write-guards), defaults and the TO phase, with primary-key parts (generated ones included) from the inserted id: a generated key, a unique field such as `Project.code` (an SDK default like `@db.default.uuid` included), or every part of a [composite key](/relations/#composite-foreign-keys) (`@db.rel.FK 'line'` on `orderId` and `productId`). A value the payload carries for that foreign key is overwritten. A key that cannot be resolved fails the call with `FK_VIOLATION`: before anything is written when the referenced field is missing from the row (a non-key field only the database fills — an `increment`, a native `uuid` / `now` default — counts as missing), after the insert (rolled back) when the database generated a key part it does not report. Every level of the tree is checked before the root row is written. A `@db.rel.from` child whose parent key the database generates (a native `uuid` default on PostgreSQL / MySQL) is validated without that key and linked once the parent is written. How replace and patch link nested rows, and how an existing `@db.rel.via` target is linked, is in [Nested write rules](./patches#nested-write-rules).
 
 ## Nested Replaces (PUT)
 
@@ -126,11 +126,11 @@ A deep replace fully swaps the record and its relations. FROM children are
 appears in the new payload are updated in place (preserving any downstream
 relations), absent ones are cascade-deleted per their referential rules, and
 unrecognized entries are inserted — an entry carrying a key that names no stored
-row too, with that key (since 0.1.170; before, it was skipped). VIA junction entries are recomputed against
+row too, with that key. VIA junction entries are recomputed against
 the new target set.
 
 A child primary key that belongs to **another** record's child is rejected with
-`CONFLICT` before anything is written (since 0.1.143). A replace never re-parents
+`CONFLICT` before anything is written. A replace never re-parents
 or overwrites someone else's child. A replace that matches no row writes no
 related rows either. See [Nested write rules](./patches#nested-write-rules).
 
@@ -228,7 +228,7 @@ export interface Task {
 #### What counts as a level {#depth-levels}
 
 - **A `@db.rel.from` relation in the payload is one level** below the row that carries it.
-- **A `@db.rel.via` relation is one level when one of its entries creates or changes a row of the related table** (since 0.1.199 — before, `@db.rel.via` writes were not counted). An entry that only links an existing row by its primary key, or unlinks one, is not a level. Linking existing tags therefore works on a table without `@db.depth.limit`:
+- **A `@db.rel.via` relation is one level when one of its entries creates or changes a row of the related table**. An entry that only links an existing row by its primary key, or unlinks one, is not a level. Linking existing tags therefore works on a table without `@db.depth.limit`:
 
 ```typescript
 // `tasks` declares no @db.depth.limit
@@ -243,7 +243,7 @@ await taskTable.insertOne({ title: "Ship", tags: [{ name: "urgent" }] }); // cre
 | `$update`, `$upsert`                | —                                                                                    | every entry — patched, or inserted (`$upsert` without a key)           |
 | `$remove`                           | every entry — the link is removed                                                    | —                                                                      |
 
-- **Levels add up along the payload.** A comment that creates a tag (`comments → tags`) is two levels deep, and so is a created tag carrying its own `notes`: the rows below a created or changed M:N row are counted like the rows below a 1:N child. On insert and replace such an M:N row is validated with the rest of the payload, before anything is written (since 0.1.199; before, it was validated when its own insert ran). The error names the relation where the limit is crossed (`comments[0].tags`).
+- **Levels add up along the payload.** A comment that creates a tag (`comments → tags`) is two levels deep, and so is a created tag carrying its own `notes`: the rows below a created or changed M:N row are counted like the rows below a 1:N child. On insert and replace such an M:N row is validated with the rest of the payload, before anything is written. The error names the relation where the limit is crossed (`comments[0].tags`).
 - **The count stops at a `@db.rel.to` relation** and at a `@db.rel.via` relation whose entries only link: what lies below them is not counted.
 
 ::: info Why FROM/VIA and not TO?
@@ -258,7 +258,7 @@ Independently of `@db.depth.limit`, you can cap the runtime cost of a single nes
 await taskTable.insertOne(data, { maxDepth: 5 });
 ```
 
-The default is **3**. `maxDepth` only lowers the ceiling for one call — it does **not** override the schema-level `@db.depth.limit` gate. A payload that nests past `maxDepth` is refused before anything is written with a `DbError` coded `DEPTH_EXCEEDED` (HTTP 400 — since 0.1.199; before, a plain `Error`, HTTP 500): a `DepthLimitExceededError` when the root's own relation is past the cap, else a `DbError` whose path names the relations through `@db.rel.from` levels (`comments.replies`); below a `@db.rel.via` or `@db.rel.to` level the path is the related table's own (`notes`). For example:
+The default is **3**. `maxDepth` only lowers the ceiling for one call — it does **not** override the schema-level `@db.depth.limit` gate. A payload that nests past `maxDepth` is refused before anything is written with a `DbError` coded `DEPTH_EXCEEDED` (HTTP 400): a `DepthLimitExceededError` when the root's own relation is past the cap, else a `DbError` whose path names the relations through `@db.rel.from` levels (`comments.replies`); below a `@db.rel.via` or `@db.rel.to` level the path is the related table's own (`notes`). For example:
 
 ```
 DepthLimitExceededError [DEPTH_EXCEEDED]: Nested data in 'comments' exceeds maxDepth (1).

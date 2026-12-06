@@ -63,7 +63,7 @@ Controls (all distances in **meters**, spherical/great-circle):
 | `$skip` / `$limit`  | Pagination — compose normally                      |
 | `$select` / `$with` | Projection and relation loading — compose normally |
 
-`$select` projects exactly like `findMany()` on every adapter — inclusion (`["id", "name"]`) and exclusion (`{ pin: 0 }`) forms, nested-object paths included — and `$distance` is always returned. (Before 0.1.143 the SQL adapters ignored `$select` here and returned every column, `@db.writeOnly` fields included, through `GET /geo` as well.)
+`$select` projects exactly like `findMany()` on every adapter — inclusion (`["id", "name"]`) and exclusion (`{ pin: 0 }`) forms, nested-object paths included — and `$distance` is always returned.
 
 `$sort` is **rejected** on this path — results are always distance-ordered (same posture as vector search being score-sorted).
 
@@ -119,7 +119,7 @@ const within = await listings.findMany({
 });
 ```
 
-- `center` is `[lng, lat]`, `radius` is meters, both required. Circles only in v1.
+- `center` is `[lng, lat]`, `radius` is meters, both required. Only circles are supported.
 - Works without a geo index (the engine scans); `@db.index.geo` accelerates it.
 - Composes under `$and` / `$or` / `$not` like any other operator.
 
@@ -141,9 +141,9 @@ GET /listings/geo?$center=-122.42,37.77&$maxDistance=50000&$page=1&$size=20
 
 Everything else is the standard [URL query syntax](/http/query-syntax) — filters, `$select`, `$with`, `$skip`/`$limit`. With `$page`/`$size` the response is the `/pages` envelope (`{ data, page, itemsPerPage, pages, count }`); otherwise a plain row array. Each row carries `$distance` (meters). Missing/malformed `$center` → 400; on a non-geo adapter the endpoint returns 400 with `GEO_NOT_SUPPORTED`.
 
-Since 0.1.143 the controls go through the same validation as `/query`: the controls DTO (only the controls above plus `$select`, `$with`, `$skip`, `$limit`, `$page`, `$size`, `$actions` — anything else, `$sort` included, is a 400), the controller's `validateControls` hook with type `"geo"`, and the `$with` relation check. A controller whose [`hasField`](/http/customization#hasfield) hides the geo point answers as if the geo index did not exist.
+The controls go through the same validation as `/query`: the controls DTO (only the controls above plus `$select`, `$with`, `$skip`, `$limit`, `$page`, `$size`, `$actions` — anything else, `$sort` included, is a 400), the controller's `validateControls` hook with type `"geo"`, and the `$with` relation check. A controller whose [`hasField`](/http/customization#hasfield) hides the geo point answers as if the geo index did not exist.
 
-`/meta` reports `geo: true` on geo-indexed fields (with `sortable: false` — distance ordering goes through `/geo`, not `$sort`) and a top-level `geoSearchable` flag. On SQL adapters a `geoPoint` column is not value-comparable, so it reports `filterable: false` with `filterOps: ["$exists"]` (since 0.1.132), plus `"$geoWithin"` when the adapter is geo-searchable (`geoSearchable` capability: MySQL, PostgreSQL with PostGIS, SQLite with math functions) — the only operators a filter UI should offer for it.
+`/meta` reports `geo: true` on geo-indexed fields (with `sortable: false` — distance ordering goes through `/geo`, not `$sort`) and a top-level `geoSearchable` flag. On SQL adapters a `geoPoint` column is not value-comparable, so it reports `filterable: false` with `filterOps: ["$exists"]`, plus `"$geoWithin"` when the adapter is geo-searchable (`geoSearchable` capability: MySQL, PostgreSQL with PostGIS, SQLite with math functions) — the only operators a filter UI should offer for it.
 
 From the browser client:
 
@@ -168,18 +168,17 @@ const page = await client.geoPages([-122.42, 37.77], {}, 1, 20);
 
 Adapter notes:
 
-- **PostgreSQL** — the adapter runs `CREATE EXTENSION IF NOT EXISTS postgis` during sync. If the extension can't be enabled (no superuser, not installed), `db.geoPoint` columns fall back to JSONB, the index is skipped with a warning, and geo queries fail with `GEO_NOT_SUPPORTED` — never a silent scan. A process that never runs schema sync (tables provisioned by another one) reads each geo column's type from the catalog (read-only, once) before its first statement that writes or filters a geo value, and sends EWKT to a `geography` / `geometry` column and JSON to a JSONB one — a JSONB column created before PostGIS was installed keeps taking JSON until a sync migrates it (since 0.1.151; it used to send JSONB text to a geography column). Until PostGIS presence is known, `isGeoSearchable()` reports `true` for a table with geo fields; the first geo search or `$geoWithin` checks and throws `GEO_NOT_SUPPORTED` when PostGIS is missing. Distances use the WGS84 spheroid (PostGIS default), so they can differ from the spherical engines by up to ~0.5%.
+- **PostgreSQL** — the adapter runs `CREATE EXTENSION IF NOT EXISTS postgis` during sync. If the extension can't be enabled (no superuser, not installed), `db.geoPoint` columns fall back to JSONB, the index is skipped with a warning, and geo queries fail with `GEO_NOT_SUPPORTED` — never a silent scan. A process that never runs schema sync (tables provisioned by another one) reads each geo column's type from the catalog (read-only, once) before its first statement that writes or filters a geo value, and sends EWKT to a `geography` / `geometry` column and JSON to a JSONB one — a JSONB column created before PostGIS was installed keeps taking JSON until a sync migrates it. Until PostGIS presence is known, `isGeoSearchable()` reports `true` for a table with geo fields; the first geo search or `$geoWithin` checks and throws `GEO_NOT_SUPPORTED` when PostGIS is missing. Distances use the WGS84 spheroid (PostGIS default), so they can differ from the spherical engines by up to ~0.5%.
 - **MySQL** — `SPATIAL` indexes require `NOT NULL` columns. On an optional `geo?: db.geoPoint` field the index is skipped with a warning; `geoSearch`/`$geoWithin` still work (scan-based). Make the field required to get the index.
 - **SQLite** — needs SQLite math functions (`SQLITE_ENABLE_MATH_FUNCTIONS`; on by default in `better-sqlite3` builds). Declared geo indexes have no physical artifact; every geo query computes haversine per row — perfect for tests and small datasets.
 - **Distance values** — `$distance` and `$maxDistance`/`radius` are always meters, but each engine uses its own earth model (see table). Don't assert exact cross-adapter equality; allow ~0.5% tolerance.
 
-### Migrating from v1 (JSON storage)
+### Converting a JSON geo column
 
-Tables created before native geo support stored `db.geoPoint` as JSON. Schema sync detects the type drift and migrates the column **in place, preserving data**:
+A `db.geoPoint` column stored as JSON — on PostgreSQL, one created while PostGIS was unavailable — is converted by the next schema sync that can store it natively, **in place, preserving data**:
 
 - **PostgreSQL** — `ALTER COLUMN ... TYPE geography(Point,4326) USING ST_SetSRID(ST_MakePoint(...), 4326)` built from the JSONB tuple (NULLs preserved).
 - **MySQL** — a temp `POINT SRID 4326` column is added, populated from the JSON tuple, then swapped in for the original column.
-- **SQLite** — no change; storage was already the final form.
 
 Schema sync notes: adding/removing `@db.index.geo` changes the schema hash and triggers a sync; the managed index (`atscript__geo__*`) is created/dropped via drift correction on every adapter that materializes one. See [What Gets Synced](/sync/what-gets-synced).
 

@@ -32,9 +32,9 @@ const result = await users.insertOne({
 // result: { insertedId: 1 }
 ```
 
-Fields with `@db.default.*` annotations (`@db.default.increment`, `@db.default.uuid`, `@db.default.now`, or `@db.default 'value'`) are applied automatically — you can omit them from the input. An `undefined` value counts as omitted (since 0.1.128); `null` is an explicit NULL — see [Defaults](/api/defaults#how-defaults-interact-with-inserts).
+Fields with `@db.default.*` annotations (`@db.default.increment`, `@db.default.uuid`, `@db.default.now`, or `@db.default 'value'`) are applied automatically — you can omit them from the input. An `undefined` value counts as omitted; `null` is an explicit NULL — see [Defaults](/api/defaults#how-defaults-interact-with-inserts).
 
-Write payloads are typed as `DbInsert<Row>` (insert: every key optional), `DbPatch<Row>` (update: every key optional, plus [field operators](/api/update-patch#typed-operators) and `$cas`) and `DbRow<Row>` (replace: required keys stay required, plus `$cas`); all accept `null` on optional columns. A value of an interface type fits them — the generated model type or your own `interface Product` (since 0.1.168; before, a payload type with an index signature rejected interfaces). An untyped table takes any object. `DbInsert` makes every field optional, so it does not catch a missing required field or a field the server sets (a `@db.default.increment` key, a timestamp stamp) — validation at insert does. Defaults are applied before validation: static `@db.default 'x'` values are filled on every adapter, function defaults (`now` / `uuid` / `increment`) only when the adapter does not generate them natively (since 0.1.128; before, SQL adapters left static defaults to the DDL `DEFAULT` clause). To see or enrich the defaulted, validated rows before they are written, pass a [write guard](#write-guards).
+Write payloads are typed as `DbInsert<Row>` (insert: every key optional), `DbPatch<Row>` (update: every key optional, plus [field operators](/api/update-patch#typed-operators) and `$cas`) and `DbRow<Row>` (replace: required keys stay required, plus `$cas`); all accept `null` on optional columns. A value of an interface type fits them — the generated model type or your own `interface Product`. An untyped table takes any object. `DbInsert` makes every field optional, so it does not catch a missing required field or a field the server sets (a `@db.default.increment` key, a timestamp stamp) — validation at insert does. Defaults are applied before validation: static `@db.default 'x'` values are filled on every adapter, function defaults (`now` / `uuid` / `increment`) only when the adapter does not generate them natively. To see or enrich the defaulted, validated rows before they are written, pass a [write guard](#write-guards).
 
 ::: info `insertedId` typing
 `insertedId` is typed as `unknown` (the PK type isn't always inferable — UUID, ObjectId, composite, etc.). Cast it to your PK type when you need a typed value: `result.insertedId as number`, or `as { orderId: number; productId: number }` for a [composite key](#insert-composite-id).
@@ -42,7 +42,7 @@ Write payloads are typed as `DbInsert<Row>` (insert: every key optional), `DbPat
 
 #### Composite primary keys {#insert-composite-id}
 
-On a table with a composite primary key (several `@meta.id` fields), `insertedId` is the **primary-key object**, keyed by field name (since 0.1.169). `insertMany` reports one such object per row in `insertedIds`, and so do the [`onConflict: "ignore"`](#insert-ignore) results. A single-field key keeps its scalar id.
+On a table with a composite primary key (several `@meta.id` fields), `insertedId` is the **primary-key object**, keyed by field name. `insertMany` reports one such object per row in `insertedIds`, and so do the [`onConflict: "ignore"`](#insert-ignore) results. A single-field key keeps its scalar id.
 
 ```typescript
 // @meta.id orderId: number, @meta.id productId: number
@@ -61,11 +61,11 @@ A key part the database generates (a `@db.default.increment` part, or a native `
 | MySQL      | When the row was written by a one-row `INSERT` (every `insertOne`); not for rows of a batched insert. |
 | SQLite     | Never — SQLite generates no value for one part of a composite key.                                    |
 
-Each part is reported in the form a read answers (a MySQL `DATETIME` part as epoch ms), so it is the value `findById` and `GET /one?…` take. On MySQL an explicit `0` in an `AUTO_INCREMENT` part counts as generated. When a part is unknown, the row reports **no id** (`insertedId: undefined`, an `undefined` entry in `insertedIds`) rather than a wrong one, and `returning` answers no `row`. Read such a row back by a unique field instead. See [Upgrading](/guide/upgrading#v0-1-169) for what changed in 0.1.169.
+Each part is reported in the form a read answers (a MySQL `DATETIME` part as epoch ms), so it is the value `findById` and `GET /one?…` take. On MySQL an explicit `0` in an `AUTO_INCREMENT` part counts as generated. When a part is unknown, the row reports **no id** (`insertedId: undefined`, an `undefined` entry in `insertedIds`) rather than a wrong one, and `returning` answers no `row`. Read such a row back by a unique field instead.
 
 #### Read the stored row back: `returning` {#insert-returning}
 
-Pass `returning` to get the row as stored — server defaults, `number.timestamp.created` / `.updated` and the version included — read by its primary key in the insert's transaction (since 0.1.165):
+Pass `returning` to get the row as stored — server defaults, `number.timestamp.created` / `.updated` and the version included — read by its primary key in the insert's transaction:
 
 ```typescript
 const { insertedId, row } = await users.insertOne(
@@ -91,13 +91,9 @@ const result = await users.insertMany([
 
 Rows may carry different sets of fields: each row is stored as `insertOne` would store it, and a column a row omits gets its default (or `NULL`).
 
-::: warning PostgreSQL and MySQL before 0.1.132
-Up to 0.1.131 the PostgreSQL and MySQL adapters built the column list from the **first** row only, so any column absent from row 1 was silently dropped from every row of the batch. If you inserted heterogeneous batches on those adapters, check the affected columns. SQLite, MongoDB and memory were not affected.
-:::
-
 ### Skip conflicting rows {#insert-ignore}
 
-Pass `onConflict: "ignore"` (since 0.1.148) to skip rows that collide on the primary key or any unique index instead of failing the call with `CONFLICT`. To update the stored row instead of skipping it — an upsert — see [Upsert by unique key](#upsert). The result has one slot per input row, by index:
+Pass `onConflict: "ignore"` to skip rows that collide on the primary key or any unique index instead of failing the call with `CONFLICT`. To update the stored row instead of skipping it — an upsert — see [Upsert by unique key](#upsert). The result has one slot per input row, by index:
 
 ```typescript
 const result = await users.insertMany(
@@ -130,7 +126,7 @@ const one = await users.insertOne(
 
 #### Upsert by unique key: ignore, then update the skipped rows {#insert-ignore-lock}
 
-There is no single upsert call: to insert a row, or update the stored row that has its primary key or unique value, insert with `onConflict: "ignore"` and then update the rows it skipped. A common pattern inside a [transaction](/api/transactions) is "insert what is new, then update what was already there". Since 0.1.153 an ignore-insert inside a caller's transaction leaves no lock on the stored rows it skipped (on MySQL it used to, and two such transactions updating the same row deadlocked). Pass `lockConflicts: true` (since 0.1.153) when the skipped rows must also stay untouched by others until you update them:
+There is no single upsert call: to insert a row, or update the stored row that has its primary key or unique value, insert with `onConflict: "ignore"` and then update the rows it skipped. A common pattern inside a [transaction](/api/transactions) is "insert what is new, then update what was already there". An ignore-insert inside a caller's transaction leaves no lock on the stored rows it skipped. Pass `lockConflicts: true` when the skipped rows must also stay untouched by others until you update them:
 
 ```typescript
 await adapter.withTransaction(async () => {
@@ -144,11 +140,11 @@ await adapter.withTransaction(async () => {
 
 - **MySQL / PostgreSQL:** the stored conflicting rows are locked with `SELECT … FOR UPDATE`, in primary-key order, before the rest is inserted. Only rows that exist are locked (no gap locks), so a concurrent transaction doing the same waits for yours to commit instead of deadlocking. A row that a concurrent writer commits while the call runs is still skipped correctly: PostgreSQL locks it after the insert; on MySQL it keeps the shared lock of the failed `INSERT` (a later update can then deadlock — retry, see below).
 - **SQLite, MongoDB, in-memory:** accepted and ignored. SQLite's write lock already serializes writers; MongoDB has no row locks (a concurrent write to the same document aborts one transaction, which the driver retries).
-- Outside a caller's transaction it is a no-op: no lock outlives the call (a qualifying one-row call opens no transaction at all since 0.1.216; one with `returning`, a `guard` or `check`, nested data, core-checked foreign keys, or a MySQL `0` auto-increment key still does). Without `onConflict: "ignore"` it throws `INVALID_QUERY`.
+- Outside a caller's transaction it is a no-op: no lock outlives the call (a qualifying one-row call opens no transaction at all; one with `returning`, a `guard` or `check`, nested data, core-checked foreign keys, or a MySQL `0` auto-increment key still does). Without `onConflict: "ignore"` it throws `INVALID_QUERY`.
 - `updateOne` finds the row by the primary key when the payload carries it, else by a unique key. For a row that collided on a unique index while carrying a new primary key of its own, leave that key out: `updateOne({ email: rows[i].email, …patch })`.
 
 ::: tip Retry on DEADLOCK / LOCK_TIMEOUT
-Since 0.1.153 a deadlock victim (MySQL errno 1213, PostgreSQL `40P01`) and a lock wait timeout (MySQL 1205, PostgreSQL `55P03`) throw `DbError` with code `DEADLOCK` / `LOCK_TIMEOUT` (PostgreSQL `40001`: `SERIALIZATION_FAILURE`) and `retryable: true` (`isRetryableDbError(error)`), on any write — since 0.1.175 also on reads and at `COMMIT`, with MongoDB's exhausted transient-error retries mapped too. SQLite's `SQLITE_BUSY` is `LOCK_TIMEOUT` wherever it occurs since 0.1.177: at `BEGIN IMMEDIATE`, on every statement, in schema operations and at `COMMIT` (in 0.1.175 and 0.1.176 at `COMMIT` only). Retry the **whole** transaction — see [Transactions](/api/transactions#retrying).
+A deadlock victim (MySQL errno 1213, PostgreSQL `40P01`) and a lock wait timeout (MySQL 1205, PostgreSQL `55P03`) throw `DbError` with code `DEADLOCK` / `LOCK_TIMEOUT` (PostgreSQL `40001`: `SERIALIZATION_FAILURE`) and `retryable: true` (`isRetryableDbError(error)`), on any write, on reads and at `COMMIT`, with MongoDB's exhausted transient-error retries mapped too. SQLite's `SQLITE_BUSY` is `LOCK_TIMEOUT` wherever it occurs: at `BEGIN IMMEDIATE`, on every statement, in schema operations and at `COMMIT`. Retry the **whole** transaction — see [Transactions](/api/transactions#retrying).
 :::
 
 ::: info Nested Creation
@@ -175,7 +171,7 @@ Add [`@db.table.preferredId.uniqueIndex`](/api/tables#preferred-identifier) to a
 
 #### Which row an id addresses {#id-resolution}
 
-An id always addresses **exactly one row, primary key first** (since 0.1.143). A scalar can be type-compatible with several identifications — with a string primary key next to a string unique `slug`, `"abc"` may be one row's `id` and another row's `slug`:
+An id always addresses **exactly one row, primary key first**. A scalar can be type-compatible with several identifications — with a string primary key next to a string unique `slug`, `"abc"` may be one row's `id` and another row's `slug`:
 
 1. The identifications are tried in order — primary key first, then each unique index. The first one that matches a row wins, as the database compares (under a case-insensitive key `"ABC"` matches the key `"abc"`; on SQL the numeric text `"0042"` matches the number key `42`), and that row is then addressed by its exact primary key.
 2. An object id that carries the complete primary key resolves by the primary key alone, like a write payload.
@@ -183,11 +179,11 @@ An id always addresses **exactly one row, primary key first** (since 0.1.143). A
 
 `findById`, `deleteOne` and the write guards' `current()` all follow this rule. With a [guard](#write-guards) or an [application-level cascade](/relations/referential-actions), `deleteOne` pins the row inside its transaction, so the guard, the cascade and the delete all see the same row.
 
-Without either, and outside your own transaction, `deleteOne` deletes by the primary key first (since 0.1.216): a row in scope with that key is the row the rule picks (the one `findById` returns), so one `DELETE` by the key is the whole delete. Only when it deletes nothing is the row pinned and deleted inside a transaction, so a delete by a unique key, or of a missing row, costs one statement more than the pinned delete alone. An id that the key field's validator rejects skips that first statement: an email on a table whose key is a `string.uuid` goes straight to the pin.
+Without either, and outside your own transaction, `deleteOne` deletes by the primary key first: a row in scope with that key is the row the rule picks (the one `findById` returns), so one `DELETE` by the key is the whole delete. Only when it deletes nothing is the row pinned and deleted inside a transaction, so a delete by a unique key, or of a missing row, costs one statement more than the pinned delete alone. An id that the key field's validator rejects skips that first statement: an email on a table whose key is a `string.uuid` goes straight to the pin.
 
 **Row scope.** Pass `{ scope: filter }` (a row-level overlay such as a tenant filter) to `resolveRowFilter` or `deleteOne` and only rows matching it count while the identifications are tried: an out-of-scope row can never shadow an in-scope one, so the answer is exactly what it would be if that row did not exist. `resolveRowFilter` still returns the first identification when nothing in scope matches — AND the scope onto its result before reading. `deleteOne` also applies the scope to the delete itself: an out-of-scope row is not deleted (`{ deletedCount: 0 }`, and the guard's `current()` is `null`).
 
-To READ the addressed row under a scope, use `findOneByRow` (since 0.1.143): it resolves the id the same way and returns the row itself — scope applied to the result, your `controls` applied to the read — in one step, without a separate resolve-then-read:
+To READ the addressed row under a scope, use `findOneByRow`: it resolves the id the same way and returns the row itself — scope applied to the result, your `controls` applied to the read — in one step, without a separate resolve-then-read:
 
 ```typescript
 const scope = { tenant: currentTenant() };
@@ -201,12 +197,12 @@ const same = filter ? await slugs.findOne({ filter: { $and: [filter, scope] } })
 
 Public helpers that turn an id (or a write payload) into a filter or a row:
 
-| Method                         | Returns                                                                                                                                                                                                                |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `resolveRowFilter(id, opts?)`  | `Promise<FilterExpr \| null>` — the one-row filter described above (since 0.1.143). Use it whenever an id must name a single row, e.g. before AND-ing it with a read scope. `null` when the id fits no identification. |
-| `findOneByRow(id, opts?)`      | `Promise<row \| null>` — the row that filter addresses, read with `opts.controls`; `null` when it is missing or outside `opts.scope` (since 0.1.143).                                                                  |
-| `resolveIdFilter(id, opts?)`   | `FilterExpr \| null` (sync) — the `$or` of every identification the id fits. It can match more than one row.                                                                                                           |
-| `recordFilter(payload, opts?)` | `FilterExpr` (sync, tables only) — the filter `updateOne` / `replaceOne` of that payload target: primary key when complete, else a unique index. Throws `NOT_FOUND` without identifying fields (since 0.1.143).        |
+| Method                         | Returns                                                                                                                                                                                                |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `resolveRowFilter(id, opts?)`  | `Promise<FilterExpr \| null>` — the one-row filter described above. Use it whenever an id must name a single row, e.g. before AND-ing it with a read scope. `null` when the id fits no identification. |
+| `findOneByRow(id, opts?)`      | `Promise<row \| null>` — the row that filter addresses, read with `opts.controls`; `null` when it is missing or outside `opts.scope`.                                                                  |
+| `resolveIdFilter(id, opts?)`   | `FilterExpr \| null` (sync) — the `$or` of every identification the id fits. It can match more than one row.                                                                                           |
+| `recordFilter(payload, opts?)` | `FilterExpr` (sync, tables only) — the filter `updateOne` / `replaceOne` of that payload target: primary key when complete, else a unique index. Throws `NOT_FOUND` without identifying fields.        |
 
 All take `{ isFieldVisible }`: a unique index over a hidden field is skipped.
 
@@ -245,7 +241,7 @@ const active = await users.findMany({
 
 For a full reference on filter operators and controls, see [Queries & Filters](/api/queries).
 
-`findOne`, `findMany` and `findById` also take `{ lock: 'update' | 'share', wait? }` inside a transaction (since 0.1.162). This turns the call into a row-locking read. See [Transactions — Locking reads](/api/transactions#locking-reads).
+`findOne`, `findMany` and `findById` also take `{ lock: 'update' | 'share', wait? }` inside a transaction. This turns the call into a row-locking read. See [Transactions — Locking reads](/api/transactions#locking-reads).
 
 ### Count
 
@@ -276,6 +272,8 @@ const { data, count } = await users.findManyWithCount({
 // count: total matching records (ignoring $limit/$skip)
 ```
 
+On PostgreSQL, MySQL and MongoDB the page and the total are two reads (on MongoDB, one aggregation when the filter holds a relational predicate), so a concurrent write can make `count` differ from what `data` shows. SQLite and the in-memory adapter read both from one snapshot.
+
 ## Updating Records
 
 ### Update One
@@ -290,9 +288,9 @@ const result = await users.updateOne({
 // result: { matchedCount: 1, modifiedCount: 1 }
 ```
 
-`matchedCount` is what the identifying filter (plus `$cas`, when present) matched at execution time — never assumed. A payload with only the identifying fields writes nothing and reports `{ 1, 0 }` when the row exists or `{ 0, 0 }` when it does not; an `undefined` value is treated as absent (since 0.1.128). See [Update & Patch](/api/update-patch#simple-updates).
+`matchedCount` is what the identifying filter (plus `$cas`, when present) matched at execution time — never assumed. A payload with only the identifying fields writes nothing and reports `{ 1, 0 }` when the row exists or `{ 0, 0 }` when it does not; an `undefined` value is treated as absent. See [Update & Patch](/api/update-patch#simple-updates).
 
-`null` clears an optional column (`updateOne({ id, note: null })` → `NULL`), an omitted key keeps it. An optional field marked `@meta.required` (`@meta.required note?: string`) rejects `null` (since atscript 0.1.103): it can be left unset but not cleared — omit the key, or type the field `string | null` to make `null` a valid value. Since 0.1.128 the readable's filter types admit `null` for optional columns too (`findMany({ filter: { note: null } })`, `{ note: { $ne: null } }`) — see [Queries — Null Values](/api/queries#null-values).
+`null` clears an optional column (`updateOne({ id, note: null })` → `NULL`), an omitted key keeps it. An optional field marked `@meta.required` (`@meta.required note?: string`) rejects `null`: it can be left unset but not cleared — omit the key, or type the field `string | null` to make `null` a valid value. The readable's filter types admit `null` for optional columns too (`findMany({ filter: { note: null } })`, `{ note: { $ne: null } }`) — see [Queries — Null Values](/api/queries#null-values).
 
 ::: info Patch Operators & Field Operations
 For atomic increments/decrements (`$inc`, `$dec`, `$mul`) and embedded array patch operators (`$insert`, `$remove`, etc.), see [Update & Patch](/api/update-patch).
@@ -325,17 +323,17 @@ const result = await users.updateMany(
 // result: { matchedCount: 5, modifiedCount: 5 }
 ```
 
-`updateMany` writes own fields only — a navigation field in the payload throws `DbError("INVALID_QUERY")`. The payload is validated in `patch` mode, like `updateOne` (since 0.1.162): a wrong type, `null` on a non-nullable field, an empty `@meta.required` field or a failed `@expect.*` constraint throws a `ValidatorError` before any statement runs. Every update and replace also sets [`@db.onUpdate.now`](./defaults#on-update) fields (`number.timestamp.updated`) to the current time and increments [`@db.onUpdate.inc`](./defaults#on-update-inc) counters, overriding a value in the payload. An empty patch (`{}` or one that prunes to nothing) issues no `UPDATE`: it returns the honest match count with `modifiedCount: 0` and bumps no version. Any other patch bumps each matched row, except [version-exempt](./versioning#version-exempt) ones (`updateMany` never checks the version).
+`updateMany` writes own fields only — a navigation field in the payload throws `DbError("INVALID_QUERY")`. The payload is validated in `patch` mode, like `updateOne`: a wrong type, `null` on a non-nullable field, an empty `@meta.required` field or a failed `@expect.*` constraint throws a `ValidatorError` before any statement runs. Every update and replace also sets [`@db.onUpdate.now`](./defaults#on-update) fields (`number.timestamp.updated`) to the current time and increments [`@db.onUpdate.inc`](./defaults#on-update-inc) counters, overriding a value in the payload. An empty patch (`{}` or one that prunes to nothing) issues no `UPDATE`: it returns the honest match count with `modifiedCount: 0` and bumps no version. Any other patch bumps each matched row, except [version-exempt](./versioning#version-exempt) ones (`updateMany` never checks the version).
 
-The array operators `$insert`, `$upsert`, `$update` and `$remove` apply to each matched row's own stored array (since 0.1.182): every row ends with the array `updateOne` gives it. Outside MongoDB the rows are then written one by one in a transaction — see [Array operators in `updateMany`](./update-patch#array-ops-update-many).
+The array operators `$insert`, `$upsert`, `$update` and `$remove` apply to each matched row's own stored array: every row ends with the array `updateOne` gives it. Outside MongoDB the rows are then written one by one in a transaction — see [Array operators in `updateMany`](./update-patch#array-ops-update-many).
 
 ## Replacing Records
 
 ### Replace One
 
-Replace an entire record by primary key. Unlike `updateOne`, **all fields must be provided** — missing fields are not preserved: an omitted optional column becomes `NULL` (absent on document stores) on every adapter. Since 0.1.128 this holds on SQLite, PostgreSQL and MySQL too — their `UPDATE`-based replace now assigns every column (a column whose function default the engine owns, e.g. a native `@db.default.now`, is reset to its `DEFAULT`); before, an omitted column silently kept its old value there.
+Replace an entire record by primary key. Unlike `updateOne`, **all fields must be provided** — missing fields are not preserved: an omitted optional column becomes `NULL` (absent on document stores) on every adapter. On SQLite, PostgreSQL and MySQL the `UPDATE`-based replace assigns every column (a column whose function default the engine owns, e.g. a native `@db.default.now`, is reset to its `DEFAULT`).
 
-**A top-level `number.timestamp.created` is the exception** (since 0.1.165, also as `number.timestamp.created | null`): it is written by the insert only. A nested one (`audit: { at: number.timestamp.created }`) is part of its object and is replaced with it. A replace keeps the stored value whether or not the payload carries the field, and no replace or patch (`updateOne`, `updateMany`, `replaceMany`, HTTP `PUT` / `PATCH`) can overwrite it. Before 0.1.165 a replace that left it out reset it to the current time.
+**A top-level `number.timestamp.created` is the exception** (also as `number.timestamp.created | null`): it is written by the insert only. A nested one (`audit: { at: number.timestamp.created }`) is part of its object and is replaced with it. A replace keeps the stored value whether or not the payload carries the field, and no replace or patch (`updateOne`, `updateMany`, `replaceMany`, HTTP `PUT` / `PATCH`) can overwrite it.
 
 ```typescript
 const result = await users.replaceOne({
@@ -366,7 +364,7 @@ const result = await users.replaceMany(
 // result: { matchedCount, modifiedCount }
 ```
 
-The primary key is not required in the payload — the filter picks the rows (since 0.1.162; before, the payload was not validated at all). Navigation fields are rejected, as in `updateMany`.
+The primary key is not required in the payload — the filter picks the rows. Navigation fields are rejected, as in `updateMany`.
 
 For replacing many records with **different** payloads (each identified by its primary key), use [`bulkReplace`](#bulk-operations) instead.
 
@@ -400,7 +398,7 @@ When a deleted record is referenced by other tables via foreign keys, cascade an
 
 ### Bounded Writes — `limit` {#bounded-writes}
 
-`deleteMany` and `updateMany` take an optional `{ limit, sort }` (since 0.1.162) that bounds one call to the first `limit` matching rows — for retention sweeps and backfills that should keep each statement, its locks and its replication footprint small:
+`deleteMany` and `updateMany` take an optional `{ limit, sort }` that bounds one call to the first `limit` matching rows — for retention sweeps and backfills that should keep each statement, its locks and its replication footprint small:
 
 ```typescript
 // delete expired sessions 1000 at a time
@@ -416,13 +414,13 @@ await tasks.updateMany(
 );
 ```
 
-- **`limit`** — a positive integer; anything else throws `DbError("INVALID_QUERY")` (`errors[0].path === "limit"`). Without it the call is unbounded, as before.
+- **`limit`** — a positive integer; anything else throws `DbError("INVALID_QUERY")` (`errors[0].path === "limit"`). Without it the call is unbounded.
 - **`sort`** — `$sort` shape; it picks which rows go first. The default is the primary key ascending, and the primary key is always appended as the final tie-breaker (in the direction of the last key), so the order is deterministic. `sort` without `limit` throws.
 - **Loop until the count is `0`**, not until it is below `limit` — for `updateMany` only when the patch moves the rows out of the filter (`status: "open"` → `"archived"`), or the loop never ends. Under concurrency a round can touch fewer than `limit` rows while matches remain: another transaction may delete or change the rows it picked between the pick and the write. A round never exceeds `limit`.
 - **`0` means nothing matched; a retryable error when contention persists.** When a round touches no rows although a row still matches the filter (it lost every picked row to a concurrent writer), it runs again, up to three more times; the checks and the retries run in the caller's transaction when there is one. If every attempt loses while rows still match, it throws `DbError("SERIALIZATION_FAILURE")` (`retryable: true`, `errors[0].path === "limit"`) — retry the call, or the whole transaction inside one ([Retrying](/api/transactions#retrying)). So `0` never comes from a race, and a loop until `0` does not stop early. MySQL's and SQLite's native statements take the next matching rows themselves and need no retry.
 - **Requires a primary key** — a table without one throws `INVALID_QUERY`.
 - **Everything else is unchanged** — filter guards, payload validation, version bumps and exemption, `@db.onUpdate.*` stamps; `$cas` stays rejected on `updateMany`.
-- **Array operators** (`$insert`, `$upsert`, `$update`, `$remove`; since 0.1.182) work in a bounded `updateMany` too. On every adapter the first `limit` keys are then read in order and the picked rows are written as in an [unbounded call](./update-patch#array-ops-update-many) — the native bounded statements in the table below are not used for such a patch, so the retry above applies on every adapter.
+- **Array operators** (`$insert`, `$upsert`, `$update`, `$remove`) work in a bounded `updateMany` too. On every adapter the first `limit` keys are then read in order and the picked rows are written as in an [unbounded call](./update-patch#array-ops-update-many) — the native bounded statements in the table below are not used for such a patch, so the retry above applies on every adapter.
 - **Not exposed over HTTP** — moost-db has no bulk delete or filter-update endpoint.
 
 | Adapter         | How the bound runs                                                                                                                                       |
@@ -438,11 +436,11 @@ With [application-level cascades](/relations/referential-actions) (MongoDB, memo
 
 For batched writes that apply different changes to each record (vs. `updateMany`, which applies the same change to many rows), use `bulkUpdate` and `bulkReplace`. Both accept an array of payloads (each identified by its primary key) and an optional `{ maxDepth, guard }` options object (see [Write guards](#write-guards)), and they participate in the surrounding transaction.
 
-| Method                      | Purpose                                                                                                                  |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `bulkUpdate(items, opts?)`  | A different patch per row                                                                                                |
-| `bulkReplace(items, opts?)` | A different full replacement per row                                                                                     |
-| `touchMany(keys, opts?)`    | Batch versioned touch (since 0.1.129, versioned tables only). See [Versioning — Batch touch](/api/versioning#touch-many) |
+| Method                      | Purpose                                                                                                   |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `bulkUpdate(items, opts?)`  | A different patch per row                                                                                 |
+| `bulkReplace(items, opts?)` | A different full replacement per row                                                                      |
+| `touchMany(keys, opts?)`    | Batch versioned touch (versioned tables only). See [Versioning — Batch touch](/api/versioning#touch-many) |
 
 ```typescript
 import { $dec } from "@atscript/db/ops";
@@ -462,12 +460,12 @@ await users.bulkReplace([
 See [Update & Patch](/api/update-patch) for the full operator catalog and per-payload options.
 
 ::: warning Nested writes need `@db.depth.limit`
-Insert / replace / patch payloads that nest into `@db.rel.from` children, or create or change `@db.rel.via` rows, are rejected at the validator boundary unless the table declares [`@db.depth.limit N`](/relations/deep-operations#depth-limit) with `N >= 1`. The default — annotation absent — is `0`, which blocks every such nested write; linking existing `@db.rel.via` rows by key is not gated (since 0.1.199). See [Relations — Deep Operations](/relations/deep-operations).
+Insert / replace / patch payloads that nest into `@db.rel.from` children, or create or change `@db.rel.via` rows, are rejected at the validator boundary unless the table declares [`@db.depth.limit N`](/relations/deep-operations#depth-limit) with `N >= 1`. The default — annotation absent — is `0`, which blocks every such nested write; linking existing `@db.rel.via` rows by key is not gated. See [Relations — Deep Operations](/relations/deep-operations).
 :::
 
 ## Write Guards {#write-guards}
 
-Since 0.1.128 every keyed write — `insertOne` / `insertMany`, `replaceOne` / `bulkReplace`, `updateOne` / `bulkUpdate` — accepts `{ guard }` in its options, and `deleteOne(id, { guard })` too. The table invokes the guard **exactly once, inside its own transaction**, after `undefined` props were pruned, defaults applied, the rows [normalized](#normalization) and validated, and before encryption and the nested-relation phases. It is the validated stage: what the guard sees is what the table is about to write.
+Every keyed write — `insertOne` / `insertMany`, `replaceOne` / `bulkReplace`, `updateOne` / `bulkUpdate` — accepts `{ guard }` in its options, and `deleteOne(id, { guard })` too. The table invokes the guard **exactly once, inside its own transaction**, after `undefined` props were pruned, defaults applied, the rows [normalized](#normalization) and validated, and before encryption and the nested-relation phases. It is the validated stage: what the guard sees is what the table is about to write.
 
 ```typescript
 import type { TDbWriteGuardContext } from "@atscript/db";
@@ -494,8 +492,8 @@ await orders.deleteOne(id, {
 ```
 
 - `ctx.current(i)` reads the row exactly as the write identifies it — by its primary key, else by a unique index — so it is always the row the write targets. It never throws for a row without an identifying key (an auto-increment insert): it resolves to `null`.
-- `ctx.currentAll()` (since 0.1.143) reads every row's pre-image in **one** `findMany` and resolves to an array parallel to `ctx.rows` — each entry exactly what `current(i)` would give. It fills the same per-index memo: an index `current(i)` already read is reused, and a later `current(i)` reads nothing. Prefer it to a `current(i)` loop on batches.
-- `ctx.filterFor(i)` (since 0.1.143) is the exact filter the write identifies `rows[i]` by — its primary key, else the unique index it carries, each naming at most one row — or `null` when the row has no identifying key yet. It is the filter `current(i)` reads by, memoised per index on first use (change a row's identifying fields before asking, not after). It lets a guard check a whole batch in the database without reading it:
+- `ctx.currentAll()` reads every row's pre-image in **one** `findMany` and resolves to an array parallel to `ctx.rows` — each entry exactly what `current(i)` would give. It fills the same per-index memo: an index `current(i)` already read is reused, and a later `current(i)` reads nothing. Prefer it to a `current(i)` loop on batches.
+- `ctx.filterFor(i)` is the exact filter the write identifies `rows[i]` by — its primary key, else the unique index it carries, each naming at most one row — or `null` when the row has no identifying key yet. It is the filter `current(i)` reads by, memoised per index on first use (change a row's identifying fields before asking, not after). It lets a guard check a whole batch in the database without reading it:
 
   ```typescript
   // Row-level USING: every row this update targets must be the caller's.
@@ -516,7 +514,7 @@ await orders.deleteOne(id, {
 
 ## Post-write Check {#write-check}
 
-Since 0.1.143, `insertOne` / `insertMany`, `replaceOne` / `bulkReplace` and `updateOne` / `bulkUpdate` accept `{ check }`. A guard sees the rows **before** the write. A check sees what was **actually written**, through the database's own filter semantics. Use it for a row-level "WITH CHECK" policy: every written row must still match a filter.
+`insertOne` / `insertMany`, `replaceOne` / `bulkReplace` and `updateOne` / `bulkUpdate` accept `{ check }`. A guard sees the rows **before** the write. A check sees what was **actually written**, through the database's own filter semantics. Use it for a row-level "WITH CHECK" policy: every written row must still match a filter.
 
 The table invokes the check **exactly once per call, inside its transaction, after the main write and every nested-relation phase**. It receives a `TDbWriteCheckContext`:
 
@@ -558,9 +556,7 @@ Tables automatically validate data on every write operation using constraints fr
 | `'bulkReplace'` | `replaceOne`, `bulkReplace`, `replaceMany` | All non-optional fields required (`replaceMany`: except the primary key)                          |
 | `'patch'`       | Available for manual checks                | Fully partial; useful when you need to validate a partial payload yourself                        |
 
-Since 0.1.162 `updateMany` and `replaceMany` validate their payload too (before, only foreign-key references were checked, and a bad value reached the database — a silent coercion or a constraint error). See [Upgrading](/guide/upgrading#v0-1-162).
-
-To validate rows the way a write would — without writing them (imports, dry runs) — use `validateRows` (since 0.1.165). Each row is cloned, given the defaults and stamps that write applies, [normalized](#normalization) and validated; the result lists every problem with the row's index, `[]` when all rows are valid:
+To validate rows the way a write would — without writing them (imports, dry runs) — use `validateRows`. Each row is cloned, given the defaults and stamps that write applies, [normalized](#normalization) and validated; the result lists every problem with the row's index, `[]` when all rows are valid:
 
 ```typescript
 const problems = await users.validateRows(rows); // mode: "insert" (default) | "replace" | "patch"
@@ -571,7 +567,7 @@ const withFks = await users.validateRows(rows, "insert", { fk: true });
 //         code: "FK_MISSING", params: { fields: ["teamId"], target: "teams", values: "7" } }
 ```
 
-Each problem carries what the same write's error carries for it (since 0.1.173): the validator's `code` and `params` (`custom: true` when the message is your own annotation text, `details` for a union), a `DbError` code such as `DEPTH_EXCEEDED`, or `FK_MISSING`. A translator renders them like a write's errors. To answer a dry run over HTTP, throw them as a `ValidatorError` with the row index in the path — the same paths a bulk write reports — and moost-db answers the usual `400`, translated per request:
+Each problem carries what the same write's error carries for it: the validator's `code` and `params` (`custom: true` when the message is your own annotation text, `details` for a union), a `DbError` code such as `DEPTH_EXCEEDED`, or `FK_MISSING`. A translator renders them like a write's errors. To answer a dry run over HTTP, throw them as a `ValidatorError` with the row index in the path — the same paths a bulk write reports — and moost-db answers the usual `400`, translated per request:
 
 ```typescript
 import { ValidatorError } from "@atscript/typescript/utils";
@@ -586,7 +582,7 @@ if (problems.length > 0) {
 
 `fk: true` looks every non-null foreign key up — on every adapter, also those that leave foreign keys to the engine at write time. Rows that already failed type validation are not looked up. The lookup reads the existing target keys in chunks of 500 distinct keys, so its cost grows with the number of distinct keys, not with missing ones, and large batches stay under every bind-parameter limit. The caller's rows are not modified.
 
-For a single object, the validators are available directly. Called without a context, a standard purpose's validator validates in that write's mode (since 0.1.165 — before, `getValidator("insert")` rejected rows without their primary key, defaulted, foreign-key or navigation fields):
+For a single object, the validators are available directly. Called without a context, a standard purpose's validator validates in that write's mode:
 
 ```typescript
 const validator = users.getValidator("insert");
@@ -601,7 +597,7 @@ if (!validator.validate(data, true)) {
 
 ### Normalization: `@normalize.*` {#normalization}
 
-Since 0.1.170 every write applies the type's [`@normalize.trim`, `@normalize.lowercase` and `@normalize.uppercase`](https://atscript.dev/packages/typescript/annotations-reference#normalize-annotations-normalize) annotations and stores the result. The order is **defaults → normalize → validate**: a value is validated as it will be stored, so `@expect.pattern '^[a-z0-9@.]+$'` on a lowercased email accepts `" Ann@Example.COM "` and stores `"ann@example.com"`.
+Every write applies the type's [`@normalize.trim`, `@normalize.lowercase` and `@normalize.uppercase`](https://atscript.dev/packages/typescript/annotations-reference#normalize-annotations-normalize) annotations and stores the result. The order is **defaults → normalize → validate**: a value is validated as it will be stored, so `@expect.pattern '^[a-z0-9@.]+$'` on a lowercased email accepts `" Ann@Example.COM "` and stores `"ann@example.com"`.
 
 ```atscript
 @db.table 'users'
@@ -649,9 +645,9 @@ await users.findById("ANN@example.com"); // by the unique email
 - **Compared as given**: `$regex`, `$search` / fulltext, range operators (`$gt`, `$gte`, `$lt`, `$lte`), `$exists`, aggregate conditions (`count(*|email=…)`) and `$having`.
 - **Compared as stored**: the keys the table reads from stored rows itself — relation loading (`$with`), application-level cascades and `RESTRICT` checks, and a row it addresses by the primary key it just read (a delete by a unique key, for example). A row written before its key field gained `@normalize.*` is still loaded, cascaded and deleted with the rows that reference it.
 
-Rows written before 0.1.170 are not rewritten — see [Upgrading](/guide/upgrading#v0-1-170) for what that means for lookups and the data step that rewrites them.
+Adding `@normalize.*` to a field does not rewrite the rows already stored. A stored `"ABC"` is then not found by a normalized lookup — `findById("ABC")`, `?code=ABC` and `GET /one/ABC` look for `"abc"` — and a patch, replace or `touchMany` addressed by it matches no row. A reference field (`parentCode: Parent.code`) carries the target field's normalizers, so a new foreign-key value does not match a stored key that is not normalized. Rewrite the stored rows once, with a [data step](/sync/programmatic#data-steps) that writes through the adapter (`space.getAdapter(User)`, which does not normalize lookups, so the old key still addresses the row); `normalizeWritePayload(User, row, "replace")` gives the stored form. Rewrite a referenced key and the foreign keys pointing at it in the same step.
 
-`table.normalizePayload(payload, mode)` (since 0.1.173) returns a payload — one row, or an array of rows — as a write of `mode` stores it: copy-on-change, nothing validated and no defaults applied. moost-db's [`onWrite`](/http/customization#onwrite) receives the request body this way. `normalizeWritePayload(type, payload, mode, opts?)` from `@atscript/db` (also `@atscript/db/validator`) applies the same rules to one payload — `mode` is `"insert"`, `"replace"` or `"patch"`; `opts` are the validator options the result will be validated with (`dbValidatorOptions(type, mode)`), used to pick between union members.
+`table.normalizePayload(payload, mode)` returns a payload — one row, or an array of rows — as a write of `mode` stores it: copy-on-change, nothing validated and no defaults applied. moost-db's [`onWrite`](/http/customization#onwrite) receives the request body this way. `normalizeWritePayload(type, payload, mode, opts?)` from `@atscript/db` (also `@atscript/db/validator`) applies the same rules to one payload — `mode` is `"insert"`, `"replace"` or `"patch"`; `opts` are the validator options the result will be validated with (`dbValidatorOptions(type, mode)`), used to pick between union members.
 
 ### Stored JSON values under a tightened type {#tightened-json}
 
@@ -680,28 +676,28 @@ To write a row exactly as given — a legacy row in a test, a migration that mus
 
 Database operations throw `DbError` with a `code` property indicating the error type:
 
-| Code                      | Meaning                                                                                                                                                                                                                                                                                                       |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CONFLICT`                | Unique constraint violation; a nested write that names a related row outside the record's relation (since 0.1.143, see [Nested write rules](/relations/patches#nested-write-rules))                                                                                                                           |
-| `FK_VIOLATION`            | Foreign key constraint violated                                                                                                                                                                                                                                                                               |
-| `NOT_FOUND`               | Record not found                                                                                                                                                                                                                                                                                              |
-| `CASCADE_CYCLE`           | Circular cascade detected                                                                                                                                                                                                                                                                                     |
-| `INVALID_QUERY`           | Malformed query or filter                                                                                                                                                                                                                                                                                     |
-| `DEPTH_EXCEEDED`          | Nested-write payload deeper than `@db.depth.limit N` (also a `DepthLimitExceededError`)                                                                                                                                                                                                                       |
-| `VERSION_COLUMN_WRITE`    | Direct write to a `@db.column.version` column — use `$cas` instead. See [Versioning](/api/versioning#direct-write-rejection)                                                                                                                                                                                  |
-| `FIELD_NOT_WRITABLE`      | A field the write may not set (`@db.writable.create` in a patch or replace, `@db.writable.update` in an insert), on a space with `unwritable: "reject"`; or a nested insert through a relation linked by an update-only key. HTTP 400. Since 0.1.213 — see [Write lifecycle](/api/write-lifecycle#unwritable) |
-| `CAS_EXHAUSTED`           | `withOptimisticRetry` exhausted `maxAttempts` (also a `CasExhaustedError`). See [Versioning](/api/versioning#casexhaustederror)                                                                                                                                                                               |
-| `CAS_MISMATCH`            | `touchMany` (`require: 'all'`) found a stale or missing key: refused before the first write, or rolled back on SQL (also a `CasMismatchError`). HTTP 409. See [Versioning](/api/versioning#touch-many)                                                                                                        |
-| `BUCKET_NOT_SUPPORTED`    | The adapter cannot group by the requested [calendar bucket](/api/calendar-buckets) unit, or has no calendar buckets at all. HTTP 400. Since 0.1.132                                                                                                                                                           |
-| `BUCKET_TZ_UNAVAILABLE`   | The database cannot convert to the calendar bucket's time zone (e.g. MySQL time zone tables not loaded). HTTP 501. Since 0.1.132                                                                                                                                                                              |
-| `AGG_FN_NOT_SUPPORTED`    | A [grouped query](/api/aggregation#aggregate-functions) uses an aggregate function the adapter does not render (e.g. `countDistinct` on a custom adapter). HTTP 400                                                                                                                                           |
-| `AGG_EXPR_NOT_SUPPORTED`  | A [grouped query](/api/aggregation#arithmetic-expressions) uses an arithmetic entry and the adapter's `supportsAggregateExpressions()` is false (a custom adapter). HTTP 400. Since 0.1.148                                                                                                                   |
-| `LOCK_NOT_SUPPORTED`      | A [locking read](/api/transactions#locking-reads) on an adapter that cannot lock rows (MongoDB). HTTP 501. Since 0.1.162                                                                                                                                                                                      |
-| `ISOLATION_NOT_SUPPORTED` | `withTransaction(fn, { isolation })` asked for a level the adapter cannot provide (MongoDB `serializable`, or any level on a standalone MongoDB). HTTP 501. Since 0.1.162 — see [Isolation level](/api/transactions#isolation)                                                                                |
-| `NOT_SUPPORTED`           | The adapter cannot perform what was asked and no more specific code applies — e.g. `vectorSearch()` or a grouped query on an adapter that implements neither. The message names the capability. HTTP 400. Since 0.1.196                                                                                       |
-| `STORE_FAILED`            | The store behind the adapter failed to answer, could not be reached, or refused the adapter's own access. The store's error is the `cause`. HTTP 502. Since 0.1.197 — see [Reporting store failures](/adapters/creating-adapters#store-failures)                                                              |
-| `STORE_TIMEOUT`           | The store did not answer in time. A timed-out write may still have been applied. HTTP 504. Since 0.1.197                                                                                                                                                                                                      |
-| `STORE_THROTTLED`         | The store refused the call for its rate limits; `errors[0].params.retryAfter` holds the wait in seconds when the store named one. HTTP 429 (with `Retry-After`). Since 0.1.197                                                                                                                                |
+| Code                      | Meaning                                                                                                                                                                                                                                                                                       |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CONFLICT`                | Unique constraint violation; a nested write that names a related row outside the record's relation (see [Nested write rules](/relations/patches#nested-write-rules))                                                                                                                          |
+| `FK_VIOLATION`            | Foreign key constraint violated                                                                                                                                                                                                                                                               |
+| `NOT_FOUND`               | Record not found                                                                                                                                                                                                                                                                              |
+| `CASCADE_CYCLE`           | Circular cascade detected                                                                                                                                                                                                                                                                     |
+| `INVALID_QUERY`           | Malformed query or filter                                                                                                                                                                                                                                                                     |
+| `DEPTH_EXCEEDED`          | Nested-write payload deeper than `@db.depth.limit N` (also a `DepthLimitExceededError`)                                                                                                                                                                                                       |
+| `VERSION_COLUMN_WRITE`    | Direct write to a `@db.column.version` column — use `$cas` instead. See [Versioning](/api/versioning#direct-write-rejection)                                                                                                                                                                  |
+| `FIELD_NOT_WRITABLE`      | A field the write may not set (`@db.writable.create` in a patch or replace, `@db.writable.update` in an insert), on a space with `unwritable: "reject"`; or a nested insert through a relation linked by an update-only key. HTTP 400. See [Write lifecycle](/api/write-lifecycle#unwritable) |
+| `CAS_EXHAUSTED`           | `withOptimisticRetry` exhausted `maxAttempts` (also a `CasExhaustedError`). See [Versioning](/api/versioning#casexhaustederror)                                                                                                                                                               |
+| `CAS_MISMATCH`            | `touchMany` (`require: 'all'`) found a stale or missing key: refused before the first write, or rolled back on SQL (also a `CasMismatchError`). HTTP 409. See [Versioning](/api/versioning#touch-many)                                                                                        |
+| `BUCKET_NOT_SUPPORTED`    | The adapter cannot group by the requested [calendar bucket](/api/calendar-buckets) unit, or has no calendar buckets at all. HTTP 400.                                                                                                                                                         |
+| `BUCKET_TZ_UNAVAILABLE`   | The database cannot convert to the calendar bucket's time zone (e.g. MySQL time zone tables not loaded). HTTP 501.                                                                                                                                                                            |
+| `AGG_FN_NOT_SUPPORTED`    | A [grouped query](/api/aggregation#aggregate-functions) uses an aggregate function the adapter does not render (e.g. `countDistinct` on a custom adapter). HTTP 400                                                                                                                           |
+| `AGG_EXPR_NOT_SUPPORTED`  | A [grouped query](/api/aggregation#arithmetic-expressions) uses an arithmetic entry and the adapter's `supportsAggregateExpressions()` is false (a custom adapter). HTTP 400.                                                                                                                 |
+| `LOCK_NOT_SUPPORTED`      | A [locking read](/api/transactions#locking-reads) on an adapter that cannot lock rows (MongoDB). HTTP 501.                                                                                                                                                                                    |
+| `ISOLATION_NOT_SUPPORTED` | `withTransaction(fn, { isolation })` asked for a level the adapter cannot provide (MongoDB `serializable`, or any level on a standalone MongoDB). HTTP 501. See [Isolation level](/api/transactions#isolation)                                                                                |
+| `NOT_SUPPORTED`           | The adapter cannot perform what was asked and no more specific code applies — e.g. `vectorSearch()` or a grouped query on an adapter that implements neither. The message names the capability. HTTP 400.                                                                                     |
+| `STORE_FAILED`            | The store behind the adapter failed to answer, could not be reached, or refused the adapter's own access. The store's error is the `cause`. HTTP 502. See [Reporting store failures](/adapters/creating-adapters#store-failures)                                                              |
+| `STORE_TIMEOUT`           | The store did not answer in time. A timed-out write may still have been applied. HTTP 504.                                                                                                                                                                                                    |
+| `STORE_THROTTLED`         | The store refused the call for its rate limits; `errors[0].params.retryAfter` holds the wait in seconds when the store named one. HTTP 429 (with `Retry-After`).                                                                                                                              |
 
 Handle errors by checking the code:
 
@@ -728,7 +724,7 @@ Each error includes an `errors` array with `{ path, message }` entries for detai
 
 ### Constraint violations {#constraint-errors}
 
-A unique or foreign-key violation — whether the engine or the core reports it — has one entry per field of the violated constraint, each with a `code` and `params` for translating it (since 0.1.165). Match on the code, not on the message text; the engine's own text is kept in the entry's `details` for logs (moost-db never sends it to clients).
+A unique or foreign-key violation — whether the engine or the core reports it — has one entry per field of the violated constraint, each with a `code` and `params` for translating it. Match on the code, not on the message text; the engine's own text is kept in the entry's `details` for logs (moost-db never sends it to clients).
 
 | Entry `code`  | Error `code`   | `params`                                                                                    | When                                                                                         |
 | ------------- | -------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |

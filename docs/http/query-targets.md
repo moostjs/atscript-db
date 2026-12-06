@@ -4,7 +4,7 @@ outline: deep
 
 # Query Targets
 
-Since 0.1.147. A `'rows'` action normally runs on the identifiers the client sends. A **query target** runs it on "every row matching this query" instead — the filter and search the user is looking at — without the client loading and listing every id. Opt in per action with `queryTarget`:
+A `'rows'` action normally runs on the identifiers the client sends. A **query target** runs it on "every row matching this query" instead — the filter and search the user is looking at — without the client loading and listing every id. Opt in per action with `queryTarget`:
 
 ```typescript
 import { DbAction, DbActionTarget, type TDbActionTarget } from "@atscript/moost-db";
@@ -106,7 +106,7 @@ The target is a **snapshot** of the ids matching at phase 1. Each row is checked
 
 ### Failing a row with an error {#fail}
 
-Since 0.1.200 `fail(id, why)` also takes the error that failed the row — catch it and pass it on. The entry then carries what the request itself would answer for that error:
+`fail(id, why)` also takes the error that failed the row — catch it and pass it on. The entry then carries what the request itself would answer for that error:
 
 ```typescript
 async push(@DbActionTarget() target: TDbActionTarget<Issue>) {
@@ -126,8 +126,8 @@ async push(@DbActionTarget() target: TDbActionTarget<Issue>) {
 
 | `why`                         | The `failed` entry                                                                                                                                                    |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A string                      | `{ id, reason }`, as before                                                                                                                                           |
-| Nothing (`undefined`, `null`) | `{ id }`, as before                                                                                                                                                   |
+| A string                      | `{ id, reason }`                                                                                                                                                      |
+| Nothing (`undefined`, `null`) | `{ id }`                                                                                                                                                              |
 | An `HttpError`                | its body `message` as `reason`, its `status`, its body `code` when set                                                                                                |
 | A `DbError`                   | its message and coded answer — `CONFLICT` 409, `STORE_THROTTLED` 429, `STORE_FAILED` 502, contention 503…                                                             |
 | A validation error            | its message, `status: 400`                                                                                                                                            |
@@ -139,7 +139,7 @@ The first report of a row stands; a second `fail()` of the same row is ignored. 
 
 ### A handler that throws mid-run {#aborted}
 
-A `@DbActionTarget()` handler that throws **after it received a batch** answers its partial summary instead of the bare error: `aborted: { status, message }` (the status the error would get as the request's answer: an `HttpError`'s own; a `DbError`'s or a validation error's — such as `409` for a conflict, `503` for contention, `400` for a validation error — since 0.1.180, `500` before; `500` for anything else), the batch it was on in `failed` with the error's message (it may be half-applied) — and, since 0.1.200, its `status` and `code` as for [`fail(id, error)`](#fail) — and every row not reached in `failed` as `"not run"`. Earlier batches stay counted in `processed`. An abort whose status is 5xx is logged on the server (topic `moost-db`) with the error and its `cause`, since the request itself answers 201 (since 0.1.197). An error before the first batch reached the handler — or before the handler started at all, such as an `@InputForm` 400 or a refusing interceptor — stays the request's error.
+A `@DbActionTarget()` handler that throws **after it received a batch** answers its partial summary instead of the bare error: `aborted: { status, message }` (the status the error would get as the request's answer: an `HttpError`'s own; a `DbError`'s or a validation error's — such as `409` for a conflict, `503` for contention, `400` for a validation error; `500` for anything else), the batch it was on in `failed` with the error's message (it may be half-applied) and its `status` and `code` as for [`fail(id, error)`](#fail) — and every row not reached in `failed` as `"not run"`. Earlier batches stay counted in `processed`. An abort whose status is 5xx is logged on the server (topic `moost-db`) with the error and its `cause`, since the request itself answers 201. An error before the first batch reached the handler — or before the handler started at all, such as an `@InputForm` 400 or a refusing interceptor — stays the request's error.
 
 ### Reading the summary in a materialized handler {#summary}
 
@@ -167,7 +167,7 @@ async archive(@DbActionIDs() ids: Array<{ id: number }>) {
 
 ## From your own command — `resolveQuery` {#resolve-query}
 
-Since 0.1.149. A command you wrote (an action on a ticket that attaches "every issue matching this search") often needs the rows of **another** table controller that match a client's query. `resolveQuery` returns them, resolved as that controller's read for the current caller:
+A command you wrote (an action on a ticket that attaches "every issue matching this search") often needs the rows of **another** table controller that match a client's query. `resolveQuery` returns them, resolved as that controller's read for the current caller:
 
 ```typescript
 import { useControllerContext } from "moost";

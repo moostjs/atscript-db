@@ -40,7 +40,7 @@ Use `@db.view.renamed` when renaming a view so sync maps the old name to the new
 
 ## Materialized Views
 
-Add `@db.view.materialized` to store a view's rows in the database. On PostgreSQL (since 0.1.205) the view is a native materialized view: reads are fast, and its rows are those of its creation or its last refresh — **stale until refreshed**:
+Add `@db.view.materialized` to store a view's rows in the database. On PostgreSQL the view is a native materialized view: reads are fast, and its rows are those of its creation or its last refresh — **stale until refreshed**:
 
 ```atscript
 @db.view 'order_stats'
@@ -72,8 +72,6 @@ Call `refresh()` when the sources changed and the view should catch up — after
 | **MySQL, SQLite, MongoDB** | A plain view — always live                                                   | No-op                       |
 | **Memory**                 | Refused — see [Read-through](#read-through-on-backends-without-native-views) | —                           |
 
-Before 0.1.205 PostgreSQL also created a plain view for `@db.view.materialized`. The first sync after upgrading recreates each materialized view once — see [Schema Sync Behavior](#schema-sync-behavior).
-
 ## External Views
 
 When you have a pre-existing view in your database that Atscript should not manage, declare it with `@db.view` alone — without `@db.view.for`:
@@ -100,10 +98,10 @@ This is useful when you have views created by migration scripts, DBAs, or other 
 
 Schema sync manages the lifecycle of managed and materialized views:
 
-- **Creation** — managed views are created as `CREATE VIEW` statements during sync (`CREATE MATERIALIZED VIEW` for a materialized view on PostgreSQL). If a **physical table** already exists under the view's name, sync refuses the run instead of skipping the view (since 0.1.128).
-- **Updates** — views are dropped and recreated when their definition changes (there is no `ALTER VIEW`). The definition is the entry table, the joins **and their `ON` conditions**, `@db.view.filter`, `@db.view.having`, the materialized flag and the field set (since 0.1.128; before, join conditions and `having` were not part of it). `@db.ignore` fields are not part of the definition and are not selected by the generated `CREATE VIEW`.
+- **Creation** — managed views are created as `CREATE VIEW` statements during sync (`CREATE MATERIALIZED VIEW` for a materialized view on PostgreSQL). If a **physical table** already exists under the view's name, sync refuses the run instead of skipping the view.
+- **Updates** — views are dropped and recreated when their definition changes (there is no `ALTER VIEW`). The definition is the entry table, the joins **and their `ON` conditions**, `@db.view.filter`, `@db.view.having`, the materialized flag and the field set. `@db.ignore` fields are not part of the definition and are not selected by the generated `CREATE VIEW`. On PostgreSQL a recreate discards the view's `GRANT`s (re-grant them), and a user-created view that depends on a managed view makes the recreate fail with an `error` entry until it is dropped or the managed view is excluded from the inventory — sync never drops with `CASCADE`. On MongoDB the recreate is metadata-only.
 - **Views over views** — a view is created after the views it reads and recreated with them; see [What gets synced → Views](/sync/what-gets-synced#views-that-read-views).
-- **First-row joins and computed columns** (since 0.1.147) — the ordering of a [first-row join](./#first-row-joins) (keys, directions, the appended primary key) and every [computed column](./computed-columns) expression are part of the definition: changing one recreates the view. They are recorded only when present, so views without them hash exactly as before — upgrading recreates nothing. An adapter whose `viewCapabilities()` lacks the feature makes sync refuse the view.
+- **First-row joins and computed columns** — the ordering of a [first-row join](./#first-row-joins) (keys, directions, the appended primary key) and every [computed column](./computed-columns) expression are part of the definition: changing one recreates the view. An adapter whose `viewCapabilities()` lacks the feature makes sync refuse the view.
 - **Renames** — track view renames with `@db.view.renamed` so sync drops the view under its old name and creates it under the new one (instead of leaving the old view behind):
 
 ```atscript
@@ -118,18 +116,14 @@ export interface PremiumUsers {
 ```
 
 - **External views** — ignored by sync entirely
-- **Materialized views on PostgreSQL** (since 0.1.205) — a sync that finds the view unchanged neither recreates nor refreshes it: it keeps its rows until you call `refresh()`. A changed definition drops it (`DROP MATERIALIZED VIEW`) and creates it again, populated. The first sync after upgrading to 0.1.205 recreates every `@db.view.materialized` view once, because it used to be a plain view: `plan()` shows it as an `alter`, the creation scans its sources, and its `GRANT`s are lost — re-grant them. Plain views are untouched.
-- **Rebuilt tables** (since 0.1.205) — a sync that drops, recreates or retypes a table recreates the managed views reading it — see [What gets synced → Views that read views](/sync/what-gets-synced#views-that-read-views).
-
-::: warning Upgrading to 0.1.128
-Because join conditions and `having` now participate in the definition hash, every managed view that has joins, a filter or a having clause is recreated **once** on the first sync after upgrading. On PostgreSQL that discards the view's `GRANT`s (re-grant them), and a user-created view depending on a managed view makes the recreate fail with an `error` entry until it is dropped or the managed view is excluded from the inventory — sync never drops with `CASCADE`. On MongoDB materialized views are plain views, so the recreate is metadata-only.
-:::
+- **Materialized views on PostgreSQL** — a sync that finds the view unchanged neither recreates nor refreshes it: it keeps its rows until you call `refresh()`. A changed definition drops it (`DROP MATERIALIZED VIEW`) and creates it again, populated.
+- **Rebuilt tables** — a sync that drops, recreates or retypes a table recreates the managed views reading it — see [What gets synced → Views that read views](/sync/what-gets-synced#views-that-read-views).
 
 For full details on the sync process, see [Schema Sync](/sync/).
 
 ## Read-through on Backends without Native Views
 
-A backend without views of its own — the [memory adapter](/adapters/memory) — cannot create a managed view. Since 0.1.205 it reads a **projection view** through its entry table instead: the view's rows are the table's rows, filtered by its `@db.view.filter`, with only the view's columns. Schema sync creates nothing for such a view. Before 0.1.205 a managed view on memory read as an empty table.
+A backend without views of its own — the [memory adapter](/adapters/memory) — cannot create a managed view. It reads a **projection view** through its entry table instead: the view's rows are the table's rows, filtered by its `@db.view.filter`, with only the view's columns. Schema sync creates nothing for such a view.
 
 A view qualifies when:
 

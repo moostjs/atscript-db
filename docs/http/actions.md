@@ -112,13 +112,13 @@ Every action POST body is a JSON object **envelope** with optional fields:
 {
   ids?: object | object[],   // identifier(s) — see Identifier shape below
   input?: unknown,           // payload for @InputForm — see Form input below
-  query?: { q: string, … },  // since 0.1.147: "every row matching" — see Query targets
+  query?: { q: string, … },  // "every row matching" — see Query targets
 }
 ```
 
-`query` is accepted only by `'rows'` actions declaring `queryTarget`, never together with `ids` — see [Query targets](./query-targets). Since 0.1.147 a `query` key on any other `'rows'` action is a 400 `TARGET_INVALID` (it used to be ignored), and every `'rows'` action reads and validates `ids` in its gate interceptor — the same 400 as before, but ahead of interceptors of a lower priority and before the handler's arguments resolve.
+`query` is accepted only by `'rows'` actions declaring `queryTarget`, never together with `ids` — see [Query targets](./query-targets). A `query` key on any other `'rows'` action is a 400 `TARGET_INVALID`, and every `'rows'` action reads and validates `ids` in its gate interceptor, ahead of interceptors of a lower priority and before the handler's arguments resolve.
 
-The envelope shape is fixed: arrays or scalars at the body root are rejected with HTTP 400 `ValidatorError`. This is a **breaking change** from the pre-`@InputForm()` shape that placed identifiers at the root — older clients sending the bare identifier (e.g. `{"id":"abc"}` or `[{"id":"a"}]`) need to be updated to wrap them in `ids`.
+The envelope shape is fixed: arrays or scalars at the body root are rejected with HTTP 400 `ValidatorError`.
 
 Empty `{}` is always valid — it means "table-level action, no input, no identifier". A `'table'`-level action with no `@InputForm` may be invoked with no body at all; the client SHOULD omit the body in that case (and `@atscript/db-client` does).
 
@@ -129,7 +129,7 @@ The `ids` field is **always an object** (single) or **array of objects** (multi)
 - the **primary key** (`primaryKeys`), or
 - any declared `@db.index.unique` group (single-field or compound).
 
-A unique group over a field the controller's [`hasField`](./customization#hasfield) hides is not an identification (since 0.1.134). It is rejected like an unknown shape, and the error does not list it.
+A unique group over a field the controller's [`hasField`](./customization#hasfield) hides is not an identification. It is rejected like an unknown shape, and the error does not list it.
 
 The validator is **strict** — unknown fields are rejected with HTTP 400. Precedence: PK first, then unique-index groups in declaration order. The same `@DbActionIDs()` array MAY mix shapes per-element (one element by PK, another by `email`, etc.).
 
@@ -141,21 +141,21 @@ The validator is **strict** — unknown fields are rejected with HTTP 400. Prece
 { "ids": [{ "id": 1 }, { "email": "x@y" }] }                   // rows, mixed identifier shapes
 ```
 
-Even single-field PK tables MUST send `{ "ids": { "id": "abc" } }`, never bare `"abc"`. `Content-Type: application/json` only. A body without the `ids` key, such as `{ "id": "abc" }`, answers `400` with `Expected "ids": the row's identifier object, as in { "ids": { "id": 1 } }` (since 0.1.190; the array form for a `'rows'` action).
+Even single-field PK tables MUST send `{ "ids": { "id": "abc" } }`, never bare `"abc"`. `Content-Type: application/json` only. A body without the `ids` key, such as `{ "id": "abc" }`, answers `400` with `Expected "ids": the row's identifier object, as in { "ids": { "id": 1 } }` (the array form for a `'rows'` action).
 
 Field names are **logical** (the `.as` prop names) — never physical column names from `@db.column "..."`. The matcher always operates in logical-name space.
 
-Identifier values must be scalars (since 0.1.143). An object or array value, such as `{ "id": { "$ne": null } }`, is rejected with 400 whatever the field's type.
+Identifier values must be scalars. An object or array value, such as `{ "id": { "$ne": null } }`, is rejected with 400 whatever the field's type.
 
-A `'rows'` request carries at most `maxIds` identifiers (default 1000, since 0.1.143). See [Id-count cap](#id-cap).
+A `'rows'` request carries at most `maxIds` identifiers (default 1000). See [Id-count cap](#id-cap).
 
 ### Resolving ids — `resolveRowIds` {#resolve-row-ids}
 
-Since 0.1.148. A controller that overrides [`resolveRowIds(ids, ctx)`](./customization#resolverowids) maps each action id through it once per request (`ctx.purpose === "action"`, with `ctx.action` and `ctx.level`). Handlers (`@DbActionID()` / `@DbActionIDs()`, `useDbActionId(s)`, `@DbActionRow(s)`), [`actionRowScope`](#action-row-scope) and `target.batches()` receive the resolved ids; a `'rows'` request whose ids resolve to the same row keeps the first. A literal id repeated in one request (`[T-A, T-A]`) is judged per request id, so it is echoed and counted twice (`matched`, `ids`); only the handler sees it once. The [`ActionDisabledError`](#action-disabled-error) ids and a [target summary](./query-targets)'s `skipped` / `failed` ids are the ones the client sent. A query target's ids come from rows and never go through the hook. The contract and the safety rules are on the [`resolveRowIds`](./customization#resolverowids) page.
+A controller that overrides [`resolveRowIds(ids, ctx)`](./customization#resolverowids) maps each action id through it once per request (`ctx.purpose === "action"`, with `ctx.action` and `ctx.level`). Handlers (`@DbActionID()` / `@DbActionIDs()`, `useDbActionId(s)`, `@DbActionRow(s)`), [`actionRowScope`](#action-row-scope) and `target.batches()` receive the resolved ids; a `'rows'` request whose ids resolve to the same row keeps the first. A literal id repeated in one request (`[T-A, T-A]`) is judged per request id, so it is echoed and counted twice (`matched`, `ids`); only the handler sees it once. The [`ActionDisabledError`](#action-disabled-error) ids and a [target summary](./query-targets)'s `skipped` / `failed` ids are the ones the client sent. A query target's ids come from rows and never go through the hook. The contract and the safety rules are on the [`resolveRowIds`](./customization#resolverowids) page.
 
 ## Row scoping {#row-scoping}
 
-Since 0.1.143, action ids and rows obey the controller's row overlay. The overlay is the one `GET /one/:id` uses: `transformOne({})`, which defaults to [`transformFilter`](./customization#transformfilter). Since 0.1.145 the loaded rows must also lie inside the action's own [`actionRowScope`](#action-row-scope). Whether the gate verifies a request's ids before the handler runs depends on what there is to verify (see the [gate table](#gate-table) below). This applies with or without `disabled`:
+Action ids and rows obey the controller's row overlay. The overlay is the one `GET /one/:id` uses: `transformOne({})`, which defaults to [`transformFilter`](./customization#transformfilter). The loaded rows must also lie inside the action's own [`actionRowScope`](#action-row-scope). Whether the gate verifies a request's ids before the handler runs depends on what there is to verify (see the [gate table](#gate-table) below). This applies with or without `disabled`:
 
 | Action                                                       | Id outside the overlay                                                                                                                                                      |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -190,7 +190,7 @@ Notes:
 
 ### What the gate verifies {#gate-table}
 
-Since 0.1.148 the gate asks the action's [`actionRowScope`](#action-row-scope) **first**, with the request's ids, and loads rows only when its answer restricts. An override that restricts nothing — it returns `undefined`, `null` or `{}` for this action, as a permission layer does for the actions a caller may run on any row — makes the gate load nothing ([upgrading](/guide/upgrading#v0-1-148-behavior)).
+The gate asks the action's [`actionRowScope`](#action-row-scope) **first**, with the request's ids, and loads rows only when its answer restricts. An override that restricts nothing — it returns `undefined`, `null` or `{}` for this action, as a permission layer does for the actions a caller may run on any row — makes the gate load nothing.
 
 | Row overlay | `actionRowScope` for the action         | Gate on `'row'` / ungated `'rows'`                                                                                                                                                  |
 | ----------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -199,11 +199,11 @@ Since 0.1.148 the gate asks the action's [`actionRowScope`](#action-row-scope) *
 | none        | restricted, ids in a unique-index shape | The row loads, then the scope is asked for the loaded candidate (the hook sees its `preferredId`).                                                                                  |
 | present     | any                                     | The row loads as `id AND overlay`, then the scope is asked for the loaded candidate.                                                                                                |
 
-The gate verifies existence only when it has something to verify: a row overlay, a non-empty action scope, a `disabled` rule or a query target. `403` means no grant (from `prepareRequest`); an out-of-scope id and a missing one stay indistinguishable (404 / failing id with a `null` reason). The hook's presence no longer changes behavior — only its answer does — and no new oracle appears, because the unrestricted case is exactly a controller without the hook. A `disabled` gate and handler-side `@DbActionRow*` loads fold a restricting scope into their one row query, too.
+The gate verifies existence only when it has something to verify: a row overlay, a non-empty action scope, a `disabled` rule or a query target. `403` means no grant (from `prepareRequest`); an out-of-scope id and a missing one stay indistinguishable (404 / failing id with a `null` reason). The hook's presence does not change behavior — only its answer does — and no new oracle appears, because the unrestricted case is exactly a controller without the hook. A `disabled` gate and handler-side `@DbActionRow*` loads fold a restricting scope into their one row query, too.
 
 ### Per-action scope — `actionRowScope` {#action-row-scope}
 
-Since 0.1.145. A permission layer may let a caller read many rows but run an action on only some of them, for example `approve` only on their own orders. Override `actionRowScope(actionName, ctx)` to return the rows that action may run on, as a filter. `undefined` or `{}` means no restriction, which is the default:
+A permission layer may let a caller read many rows but run an action on only some of them, for example `approve` only on their own orders. Override `actionRowScope(actionName, ctx)` to return the rows that action may run on, as a filter. `undefined` or `{}` means no restriction, which is the default:
 
 ```typescript
 @TableController(OrderTable)
@@ -216,12 +216,12 @@ export class OrdersController extends AsDbController<typeof OrderTable> {
 
 - **Enforced by the action gate.** The action's ids and rows load under the row overlay above and must match this filter (without an overlay the filter joins the load — see the [gate table](#gate-table)), with the same outcomes as the table: an out-of-scope id gets the [404](./crud#not-found) of a missing row on `'row'` actions and fails like a missing id on `'rows'` actions. You need no `transformOne` override for this.
 - **Reflected in reads.** [`$actions`](#actions-row-scope) and [`GET /meta/actions/:id`](#available-actions) list the action only on rows inside its scope.
-- It runs after [`prepareRequest`](#preparerequest-on-actions), at most once per action per evaluation, and may be async. Equal filters share one query: the same object, or (since 0.1.147) structurally equal ones.
+- It runs after [`prepareRequest`](#preparerequest-on-actions), at most once per action per evaluation, and may be async. Equal filters share one query: the same object, or structurally equal ones.
 - Give it no side effects a caller could observe (headers, logs they can read, external calls). It runs for an existing row outside the scope but not for a missing one, so a visible effect would reveal that the row exists.
 - The filter may use fields [`hasField`](./customization#hasfield) hides. It is never exposed in a response.
 - It applies only to the controller's own table, like the overlay. Nothing extra runs when it is not overridden.
 
-The scope may depend on **related** rows through a [relational predicate](/api/queries#relational-filters) (since 0.1.147). It is a server-side filter, so the relation needs no `@db.rel.filterable` and no [`transformRelationFilter`](./customization#transformrelationfilter) applies. On an issue controller, `resolve` runs only on issues whose ticket is open and belongs to one of the caller's teams:
+The scope may depend on **related** rows through a [relational predicate](/api/queries#relational-filters). It is a server-side filter, so the relation needs no `@db.rel.filterable` and no [`transformRelationFilter`](./customization#transformrelationfilter) applies. On an issue controller, `resolve` runs only on issues whose ticket is open and belongs to one of the caller's teams:
 
 ```typescript
 @TableController(IssueTable)
@@ -238,7 +238,7 @@ The same filter drives the action gate, [`$actions`](#actions-row-scope) and [`G
 
 #### Scopes that depend on the candidate rows {#action-row-scope-candidates}
 
-Since 0.1.147 the hook receives the candidate rows as its second argument, a `TDbActionScopeContext`. Use it when the rule can't be written as a relational predicate — for example the rule's table has no declared relation to this one, or the check is not a filter at all. Here the issue table carries a `ticketKey` but declares no `ticket` relation:
+The hook receives the candidate rows as its second argument, a `TDbActionScopeContext`. Use it when the rule can't be written as a relational predicate — for example the rule's table has no declared relation to this one, or the check is not a filter at all. Here the issue table carries a `ticketKey` but declares no `ticket` relation:
 
 ```typescript
 import type { TDbActionScopeContext } from "@atscript/moost-db";
@@ -267,12 +267,12 @@ export class IssuesController extends AsDbController<typeof IssueTable> {
 - Candidates are inside the row overlay: ids that fall outside it never reach the hook. On the action route **without a row overlay** (and ids in `preferredId` shape, not a query target) the hook is asked **before** any load: `ctx.ids` are then the request's ids and may name rows that don't exist — `ctx.loadRows` omits them. With no candidate, the hook is not called and no scope query runs.
 - The result only restricts the candidates. A throw fails the request; it is never read as "allow".
 - **Order on the action route:** `prepareRequest` → row overlay (before the body is read) → ids from the body → [`resolveRowIds`](#resolve-row-ids) → `actionRowScope` (before the load when there is no overlay) → row load → `actionRowScope` on the loaded candidates otherwise.
-- One-parameter overrides keep compiling and behaving as before, and so does `super.actionRowScope(name)` — `ctx` is optional in the signature only; moost-db always passes it.
+- A one-parameter override compiles and works, and so does `super.actionRowScope(name)` — `ctx` is optional in the signature only; moost-db always passes it.
 - An `actionRowScope` override on a controller over a table without a primary key (a view) is warned about only when the controller has row actions of its own — their `$actions` can't be scoped without an identity.
 
 ## prepareRequest on actions {#preparerequest-on-actions}
 
-Since 0.1.143, every `@DbAction` handler — `'row'`, `'rows'` and `'table'` level, gated or not — runs the controller's [`prepareRequest`](./customization#preparerequest) with `{ endpoint: "action", action: "<name>" }`. It runs once per request, after the guards and **before** anything reads the request's ids, loads its rows or builds its row overlay: id validation (which consults [`hasField`](./customization#hasfield)), `@DbActionRow*` loads, the `disabled` gate and the row scoping above all see the policy it resolved. A throw aborts the request with the thrown error, even when the body is malformed.
+Every `@DbAction` handler — `'row'`, `'rows'` and `'table'` level, gated or not — runs the controller's [`prepareRequest`](./customization#preparerequest) with `{ endpoint: "action", action: "<name>" }`. It runs once per request, after the guards and **before** anything reads the request's ids, loads its rows or builds its row overlay: id validation (which consults [`hasField`](./customization#hasfield)), `@DbActionRow*` loads, the `disabled` gate and the row scoping above all see the policy it resolved. A throw aborts the request with the thrown error, even when the body is malformed.
 
 ```typescript
 @TableController(OrderTable)
@@ -294,7 +294,7 @@ A permission layer that resolves its policy in `prepareRequest` therefore needs 
 
 ## Id-count cap {#id-cap}
 
-`@DbActionIDs()` / `@DbActionRows()` accept at most `maxIds` identifiers per request. The default is 1000 (since 0.1.143). A longer `ids` array is rejected with 400 before any row is loaded:
+`@DbActionIDs()` / `@DbActionRows()` accept at most `maxIds` identifiers per request. The default is 1000. A longer `ids` array is rejected with 400 before any row is loaded:
 
 ```json
 {
@@ -405,7 +405,7 @@ The decorator is generic over `TRow` (the bound table's annotated type — `type
 | `requiredFields` | `readonly FlatKey<TRow>[]` (literal tuple)                          | **Required when `disabled` is set.** Dot-notation paths the predicate references. Server-internal — never on the wire. Type-narrows `disabled`'s row argument and drives projection widening (`@DbActionRow*` fetch + `$actions` augmentation). Listing a relation field is a TS error. See [`requiredFields`](#required-fields). |
 | `disabled`       | `(rows: Pick<FlatOf<TRow>, R[number]>[]) => (boolean \| string)[]`  | Sync batch gate predicate. One verdict per input row, parallel by index: truthy = disabled, a string also gives the [reason](#disabled-reasons). Without `requiredFields` → action dropped at discovery. See [Server-side Gate](#server-side-gate).                                                                               |
 | `onDisabledRows` | `'reject' \| 'skip'`                                                | `'rows'`-level batch policy. Default `'reject'`. See [Batch mode](#rows-batch-mode).                                                                                                                                                                                                                                              |
-| `maxIds`         | `number`                                                            | `'rows'` level: the most identifiers one request may carry. Default `1000`. Above it → 400. Server-internal. Since 0.1.143. See [Id-count cap](#id-cap).                                                                                                                                                                          |
+| `maxIds`         | `number`                                                            | `'rows'` level: the most identifiers one request may carry. Default `1000`. Above it → 400. Server-internal. See [Id-count cap](#id-cap).                                                                                                                                                                                         |
 | `table`          | `AtscriptDbTable<TRow>`                                             | Required when declaring `disabled` or any `@DbActionRow*` on a class that does **not** extend `AsDbReadableController`. Silently ignored on subclasses (the bound table wins). See [Bound-table requirement](#bound-table-requirement).                                                                                           |
 
 `FlatKey<TRow> = keyof FlatOf<TRow> & string` — dot-paths over scalars; relations excluded. When `TRow = unknown` (no `<TRow>` generic), all string keys are accepted at the type level and `disabled`'s row arg falls back to `any[]`. The runtime still drops `disabled` without `requiredFields`.
@@ -473,7 +473,7 @@ A `'rows'` action MUST receive a JSON array under `ids`, even when the client in
 
 1. `opts.table` (any controller class) — declare it on `@DbAction(name, { table })`.
 2. Subclass of `AsDbController` / `AsDbReadableController` (wired with `@TableController` / `@ReadableController`) — bound table comes from the controller automatically.
-3. Duck-type fallback — a `readable` or `table` instance property on the controller (legacy support).
+3. Duck-type fallback — a `readable` or `table` instance property on the controller.
 
 If none resolves at request time, the resolver throws **HTTP 500** — a server-misconfiguration signal, not a client error. For controllers that genuinely have no typed table, use Moost's `@Body()` and parse / validate the identifier yourself.
 
@@ -686,7 +686,7 @@ Use `processor: 'backend'` at the class level to point an action at a shared or 
 
 ### Input forms on class-level entries {#class-level-input-form}
 
-Since 0.1.136. A class-level entry can tell the UI which form to collect before the action runs. This is the case when a listing controller shows a `'backend'` action whose handler lives on another controller. Pass the form in one of two ways:
+A class-level entry can tell the UI which form to collect before the action runs. This is the case when a listing controller shows a `'backend'` action whose handler lives on another controller. Pass the form in one of two ways:
 
 ```typescript
 import { ShipForm } from "./forms.as";
@@ -729,7 +729,7 @@ The entry only describes the form. The handler behind `value` must still validat
 
 ## Server-side Gate {#server-side-gate}
 
-Many actions only apply under specific row state — "Ship" should run only on orders with `status === 'processing'`, "Approve" only on pending requests. Without a declarative gate, the controller has to guard the handler manually and return `{ ok: false, message: 'Already shipped' }` after the user clicks; the UI button stays live for every row because the UI has no machine-readable predicate. The same predicate ends up duplicated (or, today, missing) in the UI, and the two drift.
+Many actions only apply under specific row state — "Ship" should run only on orders with `status === 'processing'`, "Approve" only on pending requests. Without a declarative gate, the controller has to guard the handler manually and return `{ ok: false, message: 'Already shipped' }` after the user clicks; the UI button stays live for every row because the UI has no machine-readable predicate. The same predicate ends up duplicated (or missing) in the UI, and the two drift.
 
 The gate collapses this to **one declaration**: the server enforces it via an interceptor, and the wire emits the predicate's source so a UI can grey-out / hide the button per row.
 
@@ -814,9 +814,9 @@ The reason reaches clients in two places:
 - **POST rejected by the gate** — the 409 `message` is the reason, and the body carries `reason` / `reasons`. See [`ActionDisabledError`](#action-disabled-error).
 - **`$actions=true` reads** — each row gets `$disabledReasons: { ship: "Order already shipped" }` next to `$actions`, so a UI can show a disabled button with a tooltip instead of hiding it. See [`$disabledReasons`](#disabled-reasons-augmentation).
 
-Boolean predicates are unaffected — `true` still disables without a reason, and nothing new appears on the wire. The verdict type is exported as `TDbActionDisabledVerdict` (`boolean | string`) from `@atscript/moost-db`.
+A boolean predicate's `true` disables without a reason, and no reason appears on the wire. The verdict type is exported as `TDbActionDisabledVerdict` (`boolean | string`) from `@atscript/moost-db`.
 
-With a translator registered (moost's `setTranslator`), the reason is a message id: moost-db sends it in the request's language in both places (since 0.1.170) — see [Translations](./i18n#disabled-reasons).
+With a translator registered (moost's `setTranslator`), the reason is a message id: moost-db sends it in the request's language in both places — see [Translations](./i18n#disabled-reasons).
 
 ::: warning Reasons are user-facing text
 Reasons go to the browser verbatim (or translated). Don't put data in them that the caller may not see (other rows' values, internal state) — the `requiredFields` projection strip does not apply to reason strings.
@@ -845,7 +845,7 @@ async ship(@DbActionID() id: { id: string }, @DbActionRow() order: Order) {
 `@DbActionRow()` / `@DbActionRows()` are also recognized as level signals (see [Action Levels](#action-levels)) — `@DbActionRow()` infers `'row'`, `@DbActionRows()` infers `'rows'`. They are interchangeable with `@DbActionID*` for level inference; mixing row-cardinality and rows-cardinality decorators on the same method drops the action with a warning.
 
 ::: tip Row projection is narrowed
-The injected row(s) are projected to `identifier-shape ∪ preferredId ∪ requiredFields`. Other table columns are absent. To access fields the gate doesn't read, add them to `requiredFields` (or re-fetch with `findOne`). There is no auto-deps tracker — the field set is exactly what you declare. Since 0.1.143, `requiredFields` that the controller's `hasField` hides are left out, and rows outside the controller's row overlay are not loaded. See [Row scoping](#row-scoping).
+The injected row(s) are projected to `identifier-shape ∪ preferredId ∪ requiredFields`. Other table columns are absent. To access fields the gate doesn't read, add them to `requiredFields` (or re-fetch with `findOne`). There is no auto-deps tracker — the field set is exactly what you declare. `requiredFields` that the controller's `hasField` hides are left out, and rows outside the controller's row overlay are not loaded. See [Row scoping](#row-scoping).
 :::
 
 In `'rows'` + `'skip'` mode, `@DbActionRows()` resolves to filtered survivors only — the original request rows are not retrievable post-filter.
@@ -880,17 +880,17 @@ Two notes:
 
 - `'reject'` is the default because it preserves request-atomicity — partial success is opt-in.
 - The cached identifier slot stores **the original submitted object references** — `'skip'`-mode filtering preserves reference equality; `useDbActionIds().load()` returns the filtered subset.
-- `'skip'` drops rows disabled with a [reason](#disabled-reasons) exactly like `true` ones. Since 0.1.147 the handler can read what was skipped, with the reasons, from `useDbActionTarget().summary()` — see [Query targets](./query-targets#summary).
+- `'skip'` drops rows disabled with a [reason](#disabled-reasons) exactly like `true` ones. The handler can read what was skipped, with the reasons, from `useDbActionTarget().summary()` — see [Query targets](./query-targets#summary).
 
 ### Bound-table requirement {#bound-table-requirement}
 
 The gate / `@DbActionRow*` need a typed table at request time to load the row(s). Discovery enforces this at first `/meta`:
 
-| Controller                                                               | What's required for `disabled` / `@DbActionRow*`                                                                 |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `AsDbController` / `AsDbReadableController` subclass                     | nothing — bound table comes from `@TableController` / `@ReadableController`; `opts.table` is silently ignored    |
-| Plain Moost controller (no extends, no `readable`/`table` field)         | **MUST** declare `opts.table` on `@DbAction(name, { table })`                                                    |
-| Plain Moost controller WITH `readable` / `table` instance field (legacy) | duck-type fallback covers plain `@DbActionID*` only — gates and `@DbActionRow*` still need explicit `opts.table` |
+| Controller                                                       | What's required for `disabled` / `@DbActionRow*`                                                                 |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `AsDbController` / `AsDbReadableController` subclass             | nothing — bound table comes from `@TableController` / `@ReadableController`; `opts.table` is silently ignored    |
+| Plain Moost controller (no extends, no `readable`/`table` field) | **MUST** declare `opts.table` on `@DbAction(name, { table })`                                                    |
+| Plain Moost controller WITH `readable` / `table` instance field  | duck-type fallback covers plain `@DbActionID*` only — gates and `@DbActionRow*` still need explicit `opts.table` |
 
 When the requirement isn't met, discovery emits a `[moost-db actions]` warning and **drops** the action from `/meta`. Plain `@DbActionID()` / `@DbActionIDs()` (no gate, no row injection) still works on any controller via the existing duck-type fallback — only gated / row-injecting actions need the explicit `table` opt.
 
@@ -930,7 +930,7 @@ export class AdminController {
 
 Without (non-empty) `requiredFields`, `disabled` is dropped at discovery with a `[moost-db actions]` warning.
 
-Since 0.1.143, a `requiredFields` entry that the controller's [`hasField`](./customization#hasfield) hides for the current request is never loaded, nor is a `@db.column.derived` field whose source it hides. The predicate sees it as `undefined`, and the `@DbActionRow*` row does not carry it.
+A `requiredFields` entry that the controller's [`hasField`](./customization#hasfield) hides for the current request is never loaded, nor is a `@db.column.derived` field whose source it hides. The predicate sees it as `undefined`, and the `@DbActionRow*` row does not carry it.
 
 ### Closure-emission pitfall
 
@@ -972,7 +972,7 @@ For `'rows'`-level rejections, `ids: [...]` replaces `id` — each entry is the 
 - `'reject'` mode: `ids` lists ALL failing identifiers in original request order (predicate-rejected + missing-row both included).
 - `'skip'` mode with zero survivors: `ids` lists ALL request identifiers.
 
-When the predicate returned [reasons](#disabled-reasons) (since 0.1.141):
+When the predicate returned [reasons](#disabled-reasons):
 
 | Field     | Present when                                                      | Value                                                                                                                                                                         |
 | --------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1036,7 +1036,7 @@ All action requests use `Content-Type: application/json`. The body is always the
 | `table`                | none                         | n/a                        | empty body (or `{}`)                                            |
 | `table` + `@InputForm` | none                         | form payload               | `{ "input": { "msg": "hi" } }`                                  |
 
-Strict typing on `ids` — no coercion, unknown fields rejected. Schema mismatches return HTTP 400 with the same envelope as DTO validation failures. **`rows`-level `ids` is always an array** even for a single identifier — send `{ "ids": [{"id":"a"}] }`, never `{ "ids": {"id":"a"} }`. Validation of `input` depends on a user-installed atscript validator pipe — see [Form input — Validation](#input-form).
+Strict typing on `ids` — no coercion, unknown fields rejected. Schema mismatches return HTTP 400 with the same envelope as DTO validation failures. **`rows`-level `ids` is always an array** even for a single identifier — send `{ "ids": [{"id":"a"}] }`, never `{ "ids": {"id":"a"} }`. `input` is validated against the declared form before the handler runs — see [Form input — Validation](#input-form).
 
 ### Success response
 
@@ -1093,7 +1093,7 @@ async block(@DbActionID() id: { id: string }) {
 
 If the guard rejects the request, the handler body never runs and the auth-failure response is returned — exactly as for any other Moost handler.
 
-The internal action interceptor (the `disabled` gate, the row scoping, and — since 0.1.143 — [`prepareRequest`](#preparerequest-on-actions), which it runs first) is at `AFTER_GUARD` priority — so auth guards run first, then `prepareRequest`, then the gate, then any custom `INTERCEPTOR`-priority interceptors, then the handler.
+The internal action interceptor (the `disabled` gate, the row scoping, and [`prepareRequest`](#preparerequest-on-actions), which it runs first) is at `AFTER_GUARD` priority — so auth guards run first, then `prepareRequest`, then the gate, then any custom `INTERCEPTOR`-priority interceptors, then the handler.
 
 ### Worked recipe — auth + gate + `requiredFields` {#auth-gate-recipe}
 
@@ -1209,28 +1209,28 @@ GET /orders/query?$actions=true
 #      "$disabledReasons": { "ship": "Order already shipped" } }]
 ```
 
-- Present only on rows with at least one reason — rows (and whole responses) from boolean-only predicates look exactly as before.
+- Present only on rows with at least one reason — rows (and whole responses) from boolean-only predicates carry no `$disabledReasons`.
 - Its keys are never in `$actions`. An action missing from `$actions` **and** from `$disabledReasons` was disabled without a reason (`true`).
 - UI rule of thumb: in `$actions` → enabled; in `$disabledReasons` → show disabled with the reason as tooltip; in neither → hide.
 
 ### Per-action row scope {#actions-row-scope}
 
-Since 0.1.145, a row lists an action only when it lies inside that action's [`actionRowScope`](#action-row-scope), the same filter the action gate enforces. An action outside its scope gets no `$disabledReasons` entry either. For each distinct filter (since 0.1.147 structurally distinct), the server runs one extra query over the page's rows, `{ $and: [{ $or: <row ids> }, <filter AND the row overlay>] }`. The row overlay is included because the gate applies it too, so a `transformOne` stricter than the read's `transformFilter` is honored for scoped actions. The query selects only the id columns (`preferredId`, which is the primary key unless re-pointed) and runs directly on the bound table or view. [`hasField`](./customization#hasfield) does not apply to it, and the response keeps its shape. A readable without a primary key withholds every scoped action, and a warning is logged once per controller class.
+A row lists an action only when it lies inside that action's [`actionRowScope`](#action-row-scope), the same filter the action gate enforces. An action outside its scope gets no `$disabledReasons` entry either. For each structurally distinct filter, the server runs one extra query over the page's rows, `{ $and: [{ $or: <row ids> }, <filter AND the row overlay>] }`. The row overlay is included because the gate applies it too, so a `transformOne` stricter than the read's `transformFilter` is honored for scoped actions. The query selects only the id columns (`preferredId`, which is the primary key unless re-pointed) and runs directly on the bound table or view. [`hasField`](./customization#hasfield) does not apply to it, and the response keeps its shape. A readable without a primary key withholds every scoped action, and a warning is logged once per controller class.
 
 ### Pipeline
 
 For each request that sets `$actions=true` on a controller extending `AsDbReadableController`:
 
-1. Discover row/rows-level action envelopes (memoized per controller ctor) and keep those the cached `/meta` envelope lists — the [`buildActions()`](./customization#buildactions) names of its build (since 0.1.200).
-2. Filter through [`allowedActions(names)`](./customization#allowedactions) (since 0.1.145), which defaults to the per-request `applyMetaOverlay()` hook — actions stripped by the overlay are absent from `$actions`. The `meta()` call is skipped when `applyMetaOverlay` is the default no-op. When [`actionRowScope`](#action-row-scope) is overridden, start resolving the row overlay alongside the read.
+1. Discover row/rows-level action envelopes (memoized per controller ctor) and keep those the cached `/meta` envelope lists — the [`buildActions()`](./customization#buildactions) names of its build.
+2. Filter through [`allowedActions(names)`](./customization#allowedactions), which defaults to the per-request `applyMetaOverlay()` hook — actions stripped by the overlay are absent from `$actions`. The `meta()` call is skipped when `applyMetaOverlay` is the default no-op. When [`actionRowScope`](#action-row-scope) is overridden, start resolving the row overlay alongside the read.
 3. Pre-widen `$select` to union all `requiredFields` across the surviving envelopes (only when the caller restricted projection).
 4. Run the underlying read (find / pages / search / vector / findById).
-5. Call [`actionRowScope`](#action-row-scope-candidates) with the page's rows as candidates (`purpose: "rows"`), run one id-only scope query per distinct filter (in parallel), then each `disabled` predicate **at most once**, on the page's rows inside its action's scope, and not at all when there are none (length-mismatch verdict → HTTP 500, same contract as the gate). An action is listed only on rows inside its scope. Before 0.1.172 a predicate also saw the rows outside its scope. Since 0.1.145 each predicate sees the rows narrowed to the columns its gate loads (id columns plus visible `requiredFields`), so it gives the same verdict as the gate. A predicate that reads an undeclared column sees `undefined` in both places.
+5. Call [`actionRowScope`](#action-row-scope-candidates) with the page's rows as candidates (`purpose: "rows"`), run one id-only scope query per distinct filter (in parallel), then each `disabled` predicate **at most once**, on the page's rows inside its action's scope, and not at all when there are none (length-mismatch verdict → HTTP 500, same contract as the gate). An action is listed only on rows inside its scope. Each predicate sees the rows narrowed to the columns its gate loads (id columns plus visible `requiredFields`), so it gives the same verdict as the gate. A predicate that reads an undeclared column sees `undefined` in both places.
 6. Strip widened-only fields the caller didn't ask for, so the response shape matches the original `$select`.
 
 ### Available actions for one row — `GET /meta/actions/:id` {#available-actions}
 
-Since 0.1.145. `$actions` rides on a read, so it cannot answer for a row the caller may act on but not read. `GET /meta/actions/:id` answers for one row without a read grant and without returning row data:
+`$actions` rides on a read, so it cannot answer for a row the caller may act on but not read. `GET /meta/actions/:id` answers for one row without a read grant and without returning row data:
 
 ```bash
 GET /orders/meta/actions/o2
@@ -1239,9 +1239,9 @@ GET /orders/meta/actions?tenantId=t1&orderNo=42   # composite key, the /one?… 
 ```
 
 - The id forms are those of [`/one/:id` and `/one?…`](./crud#get-one); a query that matches no identification is a 400.
-- The answer is exactly what calling each `'row'` / `'rows'` action would do. The id resolves once, like `/one/:id`, under the [row overlay](#row-scoping). An action is then listed when [`buildActions()`](./customization#buildactions) lists it (since 0.1.200), it is in [`allowedActions`](./customization#allowedactions), which defaults to the `applyMetaOverlay()` set, the row lies inside its [`actionRowScope`](#action-row-scope), and its `disabled` rule passes on the columns its gate loads.
-- The answer is per row and per caller. Unlike `/meta`, a cache or CDN must not share it across rows or callers. Since 0.1.172 it is sent with `Cache-Control: private, no-store`, unless your app already set a `Cache-Control` on the response. Its headers never depend on the row: with a [translator](./i18n) registered, every answer carries `Vary: Accept-Language`.
-- An unknown id and an out-of-scope id both answer `200 { "actions": [] }`, with the same headers, so the route never reveals whether a row exists. A row outside the `actionRowScope` of every action counts as out of scope. An action's `disabled` rule runs only when the row is inside that action's scope. Before 0.1.172, with a [translator](./i18n) registered, such a row got a `Vary: Accept-Language` header that an unknown id did not.
+- The answer is exactly what calling each `'row'` / `'rows'` action would do. The id resolves once, like `/one/:id`, under the [row overlay](#row-scoping). An action is then listed when [`buildActions()`](./customization#buildactions) lists it, it is in [`allowedActions`](./customization#allowedactions), which defaults to the `applyMetaOverlay()` set, the row lies inside its [`actionRowScope`](#action-row-scope), and its `disabled` rule passes on the columns its gate loads.
+- The answer is per row and per caller. Unlike `/meta`, a cache or CDN must not share it across rows or callers. It is sent with `Cache-Control: private, no-store`, unless your app already set a `Cache-Control` on the response. Its headers never depend on the row: with a [translator](./i18n) registered, every answer carries `Vary: Accept-Language`.
+- An unknown id and an out-of-scope id both answer `200 { "actions": [] }`, with the same headers, so the route never reveals whether a row exists. A row outside the `actionRowScope` of every action counts as out of scope. An action's `disabled` rule runs only when the row is inside that action's scope.
 - [`prepareRequest`](./customization#preparerequest) runs first with `endpoint: "availableActions"`, so a permission layer can authorize the route. [`getDbEndpoint`](./customization#getdbendpoint) reports that endpoint for both handlers, so an authorization interceptor can let them through without naming them. `transformOne` / `transformFilter` then run in this request exactly as they do for the action itself.
 - The response keys match the `$actions` / `$disabledReasons` rules above; the type is `TDbAvailableActions` from `@atscript/db`. On the client, use [`availableActions(id)`](./client#available-actions).
 
@@ -1294,18 +1294,18 @@ The meta builder enforces several rules. Every violation emits a console warning
 
 The single greppable prefix `[moost-db actions]` makes it easy to detect issues in CI logs.
 
-One misconfiguration throws instead: an action on a value-help controller (since 0.1.143, see [below](#value-help-controllers-are-excluded)).
+One misconfiguration throws instead: an action on a value-help controller (see [below](#value-help-controllers-are-excluded)).
 
 ## Value-Help Controllers Are Excluded
 
 `AsValueHelpController` and `AsJsonValueHelpController` (used for FK pickers and dictionary surfaces) do **not** support actions. `/meta` always emits `actions: []` for shape uniformity.
 
-Since 0.1.143, an action on a value-help controller is a **hard error**:
+An action on a value-help controller is a **hard error**:
 
 - `@DbAction` on a value-help method, or `@DbActions` / `@DbTableActions` / `@DbRowActions` / `@DbRowsActions` on a value-help class, throws when the decorator is applied.
 - An action inherited from a non-value-help base throws when the controller is constructed.
 
-Before 0.1.143 these decorators were silently ignored, and the `@Post` route still ran with no gate. Move the action to an `AsDbReadableController` / `AsDbController`.
+Move the action to an `AsDbReadableController` / `AsDbController`.
 
 ## Inspecting Action Metadata — `getAtscriptDbMate()`
 

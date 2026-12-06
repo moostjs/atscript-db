@@ -45,7 +45,7 @@ export const modelsBySpace = {
 } as const;
 ```
 
-Selection rule: every export whose own declaration carries `@db.table` or `@db.view` — the same rule the [`asc db sync` CLI](./cli) uses for discovery. A `@db.alias`, a plain `export type Admin = User` and an interface that merely references a table are not entities. At runtime a `@db.alias` and an interface referencing a table carry no `db.table` metadata (since 0.1.141), and a plain alias is the table itself (since `@atscript/typescript` 0.2); [`isDbEntityType`](./programmatic#syncing-a-module-namespace) is the runtime form of the rule. Colliding export names across `.as` files are alias-deduplicated in the imports (`import { User as User_1 } from …`).
+Selection rule: every export whose own declaration carries `@db.table` or `@db.view` — the same rule the [`asc db sync` CLI](./cli) uses for discovery. A `@db.alias`, a plain `export type Admin = User` and an interface that merely references a table are not entities. At runtime a `@db.alias` and an interface referencing a table carry no `db.table` metadata, and a plain alias is the table itself; [`isDbEntityType`](./programmatic#syncing-a-module-namespace) is the runtime form of the rule. Colliding export names across `.as` files are alias-deduplicated in the imports (`import { User as User_1 } from …`).
 
 ## The manifest is an inventory, not an action
 
@@ -54,7 +54,7 @@ Nothing syncs automatically — you pass the arrays to [`syncSchema`](./programm
 - **Exclude**: `syncSchema(db, atscriptModels.filter(m => m !== LegacyTable))` — an intentional exclusion is a visible, greppable filter, while doing nothing safely defaults to "synced".
 - **Extend**: models from external npm packages are outside your project's `.as` build — append them: `syncSchema(db, [...atscriptModels, AsPresetEntry])`.
 
-A **partial inventory no longer drops what it forgot** (since 0.1.128): if a table left out of the list is still referenced by a `@db.rel.FK` or a managed view of a model that _is_ in the list, sync refuses the whole run before any DDL (`Cannot drop "<table>": it is still referenced by …`) instead of dropping the referenced table. The manifest remains the way to never get there.
+A **partial inventory does not drop what it forgot**: if a table left out of the list is still referenced by a `@db.rel.FK` or a managed view of a model that _is_ in the list, sync refuses the whole run before any DDL (`Cannot drop "<table>": it is still referenced by …`) instead of dropping the referenced table. The manifest remains the way to never get there.
 
 ## Multi-database apps: `@db.space`
 
@@ -83,7 +83,7 @@ const missing = assertExposed(app, atscriptModels, {
 if (missing.length && process.env.CI) throw new Error("unexposed models");
 ```
 
-Lazy-factory bindings can't name their model and will false-positive under `all: true` — list them in `exclude`. A `@db.alias` type in the list is skipped (since 0.1.141) — it is a join scope, not a model a controller serves.
+Lazy-factory bindings can't name their model and will false-positive under `all: true` — list them in `exclude`. A `@db.alias` type in the list is skipped — it is a join scope, not a model a controller serves.
 
 ## DOs and DON'Ts
 

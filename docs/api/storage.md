@@ -111,7 +111,7 @@ Arrays are always stored as JSON regardless of `@db.json`. You only need the ann
 
 ## Nullable and Union Fields {#unions}
 
-Since 0.1.155 the storage of a union follows from its members. The rules apply on the SQL adapters (SQLite, PostgreSQL, MySQL); MongoDB and the in-memory adapter store the value as it is, with the same field paths for filters and sorts.
+The storage of a union follows from its members. The rules apply on the SQL adapters (SQLite, PostgreSQL, MySQL); MongoDB and the in-memory adapter store the value as it is, with the same field paths for filters and sorts.
 
 **`T | null` is stored like `T`, in a nullable column.** The column has the type `T` alone would get — its tags, `@expect.maxLength`, `@db.column.precision` and the field's own annotations included — and accepts `NULL`. The same holds for an alias of such a union (`export type MaybeCount = number.int | null`).
 
@@ -159,7 +159,7 @@ payment: CardPayment | BankPayment
 
 ### Null tests on an object {#object-null-tests}
 
-Since 0.1.155 `{ address: null }`, `{ address: { $ne: null } }` and `{ address: { $exists: true | false } }` work on any stored object — `| null`, optional, a union of objects or a plain nested object, not inside a `@db.json` value — on every adapter, over HTTP too (`?address=null`, `?address!=null`). The object counts as null when none of its fields holds a value, which is what an all-`NULL` row reads back as on the SQL adapters. On MongoDB and the in-memory adapter an object stored as `{}`, or with only `null` fields, therefore counts as null too. Other comparisons, and sorting, on the whole object stay rejected; compare its fields instead. Over HTTP the test is accepted only while every field of the object is visible to the caller and takes an `$exists` filter itself (none is `@db.writeOnly` or `@db.encrypted`); the object itself stays unlisted in `/meta.fields`, like every object parent.
+`{ address: null }`, `{ address: { $ne: null } }` and `{ address: { $exists: true | false } }` work on any stored object — `| null`, optional, a union of objects or a plain nested object, not inside a `@db.json` value — on every adapter, over HTTP too (`?address=null`, `?address!=null`). The object counts as null when none of its fields holds a value, which is what an all-`NULL` row reads back as on the SQL adapters. On MongoDB and the in-memory adapter an object stored as `{}`, or with only `null` fields, therefore counts as null too. Other comparisons, and sorting, on the whole object stay rejected; compare its fields instead. Over HTTP the test is accepted only while every field of the object is visible to the caller and takes an `$exists` filter itself (none is `@db.writeOnly` or `@db.encrypted`); the object itself stays unlisted in `/meta.fields`, like every object parent.
 
 ### Same-name leaves and mixed unions
 
@@ -169,13 +169,9 @@ Since 0.1.155 `{ address: null }`, `{ address: { $ne: null } }` and `{ address: 
 
 **Unions of scalars** keep one column: of their common type when every member has the same one (`'a' | 'b'`, `string.email | string.uuid`), otherwise a text column (`string | number`).
 
-::: warning Changed in 0.1.155
-Earlier versions stored most unions in one text column (`NOT NULL` unless the field was optional), and added unused dot-named columns (`payment.card`) for an object member. The first schema sync after the upgrade moves the values into the new columns — see [Upgrading](/guide/upgrading#v0-1-155-json-copy).
-:::
-
 ## Derived Columns
 
-Since 0.1.141 a `@db.column.derived` field promotes **one scalar leaf** of a `@db.json` field of the same table to a real column of its own — filterable, sortable, groupable and indexable like any column, while the JSON value stays the single source of truth. The field's type is a chain reference into the JSON field:
+A `@db.column.derived` field promotes **one scalar leaf** of a `@db.json` field of the same table to a real column of its own — filterable, sortable, groupable and indexable like any column, while the JSON value stays the single source of truth. The field's type is a chain reference into the JSON field:
 
 ```atscript
 @db.table 'orders'
@@ -243,7 +239,7 @@ The storage mode determines what you can query:
 **Flattened fields** are fully queryable — they are real columns with their own types, indexes, and constraints. You can filter, sort, and index them like any other field.
 
 **JSON fields** have limited, adapter-dependent queryability — see your
-[adapter docs](/adapters/) for the specifics. Since 0.1.128 the limit is enforced rather than discovered in the database: on SQL adapters a descendant path of a `@db.json` / array column (`preferences.theme`) in a filter, `$sort`, `$select`, `$groupBy` or aggregate field throws `DbError("INVALID_QUERY")` (HTTP 400) before any SQL is built, and `/meta.fields` does not list it — select the parent and read the value client-side. MongoDB and the memory adapter address such paths natively (listed and queryable; never sortable as a whole column). Encrypted objects behave like JSON: select the encrypted parent.
+[adapter docs](/adapters/) for the specifics. The limit is enforced up front: on SQL adapters a descendant path of a `@db.json` / array column (`preferences.theme`) in a filter, `$sort`, `$select`, `$groupBy` or aggregate field throws `DbError("INVALID_QUERY")` (HTTP 400) before any SQL is built, and `/meta.fields` does not list it — select the parent and read the value client-side. MongoDB and the memory adapter address such paths natively (listed and queryable; never sortable as a whole column). Encrypted objects behave like JSON: select the encrypted parent.
 
 ::: info
 If you need to filter on a field, prefer flattened storage (the default for objects). Use `@db.json` only when you treat the object as an opaque blob that is read and written as a whole.

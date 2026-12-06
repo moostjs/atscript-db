@@ -34,7 +34,7 @@ The annotation takes up to three arguments:
 | `indexName`  | string | No       | Index name — defaults to the field name                                                               |
 
 ::: tip Dimensions
-`dimensions` is any positive integer — the size of your embedding model's output. Anything else (`0`, `-1`, `1.5`) is rejected at compile time. Editor completion offers the common sizes `256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 16384`; before 0.1.168 only these were accepted. Common choices: 384 (Sentence-Transformers MiniLM), 768 (BERT, Cohere `embed-multilingual-v3.0`), 1024 (Cohere `embed-english-v3.0`), 1536 (OpenAI `text-embedding-3-small`, `text-embedding-ada-002`), 3072 (OpenAI `text-embedding-3-large`).
+`dimensions` is any positive integer — the size of your embedding model's output. Anything else (`0`, `-1`, `1.5`) is rejected at compile time. Editor completion offers the common sizes `256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 16384`. Common choices: 384 (Sentence-Transformers MiniLM), 768 (BERT, Cohere `embed-multilingual-v3.0`), 1024 (Cohere `embed-english-v3.0`), 1536 (OpenAI `text-embedding-3-small`, `text-embedding-ada-002`), 3072 (OpenAI `text-embedding-3-large`).
 :::
 
 The field type can be `db.vector` (a semantic alias for `number[]`) or `number[]` directly.
@@ -53,7 +53,7 @@ Use `@db.search.vector.threshold` to set a minimum similarity score. Results bel
 embedding: db.vector
 ```
 
-The threshold is a minimum [`$score`](#result-fields), from `0` to `1`, where `1` means exact match. It means the same on every adapter and for every metric: a row is returned only when its `$score` reaches the threshold (up to floating-point rounding). For `euclidean` that is `distance <= 1 / threshold − 1` (`0.5` keeps rows within distance `1`), and for `dotProduct` it is `dot product >= 2 × threshold − 1`. Before 0.1.183 SQLite, PostgreSQL and MySQL read a `euclidean` threshold differently, and PostgreSQL a `dotProduct` one (see [Upgrading](/guide/upgrading#v0-1-183)). This default can be overridden at query time via the `$threshold` control, which must be a finite number (`INVALID_QUERY` otherwise).
+The threshold is a minimum [`$score`](#result-fields), from `0` to `1`, where `1` means exact match. It means the same on every adapter and for every metric: a row is returned only when its `$score` reaches the threshold (up to floating-point rounding). For `euclidean` that is `distance <= 1 / threshold − 1` (`0.5` keeps rows within distance `1`), and for `dotProduct` it is `dot product >= 2 × threshold − 1`. A threshold of `0` or below keeps every row that has a stored vector, and one above `1` keeps none (for `dotProduct`, with normalized vectors). This default can be overridden at query time via the `$threshold` control, which must be a finite number (`INVALID_QUERY` otherwise).
 
 ## Pre-Filtering
 
@@ -81,7 +81,7 @@ export interface Document {
 
 The `indexName` argument in `@db.search.filter` must match the name of a `@db.search.vector` index (the field name or explicit `indexName`). A field can be a pre-filter for multiple vector indexes, and an index can have several pre-filter fields.
 
-On MongoDB (since 0.1.151), the top-level conditions of the query filter on pre-filter fields move into the `$vectorSearch` stage's `filter`, so the nearest neighbours are taken among the matching documents and a page comes back full. A condition moves when it compares a string, number, `long` (since 0.1.209), boolean, `Date` or ObjectId with `$eq` (or a bare value), `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in` or `$nin` (a non-empty list of such values). A `decimal` is stored as a `Decimal128`, which the vector index does not filter on: a condition on one filters the top-k results afterwards. Every other condition — on other fields, against `null`, `$regex`, `$exists`, `$or`, relational predicates — filters the top-k results afterwards, so such a query can return fewer rows than `$limit`. `$skip` is part of the top-k: `{ $skip: 20, $limit: 10 }` asks `$vectorSearch` for 30 results and returns the last 10.
+On MongoDB, the top-level conditions of the query filter on pre-filter fields move into the `$vectorSearch` stage's `filter`, so the nearest neighbours are taken among the matching documents and a page comes back full. A condition moves when it compares a string, number, `long`, boolean, `Date` or ObjectId with `$eq` (or a bare value), `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in` or `$nin` (a non-empty list of such values). A `decimal` is stored as a `Decimal128`, which the vector index does not filter on: a condition on one filters the top-k results afterwards. Every other condition — on other fields, against `null`, `$regex`, `$exists`, `$or`, relational predicates — filters the top-k results afterwards, so such a query can return fewer rows than `$limit`. `$skip` is part of the top-k: `{ $skip: 20, $limit: 10 }` asks `$vectorSearch` for 30 results and returns the last 10.
 
 ## Programmatic API
 
@@ -109,7 +109,7 @@ const results = await docs.vectorSearch(queryVector, {
 });
 ```
 
-Each row carries `$score`, higher = closer (see [Result Fields](#result-fields)). A row whose vector field holds no vector is never returned. Results are ordered by similarity (most similar first): the nearest rows are the result, so there is no unranked vector search, and `controls.$rank: false` — the [unranked text search](/search/#unranked) control — is rejected with `INVALID_QUERY` (since 0.1.175). A `controls.$sort` reorders the rows on MongoDB; SQLite, PostgreSQL and MySQL ignore it and keep the similarity order. `controls.$select` projects the rows exactly like `findMany()` — inclusion and exclusion forms, on every adapter (the SQL adapters returned every column before 0.1.143, so `@db.writeOnly` fields leaked through `$vector` queries over HTTP).
+Each row carries `$score`, higher = closer (see [Result Fields](#result-fields)). A row whose vector field holds no vector is never returned. Results are ordered by similarity (most similar first): the nearest rows are the result, so there is no unranked vector search, and `controls.$rank: false` — the [unranked text search](/search/#unranked) control — is rejected with `INVALID_QUERY`. A `controls.$sort` reorders the rows on MongoDB; SQLite, PostgreSQL and MySQL ignore it and keep the similarity order. `controls.$select` projects the rows exactly like `findMany()` — inclusion and exclusion forms, on every adapter.
 
 ### Vector Search with Count
 
@@ -127,7 +127,7 @@ console.log(result.count); // total matches above threshold
 
 ### Result Fields {#result-fields}
 
-Every row comes back with `$score` (since 0.1.183): how close the row is to the query vector, higher = closer. It is MongoDB Atlas's `vectorSearchScore` scale, the scale of the threshold, on every adapter that has vector search:
+Every row comes back with `$score`: how close the row is to the query vector, higher = closer. It is MongoDB Atlas's `vectorSearchScore` scale, the scale of the threshold, on every adapter that has vector search:
 
 | Metric       | `$score`                                             | Range                                                      |
 | ------------ | ---------------------------------------------------- | ---------------------------------------------------------- |
@@ -150,7 +150,7 @@ const rows = await docs.vectorSearch(queryVector, {
 - **Everywhere:** the rows of `vectorSearchWithCount()` carry it, and so do the rows of `$vector` requests over HTTP (`/query` and `/pages`). `vectorSearch()` and `vectorSearchWithCount()` type their rows `& { $score: number }`, and the [browser client](/http/client) types it on `query()` / `pages()` rows of a query with `$search` and `$vector`.
 - **MySQL:** vector search does not run on current MySQL or MariaDB servers; see [MySQL vector support](/adapters/mysql#vector-support-mysql-9-0).
 
-`$score` is the only field a vector search adds to a row. Before 0.1.184 rows also carried an engine-specific field — `_distance` on SQLite, PostgreSQL and MySQL, `_score` on MongoDB when a threshold applied. [Upgrading](/guide/upgrading#v0-1-184) shows how to compute those values from `$score`. A stored field of yours named `_distance` or `_score` is now an ordinary field.
+`$score` is the only field a vector search adds to a row. A stored field of yours named `_distance` or `_score` is an ordinary field, returned as stored.
 
 The in-memory adapter has no vector search.
 
@@ -258,11 +258,11 @@ GET /documents/query?$search=cooking&$vector=embedding&category=food&$limit=10
 GET /documents/pages?$search=optimization&$vector=embedding&$page=1&$size=20
 ```
 
-| Parameter    | Description                                                        |
-| ------------ | ------------------------------------------------------------------ |
-| `$search`    | Text query (required — the controller converts it to an embedding) |
-| `$vector`    | Vector field name to search on (e.g., `embedding`)                 |
-| `$threshold` | Minimum [`$score`](#result-fields) override (0–1)                  |
+| Parameter    | Description                                                                                                    |
+| ------------ | -------------------------------------------------------------------------------------------------------------- |
+| `$search`    | Text query (required — the controller converts it to an embedding)                                             |
+| `$vector`    | Vector field name to search on (e.g., `embedding`)                                                             |
+| `$threshold` | Minimum [`$score`](#result-fields) override (0–1); `$threshold=0` is the threshold `0`, not the schema default |
 
 When a table has only one vector field, `$vector=embedding` (the field name) is the minimal form. For multiple vector fields, `$vector` selects which one to search. Each row of the response carries [`$score`](#result-fields).
 
@@ -284,12 +284,12 @@ Cosine similarity is the default and works well for most text embedding models (
 
 ## Adapter Support
 
-| Adapter        | Column type                                                                       | Index type            | Notes                                                                                                                                                                    |
-| -------------- | --------------------------------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **PostgreSQL** | `vector(N)` via pgvector                                                          | HNSW index            | Auto-provisions pgvector extension; distance operators `<->`, `<#>`, `<=>`                                                                                               |
-| **MongoDB**    | Embedded array                                                                    | Atlas `$vectorSearch` | Requires Atlas M10+ cluster                                                                                                                                              |
-| **MySQL**      | `VECTOR(N)` on MySQL 9 and later and on MariaDB; `JSON` on MySQL 8                | None                  | **Vector search does not run** on current MySQL or MariaDB servers — see [MySQL vector support](/adapters/mysql#vector-support-mysql-9-0)                                |
-| **SQLite**     | Float32 `BLOB` when `sqlite-vec` is loaded (since 0.1.178); JSON `TEXT` otherwise | `vec0` virtual table  | Requires the `sqlite-vec` extension; falls back to JSON storage without it. Older rows and read-back precision: [SQLite vector storage](/adapters/sqlite#vector-storage) |
+| Adapter        | Column type                                                        | Index type            | Notes                                                                                                                                                                      |
+| -------------- | ------------------------------------------------------------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **PostgreSQL** | `vector(N)` via pgvector                                           | HNSW index            | Auto-provisions pgvector extension; distance operators `<->`, `<#>`, `<=>`                                                                                                 |
+| **MongoDB**    | Embedded array                                                     | Atlas `$vectorSearch` | Requires Atlas M10+ cluster                                                                                                                                                |
+| **MySQL**      | `VECTOR(N)` on MySQL 9 and later and on MariaDB; `JSON` on MySQL 8 | None                  | **Vector search does not run** on current MySQL or MariaDB servers — see [MySQL vector support](/adapters/mysql#vector-support-mysql-9-0)                                  |
+| **SQLite**     | Float32 `BLOB` when `sqlite-vec` is loaded; JSON `TEXT` otherwise  | `vec0` virtual table  | Requires the `sqlite-vec` extension; falls back to JSON storage without it. Stored forms and read-back precision: [SQLite vector storage](/adapters/sqlite#vector-storage) |
 
 ::: warning SQLite vector search requires `sqlite-vec`
 SQLite supports vector search only when the [`sqlite-vec`](https://github.com/asg017/sqlite-vec) extension is loaded. Construct the driver with `new BetterSqlite3Driver(path, { vector: true })` and ensure the extension is installed.

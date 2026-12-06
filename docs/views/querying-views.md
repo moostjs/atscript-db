@@ -22,7 +22,7 @@ const view = db.getView(ActiveTask);
 
 `getView()` returns a cached instance — calling it again with the same type returns the same view. See [Setup](/guide/setup) for how to create a `DbSpace`.
 
-`getView()` throws — on every call — for a view the space refuses (since 0.1.205): a [`@db.view.writable`](./writable-views#the-row-rule) view whose rows are not one-to-one with its table's, or, on an adapter without native views, a view that is not a [projection view](./view-types#read-through-on-backends-without-native-views).
+`getView()` throws — on every call — for a view the space refuses: a [`@db.view.writable`](./writable-views#the-row-rule) view whose rows are not one-to-one with its table's, or, on an adapter without native views, a view that is not a [projection view](./view-types#read-through-on-backends-without-native-views).
 
 ## Read Operations
 
@@ -101,7 +101,7 @@ For the full query syntax, see [Queries & Filters](/api/queries).
 
 ## Performance: Unused Joins Are Skipped
 
-Since 0.1.153, a read of a managed view on MySQL, SQLite and MongoDB skips every `left` join it does not need. A `count()`, or a page that selects only entry-table columns, reads the entry table alone instead of probing every joined table for every row:
+A read of a managed view on MySQL, SQLite and MongoDB skips every `left` join it does not need. A `count()`, or a page that selects only entry-table columns, reads the entry table alone instead of probing every joined table for every row:
 
 ```typescript
 // vp_order_view joins customers, regions, products, notes, … — all `left`
@@ -115,11 +115,11 @@ await orders.findMany({ filter: {}, controls: { $select: ["id", "customerName"],
 The result is always the same as reading the stored view. A join is skipped only when **both** hold:
 
 1. **Nothing in the read uses it.** The read's `$select` (no `$select` = every column), filter, `$sort`, `$groupBy`, aggregates and `$having` name none of its columns — nor of a [computed column](./computed-columns) built on them, nor the ON clause of another join the read keeps, nor the view's `@db.view.filter`.
-2. **It can never add or remove rows.** It is a `left` join to a table — or, since 0.1.205, to a grouped view, whose `GROUP BY` fields act as its unique key — that matches at most one row:
+2. **It can never add or remove rows.** It is a `left` join to a table — or to a grouped view, whose `GROUP BY` fields act as its unique key — that matches at most one row:
    - a [first-row join](./#first-row-joins), or
    - an ON clause that is a plain `and` of `=` comparisons covering **every** field of the target's primary key or of one of its unique indexes (`@db.index.unique`). Each such field must be compared with a field of the same type and collation, or with a literal of its type. Extra conditions are fine — they only narrow the match.
 
-So these joins are **never** skipped: `inner` joins, joins whose ON uses `or` / `not`, joins on a non-unique column (or on part of a composite unique key), joins to a view other than a [grouped view](./aggregation-views) joined on every one of its `GROUP BY` fields (since 0.1.205 — it has one row per key). Grouped views (`@db.agg.*`), materialized views and external views are always read as stored. On MongoDB a unique key over an **optional** field does not count (its index is partial — a missing value would match many documents).
+So these joins are **never** skipped: `inner` joins, joins whose ON uses `or` / `not`, joins on a non-unique column (or on part of a composite unique key), joins to a view other than a [grouped view](./aggregation-views) joined on every one of its `GROUP BY` fields (it has one row per key). Grouped views (`@db.agg.*`), materialized views and external views are always read as stored. On MongoDB a unique key over an **optional** field does not count (its index is partial — a missing value would match many documents).
 
 Model the uniqueness you rely on. The decision is taken from the `.as` model, not from the database: a join on `code` is skippable only when `code` is declared `@db.index.unique` (and the index exists — run schema sync).
 
@@ -181,15 +181,15 @@ The same [URL query syntax](/http/query-syntax) applies — field filters, `$sor
 
 ### Value help through reference chains
 
-A view field is declared through its source column (`projectId: Task.projectId`), and the DB layer keeps that first hop — it is the column the view reads. Since 0.1.128 the `/meta` endpoint resolves the chain to its **terminal** field instead: when `Task.projectId: Project.id` carries `@db.rel.FK`, the view's `projectId` is serialized with `ref → Project.id` (shallow, `refDepth` stays `0.5`) and `db.rel.FK: true`, so the client value-help picker opens the projects endpoint rather than the tasks endpoint. Fields over plain columns keep their direct ref and gain no marker.
+A view field is declared through its source column (`projectId: Task.projectId`), and the DB layer keeps that first hop — it is the column the view reads. The `/meta` endpoint resolves the chain to its **terminal** field instead: when `Task.projectId: Project.id` carries `@db.rel.FK`, the view's `projectId` is serialized with `ref → Project.id` (shallow, `refDepth` stays `0.5`) and `db.rel.FK: true`, so the client value-help picker opens the projects endpoint rather than the tasks endpoint. Fields over plain columns keep their direct ref and gain no marker.
 
 ### Row actions on a view
 
-Since 0.1.147 a view controller can list its source table's row actions with `@DbActionsFrom(() => SourceController)` — the actions stay the source's, the view maps its rows to source ids. See [Actions on a View](/http/view-actions).
+A view controller can list its source table's row actions with `@DbActionsFrom(() => SourceController)` — the actions stay the source's, the view maps its rows to source ids. See [Actions on a View](/http/view-actions).
 
 ## Refreshing Materialized Views
 
-Since 0.1.205 a [materialized view](./view-types#materialized-views) on PostgreSQL holds the rows of its creation or its last refresh. Re-run its query with `refresh()`:
+A [materialized view](./view-types#materialized-views) on PostgreSQL holds the rows of its creation or its last refresh. Re-run its query with `refresh()`:
 
 ```typescript
 const stats = db.getView(OrderStats);

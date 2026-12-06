@@ -62,12 +62,14 @@ export default defineConfig({
 });
 ```
 
+`@atscript/db/plugin` loads the Atscript compiler (`@atscript/core`, which brings rolldown and its native binding). Import it only in `atscript.config.*` and other build-time code, never in server code. The adapters' `/plugin` entries and `@atscript/db/shared` (helpers for Atscript plugins) load it too. The runtime entries — `@atscript/db`, `@atscript/db/sync`, `@atscript/db/meta`, the adapters' main entries and `@atscript/moost-db` — never load it, so a bundled server does not pull in the compiler.
+
 ::: info Adapter-Specific Plugins
 PostgreSQL, MySQL, and MongoDB ship their own plugins for adapter-specific annotations:
 
-- **PostgreSQL**: `PostgresPlugin()` from `@atscript/db-postgres` — registers `@db.pg.*` annotations
-- **MySQL**: `MysqlPlugin()` from `@atscript/db-mysql` — registers `@db.mysql.*` annotations
-- **MongoDB**: `MongoPlugin()` from `@atscript/db-mongo` — registers `@db.mongo.*` annotations and the `mongo.objectId` primitive
+- **PostgreSQL**: `PostgresPlugin()` from `@atscript/db-postgres/plugin` — registers `@db.pg.*` annotations
+- **MySQL**: `MysqlPlugin()` from `@atscript/db-mysql/plugin` — registers `@db.mysql.*` annotations
+- **MongoDB**: `MongoPlugin()` from `@atscript/db-mongo/plugin` — registers `@db.mongo.*` annotations and the `mongo.objectId` primitive
 
 Add them alongside `dbPlugin()` if you use adapter-specific features.
 :::
@@ -98,7 +100,7 @@ export default defineConfig({
 import { defineConfig } from "@atscript/core";
 import ts from "@atscript/typescript";
 import { dbPlugin } from "@atscript/db/plugin";
-import { PostgresPlugin } from "@atscript/db-postgres";
+import { PostgresPlugin } from "@atscript/db-postgres/plugin";
 
 export default defineConfig({
   rootDir: "src",
@@ -115,7 +117,7 @@ export default defineConfig({
 import { defineConfig } from "@atscript/core";
 import ts from "@atscript/typescript";
 import { dbPlugin } from "@atscript/db/plugin";
-import { MongoPlugin } from "@atscript/db-mongo";
+import { MongoPlugin } from "@atscript/db-mongo/plugin";
 
 export default defineConfig({
   rootDir: "src",
@@ -132,7 +134,7 @@ export default defineConfig({
 import { defineConfig } from "@atscript/core";
 import ts from "@atscript/typescript";
 import { dbPlugin } from "@atscript/db/plugin";
-import { MysqlPlugin } from "@atscript/db-mysql";
+import { MysqlPlugin } from "@atscript/db-mysql/plugin";
 
 export default defineConfig({
   rootDir: "src",
@@ -242,7 +244,7 @@ const db = createAdapter(); // in-memory, no connection string
 
 ## Ownership and Closing the Space {#closing}
 
-A `DbSpace` closes only what it was handed. Adapters it creates through the factory are always its own; a driver or client you pass in through the factory stays yours unless you give the space an `onClose` hook (since 0.1.148):
+A `DbSpace` closes only what it was handed. Adapters it creates through the factory are always its own; a driver or client you pass in through the factory stays yours unless you give the space an `onClose` hook:
 
 ```typescript
 const driver = new PgDriver("postgresql://user@localhost:5432/mydb");

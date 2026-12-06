@@ -9,7 +9,7 @@ outline: deep
 Views are read-only computed datasets derived from one or more tables. Like tables, they are defined in `.as` files — but instead of full CRUD, views produce read-only query interfaces with joins, filters, and computed columns declared right in your schema.
 
 ::: tip A view as its table's read model
-Since 0.1.205 a view marked [`@db.view.writable`](./writable-views) is read through and written to its table — one HTTP endpoint answers view rows and takes table writes.
+A view marked [`@db.view.writable`](./writable-views) is read through and written to its table — one HTTP endpoint answers view rows and takes table writes.
 :::
 
 ## Marking an Interface as a View
@@ -40,7 +40,7 @@ An interface cannot be both `@db.table` and `@db.view` — it's one or the other
 
 ## Entry Table
 
-The `@db.view.for` annotation specifies the primary (entry) table for the view — or, since 0.1.141, another [view](#views-over-views). This is the source that drives the query — all joins are relative to it:
+The `@db.view.for` annotation specifies the primary (entry) table for the view — or another [view](#views-over-views). This is the source that drives the query — all joins are relative to it:
 
 ```atscript
 @db.view 'active_tasks'
@@ -56,7 +56,7 @@ Every managed view requires `@db.view.for`. Without it, the view is treated as [
 
 ## Thin Views — `extends` the Entry {#thin-views}
 
-Since 0.1.205 a managed view can `extends` its `@db.view.for` table instead of restating its columns: every field of the table becomes a field of the view, read from the table's own column under the same name. The view declares only what it adds:
+A managed view can `extends` its `@db.view.for` table instead of restating its columns: every field of the table becomes a field of the view, read from the table's own column under the same name. The view declares only what it adds:
 
 ```atscript
 @db.view 'task_rows'
@@ -75,7 +75,7 @@ A field the view inherits **is** the table's field:
 - **Its indexes stay the table's.** The view has no index or search index over an inherited field. A field the view declares itself keeps its own index annotations — for a search index on a view, where the engine searches the view.
 - Defaults, `@db.onUpdate.*` and the version marker do nothing on reads; a write through a [writable view](./writable-views) goes to the table, which applies them.
 
-An `annotate TaskRow { … }` block, or an `annotate TaskRow as TaskRowForm { … }` copy (since 0.1.208), may give an inherited field its own annotations (another `@meta.label`); the field stays the table's, and the table keeps its own label.
+An `annotate TaskRow { … }` block, or an `annotate TaskRow as TaskRowForm { … }` copy, may give an inherited field its own annotations (another `@meta.label`); the field stays the table's, and the table keeps its own label.
 
 **The table's interface-level annotations are not inherited.** `extends` brings fields; annotations written on the table itself — `@db.table`, `@db.space`, `@db.schema`, `@db.depth.limit`, `@meta.label` and the rest — belong to the table alone (Atscript's rule for every `extends`). A view over a table in a named space declares the space again, or it is a model of the default space — in the [model manifest](/sync/model-manifest) and in `@TableController`'s space binding:
 
@@ -96,7 +96,7 @@ A [writable view](./writable-views) must extend its table; [host-computed fields
 
 ## Joins
 
-Use `@db.view.joins` to bring in columns from other tables. Each join takes a target type, a condition written as a [query expression](/api/queries), and an optional kind (since 0.1.136):
+Use `@db.view.joins` to bring in columns from other tables. Each join takes a target type, a condition written as a [query expression](/api/queries), and an optional kind:
 
 ```atscript
 @db.view 'active_tasks'
@@ -120,7 +120,7 @@ The annotation is repeatable. Joins apply in declaration order, on every adapter
 
 Rules for joined fields (checked at compile time):
 
-- **A field read from a left-joined table must be optional** (`assigneeName?: User.name`) — unmatched rows carry `NULL`. `@db.agg.count` and `@db.agg.countDistinct` fields are exempt (they count `0`), and so, since 0.1.205, is a [conditional](./aggregations#conditional-aggregates) `@db.agg.sum` (it is `0` when no row matches); other `sum`/`avg`/`min`/`max` fields over a left-joined table are not.
+- **A field read from a left-joined table must be optional** (`assigneeName?: User.name`) — unmatched rows carry `NULL`. `@db.agg.count` and `@db.agg.countDistinct` fields are exempt (they count `0`), and so is a [conditional](./aggregations#conditional-aggregates) `@db.agg.sum` (it is `0` when no row matches); other `sum`/`avg`/`min`/`max` fields over a left-joined table are not.
 - **Chained joins.** A join condition may reference the entry table and any join declared **before** it — so you can walk `Order → Customer → Region`:
 
   ```atscript
@@ -143,13 +143,9 @@ Inside the backticks the VSCode extension completes, hovers and jumps to the fie
 `` `User.id = Task.assigneeId and User.status = 'active'` ``.
 :::
 
-::: info Upgrading to 0.1.136
-MongoDB used to keep unmatched documents for every join. Add `'left'` where you relied on that — see [Upgrading → 0.1.136](/guide/upgrading#v0-1-136).
-:::
-
 ### Join Aliases and Self-Joins
 
-Since 0.1.141 a view can join one table twice, or join its own entry table, through a **join alias**: a type alias of the table (or view) annotated with `@db.alias`. The alias is a scope name — inside the view it is addressed like any joined type, and its fields are read through it:
+A view can join one table twice, or join its own entry table, through a **join alias**: a type alias of the table (or view) annotated with `@db.alias`. The alias is a scope name — inside the view it is addressed like any joined type, and its fields are read through it:
 
 ```atscript
 @db.alias Employee
@@ -182,7 +178,7 @@ Rules (checked at compile time):
 
 ### First-Row Joins
 
-Since 0.1.147 a join can pick **one representative row**: pass an ordering as the 4th argument and, of the target rows matching the condition, only the first by that ordering joins. Every field read through the join comes from that same row — the classic "oldest open issue of each ticket":
+A join can pick **one representative row**: pass an ordering as the 4th argument and, of the target rows matching the condition, only the first by that ordering joins. Every field read through the join comes from that same row — the classic "oldest open issue of each ticket":
 
 ```atscript
 @db.alias Issue
@@ -223,7 +219,7 @@ To rank or combine values across fields (`openCount * 10 + overdueCount`), add [
 
 ## Views over Views
 
-Since 0.1.141 the entry (`@db.view.for`) and the join targets (`@db.view.joins`) may be **views** — managed views, or [external views](./view-types#external-views) that already exist in the database. A view over a view reads the upstream view's **own** columns: a field the upstream renamed with `@db.column`, flattened, extracted from JSON, or computed with `@db.agg.*` is a plain column of the downstream view.
+The entry (`@db.view.for`) and the join targets (`@db.view.joins`) may be **views** — managed views, or [external views](./view-types#external-views) that already exist in the database. A view over a view reads the upstream view's **own** columns: a field the upstream renamed with `@db.column`, flattened, extracted from JSON, or computed with `@db.agg.*` is a plain column of the downstream view.
 
 ```atscript
 @db.view 'city_counts'
@@ -257,7 +253,7 @@ export interface DeptSizes {
 - A view cannot read itself, directly or through other views (`View 'A' depends on itself: A → B → A`).
 - A filter on the downstream view runs after the upstream's `GROUP BY` — the database cannot push it into the aggregation.
 
-Schema sync creates views in dependency order and recreates a view whenever a view it reads is recreated (since 0.1.205 also when a table it reads is rebuilt) — see [What gets synced → Views that read views](/sync/what-gets-synced#views-that-read-views).
+Schema sync creates views in dependency order and recreates a view whenever a view it reads is recreated or a table it reads is rebuilt — see [What gets synced → Views that read views](/sync/what-gets-synced#views-that-read-views).
 
 ## View Filters
 
@@ -290,7 +286,7 @@ export interface ActiveUser {
 
 ## HAVING Clause
 
-The `@db.view.having` annotation adds a post-aggregation filter (SQL `HAVING` clause). It references the view's **own fields**, unqualified — never source table columns (a qualified `Order.amount` or an unknown field is a compile error since 0.1.141):
+The `@db.view.having` annotation adds a post-aggregation filter (SQL `HAVING` clause). It references the view's **own fields**, unqualified — never source table columns (a qualified `Order.amount` or an unknown field is a compile error):
 
 ```atscript
 @db.view 'category_stats'
@@ -327,7 +323,7 @@ export interface TaskSummary {
     assignee: User.name       // aliased — "assignee" maps to User.name
 
     @db.ignore
-    displayLabel?: string     // no column: excluded from CREATE VIEW (since 0.1.128)
+    displayLabel?: string     // no column: excluded from CREATE VIEW
 }
 ```
 
@@ -335,7 +331,7 @@ View fields name **logical** paths — `Task.title`, `User.address.city` — and
 
 ### What a field reads {#what-a-field-reads}
 
-Since 0.1.205 the compiler checks which column every field reads:
+The compiler checks which column every field reads:
 
 - **A chain ref reads the entry or a joined type.** `customerName: Customer.name` without `@db.view.joins Customer, …` would read a table that is not in the view's `FROM` clause: `Field "customerName" reads "Customer", which the view does not join — add @db.view.joins Customer, …`. The same view built at run time is refused when it is first used.
 - **A field without a chain ref reads the entry's field of the same name** — unless it is an aggregate, a `@db.compute` / `@db.compute.host` field or `@db.ignore`. When the entry has no such field it is an error (`Field "nosuch" reads "Task.nosuch", which does not exist — type it with a chain ref (…) or mark it @db.ignore`); when the primitive types differ it is a warning (`Field "title" is a number, but "Task.title" it reads is a string`).
@@ -344,18 +340,18 @@ A view field annotated with `@db.ignore` has no column anywhere — it is exclud
 
 ### Write-only and encrypted source fields
 
-Since 0.1.143 a view column inherits the read seals of the source field it reads, so a view never exposes a value differently from its table:
+A view column inherits the read seals of the source field it reads, so a view never exposes a value differently from its table:
 
-- **`@db.writeOnly`** — a view column over a write-only field, over a leaf of a write-only object, or aggregating one (`@db.agg.max "pin"`) is write-only on the view too. The HTTP view controller seals it out of every read and rejects filters / sorts on it, exactly as on the table (before 0.1.143 it was readable and filterable through the view).
+- **`@db.writeOnly`** — a view column over a write-only field, over a leaf of a write-only object, or aggregating one (`@db.agg.max "pin"`) is write-only on the view too. The HTTP view controller seals it out of every read and rejects filters / sorts on it, exactly as on the table.
 - **`@db.encrypted`** — a view column over an encrypted field reads the ciphertext column and is encrypted on the view: rows come back **decrypted** (the view needs the `DbSpace` `encryption` config, like the table), and filters / sorts on it are rejected with `ENC_FIELD_FILTER` / `ENC_FIELD_SORT`. An aggregate over an encrypted field fails at first use of the view (`ciphertext cannot be aggregated`) — the table refuses the same aggregate.
 
 The seals travel through [views over views](#views-over-views). No annotation is needed on the view field; `@db.writeOnly` stays an HTTP-layer contract (server code reading the view still sees the value).
 
-Since 0.1.162 the compiler applies the same seals: `@db.column.searchable` / `@db.index.fulltext` on a view field over a write-only source, and `@db.sort.nulls` on one over an encrypted source, are compile errors.
+The compiler applies the same seals: `@db.column.searchable` / `@db.index.fulltext` on a view field over a write-only source, and `@db.sort.nulls` on one over an encrypted source, are compile errors.
 
 ## Reading JSON Leaves
 
-Since 0.1.136 a view field can reference a primitive leaf **inside** a `@db.json` column. The view extracts it into a typed column you can filter, sort and group like any other:
+A view field can reference a primitive leaf **inside** a `@db.json` column. The view extracts it into a typed column you can filter, sort and group like any other:
 
 ```atscript
 @db.table 'users'
@@ -391,12 +387,12 @@ The leaf must be a `string`, `number` or `boolean` (checked at compile time). Th
 
 Values are never coerced — the string `"14"` is not a number, `1` is not `true`. Numbers are read as doubles, so integers beyond 2^53 lose precision.
 
-The same applies to a view field over a whole `@db.json` field of a primitive type (`score?: User.score`, where `score` is `@db.json` and `number`). Since 0.1.162 the view reads its typed value, so it returns `9` rather than the JSON text `'9'`, and it sorts and filters by that value. Earlier versions returned and sorted the raw JSON text. A view field that declares `@db.json` itself keeps the JSON column as is.
+The same applies to a view field over a whole `@db.json` field of a primitive type (`score?: User.score`, where `score` is `@db.json` and `number`). The view reads its typed value, so it returns `9` rather than the JSON text `'9'`, and it sorts and filters by that value. A view field that declares `@db.json` itself keeps the JSON column as is.
 
 The leaf works everywhere a view column does: in the `SELECT` list, as a `GROUP BY` dimension of an [aggregation view](./aggregation-views), as the source of `@db.agg.*`, and in `@db.view.having`. Join conditions and `@db.view.filter` can't read inside a JSON column — on SQL adapters sync fails with `JSON paths are not supported in view conditions`.
 
 ::: warning Not indexed
-An extracted column is computed per row when the view is read. Filters and sorts on it scan the source table; no index backs them. When the leaf needs an index, or you want it on the table itself, declare a [derived column](/api/storage#derived-columns) (`@db.column.derived`, since 0.1.141) on the table — a view can then read that column like any other.
+An extracted column is computed per row when the view is read. Filters and sorts on it scan the source table; no index backs them. When the leaf needs an index, or you want it on the table itself, declare a [derived column](/api/storage#derived-columns) (`@db.column.derived`) on the table — a view can then read that column like any other.
 :::
 
 **Per adapter:**

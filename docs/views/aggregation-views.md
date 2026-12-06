@@ -154,7 +154,7 @@ A `@db.view.filter` would drop the other rows for every column. A condition appl
 
 ## Ranking with Computed Columns
 
-Since 0.1.147 a [computed column](./computed-columns) combines aggregates into one sortable value, and a [first-row join](./#first-row-joins) adds fields of one representative row per entry — together a global work queue:
+A [computed column](./computed-columns) combines aggregates into one sortable value, and a [first-row join](./#first-row-joins) adds fields of one representative row per entry — together a global work queue:
 
 ```atscript
 @db.alias Issue

@@ -57,16 +57,16 @@ const sync = new SchemaSync(db, console);
 
 Options for both `syncSchema()` and `sync.run()`:
 
-| Option           | Type             | Default      | Description                                                                                                                                                 |
-| ---------------- | ---------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `force`          | `boolean`        | `false`      | Ignore hash check, always introspect the database                                                                                                           |
-| `safe`           | `boolean`        | `false`      | Skip destructive operations (column drops, table drops)                                                                                                     |
-| `podId`          | `string`         | Random UUID  | Identifier for distributed locking                                                                                                                          |
-| `lockTtlMs`      | `number`         | `30000`      | Lock time-to-live in milliseconds (auto-extended while sync runs)                                                                                           |
-| `waitTimeoutMs`  | `number`         | `60000`      | Max wait time for another pod's lock                                                                                                                        |
-| `pollIntervalMs` | `number`         | `500`        | Poll interval when waiting for lock release                                                                                                                 |
-| `logger`         | `TGenericLogger` | `NoopLogger` | Logger for sync progress and failures (see below)                                                                                                           |
-| `dataSteps`      | `TDataStep[]`    | —            | One-time data steps run after the DDL, or before the constraints with `phase: "beforeConstraints"` (since 0.1.165 / 0.1.168, see [Data steps](#data-steps)) |
+| Option           | Type             | Default      | Description                                                                                                                        |
+| ---------------- | ---------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `force`          | `boolean`        | `false`      | Ignore hash check, always introspect the database                                                                                  |
+| `safe`           | `boolean`        | `false`      | Skip destructive operations (column drops, table drops)                                                                            |
+| `podId`          | `string`         | Random UUID  | Identifier for distributed locking                                                                                                 |
+| `lockTtlMs`      | `number`         | `30000`      | Lock time-to-live in milliseconds (auto-extended while sync runs)                                                                  |
+| `waitTimeoutMs`  | `number`         | `60000`      | Max wait time for another pod's lock                                                                                               |
+| `pollIntervalMs` | `number`         | `500`        | Poll interval when waiting for lock release                                                                                        |
+| `logger`         | `TGenericLogger` | `NoopLogger` | Logger for sync progress and failures (see below)                                                                                  |
+| `dataSteps`      | `TDataStep[]`    | —            | One-time data steps run after the DDL, or before the constraints with `phase: "beforeConstraints"` (see [Data steps](#data-steps)) |
 
 The `plan()` method accepts only `force`, `safe` and `dataSteps`.
 
@@ -83,11 +83,11 @@ interface TSyncPlan {
   status: "up-to-date" | "changes-needed";
   schemaHash: string;
   entries: SyncEntry[];
-  pendingDataSteps?: string[]; // since 0.1.165, when dataSteps were passed
+  pendingDataSteps?: string[]; // when dataSteps were passed
 }
 ```
 
-When `status` is `'up-to-date'`, the entries still list all tables/views (normally `'in-sync'`) — useful for displaying a full schema overview. The `safe` option is honoured here too (since 0.1.128): a table or view that an earlier safe run retained shows as a pending `drop` unless `safe` is set.
+When `status` is `'up-to-date'`, the entries still list all tables/views (normally `'in-sync'`) — useful for displaying a full schema overview. The `safe` option is honoured here too: a table or view that an earlier safe run retained shows as a pending `drop` unless `safe` is set.
 
 ## TSyncResult
 
@@ -98,7 +98,7 @@ interface TSyncResult {
   status: "up-to-date" | "synced" | "failed" | "synced-by-peer" | "refused";
   schemaHash: string;
   entries: SyncEntry[];
-  // since 0.1.165, when dataSteps were passed; notes and failed since 0.1.175
+  // when dataSteps were passed
   dataSteps?: {
     ran: string[];
     pending: string[];
@@ -108,19 +108,19 @@ interface TSyncResult {
 }
 ```
 
-| Status             | Meaning                                                                                                                                                                                                                                                          |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `'up-to-date'`     | Schema hash matched, no sync needed                                                                                                                                                                                                                              |
-| `'synced'`         | This process applied changes, every entry landed                                                                                                                                                                                                                 |
-| `'failed'`         | This process ran the sync, but at least one entry is an `error` entry (its DDL failed, or a constraint the stored rows break was not created): the other entries are applied, the hash is withheld and the next sync retries (since 0.1.170; before, `'synced'`) |
-| `'synced-by-peer'` | Another process completed sync while this one was waiting for the lock (never for a `force` run)                                                                                                                                                                 |
-| `'refused'`        | Pre-flight refused the run (since 0.1.128): **no DDL ran**, nothing was persisted, the lock was released. `entries` is the full plan; refused entries are `error` entries with `refused: true`                                                                   |
+| Status             | Meaning                                                                                                                                                                                                                      |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'up-to-date'`     | Schema hash matched, no sync needed                                                                                                                                                                                          |
+| `'synced'`         | This process applied changes, every entry landed                                                                                                                                                                             |
+| `'failed'`         | This process ran the sync, but at least one entry is an `error` entry (its DDL failed, or a constraint the stored rows break was not created): the other entries are applied, the hash is withheld and the next sync retries |
+| `'synced-by-peer'` | Another process completed sync while this one was waiting for the lock (never for a `force` run)                                                                                                                             |
+| `'refused'`        | Pre-flight refused the run: **no DDL ran**, nothing was persisted, the lock was released. `entries` is the full plan; refused entries are `error` entries with `refused: true`                                               |
 
 `'failed'` and `'refused'` follow the `onError` policy like error entries do — `"warn"` (default) logs each refusal at error level and returns, `"throw"` throws after the lock is released, `"silent"` returns. `plan()` reports the same refusals with its status unchanged (`'changes-needed'`).
 
 ## Data steps {#data-steps}
 
-Schema sync changes structure only — it never backfills existing rows (a new `@db.default` applies to new rows). For a one-time data change that belongs to a schema change, pass it as a data step (since 0.1.165):
+Schema sync changes structure only — it never backfills existing rows (a new `@db.default` applies to new rows). For a one-time data change that belongs to a schema change, pass it as a data step:
 
 ```typescript
 await syncSchema(db, types, {
@@ -144,7 +144,7 @@ await syncSchema(db, types, {
 
 ### Step notes {#data-steps-notes}
 
-A step can return `{ note }` (since 0.1.175) to keep a short record of what it did — which rows it merged, which users it raised:
+A step can return `{ note }` to keep a short record of what it did — which rows it merged, which users it raised:
 
 ```typescript
 {
@@ -162,7 +162,7 @@ A step can return `{ note }` (since 0.1.175) to keep a short record of what it d
 
 ### Continue after a failed step {#data-steps-on-error}
 
-By default a failing step stops the run. With `onError: "warn"` (since 0.1.175) the sync logs the error and goes on with the next step:
+By default a failing step stops the run. With `onError: "warn"` the sync logs the error and goes on with the next step:
 
 ```typescript
 {
@@ -181,7 +181,7 @@ By default a failing step stops the run. With `onError: "warn"` (since 0.1.175) 
 
 ### Fix rows before a new constraint {#data-steps-before-constraints}
 
-A new `@db.index.unique` or `@db.rel.FK` cannot be created over rows that break it, and a default step runs after the DDL — too late to merge the duplicates first. Give the step `phase: "beforeConstraints"` (since 0.1.168):
+A new `@db.index.unique` or `@db.rel.FK` cannot be created over rows that break it, and a default step runs after the DDL — too late to merge the duplicates first. Give the step `phase: "beforeConstraints"`:
 
 ```typescript
 await syncSchema(db, types, {
@@ -205,7 +205,7 @@ await syncSchema(db, types, {
 
 ### Rewrite stored rows after a type change {#rewrite-rows}
 
-Tightening a type does not touch the rows already stored. Lower `@expect.maxLength` on a `@db.json` array from 50 to 20, and the old rows still hold 50 items: they read fine, but the next update of such a row fails validation. `rewriteRowsStep` (since 0.1.175) builds a data step that brings the stored rows in line:
+Tightening a type does not touch the rows already stored. Lower `@expect.maxLength` on a `@db.json` array from 50 to 20, and the old rows still hold 50 items: they read fine, but the next update of such a row fails validation. `rewriteRowsStep` builds a data step that brings the stored rows in line:
 
 ```typescript
 import { rewriteRowsStep, syncSchema } from "@atscript/db/sync";
@@ -242,7 +242,7 @@ interface SyncEntry {
   // Plan fields — what will change
   columnsToAdd: TDbFieldMeta[];
   columnsToRename: Array<{ from: string; to: string }>;
-  typeChanges: Array<{ column: string; fromType: string; toType: string; waitsFor?: string[] }>; // waitsFor (since 0.1.173): removed tables safe mode keeps that still reference the column — the change is skipped ('retype')
+  typeChanges: Array<{ column: string; fromType: string; toType: string; waitsFor?: string[] }>; // waitsFor: removed tables safe mode keeps that still reference the column — the change is skipped ('retype')
   nullableChanges: Array<{ column: string; toNullable: boolean }>;
   defaultChanges: Array<{ column: string; oldDefault?: string; newDefault?: string }>;
   columnsToDrop: string[];
@@ -259,25 +259,22 @@ interface SyncEntry {
   errors: string[];
   renamedFrom?: string;
 
-  // Since 0.1.128
-  pkChange?: { from: string[]; to: string[]; rebuild: boolean; populated?: boolean }; // primary-key field set change; rebuild=false when safe mode skipped it; populated=true when the table has rows (since 0.1.155)
+  pkChange?: { from: string[]; to: string[]; rebuild: boolean; populated?: boolean }; // primary-key field set change; rebuild=false when safe mode skipped it; populated=true when the table has rows
   dependsOn: string[]; // tables and views this entry's DDL waits for (FK parents / view sources / referencing children of a drop)
   dropGroup?: string[]; // set when a foreign-key cycle is dropped as one group
   refused: boolean; // this `error` entry is a pre-flight refusal — no DDL ran
   skipped: ReadonlyArray<
     "pk-rebuild" | "recreate" | "table-options" | "nullable-defaults" | "derived" | "retype"
-  >; // work safe mode skipped ('derived' since 0.1.141, 'retype' since 0.1.173)
+  >; // work safe mode skipped
   toInit(): TSyncEntryInit; // the init object, for deriving a modified copy
 
-  // Since 0.1.141
   derivedChanges: Array<{
     column: string;
     reason: "kind" | "expression" | "type";
     derived: boolean;
   }>; // derived-column rebuilds (drop + add)
-  cascadeFrom: string[]; // what the run rebuilds under this unchanged view, recreating it: upstream views, and (since 0.1.205) tables it drops / recreates / retypes a read column of
+  cascadeFrom: string[]; // what the run rebuilds under this unchanged view, recreating it: upstream views, and tables it drops / recreates / retypes a read column of
 
-  // Since 0.1.162
   definitionChanged: boolean; // a managed view whose own definition changed (the reason it is recreated)
   indexChanges: Array<{ name: string; action: "add" | "drop" | "rebuild" }>; // managed index work on an existing table: planned (plan) or done (run); empty for a created or recreated table
 
@@ -285,7 +282,7 @@ interface SyncEntry {
   destructive: boolean; // involves drops, type changes, recreation, or a primary-key rebuild
   hasChanges: boolean; // status is not 'in-sync' or 'error'
   hasErrors: boolean; // status is 'error' or errors array is non-empty
-  pending: boolean; // (since 0.1.128) desired work not applied — an `error` entry (not an external view) or non-empty `skipped`
+  pending: boolean; // desired work not applied — an `error` entry (not an external view) or non-empty `skipped`
 }
 ```
 
@@ -357,7 +354,7 @@ try {
 }
 ```
 
-Schema-level errors don't throw — they appear as entries with `status: 'error'` and populated `errors` arrays: rename conflicts, type changes without a sync method and, since 0.1.129, any DDL the engine refuses inside a table's step (`<phase> failed on <table>: …` — the run completes and the other tables are persisted; see [What triggers `error` status](./index.md#what-triggers-error-status)). What still rejects `run()` is what happens outside a table's DDL: lock problems, a connection failure, an error during discovery.
+Schema-level errors don't throw — they appear as entries with `status: 'error'` and populated `errors` arrays: rename conflicts, type changes without a sync method and any DDL the engine refuses inside a table's step (`<phase> failed on <table>: …` — the run completes and the other tables are persisted; see [What triggers `error` status](./index.md#what-triggers-error-status)). What still rejects `run()` is what happens outside a table's DDL: lock problems, a connection failure, an error during discovery.
 
 Error entries have retry semantics: the schema hash and the errored table's snapshot are **not** persisted, so the next `run()` (or application boot) attempts the same changes again instead of reporting `'up-to-date'` over a diverged schema. Once the underlying conflict is resolved (data cleaned up, annotation fixed), the retry converges and the hash settles:
 
@@ -385,7 +382,7 @@ for (const entry of plan.entries) {
 
 Pass a colour adapter (matching the `TSyncColors` shape — `green/red/cyan/yellow/bold/dim/underline`) as the second argument to control styling. Omit it for plain text output suitable for logs.
 
-A `'result'` entry with status `alter` lists every change the run applied. Since 0.1.162 that includes in-place type, nullability and default changes and foreign keys, which earlier releases recorded only on plan entries (or when safe mode skipped them):
+A `'result'` entry with status `alter` lists every change the run applied. That includes in-place type, nullability and default changes and foreign keys:
 
 ```
   ~ invoices — altered
@@ -398,7 +395,7 @@ An `alter` entry is never printed as `— in sync`. A foreign key that is only a
 
 ## Syncing a module namespace
 
-A compiled `.as` module exports more than its tables — helper interfaces, `@db.alias` types, plain type aliases. `isDbEntityType` (from `@atscript/db`, since 0.1.141) keeps only what a `DbSpace` accepts: types whose own declaration carries `@db.table`, `@db.view` or `@db.view.for`. A plain `export type Admin = User` is `User` itself (since `@atscript/typescript` 0.2), so it passes too; the sync lists and hashes each type once, however many export names it has. It turns a namespace into an inventory:
+A compiled `.as` module exports more than its tables — helper interfaces, `@db.alias` types, plain type aliases. `isDbEntityType` (from `@atscript/db`) keeps only what a `DbSpace` accepts: types whose own declaration carries `@db.table`, `@db.view` or `@db.view.for`. A plain `export type Admin = User` is `User` itself, so it passes too; the sync lists and hashes each type once, however many export names it has. It turns a namespace into an inventory:
 
 ```typescript
 import { isDbEntityType } from "@atscript/db";
@@ -413,12 +410,12 @@ A `@db.alias` type in the list is skipped by the sync itself; any other non-enti
 
 The `@atscript/db/sync` sub-entry exports the building blocks used by the CLI:
 
-| Export              | Purpose                                                                                                              |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `SchemaSync`        | Full sync class with `plan()` and `run()`                                                                            |
-| `SyncEntry`         | Plan/result entry with `print()` and computed flags                                                                  |
-| `syncSchema()`      | One-liner convenience: `new SchemaSync(db).run(types)`                                                               |
-| `rewriteRowsStep()` | A data step that rewrites stored rows when a type changes (since 0.1.175) — see [Rewrite stored rows](#rewrite-rows) |
+| Export              | Purpose                                                                                              |
+| ------------------- | ---------------------------------------------------------------------------------------------------- |
+| `SchemaSync`        | Full sync class with `plan()` and `run()`                                                            |
+| `SyncEntry`         | Plan/result entry with `print()` and computed flags                                                  |
+| `syncSchema()`      | One-liner convenience: `new SchemaSync(db).run(types)`                                               |
+| `rewriteRowsStep()` | A data step that rewrites stored rows when a type changes — see [Rewrite stored rows](#rewrite-rows) |
 
 Lower-level diff/snapshot helpers are also exported for building custom dashboards or sync UIs — consult the package source if you need them.
 

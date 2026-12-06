@@ -128,7 +128,7 @@ See [CRUD Endpoints](./crud) for detailed documentation of each endpoint.
 
 ### AsDbController over a Writable View (Combined) {#combined-controller}
 
-Since 0.1.205 `AsDbController` also binds to a [`@db.view.writable`](/views/writable-views) view — its table's read model. The same routes read through the view (join columns, computed and host-computed fields included) and write to the view's table:
+`AsDbController` also binds to a [`@db.view.writable`](/views/writable-views) view — its table's read model. The same routes read through the view (join columns, computed and host-computed fields included) and write to the view's table:
 
 ```typescript
 @TableController(TicketRow) // TicketRow extends Ticket, @db.view.writable
@@ -232,9 +232,9 @@ class TicketArchiveController extends AsDbController<typeof Ticket> {}
 - Two `@ImportController` sites for the same class can only be told apart by subclassing one of them.
 - Two `canonical: true` mounts on different routes are a conflict (a warning and no URL).
 - A model no controller serves in the app keeps the value from the schema.
-- A [writable view](./writable-views#value-help-into-the-table)'s controller is also a mount of the view's table (since 0.1.205). It is published for the table only when no controller serves the table itself; mark the table's own controller `canonical: false` to publish the read model instead.
+- A [writable view](./writable-views#value-help-into-the-table)'s controller is also a mount of the view's table. It is published for the table only when no controller serves the table itself; mark the table's own controller `canonical: false` to publish the read model instead.
 
-The value on the model's runtime metadata (`type.metadata["db.http.path"]`) mirrors the last app that published it; the wire (`/meta`) is always resolved for the app serving the request. A FOR_EVENT controller is published together with the app's singletons; an app whose readable controllers are all FOR_EVENT publishes on the first request to any readable controller or `/meta`. If you used an app-side `@MoostInit` hook to repair `db.http.path`, delete it (see [Upgrading](/guide/upgrading#v0-1-150)).
+The value on the model's runtime metadata (`type.metadata["db.http.path"]`) mirrors the last app that published it; the wire (`/meta`) is always resolved for the app serving the request. A FOR_EVENT controller is published together with the app's singletons; an app whose readable controllers are all FOR_EVENT publishes on the first request to any readable controller or `/meta`.
 
 ### Multiple Controllers
 
@@ -260,7 +260,7 @@ See [Setup](/guide/setup) for details on configuring `DbSpace`.
 
 ## Closing Spaces on Shutdown {#closing-spaces}
 
-`closeDbSpaces()` (since 0.1.148) closes every distinct space registered with `provideDbSpace()` — see [Closing the space](/guide/setup#closing) — and clears the registry. It is **not** hooked into `Moost.dispose()` automatically: the registry outlives app instances (under `@moostjs/vite` each hot reload disposes the old app while the next one reuses the registered space), so an automatic close would end the connection on every reload. Wire it into your shutdown path:
+`closeDbSpaces()` closes every distinct space registered with `provideDbSpace()` — see [Closing the space](/guide/setup#closing) — and clears the registry. It is **not** hooked into `Moost.dispose()` automatically: the registry outlives app instances (under `@moostjs/vite` each hot reload disposes the old app while the next one reuses the registered space), so an automatic close would end the connection on every reload. Wire it into your shutdown path:
 
 ```typescript
 import { closeDbSpaces } from "@atscript/moost-db";

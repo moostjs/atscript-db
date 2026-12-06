@@ -6,7 +6,7 @@ outline: deep
 
 <!--@include: ../_experimental-warning.md-->
 
-Group rows by the hour, day, week, month, quarter or year of a timestamp, in the time zone your users live in. A calendar bucket is a computed `$select` entry of a [grouped query](./aggregation): the database turns each timestamp into the local date its period starts on (for an hour, the local date and hour), and the query groups, sorts and filters by it. Available on every adapter since 0.1.132; `hour` since 0.1.147.
+Group rows by the hour, day, week, month, quarter or year of a timestamp, in the time zone your users live in. A calendar bucket is a computed `$select` entry of a [grouped query](./aggregation): the database turns each timestamp into the local date its period starts on (for an hour, the local date and hour), and the query groups, sorts and filters by it. Available on every adapter.
 
 ```typescript
 const weekly = await tickets.aggregate({
@@ -86,7 +86,7 @@ What follows from the contract:
 
 Result typing follows: the label is `string`, or `string | null` when the source field is optional.
 
-## Hour buckets (since 0.1.147) {#hour-buckets}
+## Hour buckets {#hour-buckets}
 
 An `hour` bucket is the hour on the clock in `$tz`, labelled `YYYY-MM-DDTHH:00`. It follows the same rule as `day` — an instant belongs to the period it falls in locally — so:
 
@@ -198,8 +198,6 @@ Don't filter on the label with `$having` to restrict the period — `$having` ru
 Programmatic calls throw `DbError` with these codes. The query rules and an unsupported unit report `path: "$select"` or `"$groupBy"` — for example `Calendar bucket "week" is not supported by this adapter`.
 
 The field rules ([which fields can be bucketed](#which-fields-can-be-bucketed)) report the field as `path` and give the same reason in both layers: programmatically `Cannot bucket "points" — not a timestamp field (declare it number.timestamp)`, over HTTP `Bucketing field "points" is not permitted — not a timestamp field (declare it number.timestamp).` The other reasons are `inside JSON-stored column "meta"`, `adapter cannot filter on this storage type`, `not a dimension` and `adapter has no calendar buckets` (the last one with `BUCKET_NOT_SUPPORTED`). Over HTTP an encrypted source gives the reason `field is @db.encrypted (ciphertext cannot be compared or ordered)`, and a `@db.writeOnly` source is refused before any of these with `Field "x" is @db.writeOnly and cannot be aggregated`.
-
-Changed in 0.1.133: programmatically, a strict-mode bucket source that is not a dimension used to throw `Field "x" is not a dimension` on path `$groupBy`, and an adapter without calendar buckets threw `Calendar bucket "day" is not supported by this adapter` on path `$select`. Over HTTP, a column that is neither a timestamp nor filterable by the adapter (a JSON or array column on SQL) used to report `adapter cannot filter on this storage type`; it now reports `not a timestamp field`.
 
 `BUCKET_TZ_UNAVAILABLE` is a server configuration problem, not a bad request: the zone name was valid, but the database could not convert to it. No adapter falls back to UTC or returns `null` labels silently.
 

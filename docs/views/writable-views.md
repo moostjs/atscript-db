@@ -6,7 +6,7 @@ outline: deep
 
 <!--@include: ../_experimental-warning.md-->
 
-Since 0.1.205 a managed view can be its table's **read model**: rows are read through the view — with its join columns, [computed columns](./computed-columns) and [host-computed fields](./host-computed) — and written to its `@db.view.for` table. Mark the view `@db.view.writable` and let it [`extends`](./#thin-views) the table:
+A managed view can be its table's **read model**: rows are read through the view — with its join columns, [computed columns](./computed-columns) and [host-computed fields](./host-computed) — and written to its `@db.view.for` table. Mark the view `@db.view.writable` and let it [`extends`](./#thin-views) the table:
 
 ```atscript
 import { User } from './user'
@@ -112,7 +112,7 @@ View "ticket_rows" cannot be its table's read model (@db.view.writable): the joi
 
 ## Typing
 
-The compiled view names its table: since `@atscript/typescript` 0.2.30 the generated class of a `@db.view.writable` view declares the type-only `static __write: typeof Ticket` (it does not exist at run time). The [HTTP client](/http/client#write-model) reads it — `Client<typeof TicketRow>` types its reads by the view and its writes by `Ticket`. A type that extends a writable view inherits the member, as it does the other generated statics.
+The compiled view names its table: the generated class of a `@db.view.writable` view declares the type-only `static __write: typeof Ticket` (it does not exist at run time). The [HTTP client](/http/client#write-model) reads it — `Client<typeof TicketRow>` types its reads by the view and its writes by `Ticket`. A type that extends a writable view inherits the member, as it does the other generated statics.
 
 ## Identity
 
@@ -129,7 +129,7 @@ A writable view's rows are its table's rows, so the view takes the table's ident
 | `viewEntryType(type)`              | The `@db.view.for` type of a managed view type; `undefined` for a table or an external view                                                                       |
 | `writableViewReadOnlyFields(type)` | The read-only fields of a `@db.view.writable` view type (an `annotate … as` copy: the view's) — the top-level fields it declares itself. Empty for any other type |
 
-`viewEntryType` and `writableViewReadOnlyFields` are exported from `@atscript/db`, and since 0.1.207 from the browser-safe `@atscript/db/meta` too — a client that holds the compiled view type can mark its own fields read-only without asking the server. A view has no write methods: write through `view.entryTable` (or `db.getTable(Ticket)`):
+`viewEntryType` and `writableViewReadOnlyFields` are exported from `@atscript/db` and from the browser-safe `@atscript/db/meta` — a client that holds the compiled view type can mark its own fields read-only without asking the server. A view has no write methods: write through `view.entryTable` (or `db.getTable(Ticket)`):
 
 ```typescript
 import { writableViewReadOnlyFields } from "@atscript/db";

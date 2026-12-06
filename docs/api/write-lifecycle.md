@@ -6,7 +6,7 @@ outline: deep
 
 <!--@include: ../_experimental-warning.md-->
 
-Since 0.1.213. Some fields are written in one kind of write only: an order type chosen when the order is created and never changed, an approver that is set later and never at creation. Mark them, and every write path enforces it:
+Some fields are written in one kind of write only: an order type chosen when the order is created and never changed, an approver that is set later and never at creation. Mark them, and every write path enforces it:
 
 ```atscript
 @db.table 'orders'
@@ -71,7 +71,7 @@ A form can show the entry at its field like a validation error. The mode applies
 - **Patch** — a `@db.writable.create` value is dropped (or refused): a plain value, a field operator (`$inc`, `$mul`, …) or an array operator (`$insert`, `$remove`, …) alike.
 - **Replace** — a `@db.writable.create` value is dropped (or refused), and the row keeps its stored value; a replace may leave the field out even when its type requires it. On a create-only object field every column of the object is kept.
 - **The key a patch finds its row by is no write.** `updateOne({ code: "A-1", title: "x" })` on a table whose unique key `code` is create-only finds the row by `code` and writes `title`. With the primary key in the payload, `code` is a write and is dropped (or refused). A replace always finds its row by the primary key.
-- **Nested writes** — a row a nested write inserts is checked before anything is written. A nested object of a `@db.rel.to` relation sets the foreign key it links by: on an insert, one linked by an update-only key is dropped (or refused at the key); on a replace, one linked by a create-only key may name only the row the stored key references (the related row sent back as read) — one naming another row is dropped (or refused at the key). The keys compare as the database compares them, as on a patch: under a case-insensitive collation an object naming `"ABC"` names the stored `"abc"` (since 0.1.214). The foreign key a nested patch or replace pins a `@db.rel.from` child to its parent by is no write. A nested insert sets it: a `@db.rel.from` relation whose foreign key is update-only takes no nested insert — `FIELD_NOT_WRITABLE` at the relation, in both modes.
+- **Nested writes** — a row a nested write inserts is checked before anything is written. A nested object of a `@db.rel.to` relation sets the foreign key it links by: on an insert, one linked by an update-only key is dropped (or refused at the key); on a replace, one linked by a create-only key may name only the row the stored key references (the related row sent back as read) — one naming another row is dropped (or refused at the key). The keys compare as the database compares them, as on a patch: under a case-insensitive collation an object naming `"ABC"` names the stored `"abc"`. The foreign key a nested patch or replace pins a `@db.rel.from` child to its parent by is no write. A nested insert sets it: a `@db.rel.from` relation whose foreign key is update-only takes no nested insert — `FIELD_NOT_WRITABLE` at the relation, in both modes.
 - **Server code** — a value a [write guard](/api/crud#write-guards) sets for a field the write may not set is dropped in both modes, never refused: a create-only one on a patch or replace, an update-only one on an insert, a nested object on a replace that names another row than its create-only key references. The caller's values are checked before the guard runs. Values a moost-db [`onWrite`](/http/customization#onwrite) hook returns are the request's: they follow `unwritable`.
 - **`validateRows`** checks rows as the write would: with `"reject"` a field the write may not set is reported with code `FIELD_NOT_WRITABLE`.
 
@@ -101,7 +101,7 @@ export annotate Order as OrderImport {
 
 ## Forms and `/meta`
 
-The [`/meta`](/http/crud#get-meta) type keeps both annotations on each field. To decide per form, read them with `writableIn(metadata, write)` from `@atscript/db/validator` (since 0.1.213): `false` when the field is `@db.writable.update` and `write` is `"insert"`, or `@db.writable.create` and `write` is `"update"` — render it read-only there and leave it out of the payload. `WRITABLE_KEYS` holds the two annotation names.
+The [`/meta`](/http/crud#get-meta) type keeps both annotations on each field. To decide per form, read them with `writableIn(metadata, write)` from `@atscript/db/validator`: `false` when the field is `@db.writable.update` and `write` is `"insert"`, or `@db.writable.create` and `write` is `"update"` — render it read-only there and leave it out of the payload. `WRITABLE_KEYS` holds the two annotation names.
 
 ```typescript
 import { writableIn } from "@atscript/db/validator";

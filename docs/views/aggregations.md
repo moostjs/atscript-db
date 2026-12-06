@@ -32,7 +32,7 @@ averageAmount: number
 
 Like `sum`, the field must be `number` or `decimal`.
 
-A view field aggregating a `decimal` source with `sum`, `avg`, `min` or `max` reads back as a decimal string, as precise as a [query-time decimal aggregate](/api/aggregation#decimal-aggregates): exact on PostgreSQL, MySQL and MongoDB, about 15 significant digits on SQLite. `min` / `max` compare by value. Since 0.1.207; before, MongoDB summed such a field to `0` and compared `min` / `max` as text.
+A view field aggregating a `decimal` source with `sum`, `avg`, `min` or `max` reads back as a decimal string, as precise as a [query-time decimal aggregate](/api/aggregation#decimal-aggregates): exact on PostgreSQL, MySQL and MongoDB, about 15 significant digits on SQLite. `min` / `max` compare by value.
 
 ### `@db.agg.count`
 
@@ -76,7 +76,7 @@ Accepts any comparable type. Annotate the result field with the source column's 
 
 ### `@db.agg.countDistinct`
 
-Counts the **distinct non-null** values of a source column — `COUNT(DISTINCT field)` (since 0.1.136):
+Counts the **distinct non-null** values of a source column — `COUNT(DISTINCT field)`:
 
 ```atscript
 @db.agg.countDistinct "customerId"
@@ -91,7 +91,7 @@ MySQL's default `*_ci` collations compare case-insensitively, so `'A'` and `'a'`
 
 ## Conditional Aggregates
 
-Every `@db.agg.*` takes an optional second argument: a query that selects the rows the aggregate reads (since 0.1.136). Rows that don't match are skipped by that aggregate only. The group itself, and the other aggregates in it, still see every row.
+Every `@db.agg.*` takes an optional second argument: a query that selects the rows the aggregate reads. Rows that don't match are skipped by that aggregate only. The group itself, and the other aggregates in it, still see every row.
 
 ```atscript
 @db.view 'city_sales'
@@ -130,12 +130,12 @@ On SQL, each one becomes `FN(CASE WHEN <condition> THEN <field> END)`. On MongoD
 | `@db.view.having` can filter on a conditional alias (`paidOrders > 0`).                                               | The SQL builder repeats the whole `CASE` expression in `HAVING`.                                |
 
 ::: tip Unconditional SUM over only nulls
-Without a condition, a group whose values are all null sums to `NULL` on every adapter — MongoDB views included since 0.1.209 (they answered `0` before). Use a conditional `sum` when you need `0`.
+Without a condition, a group whose values are all null sums to `NULL` on every adapter, MongoDB views included. Use a conditional `sum` when you need `0`.
 :::
 
 ## Derived Ratios
 
-There is no `sum(a) / count(*)` inside one annotation. Declare each aggregate as its own field and divide them in a [computed column](./computed-columns) (since 0.1.147): `` @db.compute `total / n` `` — division by zero is `NULL`, never an error.
+There is no `sum(a) / count(*)` inside one annotation. Declare each aggregate as its own field and divide them in a [computed column](./computed-columns): `` @db.compute `total / n` `` — division by zero is `NULL`, never an error.
 
 ## The GROUP BY Pattern
 
@@ -183,7 +183,7 @@ When **all** fields are aggregated (no plain fields), there is no `GROUP BY` —
 
 | Annotation              | Allowed field types                                                  | Validates at |
 | ----------------------- | -------------------------------------------------------------------- | ------------ |
-| `@db.agg.sum`           | `number`, `decimal`, `long` (since 0.1.209 — an exact sum)           | Compile time |
+| `@db.agg.sum`           | `number`, `decimal`, `long` (an exact sum)                           | Compile time |
 | `@db.agg.avg`           | `number`, `decimal` (declare the average of a `long` as a `decimal`) | Compile time |
 | `@db.agg.count`         | `number`                                                             | Compile time |
 | `@db.agg.countDistinct` | `number`                                                             | Compile time |
@@ -227,7 +227,7 @@ Add the ref field to `$groupBy` (`["status", "currency"]`) and the query proceed
 Each one takes an optional second argument, a query that makes it [conditional](#conditional-aggregates).
 
 ::: info Compiled metadata shape
-The compiled `db.agg.*` metadata is an object, `{ field?, condition? }`. Code that reads it directly must also accept the older shapes — see [Upgrading → 0.1.136](/guide/upgrading#v0-1-136).
+The compiled `db.agg.*` metadata is an object, `{ field?, condition? }`.
 :::
 
 ## Next Steps

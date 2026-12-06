@@ -20,7 +20,7 @@ Register the MongoDB plugin in your `atscript.config.mts` to enable `@db.mongo.*
 import { defineConfig } from "@atscript/core";
 import ts from "@atscript/typescript";
 import { dbPlugin } from "@atscript/db/plugin";
-import { MongoPlugin } from "@atscript/db-mongo";
+import { MongoPlugin } from "@atscript/db-mongo/plugin";
 
 export default defineConfig({
   plugins: [ts(), dbPlugin(), MongoPlugin()],
@@ -45,12 +45,12 @@ const db = new DbSpace(() => new MongoAdapter(mongoDb, client));
 
 The second constructor argument (`client`) enables transaction support. If you do not need transactions, `new MongoAdapter(mongoDb)` without the client is sufficient.
 
-The third argument takes adapter options (since 0.1.151); `createAdapter(uri, options)` accepts the same:
+The third argument takes adapter options; `createAdapter(uri, options)` accepts the same:
 
-| Option            | Default | Effect                                                                                                                                             |
-| ----------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `estimatedCount`  | `false` | `true` or a list of collection names — see [Estimated counts](#estimated-count)                                                                    |
-| `viewJoinPruning` | `true`  | `false` reads managed views as stored — see [unused joins are skipped](/views/querying-views#performance-unused-joins-are-skipped) (since 0.1.153) |
+| Option            | Default | Effect                                                                                                                             |
+| ----------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `estimatedCount`  | `false` | `true` or a list of collection names — see [Estimated counts](#estimated-count)                                                    |
+| `viewJoinPruning` | `true`  | `false` reads managed views as stored — see [unused joins are skipped](/views/querying-views#performance-unused-joins-are-skipped) |
 
 ::: tip Optional `mongodb` peer deps
 The `mongodb` driver declares several optional peers (e.g. `aws4` for `MONGODB-AWS`, `kerberos`, `mongodb-client-encryption`) that pnpm won't install for you. If you hit `MongoMissingDependencyError` in production but not locally, see the [mongodb optional dependencies docs](https://www.mongodb.com/docs/drivers/node/current/get-started/installation/) — this is upstream, not an atscript-db concern.
@@ -179,21 +179,21 @@ embedding: db.vector
 
 ## Field Types {#field-types}
 
-| Atscript type    | Stored as (BSON)                         | Read as                                                    |
-| ---------------- | ---------------------------------------- | ---------------------------------------------------------- |
-| `string`         | string                                   | string                                                     |
-| `number`         | int32 / double (as the driver writes it) | number                                                     |
-| `decimal`        | **Decimal128**                           | string — the Decimal128's text, its scale as written       |
-| `long`           | **Int64** (`Long`)                       | string — the integer's text                                |
-| `boolean`        | bool                                     | boolean                                                    |
-| `mongo.objectId` | ObjectId (top-level), hex string nested  | hex string                                                 |
-| `db.geoPoint`    | GeoJSON `Point`                          | `[lng, lat]` (a coordinate pair stored before still reads) |
-| arrays           | array                                    | array                                                      |
-| nested objects   | embedded document                        | object                                                     |
+| Atscript type    | Stored as (BSON)                         | Read as                                              |
+| ---------------- | ---------------------------------------- | ---------------------------------------------------- |
+| `string`         | string                                   | string                                               |
+| `number`         | int32 / double (as the driver writes it) | number                                               |
+| `decimal`        | **Decimal128**                           | string — the Decimal128's text, its scale as written |
+| `long`           | **Int64** (`Long`)                       | string — the integer's text                          |
+| `boolean`        | bool                                     | boolean                                              |
+| `mongo.objectId` | ObjectId (top-level), hex string nested  | hex string                                           |
+| `db.geoPoint`    | GeoJSON `Point`                          | `[lng, lat]` (a stored coordinate pair reads too)    |
+| arrays           | array                                    | array                                                |
+| nested objects   | embedded document                        | object                                               |
 
 ### Decimal128 and Int64 {#decimal128}
 
-Since 0.1.209 a [`decimal`](/api/tables#exact-numbers) is stored as a `Decimal128` and a [`long`](/api/tables#exact-numbers) as an Int64, so the server compares, sorts, groups, indexes and aggregates them **by value**: `"9" < "10"`, and `"1.0"` and `"1.00"` are one group and one unique key. In JS both stay strings.
+A [`decimal`](/api/tables#exact-numbers) is stored as a `Decimal128` and a [`long`](/api/tables#exact-numbers) as an Int64, so the server compares, sorts, groups, indexes and aggregates them **by value**: `"9" < "10"`, and `"1.0"` and `"1.00"` are one group and one unique key. In JS both stay strings.
 
 - **Written as given.** A decimal keeps its scale: `"12.50"` is stored and read as `"12.50"`. A long is its canonical integer text, stored exactly over the whole 64-bit range.
 - **Up to 34 significant digits.** That is the most a `Decimal128` holds. A decimal with more, in a write or in a filter, is refused with `INVALID_QUERY` (HTTP 400); it is never rounded.
@@ -205,27 +205,13 @@ Since 0.1.209 a [`decimal`](/api/tables#exact-numbers) is stored as a `Decimal12
 - **Indexes.** A unique index over an optional decimal or long field is partial on `$type: "number"`.
 - **`_id` cannot be a `long` or a `decimal`.** It must be a string, a number or `mongo.objectId`. Declare such a key as another `@meta.id` field next to `_id`; it gets a unique index, and `findById` resolves it.
 
-::: warning No data migration
-Before 0.1.209 a decimal was stored as its **text**, and the upgrade does not convert it. Old text still reads, and `sum` / `avg` still count it. Range filters, sorts, equality, groups and unique indexes skip or misorder it, because the server compares a string with a number by type, not by value.
-
-Convert each decimal field once. Use the [physical name](#renamed-fields) for a `@db.column` field, and a dotted path for a nested one:
-
-```js
-db.collection("prices").updateMany({ amount: { $type: "string" } }, [
-  { $set: { amount: { $toDecimal: "$amount" } } },
-]);
-```
-
-Then run schema sync **once with `--force`** (`run(types, { force: true })`). A unique index over an optional decimal field changes its partial filter from `$type: "string"` to `"number"`, and a regular sync does not see that change. Every managed view is recreated once as well (render revision 4).
-:::
-
 ## Primary Keys & \_id
 
 MongoDB always uses `_id` as the document primary key. The adapter enforces this regardless of your schema:
 
 - **Auto-injection** — `@db.mongo.collection` adds `_id: mongo.objectId` if not declared. The `_id` field is always non-optional.
 - **`_id` on the collection's own interface** — declare `_id` on the interface that carries `@db.mongo.collection`, not on a base type it `extends`: a base type that declares `_id` is refused with `Property "_id" already exists in parent "…" — override in extends is not allowed`. Its `_id` checks (type, not optional) run only when `@db.mongo.collection` is written on the interface itself, not at the top of an `annotate` block.
-- **Custom `@meta.id` fields** — Marking a non-`_id` field with `@meta.id` does not make it a MongoDB primary key. Instead, the adapter creates a unique index on it and registers it for fallback lookups.
+- **Custom `@meta.id` fields** — Marking a non-`_id` field with `@meta.id` does not make it a MongoDB primary key. Instead, the adapter creates a unique index on it and registers it for fallback lookups. Several such fields share one compound unique index (`__pk`): the combination is unique, not each field on its own.
 - **`findById` resolution** — First tries `_id`, then falls back to fields marked with `@meta.id`. So `findById(42)` works when `42` is an auto-incremented `id` field rather than an ObjectId.
 - **`prepareId()` conversion** — Automatically converts string IDs to `ObjectId` instances (for `mongo.objectId` fields) or to numbers (for numeric `_id` fields), so you can pass string values from URL parameters directly.
 
@@ -248,7 +234,7 @@ The `@db.default.increment` annotation enables auto-increment behavior for `numb
 id: number
 ```
 
-On a `long` field (since 0.1.209) the allocated value is stored as an Int64 and returned as its text (`insertedId: "1"`). The counter itself counts in JS numbers, so it starts past 2^53 − 1 only if you seed it there: a fresh counter whose field already holds a larger value is refused with `NOT_SUPPORTED`.
+On a `long` field the allocated value is stored as an Int64 and returned as its text (`insertedId: "1"`). The counter itself counts in JS numbers, so it starts past 2^53 − 1 only if you seed it there: a fresh counter whose field already holds a larger value is refused with `NOT_SUPPORTED`.
 
 The adapter uses an `__atscript_counters` collection for atomic sequence allocation via `findOneAndUpdate` with `$inc`. Each counter is keyed by `{collection}.{field}`.
 
@@ -291,21 +277,21 @@ const result = await users.findMany({
 });
 ```
 
-A `decimal`, `long` or `db.geoPoint` inside an embedded object is stored like a top-level one: `Decimal128`, Int64 or GeoJSON, at any depth (since 0.1.209). This covers writes, patches, filters and reads. Inside an array or a `@db.json` value it is stored as written. A nested `mongo.objectId` stays a hex string.
+A `decimal`, `long` or `db.geoPoint` inside an embedded object is stored like a top-level one: `Decimal128`, Int64 or GeoJSON, at any depth. This covers writes, patches, filters and reads. Inside an array or a `@db.json` value it is stored as written. A nested `mongo.objectId` stays a hex string.
 
 ::: tip
 The `@db.json` annotation does not change how MongoDB stores the object — there is no flattening to override. Its leaves are part of one JSON value, though: a `decimal` or `long` inside is stored as written (text), as on the other adapters.
 :::
 
-Dotted paths into `@db.json` objects and arrays of objects (`prefs.theme`, `items.sku`) are real query paths here: they are listed in `/meta.fields` and accepted by filters, `$sort`, `$select` and `$groupBy` (SQL adapters reject them with 400). The array / `@db.json` column itself is filterable (implicit `$in` on arrays) but **never sortable** — since 0.1.128 `$sort=tags` / `$sort=prefs` is rejected with 400 (`canSortField` vetoes array and JSON design types; min/max-element ordering is a footgun for generic sort headers), and `/meta` says `sortable: false`. Navigation descendants (`author.name`) are no longer listed in `/meta.fields` since 0.1.128 — load relations with `$with`.
+Dotted paths into `@db.json` objects and arrays of objects (`prefs.theme`, `items.sku`) are real query paths here: they are listed in `/meta.fields` and accepted by filters, `$sort`, `$select` and `$groupBy` (SQL adapters reject them with 400). The array / `@db.json` column itself is filterable (implicit `$in` on arrays) but **never sortable** — `$sort=tags` / `$sort=prefs` is rejected with 400 (`canSortField` vetoes array and JSON design types; min/max-element ordering is a footgun for generic sort headers), and `/meta` says `sortable: false`. Navigation descendants (`author.name`) are not listed in `/meta.fields` — load relations with `$with`.
 
-::: warning `$exists` ignores key presence since 0.1.132
-`$exists` means "the field holds a value" on every adapter, so a document storing `note: null` no longer matches `{ note: { $exists: true } }` — the adapter sends `{ note: { $ne: null } }` / `{ note: null }` instead of native `$exists`. Filters that counted a `null`-valued key as present now return different rows. See [Existence](/api/queries#existence).
+::: warning `$exists` ignores key presence
+`$exists` means "the field holds a value" on every adapter, so a document storing `note: null` does not match `{ note: { $exists: true } }` — the adapter sends `{ note: { $ne: null } }` / `{ note: null }` instead of native `$exists`. See [Existence](/api/queries#existence).
 :::
 
 ## Renamed Fields (`@db.column`) {#renamed-fields}
 
-A field renamed with `@db.column 'physical_name'` is addressed by its logical name everywhere. Since 0.1.132 that includes `$select` and `$sort` on `findMany` / `findOne` / `findManyWithCount` and their search, vector and geo variants, filters on dotted paths under a renamed object, and grouped queries (`$groupBy`, aggregate fields, `$sort`, `$having`). Up to 0.1.131 a renamed field was dropped from `$select`ed rows, silently ignored in `$sort`, and mapped to the wrong key in grouped queries.
+A field renamed with `@db.column 'physical_name'` is addressed by its logical name everywhere. That includes `$select` and `$sort` on `findMany` / `findOne` / `findManyWithCount` and their search, vector and geo variants, filters on dotted paths under a renamed object, and grouped queries (`$groupBy`, aggregate fields, `$sort`, `$having`).
 
 MongoDB renames **top-level** keys only:
 
@@ -323,13 +309,13 @@ address: {
 
 - A field under a renamed object is addressed at its stored path everywhere — filters, sorts, patches, `$inc` / `$mul` and indexes (`@db.index.*` on `profile.bio` indexes `prof.bio`).
 - A `@db.column` (and `@db.column.renamed`) on a nested field has no effect on MongoDB: the field is written, filtered, sorted, grouped, indexed and read by views at its logical path (`address.zip`). SQL adapters still flatten it to `address__zip_code`, so one model can serve both.
-- Changing or removing a nested `@db.column` is not a schema change on MongoDB — sync reports nothing. Upgrading from 0.1.136: see [Upgrading → 0.1.137](/guide/upgrading#v0-1-137).
+- Changing or removing a nested `@db.column` is not a schema change on MongoDB — sync reports nothing.
 
 ## Grouped Queries and Calendar Buckets {#calendar-buckets}
 
-A read whose `$sort` carries a [NULL placement](/api/queries#nulls) (since 0.1.153) runs as an aggregation pipeline instead of `find()`: a computed null flag per placed key, then `$sort`, then the flags are removed (`allowDiskUse` is set). The sort cannot use an index; a `$limit` keeps it a top-k sort. Reads without `$nulls`, or whose entries were dropped (required fields), still use `find()`.
+A read whose `$sort` carries a [NULL placement](/api/queries#nulls) runs as an aggregation pipeline instead of `find()`: a computed null flag per placed key, then `$sort`, then the flags are removed (`allowDiskUse` is set). The sort cannot use an index; a `$limit` keeps it a top-k sort. Reads without `$nulls`, or whose entries were dropped (required fields), still use `find()`.
 
-[Grouped queries](/api/aggregation) compile to a `$group` pipeline. Since 0.1.132 a `null` and a missing grouped value form one `null` group, as on the SQL adapters (earlier versions returned two groups). `sum` over a group with no non-null value is `null` here too (since 0.1.148; it was `0`).
+[Grouped queries](/api/aggregation) compile to a `$group` pipeline. A `null` and a missing grouped value form one `null` group, as on the SQL adapters. `sum` over a group with no non-null value is `null` here too.
 
 [Calendar buckets](/api/calendar-buckets) use `$dateToString`, `$dateToParts` and `$dateFromParts`, so they need **MongoDB 4.0 or later**. Zones come from the server's bundled time zone database; a zone it does not know fails with `BUCKET_TZ_UNAVAILABLE` (HTTP 501) — upgrade the server to get newer zone data.
 
@@ -337,7 +323,7 @@ A read whose `$sort` carries a [NULL placement](/api/queries#nulls) (since 0.1.1
 
 [Arithmetic and `first` / `last`](/api/aggregation#arithmetic-expressions) use `$toDouble` operands (MongoDB 4.0+). `first` / `last` put a `$sort` on `$rowOrder` plus the `_id` before `$group` and take `$first` / `$last` — the form that works from MongoDB 3.6. That `$sort` covers every matching document, so such a pipeline runs with `allowDiskUse`; index `(group key, $rowOrder fields…, _id)` to keep it cheap.
 
-A `sum` over a group with no non-null value is `null`, as in SQL (MongoDB's own `$sum` gives `0`; the pipeline counts the values next to the sum). That holds for a plain `sum` too, since 0.1.148.
+A `sum` over a group with no non-null value is `null`, as in SQL (MongoDB's own `$sum` gives `0`; the pipeline counts the values next to the sum). That holds for a plain `sum` too.
 
 ## Native Patch Pipelines
 
@@ -345,15 +331,15 @@ MongoDB uses aggregation pipelines for array patch operations instead of the rea
 
 - **`$insert`** — Append items to an array
 - **`$remove`** — Remove items matching a condition
-- **`$update`** — Update matching items in place (arrays with `@expect.array.key`; without key props it changes nothing, since 0.1.180)
+- **`$update`** — Update matching items in place (arrays with `@expect.array.key`; without key props it changes nothing)
 - **`$upsert`** — Update if exists, insert if not
 - **`$replace`** — Replace the entire array
 
-Operator items are passed to the pipeline as literals (since 0.1.180), so a string that starts with `$` is stored as it was sent, and the operators of one field apply in the [documented order](/api/update-patch#embedded-array-patches). In an array without `@expect.array.key`, an element equals an item whatever the order of its objects' properties, at any depth, as on the other adapters (since 0.1.182; before, the pipeline compared embedded documents in their stored property order). See [Keyless Object Arrays](/api/update-patch#keyless-object-arrays). This is transparent to your code — the same patch API works across all adapters, but MongoDB executes updates atomically on the server using `$concatArrays`, `$filter`, `$map`, and other aggregation operators.
+Operator items are passed to the pipeline as literals, so a string that starts with `$` is stored as it was sent, and the operators of one field apply in the [documented order](/api/update-patch#embedded-array-patches). In an array without `@expect.array.key`, an element equals an item whatever the order of its objects' properties, at any depth, as on the other adapters. See [Keyless Object Arrays](/api/update-patch#keyless-object-arrays). This is transparent to your code — the same patch API works across all adapters, but MongoDB executes updates atomically on the server using `$concatArrays`, `$filter`, `$map`, and other aggregation operators.
 
-[`updateMany` with `$insert`, `$upsert`, `$update` or `$remove`](/api/update-patch#array-ops-update-many) (since 0.1.182), or one that writes a field inside an embedded object — a `$replace` inside a nested object, a [merge-strategy object](/api/update-patch#merge-strategy) or a field operator in one (since 0.1.183; before, a plain `$set` threw `Cannot create field … in element {…: null}` on an object stored as `null`, and replaced the outer object of a [merge-strategy object inside a replaced one](/api/update-patch#merge-inside-a-replaced-object) whole), sends that pipeline in one `updateMany` statement, so every matching document is patched from its own stored values — per batch of matching `_id`s when the filter holds [relational predicates](#relational-predicates). A patch that sets nothing (an operator with an empty item list on a collection without a version column) returns the match count with `modifiedCount: 0`. Any other `updateMany` — a top-level `$replace` included, a plain set of the array — runs as a plain `updateMany` with `$set` / `$inc` / `$mul`.
+[`updateMany` with `$insert`, `$upsert`, `$update` or `$remove`](/api/update-patch#array-ops-update-many), or one that writes a field inside an embedded object — a `$replace` inside a nested object, a [merge-strategy object](/api/update-patch#merge-strategy) or a field operator in one, sends that pipeline in one `updateMany` statement, so every matching document is patched from its own stored values — per batch of matching `_id`s when the filter holds [relational predicates](#relational-predicates). A patch that sets nothing (an operator with an empty item list on a collection without a version column) returns the match count with `modifiedCount: 0`. Any other `updateMany` — a top-level `$replace` included, a plain set of the array — runs as a plain `updateMany` with `$set` / `$inc` / `$mul`.
 
-A patched `db.geoPoint`, top-level or nested, replaces the stored point whole, even a coordinate pair stored before (since 0.1.209; before, the patch changed nothing).
+A patched `db.geoPoint`, top-level or nested, replaces the stored point whole, a stored coordinate pair included.
 
 See [Patch Operations](/api/update-patch) for the full API.
 
@@ -369,19 +355,19 @@ Each lookup joins with an `$expr` `$eq` per key field, so an index on the relate
 
 A `$with` entry's `filter` and its controls (`$sort`, `$skip`, `$limit` — per parent row) are applied as pipeline stages within the `$lookup`. Nested lookups (relations of relations) are supported.
 
-Since 0.1.147 native loading matches the other adapters:
+Native loading matches the other adapters:
 
-- **Renamed fields work.** Lookups join on the stored names of `@db.column`-renamed foreign keys and related fields, and the sub-query's filter, `$sort` and `$select` use logical names like any other query. Loaded rows come back with logical names, decrypted, with ObjectIds as hex strings. Before, a renamed key loaded nothing.
+- **Renamed fields work.** Lookups join on the stored names of `@db.column`-renamed foreign keys and related fields, and the sub-query's filter, `$sort` and `$select` use logical names like any other query. Loaded rows come back with logical names, decrypted, with ObjectIds as hex strings.
 - **[`@db.rel.filter`](/relations/navigation#db-rel-filter) is applied.**
 - **Sub-queries are validated** like on the other adapters — an unknown field in a `$with` filter is a `DbError`, not an empty result — and may contain [relational predicates](#relational-predicates).
 - **A `null` or missing foreign key loads nothing** (`null` / `[]`), also against related documents whose key is `null` or missing.
-- **VIA:** `$sort`, `$skip`, `$limit` and `$select` apply per parent row (they applied per junction row), and composite junction keys work. Every adapter pages `$with` per parent row — see [Per-Relation Controls](/relations/loading#per-relation-controls).
+- **VIA:** `$sort`, `$skip`, `$limit` and `$select` apply per parent row, and composite junction keys work. Every adapter pages `$with` per parent row — see [Per-Relation Controls](/relations/loading#per-relation-controls).
 
 See [Relations](/relations/) for details.
 
 ## Relational Predicates {#relational-predicates}
 
-[`$some` / `$none` filters](/api/queries#relational-filters) (since 0.1.147) run as correlated `$lookup` stages, so a read whose filter holds one switches to an **aggregation pipeline** — `find`, `findOne`, `count`, `findManyWithCount`, grouped `aggregate()`, text, vector and geo search. Reads without a predicate keep their plain `find` / `countDocuments` path.
+[`$some` / `$none` filters](/api/queries#relational-filters) run as correlated `$lookup` stages, so a read whose filter holds one switches to an **aggregation pipeline** — `find`, `findOne`, `count`, `findManyWithCount`, grouped `aggregate()`, text, vector and geo search. Reads without a predicate keep their plain `find` / `countDocuments` path.
 
 - The predicate-free top-level conditions are `$match`ed **before** the lookups, so lookups run only for rows that survive them. Each lookup stops at the first related document.
 - `count` with a predicate is an aggregation with `$count` — slower than `countDocuments`.
@@ -452,9 +438,9 @@ const results = await articles.search("mongodb tutorial");
 
 MongoDB keeps **one** text index per collection, so a table may declare only one `@db.index.fulltext` name with text (string) members: a second one throws when the table metadata is built. Extra fulltext names that hold only integer members are fine and are addressable with `$index=<name>`.
 
-The term is handed to `$text`, so MongoDB's operators apply natively: a plain list of words matches **any** of them, `"a phrase"` matches the phrase, and `-word` excludes a word (a term made only of negations matches nothing). Results are ranked by `textScore`, which is not returned: a row carries no score field (since 0.1.185; before, rows carried it as `_score`). With `$rank: false` (since 0.1.175) no score is computed and rows come in `$sort`, else `_id`, order — see [Unranked search](/search/#unranked).
+The term is handed to `$text`, so MongoDB's operators apply natively: a plain list of words matches **any** of them, `"a phrase"` matches the phrase, and `-word` excludes a word (a term made only of negations matches nothing). Results are ranked by `textScore`, which is not returned: a row carries no score field. With `$rank: false` no score is computed and rows come in `$sort`, else `_id`, order — see [Unranked search](/search/#unranked).
 
-`@db.index.fulltext.language` (since 0.1.168) sets the text index's `default_language` (`english` when unset; `none` turns stemming and stop words off); changing it rebuilds the index on the next schema sync. The adapter sets no `language_override`; for documents in several languages see [Several languages](/search/#several-languages). `@db.index.fulltext.match "all"` splits each word on punctuation (`e-mail` → `e`, `mail`) and turns every piece into a phrase, so every word is required — phrases match as written, without stemming. See [Language and term matching](/search/#language-and-match).
+`@db.index.fulltext.language` sets the text index's `default_language` (`english` when unset; `none` turns stemming and stop words off); changing it rebuilds the index on the next schema sync. The adapter sets no `language_override`; for documents in several languages see [Several languages](/search/#several-languages). `@db.index.fulltext.match "all"` splits each word on punctuation (`e-mail` → `e`, `mail`) and turns every piece into a phrase, so every word is required — phrases match as written, without stemming. See [Language and term matching](/search/#language-and-match).
 
 **Integer members** are not part of the text index (it ignores numbers); the text index and its weights cover the string members only. When the whole search term is a whole number the stage becomes
 
@@ -466,7 +452,7 @@ The term is handed to `$text`, so MongoDB's operators apply natively: a plain li
 }
 ```
 
-MongoDB requires **every** `$or` branch next to `$text` to be index-backed (otherwise error 291), so an integer member must be [index-backed](/search/#integer-fields-exact-number-match) — schema validation enforces it. The `$type` guard lets an **optional** unique member's partial index (`{ f: { $type: "number" } }`) serve the equality. Without a `$sort`, the rows matched by exact number come first, then the text hits by score, as on the SQL adapters (since 0.1.186 — before, a row matched only by number came after the text hits). An index of integer members only has no text index; a term that is not a whole number then matches nothing.
+MongoDB requires **every** `$or` branch next to `$text` to be index-backed (otherwise error 291), so an integer member must be [index-backed](/search/#integer-fields-exact-number-match) — schema validation enforces it. The `$type` guard lets an **optional** unique member's partial index (`{ f: { $type: "number" } }`) serve the equality. Without a `$sort`, the rows matched by exact number come first, then the text hits by score, as on the SQL adapters. An index of integer members only has no text index; a term that is not a whole number then matches nothing.
 
 <a id="integer-member-in-array"></a>An integer member **inside an array of objects** (`items.refNo`, backed by an index whose first field is `items.refNo`) is accepted on MongoDB; the SQL adapters refuse that schema. A whole-number term matches a document when any item of the array holds the number. Such a document is **not** part of the exact-number group: without a `$sort` it is ordered by its text score like any text hit, and a document matched only through the array comes after all text hits, in `_id` order. Keep the number in a top-level or nested-object field when exact matches must come first, or pass a `$sort`.
 
@@ -484,7 +470,7 @@ An integer member of an `@db.index.fulltext` is searched with an Atlas `equals` 
 
 ### Dynamic Atlas Search
 
-`@db.mongo.search.dynamic` auto-indexes every string field in the collection. Because that would include ciphertext, it is refused on a collection with any [`@db.encrypted`](/api/encryption) field (since 0.1.162) — use a static index with explicit `@db.mongo.search.text` fields there:
+`@db.mongo.search.dynamic` auto-indexes every string field in the collection. Because that would include ciphertext, it is refused on a collection with any [`@db.encrypted`](/api/encryption) field — use a static index with explicit `@db.mongo.search.text` fields there:
 
 ```atscript
 @db.table 'products'
@@ -544,7 +530,7 @@ Arguments for `@db.mongo.search.static`:
 
 Each `@db.mongo.search.text` field can use a different analyzer while belonging to the same named index.
 
-<a id="atlas-string-fields"></a>`@db.mongo.search.text` and `@db.mongo.search.autocomplete` need a field whose declared type holds only strings: `string` or a string primitive (`string.email`), string literals (`'low' | 'high'`), `string | null`, an optional string, or an array of those. A string field inside a nested object or an array of objects counts the same way. On any other field — a number, a decimal, a boolean, an object, `unknown`, a `mongo.objectId`, a union with a non-string member — the annotation is a compile error, shown in your editor, also when it is written in an `annotate` block (since 0.1.188). To search an integer by exact number, list it in [`@db.index.fulltext`](#integer-members-in-atlas) instead; for text search, annotate a string field.
+<a id="atlas-string-fields"></a>`@db.mongo.search.text` and `@db.mongo.search.autocomplete` need a field whose declared type holds only strings: `string` or a string primitive (`string.email`), string literals (`'low' | 'high'`), `string | null`, an optional string, or an array of those. A string field inside a nested object or an array of objects counts the same way. On any other field — a number, a decimal, a boolean, an object, `unknown`, a `mongo.objectId`, a union with a non-string member — the annotation is a compile error, shown in your editor, also when it is written in an `annotate` block. To search an integer by exact number, list it in [`@db.index.fulltext`](#integer-members-in-atlas) instead; for text search, annotate a string field.
 
 ### Autocomplete & Typeahead
 
@@ -628,10 +614,10 @@ Atlas Search uses Apache Lucene analyzers. Any analyzer name is accepted; the ed
 | `lucene.spanish`    | Spanish stemming and stop words                           |
 | `lucene.russian`    | Russian stemming and stop words                           |
 
-An analyzer Atlas does not know fails the schema sync: the search index Atlas refuses becomes a sync error (since 0.1.170 — before, every search-index failure was skipped silently). On a server without Atlas Search (a standalone `mongod`) the search indexes are still skipped.
+An analyzer Atlas does not know fails the schema sync: the search index Atlas refuses becomes a sync error. On a server without Atlas Search (a standalone `mongod`) the search indexes are still skipped.
 
 ::: warning Search-index limit on free and shared clusters
-Atlas free and shared clusters cap the number of Atlas Search and Vector Search indexes (3 on a free cluster). A create beyond the cap is refused by Atlas, so since 0.1.170 the sync reports `status: "failed"` with an error entry — and keeps retrying it, because the schema hash is not stored — until an index is removed or the cluster is upgraded.
+Atlas free and shared clusters cap the number of Atlas Search and Vector Search indexes (3 on a free cluster). A create beyond the cap is refused by Atlas, so the sync reports `status: "failed"` with an error entry — and keeps retrying it, because the schema hash is not stored — until an index is removed or the cluster is upgraded.
 :::
 
 See the [MongoDB Atlas docs](https://www.mongodb.com/docs/atlas/atlas-search/analyzers/) for descriptions and tokenization rules.
@@ -666,7 +652,7 @@ const { data, count } = await table.searchWithCount("query", {
 const results = await table.search("query", {}, "product_search");
 ```
 
-`searchWithCount` on an Atlas Search index with **no filter** reads the page directly and takes the total from the search metadata (`$searchMeta` with `count: { type: "total" }`), so only the page's documents are fetched (since 0.1.151). With a filter, a classic text index or a vector index, the rows and the total come from one `$facet` over every match. A plain `findManyWithCount` without relational predicates runs a `find` plus a `countDocuments` (concurrently; one after the other inside a transaction).
+`searchWithCount` on an Atlas Search index with **no filter** reads the page directly and takes the total from the search metadata (`$searchMeta` with `count: { type: "total" }`), so only the page's documents are fetched. With a filter, a classic text index or a vector index, the rows and the total come from one `$facet` over every match. A plain `findManyWithCount` without relational predicates runs a `find` plus a `countDocuments` (concurrently; one after the other inside a transaction).
 
 Running your own `$search` pipeline with the raw MongoDB driver instead of `table.search()`? You must pass the **physical** index name (`atscript__search_text__product_search`), not the logical annotation name — see [Physical index names (raw-driver `$search`)](#physical-index-names-raw-driver-search).
 
@@ -684,7 +670,7 @@ category: string
 
 The adapter builds `$vectorSearch` aggregation pipelines from your schema. No subclassing or callbacks needed — pass a pre-computed embedding vector directly to `vectorSearch()`.
 
-Each row carries `$score`, the Atlas `vectorSearchScore` from `0` to `1` (higher = closer), with or without a threshold and whatever the `$select` (since 0.1.183; the SQL adapters return the same scale). Before 0.1.184, when a threshold applied, rows also carried the same value as `_score`. See [Result fields](/search/vector-search#result-fields).
+Each row carries `$score`, the Atlas `vectorSearchScore` from `0` to `1` (higher = closer), with or without a threshold and whatever the `$select` (the SQL adapters return the same scale). See [Result fields](/search/vector-search#result-fields).
 
 See [Vector Search](/search/vector-search) for the full annotation reference, programmatic API, and HTTP access.
 
@@ -715,7 +701,7 @@ export interface LogEntry {
 }
 ```
 
-The first argument is the maximum size in bytes (10 MB above), and the optional second argument is the maximum number of documents (10,000 above). Changing cap size requires collection recreation. Use `@db.sync.method 'recreate'` to preserve data — sync creates a temporary collection (`<name>__tmp_<timestamp>`) with the new options, copies the documents into it server-side via `$merge`, then swaps it in with one atomic `renameCollection` (`dropTarget`). Since 0.1.139 the original is untouched until that swap: a failed step drops the temporary collection and the original keeps its documents and options. Before, the original was dropped first, and a failure could leave the documents only in the temporary collection. Use `@db.sync.method 'drop'` if data loss is acceptable (the collection is dropped and recreated empty).
+The first argument is the maximum size in bytes (10 MB above), and the optional second argument is the maximum number of documents (10,000 above). Changing cap size requires collection recreation. Use `@db.sync.method 'recreate'` to preserve data — sync creates a temporary collection (`<name>__tmp_<timestamp>`) with the new options, copies the documents into it server-side via `$merge`, then swaps it in with one atomic `renameCollection` (`dropTarget`). The original is untouched until that swap: a failed step drops the temporary collection and the original keeps its documents and options. Use `@db.sync.method 'drop'` if data loss is acceptable (the collection is dropped and recreated empty).
 
 ::: warning
 Capped collections do not support document deletion or updates that increase document size. They are append-only by design.
@@ -723,11 +709,11 @@ Capped collections do not support document deletion or updates that increase doc
 
 ## Transactions
 
-MongoDB transactions require a replica-set member, mongos or load balancer; this also holds over `directConnection=true` (since 0.1.164). The adapter reads it from the server once per client. On a standalone `mongod`, or an adapter created without a `MongoClient`, the adapter skips transactional wrapping — operations run normally without guarantees. See [Transactions](/api/transactions#adapter-behavior) for usage and behavioral details.
+MongoDB transactions require a replica-set member, mongos or load balancer; this also holds over `directConnection=true`. The adapter reads it from the server once per client. If the server cannot be reached for that check, `withTransaction` fails with the connection error rather than running without a transaction, and the check is retried on the next call. On a standalone `mongod`, or an adapter created without a `MongoClient`, the adapter skips transactional wrapping — operations run normally without guarantees. See [Transactions](/api/transactions#adapter-behavior) for usage and behavioral details.
 
-The driver's `session.withTransaction()` retries transient failures itself: it re-runs your callback on a `TransientTransactionError` (a write conflict, for example), so keep the callback idempotent, and repeats the commit on an `UnknownTransactionCommitResult`. When those retries run out, the adapter throws the retryable `DbError("SERIALIZATION_FAILURE")` with the driver error as `cause` (since 0.1.175; before, the raw `MongoServerError` escaped). See [Retrying](/api/transactions#retrying).
+The driver's `session.withTransaction()` retries transient failures itself: it re-runs your callback on a `TransientTransactionError` (a write conflict, for example), so keep the callback idempotent, and repeats the commit on an `UnknownTransactionCommitResult`. When those retries run out, the adapter throws the retryable `DbError("SERIALIZATION_FAILURE")` with the driver error as `cause`. See [Retrying](/api/transactions#retrying).
 
-Row-locking reads (`{ lock: 'update' }`) throw `DbError("LOCK_NOT_SUPPORTED")` (since 0.1.162). Use `$cas` / `withOptimisticRetry` instead; the transaction's write-conflict retry already makes "read X, then write X" safe. `withTransaction(fn, { isolation })` accepts `'read committed'` and `'repeatable read'`, which the transaction's snapshot satisfies. `'serializable'`, and any level where no transaction is opened (standalone server, or no `MongoClient`), throws `ISOLATION_NOT_SUPPORTED`. A nested `withTransaction` checks its level only with [`join: 'same'`](/api/transactions#join) (since 0.1.177), which requires the outermost call to have asked for exactly that level. With the default it joins without a check. See [Locking reads](/api/transactions#locking-reads).
+Row-locking reads (`{ lock: 'update' }`) throw `DbError("LOCK_NOT_SUPPORTED")`. Use `$cas` / `withOptimisticRetry` instead; the transaction's write-conflict retry already makes "read X, then write X" safe. `withTransaction(fn, { isolation })` accepts `'read committed'` and `'repeatable read'`, which the transaction's snapshot satisfies. `'serializable'`, and any level where no transaction is opened (standalone server, or no `MongoClient`), throws `ISOLATION_NOT_SUPPORTED`. A nested `withTransaction` checks its level only with [`join: 'same'`](/api/transactions#join), which requires the outermost call to have asked for exactly that level. With the default it joins without a check. See [Locking reads](/api/transactions#locking-reads).
 
 ## Schema Sync Notes
 
@@ -736,11 +722,11 @@ MongoDB uses **snapshot-based** schema sync (Path B — no column introspection)
 - Collections are created on demand when first accessed
 - Schema sync creates and manages **indexes only** — there are no column-level migrations
 - Capped collection option drift (size/max changes) is detected and flagged
-- **Indexes follow the fields' collation** (since 0.1.151). A plain or unique index over a `@db.column.collate 'nocase'` field is built with collation `{ locale: "en", strength: 2 }`, over a `'unicode'` field with `strength: 1` (`'unicode'` wins in a compound index) — the collation a read filtering on that field passes, so the read uses the index. A collated **unique** index enforces uniqueness under that collation: with `'nocase'`, `"Ann@x"` and `"ann@x"` conflict. In a compound index the one collation applies to every string field in it, so a byte-wise field in a unique index with a `'nocase'` field is compared case-insensitively too. Sync compares the existing index's collation and drops and recreates the index when it differs; an index that inherited the collection's default collation counts as byte-wise. Before replacing a unique index, sync checks the data against the new one: if existing documents would conflict, it keeps the current index and reports the duplicate key. Text and `2dsphere` indexes stay byte-wise.
+- **Indexes follow the fields' collation**. A plain or unique index over a `@db.column.collate 'nocase'` field is built with collation `{ locale: "en", strength: 2 }`, over a `'unicode'` field with `strength: 1` (`'unicode'` wins in a compound index) — the collation a read filtering on that field passes, so the read uses the index. A collated **unique** index enforces uniqueness under that collation: with `'nocase'`, `"Ann@x"` and `"ann@x"` conflict. In a compound index the one collation applies to every string field in it, so a byte-wise field in a unique index with a `'nocase'` field is compared case-insensitively too. Sync compares the existing index's collation and drops and recreates the index when it differs; an index that inherited the collection's default collation counts as byte-wise. Before replacing a unique index, sync checks the data against the new one: if existing documents would conflict, it keeps the current index and reports the duplicate key. Text and `2dsphere` indexes stay byte-wise.
 - Standard indexes use the `atscript__` prefix so sync only touches managed indexes
 - Atlas Search indexes are managed separately from standard MongoDB indexes
-- **Unique indexes over optional fields are partial.** A `@db.index.unique` that includes an optional field gets a `partialFilterExpression` restricting it to documents where the optional field is present — so many documents may lack the field while present values stay unique, matching SQL's `NULLS DISTINCT` behavior. Changing a field's optionality changes the filter, which drops and recreates the index on the next sync.
-- **Derived columns store nothing.** A [`@db.column.derived`](/api/storage#derived-columns) field (since 0.1.141) has no document key of its own: filters, sorts, projections, `$groupBy` and indexes address its source path (`payload.customer.id`, `@db.column` renames applied), reads copy the value as stored (no type guard — a value of another type written outside atscript-db passes through, a missing leaf reads as `null`), and sync never `$unset`s or backfills the source leaf; only the index over the source path is managed.
+- **Unique indexes over optional fields are partial.** A `@db.index.unique` that includes a field that can be absent or `null` — optional, `T | null`, or inside an optional or `| null` object — gets a `partialFilterExpression` restricting it to documents where the optional field is present — so many documents may lack the field while present values stay unique, matching SQL's `NULLS DISTINCT` behavior. Changing a field's optionality changes the filter, which drops and recreates the index on the next sync.
+- **Derived columns store nothing.** A [`@db.column.derived`](/api/storage#derived-columns) field has no document key of its own: filters, sorts, projections, `$groupBy` and indexes address its source path (`payload.customer.id`, `@db.column` renames applied), reads copy the value as stored (no type guard — a value of another type written outside atscript-db passes through, a missing leaf reads as `null`), and sync never `$unset`s or backfills the source leaf; only the index over the source path is managed.
 
 See [Schema Sync](../sync/) for the full sync workflow.
 
@@ -809,10 +795,9 @@ Null semantics follow SQL:
 - A view field whose source may be missing — a left-joined table, an optional field, a leaf inside a `@db.json` field — is projected as `{ $ifNull: [source, null] }`, so it reads back as `null`. Every other field stays a plain path, so a filter or sort on the view can still use the source collection's indexes.
 - `matches` is not supported in join conditions (`$regexMatch` needs MongoDB 4.2); it still works in `@db.view.filter`, which is a regular `$match`.
 - `@db.view.filter` and `@db.view.having` use [query](../api/queries) semantics: `!=` also matches documents where the field is null or missing, `exists` means "holds a value" (a stored `null` counts as absent), `not exists` its negation, and `matches` accepts `/pattern/flags`.
-- A field-to-field comparison in `@db.view.filter` / `@db.view.having` (`` `Item.qty > Item.cap` ``, any of `=`, `!=`, `<`, `<=`, `>`, `>=`) is false when either field is null or missing, as on SQL and in join conditions (since 0.1.137; before, a missing field compared below every value, so `7 > missing` matched).
-- Aggregates: `sum` over a group with no non-null value is `null`, as on SQL (since 0.1.209 in views; grouped queries since 0.1.148). A conditional `sum` over no matching row stays `0`, as SQL's `COALESCE(…, 0)`.
+- A field-to-field comparison in `@db.view.filter` / `@db.view.having` (`` `Item.qty > Item.cap` ``, any of `=`, `!=`, `<`, `<=`, `>`, `>=`) is false when either field is null or missing, as on SQL and in join conditions.
+- Aggregates: `sum` over a group with no non-null value is `null`, as on SQL. A conditional `sum` over no matching row stays `0`, as SQL's `COALESCE(…, 0)`.
 - A decimal or long source keeps its `Decimal128` / Int64 value in the view; `sum` / `avg` of one is exact, and a view field declared `number` over one reads a double. A literal compared with a decimal or long field in `@db.view.filter`, `@db.view.having`, a conditional aggregate or a join condition is a `Decimal128` (`` `amount >= 0.1` `` means the decimal 0.1, not the double just above it). See [Decimal128 and Int64](#decimal128).
-- Since 0.1.209 every managed view has render revision 4, so a sync recreates each view once after the upgrade.
 
 ::: tip Indexes
 The pipeline `$lookup` form can't use an index on MongoDB before 5.0. Keep the join field required and the condition a single `=` when the joined collection is large.
@@ -820,7 +805,7 @@ The pipeline `$lookup` form can't use an index on MongoDB before 5.0. Keep the j
 
 ### First-row joins and computed columns
 
-Since 0.1.147 a [first-row join](/views/#first-row-joins) always uses the pipeline `$lookup` form, followed by `{ $sort: { <order keys>, <primary key>: 1 } }` and `{ $limit: 1 }` (MongoDB 3.6+). BSON order puts `null` and missing values first, so `NULL` is the smallest order key, as on the SQL adapters.
+A [first-row join](/views/#first-row-joins) always uses the pipeline `$lookup` form, followed by `{ $sort: { <order keys>, <primary key>: 1 } }` and `{ $limit: 1 }` (MongoDB 3.6+). BSON order puts `null` and missing values first, so `NULL` is the smallest order key, as on the SQL adapters.
 
 [Computed columns](/views/computed-columns) render as `$add` / `$subtract` / `$multiply`; `/` is `{ $cond: [{ $eq: [divisor, 0] }, null, { $divide: [...] }] }` (a plain `$divide` by zero is an error), unary minus `$multiply` by `-1`, and `coalesce` nested two-argument `$ifNull` (the multi-argument form needs 5.0). Every field and literal leaf is cast with `$toDouble` (MongoDB 4.0+), so values are doubles as on the SQL adapters. Without the cast, int/long arithmetic would stay exact past 2^53 where SQL rounds. In a grouped view they are evaluated in an `$addFields` after `$group` (before `@db.view.having`).
 
@@ -828,7 +813,7 @@ Since 0.1.147 a [first-row join](/views/#first-row-joins) always uses the pipeli
 
 `insertMany(rows, { onConflict: "ignore" })` ([CRUD](/api/crud#insert-ignore)) depends on whether a transaction is active.
 
-- **Outside a transaction** (a standalone server; since 0.1.216 also a one-document call outside `withTransaction` with no `guard` / `check`, no nested data and no foreign keys on the collection, which opens no transaction of its own): `insertMany(rows, { ordered: false })`. Write errors with code 11000 mark the skipped rows; any other write error is rethrown after the batch, and rows already written stay (as with a plain non-transactional `insertMany`).
+- **Outside a transaction** (a standalone server; also a one-document call outside `withTransaction` with no `guard` / `check`, no nested data and no foreign keys on the collection, which opens no transaction of its own): `insertMany(rows, { ordered: false })`. Write errors with code 11000 mark the skipped rows; any other write error is rethrown after the batch, and rows already written stay (as with a plain non-transactional `insertMany`).
 - **Inside a transaction** (replica set: your `withTransaction`, or the call's own for several documents): a duplicate key would abort the transaction even with `ordered: false`, so the stored keys are looked up first, inside the session, in chunks of 1000; the matches are skipped and the rest is inserted ordered. A concurrent writer that commits the same key in between is retried by the transaction; a residual duplicate (for example a collation-equal value the plain-equality lookup missed) throws `CONFLICT`, so the call never reports a partial result silently.
 - `lockConflicts` ([CRUD](/api/crud#insert-ignore-lock)) is accepted and has no effect: MongoDB has no row locks. Two transactions that write the same document conflict at write time instead, and the losing one is retried by the driver's transaction loop.
 

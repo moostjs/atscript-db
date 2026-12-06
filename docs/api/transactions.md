@@ -109,12 +109,12 @@ If the rollback itself fails, the rollback error is swallowed and the original e
 
 ### Retrying deadlocks and lock timeouts {#retrying}
 
-Since 0.1.153, when MySQL or PostgreSQL picks your transaction as a **deadlock** victim (MySQL errno 1213, PostgreSQL `40P01`) or a row lock is **not granted in time** (MySQL 1205 `innodb_lock_wait_timeout`, PostgreSQL `55P03` `lock_timeout` / `NOWAIT`), the statement throws `DbError` with code `DEADLOCK` or `LOCK_TIMEOUT`. PostgreSQL's `40001` (could not serialize access — under `REPEATABLE READ` / `SERIALIZABLE`) throws `SERIALIZATION_FAILURE`. All three carry `retryable: true`; `isRetryableDbError(error)` tests for them.
+When MySQL or PostgreSQL picks your transaction as a **deadlock** victim (MySQL errno 1213, PostgreSQL `40P01`) or a row lock is **not granted in time** (MySQL 1205 `innodb_lock_wait_timeout`, PostgreSQL `55P03` `lock_timeout` / `NOWAIT`), the statement throws `DbError` with code `DEADLOCK` or `LOCK_TIMEOUT`. PostgreSQL's `40001` (could not serialize access — under `REPEATABLE READ` / `SERIALIZABLE`) throws `SERIALIZATION_FAILURE`. All three carry `retryable: true`; `isRetryableDbError(error)` tests for them.
 
-Since 0.1.175 the same codes cover every statement and `COMMIT`, not only writes:
+The same codes cover every statement and `COMMIT`, not only writes:
 
-- **PostgreSQL / MySQL:** a plain read (a `SERIALIZABLE` read that cannot be serialized, for example) and a `COMMIT` that fails on a deadlock or serialization failure throw the retryable `DbError` too. On MySQL, since 0.1.178, so do the schema-sync statements that run on a connection of their own (column changes, the primary-key rebuild, the `recreate` copy) and table drops.
-- **SQLite:** `SQLITE_BUSY` (another connection holds the database lock past `busy_timeout`, including extended codes such as `SQLITE_BUSY_SNAPSHOT`) throws `LOCK_TIMEOUT`. Since 0.1.177 this applies at `BEGIN IMMEDIATE`, on every read and write inside or outside a transaction, in schema operations and at `COMMIT`. In 0.1.175 and 0.1.176 it applied only at `COMMIT`. A busy `BEGIN IMMEDIATE` opens nothing and does not run the callback. See [SQLite concurrency](/adapters/sqlite#concurrency-and-transactions).
+- **PostgreSQL / MySQL:** a plain read (a `SERIALIZABLE` read that cannot be serialized, for example) and a `COMMIT` that fails on a deadlock or serialization failure throw the retryable `DbError` too. On MySQL, so do the schema-sync statements that run on a connection of their own (column changes, the primary-key rebuild, the `recreate` copy) and table drops.
+- **SQLite:** `SQLITE_BUSY` (another connection holds the database lock past `busy_timeout`, including extended codes such as `SQLITE_BUSY_SNAPSHOT`) throws `LOCK_TIMEOUT`. This applies at `BEGIN IMMEDIATE`, on every read and write inside or outside a transaction, in schema operations and at `COMMIT`. A busy `BEGIN IMMEDIATE` opens nothing and does not run the callback. See [SQLite concurrency](/adapters/sqlite#concurrency-and-transactions).
 - **MongoDB:** a transaction that still fails after the driver's own retries of a transient error (`TransientTransactionError`, `UnknownTransactionCommitResult`, a write conflict) throws `SERIALIZATION_FAILURE`.
 
 The driver's error is kept as the `DbError`'s `cause`. Branch on `retryable` or the `DbError` code, never on the driver's code (`40001`, `ER_LOCK_DEADLOCK`). The database has already rolled the transaction back (a MySQL lock wait timeout fails only the statement, but `withTransaction` rolls the rest back as the error propagates), so retry the **whole** callback, not the failed statement:
@@ -138,7 +138,7 @@ async function inTransactionWithRetry<T>(fn: () => Promise<T>, attempts = 3): Pr
 
 ## Locking reads {#locking-reads}
 
-Since 0.1.162, `findOne`, `findMany` and `findById` take a row lock when you pass `{ lock }`. Use it to "read the current row and keep it until I write" — without a version column, a counter or a touch-then-read workaround:
+`findOne`, `findMany` and `findById` take a row lock when you pass `{ lock }`. Use it to "read the current row and keep it until I write" — without a version column, a counter or a touch-then-read workaround:
 
 ```typescript
 const adapter = db.getAdapter(Order);
@@ -177,13 +177,13 @@ Rules:
 - **Locks last until the outermost transaction ends.** A nested `withTransaction` joins it and adds no savepoint.
 - **It is a server-side option only.** It is the second argument, never a query control, so it cannot arrive over HTTP. In a `moost-db` controller, call it inside `this.withTransaction(fn)` in a custom action.
 
-| Adapter    | Locking read                                                                                                                                                                                                                                                        |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PostgreSQL | Native `FOR UPDATE` / `FOR SHARE` [`NOWAIT` / `SKIP LOCKED`]. Under `repeatable read` or `serializable`, locking a row that changed since the snapshot throws `SERIALIZATION_FAILURE` (retryable).                                                                  |
-| MySQL 8    | Native, same syntax. A locking read is a _current_ read: it sees the latest committed row even under the default REPEATABLE READ, where a plain read in the same transaction still sees the snapshot.                                                               |
-| SQLite     | Accepted as a no-op. Every transaction starts with `BEGIN IMMEDIATE`, which holds the database write lock, so no other writer can change the row.                                                                                                                   |
-| MongoDB    | Throws `LOCK_NOT_SUPPORTED` (`moost-db`: 501). Use [`$cas` / `withOptimisticRetry`](/api/versioning) instead.                                                                                                                                                       |
-| Memory     | `lock: 'update'` (with `wait: 'block'`) takes one exclusive lock for the whole process, held until the outermost `withTransaction` ends; another scope's locking read waits for it (since 0.1.182; ignored before). `share`, `nowait` and `skipLocked` are ignored. |
+| Adapter    | Locking read                                                                                                                                                                                                                        |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL | Native `FOR UPDATE` / `FOR SHARE` [`NOWAIT` / `SKIP LOCKED`]. Under `repeatable read` or `serializable`, locking a row that changed since the snapshot throws `SERIALIZATION_FAILURE` (retryable).                                  |
+| MySQL 8    | Native, same syntax. A locking read is a _current_ read: it sees the latest committed row even under the default REPEATABLE READ, where a plain read in the same transaction still sees the snapshot.                               |
+| SQLite     | Accepted as a no-op. Every transaction starts with `BEGIN IMMEDIATE`, which holds the database write lock, so no other writer can change the row.                                                                                   |
+| MongoDB    | Throws `LOCK_NOT_SUPPORTED` (`moost-db`: 501). Use [`$cas` / `withOptimisticRetry`](/api/versioning) instead.                                                                                                                       |
+| Memory     | `lock: 'update'` (with `wait: 'block'`) takes one exclusive lock for the whole process, held until the outermost `withTransaction` ends; another scope's locking read waits for it. `share`, `nowait` and `skipLocked` are ignored. |
 
 **DOs and DON'Ts**
 
@@ -196,7 +196,7 @@ Rules:
 
 ## Isolation level {#isolation}
 
-`withTransaction(fn, { isolation })` (since 0.1.162) opens the transaction at `'read committed'`, `'repeatable read'` or `'serializable'`:
+`withTransaction(fn, { isolation })` opens the transaction at `'read committed'`, `'repeatable read'` or `'serializable'`:
 
 ```typescript
 await adapter.withTransaction(
@@ -224,7 +224,7 @@ In a `moost-db` controller, `this.withTransaction(fn, { isolation, join })` forw
 
 ### Requiring the same level: `join` {#join}
 
-`join` (since 0.1.177) sets how a **nested** call checks the transaction it joins. It requires `isolation`.
+`join` sets how a **nested** call checks the transaction it joins. It requires `isolation`.
 
 | `join`                | A nested call joins when …                                                                                                                                    |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -252,7 +252,7 @@ Because `'same'` compares requested levels, it fails the same way on every adapt
 
 - **The outermost call is never refused.** There is nothing to join, so it opens the transaction at `isolation` exactly as without `join`.
 - **The comparison is always with the outermost call.** A call in between that joined under `'atLeast'` does not change the level a later `'same'` call is compared with.
-- **A mismatch throws `DbError("INVALID_QUERY")`** with one entry `{ path: "isolation", code: "ISOLATION_MISMATCH", params: { requested, open, join } }`. `open` is the level the rule compared (`'same'`: what the outermost call asked for; `'atLeast'`: the level the transaction runs at), or `null` when there is none. Since 0.1.177 the default `'atLeast'` failure carries the same entry code. Inside a `moost-db` request the answer is HTTP 500 with `code: "ISOLATION_MISMATCH"` and a server log line (since 0.1.179; 400 `INVALID_QUERY` before), because the fault is in the server's code, not in the request.
+- **A mismatch throws `DbError("INVALID_QUERY")`** with one entry `{ path: "isolation", code: "ISOLATION_MISMATCH", params: { requested, open, join } }`. `open` is the level the rule compared (`'same'`: what the outermost call asked for; `'atLeast'`: the level the transaction runs at), or `null` when there is none. The default `'atLeast'` failure carries the same entry code. Inside a `moost-db` request the answer is HTTP 500 with `code: "ISOLATION_MISMATCH"` and a server log line, because the fault is in the server's code, not in the request.
 - **`join` without `isolation`**, or a value other than `'atLeast'` / `'same'`, throws `INVALID_QUERY` before any transaction opens.
 - **MongoDB** checks a nested call's level only with `join: 'same'`. With the default it joins without a check, because the snapshot satisfies both levels MongoDB accepts.
 
@@ -268,11 +268,11 @@ Because `'same'` compares requested levels, it fails the same way on every adapt
 
 ### SQLite serialisation {#sqlite-serialisation}
 
-Since 0.1.128 the SQLite adapter serialises transactions through a per-driver FIFO gate: `withTransaction` takes the gate before `BEGIN IMMEDIATE` and releases it on `COMMIT` / `ROLLBACK`; every plain read or write from another async context waits until the transaction is over instead of executing inside it. Two concurrent `withTransaction` calls therefore both succeed, one after the other, where they used to fail with `cannot start a transaction within a transaction`. Never await external I/O (an HTTP call, another connection) inside a SQLite transaction — the whole connection waits with you — and note that schema operations take the same connection gate (since 0.1.128), so they never land inside a request's transaction. Options, timeouts and the full posture are on the [SQLite adapter page](/adapters/sqlite#concurrency-and-transactions).
+The SQLite adapter serialises transactions through a per-driver FIFO gate: `withTransaction` takes the gate before `BEGIN IMMEDIATE` and releases it on `COMMIT` / `ROLLBACK`; every plain read or write from another async context waits until the transaction is over instead of executing inside it. Two concurrent `withTransaction` calls therefore both succeed, one after the other. Never await external I/O (an HTTP call, another connection) inside a SQLite transaction — the whole connection waits with you — and note that schema operations take the same connection gate, so they never land inside a request's transaction. Options, timeouts and the full posture are on the [SQLite adapter page](/adapters/sqlite#concurrency-and-transactions).
 
 ### Transaction state is per adapter family
 
-Transaction state is branded by the connection it belongs to — the driver, pool or client every adapter of a space shares (since 0.1.128). Nested `withTransaction` calls on adapters over the same connection join the open transaction; a nested call on a _different_ family or connection (a MongoDB write inside a SQLite transaction, a SQLite write inside a MySQL one, a second pool) opens its **own** transaction on top of the outer one, and a bare statement of another family runs autocommit — with SQLite statements still queued behind SQLite's own transactions. The outer family's statements issued inside the inner callback still belong to the outer transaction. Cross-engine atomicity is not provided.
+Transaction state is branded by the connection it belongs to — the driver, pool or client every adapter of a space shares. Nested `withTransaction` calls on adapters over the same connection join the open transaction; a nested call on a _different_ family or connection (a MongoDB write inside a SQLite transaction, a SQLite write inside a MySQL one, a second pool) opens its **own** transaction on top of the outer one, and a bare statement of another family runs autocommit — with SQLite statements still queued behind SQLite's own transactions. The outer family's statements issued inside the inner callback still belong to the outer transaction. Cross-engine atomicity is not provided.
 
 Schema sync is not one transaction either: each step (`getExistingColumns`, `syncColumns`, `syncIndexes`, …) is its own statement group — on SQLite each step takes and releases the connection gate — so a request served between two steps can observe a half-synced table. Run `syncSchema` before serving traffic.
 

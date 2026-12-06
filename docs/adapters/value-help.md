@@ -8,9 +8,7 @@ outline: deep
 
 Value help is the dropdown/autocomplete/row-picker UI that renders on FK fields. The source can be a DB table, a static JSON array, a read-only view of a legacy system, or any custom source — as long as it implements the small wire contract defined by `AsReadableController`.
 
-## What changed
-
-Before this release, value help only fired for fields whose `.ref` resolved to a `@db.table` interface — anything else (static enums, external lookups, view-backed entities) had no path through. Now:
+## How it works
 
 - **Any interface can be a value-help source**, as long as it is bound to a controller that registers the shared `/query`, `/pages`, `/one(/:id)`, `/meta` surface and gets `@db.http.path` published for it after `app.init()`.
 - **`@db.rel.FK` is the explicit marker** on the field side. The client-side picker looks for this annotation to decide whether a field should render a value-help picker. See the [annotations page](annotations#db-rel-fk-dual-role) for the dual-role semantics. A field can also be bound **without** a foreign key by `@ui.valueHelp` (see [Constraint-free binding](#ui-value-help) below).
@@ -21,22 +19,24 @@ Before this release, value help only fired for fields whose `.ref` resolved to a
 Three classes in `@atscript/moost-db`:
 
 - **`AsReadableController<T>`** — abstract base. Handles the `@db.http.path` publication (derived from the route the controller is mounted on), the shared `/meta` route, serialization options, Uniquery control validation, and the helper surface reused by every subclass.
-- **`AsValueHelpController<T>`** — abstract subclass for read-only value-help sources. Adds `/query`, `/pages`, `/one(/:id)`, `/one` routes. Subclasses implement `query(controls)` and `getOne(id)`. Value-help controllers do not support actions. Since 0.1.143, `@DbAction` / `@DbActions*` on one is a hard error (see [Actions](../http/actions#value-help-controllers-are-excluded)).
+- **`AsValueHelpController<T>`** — abstract subclass for read-only value-help sources. Adds `/query`, `/pages`, `/one(/:id)`, `/one` routes. Subclasses implement `query(controls)` and `getOne(id)`. Value-help controllers do not support actions: `@DbAction` / `@DbActions*` on one is a hard error (see [Actions](../http/actions#value-help-controllers-are-excluded)).
 - **`AsJsonValueHelpController<T>`** — concrete subclass backed by a static in-memory array. Handy for enum-style dictionaries that ship with the application and don't warrant a DB table.
 
-`AsDbReadableController` / `AsDbController` now extend `AsReadableController` too; DB-backed tables and views participate in the same contract. See the [CRUD docs](../http/crud) for the DB-side details.
+`AsDbReadableController` / `AsDbController` extend `AsReadableController` too; DB-backed tables and views participate in the same contract. See the [CRUD docs](../http/crud) for the DB-side details.
 
 ## Wire contract
 
 Every value-help controller exposes the same four routes:
 
-| Route       | Method | Purpose                                                                                                                                                              |
-| ----------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/query`    | GET    | Filter + sort + search + (optionally skip) a window of rows. Returns `T[]`.                                                                                          |
-| `/pages`    | GET    | Same query surface, plus `$page` / `$size` pagination. Returns `{ data, count, … }`. Without `$sort` (and `$search`) rows come in primary-key order (since 0.1.153). |
-| `/one/:id`  | GET    | Look up a single row by primary key. 404 on miss.                                                                                                                    |
-| `/one?pk=…` | GET    | Look up by primary-key query param (falls back when the PK is not URL-safe).                                                                                         |
-| `/meta`     | GET    | Returns the bound interface's serialized type plus capability hints (see below).                                                                                     |
+| Route       | Method | Purpose                                                                                                                                              |
+| ----------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/query`    | GET    | Filter + sort + search + (optionally skip) a window of rows. Returns `T[]`.                                                                          |
+| `/pages`    | GET    | Same query surface, plus `$page` / `$size` pagination. Returns `{ data, count, … }`. Without `$sort` (and `$search`) rows come in primary-key order. |
+| `/one/:id`  | GET    | Look up a single row by primary key. 404 on miss.                                                                                                    |
+| `/one?pk=…` | GET    | Look up by primary-key query param (falls back when the PK is not URL-safe).                                                                         |
+| `/meta`     | GET    | Returns the bound interface's serialized type plus capability hints (see below).                                                                     |
+
+Value-help endpoints serve rows only: `$groupBy`, `$rowOrder`, `$from` or an aggregate `$select` on `/query` answers `400`. Aggregations such as [`@ui.valueHelp.distinct`](#distinct-values) run against a DB controller.
 
 Clients rely on the `/meta` response for both the field contract (label, description, attribute projection) and the **capability hints** (`fields[path].filterable`, `.sortable`, and the top-level `.searchable`). The client picker uses these to decide which controls to render.
 
@@ -126,7 +126,7 @@ To offer the values already stored in a column as picker options, mark it `@ui.v
 
 ## Per-request scoping {#scoping}
 
-Since 0.1.143, `AsValueHelpController` has the same three scoping seams as the DB controllers. The base routes apply them to every value-help source, so a permission layer needs no extra code per subclass. Each hook may be async.
+`AsValueHelpController` has the same three scoping seams as the DB controllers. The base routes apply them to every value-help source, so a permission layer needs no extra code per subclass. Each hook may be async.
 
 | Hook                          | Default             | Applied to                                                                                                                                                                                                        |
 | ----------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -165,19 +165,13 @@ A custom `AsValueHelpController` subclass receives the filter and `$select` that
 
 The built-in `AsJsonValueHelpController.query` implementation iterates the constructor-provided array and applies Uniquery controls in this order, delegating filter, sort, and projection to the shared JS-native engine from the [Memory adapter](./memory) (`buildMemoryPredicate` / `sortRows` / `projectRow` — the same engine that backs in-memory tables):
 
-1. **Filter** — MongoDB-style comparison operators (`$eq`, `$ne`, `$in`, `$nin`, `$gt`, `$gte`, `$lt`, `$lte`, `$regex`, `$exists`) and logical combinators (`$and`, `$or`, `$not`, `$nor`), over **dot-path** access into nested objects. `$regex` honors inline flags (`/foo/i`). The [MongoDB-like null model](./memory#comparison-semantics) applies: `$eq: null` matches an explicit `null` **or** a missing field; `$ne: null` matches only a concrete present value. Any field can be filtered — no gate.
+1. **Filter** — MongoDB-style comparison operators (`$eq`, `$ne`, `$in`, `$nin`, `$gt`, `$gte`, `$lt`, `$lte`, `$regex`, `$exists`) and logical combinators (`$and`, `$or`, `$not`, `$nor`), over **dot-path** access into nested objects. `$regex` honors inline flags (`/foo/i`). An unsupported filter operator returns HTTP 400 (`DbError('INVALID_QUERY')`), not a silent fall-through to equality. The [MongoDB-like null model](./memory#comparison-semantics) applies: `$eq: null` matches an explicit `null` **or** a missing field; `$ne: null` matches only a concrete present value. Any field can be filtered — no gate.
 2. **Search** — case-insensitive substring match, applied by the controller itself (the engine has no `$search`). Fields to match come from `@ui.dict.searchable`: field-level annotation narrows to those props; absent or interface-level defaults to every `string`-typed prop. A field [`hasField`](#scoping) hides is skipped.
-3. **Sort** — stable, multi-key. Accepts the flexible value-help grammar: a leading `-`, `"field:asc,-other"` strings, arrays, or the `{ [field]: 'asc' \| 'desc' }` form. Any field can be sorted — no gate. Since 0.1.153 the URL suffix `:first` / `:last` (`$sort=-label:last`) places `null` / missing values ([NULL placement](/api/queries#nulls)), and `/pages` without `$sort` or `$search` sorts by the primary key so pages never overlap. A custom `AsValueHelpController` receives that default as `controls.$sort = { [pk]: 1 }` and the placement as `controls.$nulls`.
+3. **Sort** — stable, multi-key. Accepts the flexible value-help grammar: a leading `-`, `"field:asc,-other"` strings, arrays, or the `{ [field]: 'asc' \| 'desc' }` form. Any field can be sorted — no gate. The URL suffix `:first` / `:last` (`$sort=-label:last`) places `null` / missing values ([NULL placement](/api/queries#nulls)), and `/pages` without `$sort` or `$search` sorts by the primary key so pages never overlap. A custom `AsValueHelpController` receives that default as `controls.$sort = { [pk]: 1 }` and the placement as `controls.$nulls`.
 4. **Projection** — `$select` resolves nested dot-paths.
 5. **Pagination** — `$skip` + `$limit` applied after filter/search/sort. `/pages` returns the full total count.
 
-::: warning Two behavior notes after the engine consolidation
-
-- An **unsupported filter operator returns HTTP 400** (`DbError('INVALID_QUERY')`), not a silent fall-through to equality.
-- **`$regex` now honors inline flags** — a consumer sending `/foo/i` gets a real case-insensitive match (previously the flags were dropped).
-  :::
-
-The `new AsJsonValueHelpController(Type, rows, app)` constructor and the action-less contract are unchanged. If you need richer semantics (locale-aware sort, tokenized search, FTS-style ranking), subclass `AsValueHelpController` directly and implement `query` / `getOne` yourself — everything above the data source (routing, meta serialization) stays the same.
+If you need richer semantics (locale-aware sort, tokenized search, FTS-style ranking), subclass `AsValueHelpController` directly and implement `query` / `getOne` yourself — everything above the data source (routing, meta serialization) stays the same.
 
 ## Client resolution order
 

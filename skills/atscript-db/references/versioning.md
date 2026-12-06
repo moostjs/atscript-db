@@ -31,14 +31,14 @@ interface User {
 
 Constraints:
 
-- Field type MUST resolve to `int` (SQL `INTEGER`, Mongo `Number`) — or a `string` WITH `@db.column.version.token` (§ Version tokens, 0.1.196). A bare `@db.column.version` on a string = compile error naming the modifier.
-- At most one version column per table (an inherited one counts, 0.1.192; two inherited from two bases → error on the table's `@db.table`, 0.1.194).
+- Field type MUST resolve to `int` (SQL `INTEGER`, Mongo `Number`) — or a `string` WITH `@db.column.version.token` (§ Version tokens). A bare `@db.column.version` on a string = compile error naming the modifier.
+- At most one version column per table (an inherited one counts; two inherited from two bases → error on the table's `@db.table`).
 - Field must be non-optional. Schema sync emits `NOT NULL DEFAULT 0`; existing rows backfill to `0` automatically on `ALTER TABLE`.
-- `@db.column 'row_version'` renames ONLY the stored column (supported since 0.1.141). `$cas` key, write bodies, rows read back, `table.versionColumn` and `/meta.versionColumn` all use the FIELD name (`version`). ≤ 0.1.140 `versionColumn` returned the column name → renamed version fields had no working OCC; don't key anything on the column name.
+- `@db.column 'row_version'` renames ONLY the stored column. `$cas` key, write bodies, rows read back, `table.versionColumn` and `/meta.versionColumn` all use the FIELD name (`version`); don't key anything on the column name.
 
 The field appears in `findOne` / `findMany` results like any other column. Clients are expected to round-trip it back on writes.
 
-## Version-exempt fields (since 0.1.150)
+## Version-exempt fields
 
 `@db.column.version.exempt` marks derived / reporting fields (scores, counters, caches) so background refreshes do not invalidate versions held by editors:
 
@@ -51,15 +51,15 @@ score: number
 
 Rule (decided in core from the schema + the payload keys, never per call): a patch that writes ONLY exempt fields and carries no `$cas` leaves the version unchanged and adds no version predicate; any non-exempt field in it bumps as usual.
 
-| Operation                                                      | Bump                          |
-| -------------------------------------------------------------- | ----------------------------- |
-| `updateOne` / `bulkUpdate` item, only exempt fields, no `$cas` | no                            |
-| same, WITH `$cas`                                              | yes (check + bump, as before) |
-| `updateMany`, only exempt fields                               | no (every matched row)        |
-| any non-exempt field                                           | yes                           |
-| `replaceOne` / `bulkReplace` / `replaceMany` / PUT             | always                        |
-| `touchMany`, PK-only `$cas` touch                              | always                        |
-| empty patch, no `$cas`                                         | no statement (unchanged)      |
+| Operation                                                      | Bump                     |
+| -------------------------------------------------------------- | ------------------------ |
+| `updateOne` / `bulkUpdate` item, only exempt fields, no `$cas` | no                       |
+| same, WITH `$cas`                                              | yes (check + bump)       |
+| `updateMany`, only exempt fields                               | no (every matched row)   |
+| any non-exempt field                                           | yes                      |
+| `replaceOne` / `bulkReplace` / `replaceMany` / PUT             | always                   |
+| `touchMany`, PK-only `$cas` touch                              | always                   |
+| empty patch, no `$cas`                                         | no statement (unchanged) |
 
 - Field ops (`{ hits: $inc(1) }`) and array ops on an exempt array are exempt writes. Marking an object covers every nested field; an object whose fields are all exempt counts as exempt (keeps a replace-strategy write exempt). In a `merge` object only the supplied children count; a partly exempt replace-strategy object bumps (null-fill of siblings).
 - Allowed on scalars, `@db.encrypted`, `@db.json` (whole column), arrays (whole array), FK columns, `@db.default*`, objects. Compile errors (mirrored at runtime): on the version field, `@meta.id`, nav fields, below `@db.json` / inside an array of objects, with `@db.column.derived`. Warnings: table without `@db.column.version` (declared or inherited), `@db.ignore` field.
@@ -68,9 +68,9 @@ Rule (decided in core from the schema + the payload keys, never per call): a pat
 - `modifiedCount` can be `0` (MySQL / Mongo) for an exempt write of unchanged values; use `matchedCount` to see whether the row was found.
 - `table.versionExemptFields` lists exempt paths. Not part of the schema hash (no sync). Concurrent array ops on the generic path are read-modify-write (can lose an update without `$cas`).
 
-## Version tokens (since 0.1.196)
+## Version tokens
 
-For a store that issues its own row version (e.g. an HTTP entity tag): the version column holds that opaque string. Reverses the earlier "string versioning not supported" / "always +1" rules for such tables.
+For a store that issues its own row version (e.g. an HTTP entity tag): the version column holds that opaque string.
 
 ```atscript
 @db.column.version
@@ -108,7 +108,7 @@ if (result.matchedCount === 0) {
 }
 ```
 
-**Auto-bump is mandatory.** Every successful write to a versioned table bumps the version column, whether or not `$cas` was supplied. The CAS predicate is what's opt-in — the bump is not. The one exception is a CAS-free patch that writes only `@db.column.version.exempt` fields (see [Version-exempt fields](#version-exempt-fields-since-01150)).
+**Auto-bump is mandatory.** Every successful write to a versioned table bumps the version column, whether or not `$cas` was supplied. The CAS predicate is what's opt-in — the bump is not. The one exception is a CAS-free patch that writes only `@db.column.version.exempt` fields (see [Version-exempt fields](#version-exempt-fields)).
 
 **Mismatch contract.** `matchedCount === 0` is the only signal. No exception is thrown. `updateOne` / `replaceOne` / `bulkUpdate` follow the same shape.
 
@@ -186,7 +186,7 @@ The filter argument is a full `FilterExpr` (not just an id) so composite keys an
 
 For custom retry policies (exponential backoff, jitter, custom logging) just write the loop by hand — `$cas` is a 3-line primitive.
 
-### PK-only `$cas` = versioned touch (since 0.1.128)
+### PK-only `$cas` = versioned touch
 
 | #   | Rule                                                                                                                                                                                                                                                                  |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -196,7 +196,7 @@ For custom retry policies (exponential backoff, jitter, custom logging) just wri
 | 4   | Every touch invalidates every other holder's version — never re-submit an unchanged form with its `version`.                                                                                                                                                          |
 | 5   | The version column is server-managed on insert/replace at ANY depth (shared validator skip list) — omit it in nested inserts too; a supplied value is stored as a plain number.                                                                                       |
 
-### Batch touch — `touchMany(keys, { require })` (since 0.1.129)
+### Batch touch — `touchMany(keys, { require })`
 
 ```ts
 await orders.touchMany([
@@ -213,7 +213,7 @@ await orders.touchMany(keys, { require: "any" }); // bump what matches, honest c
 | 3   | Memory adapter / Mongo standalone: `withTransaction` is a passthrough — the pre-count covers the common stale case; the post-count race window is accepted (documented).                                                                                                                                                                                                                                                                                              |
 | 4   | `require: 'any'`: no pre-count, honest summed result.                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | 5   | No `guard`, no `onWrite`, NOT on the REST surface (add your own route; moost-db maps `CAS_MISMATCH` → 409).                                                                                                                                                                                                                                                                                                                                                           |
-| 6   | UPGRADE: ≤ 0.1.127 `updateMany(orFilter, {})` bumped versions (some code used it as a batch lock); since 0.1.128 it is a no-op that still reports the full `matchedCount` — it takes NO lock. Use `touchMany`.                                                                                                                                                                                                                                                        |
+| 6   | `updateMany(orFilter, {})` is a no-op that reports the full `matchedCount` — it bumps nothing and takes NO lock. Use `touchMany` as the batch fence.                                                                                                                                                                                                                                                                                                                  |
 
 ## HTTP — moost-db auto-lift
 
@@ -223,7 +223,7 @@ await orders.touchMany(keys, { require: "any" }); // bump what matches, honest c
 
 On a 409: re-GET the row, re-apply the change, retry with the fresh `version`.
 
-With `@atscript/db-client`, catch the typed `VersionMismatchError` subclass — the client auto-dispatches it when the response body has `kind: "version_mismatch"`. The client also accepts the SDK shape `update({ id, $cas: { version } })` and lifts it to the wire `version` (since 0.1.128; `$cas` on `insert()` / on a non-versioned table / disagreeing with `version` → `ClientValidationError` at `$cas` before any request):
+With `@atscript/db-client`, catch the typed `VersionMismatchError` subclass — the client auto-dispatches it when the response body has `kind: "version_mismatch"`. The client also accepts the SDK shape `update({ id, $cas: { version } })` and lifts it to the wire `version` (`$cas` on `insert()` / on a non-versioned table / disagreeing with `version` → `ClientValidationError` at `$cas` before any request):
 
 ```ts
 import { VersionMismatchError } from "@atscript/db-client";
@@ -239,7 +239,7 @@ try {
 }
 ```
 
-Without the typed client (older `@atscript/db-client`, raw `fetch`, non-JS clients), discriminate manually on the wire body:
+Without the typed client (raw `fetch`, non-JS clients), discriminate manually on the wire body:
 
 ```ts
 try {
@@ -256,14 +256,14 @@ try {
 
 ## Migration story
 
-OCC is opt-in per table. Tables without `@db.column.version` behave exactly as before.
+OCC is opt-in per table. Tables without `@db.column.version` have no version column and no CAS.
 
 1. Add `@db.column.version version: number.int` to the `.as` file.
 2. Run schema sync — column is added with `NOT NULL DEFAULT 0`; existing rows backfill to `0`.
-3. Existing call sites that don't pass `$cas` continue to work (last-write-wins, same as today).
+3. Existing call sites that don't pass `$cas` keep working (last-write-wins).
 4. Adopt `$cas` / `withOptimisticRetry` at the sites that need it.
 
-No breaking changes. No data migration beyond the one column addition.
+No data migration beyond the one column addition.
 
 ## Adapter notes
 
@@ -278,12 +278,12 @@ Behavior is identical across adapters from the consumer's perspective. No transa
 
 ## Limitations
 
-Documented gaps in v1 — don't rely on these features yet:
+Documented gaps — don't rely on these features:
 
 1. **Per-item conflict disambiguation in bulk responses.** Bulk PATCH / PUT returns aggregate `{ matchedCount, modifiedCount }`. There is no per-item 207 Multi-Status response. If you need per-row conflict reporting, do the calls one at a time.
 2. **External writers bypass auto-bump.** Anything that writes to a versioned row outside the adapter (raw SQL migrations, ETL pipelines, ops scripts, replication catchup) will NOT increment the version. A subsequent `$cas`-protected caller will then succeed against a stale state. Install per-engine DB triggers if you need defense-in-depth — atscript-db does not install them.
-3. **No timestamp-based, SDK-computed hash, or per-field versioning.** Integer row-version, or a store-issued token (0.1.196, § Version tokens).
-4. **No pessimistic locking** (`SELECT FOR UPDATE`). Separate concept; not in scope.
+3. **No timestamp-based, SDK-computed hash, or per-field versioning.** Integer row-version, or a store-issued token (§ Version tokens).
+4. **No pessimistic locking in OCC.** `SELECT … FOR UPDATE` is a separate feature: locking reads (`findById(id, { lock: "update" })` inside `withTransaction`) → [crud.md § Locking reads + isolation](./crud.md#locking-reads--isolation).
 
 ## See also
 

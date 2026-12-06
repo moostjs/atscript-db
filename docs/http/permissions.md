@@ -96,7 +96,7 @@ import { QUERY_CONTROLS, PAGES_CONTROLS, ONE_CONTROLS } from "@atscript/moost-db
 
 ## Handler methods per op {#crud-handlers}
 
-Since 0.1.143 the handler method(s) serving each op are exported, so a permission layer can authorize a `crud` entry exactly as its route is authorized (an op is allowed when any of its handlers is):
+The handler method(s) serving each op are exported, so a permission layer can authorize a `crud` entry exactly as its route is authorized (an op is allowed when any of its handlers is):
 
 ```typescript
 import { DB_CRUD_HANDLERS, VALUE_HELP_CRUD_HANDLERS } from "@atscript/moost-db";
@@ -117,7 +117,7 @@ Both maps are frozen. A readable serves only the read ops.
 
 ## Read-only check
 
-`readOnly` was removed in favor of `crud`. Derive the boolean inline:
+Derive a read-only flag from `crud`:
 
 ```typescript
 const isReadOnly =
@@ -130,13 +130,13 @@ const isReadOnly =
 ::: warning Discoverability only — not a security boundary
 The `crud` field tells the UI what to render. It does **NOT** stop a client
 from hitting the underlying route. Real per-principal enforcement is the job
-of the upcoming **ARBAC** package, which wires the same permission set into
-the dispatchers and keeps `/meta` in sync automatically.
+of an ARBAC layer such as `@aooth/arbac-moost`, which wires the same permission
+set into the dispatchers and keeps `/meta` in sync automatically.
 :::
 
 ## Relational predicates {#relational-predicates}
 
-Since 0.1.147. A client [relational predicate](./query-syntax#relational-predicates) (`ticket=$some(status=open)`) filters the **parent** rows by their related rows — so the count of returned issues tells the client something about tickets. moost-db accepts one only under this rule:
+A client [relational predicate](./query-syntax#relational-predicates) (`ticket=$some(status=open)`) filters the **parent** rows by their related rows — so the count of returned issues tells the client something about tickets. moost-db accepts one only under this rule:
 
 > A predicate on relation `n` reveals nothing that `$with=n(<same filter>)` would not reveal under the same controller policy — same visibility, same field rules on the related table, same row overlay — **and** the relation opted in with [`@db.rel.filterable`](/relations/navigation#db-rel-filterable).
 
@@ -154,7 +154,7 @@ Every predicate in the URL filter and in `$with` sub-filters is checked before a
 | At most 3 nested levels per chain, at most 8 predicates in the whole request (`$with` sub-filters included; `$with` hops do not count as levels) — the client's predicates only | `Relational predicates nest at most 3 levels deep ("ticket.team.tickets.issues")`, `At most 8 relational predicates per query`                                                                                                                                            |
 | Not in `$having`                                                                                                                                                                | 400                                                                                                                                                                                                                                                                       |
 
-Each rejection carries a [request error code](./i18n#request-error-codes) (since 0.1.175): `UNKNOWN_FIELD` for a hidden relation, `NOT_A_RELATION` for a field that is no navigation property, `RELATION_NOT_FILTERABLE` (`{ relation }`) for a relation that did not opt in or whose table is unavailable, the related table's field codes for an operand field, `NAVIGATION_PATH` (`{ field, op: "filter" }`) for a dotted navigation path, and `INVALID_QUERY` for the limits.
+Each rejection carries a [request error code](./i18n#request-error-codes): `UNKNOWN_FIELD` for a hidden relation, `NOT_A_RELATION` for a field that is no navigation property, `RELATION_NOT_FILTERABLE` (`{ relation }`) for a relation that did not opt in or whose table is unavailable, the related table's field codes for an operand field, `NAVIGATION_PATH` (`{ field, op: "filter" }`) for a dotted navigation path, and `INVALID_QUERY` for the limits.
 
 A `@db.column.derived` operand field whose source is hidden answers `Unknown field`, as at the root. An adapter without predicate support answers `REL_FILTER_NOT_SUPPORTED` as a 400.
 
@@ -168,7 +168,7 @@ A `@db.column.derived` operand field whose source is hidden answers `Unknown fie
 
 ## Aggregates {#aggregates}
 
-Since 0.1.168 grouped queries carry three more shapes; each is gated like the parts of a plain read it resembles:
+Grouped queries carry three shapes a plain read does not; each is gated like the parts of a plain read it resembles:
 
 | Shape                                         | Gate                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -196,10 +196,10 @@ paths:
 
 See [Actions](./actions) for the actions wire shape.
 
-## Action authorization at a glance (since 0.1.147)
+## Action authorization at a glance
 
-- **One list of actions.** Every action list — `/meta.actions`, the `$actions` row decoration, `GET /meta/actions/:id` / `?…` and a view's `@DbActionsFrom` entries — holds only the actions the controller's [`buildActions()`](./customization#buildactions) returns (since 0.1.200), narrowed per request by [`applyMetaOverlay`](./customization#applymetaoverlay) / [`allowedActions`](./customization#allowedactions). All of them are discoverability: an action's own route runs whether or not it is listed. The one exception is a view's [delegated query target](./view-actions#query-targets-on-delegated-actions) (`POST {view}/delegated-actions/:name`), which answers 403 for an action its source does not list.
-- **Per-row action scope.** [`actionRowScope(action, ctx)`](./actions#action-row-scope-candidates) receives the candidate rows, so a scope may be derived from them. On the action route it now runs after the request body is read (it needs the ids); `prepareRequest` and the row overlay still run before it.
+- **One list of actions.** Every action list — `/meta.actions`, the `$actions` row decoration, `GET /meta/actions/:id` / `?…` and a view's `@DbActionsFrom` entries — holds only the actions the controller's [`buildActions()`](./customization#buildactions) returns, narrowed per request by [`applyMetaOverlay`](./customization#applymetaoverlay) / [`allowedActions`](./customization#allowedactions). All of them are discoverability: an action's own route runs whether or not it is listed. The one exception is a view's [delegated query target](./view-actions#query-targets-on-delegated-actions) (`POST {view}/delegated-actions/:name`), which answers 403 for an action its source does not list.
+- **Per-row action scope.** [`actionRowScope(action, ctx)`](./actions#action-row-scope-candidates) receives the candidate rows, so a scope may be derived from them. On the action route it runs after the request body is read (it needs the ids); `prepareRequest` and the row overlay run before it.
 - **Query targets.** "Every row matching the query" resolves under the row overlay AND [`queryTargetScope(action)`](./query-targets#which-rows) — by default the read scope (`transformFilter({})`) — so a caller can target only rows they could list and may act on. `queryTargetScope` and the query's validation run **as a read** (`prepareRequest({ endpoint: "query" })` in a child of the action request): your `prepareRequest` sees a read there, and its per-request state (a read grant, field visibility) applies to the target without touching the action request's. Refuse the read (throw 403) and the caller can still act on ids, never on "all matching". Throw from `queryTargetScope` to refuse query targets otherwise.
-- **Every read path runs `prepareRequest`.** `/query`, `/pages`, `/one`, a query target and [`resolveQuery`](./query-targets#resolve-query) (since 0.1.149) all call it with `endpoint: "query"` (or the endpoint's own name) before any read hook, so field visibility and row scopes built there apply to all of them. Route interceptors and guards on a route do not run for a query target's or `resolveQuery`'s read — put read authorization in `prepareRequest`. The calling command's own route guards protect the call.
+- **Every read path runs `prepareRequest`.** `/query`, `/pages`, `/one`, a query target and [`resolveQuery`](./query-targets#resolve-query) all call it with `endpoint: "query"` (or the endpoint's own name) before any read hook, so field visibility and row scopes built there apply to all of them. Route interceptors and guards on a route do not run for a query target's or `resolveQuery`'s read — put read authorization in `prepareRequest`. The calling command's own route guards protect the call.
 - **Actions listed on a view.** [`@DbActionsFrom`](./view-actions) actions are authorized by their source controller, evaluated as itself: its `buildActions`, `prepareRequest`, `allowedActions`, row overlay and `actionRowScope` decide `/meta`, `$actions` and execution. The view's `applyMetaOverlay` never sees them. A view's query target for such an action runs the source's route per batch inside the same request (the source's guards see each batch's own body), so the source re-checks every batch; source hooks share the request's `FOR_EVENT` instances.

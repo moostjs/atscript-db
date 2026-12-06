@@ -167,14 +167,14 @@ Check whether a value belongs (or does not belong) to a set:
 | Explicit `null`                                           |        —        |      match       |
 | Any other value, including `{}`, `[]`, `""`, `0`, `false` |      match      |        —         |
 
-Rules (since 0.1.132):
+Rules:
 
 - **The operand must be a boolean.** `{ $exists: 1 }` or `{ $exists: "false" }` throws `DbError("INVALID_QUERY")` — `$exists on "email" expects true or false` (HTTP 400). An `@db.encrypted` field fails with `ENC_FIELD_FILTER` first, as for any filter.
 - **Works on any stored column, including `@db.json` objects and arrays on SQL adapters**, which otherwise reject every filter on the column. Only an entry whose **sole** operator is `$exists` qualifies: `{ metrics: { $exists: true } }` is accepted, `{ metrics: { $exists: true, $ne: null } }` or `{ metrics: { value: 1 } }` is not — the error then names `(accepted operators: $exists)`. Each occurrence inside `$and` / `$or` / `$not` is judged on its own, so an `$exists` entry never unlocks another entry on the same path.
-- **Descendants stay rejected.** `{ "metrics.value": { $exists: true } }` on a SQL JSON column, a flattened object parent (`contact`) and navigation paths fail like any other filter (see the path rules below). `$sort`, `$groupBy`, `$having` and aggregate fields are unaffected.
+- **Descendants are rejected.** `{ "metrics.value": { $exists: true } }` on a SQL JSON column and navigation paths fail like any other filter (see the path rules below). On a flattened object parent (`contact`), `$exists` is a [null test](/api/storage#object-null-tests). `$sort`, `$groupBy`, `$having` and aggregate fields are unaffected.
 
-::: warning MongoDB and memory: `null` counts as absent since 0.1.132
-Before 0.1.132 the MongoDB and memory adapters answered `$exists` by key presence, so a document storing `note: null` matched `$exists: true`. They now match SQL (where a missing value and `NULL` are the same thing): MongoDB translates `{ f: { $exists: true } }` to `{ f: { $ne: null } }` and `$exists: false` to `{ f: null }`. Filters that relied on "key present even if `null`" now return fewer rows (with `$exists: true`) or more (with `false`). Key presence is no longer expressible through the portable filter — `{ note: null }` also matches a missing key — so use the [native collection](/adapters/mongodb#accessing-the-adapter) if you need it.
+::: info MongoDB and memory: `null` counts as absent
+The MongoDB and memory adapters answer `$exists` as SQL does (where a missing value and `NULL` are the same thing), not by key presence: a document storing `note: null` does not match `$exists: true`. MongoDB translates `{ f: { $exists: true } }` to `{ f: { $ne: null } }` and `$exists: false` to `{ f: null }`. Key presence is not expressible through the portable filter — `{ note: null }` also matches a missing key — so use the [native collection](/adapters/mongodb#accessing-the-adapter) if you need it.
 :::
 
 ### Null Values
@@ -190,11 +190,11 @@ You can also filter for null directly:
 // WHERE assigneeId IS NULL
 ```
 
-Since 0.1.128 the filter types admit this: the readable's flat and own-props shapes are wrapped in `NullableOptional`, so every optional property accepts `null` in bare, `$eq`, `$ne` and `$in` positions (`{ note: null }`, `{ note: { $ne: null } }` type-check; `null` on a required property does not). `$in: [null]` never matches on SQL adapters (`IN (NULL)`), use the bare form. Optional columns read back as `null` (SQL) or are absent (MongoDB) — compare with `== null`.
+The filter types admit this: the readable's flat and own-props shapes are wrapped in `NullableOptional`, so every optional property accepts `null` in bare, `$eq`, `$ne` and `$in` positions (`{ note: null }`, `{ note: { $ne: null } }` type-check; `null` on a required property does not). `$in: [null]` never matches on SQL adapters (`IN (NULL)`), use the bare form. Optional columns read back as `null` (SQL) or are absent (MongoDB) — compare with `== null`.
 
 ### Value Types {#value-types}
 
-Since 0.1.147 every comparison value — a bare value, `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, each `$in` / `$nin` element — must be able to stand for the field's declared type. A value that cannot is rejected before the query reaches the database, with `DbError("INVALID_QUERY")` (HTTP 400 through moost-db) whose `path` is the field:
+Every comparison value — a bare value, `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, each `$in` / `$nin` element — must be able to stand for the field's declared type. A value that cannot is rejected before the query reaches the database, with `DbError("INVALID_QUERY")` (HTTP 400 through moost-db) whose `path` is the field:
 
 ```typescript
 await tasks.findMany({ filter: { priority: { $gte: "high" } } });
@@ -215,15 +215,15 @@ await tasks.findMany({ filter: { priority: { $gte: "high" } } });
 
 - **Integer fields** are `number.int` and its sizes, `number.timestamp`, a `number` with `@expect.int`, `@db.default.increment` or `@db.default.now`, and a view's `@db.agg.count` / `@db.agg.countDistinct` column.
 - **Typed filters take a `decimal` or `long` as text** — its JS type: both are `string` in TypeScript, so the types cannot single out a long or decimal field to widen it. The number and bigint forms in the table are what the runtime accepts from untyped callers (URL queries, JSON bodies).
-- **Non-finite numbers are rejected** (since 0.1.148): `NaN`, `Infinity` and `-Infinity` — bare or inside `$in` / `$nin` — fail with `expected a number, got NaN` on `number` and `decimal` fields. A numeric string such as `"Infinity"` is rejected too, and since 0.1.209 so is numeric text no JS number holds (`"1e400"`) on a `number` field.
+- **Non-finite numbers are rejected**: `NaN`, `Infinity` and `-Infinity` — bare or inside `$in` / `$nin` — fail with `expected a number, got NaN` on `number` and `decimal` fields. A numeric string such as `"Infinity"` is rejected too, and so is numeric text no JS number holds (`"1e400"`) on a `number` field.
 - **Always accepted:** `null` (`{ f: null }`, `{ f: { $ne: null } }`) and class instances such as `Date` or a MongoDB `ObjectId`.
 - **Never checked:** `@db.json` fields and their contents, nested-object parents, `db.geoPoint` and `$exists` (a boolean, see [Existence](#existence)).
 - **Literal unions are checked by their primitive type**, not by membership: `{ status: "unknown" }` on `'open' | 'closed'` is valid and matches nothing.
 - **`$regex`** (and a bare `RegExp` value) needs a field that holds strings — or an integer field, which matches the number's decimal text — and a string or `RegExp` pattern. A float, decimal, long or timestamp field is refused.
-- **A numeric string on a `number` field is a number** (since 0.1.209): `{ score: "5" }` and `{ score: { $in: ["1", "2.5"] } }` compare as numbers on every adapter — MongoDB and memory matched nothing before, as they compare types strictly. An unquoted URL literal a double cannot hold (`score=12345678901234567`) arrives as text and is converted the same way.
-- **`decimal` and `long` comparands are text** (since 0.1.209): a number is written out (`1.5` → `"1.5"`), a `long` is made canonical (`5`, `5n` and `" +05"` all become `"5"`), a decimal string is passed as written. Every adapter compares them **by value**, never as text: `"10" > "9"`, and `"1.0"` equals `"1.00"`. See [Exact numbers](/api/tables#exact-numbers).
+- **A numeric string on a `number` field is a number**: `{ score: "5" }` and `{ score: { $in: ["1", "2.5"] } }` compare as numbers on every adapter. An unquoted URL literal a double cannot hold (`score=12345678901234567`) arrives as text and is converted the same way.
+- **`decimal` and `long` comparands are text**: a number is written out (`1.5` → `"1.5"`), a `long` is made canonical (`5`, `5n` and `" +05"` all become `"5"`), a decimal string is passed as written. Every adapter compares them **by value**, never as text: `"10" > "9"`, and `"1.0"` equals `"1.00"`. See [Exact numbers](/api/tables#exact-numbers).
 - **`long` refuses** a fractional or out-of-range value, a number beyond 2^53 (already rounded) and `$regex`.
-- **PostgreSQL checks integer ranges.** A whole number outside the range of its `SMALLINT`, `INTEGER` or `BIGINT` column passes this check, and PostgreSQL refuses it with `INVALID_QUERY` (`Numeric value out of range`; since 0.1.195).
+- **PostgreSQL checks integer ranges.** A whole number outside the range of its `SMALLINT`, `INTEGER` or `BIGINT` column passes this check, and PostgreSQL refuses it with `INVALID_QUERY` (`Numeric value out of range`).
 
 The same check covers view columns (aggregates and [computed columns](/views/computed-columns), by their declared type), `$having` (aggregate aliases: numbers, counts: integers; `min` / `max` / `first` / `last`: the source field's type; `sum` / `avg` of a decimal or long: a decimal, `sum` of a long: a long; [calendar-bucket](/api/calendar-buckets) labels: strings), the operands of [relational filters](#relational-filters) (the path is prefixed with the relation, `issues.severity`) and the filters of `updateMany` / `deleteMany`. An unknown or unfilterable field keeps its own error (see [Nested Field Filters](#nested-field-filters)).
 
@@ -259,7 +259,7 @@ Use `$and` when you need multiple conditions on the same field, or just prefer b
 }
 ```
 
-On the SQL adapters an `$or` whose branches include several equalities on one field (`{ id: 1 }`, `{ id: { $eq: 2 } }`, `{ id: { $in: [3, 4] } }`) is rendered as one `IN (…)` (since 0.1.165) — same rows, but a per-row key filter over a large batch no longer exceeds SQLite's expression-depth limit. Composite branches (`{ a: 1, b: 2 }`) keep their `OR`: for a large batch of composite keys, chunk the filter yourself.
+On the SQL adapters an `$or` whose branches include several equalities on one field (`{ id: 1 }`, `{ id: { $eq: 2 } }`, `{ id: { $in: [3, 4] } }`) is rendered as one `IN (…)` — same rows, but a per-row key filter over a large batch stays within SQLite's expression-depth limit. Composite branches (`{ a: 1, b: 2 }`) keep their `OR`: for a large batch of composite keys, chunk the filter yourself.
 
 ### NOT
 
@@ -305,24 +305,24 @@ Atscript automatically flattens nested objects into `__`-separated column names 
 
 This works with all operators — comparisons, `$regex`, `$exists`, and logical combinators.
 
-::: warning Paths are validated before translation (since 0.1.128)
+::: warning Paths are validated before translation
 Every filter key, `$sort` key, `$select` entry, `$groupBy` field, `$having` key and aggregate `$field` must resolve to physical storage on the adapter in use, or the call throws `DbError("INVALID_QUERY")` (HTTP 400 through moost-db) before any SQL or pipeline is built:
 
-- physical column names (`contact__email`, `@db.column`-renamed names) are no longer accepted — use logical paths;
+- physical column names (`contact__email`, `@db.column`-renamed names) are rejected — use logical paths;
 - descendants of a `@db.json` / array column (`prefs.theme`) are rejected on SQL adapters (MongoDB and memory address them natively);
-- a `@db.json` / array column itself accepts only an [`$exists`](#existence) entry on SQL adapters (since 0.1.132; before, every filter on it was rejected);
-- navigation paths (`assignee.name`) are rejected — load relations with `$with`, or filter by them with a [relational predicate](#relational-filters) (`{ assignee: { $some: { name: … } } }`, since 0.1.147);
-- a flattened object parent (`contact`) can be selected but not sorted, and filtered only by a null test — `{ contact: null }`, `{ contact: { $ne: null } }`, `{ contact: { $exists: … } }` (since 0.1.155, see [Nullable and Union Fields](/api/storage#object-null-tests)); compare a leaf otherwise;
+- a `@db.json` / array column itself accepts only an [`$exists`](#existence) entry on SQL adapters;
+- navigation paths (`assignee.name`) are rejected — load relations with `$with`, or filter by them with a [relational predicate](#relational-filters) (`{ assignee: { $some: { name: … } } }`);
+- a flattened object parent (`contact`) can be selected but not sorted, and filtered only by a null test — `{ contact: null }`, `{ contact: { $ne: null } }`, `{ contact: { $exists: … } }` (see [Nullable and Union Fields](/api/storage#object-null-tests)); compare a leaf otherwise;
 - `$sort` on a JSON / array column is rejected on every adapter (`canSortField`);
 - filter nodes may only carry `$and`, `$or`, `$not` — `$nor` is rejected.
-- `$having` keys must be aggregate aliases (`$as`, else `fn_field`) or `$groupBy` fields — a real but non-grouped column throws `$having key "region" must be an aggregate alias or a $groupBy field` (before 0.1.128 PostgreSQL / MySQL raised an engine error, SQLite ignored the key and MongoDB returned no rows).
+- `$having` keys must be aggregate aliases (`$as`, else `fn_field`) or `$groupBy` fields — a real but non-grouped column throws `$having key "region" must be an aggregate alias or a $groupBy field`.
 
 This includes `updateMany` / `deleteMany` filters and `transformFilter` overlays in moost-db.
 :::
 
 ## Relational Filters (`$some` / `$none`) {#relational-filters}
 
-Since 0.1.147. Select rows by their **related** rows — "issues whose ticket is open", "tickets without issues" — by putting an operator map on a [navigation property](/relations/navigation). The examples in this section use this schema:
+Select rows by their **related** rows — "issues whose ticket is open", "tickets without issues" — by putting an operator map on a [navigation property](/relations/navigation). The examples in this section use this schema:
 
 ```atscript
 @db.table 'teams'
@@ -445,7 +445,7 @@ await tickets.findMany({
 
 - The `filter` of `findOne`, `findMany`, `count`, `findManyWithCount`, the text / vector / geo search methods, and `aggregate()` (the row filter — never `$having`).
 - `$with` sub-filters, for the related table's own relations — see [Loading Relations](/relations/loading#filtering-parents-by-related-rows).
-- Mutation filters: `updateMany`, `replaceMany`, `deleteMany`, and a row `scope`. Their filter type (`MutationFilter`) accepts predicates on nav keys like the read filter (since 0.1.165; before, `deleteMany({ issues: { $some: … } })` failed to typecheck).
+- Mutation filters: `updateMany`, `replaceMany`, `deleteMany`, and a row `scope`. Their filter type (`MutationFilter`) accepts predicates on nav keys like the read filter.
 
 Server-side code needs no opt-in. HTTP clients do, per relation — see [Permissions § Relational predicates](/http/permissions#relational-predicates).
 
@@ -473,7 +473,7 @@ These core limits count every predicate of the filter, server-added ones include
 
 ### Typing
 
-Typed filters accept a predicate on navigation keys only: `{ ticket: { $some: … } }` type-checks, `{ title: { $some: {} } }` and unknown keys do not. The operand is a filter on the related table, typed field by field — `{ ticket: { $some: { statsu: "open" } } }` does not compile — with models compiled by `@atscript/typescript` 0.2.30 or later; with an older compiler it is `Record<string, unknown>`, validated at run time only. The same goes for the `controls` of a [`$with`](/relations/loading) entry (`$select`, `$sort`, a nested `$with`).
+Typed filters accept a predicate on navigation keys only: `{ ticket: { $some: … } }` type-checks, `{ title: { $some: {} } }` and unknown keys do not. The operand is a filter on the related table, typed field by field — `{ ticket: { $some: { statsu: "open" } } }` does not compile. The same goes for the `controls` of a [`$with`](/relations/loading) entry (`$select`, `$sort`, a nested `$with`).
 
 ## Query Controls
 
@@ -507,7 +507,7 @@ controls: { $sort: { status: 1, name: -1 } }
 
 Without a placement, where `null` / missing values land follows the engine: SQLite, MySQL, MongoDB and the memory adapter put them **first** in ascending order (last in descending); PostgreSQL puts them **last** in ascending order (first in descending).
 
-Since 0.1.153, `$nulls` pins them per sort key. `'first'` puts them before every value and `'last'` after every value, in both directions and on every adapter:
+`$nulls` pins them per sort key. `'first'` puts them before every value and `'last'` after every value, in both directions and on every adapter:
 
 ```typescript
 await tickets.findMany({
@@ -518,8 +518,8 @@ await tickets.findMany({
 
 - **One map for every ordered key.** An entry applies to the `$sort` key of the same name, and in [grouped queries](/api/aggregation) also to a computed alias in `$sort` and to the `$rowOrder` key of `first()` / `last()`. Entries for keys the query does not order by are ignored. Values other than `'first'` / `'last'` fail with `INVALID_QUERY`.
 - **Field default.** [`@db.sort.nulls 'first' | 'last'`](/adapters/annotations#db-sort-nulls) on a field applies whenever a query sorts by it without a `$nulls` entry. An explicit entry overrides it.
-- **Required fields are skipped.** A table field that cannot be `null` (required, not `| null`, and no optional or `| null` parent object; since 0.1.155 a `| null` union counts as nullable) has nothing to place, so its entry is dropped and the plain `ORDER BY` keeps using the index. Views keep every entry, because a left join or an aggregate can make any view column `null`.
-- **Keys without an entry are unchanged.** `$nulls` is opt-in: a query without it sorts exactly as before. Grouped `$sort` and `$rowOrder` keep their existing "NULL is the smallest value" order unless an entry overrides it.
+- **Required fields are skipped.** A table field that cannot be `null` (required, not `| null`, and no optional or `| null` parent object) has nothing to place, so its entry is dropped and the plain `ORDER BY` keeps using the index. Views keep every entry, because a left join or an aggregate can make any view column `null`.
+- **Keys without an entry are unchanged.** `$nulls` is opt-in: a query without it sorts in the engine's order above. Grouped `$sort` and `$rowOrder` keep their "NULL is the smallest value" order unless an entry overrides it.
 - **Over HTTP**, write the placement as a suffix on the sort key: `$sort=-closedAt:last,title`. See [URL query syntax](/http/query-syntax#sort-nulls).
 
 ::: warning Index use
@@ -540,7 +540,7 @@ Adapters that do not implement NULL placement (third-party adapters without `sup
 
 #### Ties and the primary-key tie-breaker {#tie-breaker}
 
-Since 0.1.153, rows that tie on every `$sort` key come back in a fixed order: the primary key is added to the end of the sort, so the same query returns the same order every time, and `$skip` / `$limit` pages never repeat or skip a row.
+Rows that tie on every `$sort` key come back in a fixed order: the primary key is added to the end of the sort, so the same query returns the same order every time, and `$skip` / `$limit` pages never repeat or skip a row.
 
 ```typescript
 await tasks.findMany({
@@ -590,7 +590,7 @@ controls: {
 // Includes contact.email, contact.phone, etc.
 ```
 
-A literal include array narrows the row type to the listed fields (since 0.1.207), plus the [`$with`](/relations/loading) relations; a dotted path keeps its top-level field whole:
+A literal include array narrows the row type to the listed fields, plus the [`$with`](/relations/loading) relations; a dotted path keeps its top-level field whole:
 
 ```typescript
 const rows = await users.findMany({ controls: { $select: ["id", "name"] } });
@@ -601,7 +601,7 @@ rows[0].email; // ✗ type error — not selected
 The exclusion form, an empty array and an array typed `string[]` keep the full row type. Primary keys are not added: a field you did not list is not in the row type, even where a backend returns it.
 
 ::: info Computed entries
-An include array can also carry aggregate entries (`{ $fn: 'sum', $field: 'amount' }`) and [calendar buckets](/api/calendar-buckets) (`{ $bucket: 'week', $field: 'createdAt' }`). Both belong to grouped queries — see [Grouped Queries](/api/aggregation). Any other non-string entry is rejected with `INVALID_QUERY` (`Unsupported $select entry at index i`) since 0.1.132; earlier versions dropped it silently.
+An include array can also carry aggregate entries (`{ $fn: 'sum', $field: 'amount' }`) and [calendar buckets](/api/calendar-buckets) (`{ $bucket: 'week', $field: 'createdAt' }`). Both belong to grouped queries — see [Grouped Queries](/api/aggregation). Any other non-string entry is rejected with `INVALID_QUERY` (`Unsupported $select entry at index i`).
 :::
 
 ::: tip FK Fields Auto-Included
@@ -614,9 +614,9 @@ Use `findManyWithCount()` to get both data and total count in one call — see [
 
 ## Type-Safe Generics
 
-Queries are fully typed. `findOne` and `findMany` accept a `DbReadQuery<OwnProps, NavType>` (before 0.1.213: `Uniquery<OwnProps, NavType>`) that constrains filter fields to own (non-navigation) properties — plus, since 0.1.147, [relational predicates](#relational-filters) on navigation properties. The return type `DbResponse` automatically strips navigation properties from the result unless you request them via `$with`, and keeps only the fields a literal [`$select`](#field-selection) array lists (since 0.1.207).
+Queries are fully typed. `findOne` and `findMany` accept a `DbReadQuery<OwnProps, NavType>` that constrains filter fields to own (non-navigation) properties — plus [relational predicates](#relational-filters) on navigation properties. The return type `DbResponse` automatically strips navigation properties from the result unless you request them via `$with`, and keeps only the fields a literal [`$select`](#field-selection) array lists.
 
-The controls of a typed table are closed (since 0.1.213): the keywords above, `$rank` and `$fuzzy` (text search; `$fuzzy` on MongoDB Atlas), `$threshold` (vector search), `$maxDistance` / `$minDistance` (geo search) — `DbReadControls`. A misspelled keyword (`$sortt`) does not compile, alone or beside valid ones, on every read method — and inside a `$with` entry's `controls` too (since 0.1.214). An untyped table (`AtscriptDbTable` without a type argument) passes any `$`-keyword through. Generic code reading a table of any `T` passes a query built at run time as `DbReadQuery<any, any>` (a `Uniquery<any, any>` does not fit).
+The controls of a typed table are closed: the keywords above, `$rank` and `$fuzzy` (text search; `$fuzzy` on MongoDB Atlas), `$threshold` (vector search), `$maxDistance` / `$minDistance` (geo search) — `DbReadControls`. A misspelled keyword (`$sortt`) does not compile, alone or beside valid ones, on every read method — and inside a `$with` entry's `controls` too. An untyped table (`AtscriptDbTable` without a type argument) passes any `$`-keyword through. Generic code reading a table of any `T` passes a query built at run time as `DbReadQuery<any, any>` (a `Uniquery<any, any>` does not fit).
 
 When the query type is a literal (not widened), TypeScript infers exactly which navigation properties are returned:
 
@@ -686,7 +686,7 @@ Query expressions appear in these annotations:
 - **`@db.view.joins`** — join condition between tables in a view
 - **`@db.view.having`** — having clause for aggregation views
 - **`@db.agg.*`** (second argument) — the rows a [conditional aggregate](/views/aggregations#conditional-aggregates) reads
-- **`@db.rel.filter`** — static filter on a relation, applied when it is loaded and in [relational predicates](#relational-filters) (since 0.1.147)
+- **`@db.rel.filter`** — static filter on a relation, applied when it is loaded and in [relational predicates](#relational-filters)
 
 Example in a view definition:
 

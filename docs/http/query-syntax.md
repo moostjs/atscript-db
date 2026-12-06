@@ -30,7 +30,7 @@ curl "http://localhost:3000/todos/query?status=active&priority=high"
 Multiple conditions are combined with AND by default.
 
 ::: warning Quote values that contain reserved characters
-A bare value may contain letters, digits, `_`, `.`, percent-encoded spaces and — since 0.1.147 — hyphens between word characters (`status=in-progress`, `date=2026-01-01`) and an hour label or date-time of the exact shape `2026-03-29T14:00` (optionally `:SS`). Anything else — a leading or trailing hyphen, `/`, other `:` forms, `@`, … — must be wrapped in single quotes: `?name='a/b'` (`%27a%2Fb%27` when the client encodes). `buildUrl` / the client keep quoting such values. A query string the grammar cannot parse is rejected with **HTTP 400** and the validation envelope `{ "statusCode": 400, "message": "Malformed query string: …", "errors": [{ "path": "", "message": "…" }] }` (since 0.1.128 — earlier versions failed with a 500). This applies to every read endpoint (`/query`, `/pages`, `/geo`, `/one`, value help) and to values inside `$with=…(…)` sub-filters.
+A bare value may contain letters, digits, `_`, `.`, percent-encoded spaces, hyphens between word characters (`status=in-progress`, `date=2026-01-01`) and an hour label or date-time of the exact shape `2026-03-29T14:00` (optionally `:SS`). Anything else — a leading or trailing hyphen, `/`, other `:` forms, `@`, … — must be wrapped in single quotes: `?name='a/b'` (`%27a%2Fb%27` when the client encodes). `buildUrl` / the client keep quoting such values. A query string the grammar cannot parse is rejected with **HTTP 400** and the validation envelope `{ "statusCode": 400, "message": "Malformed query string: …", "errors": [{ "path": "", "message": "…" }] }`. This applies to every read endpoint (`/query`, `/pages`, `/geo`, `/one`, value help) and to values inside `$with=…(…)` sub-filters.
 :::
 
 ### Not Equal
@@ -97,7 +97,7 @@ curl "http://localhost:3000/todos/query?\$exists=email,phone"    # both hold a v
 curl "http://localhost:3000/todos/query?\$!exists=deletedAt"     # null or missing
 ```
 
-Since 0.1.132 `$exists` is also accepted on `@db.json` object and array columns on SQL adapters, where every other operator is rejected (`/meta` then lists `filterOps: ["$exists"]` for the field). See [Existence](../api/queries#existence) for the full rules.
+`$exists` is also accepted on `@db.json` object and array columns on SQL adapters, where every other operator is rejected (`/meta` then lists `filterOps: ["$exists"]` for the field). See [Existence](../api/queries#existence) for the full rules.
 
 ### Null Values
 
@@ -118,14 +118,14 @@ curl "http://localhost:3000/users/query?contact.email=alice@example.com"
 curl "http://localhost:3000/users/query?address.city=Berlin&address.country=DE"
 ```
 
-The path uses the `.as` interface's logical property names, never physical column names (`contact__email` is rejected). The same dot-notation applies to `$select`, `$sort`, `$groupBy`, and `$with` sub-controls. Which dotted paths exist depends on how the parent is stored (since 0.1.128 the server enforces this instead of failing inside the database):
+The path uses the `.as` interface's logical property names, never physical column names (`contact__email` is rejected). The same dot-notation applies to `$select`, `$sort`, `$groupBy`, and `$with` sub-controls. Which dotted paths exist depends on how the parent is stored; the server enforces this:
 
-| Parent                                                | `contact.email`-style paths                                                                                                                                                                           |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Flattened object (default for nested objects)         | Real columns on every adapter — filter, `$sort`, `$select`, `$groupBy` all work; grouped keys are returned nested, e.g. `{ stats: { views } }` (since 0.1.128). The parent itself is only selectable. |
-| `@db.json` object / array of objects                  | MongoDB and memory: native dotted paths, listed in `/meta.fields`. SQL adapters: **HTTP 400** — select the parent instead.                                                                            |
-| `@db.encrypted` object                                | 400 on every adapter (ciphertext) — select the encrypted parent.                                                                                                                                      |
-| Navigation property (`@db.rel.to` / `.from` / `.via`) | 400 at the root — filter by it with [`assignee=$some(name=x)`](#relational-predicates), or load it with `$with=assignee(...)` (`$with=assignee($select=name)`, `$with=assignee(name=x)`).             |
+| Parent                                                | `contact.email`-style paths                                                                                                                                                               |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Flattened object (default for nested objects)         | Real columns on every adapter — filter, `$sort`, `$select`, `$groupBy` all work; grouped keys are returned nested, e.g. `{ stats: { views } }`. The parent itself is only selectable.     |
+| `@db.json` object / array of objects                  | MongoDB and memory: native dotted paths, listed in `/meta.fields`. SQL adapters: **HTTP 400** — select the parent instead.                                                                |
+| `@db.encrypted` object                                | 400 on every adapter (ciphertext) — select the encrypted parent.                                                                                                                          |
+| Navigation property (`@db.rel.to` / `.from` / `.via`) | 400 at the root — filter by it with [`assignee=$some(name=x)`](#relational-predicates), or load it with `$with=assignee(...)` (`$with=assignee($select=name)`, `$with=assignee(name=x)`). |
 
 Rejections carry the envelope `{ "statusCode": 400, "message": "...", "errors": [{ "path": "<the path>", "message": "..." }] }`.
 
@@ -179,7 +179,7 @@ Use parentheses to override default precedence.
 
 ## Relational Predicates ($some / $none) {#relational-predicates}
 
-Since 0.1.147. Filter rows by their related rows — the URL form of [`$some` / `$none`](/api/queries#relational-filters). The relation must opt in with [`@db.rel.filterable`](/relations/navigation#db-rel-filterable):
+Filter rows by their related rows — the URL form of [`$some` / `$none`](/api/queries#relational-filters). The relation must opt in with [`@db.rel.filterable`](/relations/navigation#db-rel-filterable):
 
 ```bash
 # Issues whose ticket is open and belongs to team t1 or t2
@@ -227,7 +227,7 @@ Prefix a field with `-` for descending order. Rows that tie on every `$sort` fie
 
 #### NULL placement (`:first`, `:last`) {#sort-nulls}
 
-Since 0.1.153, a `:first` or `:last` suffix on a sort field places `null` / missing values before or after every value, in either direction:
+A `:first` or `:last` suffix on a sort field places `null` / missing values before or after every value, in either direction:
 
 ```bash
 curl "http://localhost:3000/tickets/query?\$sort=-closedAt:last,title"   # open tickets at the end
@@ -252,7 +252,7 @@ For `GET /pages` — use `$page` and `$size`:
 curl "http://localhost:3000/todos/pages?\$page=2&\$size=10"
 ```
 
-Pages are 1-based. Without `$sort`, `/pages` reads in primary-key order, ascending (since 0.1.153), so page 2 continues exactly where page 1 ended. `$search` / `$vector` requests keep their relevance order, and a view without `@meta.id` stays unordered. `/query` without `$sort` imposes no order.
+Pages are 1-based. Without `$sort`, `/pages` reads in primary-key order, ascending, so page 2 continues exactly where page 1 ended. `$search` / `$vector` requests keep their relevance order, and a view without `@meta.id` stays unordered. `/query` without `$sort` imposes no order.
 
 ### Projection ($select)
 
@@ -269,9 +269,9 @@ curl "http://localhost:3000/todos/query?\$select=-password,-secret"       # excl
 Mixing includes and excludes (e.g., `$select=name,-password`) produces unpredictable results depending on the adapter. Use either include-only or exclude-only.
 :::
 
-A view's [host-computed fields](/views/host-computed) (`@db.compute.host`, since 0.1.205) are selectable like any field (`$select=title,ownerName`) and served without a `$select`; selecting one reads its inputs for the host and strips them again. They cannot be used in a filter, `$sort`, `$groupBy`, `$having` or an aggregate (400 `FIELD_HOST_COMPUTED`). `/meta.fields[key].hostComputed` is `true` for each.
+A view's [host-computed fields](/views/host-computed) (`@db.compute.host`) are selectable like any field (`$select=title,ownerName`) and served without a `$select`; selecting one reads its inputs for the host and strips them again. They cannot be used in a filter, `$sort`, `$groupBy`, `$having` or an aggregate (400 `FIELD_HOST_COMPUTED`). `/meta.fields[key].hostComputed` is `true` for each.
 
-Every `$select` entry is validated before the read (since 0.1.128, on `/query`, `/pages`, `/geo`, `/one/:id` and `/one?…`):
+Every `$select` entry is validated before the read (on `/query`, `/pages`, `/geo`, `/one/:id` and `/one?…`):
 
 | `$select` entry                               | Result                                                                    |
 | --------------------------------------------- | ------------------------------------------------------------------------- |
@@ -286,22 +286,22 @@ Every `$select` entry is validated before the read (since 0.1.128, on `/query`, 
 
 #### Computed entries (grouped queries)
 
-On `/query`, `$select` also takes computed entries, each with an optional `:alias` — with [`$groupBy`](./advanced#groupby) one row per group, without it [one row over the filtered set](./advanced#ungrouped) (since 0.1.155):
+On `/query`, `$select` also takes computed entries, each with an optional `:alias` — with [`$groupBy`](./advanced#groupby) one row per group, without it [one row over the filtered set](./advanced#ungrouped):
 
-| Entry                                 | Meaning                                                                                                                                                                                                                                                                                                |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `fn(field)` / `count(*)`              | Aggregate — `count`, `sum`, `avg`, `min`, `max`, `countDistinct` (`countDistinct(*)` is a 400), `first`, `last` (since 0.1.148, read a field of the row `$rowOrder` picks). Default key `fn_field`; `count(*)` → `count_star`. [`/meta.aggregateFns`](./crud#get-meta) lists what the adapter supports |
-| `expr(<arith>):alias`                 | Group-level [arithmetic](/api/aggregation#arithmetic-expressions) over aliases and numeric `$groupBy` fields (since 0.1.148). `:alias` is required                                                                                                                                                     |
-| `sum(<arith>):alias`                  | Row-level arithmetic aggregated per group — also `avg`, `min`, `max` (since 0.1.148). Used when the argument is neither a field nor `*`. `:alias` is required                                                                                                                                          |
-| `bucket(field,unit[,tz][,weekStart])` | [Calendar bucket](/api/calendar-buckets) (since 0.1.132). Default key `unit_field`                                                                                                                                                                                                                     |
-| `countDistinct(a,b)`                  | [Distinct combinations](/api/aggregation#distinct-combinations) of several fields (since 0.1.168). Default key `countDistinct_a_b`                                                                                                                                                                     |
-| `fn(field\|<filter>):alias`           | [Conditional aggregate](/api/aggregation#conditional-aggregates) — only the rows matching the filter after the first `\|` (since 0.1.168), e.g. `sum(amount\|status=paid):paid`. `:alias` is required                                                                                                  |
+| Entry                                 | Meaning                                                                                                                                                                                                                                                                                 |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fn(field)` / `count(*)`              | Aggregate — `count`, `sum`, `avg`, `min`, `max`, `countDistinct` (`countDistinct(*)` is a 400), `first`, `last` (read a field of the row `$rowOrder` picks). Default key `fn_field`; `count(*)` → `count_star`. [`/meta.aggregateFns`](./crud#get-meta) lists what the adapter supports |
+| `expr(<arith>):alias`                 | Group-level [arithmetic](/api/aggregation#arithmetic-expressions) over aliases and numeric `$groupBy` fields. `:alias` is required                                                                                                                                                      |
+| `sum(<arith>):alias`                  | Row-level arithmetic aggregated per group — also `avg`, `min`, `max`. Used when the argument is neither a field nor `*`. `:alias` is required                                                                                                                                           |
+| `bucket(field,unit[,tz][,weekStart])` | [Calendar bucket](/api/calendar-buckets). Default key `unit_field`                                                                                                                                                                                                                      |
+| `countDistinct(a,b)`                  | [Distinct combinations](/api/aggregation#distinct-combinations) of several fields. Default key `countDistinct_a_b`                                                                                                                                                                      |
+| `fn(field\|<filter>):alias`           | [Conditional aggregate](/api/aggregation#conditional-aggregates) — only the rows matching the filter after the first `\|`, e.g. `sum(amount\|status=paid):paid`. `:alias` is required                                                                                                   |
 
 ```bash
 curl "http://localhost:3000/tickets/query?\$select=status,bucket(openedAt,month,'Europe/Berlin'):month,count(*):n&\$groupBy=status,month&\$having=month>='2026-01-01'"
 ```
 
-Arithmetic and `$rowOrder` (since 0.1.148):
+Arithmetic and `$rowOrder`:
 
 ```bash
 curl "http://localhost:3000/issues/query?status=open&\$groupBy=ticketId&\$select=ticketId,count(*):n,sum(price*qty):revenue,expr(revenue/n):avg,first(title):oldest&\$rowOrder=raisedAt&\$sort=-avg"
@@ -309,7 +309,7 @@ curl "http://localhost:3000/issues/query?status=open&\$groupBy=ticketId&\$select
 
 - `<arith>` is `+ - * /`, unary `-`, parentheses, number literals, names and `coalesce(a,b,…)`. **Write `+` as `%2B`** (`expr(n%2B1):m`): an unescaped `+` that a proxy or framework decodes to a space becomes `n 1`, which is rejected (`missing operator`) rather than read as something else. A raw `+` that reaches moost-db is accepted too.
 - `$rowOrder=raisedAt,-id` is parsed like `$sort` (`:first` / `:last` included) and orders the rows inside each group for `first` / `last`; it is rejected without them. See [Representative row](/api/aggregation#representative-row-first-last).
-- A computed `$select` item that matches none of these forms is now a malformed query string (400); older versions silently dropped it.
+- A computed `$select` item that matches none of these forms is a malformed query string (400).
 
 `bucket()` grammar:
 
@@ -361,7 +361,7 @@ A URL value gets its type from how it is written, not from your `.as` schema:
 - **Strings** — any other value, bare or quoted: `status=active`, `name='json-w1'`
 - **Arrays** — `field{a,b,c}` is a list of values, each typed the same way
 
-The server then checks every value against the field's type (since 0.1.147, see [Value Types](/api/queries#value-types)). A value that cannot stand for it is a **400** naming the field — `priority=high` or `priority>=abc` on a number, `completed=yes` on a boolean — on every adapter:
+The server then checks every value against the field's type (see [Value Types](/api/queries#value-types)). A value that cannot stand for it is a **400** naming the field — `priority=high` or `priority>=abc` on a number, `completed=yes` on a boolean — on every adapter:
 
 ```json
 {
@@ -376,7 +376,7 @@ The server then checks every value against the field's type (since 0.1.147, see 
 }
 ```
 
-- A quoted number on a number field (`priority='3'`) is a number filter on every adapter (since 0.1.209; MongoDB and memory matched nothing before), and an unquoted one on a string field (`code=123`) is accepted.
+- A quoted number on a number field (`priority='3'`) is a number filter on every adapter, and an unquoted one on a string field (`code=123`) is accepted.
 - `decimal` and `long` fields take numbers bare or quoted (`price>'12.50'`, `big=9223372036854775807`) and compare them by value — see [Exact numbers](/api/tables#exact-numbers). A long takes whole numbers within the 64-bit range only: `big=1.5` is a 400.
 - Timestamps (`number.timestamp`) take epoch milliseconds: `createdAt>=1767225600000`. An ISO date (`createdAt>='2026-01-01'`) is a 400.
 - Integer fields (`number.int`, timestamps, auto-increment ids, a view's count column) take whole numbers: `qty>5.5` is a 400.

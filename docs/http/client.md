@@ -30,9 +30,9 @@ const users = new Client<typeof User>("/api/users");
 When you provide `<typeof User>`, all methods become fully typed:
 
 - **Filters** check field names against the model's own properties
-- **`$sort`** keys are constrained to valid field names, and so are [`$nulls`](/api/queries#nulls) keys (since 0.1.153; sent as the URL suffix, `$sort=-closedAt:last`)
+- **`$sort`** keys are constrained to valid field names, and so are [`$nulls`](/api/queries#nulls) keys (sent as the URL suffix, `$sort=-closedAt:last`)
 - **`$with`** entries are constrained to declared navigation properties
-- **Controls** are closed to the read keywords (`ReadControls<T>`, since 0.1.213): a misspelled one (`$sortt`) is a compile error, alone or beside valid ones, and inside a `$with` entry's `controls` too (since 0.1.214); an untyped `Client` passes any `$`-keyword through
+- **Controls** are closed to the read keywords (`ReadControls<T>`): a misspelled one (`$sortt`) is a compile error, alone or beside valid ones, and inside a `$with` entry's `controls` too; an untyped `Client` passes any `$`-keyword through
 - **Primary key** type flows through `one()` and `remove()`
 - **Insert/update data** is checked against the model's field types
 
@@ -123,7 +123,7 @@ Because `headers` is awaited on every call, the retried request automatically pi
 
 ### A client without the class — `ClientLike` {#client-like}
 
-Since 0.1.196. `ClientLike<T, W>` is the public surface of `Client<T, W>` — `Pick<Client<T, W>, keyof Client<T, W>>`, so it keeps every method's overloads and documentation. Any object with these members stands in for a `Client`; it need not extend the class. Type a parameter or a factory result as `ClientLike<T>` when the code only calls the client, so another implementation can be passed — for example a client for a remote service that is no moost-db endpoint.
+`ClientLike<T, W>` is the public surface of `Client<T, W>` — `Pick<Client<T, W>, keyof Client<T, W>>`, so it keeps every method's overloads and documentation. Any object with these members stands in for a `Client`; it need not extend the class. Type a parameter or a factory result as `ClientLike<T>` when the code only calls the client, so another implementation can be passed — for example a client for a remote service that is no moost-db endpoint.
 
 ```typescript
 import type { AtscriptClientShape, ClientLike } from "@atscript/db-client";
@@ -135,13 +135,13 @@ function renderTable<T extends AtscriptClientShape>(client: ClientLike<T>) {
 
 Every member is required: a member added to `Client` is at once required of every implementation. An implementation that cannot perform an operation rejects with a `ClientError` of status 400 and `body.code: "NOT_SUPPORTED"`, as moost-db answers, and leaves the operation out of its `/meta` (`crud`, `actions`, `aggregateFns`, `geoSearchable`). A read-only implementation needs working `meta`, `query`, `pages`, `one`, `count`, `getValidator` (`createClientValidator(await this.meta())`), `invalidateMeta`, `metaEtag` (may return `undefined`) and `metaStore` (may be `undefined`); it answers "none" from `availableActions` (`{ actions: [] }`), `getActionForm` (`null`) and `getActionFormTexts` (`undefined`), and rejects the rest.
 
-An implementation that builds its own `/meta` serves the `type` moost-db would with `serializeMetaType(type)` from `@atscript/db/meta` (since 0.1.197): the same annotations and reference shape (chains re-pointed to their terminal field), browser-safe. Its options default to `metaSerializeOptions()`, the same entry's starting point for a custom list. Such an implementation also emits [`fields[path].readOnly`](./crud#meta-read-only) (since 0.1.209) for the fields it never writes — for a writable view, `writableViewReadOnlyFields(type)` from the same entry lists its own fields; the served type carries no read-only marker.
+An implementation that builds its own `/meta` serves the `type` moost-db would with `serializeMetaType(type)` from `@atscript/db/meta`: the same annotations and reference shape (chains re-pointed to their terminal field), browser-safe. Its options default to `metaSerializeOptions()`, the same entry's starting point for a custom list. Such an implementation also emits [`fields[path].readOnly`](./crud#meta-read-only) for the fields it never writes — for a writable view, `writableViewReadOnlyFields(type)` from the same entry lists its own fields; the served type carries no read-only marker.
 
-The types the methods' signatures name are exported for such implementations: `ReadRow<T, Q>` (a `query()` / `pages()` row), `InsertedRow<T>` (the row `insert(row, { returning: true })` answers), `ReadControls<T>` / `ReadQuery<T>` (the controls and query of the read methods, since 0.1.205), `ValidControls<C, Q>` (the keyword check the read methods intersect, since 0.1.213), `SingleInsertOf<T>`, `WriteOf<T>` (the default write model, since 0.1.207), and for `aggregate()` `DbAggregateControls` (since 0.1.213), `AggregateControls`, `NestedAggregateControls`, `UniqueryInsights`, `AggregateControlsCheck<T, C>`, `AggregateCheck<T, Q>` and `AggregateRows<T, Q>` (the last three from `@atscript/db` since 0.1.207). (`DecoratedRow` was removed in 0.1.205.)
+The types the methods' signatures name are exported for such implementations: `ReadRow<T, Q>` (a `query()` / `pages()` row), `InsertedRow<T>` (the row `insert(row, { returning: true })` answers), `ReadControls<T>` / `ReadQuery<T>` (the controls and query of the read methods), `ValidControls<C, Q>` (the keyword check the read methods intersect), `SingleInsertOf<T>`, `WriteOf<T>` (the default write model), and for `aggregate()` `DbAggregateControls`, `AggregateControls`, `NestedAggregateControls`, `UniqueryInsights`, `AggregateControlsCheck<T, C>`, `AggregateCheck<T, Q>` and `AggregateRows<T, Q>` (the last three from `@atscript/db`).
 
-Since 0.1.207 `aggregate()` is generic over its controls, `aggregate<const C extends DbAggregateControls<OwnOf<T>>>(query: { filter?: FilterExpr<OwnOf<T>, NavOf<T>>; controls: C & AggregateControlsCheck<OwnOf<T>, C>; insights?: UniqueryInsights }, opts?: O): Promise<AggregateRows<OwnOf<T>, { controls: C }>>` (before 0.1.213: `C extends AggregateControls<OwnOf<T>> | NestedAggregateControls<OwnOf<T>>`, which still fits) — an implementation declares the same signature.
+`aggregate()` is generic over its controls, `aggregate<const C extends DbAggregateControls<OwnOf<T>>>(query: { filter?: FilterExpr<OwnOf<T>, NavOf<T>>; controls: C & AggregateControlsCheck<OwnOf<T>, C>; insights?: UniqueryInsights }, opts?: O): Promise<AggregateRows<OwnOf<T>, { controls: C }>>` — an implementation declares the same signature.
 
-An implementation whose methods take per-call options of their own declares them as the third type parameter (since 0.1.199): an interface extending `TClientCallOptions`. `ClientLike<T, W, O>` types the last argument of `query`, `count`, `aggregate`, `pages`, `geoSearch`, `geoPages`, `one`, `insert` (with `onConflict` / `returning` added), `update`, `replace` and `remove` as `O`. Do not augment `TClientCallOptions` for this: the augmentation is global, so a plain `Client` would accept the option too and ignore it. Code typed `ClientLike<T>` still accepts such an implementation.
+An implementation whose methods take per-call options of their own declares them as the third type parameter: an interface extending `TClientCallOptions`. `ClientLike<T, W, O>` types the last argument of `query`, `count`, `aggregate`, `pages`, `geoSearch`, `geoPages`, `one`, `insert` (with `onConflict` / `returning` added), `update`, `replace` and `remove` as `O`. Do not augment `TClientCallOptions` for this: the augmentation is global, so a plain `Client` would accept the option too and ignore it. Code typed `ClientLike<T>` still accepts such an implementation.
 
 ```typescript
 import { Client } from "@atscript/db-client";
@@ -195,12 +195,12 @@ const results = await users.query({
   controls: { $search: "alice" },
 });
 
-// Text search without relevance ranking (since 0.1.175): `$sort`, else primary-key order
+// Text search without relevance ranking: `$sort`, else primary-key order
 const unranked = await users.query({
   controls: { $search: "alice", $rank: false },
 });
 
-// Vector search — each row is typed with `$score` (since 0.1.183)
+// Vector search — each row is typed with `$score`
 const similar = await posts.query({
   controls: { $vector: "embedding", $search: "machine learning" },
 });
@@ -209,7 +209,7 @@ similar[0].$score; // number, higher = closer
 
 A query whose controls hold both `$search` and `$vector` types `$score` on its rows, in `query()` and `pages()`. See [Result fields](/search/vector-search#result-fields).
 
-Filters may select rows by their related rows with [`$some` / `$none`](/api/queries#relational-filters) (since 0.1.147). The client sends them as [URL predicates](./query-syntax#relational-predicates); the relation must be [`@db.rel.filterable`](/relations/navigation#db-rel-filterable) on the server:
+Filters may select rows by their related rows with [`$some` / `$none`](/api/queries#relational-filters). The client sends them as [URL predicates](./query-syntax#relational-predicates); the relation must be [`@db.rel.filterable`](/relations/navigation#db-rel-filterable) on the server:
 
 ```typescript
 const open = await issues.query({
@@ -218,9 +218,9 @@ const open = await issues.query({
 const orphans = await issues.count({ filter: { ticket: { $none: {} } } });
 ```
 
-The filter type accepts a predicate on navigation keys only — `{ title: { $some: {} } }` and unknown keys are compile errors. The operand is typed by the related model's fields (with models compiled by `@atscript/typescript` 0.2.30 or later), and so are the `controls` of a `$with` entry. `query`, `count`, `aggregate`, `pages` and the geo methods all take it. `meta().relations[i].filterable` is `true` on the relations that accept one.
+The filter type accepts a predicate on navigation keys only — `{ title: { $some: {} } }` and unknown keys are compile errors. The operand is typed by the related model's fields, and so are the `controls` of a `$with` entry. `query`, `count`, `aggregate`, `pages` and the geo methods all take it. `meta().relations[i].filterable` is `true` on the relations that accept one.
 
-A literal `$select` array narrows the row type to the listed fields and the `$with` relations (since 0.1.207), in `query()`, `pages()` and `one()`; the exclusion form and a `string[]` value keep the full row. See [Field Selection](/api/queries#field-selection).
+A literal `$select` array narrows the row type to the listed fields and the `$with` relations, in `query()`, `pages()` and `one()`; the exclusion form and a `string[]` value keep the full row. See [Field Selection](/api/queries#field-selection).
 
 ```typescript
 const rows = await users.query({ controls: { $select: ["id", "name"] } });
@@ -229,9 +229,9 @@ rows[0].email; // ✗ type error — not selected
 
 ### Read and write models — `Client<T, W>` {#write-model}
 
-Since 0.1.205. The second type parameter is the **write model**: `insert`, `update`, `replace` and `remove` are typed by `W`, every read — rows, `$select`, filters, `$sort`, `$groupBy`, `one()`, action ids, the row `insert(…, { returning: true })` answers — by `T`.
+The second type parameter is the **write model**: `insert`, `update`, `replace` and `remove` are typed by `W`, every read — rows, `$select`, filters, `$sort`, `$groupBy`, `one()`, action ids, the row `insert(…, { returning: true })` answers — by `T`.
 
-`W` defaults to `WriteOf<T>` (since 0.1.207; before, `T`): the table a [writable view](./writable-views) names in its compiled class ([Typing](/views/writable-views#typing)), else `T`. So `Client<typeof TicketRow>` reads by the view and writes by the table with no second argument: reads carry the view's join columns and computed fields, writes take the table's columns.
+`W` defaults to `WriteOf<T>`: the table a [writable view](./writable-views) names in its compiled class ([Typing](/views/writable-views#typing)), else `T`. So `Client<typeof TicketRow>` reads by the view and writes by the table with no second argument: reads carry the view's join columns and computed fields, writes take the table's columns.
 
 ```typescript
 import type { TicketRow } from "./ticket.as";
@@ -245,11 +245,9 @@ await tickets.update({ id: 1, title: "Renamed" }); // typed by Ticket
 await tickets.update({ id: 1, ownerName: "Ann" }); // ✗ type error — not a column of the table
 ```
 
-An explicit `W` still wins — `Client<typeof TicketRow, typeof Ticket>` types the same, and with a model compiled before `@atscript/typescript` 0.2.30 (no `__write`) it is how to type the writes by the table. `ClientLike<T>` defaults `W` the same way, and `WriteOf` is exported for your own factories.
+An explicit `W` wins — `Client<typeof TicketRow, typeof Ticket>` types the same. `ClientLike<T>` defaults `W` the same way, and `WriteOf` is exported for your own factories.
 
 A view's [host-computed fields](/views/host-computed) are fields of `T` like any other: `$select` accepts them and rows carry them; a filter or sort on one is typed but answered `400 FIELD_HOST_COMPUTED`. `meta().fields[key].hostComputed` is `true` for each.
-
-Before 0.1.205 the second parameter typed the display-only columns of `@DbDecorations` (removed): replace `Client<typeof Ticket, TicketDecorations>` with `Client<typeof TicketRow>` over the view that declares the fields — see [Migrating from `@DbDecorations`](./customization#migrating-from-dbdecorations).
 
 ### count {#count}
 
@@ -276,11 +274,11 @@ const stats = await orders.aggregate({
 });
 ```
 
-When `$groupBy` fields and `$select` are typed, the result type is inferred — `stats[0].total` is `number`, `stats[0].status` preserves the original field type, and a `sum` / `avg` of a `decimal` field is typed `decimal` (a string at run time: the [decimal string](/api/aggregation#decimal-aggregates) the server answers). A `$groupBy` entry that is neither a field nor a bucket alias from `$select` is a type error (`ValidGroupBy`), and so is a `$sort` key that is neither a `$groupBy` key nor a `$select` field or alias (`ValidAggSort`, since 0.1.207).
+When `$groupBy` fields and `$select` are typed, the result type is inferred — `stats[0].total` is `number`, `stats[0].status` preserves the original field type, and a `sum` / `avg` of a `decimal` field is typed `decimal` (a string at run time: the [decimal string](/api/aggregation#decimal-aggregates) the server answers). A `$groupBy` entry that is neither a field nor a bucket alias from `$select` is a type error (`ValidGroupBy`), and so is a `$sort` key that is neither a `$groupBy` key nor a `$select` field or alias (`ValidAggSort`).
 
-Since 0.1.207 the `filter` is typed by the model too — a misspelled field is a compile error — and accepts [relational predicates](/api/queries#relational-filters), which the server runs on grouped queries as on reads. The check and the row types are the server's, and a query built at run time is passed with a cast (`query as never`) — see [Grouped Queries — Types](/api/aggregation#types).
+The `filter` is typed by the model too — a misspelled field is a compile error — and accepts [relational predicates](/api/queries#relational-filters), which the server runs on grouped queries as on reads. The check and the row types are the server's, and a query built at run time is passed with a cast (`query as never`) — see [Grouped Queries — Types](/api/aggregation#types).
 
-[Arithmetic and `first` / `last`](/api/aggregation#arithmetic-expressions) (since 0.1.148) go in `$select` in object form too; the client serializes them to `expr(…)`, `sum(<arith>)`, `first(…)` and `$rowOrder`, and types an expression alias as `number | null` and a `first` / `last` alias as its field's type:
+[Arithmetic and `first` / `last`](/api/aggregation#arithmetic-expressions) go in `$select` in object form too; the client serializes them to `expr(…)`, `sum(<arith>)`, `first(…)` and `$rowOrder`, and types an expression alias as `number | null` and a `first` / `last` alias as its field's type:
 
 ```typescript
 const queue = await issues.aggregate({
@@ -302,7 +300,7 @@ const queue = await issues.aggregate({
 
 Offer expression operands from `meta.fields[path].numeric` (and check `meta.aggregateExpressions`).
 
-[Field lists, conditions and two-level aggregates](/api/aggregation#conditional-aggregates) (since 0.1.168) are typed too. A `$where` is a filter on the model's fields — or, at the outer level of a two-level query, on the inner columns; a query with `controls.$from` is checked with `ValidNested` — an outer name that is not an inner column is a type error — and its rows are typed from the inner columns (`NestedAggregateResult`):
+[Field lists, conditions and two-level aggregates](/api/aggregation#conditional-aggregates) are typed too. A `$where` is a filter on the model's fields — or, at the outer level of a two-level query, on the inner columns; a query with `controls.$from` is checked with `ValidNested` — an outer name that is not an inner column is a type error — and its rows are typed from the inner columns (`NestedAggregateResult`):
 
 ```typescript
 const spend = await orders.aggregate({
@@ -328,7 +326,7 @@ const spend = await orders.aggregate({
 
 Check `meta.distinctFieldLists`, `meta.conditionalAggregates` and `meta.nestedAggregates` before offering them. `NestedAggregateQuery`, `NestedAggregateResult`, `StageRow`, `AggregateStage` and `ValidNested` are re-exported from `@atscript/db-client`.
 
-`$groupBy: []` is the ungrouped aggregate: one row over the whole filtered set (since 0.1.155 against moost-db — the request carries the aggregate `$select` and no `$groupBy`). Plain fields cannot be selected then:
+`$groupBy: []` is the ungrouped aggregate: one row over the whole filtered set (the request carries the aggregate `$select` and no `$groupBy`). Plain fields cannot be selected then:
 
 ```typescript
 const [totals] = await orders.aggregate({
@@ -344,7 +342,7 @@ const [totals] = await orders.aggregate({
 // totals.revenue is number | null, totals.orders is number; over no matching row: { revenue: null, orders: 0 }
 ```
 
-[Calendar buckets](/api/calendar-buckets) go in `$select` in object form; the client serializes them to `bucket(…)` (since 0.1.132):
+[Calendar buckets](/api/calendar-buckets) go in `$select` in object form; the client serializes them to `bucket(…)`:
 
 ```typescript
 const weekly = await tickets.aggregate({
@@ -411,11 +409,11 @@ const orders = await client.query({
 });
 ```
 
-The row type narrows by the `$with` you pass — no `as const` needed (since 0.1.165): `orders[0].customer` is typed, relations you did not list are absent from the type, and the row's own fields keep their declared types. (Before 0.1.165, on a table with navigation properties every field was typed `unknown`, and a `$with` needed `as const`.)
+The row type narrows by the `$with` you pass — no `as const` needed: `orders[0].customer` is typed, relations you did not list are absent from the type, and the row's own fields keep their declared types.
 
 ## Cancelling a request {#signal}
 
-Every read and write method takes a last, optional `{ signal }` (since 0.1.165) — `query`, `count`, `aggregate`, `pages`, `geoSearch`, `geoPages`, `one`, `insert`, `update`, `replace`, `remove`:
+Every read and write method takes a last, optional `{ signal }` — `query`, `count`, `aggregate`, `pages`, `geoSearch`, `geoPages`, `one`, `insert`, `update`, `replace`, `remove`:
 
 ```typescript
 const ctrl = new AbortController();
@@ -444,9 +442,9 @@ const { insertedId } = await users.insert({
 const { insertedCount } = await users.insert([{ name: "Alice" }, { name: "Bob" }]);
 ```
 
-On a composite primary key `insertedId` is the key object (since 0.1.169) — pass it to [`one()`](#one) as is: `await orderLines.one(insertedId)` reads `GET /one?orderId=1&productId=2`. See [Composite primary keys](/api/crud#insert-composite-id).
+On a composite primary key `insertedId` is the key object — pass it to [`one()`](#one) as is: `await orderLines.one(insertedId)` reads `GET /one?orderId=1&productId=2`. See [Composite primary keys](/api/crud#insert-composite-id).
 
-Pass `{ onConflict: "ignore" }` (since 0.1.148) to skip rows that collide on the primary key or a unique index — it sends `POST /?$onConflict=ignore` ([details](./crud#post-insert-ignore)):
+Pass `{ onConflict: "ignore" }` to skip rows that collide on the primary key or a unique index — it sends `POST /?$onConflict=ignore` ([details](./crud#post-insert-ignore)):
 
 ```typescript
 const one = await users.insert({ id: 1, name: "Alice" }, { onConflict: "ignore" });
@@ -464,14 +462,14 @@ const many = await users.insert(
 // { insertedCount, insertedIds, inserted, conflicts } — one slot per input row, by index
 ```
 
-Pass `{ returning: true }` (since 0.1.168) to get the stored row back — server defaults and stamps included, shaped as [`one()`](#one) answers it — in the same request. It sends `Prefer: return=representation` ([details](./crud#post-insert-representation)); `row` is absent when the server did not apply it (the controller has not opted in, the caller may not read the row, a skipped conflict):
+Pass `{ returning: true }` to get the stored row back — server defaults and stamps included, shaped as [`one()`](#one) answers it — in the same request. It sends `Prefer: return=representation` ([details](./crud#post-insert-representation)); `row` is absent when the server did not apply it (the controller has not opted in, the caller may not read the row, a skipped conflict):
 
 ```typescript
 const { insertedId, row } = await users.insert({ name: "Alice" }, { returning: true });
 row?.createdAt; // typed like a one() row
 ```
 
-Payloads are typed as `InsertOf<T>` (since 0.1.168; `PatchOf<T>` before) — every key optional, optional columns also accept `null` (explicit NULL). A value of an interface type fits, the generated model type or your own (`users.insert(user)` with `user: User`); on an untyped `Client` any object does. On a versioned table the `version` column is server-managed: leave it out (preflight accepts its absence since 0.1.128) — a value passes through and is stored as sent. `$cas` is rejected on insert with a `ClientValidationError` at path `$cas`.
+Payloads are typed as `InsertOf<T>` — every key optional, optional columns also accept `null` (explicit NULL). A value of an interface type fits, the generated model type or your own (`users.insert(user)` with `user: User`); on an untyped `Client` any object does. On a versioned table the `version` column is server-managed: leave it out (preflight accepts its absence) — a value passes through and is stored as sent. `$cas` is rejected on insert with a `ClientValidationError` at path `$cas`.
 
 ### update {#update}
 
@@ -488,7 +486,7 @@ await users.update([
 ]);
 ```
 
-Supports [field operations](/api/update-patch#field-ops) like `$inc`, `$dec`, `$mul`. Payloads are typed as `PatchOf<T>`: every key optional, and since 0.1.168 the [operators are typed](/api/update-patch#typed-operators) (`{ id, attempts: { $inc: 1 } }`, `{ id, tags: { $insert: ["x"] } }`, `$cas`) and an interface-typed value fits.
+Supports [field operations](/api/update-patch#field-ops) like `$inc`, `$dec`, `$mul`. Payloads are typed as `PatchOf<T>`: every key optional, the [operators are typed](/api/update-patch#typed-operators) (`{ id, attempts: { $inc: 1 } }`, `{ id, tags: { $insert: ["x"] } }`, `$cas`) and an interface-typed value fits.
 
 For tables with `@db.column.version`, round-trip the `version` field — the server auto-lifts it to `$cas` and returns `409` on conflict. See [OCC over HTTP](./crud#occ-over-http) and the [versioning guide](/api/versioning).
 
@@ -510,9 +508,9 @@ try {
 }
 ```
 
-The client throws `VersionMismatchError` (a `ClientError` subclass) automatically whenever the server response carries `kind: "version_mismatch"` — `instanceof` is the recommended discriminator since `@atscript/db-client` 0.1.84. On older versions, inspect `err.body?.kind === "version_mismatch"` and `err.body.currentVersion` directly.
+The client throws `VersionMismatchError` (a `ClientError` subclass) automatically whenever the server response carries `kind: "version_mismatch"` — `instanceof` is the recommended discriminator.
 
-Since 0.1.128 the SDK shape works too: `users.update({ id, $cas: { version: row.version } })` is lifted to the wire `version` field before preflight and sending, so code shared with the server SDK needs no rewrite. The lift is validated with the same rules as the server (`ClientValidationError` before any request is sent):
+The SDK shape works too: `users.update({ id, $cas: { version: row.version } })` is lifted to the wire `version` field before preflight and sending, so code shared with the server SDK needs no rewrite. The lift is validated with the same rules as the server (`ClientValidationError` before any request is sent):
 
 | Payload                                                 | Result                                                                 |
 | ------------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -562,7 +560,7 @@ await users.remove({ tenantId: "t1", userId: "u1" });
 const meta = await users.meta();
 ```
 
-`/meta` is projected for the requesting user. When the identity changes (login, logout, a role change) and you keep the same `Client` instance, call `invalidateMeta()` (since 0.1.151): it drops the cached `/meta`, the validator built from it and the loaded action forms, and the next call fetches them again.
+`/meta` is projected for the requesting user. When the identity changes (login, logout, a role change) and you keep the same `Client` instance, call `invalidateMeta()`: it drops the cached `/meta`, the validator built from it and the loaded action forms, and the next call fetches them again.
 
 ```typescript
 await signIn(otherUser);
@@ -573,7 +571,7 @@ The payload is documented field by field in [CRUD Endpoints — GET /meta](./cru
 
 ### Revalidating `/meta` — the meta store {#meta-store}
 
-Since 0.1.153 the client keeps every `/meta` response that carries an `ETag` in a **meta store**, keyed by that ETag. When a client loads `/meta` and the store already holds bodies for that URL, it sends their ETags as `If-None-Match`; the server answers `304 Not Modified` when one of them is still current, and the client reuses the stored body instead of downloading it again. A changed or differently projected `/meta` simply comes back as a `200` with a new ETag. moost-db sends the ETags by default — see [Caching and revalidation](./crud#meta-caching).
+The client keeps every `/meta` response that carries an `ETag` in a **meta store**, keyed by that ETag. When a client loads `/meta` and the store already holds bodies for that URL, it sends their ETags as `If-None-Match`; the server answers `304 Not Modified` when one of them is still current, and the client reuses the stored body instead of downloading it again. A changed or differently projected `/meta` simply comes back as a `200` with a new ETag. moost-db sends the ETags by default — see [Caching and revalidation](./crud#meta-caching).
 
 It is on by default, with one store shared by every `Client` in the page, so you get:
 
@@ -600,7 +598,7 @@ A shared key is safe even when the server's `/meta` does depend on the param. Th
 
 #### Keying derived data by ETag — `metaEtag()` {#meta-etag}
 
-`client.metaEtag()` returns the `ETag` of the `/meta` body `meta()` resolved to (since 0.1.153). Equal ETags mean byte-identical bodies, so it is a safe cache key for anything you derive from `/meta` once — deserialized types, validators, column definitions — and share across clients and route params:
+`client.metaEtag()` returns the `ETag` of the `/meta` body `meta()` resolved to. Equal ETags mean byte-identical bodies, so it is a safe cache key for anything you derive from `/meta` once — deserialized types, validators, column definitions — and share across clients and route params:
 
 ```typescript
 const meta = await todos.meta();
@@ -627,7 +625,7 @@ Reusing a body across users is not a correctness risk with moost-db: its ETag is
 
 #### The client's store — `metaStore` {#meta-store-getter}
 
-`client.metaStore` (since 0.1.155) is the store the client revalidates through: the shared default store (exported as `defaultMetaStore`), the one you passed as `metaStore`, or `undefined` for `metaStore: false`. It is read-only. Use it when a client was handed to you (for example by a factory) and its store must be cleared on an identity change:
+`client.metaStore` is the store the client revalidates through: the shared default store (exported as `defaultMetaStore`), the one you passed as `metaStore`, or `undefined` for `metaStore: false`. It is read-only. Use it when a client was handed to you (for example by a factory) and its store must be cleared on an identity change:
 
 ```typescript
 client.invalidateMeta();
@@ -655,13 +653,13 @@ const audit = new Client<typeof Audit>("/api/audit", { metaStore: false });
 | `metaStore.clear()`                                | Drops every stored body and remembered ETag                                                                                                                                          |
 | `metaStore.candidates(key)`                        | The ETags that would be sent as `If-None-Match` for a store key (most recent first)                                                                                                  |
 | `metaStore.size`                                   | Number of stored bodies                                                                                                                                                              |
-| `client.metaStore`                                 | The store a client revalidates through (`undefined` with `metaStore: false`); read-only, since 0.1.155                                                                               |
+| `client.metaStore`                                 | The store a client revalidates through (`undefined` with `metaStore: false`); read-only                                                                                              |
 | `clearMetaStore()`                                 | Clears the shared default store                                                                                                                                                      |
-| `defaultMetaStore`                                 | The shared default store, since 0.1.155 — `client.metaStore === defaultMetaStore` tells a client on the shared store from one with its own                                           |
+| `defaultMetaStore`                                 | The shared default store — `client.metaStore === defaultMetaStore` tells a client on the shared store from one with its own                                                          |
 
 #### Cross-origin servers {#meta-store-cors}
 
-When the API is on another origin, the browser hides the `ETag` header unless the server sends `Access-Control-Expose-Headers: ETag`, and `If-None-Match` needs the preflight to allow it (`Access-Control-Allow-Headers: If-None-Match`, plus any auth headers you already send). Without the exposed ETag the client stores nothing and behaves as before: one full `/meta` per client. If the preflight rejects `If-None-Match`, the client retries that request without it and stops sending it for that store key for 5 minutes (`unconditionalMs`), then tries a conditional request again. `meta()` does not fail because of the store.
+When the API is on another origin, the browser hides the `ETag` header unless the server sends `Access-Control-Expose-Headers: ETag`, and `If-None-Match` needs the preflight to allow it (`Access-Control-Allow-Headers: If-None-Match`, plus any auth headers you already send). Without the exposed ETag the client stores nothing: one full `/meta` per client. If the preflight rejects `If-None-Match`, the client retries that request without it and stops sending it for that store key for 5 minutes (`unconditionalMs`), then tries a conditional request again. `meta()` does not fail because of the store.
 
 ## Actions {#actions}
 
@@ -728,11 +726,11 @@ When the action also carries `formUrl` (a [class-level form served by another co
 
 Returns `null` when the action has no `inputForm`, or the action name isn't on `/meta`. Cached per resolved URL on the client instance — repeated calls for the same form make only one HTTP request. Failed fetches are evicted from the cache so retries can re-fetch.
 
-Since 0.1.170, `getActionFormTexts(name)` returns the texts the form was served with in the client's [locale](./i18n#client-locale) — its `$i18n`: the registered message templates and the translated literals of its expressions — or `undefined` when there are none. It reads the same cached response, so it costs no extra request. Merge them into your UI texts to show the form's expression results in the user's language (`@atscript/ui` action forms do this for you).
+`getActionFormTexts(name)` returns the texts the form was served with in the client's [locale](./i18n#client-locale) — its `$i18n`: the registered message templates and the translated literals of its expressions — or `undefined` when there are none. It reads the same cached response, so it costs no extra request. Merge them into your UI texts to show the form's expression results in the user's language (`@atscript/ui` action forms do this for you).
 
 ### Available actions for one row — `availableActions()` {#available-actions}
 
-Since 0.1.145. `availableActions(id)` asks the server which row-level actions the caller may run on one row right now, including rows the caller cannot read. It calls [`GET /meta/actions/:id`](./actions#available-actions); an object id uses the composite form `?k1=v1&k2=v2`. Id forms are the same as [`one()`](#one):
+`availableActions(id)` asks the server which row-level actions the caller may run on one row right now, including rows the caller cannot read. It calls [`GET /meta/actions/:id`](./actions#available-actions); an object id uses the composite form `?k1=v1&k2=v2`. Id forms are the same as [`one()`](#one):
 
 ```typescript
 const { actions, disabledReasons } = await orders.availableActions("o2");
@@ -743,7 +741,7 @@ An unknown id and an id the caller may not act on both resolve to `{ actions: []
 
 ### Delegated actions — `idMap` {#delegated-actions}
 
-Since 0.1.147. An action listed by a view with [`@DbActionsFrom`](./view-actions) carries `owner` (the controller that runs it) and, when the ids are renamed, `idMap`. Pass the view's rows as usual — `action()` maps each one to the owner's identification (`{ [ownerField]: row[path] }`) before POSTing to `value`, and navigate `$1` uses the mapped id in `idMap` key order. A dot path reads a nested value (`{ org: { id } }`) or a flat key spelled like the path (`{ "org.id": … }`, checked first). A row missing a mapped path throws `TypeError` naming the action and the path.
+An action listed by a view with [`@DbActionsFrom`](./view-actions) carries `owner` (the controller that runs it) and, when the ids are renamed, `idMap`. Pass the view's rows as usual — `action()` maps each one to the owner's identification (`{ [ownerField]: row[path] }`) before POSTing to `value`, and navigate `$1` uses the mapped id in `idMap` key order. A dot path reads a nested value (`{ org: { id } }`) or a flat key spelled like the path (`{ "org.id": … }`, checked first). A row missing a mapped path throws `TypeError` naming the action and the path.
 
 ```typescript
 const board = new Client<typeof IssueBoard>("/api/issue-board");
@@ -755,7 +753,7 @@ await board.action("close", [rows[0], rows[1]]); // POST /api/issues/actions/clo
 
 ### Query targets — `actionOnQuery()` / `countActionTarget()` {#query-targets}
 
-Since 0.1.147. Run a `'rows'` action whose `/meta` entry carries `queryTarget` on every row matching a query (see [Query targets](./query-targets)):
+Run a `'rows'` action whose `/meta` entry carries `queryTarget` on every row matching a query (see [Query targets](./query-targets)):
 
 ```typescript
 const target = { filter: { teamId: "a" }, search: "login", exclude: [{ id: 7 }] };
@@ -770,7 +768,7 @@ const summary = await issues.actionOnQuery("close", { ...target, expectCount: ma
 - Server refusals throw `ActionTargetError` with `code` (`TARGET_INVALID`, `TARGET_TOO_LARGE`, `TARGET_CHANGED`), `cap` and `matched`. On `TARGET_CHANGED`, re-confirm with the new `matched` and retry.
 - The return type defaults to `TDbActionTargetSummary`; pass a type argument when the handler returns something else.
 - A run that stopped part-way answers normally (no throw) with `aborted: { status, message }`; the batches before it stayed applied and `failed` lists the rest. Show it as a partial result, not a success.
-- A `failed` entry an error caused carries that error's `status` and `code` (since 0.1.200 — e.g. `429` / `STORE_THROTTLED` for a row worth retrying later); a text reason and `"not run"` have neither, and `if (entry.status !== undefined)` narrows the entry to an error failure, whose `reason` is always a `string` (since 0.1.201). See [Failing a row with an error](./query-targets#fail).
+- A `failed` entry an error caused carries that error's `status` and `code` (e.g. `429` / `STORE_THROTTLED` for a row worth retrying later); a text reason and `"not run"` have neither, and `if (entry.status !== undefined)` narrows the entry to an error failure, whose `reason` is always a `string`. See [Failing a row with an error](./query-targets#fail).
 - A delegated run passes on the source handler's `message`: `messages` per batch, `message` the distinct ones joined by newlines.
 
 ### Client-side validation
@@ -937,9 +935,9 @@ try {
 
 With a translator on the server, `message`s come in the requested [`locale`](./i18n#client-locale), and preflight errors are translated with the served templates; `code` and `params` stay the same in every language.
 
-A `DbError` reaches the client with its code (since 0.1.165): `e.body.code` is `CONFLICT`, `FK_VIOLATION`, …, and each entry of `e.errors` carries a `code` (`UNIQUE`, `FK_MISSING`, `FK_RESTRICT`) and `params` to build a translated message from — see [Constraint violations](/api/crud#constraint-errors). moost-db's own refusals are coded the same way (since 0.1.175): `e.body.code` / `e.body.params` and each entry's `code` / `params` — `UNKNOWN_FIELD`, `FIELD_NOT_PERMITTED`, `INVALID_QUERY`, `VERSION_MISMATCH`, … (see [Request error codes](/http/i18n#request-error-codes)). Branch on `code`, never on the message.
+A `DbError` reaches the client with its code: `e.body.code` is `CONFLICT`, `FK_VIOLATION`, …, and each entry of `e.errors` carries a `code` (`UNIQUE`, `FK_MISSING`, `FK_RESTRICT`) and `params` to build a translated message from — see [Constraint violations](/api/crud#constraint-errors). moost-db's own refusals are coded the same way: `e.body.code` / `e.body.params` and each entry's `code` / `params` — `UNKNOWN_FIELD`, `FIELD_NOT_PERMITTED`, `INVALID_QUERY`, `VERSION_MISMATCH`, … (see [Request error codes](/http/i18n#request-error-codes)). Branch on `code`, never on the message.
 
-A handler may answer an error body with fields of its own (`quota`, `tier`, …). `ServerError` admits extra fields, and `ClientError<B>` types them (since 0.1.165):
+A handler may answer an error body with fields of its own (`quota`, `tier`, …). `ServerError` admits extra fields, and `ClientError<B>` types them:
 
 ```typescript
 interface QuotaBody extends ServerError {
@@ -955,7 +953,7 @@ When the error response is not JSON (a proxy or gateway page), `e.body` is `{ me
 
 ### `TransportError` — no server verdict {#transport-error}
 
-A `ClientError` means the server **answered and rejected**. A `TransportError` (since 0.1.129) means there is **no verdict at all**: `fetch` itself rejected (network down, DNS, CORS, an `AbortError` from an `AbortSignal`), or a 2xx response carried a body that is not JSON. The request may or may not have reached the server, so **a write may have committed** — reload the row before retrying a non-idempotent write instead of blindly re-sending it.
+A `ClientError` means the server **answered and rejected**. A `TransportError` means there is **no verdict at all**: `fetch` itself rejected (network down, DNS, CORS, an `AbortError` from an `AbortSignal`), or a 2xx response carried a body that is not JSON. The request may or may not have reached the server, so **a write may have committed** — reload the row before retrying a non-idempotent write instead of blindly re-sending it.
 
 ```typescript
 import { Client, ClientError, TransportError } from "@atscript/db-client";
@@ -976,7 +974,7 @@ try {
 }
 ```
 
-`TransportError` does not extend `ClientError`; it exposes `method`, `url`, the standard `cause`, and `aborted` (since 0.1.165) — `true` when the request was cancelled through a [`signal`](#signal) rather than lost.
+`TransportError` does not extend `ClientError`; it exposes `method`, `url`, the standard `cause`, and `aborted` — `true` when the request was cancelled through a [`signal`](#signal) rather than lost.
 
 ## Client-Side Validation {#validation}
 
@@ -987,9 +985,9 @@ Write methods (`insert`, `update`, `replace`) automatically validate data client
 await users.insert({ name: 123 }); // name must be string
 ```
 
-`ClientValidationError` is a [`ClientError`](#errors) (since 0.1.165): `status` `400`, `body` shaped like the server's validation envelope (`{ message, statusCode: 400, errors }`), and `preflight: true` — so one `instanceof ClientError` branch shows field errors from the preflight and from the server alike. It is exported from `@atscript/db-client` (and, as the same class, from `@atscript/db-client/validator`).
+`ClientValidationError` is a [`ClientError`](#errors): `status` `400`, `body` shaped like the server's validation envelope (`{ message, statusCode: 400, errors }`), and `preflight: true` — so one `instanceof ClientError` branch shows field errors from the preflight and from the server alike. It is exported from `@atscript/db-client` (and, as the same class, from `@atscript/db-client/validator`).
 
-Before it validates, the preflight applies the served type's [`@normalize.*`](/api/crud#normalization) annotations, the way the server's write does (since 0.1.170), and **sends the normalized data**: what the client checks is what the server stores. Patch operators and nested relation data are included; the caller's object is not changed.
+Before it validates, the preflight applies the served type's [`@normalize.*`](/api/crud#normalization) annotations, the way the server's write does, and **sends the normalized data**: what the client checks is what the server stores. Patch operators and nested relation data are included; the caller's object is not changed.
 
 ```typescript
 // email: @normalize.trim @normalize.lowercase
@@ -1003,13 +1001,13 @@ Access the validator directly for form generation or custom validation:
 const validator = await users.getValidator();
 validator.flatMap; // Map of field paths → annotated types
 validator.navFields; // Set of navigation field names
-const data = validator.normalize(input, "insert"); // @normalize.* applied (since 0.1.170)
+const data = validator.normalize(input, "insert"); // @normalize.* applied
 validator.validate(data, "insert"); // throws on failure
 ```
 
 `validate` checks data as given; call `normalize` first, as the write methods do.
 
-Server-managed fields follow the server's rules, read from the annotations the [`/meta` type](./crud#get-meta) keeps: insert and replace accept a missing `@db.default*`, `@db.rel.FK` or `@db.column.version` field (since 0.1.128) and a missing [derived column](/api/storage#derived-columns) (since 0.1.142), replace a missing [`@db.onUpdate.now`](/api/defaults#on-update) field (since 0.1.156 — `number.timestamp.updated` is also `@db.default*`, so insert may omit it too), insert and replace a missing [`@db.onUpdate.inc`](/api/defaults#on-update-inc) counter (since 0.1.162), and `$inc` / `$dec` / `$mul` on a derived column is a `ClientValidationError` before any request is sent (since 0.1.142). A view's [`@db.compute`](/views/computed-columns) field is server-managed too (since 0.1.205): writes through a [writable view](./writable-views) validate against the served view type, and its own fields — optional by rule, `@db.compute` server-managed — may be left out, while a full view row read back also passes (the server drops them).
+Server-managed fields follow the server's rules, read from the annotations the [`/meta` type](./crud#get-meta) keeps: insert and replace accept a missing `@db.default*`, `@db.rel.FK` or `@db.column.version` field and a missing [derived column](/api/storage#derived-columns), replace a missing [`@db.onUpdate.now`](/api/defaults#on-update) field (`number.timestamp.updated` is also `@db.default*`, so insert may omit it too), insert and replace a missing [`@db.onUpdate.inc`](/api/defaults#on-update-inc) counter, and `$inc` / `$dec` / `$mul` on a derived column is a `ClientValidationError` before any request is sent. A view's [`@db.compute`](/views/computed-columns) field is server-managed too: writes through a [writable view](./writable-views) validate against the served view type, and its own fields — optional by rule, `@db.compute` server-managed — may be left out, while a full view row read back also passes (the server drops them).
 
 ```typescript
 // customerId / amount are @db.column.derived (required in the type)
@@ -1017,15 +1015,15 @@ await orders.insert({ id: 1, status: "open", payload: { customer: { id: "c1" }, 
 await orders.update({ id: 1, amount: { $inc: 1 } }); // ClientValidationError at "amount"
 ```
 
-For form and plugin code, `@atscript/db/validator` exports `isServerStampedOnUpdate(metadata)` and the `SERVER_STAMPED_ON_UPDATE_KEYS` set behind it (since 0.1.163): `true` when a field carries `@db.onUpdate.now` or `@db.onUpdate.inc`, i.e. the server overwrites it on every update — e.g. to show it read-only in an edit form (`isServerStampedOnUpdate(validator.flatMap.get("updatedAt")!.metadata)`).
+For form and plugin code, `@atscript/db/validator` exports `isServerStampedOnUpdate(metadata)` and the `SERVER_STAMPED_ON_UPDATE_KEYS` set behind it: `true` when a field carries `@db.onUpdate.now` or `@db.onUpdate.inc`, i.e. the server overwrites it on every update — e.g. to show it read-only in an edit form (`isServerStampedOnUpdate(validator.flatMap.get("updatedAt")!.metadata)`).
 
-Its insert-side counterpart is `isDefaultedOnInsert(metadata)` with the `DEFAULTED_ON_INSERT_KEYS` set (since 0.1.210): `true` when a field carries `@db.default`, `@db.default.increment`, `.uuid`, `.now` or `.store`, i.e. the database fills it when an insert leaves it out. The insert validator treats such a field as optional whatever its type says, so a create form can leave it unset.
+Its insert-side counterpart is `isDefaultedOnInsert(metadata)` with the `DEFAULTED_ON_INSERT_KEYS` set: `true` when a field carries `@db.default`, `@db.default.increment`, `.uuid`, `.now` or `.store`, i.e. the database fills it when an insert leaves it out. The insert validator treats such a field as optional whatever its type says, so a create form can leave it unset.
 
-For a field written in one kind of write only (`@db.writable.create` / `.update`), `writableIn(metadata, "insert" | "update")` with the `WRITABLE_KEYS` set (since 0.1.213) answers whether that write may set it — render it read-only where it may not. See [Forms and `/meta`](/api/write-lifecycle#forms-and-meta).
+For a field written in one kind of write only (`@db.writable.create` / `.update`), `writableIn(metadata, "insert" | "update")` with the `WRITABLE_KEYS` set answers whether that write may set it — render it read-only where it may not. See [Forms and `/meta`](/api/write-lifecycle#forms-and-meta).
 
-Patch preflight is **merge-aware** (since 0.1.124), mirroring the server's update validation exactly: a nested [`@db.patch.strategy 'merge'`](../api/update-patch#embedded-object-patches) block validates as a deep partial — absent required keys (e.g. server-stamped fields) pass, present keys are still type-checked — while non-merge nested objects keep full validation, since they are `$set` as a whole. Insert and replace always validate the full shape.
+Patch preflight is **merge-aware**, mirroring the server's update validation exactly: a nested [`@db.patch.strategy 'merge'`](../api/update-patch#embedded-object-patches) block validates as a deep partial — absent required keys (e.g. server-stamped fields) pass, present keys are still type-checked — while non-merge nested objects keep full validation, since they are `$set` as a whole. Insert and replace always validate the full shape.
 
-A form or patch builder decides the same way where it may send a partial object: `mergeStrategyPaths(type)` from `@atscript/db/validator` (since 0.1.184) returns the dot-paths (no array indices) of the objects and arrays whose merge strategy applies — those a patch reaches by their own path, as [Where Merge Applies](/api/update-patch#where-merge-applies) describes. A patch may leave children out of an object only when its path is in the set; any other nested object is sent whole. On the client, pass the deserialized `/meta` type.
+A form or patch builder decides the same way where it may send a partial object: `mergeStrategyPaths(type)` from `@atscript/db/validator` returns the dot-paths (no array indices) of the objects and arrays whose merge strategy applies — those a patch reaches by their own path, as [Where Merge Applies](/api/update-patch#where-merge-applies) describes. A patch may leave children out of an object only when its path is in the set; any other nested object is sent whole. On the client, pass the deserialized `/meta` type.
 
 ### Lenient writes (projected metas) {#lenient-writes}
 
@@ -1037,7 +1035,7 @@ const users = new Client<typeof User>("/api/users", { lenientWrites: true });
 const validator = createClientValidator(meta, { lenientWrites: true });
 ```
 
-Leave it off elsewhere — strict preflight catches typos. Note that servers on `@aooth/arbac-moost` ≥ 0.1.57 stamp write-granted fields into the served type as [`writeOnly`](./crud#write-only) instead of stripping them, which removes the need for this flag in most setups.
+Leave it off elsewhere — strict preflight catches typos. Note that servers on `@aooth/arbac-moost` stamp write-granted fields into the served type as [`writeOnly`](./crud#write-only) instead of stripping them, which removes the need for this flag in most setups.
 
 ## Re-exports
 
@@ -1046,17 +1044,17 @@ Leave it off elsewhere — strict preflight catches typos. Note that servers on 
 - `Uniquery`, `UniqueryControls` — query and control types
 - `FilterExpr` — filter expression type
 - `AggregateQuery`, `AggregateResult` — aggregation types
-- `BucketExpr`, `BucketUnit`, `WeekStart`, `CalendarBucketLabel` — calendar-bucket entry and label types (since 0.1.132)
-- `ValidGroupBy` — the `$groupBy` check `aggregate()` applies (since 0.1.132)
-- `ValidAggSort` — the `$sort` check `aggregate()` applies (since 0.1.207)
-- `AggregateControls`, `NestedAggregateControls`, `UniqueryInsights` — the parts of an `aggregate()` query (since 0.1.207)
+- `BucketExpr`, `BucketUnit`, `WeekStart`, `CalendarBucketLabel` — calendar-bucket entry and label types
+- `ValidGroupBy` — the `$groupBy` check `aggregate()` applies
+- `ValidAggSort` — the `$sort` check `aggregate()` applies
+- `AggregateControls`, `NestedAggregateControls`, `UniqueryInsights` — the parts of an `aggregate()` query
 - `TypedWithRelation` — relation loading type
 
 ```typescript
 import type { FilterExpr, Uniquery } from "@atscript/db-client";
 ```
 
-### Calendar-bucket helpers (from `@uniqu/core`, since 0.1.132)
+### Calendar-bucket helpers (from `@uniqu/core`)
 
 - `bucketSeries(first, last, unit, { weekStart?, tz?, maxLength? })` — every label from `first` through `last` (type `BucketSeriesOptions`)
 - `nextBucketLabel(label, unit, { weekStart?, tz? })` — the label of the following bucket (type `NextBucketOptions`)
@@ -1067,9 +1065,9 @@ See [Calendar Buckets — Filling gaps](/api/calendar-buckets#filling-gaps).
 ### Wire / shape types (from `@atscript/db`)
 
 - `TDbActionInfo`, `TDbActionLevel`, `TDbActionIntent`, `TDbActionProcessor` — `/meta.actions[]` entry shape
-- `TDbAvailableActions` — [`availableActions()`](#available-actions) response (since 0.1.145)
-- `TDbActionTargetSummary` — [`actionOnQuery()`](#query-targets) result of a summary-returning handler (since 0.1.147)
-- `TDbQueryTarget<T>` — the [`actionOnQuery()`](#query-targets) target (since 0.1.147)
+- `TDbAvailableActions` — [`availableActions()`](#available-actions) response
+- `TDbActionTargetSummary` — [`actionOnQuery()`](#query-targets) result of a summary-returning handler
+- `TDbQueryTarget<T>` — the [`actionOnQuery()`](#query-targets) target
 - `TCrudOp`, `TCrudPermissions` — `/meta.crud` shape (see [Permissions](./permissions))
 - `TDbInsertResult`, `TDbInsertManyResult`, `TDbUpdateResult`, `TDbDeleteResult` — write-method return shapes
 
@@ -1080,7 +1078,7 @@ Standalone exports of the same logic used internally for navigate `$1` substitut
 - `formatIdentifier(id, preferredId)` — raw `/`-joined identifier (no URL encoding)
 - `encodeNavigateId(id, preferredId)` — URL-encoded `/`-joined identifier
 - `formatIdentifierField(value)` — single-value coercion (`null` / `undefined` → `""`)
-- `actionIdentifier(action, rowOrId, preferredId)` — the ids an action takes for a row, through a [delegated action's `idMap`](#delegated-actions) (since 0.1.147)
+- `actionIdentifier(action, rowOrId, preferredId)` — the ids an action takes for a row, through a [delegated action's `idMap`](#delegated-actions)
 
 See [Identifier rendering helpers](#identifier-helpers) for usage.
 
@@ -1090,11 +1088,11 @@ All error classes — generic and action-specific — are exported as runtime va
 
 - `ClientError` — base class for every non-2xx response. `status`, `body`, `errors` accessors.
 - `ActionDisabledError extends ClientError` — HTTP 409 from the server-side action gate. Typed `action`, `id`, `ids`, `reason`, `reasons` accessors.
-- `ActionTargetError extends ClientError` — a refused [query target](#query-targets) (400 / 409). Typed `code`, `action`, `matched`, `cap` accessors (since 0.1.147).
+- `ActionTargetError extends ClientError` — a refused [query target](#query-targets) (400 / 409). Typed `code`, `action`, `matched`, `cap` accessors.
 - `TransportError` — no server verdict: `fetch` rejected, or a 2xx body was not JSON. `method`, `url`, `cause`. Does **not** extend `ClientError`. See [TransportError](#transport-error).
 - `ActionNotFoundError` — `Client.action(name)` called with a name not present in `/meta`.
 - `ActionUnsupportedError` — `processor: 'custom'`, or `processor: 'navigate'` with no browser env and no `navigate` option; also `actionOnQuery()` on an action without `queryTarget`.
-- `ClientValidationError extends ClientError` — thrown by client-side validation on `insert` / `update` / `replace` before sending: `status` 400, `preflight: true` (since 0.1.165 a runtime export of the main entry; before, type-only and not a `ClientError`).
+- `ClientValidationError extends ClientError` — thrown by client-side validation on `insert` / `update` / `replace` before sending: `status` 400, `preflight: true` (a runtime export of the main entry).
 
 ```typescript
 import {
@@ -1119,8 +1117,8 @@ import {
   action: string;                          // action name that rejected
   id?: Record<string, unknown>;            // 'row'-level rejections
   ids?: Record<string, unknown>[];         // 'rows'-level rejections
-  reason?: string;                         // reason shared by every rejected row (since 0.1.141)
-  reasons?: (string | null)[];             // 'rows'-level, aligned with ids (since 0.1.141)
+  reason?: string;                         // reason shared by every rejected row
+  reasons?: (string | null)[];             // 'rows'-level, aligned with ids
 }
 ```
 

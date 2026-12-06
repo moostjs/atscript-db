@@ -6,7 +6,7 @@ outline: deep
 
 <!--@include: ../_experimental-warning.md-->
 
-Atscript DB supports first-class **optimistic concurrency control (OCC)** via a server-managed integer version column. A single annotation makes the column auto-bump on every write that changes a non-exempt column (see [version-exempt fields](#version-exempt)); the inline `$cas` operator turns any write into a conditional one that rejects stale read-modify-write submissions. For a store that issues its own row version, the column can instead hold that opaque [version token](#version-token) (since 0.1.196).
+Atscript DB supports first-class **optimistic concurrency control (OCC)** via a server-managed integer version column. A single annotation makes the column auto-bump on every write that changes a non-exempt column (see [version-exempt fields](#version-exempt)); the inline `$cas` operator turns any write into a conditional one that rejects stale read-modify-write submissions. For a store that issues its own row version, the column can instead hold that opaque [version token](#version-token).
 
 ## When You Need This
 
@@ -41,15 +41,15 @@ interface Task {
 
 Constraints (enforced at compile time):
 
-- **At most one** version column per table — composite versioning makes no semantic sense. A version column inherited through `extends` counts; two inherited from two bases are reported on the table's `@db.table` (since 0.1.194).
-- The field must resolve to a SQL `INTEGER` (or Mongo `Number`) — or, with [`@db.column.version.token`](#version-token), to a string the store issues (since 0.1.196; before, string versioning was not supported). A bare `@db.column.version` on a string field is a compile error that names the modifier.
-- The annotation takes no arguments. To store the field under another column name, add [`@db.column`](/api/tables#custom-column-names) as for any field (`@db.column 'row_version'`). The rename changes only the storage column: `$cas`, write bodies, rows read back and `/meta`'s `versionColumn` keep using the field name (`version`). Renamed version fields are supported since 0.1.141.
+- **At most one** version column per table — composite versioning makes no semantic sense. A version column inherited through `extends` counts; two inherited from two bases are reported on the table's `@db.table`.
+- The field must resolve to a SQL `INTEGER` (or Mongo `Number`) — or, with [`@db.column.version.token`](#version-token), to a string the store issues. A bare `@db.column.version` on a string field is a compile error that names the modifier.
+- The annotation takes no arguments. To store the field under another column name, add [`@db.column`](/api/tables#custom-column-names) as for any field (`@db.column 'row_version'`). The rename changes only the storage column: `$cas`, write bodies, rows read back and `/meta`'s `versionColumn` keep using the field name (`version`).
 - The field is **server-managed**: the adapter sets it to `0` on insert and increments it by `1` on every successful update that writes a non-exempt field (see [Version-exempt fields](#version-exempt)). See [defaults](./defaults#version-defaults).
 
 ::: tip Auto-bump is mandatory
 Every successful write to a versioned row increments `version` by 1, whether or not `$cas` was supplied. This is the property that makes OCC actually work — if the version column did not auto-increment, opting in to `$cas` would silently degrade to no protection. On a [version token](#version-token) table the store, not the adapter's counter, moves the version on every successful write.
 
-The one exception is declarative and schema-level: a patch that writes **only** fields marked [`@db.column.version.exempt`](#version-exempt) (and carries no `$cas`) leaves the version untouched (since 0.1.150). The [update time](./defaults#on-update) such a patch sets (`number.timestamp.updated`) and the [change counter](./defaults#on-update-inc) it increments do not count as a write here — use `@db.onUpdate.inc` when you need a token that every write moves, exempt ones included.
+The one exception is declarative and schema-level: a patch that writes **only** fields marked [`@db.column.version.exempt`](#version-exempt) (and carries no `$cas`) leaves the version untouched. The [update time](./defaults#on-update) such a patch sets (`number.timestamp.updated`) and the [change counter](./defaults#on-update-inc) it increments do not count as a write here — use `@db.onUpdate.inc` when you need a token that every write moves, exempt ones included.
 :::
 
 Callers MAY read the version (and SHOULD, in order to pass `$cas`) but **MUST NOT** write it directly. See [Direct-write rejection](#direct-write-rejection).
@@ -78,7 +78,7 @@ Throwing creates an asymmetry where every retry path needs `try/catch` instead o
 
 ### PK-only `$cas` — the versioned touch {#versioned-touch}
 
-A payload that carries only the identifying fields and `$cas` is a **real write** (since 0.1.128): the adapter executes `UPDATE … SET version = version + 1 WHERE pk AND version = ?` (Mongo: `$inc`), so a hit bumps the version and reports `{ matchedCount: 1, modifiedCount: 1 }`, and a stale or missing row reports `{ 0, 0 }`. The CAS predicate is never silently dropped.
+A payload that carries only the identifying fields and `$cas` is a **real write**: the adapter executes `UPDATE … SET version = version + 1 WHERE pk AND version = ?` (Mongo: `$inc`), so a hit bumps the version and reports `{ matchedCount: 1, modifiedCount: 1 }`, and a stale or missing row reports `{ 0, 0 }`. The CAS predicate is never silently dropped.
 
 ```typescript
 // Fence a parent row for the rest of the surrounding transaction: on SQL
@@ -91,7 +91,7 @@ if (fence.matchedCount === 0) throw new Error("order moved on");
 Two consequences to keep in mind:
 
 - **Every touch invalidates every other holder's version.** A form that re-submits an unchanged record together with its `version` bumps it and makes the other open editors conflict. Strip `version` (or don't send the PATCH) when nothing changed.
-- **Without `$cas`, an empty patch is a no-op** — no statement runs, the version does not move, and `matchedCount` honestly reports whether the row exists (`{ 1, 0 }` / `{ 0, 0 }`). Before 0.1.128 both shapes returned a fabricated `{ 1, 0 }` without touching the store.
+- **Without `$cas`, an empty patch is a no-op** — no statement runs, the version does not move, and `matchedCount` honestly reports whether the row exists (`{ 1, 0 }` / `{ 0, 0 }`).
 
 ### `$cas` with `bulkUpdate`
 
@@ -122,7 +122,7 @@ await tasks.replaceOne({
 
 ### Batch touch — `touchMany` {#touch-many}
 
-`touchMany(keys, opts?)` (since 0.1.129) is the batch form of the versioned touch: it bumps the version of every listed row by exactly one, each row guarded by its own expected version. Every key carries the primary key (composite supported — a unique index does not identify a touch key) plus the version column and **nothing else** — a touch has no payload; `undefined`-valued properties are ignored, as in every write payload.
+`touchMany(keys, opts?)` is the batch form of the versioned touch: it bumps the version of every listed row by exactly one, each row guarded by its own expected version. Every key carries the primary key (composite supported — a unique index does not identify a touch key) plus the version column and **nothing else** — a touch has no payload; `undefined`-valued properties are ignored, as in every write payload.
 
 ```typescript
 const result = await orders.touchMany([
@@ -134,13 +134,13 @@ const result = await orders.touchMany([
 ```
 
 - **`require: 'all'`** (default): the table counts the matching rows **first** and throws [`CasMismatchError`](#casmismatcherror) (`code === "CAS_MISMATCH"`, `errors[0] = { path: "$cas", message: "touchMany: 2 of 3 rows matched — stale or missing rows" }`) before any write when a row is stale or missing. The bumps then run as `UPDATE … SET version = version + 1 WHERE (pk AND version = ?) OR …` statements in chunks of at most 500 keys inside one adapter transaction; a row that moves between the count and the bump throws the same error and, on SQL engines, the transaction rolls every bump back. The memory adapter and a MongoDB standalone topology run `withTransaction` as a passthrough: there the pre-count covers the common stale case and the residual race window is accepted.
-- A touch writes the row: the same statement sets [`@db.onUpdate.now`](./defaults#on-update) fields and increments [`@db.onUpdate.inc`](./defaults#on-update-inc) counters (since 0.1.162; before, `touchMany` left `@db.onUpdate.now` unchanged).
+- A touch writes the row: the same statement sets [`@db.onUpdate.now`](./defaults#on-update) fields and increments [`@db.onUpdate.inc`](./defaults#on-update-inc) counters.
 - **`require: 'any'`**: no pre-count; whatever matches is bumped and the honest summed `{ matchedCount, modifiedCount }` is returned.
 - Validation (`DbError("INVALID_QUERY")`, before any statement): a table without `@db.column.version` (path `""`), a key missing a primary-key field (`[i].<pk>`), a key with a missing / non-numeric version (`[i].version`), a key carrying any other property (`[i].<prop>`), a duplicate primary key (`[i]`). Empty `keys` → `{ 0, 0 }` without a statement.
 - No `guard`, no `onWrite`, and **not exposed over HTTP** — an app that needs it adds its own route on the controller. `@atscript/moost-db` maps `CAS_MISMATCH` to `409`.
 
-::: warning UPGRADE NOTE
-Up to 0.1.127 an empty `updateMany(orFilter, {})` bumped the matched versions, and some code used it as a batch lock. Since 0.1.128 that call is a no-op that still reports the full `matchedCount` — it takes no lock. Use `touchMany`.
+::: tip
+An empty `updateMany(orFilter, {})` is a no-op that reports the full `matchedCount`: it bumps no version and takes no lock. To bump a batch of rows, use `touchMany`.
 :::
 
 ### `$cas` is NOT supported on `updateMany`
@@ -173,7 +173,7 @@ await tasks.updateOne({
 
 ## Version-exempt fields (`@db.column.version.exempt`) {#version-exempt}
 
-Since 0.1.150. Some columns are derived or reporting data refreshed in the background — scores, view counters, caches. Writing them should not invalidate the versions held by editors who are mid-way through a form. Mark such a field as version-exempt:
+Some columns are derived or reporting data refreshed in the background — scores, view counters, caches. Writing them should not invalidate the versions held by editors who are mid-way through a form. Mark such a field as version-exempt:
 
 ```atscript
 interface Task {
@@ -220,15 +220,15 @@ Where it applies:
 
 ### `$cas` still checks and bumps
 
-`$cas` is the caller's explicit request for a versioned write, so `updateOne({ id, score: 3, $cas: { version: N } })` is checked against `N` and bumps the version, exactly as before. Over HTTP the [auto-lift](/http/crud#occ-over-http) of a body `version` into `$cas` works the same way: a UI form that sends `version` stays a conflict-checked edit; a background job that omits it does not bump.
+`$cas` is the caller's explicit request for a versioned write, so `updateOne({ id, score: 3, $cas: { version: N } })` is checked against `N` and bumps the version, as without the annotation. Over HTTP the [auto-lift](/http/crud#occ-over-http) of a body `version` into `$cas` works the same way: a UI form that sends `version` stays a conflict-checked edit; a background job that omits it does not bump.
 
-### The version is no longer a whole-row change token
+### The version is not a whole-row change token
 
 With exempt fields declared, the version moves on every write that changes a **non-exempt** column, not on every write. Do not use it as a cache key or ETag for the _whole_ row if exempt columns matter to the cache: an exempt-only refresh keeps the same version.
 
 ### `modifiedCount` for unchanged exempt writes
 
-Without a bump nothing forces a change. On MySQL and MongoDB, an exempt write that stores values equal to the current ones reports `{ matchedCount: 1, modifiedCount: 0 }` (before 0.1.150 a versioned table always reported `modifiedCount ≥ 1` on a hit). SQLite, PostgreSQL and the memory adapter report matched rows as modified. Use `matchedCount` to tell whether the row was found; do not read `modifiedCount === 0` as a stale version.
+Without a bump nothing forces a change. On MySQL and MongoDB, an exempt write that stores values equal to the current ones reports `{ matchedCount: 1, modifiedCount: 0 }`. SQLite, PostgreSQL and the memory adapter report matched rows as modified. Use `matchedCount` to tell whether the row was found; do not read `modifiedCount === 0` as a stale version.
 
 ### Concurrent exempt array writers
 
@@ -236,7 +236,7 @@ Array ops on the generic (SQL, memory) path are a read-modify-write. Like any ar
 
 ## Version tokens (`@db.column.version.token`) {#version-token}
 
-Since 0.1.196. Some stores issue their own row version — an opaque value that changes whenever the row does, for example an HTTP entity tag of a remote service. Mark a **string** version field with the modifier, and the column holds that token instead of a counter:
+Some stores issue their own row version — an opaque value that changes whenever the row does, for example an HTTP entity tag of a remote service. Mark a **string** version field with the modifier, and the column holds that token instead of a counter:
 
 ```atscript
 @db.table 'tickets'
@@ -260,11 +260,11 @@ if (result.matchedCount === 0) {
 }
 ```
 
-This reverses two earlier decisions of this page: string versioning was not supported, and the version always moved by `+1`. A token is compared by equality only, never parsed or incremented.
+Unlike a counter, a token is a string the store moves on its own: it is compared by equality only, never parsed or incremented.
 
 - **Needs an adapter that declares `supportsVersionTokens()`** (see [Creating Adapters](/adapters/creating-adapters#versioned-tables)). The bundled adapters do not: a token table on them refuses every use (`Table "tickets": version column "etag" is a @db.column.version.token; the … adapter does not support version tokens`).
 - **The store moves the token on every successful write** — that is the adapter's contract, stated in `supportsVersionTokens()`. The core never bumps it and gives it no `0` default; an insert leaves it out and the store fills it.
-- **`$cas` takes the token as a non-empty string**: `$cas: { etag: 'W/"7"' }`, the `$cas("etag", token)` helper, `bulkUpdate` items, `replaceOne`, [`withOptimisticRetry`](#withoptimisticretry-the-retry-helper) and the HTTP auto-lift all work as for a counter. Anything else is `INVALID_QUERY` (`$cas operator: value for "etag" must be a non-empty string (a version token)`). An integer version column still refuses a string at run time, although `TDbCas` now types the value as `number | string`.
+- **`$cas` takes the token as a non-empty string**: `$cas: { etag: 'W/"7"' }`, the `$cas("etag", token)` helper, `bulkUpdate` items, `replaceOne`, [`withOptimisticRetry`](#withoptimisticretry-the-retry-helper) and the HTTP auto-lift all work as for a counter. Anything else is `INVALID_QUERY` (`$cas operator: value for "etag" must be a non-empty string (a version token)`). An integer version column still refuses a string at run time, although `TDbCas` types the value as `number | string`.
 - **A mismatch is `matchedCount: 0`**, and over HTTP a `409` whose `currentVersion` is the current token. A write returns no new token: read it with the row.
 - **No touch.** A patch that writes no column of its row (key, `$cas` and relation data only) is a [versioned touch](#versioned-touch), and it and [`touchMany`](#touch-many) increment a counter, so on a token table both throw `DbError("NOT_SUPPORTED")` (HTTP 400) — in a `bulkUpdate` before any item is written. Send relation-only edits without the parent `$cas` (the child rows carry their own tokens), or use a replace with nested data.
 - **Compile errors:** the modifier without `@db.column.version` on the same field, on a non-string field, with any `@db.default*` on the field, and a [`@db.column.version.exempt`](#version-exempt) field anywhere on the table — a token moves on every write the store accepts. The optional-field and one-per-table rules stay. Two of them are also checked when the table is built, for models compiled without them: a `@db.default*` on the token field and a `@db.column.version.exempt` field on the table.
@@ -299,7 +299,7 @@ What it does, in order:
 4. On `matchedCount === 0`, retry from step 1 up to `maxAttempts` times.
 5. After `maxAttempts` consecutive conflicts, throw [`CasExhaustedError`](#casexhaustederror).
 
-**Explicit no-write (since 0.1.128).** A mutator that returns `undefined` or an empty object `{}` decided there is nothing to change: the helper resolves `{ matchedCount: 1, modifiedCount: 0 }` without writing, and the version does not move — N concurrent loops that all decide "nothing to do" never bump each other into `CasExhaustedError`. Callers who want the fence instead call the [versioned touch](#versioned-touch) directly.
+**Explicit no-write.** A mutator that returns `undefined` or an empty object `{}` decided there is nothing to change: the helper resolves `{ matchedCount: 1, modifiedCount: 0 }` without writing, and the version does not move — N concurrent loops that all decide "nothing to do" never bump each other into `CasExhaustedError`. Callers who want the fence instead call the [versioned touch](#versioned-touch) directly.
 
 The second parameter is a **filter** (not just an id) so composite-key and non-id tables work without contortion. The helper requires the table to declare `@db.column.version` — otherwise it throws `DbError("INVALID_QUERY")` (silently degrading to last-write-wins would defeat the purpose).
 
@@ -405,7 +405,7 @@ This is a [locked design decision](#alternatives-considered). A single `expected
 
 ### Version on insert
 
-`@db.column.version` implies a `0` default at insert time — see [Version defaults](./defaults#version-defaults); a [version token](#version-token) has none, the store fills it. You do not need to add `@db.default 0` explicitly, and you do not need to send the field: the shared validator treats it as server-managed (like `@db.default*`) on insert and replace, at any nesting depth — so nested inserts of versioned related rows omit it too (since 0.1.128). A `version` value supplied on insert is accepted as a plain number.
+`@db.column.version` implies a `0` default at insert time — see [Version defaults](./defaults#version-defaults); a [version token](#version-token) has none, the store fills it. You do not need to add `@db.default 0` explicitly, and you do not need to send the field: the shared validator treats it as server-managed (like `@db.default*`) on insert and replace, at any nesting depth — so nested inserts of versioned related rows omit it too. A `version` value supplied on insert is accepted as a plain number.
 
 ### Empty patches
 
@@ -478,7 +478,7 @@ When using [`@atscript/moost-db`](/http/crud#occ-over-http), HTTP clients get OC
 
 ### Handling 409 in `@atscript/db-client` {#handling-409}
 
-Since `@atscript/db-client` 0.1.84, the client throws a typed `VersionMismatchError` subclass automatically whenever the server response carries `kind: "version_mismatch"` — no manual body inspection required:
+The client throws a typed `VersionMismatchError` subclass automatically whenever the server response carries `kind: "version_mismatch"` — no manual body inspection required:
 
 ```ts
 import { VersionMismatchError } from "@atscript/db-client";
@@ -488,21 +488,21 @@ try {
 } catch (e) {
   if (e instanceof VersionMismatchError) {
     // e.currentVersion is the row's now-stored version — refresh + retry.
-    // (`number | string` since 0.1.196: a string on a version-token table)
+    // (`number | string`: a string on a version-token table)
   }
 }
 ```
 
-`instanceof VersionMismatchError` is the recommended discriminator. On older db-client releases (pre-0.1.84), fall back to inspecting `err.body?.kind === "version_mismatch"` and reading `err.body.currentVersion` directly — the wire shape is unchanged, only the typed marker is new.
+`instanceof VersionMismatchError` is the recommended discriminator.
 
-Since 0.1.128 the client also accepts the SDK shape — `users.update({ id, $cas: { version: row.version } })` — and lifts it to the wire `version` field before preflight; a raw `$cas` body sent by any client is accepted by the server too. See [HTTP Client — update](/http/client#update).
+The client also accepts the SDK shape — `users.update({ id, $cas: { version: row.version } })` — and lifts it to the wire `version` field before preflight; a raw `$cas` body sent by any client is accepted by the server too. See [HTTP Client — update](/http/client#update).
 
 ## Alternatives Considered
 
-These are intentionally **not** supported in v1 — listed so you know they were considered and rejected:
+These are intentionally **not** supported — listed so you know they were considered and rejected:
 
 - **Timestamp-based versioning** — suffers from clock skew on distributed writers and millisecond collision under high load.
-- **Hash-based versioning computed by the SDK** — pushes hashing into every read+write; harder to reason about than monotonic integers. A token the **store** computes and issues is supported since 0.1.196: see [Version tokens](#version-token).
+- **Hash-based versioning computed by the SDK** — pushes hashing into every read+write; harder to reason about than monotonic integers. A token the **store** computes and issues is supported: see [Version tokens](#version-token).
 - **Per-field versioning** — strictly more granular (concurrent edits to disjoint fields succeed) but significantly more complex; the 80% use case is "this row's state machine moved on," which is row-level by nature.
 - **Pessimistic locking (`SELECT FOR UPDATE`)** — separate concept; could be a future addition but not OCC.
 - **`If-Match` header** — body-embedded `version` is simpler for SPA clients that already round-trip the row.
