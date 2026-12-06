@@ -58,7 +58,6 @@ import type { TableMetadata } from "../table/table-metadata";
  * `@db.column.derived` fields on document adapters and to prune the source
  * paths the caller did not ask for. `$select` is the uniqu shape (array,
  * inclusion or exclusion object); `$groupBy` the grouped query's dimensions.
- * @since 0.1.141
  */
 export interface TReadControls {
   $select?: unknown;
@@ -201,7 +200,6 @@ export function toBool(value: unknown): unknown {
  * or a bigint becomes a JS number, a `decimal` its text (`toDecimalString`),
  * a `long` its integer text, a `boolean` a JS boolean — the row reverse
  * path cannot, as an alias is no column.
- * @since 0.1.148 — kinds since 0.1.209
  */
 export function coerceAliasValues(
   rows: Array<Record<string, unknown>>,
@@ -229,7 +227,7 @@ const ALIAS_READS: Record<TAliasKind, (value: unknown) => unknown> = {
  * A `$having` entry of an exact-kind alias (a bare value or an operator map)
  * with every comparand — `$in` / `$nin` elements included — as the kind's
  * text (a number written out, a long canonical), then through the adapter's
- * `exactComparand` hook (since 0.1.209).
+ * `exactComparand` hook.
  */
 function exactComparands(
   value: unknown,
@@ -298,7 +296,7 @@ export abstract class FieldMappingStrategy {
   // ── Read path ───────────────────────────────────────────────────────────
 
   /**
-   * Physical row → logical row. `controls` (since 0.1.141) are the raw read
+   * Physical row → logical row. `controls` are the raw read
    * controls the row was fetched with — document adapters fill
    * `@db.column.derived` fields from their source paths and prune sources
    * the caller did not select; relational adapters ignore them (the derived
@@ -314,7 +312,6 @@ export abstract class FieldMappingStrategy {
    * {@link reconstructFromRead} over every row of one read — the per-read
    * work (the derived read plan on document adapters) is done once for all
    * of them. The default maps the rows one by one.
-   * @since 0.1.141
    */
   reconstructRows(
     rows: Record<string, unknown>[],
@@ -354,7 +351,7 @@ export abstract class FieldMappingStrategy {
    * arithmetic entries and `$rowOrder` keys of the same normalizer
    * (`resolveComputedSelect`): they reach adapters as `$select.exprAggregates`
    * / `.exprs` / `.rowOrder` with physical names (the primary key appended to
-   * the order); `$rowOrder` itself is not forwarded (since 0.1.148).
+   * the order); `$rowOrder` itself is not forwarded.
    */
   translateAggregateQuery(
     query: AggregateQuery,
@@ -411,7 +408,7 @@ export abstract class FieldMappingStrategy {
   }
 
   /**
-   * A two-level aggregate (since 0.1.168): `inner` is the translated inner
+   * A two-level aggregate: `inner` is the translated inner
    * level (its `$select` lists every inner column); the root controls read
    * inner columns — an inner `$groupBy` field by the name the inner rows
    * carry it under (its physical path, as the inner level groups it), an
@@ -528,9 +525,9 @@ export abstract class FieldMappingStrategy {
    * which stay as written (an alias equal to a renamed field's name,
    * `first(raisedAt):raisedAt`, is the alias, exactly as in `$sort`). The
    * comparands of an alias reach the adapter by what it holds (`kinds`):
-   * a `number` alias's as numbers — a numeric string converted (since
-   * 0.1.207); an exact-kind (`decimal` / `long`) alias's as that kind's text
-   * through the adapter's `exactComparand` hook (since 0.1.209) — never a
+   * a `number` alias's as numbers — a numeric string converted; an
+   * exact-kind (`decimal` / `long`) alias's as that kind's text
+   * through the adapter's `exactComparand` hook — never a
    * JS number, which would round them.
    */
   private translateHaving(
@@ -697,7 +694,7 @@ export abstract class FieldMappingStrategy {
 
   /**
    * `$nulls` with physical keys, like {@link physicalSort}. The core hands
-   * over only the resolved entries (since 0.1.153).
+   * over only the resolved entries.
    */
   protected physicalNulls(
     nulls: NonNullable<DbControls["$nulls"]>,
@@ -847,7 +844,7 @@ export abstract class FieldMappingStrategy {
   /**
    * Coerces field values from storage representation to JS types (booleans
    * from 0/1). Decimal and long columns are read by their `fromStorage`
-   * formatter, where the core's step follows the adapter's (since 0.1.209).
+   * formatter, where the core's step follows the adapter's.
    */
   protected coerceFieldValues(
     row: Record<string, unknown>,
@@ -944,8 +941,8 @@ export abstract class FieldMappingStrategy {
   /**
    * Applies adapter-specific value formatting to a single filter value.
    * Handles direct values, operator objects ({$gt: v}), and $in/$nin arrays.
-   * A numeric-string comparand of a `number` column is a JS number first
-   * (since 0.1.209): engines that compare by type (MongoDB, memory) would
+   * A numeric-string comparand of a `number` column is a JS number first:
+   * engines that compare by type (MongoDB, memory) would
    * match nothing, and a URL literal a double cannot hold arrives as text.
    */
   protected formatFilterValue(physicalName: string, value: unknown, meta: TableMetadata): unknown {
@@ -1229,7 +1226,7 @@ export class DocumentFieldMapper extends FieldMappingStrategy {
 
   /**
    * {@link FieldMappingStrategy.formatWriteValues} plus the formatters of
-   * nested document paths (since 0.1.209): a key naming the path itself
+   * nested document paths: a key naming the path itself
    * (`"a.b"`, a decomposed patch) is formatted like a top-level one; a key
    * naming an ancestor (`a`, or `"a.b"` for `a.b.c`) has its plain nested
    * objects walked — never an array or a JSON value — and every object on the
@@ -1255,7 +1252,7 @@ export class DocumentFieldMapper extends FieldMappingStrategy {
   /**
    * {@link FieldMappingStrategy.applyFromStorageFormatters} plus the
    * formatters of nested document paths, applied in place by walking plain
-   * nested objects (since 0.1.209; never an array or a JSON value).
+   * nested objects (never an array or a JSON value).
    */
   protected override applyFromStorageFormatters(
     row: Record<string, unknown>,

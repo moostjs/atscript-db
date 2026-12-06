@@ -12,7 +12,7 @@ export type { TSqliteDriver, TSqliteRunResult, TSqliteStatementOptions } from ".
 export { SqliteTxGate, SqliteTxState, getSqliteTxGate } from "./tx-gate";
 export type { SqliteAdapterOptions, SqliteTxWaitOptions } from "./tx-gate";
 
-/** `createAdapter` options: driver options plus the transaction-gate options (since 0.1.128). */
+/** `createAdapter` options: driver options plus the transaction-gate options. */
 export type TCreateSqliteAdapterOptions = TBetterSqlite3DriverOptions & SqliteAdapterOptions;
 
 export function createAdapter(connection: string, options?: TCreateSqliteAdapterOptions): DbSpace {

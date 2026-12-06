@@ -81,7 +81,7 @@ function flattenPatchPayload(
     } else if (meta.flattenedParents.has(key)) {
       // Replace: required-missing leaves are caught earlier by the strict validator;
       // null-fill the optional ones so the omission isn't silently lost — except
-      // inside a merge-strategy object the patch gives (since 0.1.183).
+      // inside a merge-strategy object the patch gives.
       flattenPatchPayload(value, key, update, meta);
       const optLeaves = meta.optionalLeavesByLogicalParent.get(key);
       if (optLeaves) {
@@ -92,7 +92,7 @@ function flattenPatchPayload(
     } else if (isStoredObject(flatType) && carriesLeafWrites(value, key, meta)) {
       // An object a nested-object adapter stores whole, with array operators or
       // a merge-strategy object inside: they need the stored values, so it is
-      // set leaf by leaf as the flattening adapters set it (since 0.1.182 / 0.1.183).
+      // set leaf by leaf as the flattening adapters set it.
       decomposeReplaceObject(value, key, update, meta);
     } else {
       // Simple field set
@@ -159,7 +159,7 @@ function carriesLeafWrites(
 /**
  * Whether a decomposed patch writes a field inside an embedded object (a
  * dot-path key, `$inc` / `$mul` included): a classic update cannot create one
- * under an object stored as `null`, `nativePatch` can (since 0.1.183). Every
+ * under an object stored as `null`, `nativePatch` can. Every
  * array operator inside an object decomposes to such a key, `$replace` too.
  */
 export function writesInsideObjects(update: Record<string, unknown>, ops?: TFieldOps): boolean {
@@ -172,7 +172,7 @@ export function writesInsideObjects(update: Record<string, unknown>, ops?: TFiel
  * Sets a replaced object of a nested-object adapter leaf by leaf, as the
  * flattening adapters store it: a given leaf is set, an omitted optional
  * child cleared (`null`), an array operator decomposed, a nested object
- * replaced the same way, and a merge-strategy one merged (since 0.1.183).
+ * replaced the same way, and a merge-strategy one merged.
  * Required children are present (the strict validator ran).
  */
 function decomposeReplaceObject(

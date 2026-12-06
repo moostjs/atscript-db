@@ -39,21 +39,21 @@ type TRow = Record<string, unknown>;
  * - null and missing form ONE group; a calendar-bucket key is the
  *   `@uniqu/core` kernel label (the SQLite UDF runs the same kernel);
  * - `sum` / `avg` over no numeric value are `null`; `min` / `max` order with
- *   the `$sort` comparator; over an exact kind — a `decimal` (since
- *   0.1.207) or a `long` (since 0.1.209), kept as its text — all four are
+ *   the `$sort` comparator; over an exact kind — a `decimal` or a `long`,
+ *   kept as its text — all four are
  *   exact and by value ({@link exactAccumulator}); `countDistinct` counts distinct non-null values
- *   by group identity (below) — over a field list (since 0.1.168), distinct
+ *   by group identity (below) — over a field list, distinct
  *   combinations, a row with any null / missing field not counted; any other
  *   `$fn` is `INVALID_QUERY`;
- * - a conditional aggregate (`$where`, since 0.1.168) feeds its accumulator
+ * - a conditional aggregate (`$where`) feeds its accumulator
  *   only the rows its condition matches — the adapter's own filter predicate
  *   ({@link buildMemoryPredicate}), so it reads like the query filter;
- * - a two-level aggregate (`controls.$from`, since 0.1.168) groups the rows
+ * - a two-level aggregate (`controls.$from`) groups the rows
  *   of its inner level (this function over `$from`) by the outer controls —
  *   every inner column (an inner `$groupBy` key at its path, an inner alias
  *   at the top) is read like a field of a table row; an inner column holding
  *   an exact kind is one too ({@link levelExactColumns});
- * - `exactPaths` (since 0.1.209) are the table's paths holding an exact kind:
+ * - `exactPaths` are the table's paths holding an exact kind:
  *   they — and the aliases holding one — are compared (conditions,
  *   `$having`), ordered (`$sort`, `$rowOrder`), grouped and counted distinct
  *   by value, so `"1.0"` and `"1.00"` are one group;
@@ -220,7 +220,7 @@ function inputExactColumns(
 
 /**
  * The columns of the rows a level of `controls` outputs that hold an exact
- * kind (since 0.1.209): its `$groupBy` keys among `from` (the level's input
+ * kind: its `$groupBy` keys among `from` (the level's input
  * columns holding one — {@link inputExactColumns}), and its aliases holding
  * one — a `sum` / `avg` / `min` / `max` of such a column, a `first` /
  * `last` of one. Calendar-bucket labels and every other alias hold no exact
@@ -321,8 +321,8 @@ function numericValue(value: unknown): number | undefined {
 }
 
 /**
- * An accumulator fed only the rows `where` matches (a conditional aggregate,
- * since 0.1.168; `predicate` — the level's memory filter, its exact columns
+ * An accumulator fed only the rows `where` matches (a conditional aggregate;
+ * `predicate` — the level's memory filter, its exact columns
  * compared by value) — `create` unchanged without a condition.
  */
 function conditional(
@@ -564,8 +564,8 @@ function formatScaled({ units, scale }: TScaled): string {
 }
 
 /**
- * `sum` / `avg` / `min` / `max` of an exact kind — a decimal (since 0.1.207)
- * or a long (since 0.1.209), stored as its text — exact, like the SQL
+ * `sum` / `avg` / `min` / `max` of an exact kind — a decimal
+ * or a long, stored as its text — exact, like the SQL
  * engines' DECIMAL / BIGINT: `sum` adds the values as scaled integers (the
  * result keeps the largest scale of the values it adds, `"0.10"`; a long's
  * sum is integer text at any size); `avg` is that sum over the count, written

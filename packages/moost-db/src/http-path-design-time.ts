@@ -8,8 +8,6 @@ const designTime = new WeakMap<TAtscriptAnnotatedType, string | undefined>();
 /**
  * Remembers the model's own `@db.http.path` (or its absence) before the first
  * published path is mirrored into its runtime metadata. Idempotent.
- *
- * @since 0.1.150
  */
 export function captureDesignTime(type: TAtscriptAnnotatedType): void {
   if (!designTime.has(type)) {
@@ -21,8 +19,6 @@ export function captureDesignTime(type: TAtscriptAnnotatedType): void {
  * The route hint a model declares with `@db.http.path` — never the path
  * moost-db mirrored into the runtime metadata afterwards. Decorators and
  * `assertExposed` read this.
- *
- * @since 0.1.150
  */
 export function designTimeHttpPath(type: TAtscriptAnnotatedType): string | undefined {
   return designTime.has(type)

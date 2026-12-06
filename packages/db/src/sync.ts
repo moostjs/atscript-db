@@ -97,7 +97,7 @@ export type {
 } from "./schema/schema-hash";
 export { computeForeignKeyDiff, hasForeignKeyChanges, fkKey } from "./schema/fk-diff";
 export type { TForeignKeyDiff } from "./schema/fk-diff";
-// ── Since 0.1.128 ────────────────────────────────────────────────────────────
+// ── Sync entries, view snapshots, dependency order, schema-change types ──────
 export type { TSyncEntryInit } from "./schema/schema-sync";
 export { canonicalizeQueryNode } from "./schema/schema-hash";
 export type { TViewJoinSnapshot, TViewColumnSnapshot } from "./schema/schema-hash";
@@ -110,6 +110,6 @@ export type {
   TDbObjectKind,
   TEnsureTableOptions,
 } from "./types";
-// ── Since 0.1.175 ────────────────────────────────────────────────────────────
+// ── Data steps: row rewrites ─────────────────────────────────────────────────
 export { rewriteRowsStep } from "./schema/rewrite-rows-step";
 export type { TRewriteFieldOptions, TRewriteRowOptions } from "./schema/rewrite-rows-step";

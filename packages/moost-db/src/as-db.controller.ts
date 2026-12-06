@@ -56,7 +56,7 @@ function prefersRepresentation(prefer: string | undefined): boolean {
 }
 
 /**
- * Shape gate (since 0.1.128): a write body must be a plain object (single
+ * Shape gate: a write body must be a plain object (single
  * actions) or an array of plain objects (`*Many`). Anything else — `null`, a
  * primitive, `[1, "x"]` — is rejected with the validator envelope BEFORE any
  * hook runs, so `onWrite` / `guardWrite` never see a non-object.
@@ -97,7 +97,7 @@ function hasWriteShape(data: unknown, many: boolean): boolean {
  * export class UsersController extends AsDbController<typeof UserModel> {}
  * ```
  *
- * ### A table's read model (since 0.1.205)
+ * ### A table's read model
  *
  * Bound to a `@db.view.writable` view (which `extends` its `@db.view.for`
  * table), the controller reads through the view and writes to the table:
@@ -110,7 +110,7 @@ function hasWriteShape(data: unknown, many: boolean): boolean {
  * the view's rows are not 1:1 with the table's (`AtscriptDbView.writableRefusal`).
  * Any other view is a boot error — serve it with {@link AsDbReadableController}.
  *
- * ### Write pipeline (since 0.1.128)
+ * ### Write pipeline
  *
  * ```
  * prepareRequest (when implemented) → shape gate (400)
@@ -124,7 +124,7 @@ function hasWriteShape(data: unknown, many: boolean): boolean {
  * The guard is the table's `guard` write option (`TWriteOptions.guard` /
  * `TDeleteOptions.guard`); overriding `guardWrite` / `guardRemove` is the
  * switch that passes it. `checkWrite` is the `check` write option, with
- * the same switch (since 0.1.143). Built-in failures are THROWN as `HttpError`
+ * the same switch. Built-in failures are THROWN as `HttpError`
  * (wire-identical to returning them; a throw also rolls back a user-level
  * `withTransaction` wrapper).
  */
@@ -167,8 +167,8 @@ export class AsDbController<
   protected override buildCrud(): TCrudPermissions {
     return {
       ...super.buildCrud(),
-      // `insert` lists the POST controls: `onConflict` (`?$onConflict=ignore`,
-      // since 0.1.148) when the adapter implements `insertManyIgnore`.
+      // `insert` lists the POST controls: `onConflict` (`?$onConflict=ignore`)
+      // when the adapter implements `insertManyIgnore`.
       insert: rowSourceOf(this.readable).dbAdapter?.supportsInsertIgnore() ? ["onConflict"] : [],
       update: [],
       replace: [],
@@ -181,14 +181,14 @@ export class AsDbController<
   /**
    * Intercepts write operations with the UNTRUSTED body (after the shape gate:
    * an object, or an array of objects), as the write will store it: the
-   * type's `@normalize.*` applied (since 0.1.173; before, the raw body) — not
+   * type's `@normalize.*` applied — not
    * yet given defaults or validated. The caller's body object is not
    * modified; what the hook returns is normalized and validated by the
    * table. Runs outside any transaction. Return
    * the data in the shape received — an object, or an array of objects for
    * the `*Many` actions; anything else (including `undefined`) aborts with
    * 500 "Not saved". Return an `Error` instance to respond with that error
-   * (since 0.1.128 — previously passed on as data); throw to respond with
+   * (it is not passed on as data); throw to respond with
    * the thrown error's status. May be async (e.g. to enrich payloads from
    * session / permissions).
    */
@@ -198,8 +198,8 @@ export class AsDbController<
 
   /**
    * Intercepts delete operations. Receives the id {@link resolveRowIds}
-   * resolved (the one the request carried when it is not overridden; since
-   * 0.1.148). Return `undefined` to abort (500 "Not
+   * resolved (the one the request carried when it is not overridden).
+   * Return `undefined` to abort (500 "Not
    * deleted"); return an `Error` instance to respond with that error.
    * Runs outside any transaction. May be async (e.g. to resolve composite
    * ids from external state).
@@ -209,7 +209,7 @@ export class AsDbController<
   }
 
   /**
-   * Validated-stage write guard (since 0.1.128). Overriding it is the switch:
+   * Validated-stage write guard. Overriding it is the switch:
    * the override is passed to the table as its `guard` write option and runs
    * once inside the table's own transaction, after defaults + validation and
    * before encryption / nested-relation phases. `ctx.rows` are the validated
@@ -227,19 +227,19 @@ export class AsDbController<
   protected guardWrite(_ctx: TDbWriteGuardContext<DataType>): void | Promise<void> {}
 
   /**
-   * Validated-stage remove guard (since 0.1.128). Same switch semantics as
+   * Validated-stage remove guard. Same switch semantics as
    * {@link guardWrite}: the override becomes `deleteOne`'s `guard` option and
    * runs inside the table's transaction once `onRemove`'s id resolved to a
    * filter. A missing row still reaches the guard — `ctx.current()` resolves
    * to `null` and the 404 comes after the guard; only an id that cannot be
    * resolved to a filter at all (malformed for the key type) is a 404 before
    * the guard — and, on a `@db.view.writable` view with a row overlay, a row
-   * the view does not show inside it (since 0.1.205).
+   * the view does not show inside it.
    */
   protected guardRemove(_ctx: TDbRemoveGuardContext<DataType>): void | Promise<void> {}
 
   /**
-   * Post-write check (since 0.1.143) — a row-level "WITH CHECK". Overriding it
+   * Post-write check — a row-level "WITH CHECK". Overriding it
    * is the switch (as with {@link guardWrite}): the override is passed to the
    * table as its `check` write option and runs once per insert / replace /
    * update call (bulk forms included), inside the table's transaction, AFTER
@@ -268,8 +268,8 @@ export class AsDbController<
   /**
    * Runs `fn` inside the bound table's adapter transaction (nested calls
    * join it). For custom actions and routes that need one transaction across
-   * several table operations. `opts.isolation` (since 0.1.162) sets the
-   * level of the transaction this call opens, `opts.join` (since 0.1.177)
+   * several table operations. `opts.isolation` sets the
+   * level of the transaction this call opens, `opts.join`
    * how a nested call checks it — see `TTransactionOptions`. Inside it,
    * `this.table.findOne(q, { lock: 'update' })` is a locking read (never
    * reachable from a URL — it is a server-side option only).
@@ -328,9 +328,9 @@ export class AsDbController<
 
   /**
    * Runs `onWrite` on the body as the write will store it (`@normalize.*`
-   * applied, since 0.1.173) and re-applies the shape gate to its output (a
+   * applied) and re-applies the shape gate to its output (a
    * non-object is a 500 "Not saved"). A `@db.view.writable` view's read-only
-   * fields are dropped from each item first (since 0.1.205), so a full view
+   * fields are dropped from each item first, so a full view
    * row writes back; any other unknown key still fails the table's validator.
    * An insert without an `onWrite` override is not normalized here: the
    * table normalizes it at the write root, and nothing reads it before.
@@ -368,7 +368,7 @@ export class AsDbController<
 
   /**
    * Normalises the OCC shape of one write item in place through the shared
-   * `reconcileCas` (since 0.1.128): a top-level `version` field in a write
+   * `reconcileCas`: a top-level `version` field in a write
    * body is a `$cas` directive, not a SET — it is lifted to
    * `$cas: { [versionColumn]: version }`; a raw SDK-shaped `$cas` is accepted
    * as sent; both present with different values → 400 at `$cas`; a malformed
@@ -384,7 +384,7 @@ export class AsDbController<
   ): boolean {
     if (versionColumn === undefined) return false;
     try {
-      // A `@db.column.version.token` column lifts a string (since 0.1.196)
+      // A `@db.column.version.token` column lifts a string
       const token = this.table.versionToken || undefined;
       return reconcileCas(item, versionColumn, "cas", token) !== undefined;
     } catch (error) {
@@ -421,11 +421,11 @@ export class AsDbController<
 
   /**
    * Deletes by id (guard forwarded when overridden) and maps "nothing
-   * deleted" to 404. Since 0.1.143 the row overlay ({@link rowOverlay}) is
+   * deleted" to 404. The row overlay ({@link rowOverlay}) is
    * the delete's `scope`: the id resolves among in-scope rows only and an
    * out-of-scope row is not deleted — a 404, exactly like a missing one.
    *
-   * On a `@db.view.writable` view (since 0.1.205) the overlay is written in
+   * On a `@db.view.writable` view the overlay is written in
    * the view's terms — it may name a join column or a `@db.compute` field
    * the table lacks — so the id is resolved through the view inside it first
    * (no row: the 404, before the guard), and the table deletes the row the id
@@ -458,13 +458,13 @@ export class AsDbController<
   /**
    * **POST /** — inserts one or many records.
    *
-   * `?$onConflict=ignore` (since 0.1.148) skips rows colliding on the primary
+   * `?$onConflict=ignore` skips rows colliding on the primary
    * key or a unique index instead of answering 409. The response then is
    * `{ insertedId?, conflict }` for an object body and
    * `{ insertedCount, insertedIds, inserted, conflicts }` for an array body.
    * Any other `$` control on POST answers 400.
    *
-   * `Prefer: return=representation` (since 0.1.168, object body) adds the
+   * `Prefer: return=representation` (object body) adds the
    * stored row as `row` — exactly what `GET /one/<insertedId>` would answer
    * the caller ({@link prepareRequest} runs again with `endpoint: "one"`,
    * then the `/one` read pipeline) — and the `Preference-Applied` header,
@@ -507,7 +507,7 @@ export class AsDbController<
 
   /**
    * Whether `POST /` answers `Prefer: return=representation` with the stored
-   * row (since 0.1.168). Off by default: the read-back runs inside the insert
+   * row. Off by default: the read-back runs inside the insert
    * request, and a permission layer must authorize it as a read. Return
    * `true` only when your {@link prepareRequest} authorizes by `ctx.endpoint`
    * — it runs a second time with `endpoint: "one"` for the read-back, and

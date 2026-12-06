@@ -24,7 +24,7 @@ import {
 
 import { SEARCH_PROBLEM, searchKindOf } from "./search-fields";
 
-// ── Where an annotation lands (since 0.1.194) ───────────────────────────────
+// ── Where an annotation lands ───────────────────────────────
 
 /**
  * The node a db annotation applies to, in the type it ends up in — the one
@@ -123,7 +123,7 @@ const declaredFields = new WeakMap<SemanticNode, SemanticPropNode>();
  *   T is, and it answers to T's name: the references in its fields, and the
  *   foreign keys to its rows, name T.
  * - a block over an `annotate … as` copy (`annotate U { … }`, `annotate U as
- *   V { … }`) writes into the copy as landed (since 0.1.214): it answers to
+ *   V { … }`) writes into the copy as landed: it answers to
  *   T's name too.
  *
  * Other blocks writing into the same interface are not applied to the copy:
@@ -249,7 +249,6 @@ function setAnnotations(node: SemanticNode, annotations: TAnnotationTokens[] | u
  * false` leaves out what the field inherits through its type reference or
  * chain: its own annotations, its blocks' entries applied. The array may be
  * shared (core's cache, or the node's own): do not mutate it.
- * @since 0.1.217
  */
 export function effectiveAnnotations(
   field: SemanticNode,
@@ -261,10 +260,9 @@ export function effectiveAnnotations(
 }
 
 /**
- * Names of a field's {@link effectiveAnnotations} (blocks' entries included
- * since 0.1.216). Compile checks that mirror a runtime metadata check read
+ * Names of a field's {@link effectiveAnnotations} (blocks' entries
+ * included). Compile checks that mirror a runtime metadata check read
  * this, not the own-only `countAnnotations`.
- * @since 0.1.162
  */
 export function effectiveAnnotationNames(field: SemanticNode, doc?: AtscriptDoc): Set<string> {
   // Without a doc (callers built against <= 0.1.161) only the field's own annotations count.
@@ -274,8 +272,8 @@ export function effectiveAnnotationNames(field: SemanticNode, doc?: AtscriptDoc)
 
 /**
  * Asserts the field carrying this annotation does not also carry any of
- * `others` — its own, inherited through its type ref (since 0.1.162) or
- * given by an `annotate` block (since 0.1.216; {@link effectiveAnnotationNames}).
+ * `others` — its own, inherited through its type ref or
+ * given by an `annotate` block ({@link effectiveAnnotationNames}).
  */
 export function validateExclusiveWith(
   token: Token,
@@ -315,7 +313,6 @@ export function validateExclusiveWith(
  * also carries — its own or inherited through its type ref (the field's
  * effective annotations, what the runtime mirror reads off the metadata):
  * `${tag} cannot coexist with @${annotation} — ${why}`.
- * @since 0.1.162
  */
 export function validateIncompatible(
   token: Token,
@@ -368,8 +365,7 @@ export function isNullMember(node: SemanticNode): boolean {
 
 /**
  * Whether a definition is a union with a `null` member — `T | null`, or a
- * ref to an alias of one (compile-time mirror of the runtime nullable union,
- * since 0.1.155).
+ * ref to an alias of one (compile-time mirror of the runtime nullable union).
  */
 export function isNullableUnion(
   def: SemanticNode | undefined,
@@ -445,7 +441,7 @@ export function searchFieldVerdict(
  * `_id` or the first `@meta.id` of an interface's fields (an inline nested
  * object's are no key of the row, like at runtime), or the first field (in
  * declaration order) of a `@db.index.plain` / `@db.index.unique` group. The
- * fields include the inherited ones ({@link getTypeFields}; `doc` since 0.1.192).
+ * fields include the inherited ones ({@link getTypeFields}).
  */
 export function integerMemberIndexProblem(token: Token, doc: AtscriptDoc): string | undefined {
   const target = annotationTarget(token, doc);
@@ -527,7 +523,6 @@ export function validateSiblingStringField(
  * object, a number or a dotted path. {@link validateSiblingStringField}
  * accepts each of them, and also lets through a field whose type it cannot
  * classify.
- * @since 0.1.192
  */
 export function siblingStringFields(token: Token, doc: AtscriptDoc): SemanticPropNode[] {
   const field = annotationTarget(token, doc);
@@ -558,7 +553,7 @@ function isStringValued(def: SemanticNode | undefined, doc: AtscriptDoc, depth =
 /**
  * The interface whose top-level field the annotation's field is — else the
  * structure holding the field (a nested object, a type's structure) — in the
- * type it ends up in ({@link annotationTarget}; `doc` since 0.1.194):
+ * type it ends up in ({@link annotationTarget}):
  * whether the field is a field of a `@db.table` / `@db.view` interface.
  */
 export function getDbTableOwner(token: Token, doc?: AtscriptDoc): SemanticNode | undefined {
@@ -572,10 +567,10 @@ export function getDbTableOwner(token: Token, doc?: AtscriptDoc): SemanticNode |
 
 /**
  * Whether the annotation's field is below the top level — the rule of the
- * annotations a table or view reads on its own top-level fields only (since
- * 0.1.213): a field of a nested object (of any structure that is not an
+ * annotations a table or view reads on its own top-level fields only: a
+ * field of a nested object (of any structure that is not an
  * interface's, {@link getDbTableOwner}), a chained entry of an `annotate`
- * block (`address.street`), or (since 0.1.214) an entry of a block that lands
+ * block (`address.street`), or an entry of a block that lands
  * nowhere ({@link landBlock}: on a type that is no interface) — never left
  * unchecked. An unknown block target or entry is the compiler's error.
  */
@@ -590,8 +585,8 @@ export function isNestedField(token: Token, doc: AtscriptDoc): boolean {
 }
 
 /**
- * The structure holding the annotation's field ({@link annotationTarget};
- * `doc` since 0.1.194) — the one that DECLARES it, or for an annotate
+ * The structure holding the annotation's field ({@link annotationTarget})
+ * — the one that DECLARES it, or for an annotate
  * block's field the one it lands in (see {@link getTypeFields} for the fields
  * of the type, inherited ones included).
  */
@@ -615,7 +610,6 @@ export function getParentStruct(
  * document that declares the interface (`AtscriptDoc.declaringDoc`); `doc`
  * stands in only where that document is not known. `undefined` when `node`
  * is neither an interface nor a structure.
- * @since 0.1.192
  */
 export function getTypeFields(
   node: SemanticNode | undefined,
@@ -632,8 +626,7 @@ export function getTypeFields(
 
 /**
  * Get the parent interface name (for error messages and cross-type
- * resolution) — of the type the field ends up in ({@link annotationTarget};
- * `doc` since 0.1.194).
+ * resolution) — of the type the field ends up in ({@link annotationTarget}).
  */
 export function getParentTypeName(token: Token, doc?: AtscriptDoc): string | undefined {
   const struct = getParentStruct(token, doc);
@@ -681,7 +674,6 @@ export function getNavTargetTypeName(field: SemanticNode): string | undefined {
  * The type reference of a navigational field's target (`Post` of
  * `posts: Post[]`) — its name resolves where it is written
  * (`AtscriptDoc.refOrigin`).
- * @since 0.1.194
  */
 export function getNavTargetRef(field: SemanticNode): SemanticRefNode | undefined {
   let def = field.getDefinition();
@@ -695,7 +687,7 @@ export function getNavTargetRef(field: SemanticNode): SemanticRefNode | undefine
  * Whether annotation `name` on `prop` — a field of the interface `owner` — is
  * written on one of `owner`'s own fields, so its own `validate` checked it as
  * a field of `owner`. Otherwise `owner` inherits it, and a rule over
- * `owner`'s fields is checked on `owner`'s `@db.table` (since 0.1.194).
+ * `owner`'s fields is checked on `owner`'s `@db.table`.
  */
 export function checkedAsFieldOf(prop: SemanticNode, name: string, owner: SemanticNode): boolean {
   const own = owner.getDefinition();

@@ -4,7 +4,6 @@ import type { AtscriptRef, TAtscriptAnnotatedType } from "@atscript/typescript/u
 /**
  * The `@db.view.for` entry type of a managed view type; `undefined` for a
  * table or an external view.
- * @since 0.1.205
  */
 export function viewEntryType(type: TAtscriptAnnotatedType): TAtscriptAnnotatedType | undefined {
   const ref = type.metadata.get("db.view.for") as AtscriptRef | undefined;
@@ -24,10 +23,9 @@ const NONE: ReadonlySet<string> = new Set();
  * `Customer.id`) is never followed, it carries the entry's seals, and its
  * index / search-index annotations stay the entry's. An `annotate … as` copy
  * (or an alias) of a view inherits what its source does — its block only
- * annotates, though the fields it names are the copy's own nodes (since
- * 0.1.208). Empty for a table or an external view. The one runtime identity
+ * annotates, though the fields it names are the copy's own nodes.
+ * Empty for a table or an external view. The one runtime identity
  * check of thin views.
- * @since 0.1.205
  */
 export function inheritedFields(type: TAtscriptAnnotatedType): ReadonlySet<string> {
   if (type.ref?.field === "") return inheritedFields(type.ref.type());
@@ -50,9 +48,8 @@ export function inheritedFields(type: TAtscriptAnnotatedType): ReadonlySet<strin
  * declares itself — join columns, `@db.compute` and `@db.compute.host` fields —
  * rather than inherits from its entry ({@link inheritedFields}). A write
  * through the view's controller drops them; `/meta` serves them with
- * `fields[path].readOnly` (since 0.1.209). An `annotate … as` copy of the
- * view has the view's set (since 0.1.208). Empty for any other type.
- * @since 0.1.205
+ * `fields[path].readOnly`. An `annotate … as` copy of the
+ * view has the view's set. Empty for any other type.
  */
 export function writableViewReadOnlyFields(type: TAtscriptAnnotatedType): ReadonlySet<string> {
   if (!type.metadata.has("db.view.writable") || type.type.kind !== "object") return NONE;

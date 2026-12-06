@@ -74,14 +74,13 @@ const EMPTY_DEFAULT_FNS: ReadonlySet<TDbDefaultFn> = new Set();
 const EMPTY_BUCKET_UNITS: ReadonlySet<BucketUnit> = new Set();
 /**
  * Every calendar-bucket unit — what an adapter that renders them all returns
- * from `calendarBucketUnits()`. Includes `'hour'` since 0.1.147.
+ * from `calendarBucketUnits()`. Includes `'hour'`.
  */
 export const ALL_BUCKET_UNITS: ReadonlySet<BucketUnit> = new Set(BUCKET_UNITS);
 
 /**
  * A managed-view feature an adapter may render (`viewCapabilities()`):
  * `compute` — computed columns (`@db.compute`); `firstJoin` — first-row joins.
- * @since 0.1.147
  */
 export type TViewCapability = "compute" | "firstJoin";
 
@@ -89,7 +88,7 @@ const NO_VIEW_CAPABILITIES: ReadonlySet<TViewCapability> = new Set();
 
 /**
  * Every isolation level, weakest first — what an adapter that provides them
- * all returns from `isolationLevels()`. @since 0.1.162
+ * all returns from `isolationLevels()`.
  */
 export const ALL_ISOLATION_LEVELS: ReadonlySet<TDbIsolationLevel> = new Set<TDbIsolationLevel>([
   "read committed",
@@ -135,7 +134,7 @@ function requestedIsolation(opts: TTransactionOptions | undefined): TDbIsolation
   return level;
 }
 
-/** The error of a failed nested `join` check — see `TTransactionOptions.join` (since 0.1.177). */
+/** The error of a failed nested `join` check — see `TTransactionOptions.join`. */
 function isolationMismatch(
   requested: TDbIsolationLevel,
   open: TDbIsolationLevel | undefined,
@@ -152,7 +151,7 @@ function isolationMismatch(
   ]);
 }
 
-/** Every view capability — what the bundled adapters return from `viewCapabilities()`. @since 0.1.147 */
+/** Every view capability — what the bundled adapters return from `viewCapabilities()`. */
 export const ALL_VIEW_CAPABILITIES: ReadonlySet<TViewCapability> = new Set<TViewCapability>([
   "compute",
   "firstJoin",
@@ -161,7 +160,7 @@ export const ALL_VIEW_CAPABILITIES: ReadonlySet<TViewCapability> = new Set<TView
 // ── Transaction context ─────────────────────────────────────────────────────
 
 /**
- * One open transaction in the async chain (since 0.1.128 the state is branded
+ * One open transaction in the async chain (the state is branded
  * by its `owner` — see {@link BaseDbAdapter._transactionOwner}). An adapter
  * only ever reads a state whose owner is its own; a transaction opened by
  * another adapter family is "no transaction of mine", and a nested
@@ -192,7 +191,6 @@ function findTxContext(owner: unknown): TxContext | undefined {
 /**
  * What an adapter hands `BaseDbAdapter.syncIndexesWithDiff`: the three
  * DB-specific primitives plus how to compare and skip.
- * @since 0.1.162 (inline before)
  */
 export interface TIndexDiffOptions {
   /**
@@ -210,7 +208,6 @@ export interface TIndexDiffOptions {
    * `listExisting` reports more than a bare column name (e.g. MySQL's
    * `col(255)` key-length prefix) can render the model side identically.
    * Default: the column name.
-   * @since 0.1.128
    */
   renderDesiredColumn?(index: TDbIndex, field: TDbIndex["fields"][number]): string;
   /**
@@ -219,7 +216,6 @@ export interface TIndexDiffOptions {
    * text search configuration of a PostgreSQL fulltext index). When both
    * sides are defined and differ, the index is dropped and recreated.
    * `undefined` — not compared.
-   * @since 0.1.168
    */
   renderDesiredDefinition?(index: TDbIndex): string | undefined;
   /**
@@ -227,29 +223,26 @@ export interface TIndexDiffOptions {
    * geo index without PostGIS); `null` — skipped silently (e.g. an index type
    * the adapter maintains itself); `undefined` — built. A skipped index is not
    * desired — never reported as work to do, and a stale one is dropped.
-   * @since 0.1.162
    */
   skipIndex?(index: TDbIndex): string | null | undefined;
   /**
    * Skips (silently) every index of a type this returns `true` for.
-   * @deprecated since 0.1.162 — use {@link TIndexDiffOptions.skipIndex} (return `null`).
+   * @deprecated Use {@link TIndexDiffOptions.skipIndex} (return `null`).
    */
   shouldSkipType?(type: TDbIndex["type"]): boolean;
   /**
    * Index types the adapter does not support — warned about and skipped.
-   * @deprecated since 0.1.162 — use {@link TIndexDiffOptions.skipIndex} (return the warning).
+   * @deprecated Use {@link TIndexDiffOptions.skipIndex} (return the warning).
    */
   warnUnsupportedTypes?: { adapter: string; types: ReadonlyArray<TDbIndex["type"]> };
   /**
    * Prefixed indexes the adapter manages itself, outside the model's
    * `indexes` (e.g. PostgreSQL's pgvector HNSW indexes) — never dropped as
    * stale here.
-   * @since 0.1.162
    */
   isUnmanaged?(name: string): boolean;
   /**
    * Compute the changes only — no DDL (`planIndexes`).
-   * @since 0.1.162
    */
   dryRun?: boolean;
 }
@@ -271,7 +264,6 @@ function legacySkipReason(opts: TIndexDiffOptions, index: TDbIndex): string | nu
 /**
  * What an adapter hands `BaseDbAdapter.syncForeignKeysWithDiff`: its
  * foreign-key constraint primitives.
- * @since 0.1.162
  */
 export interface TForeignKeyDiffOptions {
   /** The live table's foreign-key constraints: constraint name → local column names. */
@@ -326,8 +318,8 @@ export abstract class BaseDbAdapter {
    *
    * - a single `@meta.id`: the user-supplied value, else `dbGeneratedId`
    *   (e.g. an auto-increment value, `_id`) — in its read form, like a part
-   *   below (since 0.1.169);
-   * - a composite primary key (since 0.1.169): the primary-key object keyed by
+   *   below;
+   * - a composite primary key: the primary-key object keyed by
    *   LOGICAL field names (`{ left: 1, right: "a" }`). Each part comes from
    *   `data`, else from `generated` — server-assigned column values the adapter
    *   knows exactly (e.g. a `RETURNING` row), by physical column name — in its
@@ -337,7 +329,7 @@ export abstract class BaseDbAdapter {
    *   a composite-key row);
    * - otherwise (no primary key, or one the adapter adds such as `_id`):
    *   `dbGeneratedId` — a bigint (a rowid a driver reads in bigint mode, e.g.
-   *   SQLite on a table with a `long`; since 0.1.209) as its number.
+   *   SQLite on a table with a `long`) as its number.
    */
   protected _resolveInsertedId(
     data: Record<string, unknown>,
@@ -390,7 +382,7 @@ export abstract class BaseDbAdapter {
   }
 
   /**
-   * Makes `ensureTable()` of a managed view fail closed (since 0.1.147): it
+   * Makes `ensureTable()` of a managed view fail closed: it
    * throws before the adapter renders a computed column / first-row join its
    * {@link viewCapabilities} does not list — schema sync refuses such a view
    * up front, a direct `ensureTable()` call must not render it as a plain
@@ -417,7 +409,6 @@ export abstract class BaseDbAdapter {
    * by default: override it to share state across a space's adapters when the
    * adapter has no driver to share it through (the memory adapter keeps one
    * store per space).
-   * @since 0.1.137
    */
   registerSpace(_space: DbSpace): void {}
 
@@ -425,7 +416,6 @@ export abstract class BaseDbAdapter {
    * Releases timers, caches or change streams the adapter holds. Called once
    * by {@link DbSpace.close}; the driver itself is closed by the space's
    * `onClose` hook, never here. No-op by default.
-   * @since 0.1.148
    */
   dispose?(): void | Promise<void>;
 
@@ -440,8 +430,8 @@ export abstract class BaseDbAdapter {
   /**
    * Physical version column an UPDATE must bump, or `undefined` when it must
    * not: no `@db.column.version`, a version token the store moves itself
-   * (`@db.column.version.token`, since 0.1.196), or a version-exempt patch
-   * (`opts.keepVersion`, since 0.1.150 — the core never combines it with
+   * (`@db.column.version.token`), or a version-exempt patch
+   * (`opts.keepVersion` — the core never combines it with
    * `expectedVersion`; a violation throws).
    */
   protected _versionColumnFor(
@@ -457,7 +447,7 @@ export abstract class BaseDbAdapter {
   }
 
   /**
-   * `@db.onUpdate.inc` columns (physical names, since 0.1.162) as a field-op
+   * `@db.onUpdate.inc` columns (physical names) as a field-op
    * increment by one, or `undefined` when the table declares none. A replace
    * path renders it next to the replacement data (the core leaves these
    * columns out of the payload); the patch paths get the `$inc` from the core.
@@ -472,7 +462,7 @@ export abstract class BaseDbAdapter {
 
   /**
    * Whether `updateMany` / `deleteMany` render a row bound
-   * ({@link TDbWriteLimit}) natively in one statement (since 0.1.162). When
+   * ({@link TDbWriteLimit}) natively in one statement. When
    * `false` (the default) the core emulates a bounded write: it reads the
    * primary keys of the first `limit` matching rows in order, then writes the
    * rows matching the filter AND those keys.
@@ -488,7 +478,7 @@ export abstract class BaseDbAdapter {
    * affected rows always means nothing matched (MySQL's
    * `UPDATE/DELETE … ORDER BY … LIMIT`). When `false` (the default) the core
    * probes for a remaining match after a bounded write that affected no rows
-   * and retries it a few times (since 0.1.162).
+   * and retries it a few times.
    */
   writeLimitIsAtomic(): boolean {
     return false;
@@ -517,7 +507,7 @@ export abstract class BaseDbAdapter {
    * Adapters override `_beginTransaction`, `_commitTransaction`, and
    * `_rollbackTransaction` to provide raw DB-specific transaction primitives.
    *
-   * `opts.isolation` (since 0.1.162) sets the isolation level of the
+   * `opts.isolation` sets the isolation level of the
    * transaction this call opens — "at least this level". An adapter whose
    * {@link isolationLevels} lacks it throws `ISOLATION_NOT_SUPPORTED`. A
    * nested call joins the open transaction; it may request a level only when
@@ -557,8 +547,8 @@ export abstract class BaseDbAdapter {
   }
 
   /**
-   * The isolation levels {@link withTransaction} can open a transaction at
-   * (since 0.1.162). Default: none — a requested level throws
+   * The isolation levels {@link withTransaction} can open a transaction at.
+   * Default: none — a requested level throws
    * `ISOLATION_NOT_SUPPORTED`. Override and apply the level in
    * {@link _beginTransaction} (`opts.isolation`).
    */
@@ -568,10 +558,10 @@ export abstract class BaseDbAdapter {
 
   /**
    * The level every transaction of this adapter runs at regardless of the
-   * request (since 0.1.162) — SQLite's `BEGIN IMMEDIATE` is always
+   * request — SQLite's `BEGIN IMMEDIATE` is always
    * serializable. A nested `withTransaction` asking for any level then joins
-   * without error under `join: 'atLeast'`; `join: 'same'` ignores it (since
-   * 0.1.177). Default `undefined` (the engine default / what was asked).
+   * without error under `join: 'atLeast'`; `join: 'same'` ignores it.
+   * Default `undefined` (the engine default / what was asked).
    */
   protected _inherentIsolation(): TDbIsolationLevel | undefined {
     return undefined;
@@ -602,7 +592,7 @@ export abstract class BaseDbAdapter {
    * A nested `withTransaction` asked for `requested` while a transaction
    * opened at `open` runs: fine when `open` is at least as strict.
    * @throws DbError `INVALID_QUERY` otherwise (entry `ISOLATION_MISMATCH`,
-   * `join: 'atLeast'`, since 0.1.177).
+   * `join: 'atLeast'`).
    */
   protected _assertJoinIsolation(
     open: TDbIsolationLevel | undefined,
@@ -621,7 +611,7 @@ export abstract class BaseDbAdapter {
   /**
    * The `join` check (see `TTransactionOptions.join`) of a nested
    * `withTransaction` that asked for `requested`, against the innermost open
-   * transaction of this adapter's owner (since 0.1.177). No level requested or
+   * transaction of this adapter's owner. No level requested or
    * no open transaction: nothing to check. An adapter that overrides
    * `withTransaction` calls it before joining and passes the level to
    * {@link _runInTransactionContext}.
@@ -651,7 +641,7 @@ export abstract class BaseDbAdapter {
 
   /**
    * Whether the readable layer may pass a row lock on `DbQuery.lock` to
-   * `findOne` / `findMany` (since 0.1.162). Default `false` — a locking read
+   * `findOne` / `findMany`. Default `false` — a locking read
    * throws `LOCK_NOT_SUPPORTED`. An adapter whose transaction already
    * serialises writers may return `true` and ignore the lock.
    */
@@ -664,14 +654,13 @@ export abstract class BaseDbAdapter {
    * transaction or a pass-through one (adapters without transaction
    * primitives, such as the in-memory one). Unlike {@link isInTransaction} a
    * pass-through scope counts. Used to require a scope for locking reads.
-   * @since 0.1.162
    */
   inTransactionScope(): boolean {
     return findTxContext(this._transactionOwner()) !== undefined;
   }
 
   /**
-   * The object a transaction state is branded with (since 0.1.128). Every
+   * The object a transaction state is branded with. Every
    * adapter instance that returns the same owner shares one transaction —
    * override to return the driver / pool / client the adapter was constructed
    * with, so all tables of a space join it. The default (the adapter class)
@@ -693,7 +682,7 @@ export abstract class BaseDbAdapter {
 
   /**
    * `true` when the current async context runs inside a REAL transaction of
-   * this adapter (its owner) — one a throw rolls back (since 0.1.143).
+   * this adapter (its owner) — one a throw rolls back.
    * `false` outside any transaction and inside a pass-through
    * `withTransaction` (adapters without transaction primitives such as the
    * in-memory one, a standalone MongoDB topology).
@@ -708,13 +697,12 @@ export abstract class BaseDbAdapter {
    * `session.withTransaction()` Convenient API) use this to set up the
    * shared context so that nested adapters see the same session.
    * If a context of the same owner already exists (nesting), it's reused.
-   * `isolation` (since 0.1.177) is the level the outermost call asked for —
+   * `isolation` is the level the outermost call asked for —
    * what a nested call's `join: 'same'` check ({@link _checkJoin}) reads. For
    * the `'atLeast'` check the context records the level the transaction runs
-   * at, `_inherentIsolation() ?? isolation` as `withTransaction` does: since
-   * 0.1.177 an adapter with an inherent level that opens its context here
-   * satisfies a nested `{ isolation }` request (before, the context had no
-   * level and the nested call threw).
+   * at, `_inherentIsolation() ?? isolation` as `withTransaction` does: an
+   * adapter with an inherent level that opens its context here satisfies a
+   * nested `{ isolation }` request.
    */
   protected _runInTransactionContext<T>(
     state: unknown,
@@ -739,8 +727,8 @@ export abstract class BaseDbAdapter {
 
   /**
    * Starts a raw transaction. Returns opaque state stored in the async context.
-   * Override in adapters that support transactions. `opts.isolation` (since
-   * 0.1.162) is set only to a level of {@link isolationLevels}.
+   * Override in adapters that support transactions. `opts.isolation`
+   * is set only to a level of {@link isolationLevels}.
    */
   protected async _beginTransaction(_opts?: TTransactionOptions): Promise<unknown> {
     return undefined;
@@ -803,7 +791,7 @@ export abstract class BaseDbAdapter {
    * Whether the DB engine carries static `@db.default "value"` defaults in
    * its DDL (`DEFAULT` clauses in `CREATE TABLE`).
    *
-   * @deprecated since 0.1.128 — no longer consulted: the table layer fills
+   * @deprecated No longer consulted: the table layer fills
    * static value defaults SDK-side on every adapter before validation, and the
    * SQL adapters emit their DDL `DEFAULT` clauses regardless of this flag.
    * Kept as a capability hint for tooling; nothing in the generic layer
@@ -822,7 +810,7 @@ export abstract class BaseDbAdapter {
    * The generic layer checks this in `_applyDefaults()` to decide whether
    * to generate the value client-side or leave it for the DB.
    *
-   * `"store"` (since 0.1.196) admits `@db.default.store` fields: the store
+   * `"store"` admits `@db.default.store` fields: the store
    * fills such a value when an insert leaves it out, and the SDK never does
    * (a table with one refuses every use unless the set lists `"store"`).
    * **Contract:** an insert returns a store-filled primary key in
@@ -841,7 +829,6 @@ export abstract class BaseDbAdapter {
    * literal default as `?` while the column stores it intact. Schema sync
    * treats a live default equal to this as unchanged. Optional — omit when
    * introspection reports defaults faithfully.
-   * @since 0.1.162
    */
   reportedDefault?(desired: string, field: TDbFieldMeta): string;
 
@@ -858,8 +845,8 @@ export abstract class BaseDbAdapter {
    * (`TResolvedBucket`: physical `field`, source `fd`) — and return the
    * `YYYY-MM-DD` label of the bucket's first local day, or for `'hour'` the
    * local wall-clock hour `YYYY-MM-DDTHH:00` (null for a null or out-of-range
-   * source, uniqu's `bucketLabel` semantics). Since 0.1.132; `'hour'` since
-   * 0.1.147 — an adapter returning {@link ALL_BUCKET_UNITS} must render it.
+   * source, uniqu's `bucketLabel` semantics). An adapter returning
+   * {@link ALL_BUCKET_UNITS} must render every unit, `'hour'` included.
    */
   calendarBucketUnits(): ReadonlySet<BucketUnit> {
     return EMPTY_BUCKET_UNITS;
@@ -873,8 +860,6 @@ export abstract class BaseDbAdapter {
    * missing from this set with `AGG_FN_NOT_SUPPORTED` before dispatch, so
    * `aggregate()` only ever receives functions listed here; moost-db's
    * `/meta` advertises the set as `aggregateFns`.
-   *
-   * @since 0.1.136
    */
   aggregateFns(): ReadonlySet<AggregateFn> {
     return BASE_AGGREGATE_FNS;
@@ -890,8 +875,6 @@ export abstract class BaseDbAdapter {
    * `first` / `last` (`aggregateFns()`) with `.firstLast` and `.rowOrder`;
    * the shared `evaluateExpr` evaluates an expression tree in process.
    * moost-db advertises it as `/meta.aggregateExpressions`.
-   *
-   * @since 0.1.148
    */
   supportsAggregateExpressions(): boolean {
     return false;
@@ -907,8 +890,6 @@ export abstract class BaseDbAdapter {
    * storage values; never a relational predicate or `$geoWithin`) on
    * `controls.$select.aggregates[i].$where` and `.exprAggregates[i].where`.
    * moost-db advertises it as `/meta.conditionalAggregates`.
-   *
-   * @since 0.1.168
    */
   supportsConditionalAggregates(): boolean {
     return false;
@@ -923,8 +904,6 @@ export abstract class BaseDbAdapter {
    * returning `true` meets a `string[]` `$field` (physical names) in
    * `controls.$select.aggregates`. moost-db advertises it as
    * `/meta.distinctFieldLists`.
-   *
-   * @since 0.1.168
    */
   supportsDistinctFieldLists(): boolean {
     return false;
@@ -941,8 +920,6 @@ export abstract class BaseDbAdapter {
    * inner key by its physical name, a computed column by its alias. The
    * inner level has no `$sort` / `$skip` / `$limit` / `$count`; the root has
    * no `$with`. moost-db advertises it as `/meta.nestedAggregates`.
-   *
-   * @since 0.1.168
    */
   supportsNestedAggregates(): boolean {
     return false;
@@ -960,8 +937,6 @@ export abstract class BaseDbAdapter {
    * request naming a placement with `INVALID_QUERY` and drops
    * `@db.sort.nulls` defaults. moost-db advertises it as
    * `/meta.nullsPlacement`.
-   *
-   * @since 0.1.153
    */
   supportsNullsPlacement(): boolean {
     return false;
@@ -974,8 +949,6 @@ export abstract class BaseDbAdapter {
    * adapter once on the next sync — return a new value whenever a rendering
    * fix changes what an existing view returns. `undefined` (the default)
    * leaves the snapshot, and its hash, as before. External views ignore it.
-   *
-   * @since 0.1.137
    */
   viewRenderRevision(): string | undefined {
     return undefined;
@@ -987,8 +960,6 @@ export abstract class BaseDbAdapter {
    * VIEW`). `AtscriptDbView.refresh()` calls it for a materialized view only.
    * Optional — an adapter without native materialized views renders them as
    * plain, always-live views and leaves it out.
-   *
-   * @since 0.1.205
    */
   refreshView?(): Promise<void>;
 
@@ -998,8 +969,6 @@ export abstract class BaseDbAdapter {
    * argument of `@db.view.joins`). Schema sync refuses a view using a feature
    * not listed. The default is EMPTY (fail-closed): a third-party adapter
    * opts in once it renders them.
-   *
-   * @since 0.1.147
    */
   viewCapabilities(): ReadonlySet<TViewCapability> {
     return NO_VIEW_CAPABILITIES;
@@ -1013,8 +982,6 @@ export abstract class BaseDbAdapter {
    * any other is refused when the view is first got and in sync pre-flight —
    * and schema sync creates nothing for it. External views are unaffected.
    * Default `true`.
-   *
-   * @since 0.1.205
    */
   supportsNativeViews(): boolean {
     return true;
@@ -1028,8 +995,6 @@ export abstract class BaseDbAdapter {
    * bundled MySQL, SQLite and MongoDB adapters: on; PostgreSQL removes such
    * joins itself). Set it to `false` on one view's adapter
    * (`space.getAdapter(View)`) to read that view by name again.
-   *
-   * @since 0.1.153
    */
   viewJoinPruning = false;
 
@@ -1084,8 +1049,6 @@ export abstract class BaseDbAdapter {
    * The core guard and moost-db's HTTP gate refuse an entry whose operators
    * are not all listed (`FIELD_NOT_PERMITTED`, HTTP 400); `/meta` serves the
    * accepted operators as `fields[P].filterOps`.
-   *
-   * @since 0.1.196
    */
   filterOps(_fd: TDbFieldMeta): readonly (ComparisonOp | "$geoWithin")[] | undefined {
     return undefined;
@@ -1098,7 +1061,7 @@ export abstract class BaseDbAdapter {
    * UI sort headers, so the default stays conservative even for adapters that
    * technically support it — the veto keys on `designType` as well as
    * `storage` because nested-object adapters keep arrays / `@db.json` values
-   * inline as `storage: 'column'` (since 0.1.128).
+   * inline as `storage: 'column'`.
    */
   canSortField(fd: TDbFieldMeta): boolean {
     if (fd.encrypted || fd.isGeoPoint) {
@@ -1151,7 +1114,6 @@ export abstract class BaseDbAdapter {
    * request that pages a relation (`NOT_SUPPORTED`). `$sort` is passed on.
    *
    * Default `false`.
-   * @since 0.1.196
    */
   supportsWithInRead(): boolean {
     return false;
@@ -1180,7 +1142,6 @@ export abstract class BaseDbAdapter {
    * returns no new token: it is read with the row.
    *
    * Default `false`: a table with a version token refuses every use.
-   * @since 0.1.196
    */
   supportsVersionTokens(): boolean {
     return false;
@@ -1200,8 +1161,6 @@ export abstract class BaseDbAdapter {
    * and the inner `filter` already translated to the target's physical
    * names, nested predicates resolved too). Keep `relation` on every
    * `walkFilter` visitor that may meet such a filter.
-   *
-   * @since 0.1.147
    */
   supportsRelationFilters(_mode: "read" | "write"): boolean {
     return false;
@@ -1214,8 +1173,6 @@ export abstract class BaseDbAdapter {
    * and same {@link _transactionOwner} (the driver / pool / client the
    * adapter was built with). Override when the owner is shared across
    * separate databases (e.g. one Mongo client over several databases).
-   *
-   * @since 0.1.147
    */
   sharesStoreWith(other: BaseDbAdapter): boolean {
     return (
@@ -1270,7 +1227,7 @@ export abstract class BaseDbAdapter {
 
   /**
    * Applies a patch payload to EVERY record matching `filter` with native
-   * database operations (since 0.1.182). Called by `updateMany` when the
+   * database operations. Called by `updateMany` when the
    * patch carries array operators (`$insert`, `$upsert`, `$update`,
    * `$remove`) and {@link supportsNativePatch} returns `true`; every record
    * must end as {@link nativePatch} would leave it. `patch` / `ops` have the
@@ -1445,7 +1402,7 @@ export abstract class BaseDbAdapter {
       }
 
       // Drift → drop and recreate: the part of the definition the column list
-      // does not show (since 0.1.168), or the column list itself — only for
+      // does not show, or the column list itself — only for
       // column-list index types; fulltext and other expression-backed indexes
       // don't introspect to plain columns
       const liveDefinition = existingDefinitions.get(index.key);
@@ -1490,7 +1447,6 @@ export abstract class BaseDbAdapter {
    * the live table lacks — matched by their sorted local columns
    * ({@link fkKey}). A failing statement throws. Returns the changes (made,
    * or with `dryRun` only computed).
-   * @since 0.1.162
    */
   protected async syncForeignKeysWithDiff(
     opts: TForeignKeyDiffOptions,
@@ -1528,8 +1484,8 @@ export abstract class BaseDbAdapter {
    * Returns available search indexes for this adapter.
    * UI uses this to show index picker. Override in adapters that support search.
    *
-   * A fulltext index may carry integer members ({@link TDbIndexField.integer},
-   * since 0.1.150): list them in `fields`, keep them out of the physical text
+   * A fulltext index may carry integer members ({@link TDbIndexField.integer}):
+   * list them in `fields`, keep them out of the physical text
    * index, and OR `member = n` into the search predicate when
    * `searchTermInteger(text)` is defined. An index of integer members only
    * is still listed (it makes the table natively searchable); a term that is
@@ -1545,7 +1501,6 @@ export abstract class BaseDbAdapter {
    * The LOGICAL field paths an index reads (its `fields` carry physical
    * names) — what adapters report as {@link TSearchIndexInfo.fields}. A
    * derived column never shadows the regular field sharing its physical name.
-   * @since 0.1.143
    */
   protected _indexLogicalPaths(index: TDbIndex): string[] {
     let logical = this._physicalToLogical;
@@ -1621,15 +1576,14 @@ export abstract class BaseDbAdapter {
 
   /**
    * Vector similarity search. Override in adapters that support vector search.
-   * Rows come closest first; each row carries a `$score` field (since
-   * 0.1.183): higher = closer, on the scale of the threshold — MongoDB Atlas
+   * Rows come closest first; each row carries a `$score` field:
+   * higher = closer, on the scale of the threshold — MongoDB Atlas
    * `vectorSearchScore` (`cosine` `(1 + cos) / 2`, `euclidean`
    * `1 / (1 + distance)`, `dotProduct` `(1 + dot) / 2`). Return a row only
    * when its `$score` reaches the threshold (`$threshold`, else
    * `@db.search.vector.threshold`), never a row without a stored vector, and
    * keep `$score` under any `$select`. Default (and
-   * {@link vectorSearchWithCount}'s) throws a `NOT_SUPPORTED` `DbError`
-   * (since 0.1.196; a plain `Error` before).
+   * {@link vectorSearchWithCount}'s) throws a `NOT_SUPPORTED` `DbError`.
    *
    * @param vector - Pre-computed embedding vector.
    * @param query - Filter, sort, limit, etc.
@@ -1755,8 +1709,6 @@ export abstract class BaseDbAdapter {
    * Default: one {@link findMany} without `$skip` / `$limit`, paged per
    * partition in memory. The SQL adapters override it with a `ROW_NUMBER()`
    * window, so only the kept rows are read.
-   *
-   * @since 0.1.147
    */
   async findManyPerPartition(
     query: DbQuery,
@@ -1772,8 +1724,8 @@ export abstract class BaseDbAdapter {
 
   /**
    * Executes an aggregate query (GROUP BY + aggregate functions).
-   * Default throws a `NOT_SUPPORTED` `DbError` (since 0.1.196; a plain
-   * `Error` before) — override in adapters that support aggregation.
+   * Default throws a `NOT_SUPPORTED` `DbError` — override in adapters that
+   * support aggregation.
    */
   async aggregate(_query: DbQuery): Promise<Array<Record<string, unknown>>> {
     throw notSupported("Aggregation not supported by this adapter");
@@ -1795,11 +1747,10 @@ export abstract class BaseDbAdapter {
    * and every other error must throw — and a skipped row must never abort the
    * surrounding transaction. Fail-closed by default: throws
    * `DbError("ON_CONFLICT_NOT_SUPPORTED")`; also override
-   * {@link supportsInsertIgnore}. `opts` (since 0.1.153) tells whether the
+   * {@link supportsInsertIgnore}. `opts` tells whether the
    * call joins a caller's transaction and whether to lock the stored rows the
    * batch collides with — see {@link TDbInsertIgnoreOptions}; an adapter
    * without row locks ignores it.
-   * @since 0.1.148
    */
   insertManyIgnore(
     _data: Array<Record<string, unknown>>,
@@ -1815,7 +1766,7 @@ export abstract class BaseDbAdapter {
     );
   }
 
-  /** Whether {@link insertManyIgnore} is implemented (drives `crud.insert: ["onConflict"]` in `/meta`). @since 0.1.148 */
+  /** Whether {@link insertManyIgnore} is implemented (drives `crud.insert: ["onConflict"]` in `/meta`). */
   supportsInsertIgnore(): boolean {
     return false;
   }
@@ -1853,7 +1804,7 @@ export abstract class BaseDbAdapter {
     opts?: TDbUpdateOptions,
   ): Promise<TDbUpdateResult>;
   abstract replaceMany(filter: FilterExpr, data: Record<string, unknown>): Promise<TDbUpdateResult>;
-  /** `opts.limit` — bounded delete, sent only when {@link supportsWriteLimit} (since 0.1.162). */
+  /** `opts.limit` — bounded delete, sent only when {@link supportsWriteLimit}. */
   abstract deleteMany(filter: FilterExpr, opts?: TDbDeleteManyOptions): Promise<TDbDeleteResult>;
 
   // ── Schema ────────────────────────────────────────────────────────────────
@@ -1861,7 +1812,7 @@ export abstract class BaseDbAdapter {
   /**
    * Synchronizes indexes between the Atscript definitions and the database.
    * Uses `this._table.indexes` for the full index definitions. Returns the
-   * changes it made (since 0.1.162) — schema sync reports them on the run
+   * changes it made — schema sync reports them on the run
    * entry; `void` reports none. Schema sync
    * passes `opts` when safe mode skipped work the indexes depend on (see
    * {@link TSyncIndexesOptions}); an adapter whose indexes do not depend on it
@@ -1875,7 +1826,6 @@ export abstract class BaseDbAdapter {
    * The index changes {@link syncIndexes} would make now — no DDL. Schema
    * sync's plan reports them (`entry.indexChanges`) and marks the entry
    * `alter`; a run reports what `syncIndexes` returns.
-   * @since 0.1.162
    */
   async planIndexes(opts?: TSyncIndexesOptions): Promise<TIndexChange[]> {
     return this._syncIndexes(true, opts);
@@ -1886,7 +1836,6 @@ export abstract class BaseDbAdapter {
    * {@link planIndexes} (`dryRun: true` — compute the changes, no DDL).
    * Adapters implement this (usually over {@link syncIndexesWithDiff}). An
    * adapter that overrides `syncIndexes` instead plans no index work.
-   * @since 0.1.162
    */
   protected async _syncIndexes(
     dryRun: boolean,
@@ -1902,7 +1851,7 @@ export abstract class BaseDbAdapter {
    * Ensures the table exists in the database, creating it if needed.
    * Uses `this._table.tableName`, `this._table.schema`, etc.
    *
-   * @param opts - Optional (since 0.1.128). Relational adapters that emit
+   * @param opts - Optional. Relational adapters that emit
    *   inline FOREIGN KEY constraints must omit those whose target is in
    *   `opts.deferForeignKeysTo` — schema sync adds them afterwards through
    *   {@link syncForeignKeys} so a foreign-key cycle can be created in any
@@ -1921,8 +1870,8 @@ export abstract class BaseDbAdapter {
   /**
    * Synchronizes foreign key constraints between Atscript definitions and
    * the live table — adds the missing ones, drops the ones the model does
-   * not declare (matched by their local columns). Returns what it changed
-   * (since 0.1.162); schema sync reports it on the run entry. Optional —
+   * not declare (matched by their local columns). Returns what it changed;
+   * schema sync reports it on the run entry. Optional —
    * only relational adapters implement it (usually over
    * {@link syncForeignKeysWithDiff}); without it, schema sync recreates the
    * table to change its foreign keys (when the adapter can).
@@ -1932,7 +1881,6 @@ export abstract class BaseDbAdapter {
   /**
    * The changes {@link syncForeignKeys} would make now — no DDL. Schema
    * sync's plan reports them with the snapshot-based FK diff.
-   * @since 0.1.162
    */
   planForeignKeys?(): Promise<TForeignKeyChange[]>;
 
@@ -1951,7 +1899,6 @@ export abstract class BaseDbAdapter {
    * PostgreSQL `textSearchConfigs`), else `undefined`. Part of the table
    * snapshot, so changing the option re-runs schema sync, which rebuilds the
    * index.
-   * @since 0.1.175
    */
   fulltextEngineConfig?(index: TDbIndex): string | undefined;
 
@@ -2036,9 +1983,9 @@ export abstract class BaseDbAdapter {
   dropTable?(): Promise<void>;
 
   /**
-   * Schema sync (since 0.1.155): copies the values of `source` — a text
-   * column holding a whole value as JSON (the layout atscript-db ≤ 0.1.154
-   * gave a `T | null` object or a union field) — into the columns that
+   * Schema sync: copies the values of `source` — a text
+   * column holding a whole value as JSON (the legacy layout of a `T | null`
+   * object or a union field) — into the columns that
    * replace it, in rows where `source` is not NULL and every target is NULL.
    * A malformed JSON value or one that does not convert to a target's type
    * throws (the table's sync entry errors before anything is dropped).
@@ -2047,9 +1994,9 @@ export abstract class BaseDbAdapter {
   copyFromJsonColumn?(source: string, targets: readonly TJsonCopyTarget[]): Promise<void>;
 
   /**
-   * Schema sync (since 0.1.155): rewrites the values of the text column
+   * Schema sync: rewrites the values of the text column
    * `column` that are not JSON as JSON strings (`abc` → `"abc"`), before the
-   * column becomes a JSON column — the layout ≤ 0.1.154 stored a mixed
+   * column becomes a JSON column — the legacy union layout stored a mixed
    * union's string member as plain text. Idempotent.
    * Optional — relational adapters implement it.
    */
@@ -2078,9 +2025,8 @@ export abstract class BaseDbAdapter {
    * Used by schema sync to remove tables no longer in the schema. A missing
    * table is not an error (`DROP TABLE IF EXISTS`). The default throws —
    * schema sync then reports the removed table as an `error` entry and keeps
-   * it tracked. Since 0.1.137; before, the method was optional and a drop the
-   * adapter lacked was skipped silently while sync reported it done.
-   * `schema` — the table's `@db.schema` (since 0.1.205, passed when it
+   * it tracked.
+   * `schema` — the table's `@db.schema` (passed when it
    * declared one); an adapter without schemas ignores it.
    */
   async dropTableByName(tableName: string, _schema?: string): Promise<void> {
@@ -2093,8 +2039,8 @@ export abstract class BaseDbAdapter {
    * Drops a view by name (without needing a registered readable).
    * Used by schema sync to remove views no longer in the schema, and to drop
    * a managed view before recreating it. A missing view is not an error. The
-   * default throws, with the same history as {@link dropTableByName}.
-   * `schema` — the view's `@db.schema` (since 0.1.205, passed when it declares
+   * default throws, like {@link dropTableByName}'s.
+   * `schema` — the view's `@db.schema` (passed when it declares
    * one); an adapter without schemas ignores it.
    */
   async dropViewByName(viewName: string, _schema?: string): Promise<void> {
@@ -2110,8 +2056,7 @@ export abstract class BaseDbAdapter {
    * enough for engines that tolerate it (SQLite with FK checks off, MySQL with
    * FOREIGN_KEY_CHECKS=0); PostgreSQL overrides it with one multi-table
    * `DROP TABLE a, b` statement. `schemas` — each table's `@db.schema`, by
-   * index (since 0.1.205).
-   * @since 0.1.128
+   * index.
    */
   async dropTablesByName(
     tableNames: string[],
@@ -2134,7 +2079,6 @@ export abstract class BaseDbAdapter {
    * @param tableName - Check this table instead of the adapter's own (schema
    *   sync passes the OLD name of a table that is about to be renamed).
    * @returns `true`/`false`, or `undefined` when the adapter cannot tell.
-   * @since 0.1.128
    */
   async hasRows(tableName?: string): Promise<boolean | undefined> {
     if (tableName !== undefined && tableName !== this._table?.tableName) {
@@ -2150,9 +2094,8 @@ export abstract class BaseDbAdapter {
    * parents), to refuse dropping a table that an unmanaged table still
    * references, and to refuse a primary-key change that a live FK depends on.
    * Optional — engines without physical foreign keys omit it. `schema` — the
-   * table's `@db.schema` (since 0.1.205, passed for a removed table that
+   * table's `@db.schema` (passed for a removed table that
    * declared one), else the bound table's.
-   * @since 0.1.128
    */
   getReferencingForeignKeys?(tableName: string, schema?: string): Promise<TReferencingForeignKey[]>;
 
@@ -2161,21 +2104,19 @@ export abstract class BaseDbAdapter {
    * nothing exists. Schema sync refuses a run when a physical table sits
    * where a managed view is declared (or a view where a table is declared)
    * instead of silently creating/skipping over it. `schema` — the object's
-   * `@db.schema` (since 0.1.205: a view source or FK target outside the
+   * `@db.schema` (a view source or FK target outside the
    * inventory), else the bound table's.
    * Optional — adapters without the method skip the check.
-   * @since 0.1.128
    */
   getObjectKind?(name: string, schema?: string): Promise<TDbObjectKind | undefined>;
 
   /**
    * Rewrites the table's primary key from `change.from` to `change.to`.
-   * Called on an empty table, or (since 0.1.155) on a populated one whose
+   * Called on an empty table, or on a populated one whose
    * rows already satisfy the new key ({@link countKeyViolations} answered
    * `0`), after new columns were added and before stale columns are dropped,
    * so both column sets exist. Adapters without it fall back to
    * {@link recreateTable}.
-   * @since 0.1.128
    */
   rebuildPrimaryKey?(change: TPrimaryKeyChange): Promise<void>;
 
@@ -2188,7 +2129,6 @@ export abstract class BaseDbAdapter {
    *
    * @param tableName - Check this table instead of the adapter's own (the OLD
    *   name of a table that is about to be renamed).
-   * @since 0.1.155
    */
   countKeyViolations?(columns: readonly string[], tableName?: string): Promise<number>;
 
@@ -2231,7 +2171,7 @@ export abstract class BaseDbAdapter {
    * Can return:
    * - A bare function: used as `toStorage` only (write + filter paths)
    * - A `TValueFormatterPair`: `toStorage` for writes/filters, `fromStorage` for reads
-   *   (either may be omitted — `toStorage` since 0.1.209)
+   *   (either may be omitted)
    * - `undefined`: no formatting needed
    *
    * This avoids per-value method dispatch — only fields that need formatting
@@ -2254,7 +2194,6 @@ export abstract class BaseDbAdapter {
    * value with text by value (SQLite: a number / BigInt; MongoDB: a
    * `Decimal128`; MySQL: an exact numeric literal). Without it the text is
    * used. Row filters on columns use {@link formatValue} instead.
-   * @since 0.1.209
    */
   exactComparand?(kind: TExactKind, text: string): unknown;
 }

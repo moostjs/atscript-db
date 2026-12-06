@@ -154,8 +154,8 @@ function declaredCharsetCollation(field: TDbFieldMeta): string[] {
 
 /**
  * Parses a MySQL UTC datetime string (`'YYYY-MM-DD HH:MM:SS[.ffffff]'`) to
- * epoch ms — fractional seconds included (truncated to milliseconds; since
- * 0.1.151, earlier versions dropped them). Returns the original value if
+ * epoch ms — fractional seconds included (truncated to milliseconds).
+ * Returns the original value if
  * parsing fails.
  */
 export function utcDatetimeToEpochMs(value: unknown): unknown {
@@ -214,7 +214,7 @@ const TZ_PROBE_SQL =
 
 const isZero = (v: unknown) => v === 0 || v === "0" || v === 0n;
 
-/** A `number` column type MySQL returns as text (mysql2 reads DECIMAL exactly, since 0.1.209). */
+/** A `number` column type MySQL returns as text (mysql2 reads DECIMAL exactly). */
 const DECIMAL_SQL_TYPE = /^\s*(?:decimal|numeric|dec|fixed)\b/i;
 
 /** No row: {@link MysqlAdapter._generatedIdOf} resolves an id the database generated. */
@@ -293,7 +293,7 @@ const MYSQL_CONTENTION_CODES: Record<number, DbErrorCode | undefined> = {
  * `error` as the retryable `DbError` of its contention errno (deadlock,
  * lock wait timeout, `NOWAIT` lock refusal), else `error` as is (a `DbError`
  * too, so mapping twice is harmless); the driver error is kept as `cause`.
- * Applied to every statement and to COMMIT — since 0.1.178 also to the
+ * Applied to every statement and to COMMIT — and to the
  * schema steps that run on a connection of their own or unwrapped
  * (`_withStrictSession`, `dropTableByName`).
  */
@@ -347,7 +347,7 @@ const dirtySession = new WeakSet<TMysqlConnection>();
  * error is the one thrown. A failing restore marks `conn`, so
  * {@link releaseConnection} closes it instead of handing the pool's next
  * borrower a session that skips foreign-key checks or runs another
- * `sql_mode` (since 0.1.180).
+ * `sql_mode`.
  */
 async function withSessionRestore<T>(
   conn: TMysqlConnection,
@@ -590,7 +590,7 @@ export class MysqlAdapter extends BaseDbAdapter {
   /**
    * The FROM source of a read of this adapter's table or view: a managed
    * view read that needs only some of its LEFT joins reads an inline,
-   * pruned definition (`viewReadSource`, since 0.1.153) — MySQL has no
+   * pruned definition (`viewReadSource`) — MySQL has no
    * outer-join elimination, so every LEFT JOIN of a view is otherwise probed
    * per row, even for a `COUNT(*)`. Off with `viewJoinPruning: false`.
    */
@@ -607,7 +607,7 @@ export class MysqlAdapter extends BaseDbAdapter {
 
   // ── Transaction primitives ──────────────────────────────────────────────
 
-  /** Every adapter over this pool shares one transaction (since 0.1.128). */
+  /** Every adapter over this pool shares one transaction. */
   protected override _transactionOwner(): unknown {
     return this.driver;
   }
@@ -707,7 +707,7 @@ export class MysqlAdapter extends BaseDbAdapter {
       // `conn` (a dedicated connection, or the transaction's own) is used
       // unwrapped, without `_exec()`'s mapping: contention (a metadata lock on
       // ALTER, a backfill UPDATE) is mapped here, at the boundary, so `fn`'s
-      // own catch blocks still see the driver error (since 0.1.178)
+      // own catch blocks still see the driver error
       throw mapContention(error);
     } finally {
       // The transaction's own connection is released when the transaction ends
@@ -724,8 +724,6 @@ export class MysqlAdapter extends BaseDbAdapter {
    * `[NOT] EXISTS` subqueries — in reads and in mutation filters alike.
    * An UPDATE / DELETE whose predicate reads the mutated table itself is
    * rewritten through a materialized derived table (MySQL error 1093).
-   *
-   * @since 0.1.147
    */
   override supportsRelationFilters(_mode: "read" | "write"): boolean {
     return true;
@@ -791,13 +789,13 @@ export class MysqlAdapter extends BaseDbAdapter {
   /**
    * Locking reads: `SELECT … FOR UPDATE` / `FOR SHARE` [`NOWAIT` /
    * `SKIP LOCKED`] (MySQL 8). A locking read is a current read — it sees the
-   * latest committed row even under REPEATABLE READ. @since 0.1.162
+   * latest committed row even under REPEATABLE READ.
    */
   override supportsReadLocks(): boolean {
     return true;
   }
 
-  /** Every level, set by `SET TRANSACTION ISOLATION LEVEL` before `START TRANSACTION`. @since 0.1.162 */
+  /** Every level, set by `SET TRANSACTION ISOLATION LEVEL` before `START TRANSACTION`. */
   override isolationLevels(): ReadonlySet<TDbIsolationLevel> {
     return ALL_ISOLATION_LEVELS;
   }
@@ -955,7 +953,7 @@ export class MysqlAdapter extends BaseDbAdapter {
    * epoch ms to a UTC datetime string for the wire protocol, with
    * milliseconds when the column has fractional seconds.
    *
-   * Exact kinds (since 0.1.209): a `decimal` is bound as an exact numeric
+   * Exact kinds: a `decimal` is bound as an exact numeric
    * literal ({@link mysqlDecimalParam}) and a `long` as a bigint (mysql2
    * writes both unquoted) — MySQL compares a quoted string with a DECIMAL or
    * BIGINT as a DOUBLE, so text would match a 20-digit decimal's or a long's
@@ -999,7 +997,7 @@ export class MysqlAdapter extends BaseDbAdapter {
         return longParam;
       }
       case "number": {
-        // read as text (since 0.1.209): a DECIMAL column; on a view also an
+        // read as text: a DECIMAL column; on a view also an
         // aggregate / computed column
         const decimal = (f: TDbFieldMeta) => DECIMAL_SQL_TYPE.test(mysqlTypeFromField(f));
         const readsText = this._table.isView ? viewNumberReadsText(field, decimal) : decimal(field);
@@ -1012,7 +1010,7 @@ export class MysqlAdapter extends BaseDbAdapter {
   }
 
   /**
-   * A `$having` comparand of an exact-kind alias (since 0.1.209): as the
+   * A `$having` comparand of an exact-kind alias: as the
    * column's own comparands — a decimal an exact numeric literal, a long a
    * bigint (integer text beyond int64 — a `sum` of longs may compare with
    * one — an exact numeric literal) — compared with the aggregate (a DECIMAL,
@@ -1314,7 +1312,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     insertId: unknown,
     step: TIncrementStep,
   ): Promise<unknown[]> {
-    // bigint arithmetic: a `long` key's ids are exact past 2^53 (since 0.1.209)
+    // bigint arithmetic: a `long` key's ids are exact past 2^53
     const first = insertIdOf(insertId);
     // one row has no stride: skip the read
     const stride = group.generated && group.rows.length > 1 && first > 0n ? await step() : 1;
@@ -1327,7 +1325,7 @@ export class MysqlAdapter extends BaseDbAdapter {
   }
 
   /**
-   * A generated AUTO_INCREMENT id in its read form (since 0.1.209): a `long`
+   * A generated AUTO_INCREMENT id in its read form: a `long`
    * key's text (the key column's read rule — exact past 2^53), else a number.
    */
   private _generatedIdOf(id: bigint): unknown {
@@ -1809,8 +1807,6 @@ export class MysqlAdapter extends BaseDbAdapter {
    *
    * `DISTINCT` keeps the optimizer from merging the derived table back into
    * the statement. Every other filter renders as-is.
-   *
-   * @since 0.1.147
    */
   private _mutationWhere(filter: FilterExpr): TSqlFragment {
     const where = buildWhere(filter);
@@ -1878,7 +1874,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     return { matchedCount: result.affectedRows, modifiedCount: result.changedRows };
   }
 
-  /** Native `UPDATE/DELETE … ORDER BY … LIMIT n` (since 0.1.162). */
+  /** Native `UPDATE/DELETE … ORDER BY … LIMIT n`. */
   override supportsWriteLimit(): boolean {
     return true;
   }
@@ -1917,7 +1913,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     expectedVersion?: number,
   ): Promise<TDbUpdateResult> {
     // Use UPDATE instead of DELETE+INSERT to avoid triggering CASCADE deletes.
-    // Full replace (since 0.1.128): every column is assigned — omitted ones
+    // Full replace: every column is assigned — omitted ones
     // become NULL, native function defaults (`now` / `increment`) re-apply
     // their DDL DEFAULT — matching the document adapters' whole-row replace
     // instead of silently merging with the old row.
@@ -2106,7 +2102,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     };
   }
 
-  // ── Schema sync primitives (since 0.1.128) ─────────────────────────────
+  // ── Schema sync primitives ─────────────────────────────
 
   /** The quoted table `tableName` of the adapter's schema, or the adapter's own. */
   private _quotedTable(tableName?: string): string {
@@ -2605,8 +2601,8 @@ export class MysqlAdapter extends BaseDbAdapter {
       );
     } catch {
       // The switch only spares MySQL the row check: the constraints are
-      // re-created with the checks on (since 0.1.180; before, the failure left
-      // every dropped constraint dropped and unnamed)
+      // re-created with the checks on (a failure must not leave a dropped
+      // constraint dropped)
       await recreate();
       return { lost };
     }
@@ -2875,7 +2871,7 @@ export class MysqlAdapter extends BaseDbAdapter {
 
   async recreateTable(): Promise<void> {
     const tableName = this.resolveTableName();
-    // In the table's database, like the table itself (since 0.1.205)
+    // In the table's database, like the table itself
     const tempTable = `${tableName}__tmp_${Date.now()}`;
 
     // `SET FOREIGN_KEY_CHECKS` and `sql_mode` are session-scoped: every
@@ -3004,12 +3000,12 @@ export class MysqlAdapter extends BaseDbAdapter {
     for (const row of rows) await this._dropIndex(row.name);
   }
 
-  /** In `schema` — its database (since 0.1.205) — else the bound table's, else `DATABASE()`. */
+  /** In `schema` — its database — else the bound table's, else `DATABASE()`. */
   override async dropTableByName(tableName: string, schema?: string): Promise<void> {
     const ddl = `DROP TABLE IF EXISTS ${this._qualify(tableName, schema)}`;
     this._log(ddl);
-    // Every failure hands the connection back (since 0.1.178: a failing
-    // `SET … = 0` or restore leaked it); the first error wins. A failing
+    // Every failure hands the connection back (a failing `SET … = 0` or
+    // restore included); the first error wins. A failing
     // restore closes it: the session may still skip foreign-key checks.
     try {
       await this._onDedicatedConnection((conn) =>
@@ -3020,12 +3016,12 @@ export class MysqlAdapter extends BaseDbAdapter {
       );
     } catch (error) {
       // Its own connection, not `_exec()`'s: contention (a metadata lock) is
-      // the retryable DbError here too (since 0.1.178)
+      // the retryable DbError here too
       throw mapContention(error);
     }
   }
 
-  /** In `schema` — its database (since 0.1.205) — else the bound table's, else `DATABASE()`. */
+  /** In `schema` — its database — else the bound table's, else `DATABASE()`. */
   override async dropViewByName(viewName: string, schema?: string): Promise<void> {
     const ddl = `DROP VIEW IF EXISTS ${this._qualify(viewName, schema)}`;
     this._log(ddl);
@@ -3038,7 +3034,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     if (!(await this.getObjectKind(oldName)) && (await this.getObjectKind(this._table.tableName))) {
       return;
     }
-    // The old name lives in the table's `@db.schema` too (since 0.1.205)
+    // The old name lives in the table's `@db.schema` too
     const ddl = `RENAME TABLE ${this._qualify(oldName)} TO ${quoteTableName(newName)}`;
     this._log(ddl);
     await this._exec().exec(ddl);
@@ -3353,7 +3349,7 @@ export class MysqlAdapter extends BaseDbAdapter {
 
   /**
    * The search predicate (AND the request filter) and its relevance order
-   * (`rank`, since 0.1.165) — used as the ORDER BY when the read has no
+   * (`rank`) — used as the ORDER BY when the read has no
    * `$sort`: exact-number hits first, then `MATCH … AGAINST` relevance, then
    * the primary key; the primary key alone under `$rank: false`. Grouped
    * searches use only the predicate.
@@ -3371,11 +3367,11 @@ export class MysqlAdapter extends BaseDbAdapter {
     const where = buildWhere(query.filter);
     const n = integerFields.length > 0 ? searchTermInteger(text) : undefined;
     const matchCols = textFields.map((f) => qi(f.name)).join(", ");
-    // `@db.index.fulltext.match "all"` (since 0.1.168): boolean mode, every word required
+    // `@db.index.fulltext.match "all"`: boolean mode, every word required
     const all = fulltextIndex.match === "all";
     const matchClause = `MATCH(${matchCols}) AGAINST(? IN ${all ? "BOOLEAN" : "NATURAL LANGUAGE"} MODE)`;
     const term = all ? mysqlRequireEveryTerm(text) : text;
-    // `$rank: false` (since 0.1.175): no MATCH relevance — primary-key order
+    // `$rank: false`: no MATCH relevance — primary-key order
     const ranked = textFields.length > 0 && query.controls?.$rank !== false;
     const rank = searchRankOrder(mysqlDialect, {
       exactEqualities: n === undefined ? [] : integerFields.map((f) => `${qi(f.name)} = ?`),
@@ -3879,7 +3875,7 @@ function innodbIndexes(word: string): boolean {
 
 /**
  * A search text as a boolean-mode `AGAINST` term with every word required
- * (`@db.index.fulltext.match "all"`, since 0.1.168). The text is split into
+ * (`@db.index.fulltext.match "all"`). The text is split into
  * words the way InnoDB splits it ({@link INNODB_WORD}), so the user's own
  * boolean operators (`+ - < > ( ) ~ * " @`) and punctuation are text, never
  * syntax: `the, quick` is the words `the` and `quick`. Each word becomes `+word`; a

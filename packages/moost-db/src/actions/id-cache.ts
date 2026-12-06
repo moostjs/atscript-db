@@ -31,7 +31,7 @@ export { DEFAULT_MAX_ACTION_IDS } from "./current-action";
 
 /**
  * EVERY id the client sent, in request order, with the identity of the id it
- * resolved to (since 0.1.148) — set only when the controller's
+ * resolved to — set only when the controller's
  * `resolveRowIds` changed or collapsed an id. The single model: refusals,
  * `reasons`, summaries and counts are judged and reported per request id
  * through {@link echoRequests}; the resolved (deduped) ids serve only the
@@ -97,12 +97,12 @@ const MISSING_IDS = {
 
 /**
  * Validates the body's `ids` against the action table's identifications. For
- * the controller's own table that is its `idSource` (since 0.1.134): a unique
+ * the controller's own table that is its `idSource`: a unique
  * index over a field `hasField` hides neither addresses a row nor appears in
  * the "must exactly match one of" message. An `opts.table` binding has no
- * visibility hook. The controller's `prepareRequest` (since 0.1.143) runs
+ * visibility hook. The controller's `prepareRequest` runs
  * first, so the visibility the ids are validated against is the request's.
- * Then, when the controller overrides `resolveRowIds` (since 0.1.148), the
+ * Then, when the controller overrides `resolveRowIds`, the
  * validated ids go through it — a one-element array for a `'row'` action —
  * and the resolved ids (duplicates collapsed) are what every consumer sees.
  */
@@ -150,7 +150,7 @@ export const dbActionIdSlot = cached<Promise<Record<string, unknown>>>(
 
 /**
  * The `'rows'` action's identifiers: the body's validated `ids`, or — for a
- * query target (`query`, since 0.1.147) — the identities of the rows it
+ * query target (`query`) — the identities of the rows it
  * matched (phase 1).
  */
 export const dbActionIdsSlot = cached<Promise<Record<string, unknown>[]>>(async (ctx) => {

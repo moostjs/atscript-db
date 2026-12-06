@@ -10,7 +10,7 @@ import type { DbQuery, TDbRelation, TResolvedWith, TTableResolver } from "../typ
 import type { TGroupPage } from "./relation-helpers";
 
 /**
- * The resolved `$with` plan (since 0.1.196): ONE resolution of a read's
+ * The resolved `$with` plan: ONE resolution of a read's
  * `$with` entries — relation, target table, merged filter and controls —
  * consumed by the generic loader and by an adapter that reads relations
  * in-read (`supportsWithInRead()`).

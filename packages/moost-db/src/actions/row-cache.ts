@@ -51,15 +51,14 @@ export function seedActionFields(ctx: EventContext, table: RowFetchTable): Set<s
 }
 
 /**
- * The action's `actionRowScope` asked BEFORE any row is loaded (since
- * 0.1.148):
+ * The action's `actionRowScope` asked BEFORE any row is loaded:
  *
  * - `resolved`: `scope` is the hook's answer for the request's ids
  *   (`null` = unrestricted, or the controller has no hook) — folded into the
  *   one row load, and `applyActionScope` is not called again;
  * - `deferred`: the hook needs the loaded candidates (a row overlay exists,
  *   the ids are not in `preferredId` shape, a query target) — the
- *   candidate-aware path of 0.1.147.
+ *   candidate-aware path.
  */
 export type TPreScope = { kind: "deferred" } | { kind: "resolved"; scope: FilterExpr | null };
 
@@ -112,17 +111,16 @@ export const dbActionPreScopeSlot = cached<(level: "row" | "rows") => Promise<TP
 
 /**
  * Loaded row / rows are ANDed with the controller's row overlay (see
- * `dbActionOverlaySlot`, since 0.1.143) and, since 0.1.147, checked against
+ * `dbActionOverlaySlot`) and checked against
  * the action's `actionRowScope`: an out-of-scope id loads nothing — exactly
  * like a missing one (the same 404 on `'row'` actions, so the two can't be
  * told apart).
  *
  * Order: `prepareRequest` → the row overlay (BEFORE the request body is
- * read: fail-fast authorization) → the ids (body) → `resolveRowIds` (since
- * 0.1.148) → `actionRowScope` (pre-load, when there is no overlay and the
- * ids are in `preferredId` shape — its restriction joins the one row load;
- * since 0.1.148) → the row load → otherwise `actionRowScope` on the loaded
- * candidates (it needs them).
+ * read: fail-fast authorization) → the ids (body) → `resolveRowIds` →
+ * `actionRowScope` (pre-load, when there is no overlay and the ids are in
+ * `preferredId` shape — its restriction joins the one row load) → the row
+ * load → otherwise `actionRowScope` on the loaded candidates (it needs them).
  */
 async function loadRow(ctx: EventContext): Promise<unknown> {
   const overlay = await ctx.get(dbActionOverlaySlot);

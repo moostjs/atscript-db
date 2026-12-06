@@ -47,7 +47,7 @@ export interface TRewriteRowOptions<Row> extends TRewriteRowsCommon {
 }
 
 /**
- * A data step (since 0.1.175) that rewrites the stored rows of a table when
+ * A data step that rewrites the stored rows of a table when
  * its type changes — for example, clamping stored JSON to a new
  * `@expect.maxLength`. Pass it in {@link TSyncOptions.dataSteps}.
  *

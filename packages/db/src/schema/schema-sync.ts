@@ -85,17 +85,17 @@ export interface TSyncPlan {
   schemaHash: string;
   entries: SyncEntry[];
   /**
-   * Ids of the `dataSteps` passed to `planSchema` that have not run yet
-   * (since 0.1.165); a pending step makes the plan `"changes-needed"`.
+   * Ids of the `dataSteps` passed to `planSchema` that have not run yet;
+   * a pending step makes the plan `"changes-needed"`.
    * Absent when no steps were passed.
    */
   pendingDataSteps?: string[];
 }
 
-/** When a {@link TDataStep} runs relative to the schema DDL (since 0.1.168). */
+/** When a {@link TDataStep} runs relative to the schema DDL. */
 export type TDataStepPhase = "after" | "beforeConstraints";
 
-/** What a {@link TDataStep.run} may return (since 0.1.175). */
+/** What a {@link TDataStep.run} may return. */
 export interface TDataStepOutcome {
   /**
    * A short note stored with the step's record (for example, which rows it
@@ -106,7 +106,7 @@ export interface TDataStepOutcome {
 }
 
 /**
- * A one-time data step of {@link TSyncOptions.dataSteps} (since 0.1.165) —
+ * A one-time data step of {@link TSyncOptions.dataSteps} —
  * a backfill or data fix that must run exactly once per database, after the
  * schema change it needs.
  */
@@ -114,7 +114,7 @@ export interface TDataStep {
   /** Stable, unique id — the step is recorded under it (`data_step:<id>` in `__atscript_control`). */
   id: string;
   /**
-   * When the step runs (since 0.1.168):
+   * When the step runs:
    * - `"after"` (default) — after all the schema DDL (tables, indexes,
    *   foreign keys, views);
    * - `"beforeConstraints"` — after the tables and their new columns exist,
@@ -128,17 +128,17 @@ export interface TDataStep {
    * The step's work. Runs in its own transaction (on adapters with
    * transactions), the record of the step committed in the same one: a step
    * that throws is rolled back, not recorded, and runs again on the next sync.
-   * The record is insert-only and written first (0.1.174): a step another
+   * The record is insert-only and written first: a step another
    * sync recorded meanwhile — after taking over an expired lock — is not run
    * again. Without transactions the record is checked right before the step
    * and written after it.
    *
-   * Return `{ note }` to store a note with the record (since 0.1.175) — see
+   * Return `{ note }` to store a note with the record — see
    * {@link TDataStepOutcome}.
    */
   run(space: DbSpace): Promise<TDataStepOutcome | void> | TDataStepOutcome | void;
   /**
-   * What a failure of this step does (since 0.1.175):
+   * What a failure of this step does:
    * - `"throw"` (default) — stops the run; the error is rethrown after the
    *   lock is released and the steps after it stay pending;
    * - `"warn"` — logs the error (via the sync's logger, falling back to
@@ -189,15 +189,15 @@ export interface TSyncOptions {
    */
   onError?: "throw" | "warn" | "silent";
   /**
-   * One-time data steps (since 0.1.165), run in order after the schema DDL,
+   * One-time data steps, run in order after the schema DDL,
    * under the sync lock — also when the schema itself is up to date. Each
    * step runs once per database: once it committed, its id is recorded and
    * later syncs skip it. A step that throws stops the run (the error is
    * rethrown after the lock is released); the steps after it stay pending —
-   * unless the step sets `onError: "warn"` (since 0.1.175, see
+   * unless the step sets `onError: "warn"` (see
    * {@link TDataStep.onError}).
    * Steps do not run when the sync is refused or an entry errored.
-   * A step with `phase: "beforeConstraints"` (since 0.1.168) runs before the
+   * A step with `phase: "beforeConstraints"` runs before the
    * indexes and foreign keys are synced — see {@link TDataStep.phase}; when
    * it throws, the run records what it applied (tables, renames, columns),
    * errors the entries still waiting for constraints, skips views and drops,
@@ -210,13 +210,12 @@ export interface TSyncResult {
   /**
    * - `"up-to-date"` — stored hash matches, nothing ran;
    * - `"synced"` — the run executed and every entry landed;
-   * - `"failed"` (since 0.1.170) — the run executed but at least one entry
+   * - `"failed"` — the run executed but at least one entry
    *   errored (its DDL failed, or a constraint the stored rows break was not
    *   created): the others are applied, the errored ones are `error` entries
-   *   and the schema hash is not stored, so the next sync retries them.
-   *   Before 0.1.170 such a run reported `"synced"`;
+   *   and the schema hash is not stored, so the next sync retries them;
    * - `"synced-by-peer"` — another pod synced while this one waited for the lock;
-   * - `"refused"` (since 0.1.128) — pre-flight found a change that cannot be
+   * - `"refused"` — pre-flight found a change that cannot be
    *   applied safely: NO DDL ran, tracking/snapshots/hash are untouched, the
    *   lock is released. `entries` is the full plan with the refused entries
    *   as `error` entries (`refused: true`).
@@ -228,9 +227,9 @@ export interface TSyncResult {
    * The {@link TSyncOptions.dataSteps} this call ran, and those still pending:
    * not recorded after this call, so a later sync runs them (steps an earlier
    * sync recorded are in neither list; a refused or errored run leaves every
-   * unrecorded step pending). Absent when no steps were passed. @since 0.1.165
+   * unrecorded step pending). Absent when no steps were passed.
    *
-   * Since 0.1.175: `notes` holds the notes the steps that ran here returned
+   * `notes` holds the notes the steps that ran here returned
    * (by step id, see {@link TDataStepOutcome}); `failed` lists the
    * `onError: "warn"` steps that failed here — still pending. Each is present
    * only when not empty.
@@ -267,7 +266,7 @@ interface TDiscovery {
   tableByDbName: ReadonlyMap<string, TTableFacts>;
   /**
    * Managed views in execution order: a view after the managed views it
-   * reads, inventory order otherwise (since 0.1.141; inventory order before).
+   * reads, inventory order otherwise.
    */
   views: AtscriptDbView[];
   externalViews: AtscriptDbView[];
@@ -277,11 +276,11 @@ interface TDiscovery {
   viewPlans: Map<string, TViewSyncPlan>;
   /** Parallel to `views`. */
   viewEntries: SyncEntry[];
-  /** Direct sources of each managed view — entry + join targets, physical names (since 0.1.141). */
+  /** Direct sources of each managed view — entry + join targets, physical names. */
   viewSources: ReadonlyMap<string, string[]>;
   /** Managed views that read each other in a cycle (pre-flight refusal), if any. */
   viewCycle?: string[];
-  /** Removed views in drop order — dependents first, from their stored snapshots (since 0.1.141). */
+  /** Removed views in drop order — dependents first, from their stored snapshots. */
   removedViewOrder: string[];
   /** Physical object kind under each managed view's name. */
   viewObjectKinds: Map<string, TDbObjectKind | undefined>;
@@ -785,7 +784,6 @@ export class SchemaSync {
    * up-to-date sync too. Free for a model without `@db.schema`; otherwise one
    * read, and a write under the sync lock only when an entry lacks its schema
    * (skipped while a peer holds the lock — a later sync fills it in).
-   * @since 0.1.205
    */
   private async backfillTrackedSchemas(
     resolved: TResolvedInventory,
@@ -1032,7 +1030,7 @@ export class SchemaSync {
     const tableByDbName = new Map(tableFacts.map((t) => [t.dbName, t]));
 
     // Safe mode keeps the removed tables: a type change over a column one of
-    // them references waits for the run that drops them (since 0.1.173).
+    // them references waits for the run that drops them.
     const removedTableSet = new Set(removedTracked.filter((r) => !r.isView).map((r) => r.name));
     if (safe) {
       for (const t of tableFacts) deferRetainedRetypes(t, removedTableSet);
@@ -1044,7 +1042,7 @@ export class SchemaSync {
       if (work) rebuilt.set(t.name, work);
     }
 
-    // Managed views — a view may read other managed views (since 0.1.141):
+    // Managed views — a view may read other managed views:
     // order them upstream-first (inventory order otherwise), so creates run
     // in that order and drops in the reverse. A cycle is refused in pre-flight.
     const inventoryNames = new Set(allReadables.map((r) => r.tableName));
@@ -1079,7 +1077,7 @@ export class SchemaSync {
     for (const [i, view] of views.entries()) {
       const { plan, kind } = viewFacts[i];
       // A tracked view is recreated with what the run changes under it — a
-      // managed view it recreates, or (since 0.1.205) a table it rebuilds or
+      // managed view it recreates, or a table it rebuilds or
       // retypes a read column of: its snapshot embeds no upstream definition,
       // this rule does. A view read through its entry has no object to recreate.
       if (
@@ -1132,7 +1130,7 @@ export class SchemaSync {
     const removedByName = new Map(removed.map((r) => [r.name, r]));
 
     // FK targets and view sources outside the inventory — do they exist in
-    // the database, in their `@db.schema` (since 0.1.205)? A view may read an
+    // the database, in their `@db.schema`? A view may read an
     // external view or one synced elsewhere; an external view of the
     // inventory is checked by `checkExternalView` instead.
     const probes = new Map<string, TObjectRef>();
@@ -1356,7 +1354,7 @@ export class SchemaSync {
           columnDiffOptions(adapter, storedSnapshot),
         );
         this.populatePlanFromDiff(facts.diff, init, readable, safe);
-        // Values of the ≤ 0.1.154 union layout (since 0.1.155)
+        // Values of the ≤ 0.1.154 union layout
         const migration = planJsonColumnMigration(readable, facts.diff, storedSnapshot);
         facts.jsonMigration = migration;
         Object.assign(init, describeJsonMigration(migration));
@@ -1547,8 +1545,8 @@ export class SchemaSync {
       const pk = t.diff?.primaryKeyChanged;
       if (pk) {
         const label = pkLabel(pk);
-        // Populated table — rebuilt when its rows satisfy the new key (since
-        // 0.1.155), refused in both modes otherwise
+        // Populated table — rebuilt when its rows satisfy the new key,
+        // refused in both modes otherwise
         if (t.populated === true && t.keyViolations !== 0) {
           addRefusal(
             refusals,
@@ -1983,8 +1981,8 @@ export class SchemaSync {
         case "table": {
           const t = d.tableByName.get(step.name)!;
           const dependsOn = d.tableDependsOn.get(step.name);
-          // An entry discovery already marked as an error issues no DDL
-          // (since 0.1.129): the run reports exactly the plan entry —
+          // An entry discovery already marked as an error issues no DDL:
+          // the run reports exactly the plan entry —
           // before the rename, before the FK drops, before the column
           // diff — so nothing is dropped ahead of a failure the plan
           // predicted. Otherwise the executor applies the facts; a DDL
@@ -2184,7 +2182,7 @@ export class SchemaSync {
       });
     };
 
-    // Each in its `@db.schema`, as tracked (since 0.1.205)
+    // Each in its `@db.schema`, as tracked
     const schemas = group.map((name) => d.removedByName.get(name)?.schema);
     const inbounds = await Promise.all(
       group.map((name, i) => this.space.getReferencingForeignKeys(name, schemas[i])),
@@ -2317,7 +2315,7 @@ export class SchemaSync {
   /**
    * Populates plan init from a column diff (shared by Path A and Path B).
    *
-   * The plan's rule set is canonical (since 0.1.129): every change the
+   * The plan's rule set is canonical: every change the
    * executor cannot apply without DDL it does not have is an `error` entry
    * here, and `executeSyncTable` returns an errored plan entry untouched —
    * so the executor's own copies of these rules are reached only when

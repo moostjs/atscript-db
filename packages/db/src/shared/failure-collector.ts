@@ -8,9 +8,9 @@ import { DbError, isRetryableDbError } from "../db-error";
  * (schema sync) still marks the entry errored and skips persisting the schema
  * hash, and the next boot retries. Contention (a retryable `DbError`: lock
  * timeout, deadlock, serialization failure) is not collected: it fails the
- * batch at once (since 0.1.177) — the rest would meet the same lock. With
+ * batch at once — the rest would meet the same lock. With
  * nothing collected before it, it is rethrown as is; after collected failures
- * (since 0.1.178) as a `DbError` of the same code, message and `cause`, whose
+ * as a `DbError` of the same code, message and `cause`, whose
  * `errors` are its own followed by one `{ path: "", message: "<label> failed",
  * details: "<the failure's message>" }` per collected failure — so they are not
  * lost until the next run. The engine's text stays in `details`, which is
@@ -67,7 +67,6 @@ export function createFailureCollector(what: string): {
  * through `attempt` when given (a {@link createFailureCollector} collector —
  * a failure is collected and the change not recorded; contention is rethrown),
  * else directly (a failure throws).
- * @since 0.1.162
  */
 export function createChangeRecorder<C>(
   dryRun: boolean,

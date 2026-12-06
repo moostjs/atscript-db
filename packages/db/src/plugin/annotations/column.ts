@@ -85,7 +85,7 @@ function versionFields(node: SemanticNode | undefined, doc: AtscriptDoc): Semant
  * `@db.table` interface `owner` inherits: each column's own annotation counts
  * the fields of the type declaring it, so when none of them is checked as a
  * field of `owner` ({@link checkedAsFieldOf} — they all come from its bases),
- * two or more are reported on the table's `@db.table` (since 0.1.194).
+ * two or more are reported on the table's `@db.table`.
  */
 export function inheritedVersionProblems(
   owner: SemanticNode,
@@ -113,7 +113,6 @@ export function inheritedVersionProblems(
  * Compile-time placement rules of `@db.column.version.exempt` (E1–E5, W1, W2).
  * E6 (derived) lives in `DERIVED_INCOMPATIBLE`. The runtime mirror is
  * `TableMetadata._finalizeVersionExempt`.
- * @since 0.1.150
  */
 function validateVersionExempt(token: Token, doc: AtscriptDoc): TMessages {
   const errors = [] as TMessages;
@@ -157,7 +156,7 @@ function validateVersionExempt(token: Token, doc: AtscriptDoc): TMessages {
         2,
       );
     } else if (versions.some((prop) => prop.countAnnotations("db.column.version.token") > 0)) {
-      // (since 0.1.196) a token moves on every write the store accepts
+      // a token moves on every write the store accepts
       fail(
         `${tag} cannot sit on a table whose version is a @db.column.version.token — a token is issued by the store`,
       );
@@ -203,7 +202,7 @@ function isObjectOrArray(def: SemanticNode | undefined, doc: AtscriptDoc): boole
 }
 
 /**
- * Compile-time rule of `@db.default.store` (since 0.1.196): a scalar field
+ * Compile-time rule of `@db.default.store`: a scalar field
  * outside any `@db.json` value or array element, with no other default and
  * not a version, change counter or derived column. `@db.encrypted` is in
  * `ENCRYPTED_INCOMPATIBLE`. The adapter capability is checked at table build.
@@ -228,7 +227,7 @@ function validateDefaultStore(token: Token, doc: AtscriptDoc): TMessages {
 }
 
 /**
- * Compile-time rules of `@db.column.version.token` (since 0.1.196): on the
+ * Compile-time rules of `@db.column.version.token`: on the
  * `@db.column.version` field, a string, no `@db.default*`. A
  * `@db.column.version.exempt` on the table is reported on the exempt field
  * ({@link validateVersionExempt}). The runtime mirror is in `TableMetadata`.
@@ -254,7 +253,6 @@ function validateVersionToken(token: Token, doc: AtscriptDoc): TMessages {
  * on a `@db.json` / `@db.encrypted` field, or inside an array element or such
  * a field. Author feedback only — at runtime it is inert there, as everywhere
  * `mergeStrategyPaths` skips.
- * @since 0.1.184
  */
 function validateMergePlacement(token: Token, doc: AtscriptDoc): TMessages {
   const tag = '@db.patch.strategy "merge"';
@@ -308,7 +306,7 @@ const ON_UPDATE_INC_INCOMPATIBLE: ReadonlyArray<[annotation: string, why: string
 ];
 
 /**
- * Compile-time rules of `@db.onUpdate.inc` (since 0.1.162). The runtime
+ * Compile-time rules of `@db.onUpdate.inc`. The runtime
  * mirror (top level, encryption) is in `TableMetadata`.
  */
 function validateOnUpdateInc(token: Token, doc: AtscriptDoc): TMessages {
@@ -333,7 +331,7 @@ function validateOnUpdateInc(token: Token, doc: AtscriptDoc): TMessages {
 }
 
 /**
- * Compile-time rules of `@db.writable.create` / `.update` (since 0.1.213): a
+ * Compile-time rules of `@db.writable.create` / `.update`: a
  * top-level field of an interface — not a navigation or view field, not the
  * primary key or the version column, not both flags; not a field the caller
  * never writes after all (a `number.timestamp.created`, a `@db.onUpdate.inc`
@@ -782,7 +780,7 @@ export const dbColumnAnnotations: TAnnotationsTree = {
             base === "string"
               ? ([] as TMessages)
               : validateFieldBaseType(token, doc, "@db.column.version", "number");
-          // A string version is the store's: only with the token modifier (since 0.1.196)
+          // A string version is the store's: only with the token modifier
           if (
             base === "string" &&
             field &&

@@ -32,7 +32,6 @@ import {
  * One exception: the sibling-field argument of `@db.amount.currency.ref` /
  * `@db.unit.ref` offers the string-valued fields, while its validator also
  * lets through a field whose type it cannot classify.
- * @since 0.1.141
  */
 
 /** The `@db.view.for` entry name of a view node. */
@@ -77,7 +76,6 @@ export function viewHavingScope(view: SemanticNode): TQueryScope | undefined {
 /**
  * The ordering (4th argument) of a first-row `@db.view.joins`: the join
  * target only — an unqualified key is a field of the target.
- * @since 0.1.147
  */
 export function joinOrderScope(join: TAnnotationTokens): TQueryScope | undefined {
   const target = join.args[0]?.text;
@@ -87,7 +85,6 @@ export function joinOrderScope(join: TAnnotationTokens): TQueryScope | undefined
 /**
  * The expression of a `@db.compute` on a view field: the view's own fields,
  * unqualified — the `@db.view.having` scope.
- * @since 0.1.147
  */
 export function computeScope(propToken: Token, doc: AtscriptDoc): TQueryScope | undefined {
   const view = getDbTableOwner(propToken, doc);
@@ -121,7 +118,6 @@ export function aggFieldScope(propToken: Token, doc: AtscriptDoc): TQueryScope |
  * of string literals — never the field itself, an object, a number or a
  * dotted path). The validator also lets through a field whose type it cannot
  * classify. Go-to-definition jumps to the field in the file that declares it.
- * @since 0.1.192
  */
 export function siblingFieldValues(annotationToken: Token, doc: AtscriptDoc): TValueCandidate[] {
   return siblingStringFields(annotationToken, doc).map((prop) => {

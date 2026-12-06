@@ -24,7 +24,6 @@ export interface SqlDialect {
    * predicates, JSON paths, defaults): `sqlStringLiteral` (quotes doubled),
    * or — for a dialect whose literals treat `\` as an escape (MySQL) — one
    * that escapes it too. Omitted: `sqlStringLiteral`.
-   * @since 0.1.162
    */
   stringLiteral?: (value: string) => string;
   /**
@@ -32,7 +31,6 @@ export interface SqlDialect {
    * into the SELECT reading it (MySQL: `/*+ MERGE(\`alias\`) *\/`) — carried
    * by pruned view reads (`viewReadSource`), so the inline definition merges
    * even in a session with `derived_merge=off`. Omitted: no hint.
-   * @since 0.1.153
    */
   derivedMergeHint?(alias: string): string;
   /** Convert JS value to SQL-bindable param for DML */
@@ -45,7 +43,6 @@ export interface SqlDialect {
    * The canonical decimal text of an integer column (`29461277`, `-12` — no
    * `.0`, no exponent), as an SQL expression over the quoted column. Backs
    * `$regex` on integer fields. Defaults to `CAST(<col> AS TEXT)`.
-   * @since 0.1.150
    */
   integerText?(quotedExpr: string): string;
   /**
@@ -69,7 +66,7 @@ export interface SqlDialect {
    * the builders render it in SELECT, GROUP BY and HAVING and PostgreSQL
    * matches GROUP BY expressions structurally (and the bind-parameter order
    * must not change). Dialects without calendar buckets omit this; the
-   * builders then throw `BUCKET_NOT_SUPPORTED`. Since 0.1.132.
+   * builders then throw `BUCKET_NOT_SUPPORTED`.
    */
   calendarBucket?(quotedCol: string, b: TResolvedBucket): string;
   /**
@@ -84,7 +81,6 @@ export interface SqlDialect {
    * SELECT aliases in HAVING. PostgreSQL is the opposite (no SELECT aliases in
    * HAVING), so dialects that omit this keep the expression form. Aggregate
    * aliases are unaffected — they always render as the inlined aggregate call.
-   * Since 0.1.132.
    */
   bucketAliasInHaving?: boolean;
   /**
@@ -104,31 +100,26 @@ export interface SqlDialect {
    * arguments. Quote every segment via {@link quotedJsonPathSegments}.
    * Dialects without JSON extraction omit this; view sync then fails with
    * `JSON extraction is not supported by this adapter`.
-   *
-   * @since 0.1.136
    */
   jsonExtract?(quotedCol: string, path: readonly string[], type: TViewJsonType): string;
   /**
-   * Schema sync's copy out of a JSON text column ({@link buildJsonColumnCopy},
-   * since 0.1.155): the value at `path` as text — a JSON string unquoted, a
+   * Schema sync's copy out of a JSON text column ({@link buildJsonColumnCopy}):
+   * the value at `path` as text — a JSON string unquoted, a
    * number / boolean as its JSON text (SQLite: as the SQL value), an object
    * or array as JSON text; NULL when the path is missing or the value is JSON
    * `null`. A malformed JSON column value makes the statement fail.
    * Parameter-free; dialects without it cannot run that copy.
-   * @since 0.1.155
    */
   jsonExtractText?(quotedCol: string, path: readonly string[]): string;
   /**
    * The value at `path` as JSON (for a JSON column), NULL when missing or
    * JSON `null` — see {@link jsonExtractText}.
-   * @since 0.1.155
    */
   jsonExtractValue?(quotedCol: string, path: readonly string[]): string;
   /**
-   * A text column's value as JSON text ({@link buildJsonifyText}, since
-   * 0.1.155): a valid JSON value is kept, any other text becomes a JSON
+   * A text column's value as JSON text ({@link buildJsonifyText}): a valid
+   * JSON value is kept, any other text becomes a JSON
    * string (`abc` → `"abc"`). Parameter-free.
-   * @since 0.1.155
    */
   jsonFromText?(quotedCol: string): string;
   /**
@@ -138,14 +129,12 @@ export interface SqlDialect {
    * `CAST(x AS REAL)`, MySQL `CAST(x AS DOUBLE)`, PostgreSQL
    * `CAST(x AS DOUBLE PRECISION)`. Parameter-free. Dialects without it fail
    * view sync with `computed view columns are not supported by this adapter`.
-   * @since 0.1.147
    */
   castDouble?(expr: string): string;
   /**
    * The aggregate functions that stand in for `MIN` / `MAX` over a BOOLEAN
    * column on an engine that has no `MIN(boolean)` (PostgreSQL: `BOOL_AND` /
    * `BOOL_OR`). Absent: `MIN` / `MAX` apply to booleans as to any column.
-   * @since 0.1.148
    */
   booleanAggregates?: { min: string; max: string };
   /**
@@ -157,7 +146,6 @@ export interface SqlDialect {
    * only where it does not (PostgreSQL: `MIN` for ordered types, `BOOL_AND`
    * for a boolean, `(ARRAY_AGG(x))[1]` for uuid, bytea, point, json, …).
    * Absent: `MIN(x)`.
-   * @since 0.1.148
    */
   anyValue?(expr: string, field: TDbFieldMeta | undefined): string;
   /**
@@ -168,7 +156,6 @@ export interface SqlDialect {
    *   `COUNT(CASE WHEN "c" THEN 1 END)`) — MySQL.
    *
    * Absent: the builders reject a condition (`AGG_WHERE_NOT_SUPPORTED`).
-   * @since 0.1.168
    */
   conditionalAggregate?: "filter" | "case";
   /**
@@ -180,7 +167,6 @@ export interface SqlDialect {
    * `json_array(a, b)`, guarded the same way.
    *
    * Absent: the builders reject a field list (`AGG_FIELD_LIST_NOT_SUPPORTED`).
-   * @since 0.1.168
    */
   countDistinctColumns?(columns: readonly string[], when?: string): string;
   /**
@@ -191,7 +177,6 @@ export interface SqlDialect {
    * whether the query selects any arithmetic expression. Run by
    * {@link mapQueryErrors} for grouped queries; an adapter may run it for
    * its other statements too (`arithmetic: false`).
-   * @since 0.1.148
    */
   mapQueryError?(error: unknown, arithmetic: boolean): Error | undefined;
   /**
@@ -199,7 +184,6 @@ export interface SqlDialect {
    * first-row join order keys then render `ASC NULLS FIRST` /
    * `DESC NULLS LAST`, keeping the uniform "NULL is the smallest value"
    * ordering SQLite, MySQL and MongoDB have natively.
-   * @since 0.1.147
    */
   nullsSortLargest?: boolean;
   /**
@@ -207,7 +191,6 @@ export interface SqlDialect {
    * `ORDER BY` key (PostgreSQL, SQLite ≥ 3.30). Without it a requested NULL
    * placement that differs from the native one renders as an extra
    * `(<expr> IS NULL)` key ({@link nullsOrderSql}).
-   * @since 0.1.153
    */
   nullsPlacementSyntax?: boolean;
   /** e.g. 'CREATE VIEW IF NOT EXISTS' or 'CREATE OR REPLACE VIEW' */
@@ -216,7 +199,6 @@ export interface SqlDialect {
    * `true` when a table's `@db.schema` qualifies its name (PostgreSQL
    * schemas, MySQL databases): a managed view then reads a source in one as
    * `"schema"."table" AS "table"`. SQLite ignores `@db.schema`.
-   * @since 0.1.205
    */
   schemaQualified?: boolean;
   /** Returns a parameter placeholder for the given 1-based index. When absent, '?' is used. */
@@ -394,7 +376,6 @@ export function havingGroupRef(dialect: SqlDialect, expr: string, alias: string)
  * Runs `fn`, rethrowing a driver error as the `DbError`
  * {@link SqlDialect.mapQueryError} maps it to (any other error unchanged).
  * `controls` of the query tell whether it has arithmetic expressions.
- * @since 0.1.148
  */
 export async function mapQueryErrors<R>(
   dialect: SqlDialect,
@@ -415,7 +396,6 @@ export async function mapQueryErrors<R>(
 /**
  * The `$nulls` entry of one `ORDER BY` key (`controls.$nulls` is keyed like
  * `controls.$sort`), or `undefined`.
- * @since 0.1.153
  */
 export function nullsPlacementOf(
   nulls: DbControls["$nulls"],
@@ -443,7 +423,6 @@ export function nullsPlacementOf(
  * `nullTest` renders the `IS NULL` operand when it must differ from `expr`
  * (MySQL resolves a name inside an expression to a table column before a
  * SELECT alias, so a grouped `ORDER BY` tests the alias's own expression).
- * @since 0.1.153
  */
 export function nullsOrderSql(
   dialect: SqlDialect,
@@ -470,7 +449,6 @@ export function nullsOrderSql(
  * `<expr> DESC`, plus `NULLS FIRST` / `NULLS LAST` on a dialect where NULL
  * sorts largest ({@link SqlDialect.nullsSortLargest}). Shared by first-row
  * joins, `first` / `last` aggregates and the grouped `ORDER BY`.
- * @since 0.1.148 (`nulls` since 0.1.153)
  */
 export function orderKeySql(
   dialect: SqlDialect,
@@ -492,7 +470,6 @@ export function orderKeySql(
  *
  * An empty path (the JSON root — a primitive JSON column's value) has no segments.
  *
- * @since 0.1.136
  * @throws for a segment that is empty or holds such a character.
  */
 export function quotedJsonPathSegments(path: readonly string[]): string[] {
@@ -521,7 +498,7 @@ export function orFragment(parts: string[], params: unknown[]): TSqlFragment {
 }
 
 /**
- * The relevance ORDER BY of a fulltext search with no `$sort` (since 0.1.165):
+ * The relevance ORDER BY of a fulltext search with no `$sort`:
  * rows an exact-number equality matched first (`CASE WHEN … THEN 0 ELSE 1 END`,
  * only next to a text rank — `n` binds each equality once), then `textRank`
  * (its direction included, e.g. `ts_rank(…) DESC`), then the primary-key

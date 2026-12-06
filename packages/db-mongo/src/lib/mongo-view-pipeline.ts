@@ -40,7 +40,7 @@ function joinedAs(table: string): string {
  *    flat `$project`. A conditional aggregate's predicate reads the same
  *    pipeline paths (SQL null semantics — `queryNodeToExpr`).
  *
- * Decimals and longs (since 0.1.209): the view keeps the stored `Decimal128`
+ * Decimals and longs: the view keeps the stored `Decimal128`
  * / `Long` (the view's field formatters read them as text); a `sum` / `avg`
  * of one aggregates it as a `Decimal128` (exact); a `number` view column over
  * one projects a double; a predicate literal compared with one is a
@@ -50,13 +50,12 @@ function joinedAs(table: string): string {
  * All field paths are PHYSICAL document paths (`@db.column` renames), joined
  * tables live under `__joined_<scope>` — the physical collection, or the
  * `@db.alias` type name for an aliased join (`__joined_Manager`), whose
- * `$lookup.from` stays the physical collection (since 0.1.141).
- * `variant` (since 0.1.153) renders a pruned read variant of the view
+ * `$lookup.from` stays the physical collection.
+ * `variant` renders a pruned read variant of the view
  * (`AtscriptDbView.readPlan`) instead of its full definition.
  * The entry collection and a `$lookup.from` may be views. A column whose source may be missing
  * (`nullable` mapping) reads as null; every other column is a plain path, so
  * a `$match` / `$sort` on the view can still push down to an index.
- * @since 0.1.136
  */
 export function buildViewPipeline(
   view: AtscriptDbView,
@@ -336,7 +335,7 @@ function viewMatch(
  * `@db.view.having` as a `$match` after `$group`: refs name view fields —
  * aggregates are top-level, dimensions under `_id`. A literal compared with
  * a column over a decimal or long source (a `Decimal128` / `Long` there) is
- * a `Decimal128` (since 0.1.207: `high >= 19.99` compared the double just
+ * a `Decimal128` (as a double, `high >= 19.99` would compare the double just
  * below 19.99).
  */
 function havingMatch(

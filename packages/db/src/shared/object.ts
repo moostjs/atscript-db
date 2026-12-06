@@ -59,7 +59,6 @@ function segmentsOf(path: string | readonly string[]): readonly string[] {
  * Reads a dot-path (or its segments) off a nested plain object: `undefined`
  * past a missing step, or a step that is not a plain object (arrays are not
  * descended into — no positional indexing).
- * @since 0.1.141
  */
 export function getPath(row: Record<string, unknown>, path: string | readonly string[]): unknown {
   let current: unknown = row;
@@ -75,7 +74,6 @@ export function getPath(row: Record<string, unknown>, path: string | readonly st
 /**
  * Deletes a dot-path (or its segments) from a nested plain object; a no-op
  * when an intermediate step is missing or not a plain object.
- * @since 0.1.141
  */
 export function deletePath(
   target: Record<string, unknown>,
@@ -97,7 +95,6 @@ export function deletePath(
 /**
  * `JSON.stringify` with object keys sorted at every level — one string per
  * JSON value, whatever its key order (`{"b":1,"a":2}` = `{"a":2,"b":1}`).
- * @since 0.1.162
  */
 export function stableJson(value: unknown): string {
   return JSON.stringify(value, (_key, v: unknown) =>

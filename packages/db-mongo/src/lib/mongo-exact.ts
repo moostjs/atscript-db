@@ -2,7 +2,7 @@ import { DbError, canonicalLong, exactKey, type TExactKind } from "@atscript/db"
 import { Decimal128, Long } from "mongodb";
 
 /**
- * MongoDB storage of the exact kinds (since 0.1.209): a `decimal` is a
+ * MongoDB storage of the exact kinds: a `decimal` is a
  * `Decimal128`, a `long` an Int64 (`Long`) — so the server compares, sorts,
  * groups, indexes and aggregates them by value. Reads need no decoding of
  * their own: the core turns either object into its text

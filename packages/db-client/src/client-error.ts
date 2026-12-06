@@ -13,7 +13,7 @@ export class ClientError<B extends ServerError = ServerError> extends Error {
     /** HTTP status code (e.g. 400, 404, 409, 500). */
     public readonly status: number,
     /**
-     * Structured error response from the server. `B` (since 0.1.165) types a
+     * Structured error response from the server. `B` types a
      * body that carries fields of its own: `new ClientError<QuotaBody>(…)`,
      * `(e as ClientError<QuotaBody>).body.quota`.
      */
@@ -31,7 +31,7 @@ export class ClientError<B extends ServerError = ServerError> extends Error {
 /**
  * Thrown before the request is sent when the client-side preflight
  * (`validator` option, `ClientValidator`) rejects a write. A
- * {@link ClientError} since 0.1.165 — status `400`, `body` shaped like the
+ * {@link ClientError} — status `400`, `body` shaped like the
  * server's validation envelope (`{ message, statusCode: 400, errors }`) — so
  * one `instanceof ClientError` branch handles a preflight failure and the
  * server's 400 alike; `preflight` (`true`) tells them apart. The same class
@@ -62,9 +62,9 @@ export interface ActionDisabledErrorBody extends ServerError {
   action: string;
   id?: Record<string, unknown>;
   ids?: Record<string, unknown>[];
-  /** Reason shared by every rejected row, when the server's predicate gave one. @since 0.1.141 */
+  /** Reason shared by every rejected row, when the server's predicate gave one. */
   reason?: string;
-  /** `'rows'` level: index-aligned with `ids`, `null` = no reason for that row. @since 0.1.141 */
+  /** `'rows'` level: index-aligned with `ids`, `null` = no reason for that row. */
   reasons?: (string | null)[];
 }
 
@@ -98,8 +98,6 @@ export class ActionDisabledError extends ClientError {
    * Human-readable reason shared by every rejected row — present only when
    * the server's `disabled` predicate returned one. `message` already
    * carries it.
-   *
-   * @since 0.1.141
    */
   get reason(): string | undefined {
     return (this.body as ActionDisabledErrorBody).reason;
@@ -109,8 +107,6 @@ export class ActionDisabledError extends ClientError {
    * `'rows'`-level only: per-row reasons index-aligned with {@link ids}
    * (`null` where that row has none). Present only when at least one
    * rejected row carries a reason.
-   *
-   * @since 0.1.141
    */
   get reasons(): (string | null)[] | undefined {
     return (this.body as ActionDisabledErrorBody).reasons;
@@ -118,7 +114,7 @@ export class ActionDisabledError extends ClientError {
 }
 
 /**
- * Wire-body shape for `ActionTargetError` responses (since 0.1.147): a
+ * Wire-body shape for `ActionTargetError` responses: a
  * query target the server refused — `code` says why.
  */
 export interface ActionTargetErrorBody extends ServerError {
@@ -136,8 +132,6 @@ export interface ActionTargetErrorBody extends ServerError {
  * refused (body `name === 'ActionTargetError'`): `TARGET_INVALID` (400),
  * `TARGET_TOO_LARGE` (400, `cap`) or `TARGET_CHANGED` (409, `matched` — the
  * rows the query matches now; re-confirm and retry with that count).
- *
- * @since 0.1.147
  */
 export class ActionTargetError extends ClientError {
   override name = "ActionTargetError";
@@ -168,7 +162,7 @@ export class ActionTargetError extends ClientError {
  */
 export interface VersionMismatchErrorBody extends ServerError {
   kind: "version_mismatch";
-  /** A string on a `@db.column.version.token` table (since 0.1.196). */
+  /** A string on a `@db.column.version.token` table. */
   currentVersion: TDbVersion;
 }
 
@@ -184,7 +178,7 @@ export class VersionMismatchError extends ClientError {
 
   /**
    * Row's current server-side version — clients refresh + retry against it.
-   * A string on a `@db.column.version.token` table (since 0.1.196).
+   * A string on a `@db.column.version.token` table.
    */
   get currentVersion(): TDbVersion {
     return (this.body as VersionMismatchErrorBody).currentVersion;
@@ -217,7 +211,7 @@ export class TransportError extends Error {
   /**
    * `true` when the request was cancelled — its `cause` is an `AbortError`
    * (an aborted `signal`) or a `TimeoutError` (`AbortSignal.timeout`) —
-   * rather than a network failure. @since 0.1.165
+   * rather than a network failure.
    */
   get aborted(): boolean {
     const name = (this.cause as { name?: unknown } | undefined)?.name;

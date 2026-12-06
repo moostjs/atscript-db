@@ -16,7 +16,6 @@ export const GEO_DISTANCE_ALIAS = "__atscript_distance";
  * Alias of the searched table inside the geo and vector search statements —
  * a filter rendered into them correlates its relational predicates to it
  * (`buildWhere(filter, { qualifier: dialect.quoteTable(SEARCH_SOURCE_ALIAS) })`).
- * @since 0.1.147
  */
 export const SEARCH_SOURCE_ALIAS = "t";
 

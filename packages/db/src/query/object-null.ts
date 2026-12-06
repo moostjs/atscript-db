@@ -40,7 +40,7 @@ function objectTest(value: unknown, leaves: readonly string[]): FilterExpr[] {
 }
 
 /**
- * A null test on a stored object (since 0.1.155) — `{ address: null }`,
+ * A null test on a stored object — `{ address: null }`,
  * `{ address: { $ne: null } }`, `{ address: { $exists: … } }` — on the
  * object's leaves: the object is null when none of its fields holds a value
  * (`$exists: false` on every leaf), present when one does. Relational

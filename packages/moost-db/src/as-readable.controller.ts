@@ -71,12 +71,10 @@ import {
  * like DB readables do; every `@DbAction` handler (row, rows and table
  * level) reports `"action"` with the action's name in
  * {@link TDbRequestContext.action}; `GET /meta/actions/:id` and
- * `/meta/actions?…` report `"availableActions"` (since 0.1.145); a view's
+ * `/meta/actions?…` report `"availableActions"`; a view's
  * `POST /delegated-actions/:name` (a query target for a `@DbActionsFrom`
  * action — a read of THIS controller's rows) reports `"delegatedAction"` with
- * the action's name in {@link TDbRequestContext.action} (since 0.1.147).
- *
- * @since 0.1.143
+ * the action's name in {@link TDbRequestContext.action}.
  */
 export type TDbRequestEndpoint =
   | "query"
@@ -95,8 +93,6 @@ export type TDbRequestEndpoint =
 
 /**
  * Context passed to {@link AsReadableController.prepareRequest}.
- *
- * @since 0.1.143
  */
 export interface TDbRequestContext {
   /** The endpoint being served. */
@@ -116,8 +112,6 @@ export interface TDbRequestContext {
    * COPY of the parsed filter — reading it is all a hook can do; the request
    * gate judges the original. Server-side filters (`transformFilter`, …) are
    * not in it.
-   *
-   * @since 0.1.147
    */
   readonly filter?: FilterExpr;
   /**
@@ -126,8 +120,6 @@ export interface TDbRequestContext {
    * `filter` copies the whole filter on first access; check this first when
    * only the predicates matter. `$with` sub-filters are not counted (they are
    * in `controls.$with`).
-   *
-   * @since 0.1.147
    */
   readonly hasRelationFilters?: boolean;
   /** `"action"` / `"delegatedAction"` endpoints only: the `@DbAction` name being run. */
@@ -136,8 +128,6 @@ export interface TDbRequestContext {
    * `"insert"` endpoint only: the `?$onConflict=` mode the request carries
    * (`"ignore"`); absent for a plain insert. A controller can refuse it by
    * throwing from `prepareRequest`.
-   *
-   * @since 0.1.148
    */
   readonly onConflict?: "ignore";
 }
@@ -145,8 +135,6 @@ export interface TDbRequestContext {
 /**
  * HTTP caching of `GET /meta` and `GET /meta/form/:name` — see
  * {@link AsReadableController.metaHttpCaching}.
- *
- * @since 0.1.151
  */
 export interface TDbMetaHttpCaching {
   /** `Cache-Control` value (default `"private, no-cache"`); not set when the response already has one. */
@@ -160,7 +148,7 @@ const DEFAULT_META_VARY: readonly string[] = ["Authorization", "Cookie"];
 
 /**
  * Control DTO a {@link AsReadableController.validateControls} call checks
- * against. `"geo"` since 0.1.143; `"nested"` since 0.1.168 — the inner level
+ * against. `"nested"` is the inner level
  * (`$from`) of a two-level aggregate on a DB controller's `/query`, validated
  * on its own so a per-control policy sees its `$groupBy` / `$select` too.
  */
@@ -168,8 +156,6 @@ export type TDbControlsType = "query" | "pages" | "getOne" | "geo" | "nested";
 
 /**
  * A read request as {@link AsReadableController.parseRequest} hands it back.
- *
- * @since 0.1.143
  */
 export interface TDbParsedRequest {
   /** The parsed URL (filter, controls, insights). */
@@ -247,8 +233,8 @@ export abstract class AsReadableController<
 
   /**
    * @param opts.canonical Multi-mount models only: marks (`true`) or excludes
-   *   (`false`) this controller as the model's published value-help route
-   *   (since 0.1.150). Decorator-bound controllers use the decorator option.
+   *   (`false`) this controller as the model's published value-help route.
+   *   Decorator-bound controllers use the decorator option.
    */
   constructor(
     boundType: T,
@@ -290,8 +276,6 @@ export abstract class AsReadableController<
    * The app of the current event, through DI — never the one this
    * (singleton) instance was constructed in, which may be gone (a re-booted
    * app, a hot reload). Outside an event it is {@link app}.
-   *
-   * @since 0.1.150
    */
   protected async currentApp(): Promise<Moost> {
     try {
@@ -329,7 +313,7 @@ export abstract class AsReadableController<
    * Serializes a type for the meta surfaces (`/meta`, `/meta/form/:name`)
    * with {@link getSerializeOptions}: `serializeMetaType` of `@atscript/db`,
    * which re-points every reference chain to its terminal field and inherits
-   * the `db.rel.FK` value-help marker through the chain (since 0.1.128).
+   * the `db.rel.FK` value-help marker through the chain.
    * Direct references serialize exactly as before.
    */
   protected serializeForMeta(type: TAtscriptAnnotatedType): TSerializedAnnotatedType {
@@ -403,7 +387,7 @@ export abstract class AsReadableController<
     return this._getOneControlsValidator;
   }
 
-  /** `/geo` controls validator (since 0.1.143 — `/geo` runs {@link validateParsed} like `/query`). */
+  /** `/geo` controls validator (`/geo` runs {@link validateParsed} like `/query`). */
   protected get geoControlsValidator() {
     if (!this._geoControlsValidator) {
       this._geoControlsValidator = GeoControlsDto.validator();
@@ -446,8 +430,6 @@ export abstract class AsReadableController<
    *   requestScopes.set(scopes) // read back by hasField / transformFilter
    * }
    * ```
-   *
-   * @since 0.1.143
    */
   protected prepareRequest?(ctx: TDbRequestContext): void | Promise<void>;
 
@@ -460,8 +442,6 @@ export abstract class AsReadableController<
    * {@link prepareRequest} (when implemented) with the parsed controls.
    * Without a `url` (writes, `meta`, `metaForm`) only the hook runs. Custom
    * routes on a subclass should call it too.
-   *
-   * @since 0.1.143
    */
   protected parseRequest(endpoint: TDbRequestEndpoint): Promise<undefined>;
   protected parseRequest(endpoint: TDbRequestEndpoint, url: string): Promise<TDbParsedRequest>;
@@ -482,7 +462,7 @@ export abstract class AsReadableController<
         controls.$actions =
           controls.$actions === "true" || controls.$actions === "1" || controls.$actions === "";
       }
-      // `$rank=false` (since 0.1.175); any other text stays a string for the DTO to refuse
+      // `$rank=false`; any other text stays a string for the DTO to refuse
       if (controls.$rank === "false" || controls.$rank === "0") controls.$rank = false;
       else if (controls.$rank === "true" || controls.$rank === "1") controls.$rank = true;
       request = { parsed, controls, hasNonControl };
@@ -501,14 +481,14 @@ export abstract class AsReadableController<
 
   /**
    * Validates the parsed controls against the endpoint's DTO — the hook for
-   * per-control authorization (override, call `super`, add rules). `"geo"`
-   * since 0.1.143 (`/geo` used to skip it).
+   * per-control authorization (override, call `super`, add rules), `/geo`
+   * included.
    */
   protected validateControls(
     controls: Record<string, unknown>,
     type: TDbControlsType,
   ): string | undefined {
-    // No aggregate bypass here (since 0.1.168): an endpoint without aggregates
+    // No aggregate bypass here: an endpoint without aggregates
     // (value-help) answers `$groupBy`, `$from` or an aggregate `$select` with
     // the DTO's 400 instead of ignoring them. The DB controllers validate their
     // aggregate controls in their own override.
@@ -570,7 +550,7 @@ export abstract class AsReadableController<
    * its capability gate (`checkCapabilities`) with the parsed query. The
    * default accepts everything. Return an `HttpError` to reject.
    *
-   * @deprecated since 0.1.128 — the filter / sort gate is the
+   * @deprecated The filter / sort gate is the
    * `FieldCapabilityIndex` behind `checkCapabilities` (override that, or read
    * `this.capabilities` on `AsDbReadableController`); this hook only remains
    * so subclasses that overrode it keep being called.
@@ -589,7 +569,7 @@ export abstract class AsReadableController<
   /**
    * The ONE place a query string meets the `@uniqu/url` grammar. A lexer /
    * parser error (e.g. an unquoted `-` in a value: `?name=json-w1`) is the
-   * client's fault, so since 0.1.128 it is a 400 with the validation envelope
+   * client's fault, so it is a 400 with the validation envelope
    * `{ message, statusCode: 400, errors: [{ path: "", message }] }` instead of
    * an unhandled 500. Quote such values: `?name='json-w1'`.
    */
@@ -657,7 +637,7 @@ export abstract class AsReadableController<
    * {@link applyMetaOverlay} runs per request so subclasses can prune the
    * response by principal.
    *
-   * Since 0.1.151 the response is HTTP-cacheable ({@link metaHttpCaching}):
+   * The response is HTTP-cacheable ({@link metaHttpCaching}):
    * `Cache-Control: private, no-cache`, `Vary: Authorization, Cookie` and —
    * when the payload is the same object as for an earlier request with the
    * same inputs — a weak `ETag` computed from the serialized bytes, so a
@@ -679,7 +659,7 @@ export abstract class AsReadableController<
 
   /**
    * Whether `GET /meta` and `GET /meta/form/:name` are served in the
-   * request's language (since 0.1.170). Default `true`: with a translator
+   * request's language. Default `true`: with a translator
    * registered (moost's `setTranslator`) and a locale picked for the request,
    * the served types' texts (`@meta.label`, `@meta.description`, constraint
    * messages, …) and the actions' `label` / `description` / `promptText` are
@@ -704,12 +684,12 @@ export abstract class AsReadableController<
   }
 
   /**
-   * HTTP caching of `GET /meta` and `GET /meta/form/:name` (since 0.1.151).
+   * HTTP caching of `GET /meta` and `GET /meta/form/:name`.
    * Default `{}`: `Cache-Control: private, no-cache` (kept when the response
    * already carries one), `Vary: Authorization, Cookie` (merged into an
    * existing `Vary`), and a weak `ETag` from the response bytes with `304`
-   * on a matching `If-None-Match`. Return `false` to send none of it (the
-   * pre-0.1.151 response), or override the header values — e.g.
+   * on a matching `If-None-Match`. Return `false` to send none of it, or
+   * override the header values — e.g.
    * `{ cacheControl: "no-store" }` for deployments where no browser may keep
    * a copy.
    *
@@ -800,8 +780,6 @@ export abstract class AsReadableController<
    * {@link prepareRequest} call. Internal consumers (e.g. `$actions`
    * filtering on a read) use this, so the hook runs once per request with
    * the endpoint actually being served.
-   *
-   * @since 0.1.143
    */
   protected resolveMeta(): TMetaResponse | Promise<TMetaResponse> {
     return this._builtMeta().then((meta) => this.applyMetaOverlay(meta));
@@ -834,7 +812,7 @@ export abstract class AsReadableController<
    * Identity of the inputs the cached `/meta` envelope is built from — a new
    * value rebuilds it. Default: constant (built once). The DB readable
    * controller returns its capability index, which is rebuilt when the
-   * adapter's capabilities change (since 0.1.132).
+   * adapter's capabilities change.
    */
   protected metaCacheKey(): unknown {
     return undefined;
@@ -846,7 +824,7 @@ export abstract class AsReadableController<
    * compiled `.as` class's `.name`, registered when an action's parameter is
    * decorated with `@InputForm(FormType)`. Schemas are serialized once and
    * cached per controller; the response uses the same annotation-allowlist
-   * policy as {@link getSerializeOptions}. Since 0.1.143 the form must pass
+   * policy as {@link getSerializeOptions}. The form must pass
    * {@link authorizeForm} — a refused form answers exactly like an unknown one.
    */
   @Get("meta/form/:name")
@@ -885,8 +863,6 @@ export abstract class AsReadableController<
    * refused form's existence does not leak. `actionNames` are the discovered
    * actions whose input form is `name` (a permission layer typically allows
    * the form iff the caller may run at least one of them). Default: `true`.
-   *
-   * @since 0.1.143
    */
   protected authorizeForm(
     _name: string,
@@ -921,7 +897,7 @@ export abstract class AsReadableController<
    * controller and produces the `actions` array. Returns `[]` for value-help
    * controllers — see {@link AsValueHelpController#buildMetaResponse}.
    *
-   * THE list of discoverable actions (since 0.1.200): `/meta.actions`,
+   * THE list of discoverable actions: `/meta.actions`,
    * `$actions`, `GET /meta/actions…` and a view's `@DbActionsFrom` entries
    * list only actions whose name it returns, then narrow them per request
    * (`applyMetaOverlay` / `allowedActions`). Override it to hide an action
@@ -952,7 +928,7 @@ export abstract class AsReadableController<
    * `docs/http/permissions.md` for the full contract, including the
    * "discoverability only" caveat.
    *
-   * `/meta`'s serialize-once memo and `ETag` (since 0.1.151) need a stable
+   * `/meta`'s serialize-once memo and `ETag` need a stable
    * object: return the envelope itself when nothing changes, or memoize your
    * outputs and return them through `stableMeta()` (deep-freezes and marks
    * them) — never mutate one afterwards. A fresh object per request is
@@ -986,7 +962,7 @@ function applyMetaHeaders(response: THttpResponse, caching: TDbMetaHttpCaching):
 
 /**
  * A dotted `$with` (`$with=a.b(…)`) rewritten into its nested form
- * (`$with=a($with=b(…))`) right after parsing (since 0.1.165), so every
+ * (`$with=a($with=b(…))`) right after parsing, so every
  * per-level step — relation-name checks, write-only vetoes, seals, row-scope
  * overlays — sees one relation per level. The intermediate levels get the
  * `$with` insight their nested form records. Unchanged when no entry is dotted.

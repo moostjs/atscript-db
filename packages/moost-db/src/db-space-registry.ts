@@ -69,7 +69,6 @@ export function clearDbSpaces(): void {
  * app.disposeOnSignals()
  * // in any DI singleton: @MoostDispose() close() { return closeDbSpaces() }
  * ```
- * @since 0.1.148
  */
 export async function closeDbSpaces(): Promise<void> {
   const distinct = [...new Set(spaces.values())];

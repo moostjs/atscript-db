@@ -226,7 +226,7 @@ export class RelationalFieldMapper extends FieldMappingStrategy {
       const fd = meta.leafByLogical.get(basePath);
       const finalKey = (fd?.physicalName ?? basePath) + suffix;
 
-      // Any JSON value — a mixed union's string / number member too (since 0.1.155)
+      // Any JSON value — a mixed union's string / number member too
       if (fd?.storage === "json" && value !== null && value !== undefined && !suffix) {
         result[finalKey] = JSON.stringify(value);
       } else {
@@ -376,7 +376,7 @@ function nestedColumnsFor(meta: TableMetadata): TNestedColumn[] {
  * reappear on read, and one of another union member's leaves would add a
  * field to the stored member. So a column below an absent / `null` parent
  * object, or one only some union members declare that the written member
- * leaves out, is written as `NULL` (since 0.1.155), as the document adapters
+ * leaves out, is written as `NULL`, as the document adapters
  * store such a row.
  */
 function nullAbsentNested(
@@ -410,7 +410,7 @@ interface TReadColumn {
   /** Last segment of a nested leaf. */
   last: string;
   json: boolean;
-  /** Declared by only some members of a union of objects: a NULL is left out (since 0.1.155). */
+  /** Declared by only some members of a union of objects: a NULL is left out. */
   partial: boolean;
   coerce?: (value: unknown) => unknown;
   fromFmt?: (value: unknown) => unknown;

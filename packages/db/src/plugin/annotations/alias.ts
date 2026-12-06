@@ -15,7 +15,6 @@ export const VIEW_SOURCE_ARGUMENT = {
 /**
  * `@db.alias <Target>` — a named join scope over a table or view, so a view
  * can join the same table twice or join its own entry table (self-join).
- * @since 0.1.141
  */
 export const dbAliasAnnotations: TAnnotationsTree = {
   alias: new AnnotationSpec({

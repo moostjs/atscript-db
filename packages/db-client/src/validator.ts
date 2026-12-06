@@ -43,7 +43,7 @@ export interface ClientValidatorOptions {
   lenientWrites?: boolean;
   /**
    * Message templates and texts to translate the preflight's errors with
-   * (since 0.1.170) — the served type's `$i18n` (`/meta` `type.$i18n`), which
+   * — the served type's `$i18n` (`/meta` `type.$i18n`), which
    * {@link createClientValidator} passes by default. Errors keep their
    * `code` / `params`; ids missing from it keep the English message.
    */
@@ -74,7 +74,7 @@ export class ClientValidator {
   /** The table's version column when it opts into OCC (from `/meta`). */
   readonly versionColumn?: string;
 
-  /** The version column is a `@db.column.version.token` in the served type (since 0.1.196). */
+  /** The version column is a `@db.column.version.token` in the served type. */
   private readonly _versionToken?: true;
 
   constructor(type: TAtscriptAnnotatedType<TAtscriptTypeObject>, opts?: ClientValidatorOptions) {
@@ -91,10 +91,10 @@ export class ClientValidator {
   }
 
   /**
-   * Normalises the SDK `$cas` shape to the wire shape (since 0.1.128):
+   * Normalises the SDK `$cas` shape to the wire shape:
    * `{ id, $cas: { version: 4 } }` → `{ id, version: 4 }` (the server lifts
    * `version` back to `$cas`). On a `@db.column.version.token` column (read
-   * from the served type, since 0.1.196) the version is a string. Returns a shallow clone per item; items
+   * from the served type) the version is a string. Returns a shallow clone per item; items
    * without `$cas` (a `$cas: undefined` counts as absent) are returned
    * as-is. Throws `ClientValidationError` when the table is not versioned,
    * the `$cas` shape is invalid, or `version` and `$cas` disagree — the same
@@ -135,8 +135,6 @@ export class ClientValidator {
    * the way the server's write in `mode` does — patch operators and nested
    * relation data included. Run it before {@link validate} and send its
    * result. Pure and copy-on-change; never validates.
-   *
-   * @since 0.1.170
    */
   normalize(data: unknown, mode: ValidatorMode): unknown {
     const opts = this._getOptions(mode);

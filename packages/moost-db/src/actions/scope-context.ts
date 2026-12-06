@@ -9,24 +9,20 @@ import { dedupeIdentities, findRowsByIds, type TRowsByIdSource } from "./rows-by
  * - `"execute"` — the action gate, about to run the action on `ids`;
  * - `"rows"` — `$actions` on a read (also a view's delegated verdicts);
  * - `"available"` — `GET /meta/actions/:id` (one row).
- *
- * @since 0.1.147
  */
 export type TDbActionScopePurpose = "execute" | "rows" | "available";
 
 /**
- * The candidate rows `AsDbReadableController.actionRowScope` is asked about
- * (since 0.1.147). Every candidate is inside the controller's row overlay;
+ * The candidate rows `AsDbReadableController.actionRowScope` is asked about.
+ * Every candidate is inside the controller's row overlay;
  * the hook's result restricts them further.
  *
- * Exception (since 0.1.148): at `purpose: "execute"` with NO row overlay, the
+ * Exception: at `purpose: "execute"` with NO row overlay, the
  * hook is asked BEFORE the rows are loaded when the request's ids are in
  * `preferredId` shape — `ids` are then the request's (resolved) ids, deduped,
  * and may name rows that do not exist (`loadRows` omits them). A restriction
  * it returns joins the single row load (`id ∧ scope`); an answer of
  * `undefined` / `null` / `{}` makes the gate load nothing.
- *
- * @since 0.1.147
  */
 export interface TDbActionScopeContext {
   /**

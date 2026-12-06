@@ -8,9 +8,7 @@ import { scopedControllerSlot } from "./row-scope";
 
 /**
  * A query target — the `query` of an action request body: "every row
- * matching this query" instead of a list of identifiers (since 0.1.147).
- *
- * @since 0.1.147
+ * matching this query" instead of a list of identifiers.
  */
 export interface TDbActionQueryTarget {
   /** The query string `GET /query` accepts — filter plus `$search` / `$index` ONLY. */
@@ -25,7 +23,7 @@ export interface TDbActionQueryTarget {
   dryRun?: boolean;
 }
 
-/** `queryTarget` of `@DbAction` options. `true` = the defaults. @since 0.1.147 */
+/** `queryTarget` of `@DbAction` options. `true` = the defaults. */
 export type TDbQueryTargetOpts = boolean | { maxRows?: number; batchSize?: number };
 
 /** {@link TDbQueryTargetOpts} with the defaults applied. */
@@ -63,7 +61,6 @@ export const RESOLVE_TARGET = Symbol.for("atscript-db.resolveTarget");
 /**
  * `q` of {@link AsDbReadableController.resolveQuery}: a `GET /query` string, or a
  * query-target envelope without `dryRun`.
- * @since 0.1.149
  */
 export type TDbResolveQueryInput = string | Omit<TDbActionQueryTarget, "dryRun">;
 
@@ -222,7 +219,7 @@ export interface TSkippedRow {
 
 /**
  * The ids the `'rows'` gate skipped (`onDisabledRows: 'skip'`) with their
- * reasons (since 0.1.147) — read back by `useDbActionTarget().summary()`.
+ * reasons — read back by `useDbActionTarget().summary()`.
  */
 export const dbActionSkippedKey = key<TSkippedRow[]>("atscript_db_action_skipped");
 

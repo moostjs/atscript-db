@@ -13,7 +13,7 @@ import type { TDbFieldMeta } from "../types";
  * A calendar bucket as adapters receive it (`controls.$select.buckets`): the
  * normalized uniqu bucket (canonical zone, week start, alias) whose `field` is
  * the PHYSICAL column / document path, plus the source field's descriptor —
- * dialects read the storage kind from `fd` (since 0.1.132).
+ * dialects read the storage kind from `fd`.
  */
 export type TResolvedBucket = ResolvedBucket & {
   /** Physical column (relational) or document path (nested-object adapters). */
@@ -83,7 +83,6 @@ export function normalizeComputedSelect(
  * `$rowOrder` rules.
  *
  * @throws DbError `INVALID_QUERY` carrying every issue (`path` `$select` / `$groupBy` / `$rowOrder`).
- * @since 0.1.148
  */
 export function resolveComputedSelect(
   controls: { $select?: unknown; $groupBy?: unknown; $rowOrder?: unknown } | undefined,
@@ -152,7 +151,7 @@ export interface TComputedSelect {
 }
 
 /**
- * @deprecated since 0.1.136 — renamed {@link normalizeComputedSelect} (it
+ * @deprecated Renamed {@link normalizeComputedSelect} (it
  * normalizes every computed `$select` entry, aggregates included).
  */
 export const resolveCalendarBuckets = normalizeComputedSelect;
@@ -164,7 +163,7 @@ export const resolveCalendarBuckets = normalizeComputedSelect;
  * `@db.encrypted`. The type is the declaration — no annotation opts a field
  * in.
  *
- * @deprecated since 0.1.133 — the type rule alone; use `bucketSourceVerdict`,
+ * @deprecated The type rule alone; use `bucketSourceVerdict`,
  * the full bucket-source rule the core and moost-db apply.
  */
 export function isBucketableField(fd: TDbFieldMeta): boolean {

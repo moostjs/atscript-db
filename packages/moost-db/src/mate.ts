@@ -27,15 +27,14 @@ export interface TReadableBindingMeta {
   model?: TAtscriptAnnotatedType;
   /** Resolves the readable — lazily for token/factory, identity for instance. */
   resolve: () => AtscriptDbReadable<any>;
-  /** The route prefix the decorator derived (`options.prefix`, `@db.http.path`, table name, …). @since 0.1.150 */
+  /** The route prefix the decorator derived (`options.prefix`, `@db.http.path`, table name, …). */
   prefix?: string;
   /**
    * Where {@link prefix} came from: the decorator's `prefix` option (or the
    * factory form), the model's own `@db.http.path`, or its table / view name.
-   * @since 0.1.150
    */
   prefixSource?: "option" | "annotation" | "name";
-  /** The decorator's `canonical` option. @since 0.1.150 */
+  /** The decorator's `canonical` option. */
   canonical?: boolean;
 }
 
@@ -65,11 +64,11 @@ export interface AtscriptDbMeta {
   atscript_db_readable_binding?: TReadableBindingMeta;
   /**
    * Method-level — the `prepareRequest` endpoint a framework handler
-   * delegates its authorization to (since 0.1.145). Read it with
+   * delegates its authorization to. Read it with
    * {@link getDbEndpoint}.
    */
   atscript_db_endpoint?: TDbRequestEndpoint;
-  /** Class-level — written by `@DbActionsFrom(...)` (since 0.1.147). Decorators accumulate. */
+  /** Class-level — written by `@DbActionsFrom(...)`. Decorators accumulate. */
   atscript_db_actions_from?: TDbActionsFromMeta[];
 }
 
@@ -85,7 +84,7 @@ export interface AtscriptDbParamsMeta {
   atscript_db_action_row?: true;
   /** Param-level marker — written by `@DbActionRows()`. */
   atscript_db_action_rows?: true;
-  /** Param-level marker — written by `@DbActionTarget()` (since 0.1.147). */
+  /** Param-level marker — written by `@DbActionTarget()`. */
   atscript_db_action_target?: true;
   /**
    * Param-level — written by `@InputForm(FormType)`. Carries the
@@ -129,8 +128,8 @@ export type AtscriptDbMate = Mate<
  * {@link AtscriptDbParamsMeta}).
  *
  * Prefer this over `getMoostMate()` from `moost` whenever you need to
- * read moost-db metadata — callers no longer have to retype the
- * `atscript_db_*` magic strings or hand-cast the result.
+ * read moost-db metadata — no retyping the `atscript_db_*` magic strings
+ * and no hand-casting the result.
  *
  * @example
  * ```ts

@@ -1,5 +1,5 @@
 /**
- * `/meta` identity memo (since 0.1.151). Each layer that turns the cached
+ * `/meta` identity memo. Each layer that turns the cached
  * envelope into a request's `/meta` object memoizes its output per INPUT
  * identity and per the request-dependent answers it reads (the key), so
  * equal inputs give the same object across requests. The final object is
@@ -42,8 +42,6 @@ export function markStableMeta<T extends object>(obj: T): T {
  * variant, a `metaForm` projection) as reusable: it is deep-frozen and, when
  * served again, sent from its serialized-once JSON with an `ETag`. Return the
  * same object for the same inputs only — its bytes are fixed from now on.
- *
- * @since 0.1.151
  */
 export function stableMeta<T extends object>(obj: T): T {
   deepFreeze(obj);

@@ -22,7 +22,7 @@ export type { TPgDriver, TPgRunResult, TPgConnection, TPostgresAdapterOptions } 
  *
  * @param uri - PostgreSQL connection URI (e.g., `postgresql://user@localhost:5432/mydb`)
  * @param options - Additional pool options passed to pg. `textSearchConfigs`
- *   (not a pool option, since 0.1.175) maps a fulltext language to a text
+ *   (not a pool option) maps a fulltext language to a text
  *   search configuration ({@link TPostgresAdapterOptions}).
  * @returns A `DbSpace` that creates `PostgresAdapter` instances per table.
  */

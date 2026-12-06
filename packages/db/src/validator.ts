@@ -15,11 +15,11 @@ export { $inc, $dec, $mul, $cas, $replace, $insert, $upsert, $update, $remove } 
 export { separateCas, reconcileCas } from "./ops";
 export { DbError } from "./db-error";
 export { isPlainObject, isEmptyObject } from "./shared/object";
-// `@normalize.*` on write payloads (since 0.1.170) — shared by the write paths and db-client
+// `@normalize.*` on write payloads — shared by the write paths and db-client
 export { normalizeWritePayload } from "./shared/normalize-write";
-// Fields the server stamps on every update (`@db.onUpdate.now` / `.inc`), since 0.1.163,
-// the columns it fills on insert (`@db.default*`), since 0.1.210, and the
-// write lifecycle (`@db.writable.create` / `.update`), since 0.1.213
+// Fields the server stamps on every update (`@db.onUpdate.now` / `.inc`),
+// the columns it fills on insert (`@db.default*`), and the
+// write lifecycle (`@db.writable.create` / `.update`)
 export {
   SERVER_STAMPED_ON_UPDATE_KEYS,
   isServerStampedOnUpdate,
@@ -28,7 +28,7 @@ export {
   WRITABLE_KEYS,
   writableIn,
 } from "./shared/server-stamped";
-// Where a patch may send a partial object (`@db.patch.strategy "merge"`), since 0.1.184
+// Where a patch may send a partial object (`@db.patch.strategy "merge"`)
 export { mergeStrategyPaths } from "./shared/merge-paths";
 export { isNavRelation } from "./shared/nav-relation";
 
@@ -76,8 +76,6 @@ export function buildDbValidator(
  * The validator options {@link buildDbValidator} builds a write mode's
  * validator with — what {@link normalizeWritePayload} judges union branches
  * with, so normalization and validation agree.
- *
- * @since 0.1.170
  */
 export function dbValidatorOptions(
   type: TAtscriptAnnotatedType,

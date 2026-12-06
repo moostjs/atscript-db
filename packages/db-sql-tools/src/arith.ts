@@ -27,7 +27,6 @@ export type TArithFailure = "no-cast" | "non-finite";
  *   non-finite literal). An operator with the wrong number of arguments
  *   always throws `INVALID_QUERY` ({@link assertExprArity}).
  * @param path - the control or view column that error reports (default `$select`).
- * @since 0.1.148
  */
 export function renderArith(
   dialect: SqlDialect,

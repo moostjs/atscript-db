@@ -9,7 +9,7 @@ export interface TSqliteRunResult {
 }
 
 /**
- * Per-statement options of {@link TSqliteDriver.run} / `all` / `get` (since 0.1.209).
+ * Per-statement options of {@link TSqliteDriver.run} / `all` / `get`.
  */
 export interface TSqliteStatementOptions {
   /**
@@ -82,7 +82,6 @@ export interface TSqliteDriver {
    *
    * better-sqlite3: `db.function(name, { deterministic }, fn)`;
    * node:sqlite: `DatabaseSync#function(name, { deterministic }, fn)` (Node ≥ 22.13).
-   * Since 0.1.132.
    */
   registerFunction?(
     name: string,

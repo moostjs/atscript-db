@@ -4,7 +4,7 @@ import type { SqlDialect } from "./dialect";
 
 /**
  * `UPDATE` copying the JSON values of the text column `source` into
- * `targets` (`BaseDbAdapter.copyFromJsonColumn`, since 0.1.155): each target
+ * `targets` (`BaseDbAdapter.copyFromJsonColumn`): each target
  * reads its path with the dialect's {@link SqlDialect.jsonExtractText} (a
  * `boolean` target with `jsonExtract(…, "boolean")`, a `json` one with
  * {@link SqlDialect.jsonExtractValue}), passed through `cast` (the
@@ -41,7 +41,7 @@ export function buildJsonColumnCopy(
 
 /**
  * `UPDATE` rewriting the text column `column` as JSON text
- * (`BaseDbAdapter.jsonifyTextColumn`, since 0.1.155): valid JSON stays, other
+ * (`BaseDbAdapter.jsonifyTextColumn`): valid JSON stays, other
  * text becomes a JSON string — see {@link SqlDialect.jsonFromText}.
  */
 export function buildJsonifyText(dialect: SqlDialect, table: string, column: string): string {

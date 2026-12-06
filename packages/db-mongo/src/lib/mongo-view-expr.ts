@@ -26,13 +26,12 @@ export type TViewExprPathOf = (ref: AtscriptQueryFieldRef) => string;
  * Aggregation order puts a missing value below null and every other value
  * above it, so one comparison covers both (`{ $ne: [x, null] }` alone would
  * be true for a MISSING field).
- * @since 0.1.136
  */
 export function notNullExpr(x: unknown): Document {
   return { $gt: [x, null] };
 }
 
-/** `x IS NULL` in SQL terms — true when `x` is null or missing (see {@link notNullExpr}). @since 0.1.136 */
+/** `x IS NULL` in SQL terms — true when `x` is null or missing (see {@link notNullExpr}). */
 export function isNullExpr(x: unknown): Document {
   return { $lte: [x, null] };
 }
@@ -42,7 +41,6 @@ export function isNullExpr(x: unknown): Document {
  * key would drop it from the row) and a `$group` key (missing and null would
  * form two groups). Only where a value may be missing: the wrapper hides the
  * path from `$match` / `$sort` pushdown.
- * @since 0.1.136
  */
 export function orNull(x: unknown): Document {
   return { $ifNull: [x, null] };
@@ -71,7 +69,6 @@ function guarded(operands: unknown[], cond: Document): Document {
  * Field-to-field comparison `x <op> y` (`$eq` … `$lte`): both operands must
  * be non-null (SQL `NULL = NULL` is UNKNOWN) — view predicates and
  * `buildMongoFilter`'s field operands.
- * @since 0.1.137
  */
 export function fieldCompareExpr(op: string, x: unknown, y: unknown): Document {
   return guarded([x, y], { [op]: [x, y] });
@@ -92,9 +89,8 @@ export function fieldCompareExpr(op: string, x: unknown, y: unknown): Document {
  *   `x` here while SQL yields UNKNOWN (documented divergence);
  * - `matches` is rejected (`$regexMatch` needs MongoDB 4.2).
  *
- * `literalOf` (since 0.1.209) gives a literal compared with `ref` its
+ * `literalOf` gives a literal compared with `ref` its
  * storage form — a `Decimal128` against a decimal or long source.
- * @since 0.1.136
  */
 export function queryNodeToExpr(
   node: AtscriptQueryNode,
@@ -180,7 +176,6 @@ export function queryNodeToExpr(
  * leaf (a view path) — must return a double too (`$toDouble` over a plain
  * column; a computed operand is one already). Without the casts int/long
  * arithmetic would stay exact past 2^53 where SQL rounds.
- * @since 0.1.147
  */
 export function exprToMongo(
   node: AtscriptExprNode,
@@ -388,7 +383,7 @@ const condVisitor: FilterVisitor<TCond> = {
  * The condition of a conditional aggregate (`$where`: a uniqu filter,
  * translated — physical names, storage values) as an aggregation expression
  * that holds exactly for the documents the same filter returns on this
- * adapter (since 0.1.168) — `aggregate(f, x | w)` aggregates what
+ * adapter — `aggregate(f, x | w)` aggregates what
  * `aggregate(f ∧ w, x)` does:
  *
  * - `= v` / `$in` match an equal value or an array holding one; `= null`
@@ -404,8 +399,6 @@ const condVisitor: FilterVisitor<TCond> = {
  * Collation: values compare byte-wise — like the filter of a grouped
  * aggregate on this adapter, whose pipeline runs without an operation-wide
  * collation. Never returns a bare boolean (a constant is `{ $literal: … }`).
- *
- * @since 0.1.168
  */
 export function whereToExpr(where: FilterExpr): Document {
   return walkFilter(where, condVisitor) ?? TRUE_COND;

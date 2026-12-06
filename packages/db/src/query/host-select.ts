@@ -1,4 +1,4 @@
-// Host-computed view fields (`@db.compute.host`, since 0.1.205): the
+// Host-computed view fields (`@db.compute.host`): the
 // host-neutral part of the contract. Browser-safe — no Node built-ins, no
 // adapters or tables — so every host (moost-db, a browser client) plans a
 // read the same way.
@@ -69,7 +69,6 @@ export interface THostSelectPlan {
  * the rows and strips `inputsOnly`. The db layer never fills or strips.
  * `visible(p)` for an object input means its whole subtree is visible, and a
  * host passes `plan.select` to the db — never the raw `$select`.
- * @since 0.1.205
  */
 export function planHostSelect(
   source: THostSelectSource,
@@ -150,8 +149,8 @@ export function planHostSelect(
 }
 
 /**
- * What a host's `computeHost(rows, ctx)` gets besides the rows (since
- * 0.1.205). Hosts extend it with their own extras (moost-db: endpoint,
+ * What a host's `computeHost(rows, ctx)` gets besides the rows.
+ * Hosts extend it with their own extras (moost-db: endpoint,
  * projection, controls); reading other tables is host-specific.
  */
 export interface THostComputeContext<V = Record<string, unknown>> {
@@ -161,7 +160,7 @@ export interface THostComputeContext<V = Record<string, unknown>> {
 
 /**
  * The host computation of a view's `@db.compute.host` fields: fills
- * `ctx.fields` on `rows` in place, after the read (since 0.1.205). `V` is
+ * `ctx.fields` on `rows` in place, after the read. `V` is
  * the view's row type.
  */
 export type THostComputeFn<V = Record<string, unknown>> = (

@@ -48,7 +48,6 @@ function derivedChangeReason(
  * `typeMapper` gives the field — the one rule schema sync diffs column types
  * by (case-insensitive). Exported for adapters that must agree with it (the
  * PostgreSQL recreate converts exactly the columns this reports changed).
- * @since 0.1.137
  */
 export function isColumnTypeChanged(existingType: string, expectedType: string): boolean {
   return existingType.toUpperCase() !== expectedType.toUpperCase();
@@ -67,7 +66,6 @@ export function isColumnTypeChanged(existingType: string, expectedType: string):
  * column stores for it (`2.345` = `2.35`).
  * Function defaults (`fn:now`, `fn:uuid`, …) and every other value compare as
  * strings. Exported for adapters that must agree with schema sync.
- * @since 0.1.162
  */
 export function sameDefaultValue(
   field: Pick<TDbFieldMeta, "designType" | "storage">,
@@ -169,7 +167,7 @@ function sameNumber(live: string, desired: string, liveType: string | undefined)
 }
 
 /**
- * {@link sameNumber} for a `decimal` / `long` default (since 0.1.209): the
+ * {@link sameNumber} for a `decimal` / `long` default: the
  * two literals compared by value, exactly (`compareExact`) — never through a
  * JS number, which hides a change at the 16th significant digit — or, on a
  * column of a fixed scale, the model value rounded half-up to that scale.
@@ -215,7 +213,7 @@ function roundDecimal(value: string, scale: number): string | undefined {
 /** Options of {@link computeColumnDiff}. */
 export interface TColumnDiffOptions {
   /**
-   * The table's stored snapshot (since 0.1.141) — the baseline a derived
+   * The table's stored snapshot — the baseline a derived
    * column's expression is compared with (the engine normalizes the
    * expression it stores, so the live column cannot be). Without one, only a
    * kind or type drift is seen.
@@ -223,7 +221,7 @@ export interface TColumnDiffOptions {
   snapshot?: TTableSnapshot | null;
   /** The adapter's `nativeDefaultFns()`: a column missing such a default drifts. */
   nativeDefaultFns?: ReadonlySet<TDbDefaultFn>;
-  /** The adapter's `reportedDefault` hook (since 0.1.162): a live default equal to it is unchanged. */
+  /** The adapter's `reportedDefault` hook: a live default equal to it is unchanged. */
   reportedDefault?: (desired: string, field: TDbFieldMeta) => string;
 }
 
@@ -311,7 +309,7 @@ export function computeColumnDiff(
         // except a `now` / `uuid` default the engine applies itself
         // (`nativeDefaultFns`): the table layer leaves such a field out of an
         // INSERT, so a column without it would reject the row. A `store`
-        // value (since 0.1.196) has no DDL default to miss.
+        // value has no DDL default to miss.
         const liveDefault = existingCol.dflt_value;
         const desiredDefault = serializeDefaultValue(field.defaultValue);
         const fn = field.defaultValue?.kind === "fn" ? field.defaultValue.fn : undefined;

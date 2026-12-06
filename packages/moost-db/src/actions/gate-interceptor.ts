@@ -38,7 +38,7 @@ function injectBoundTable(fallback: unknown): void {
 
 /**
  * A query target the handler never runs for: a dry run → `{ matched }`; a
- * query matching no row → its (empty) summary (since 0.1.147).
+ * query matching no row → its (empty) summary.
  */
 async function queryTargetReply(ctx: EventContext, reply: (r: unknown) => void): Promise<boolean> {
   const target = await ctx.get(dbActionQueryTargetSlot);
@@ -65,10 +65,9 @@ export function buildGateInterceptor(opts: GateInterceptorOpts): TInterceptorDef
   const { action, level, disabled, onDisabledRows, table } = opts;
   return defineBeforeInterceptor(async (reply) => {
     const ctx = current();
-    // The controller's `prepareRequest` first (since 0.1.143) — before any
+    // The controller's `prepareRequest` first — before any
     // id is validated or row loaded — then its row overlay, before the body
-    // is read: authorize before parsing input (moost ≤ 0.6.39 also dropped
-    // the event's DI scope once the request stream ended).
+    // is read: authorize before parsing input.
     await awaitActionPrepared(ctx);
     injectBoundTable(table);
     await ctx.get(dbActionOverlaySlot);
@@ -95,7 +94,7 @@ export function buildGateInterceptor(opts: GateInterceptorOpts): TInterceptorDef
  * rows. Then `onDisabledRows` applies: `'reject'` → 409 listing every
  * failing id; `'skip'` → the cached ids / rows narrow to the survivors (zero
  * survivors → 409 with every id) and the skipped ids are recorded for
- * `useDbActionTarget().summary()` (since 0.1.147).
+ * `useDbActionTarget().summary()`.
  */
 async function gateRows(
   ctx: EventContext,
@@ -155,7 +154,7 @@ async function gateRows(
 
 /**
  * The 409 of a `'rows'` gate: every failing REQUEST id in request order, each
- * as the client sent it, with its own reason (`resolveRowIds`, since 0.1.148)
+ * as the client sent it, with its own reason (`resolveRowIds`)
  * — {@link echoRequests} is the one place that maps resolved ids back.
  */
 function disabledError(
@@ -191,7 +190,7 @@ async function needsScopeLoad(ctx: EventContext, level: "row" | "rows"): Promise
 export interface ThinInterceptorOpts {
   table?: unknown;
   /**
-   * Row-overlay verification (since 0.1.143) — set for every `'row'` /
+   * Row-overlay verification — set for every `'row'` /
    * `'rows'` action without `disabled`. Omitted: bound-table injection only.
    */
   scope?: {
@@ -204,7 +203,7 @@ export interface ThinInterceptorOpts {
 /**
  * Interceptor for `'row'` / `'rows'` actions without `disabled` (and for a
  * `@DbActionRow*` handler of any other level: bound-table injection only):
- * runs the controller's `prepareRequest` (when defined, since 0.1.143),
+ * runs the controller's `prepareRequest` (when defined),
  * injects the bound table and — only when there is something to verify —
  * checks the requested ids before the handler runs by loading the row(s) the
  * handler would get: `'row'` → the 404 of a missing row; `'rows'` →
@@ -212,8 +211,8 @@ export interface ThinInterceptorOpts {
  * (`onDisabledRows`). Something to verify: a row overlay (`transformOne` /
  * `transformFilter` overridden, non-empty), a non-empty `actionRowScope` for
  * the action (the hook is asked first, with the request's ids — an override
- * that restricts nothing verifies nothing; since 0.1.148), or a query target
- * (since 0.1.147). Nothing to verify → no query.
+ * that restricts nothing verifies nothing), or a query target.
+ * Nothing to verify → no query.
  */
 export function buildThinInterceptor(opts: ThinInterceptorOpts): TInterceptorDef {
   const { table, scope } = opts;
@@ -245,7 +244,7 @@ export interface TargetInterceptorOpts {
 }
 
 /**
- * Interceptor of a `@DbActionTarget()` handler (since 0.1.147): runs
+ * Interceptor of a `@DbActionTarget()` handler: runs
  * `prepareRequest`, the row overlay, then resolves the target — `{ ids }`
  * validated, `{ query }` resolved (phase 1; a dry run replies `{ matched }`
  * and a query matching no row its empty summary here, without the handler).

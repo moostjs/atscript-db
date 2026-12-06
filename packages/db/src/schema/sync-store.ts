@@ -6,8 +6,8 @@ import type { DbSpace } from "../table/db-space";
 import type { TTableSnapshot, TViewSnapshot } from "./schema-hash";
 
 /**
- * One object of the tracked list. `schema` — its `@db.schema` (since
- * 0.1.205, present only when declared), so a removed view is dropped in it.
+ * One object of the tracked list. `schema` — its `@db.schema` (present only
+ * when declared), so a removed view is dropped in it.
  */
 export interface TTrackedObject {
   name: string;
@@ -34,7 +34,7 @@ export class SyncStore {
   }
 
   /**
-   * Runs `fn` at most once across syncs (data steps, 0.1.174), in a
+   * Runs `fn` at most once across syncs (data steps), in a
    * transaction of the control table's adapter family — the space's tables on
    * the same driver join it — with an insert-only record `_id` = `value()`.
    * In a real transaction the record is inserted first: a peer's record fails
@@ -43,7 +43,7 @@ export class SyncStore {
    * before `fn` and inserted after it; a peer that records it while `fn`
    * runs here leaves `"ran-twice"`.
    *
-   * `fn` may resolve a note (since 0.1.175): the record is then `value(note)`
+   * `fn` may resolve a note: the record is then `value(note)`
    * — in a real transaction the inserted record is updated to it in the same
    * transaction.
    */
@@ -120,7 +120,7 @@ export class SyncStore {
     return row as Record<string, unknown> | null;
   }
 
-  /** Which of `ids` have a control row — one query (since 0.1.165, data steps). */
+  /** Which of `ids` have a control row — one query (data steps). */
   async presentControlIds(ids: readonly string[]): Promise<Set<string>> {
     if (ids.length === 0) return new Set();
     const rows = (await this.controlTable!.findMany({

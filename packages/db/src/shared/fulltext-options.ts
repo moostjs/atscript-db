@@ -1,5 +1,5 @@
 /**
- * The languages `@db.index.fulltext.language` accepts (since 0.1.168): the
+ * The languages `@db.index.fulltext.language` accepts: the
  * ones PostgreSQL ships a text search configuration for and MongoDB a text
  * index language for. `"none"` — no stemming and no stop words.
  */
@@ -22,5 +22,5 @@ export const DB_FULLTEXT_LANGUAGES = [
   "turkish",
 ] as const;
 
-/** The values `@db.index.fulltext.match` accepts (since 0.1.168). */
+/** The values `@db.index.fulltext.match` accepts. */
 export const DB_FULLTEXT_MATCH_MODES = ["all", "any"] as const;

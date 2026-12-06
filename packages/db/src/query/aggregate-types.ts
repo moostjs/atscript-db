@@ -1,4 +1,4 @@
-// The compile-time typing of an aggregate query (since 0.1.207): what
+// The compile-time typing of an aggregate query: what
 // `AtscriptDbReadable.aggregate()` and the db-client's `aggregate()` check a
 // literal query against, and the rows they answer. Type-only.
 import type {
@@ -17,7 +17,7 @@ import type {
 type NestedShape = { controls: { $from: object } };
 
 /**
- * The controls `aggregate()` takes over the fields `T` (since 0.1.213): uniqu's flat or
+ * The controls `aggregate()` takes over the fields `T`: uniqu's flat or
  * two-level controls, and a grouped text search — `$search` (the term) and `$index` (the
  * text index it uses).
  */
@@ -31,7 +31,7 @@ export type DbAggregateControls<T> = (AggregateControls<T> | NestedAggregateCont
  * query (`controls.$from`) by `ValidNested`; a flat one by `ValidGroupBy` (each
  * `$groupBy` entry a field or a bucket alias) and `ValidAggSort` (each `$sort`
  * key a `$groupBy` key or a `$select` field or alias); and each control a keyword
- * of {@link DbAggregateControls} (`ValidControls`, since 0.1.213: a misspelled one
+ * of {@link DbAggregateControls} (`ValidControls`: a misspelled one
  * fails beside valid ones too). Intersect it with the inferred query: a name that
  * fails maps to `never` and the call does not compile.
  */
@@ -61,7 +61,7 @@ type Unflatten<R> = {
 
 /**
  * The row `R` with its dotted field keys `F` nested, as every adapter returns
- * a grouped `"stats.views"` (`{ stats: { views } }`, since 0.1.207); aliases
+ * a grouped `"stats.views"` (`{ stats: { views } }`); aliases
  * stay flat. `R` as it is when no selected field is dotted.
  */
 type NestFields<R, F extends string> = [Extract<F, `${string}.${string}`>] extends [never]
@@ -81,7 +81,7 @@ type GroupByOf<Q> = Q extends { controls: { $groupBy: infer G extends readonly u
 /**
  * The rows an aggregate query `Q` over the fields `T` answers: a two-level
  * query's by `NestedAggregateResult`, a flat one's by `AggregateResult` over its
- * literal `$select` and its `$groupBy` (since 0.1.214: an ungrouped query's value
+ * literal `$select` and its `$groupBy` (an ungrouped query's value
  * aggregates are `| null`, its counts stay `number`); `Record<string, unknown>`
  * rows without a literal `$select`. A dotted field (`"stats.views"`) is nested in
  * the row, like on `findMany`.

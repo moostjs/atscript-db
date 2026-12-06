@@ -84,7 +84,7 @@ const verdictReasonSlot = cached((ctx): ((verdict: unknown) => string | undefine
 });
 
 /**
- * {@link verdictReason} in the current request's language (since 0.1.170):
+ * {@link verdictReason} in the current request's language:
  * a reason is its own message id (moost's `setTranslator`), so the row
  * menu's `$disabledReasons`, `/meta/actions` and the 409 of a refused run
  * read alike. Without a translator, a locale or an event, reasons are kept.

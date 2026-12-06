@@ -12,7 +12,7 @@ export const boundTableKey = key<unknown>("atscript_db_action_bound_table");
 export interface TActionController {
   readable?: unknown;
   table?: unknown;
-  /** `AsDbReadableController.idSource`: identifications narrowed by `hasField` (since 0.1.134). */
+  /** `AsDbReadableController.idSource`: identifications narrowed by `hasField`. */
   idSource?: IdValidationSource;
 }
 

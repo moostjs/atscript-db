@@ -145,12 +145,10 @@ export function buildMongoFilter(
  * A table's per-field collation (`@db.column.collate`), keyed by PHYSICAL
  * field path — `undefined` / `'binary'` compare byte-wise. See
  * {@link TMongoFilterOptions.collation}.
- *
- * @since 0.1.147
  */
 export type TMongoFieldCollation = (field: string) => TDbCollation | undefined;
 
-/** Options of {@link buildMongoQuery} / {@link mongoFilterStages}. @since 0.1.147 */
+/** Options of {@link buildMongoQuery} / {@link mongoFilterStages}. */
 export interface TMongoFilterOptions {
   /**
    * The source table's per-field collation. A pipeline with relational
@@ -245,8 +243,6 @@ export function collationOfAdapter(adapter: unknown): TMongoFieldCollation | und
  * Prefix of the temporary fields predicate lookups write (`<prefix><n>`) —
  * long and specific so it cannot plausibly collide with a stored field; the
  * fields are dropped with `$unset` before any row leaves the pipeline.
- *
- * @since 0.1.147
  */
 export const REL_FILTER_TEMP_PREFIX = "__atscript_rf_";
 
@@ -255,8 +251,6 @@ export const REL_FILTER_TEMP_PREFIX = "__atscript_rf_";
  * {@link buildMongoQuery} returns. Stage order: `$match: pre` (when set),
  * the `lookups`, `$match: match` (when non-empty), `$unset: temp`
  * ({@link mongoFilterStages} assembles them).
- *
- * @since 0.1.147
  */
 export interface TMongoFilterPlan {
   /** The predicate-free top-level conjuncts — matched BEFORE the lookups, so they run only for surviving documents. */
@@ -439,8 +433,6 @@ function createPredicateRenderer() {
  * {@link TMongoFilterOptions.collation}, which does the same for the source).
  *
  * A predicate-free filter yields `{ pre, lookups: [], match: {}, temp: [] }`.
- *
- * @since 0.1.147
  */
 export function buildMongoQuery(
   filter: FilterExpr | undefined,
@@ -454,8 +446,6 @@ export function buildMongoQuery(
  * predicate-free filter (exactly what the reads always emitted — `options`
  * is ignored then), else `$match(pre)` → predicate `$lookup`s → `$match` →
  * `$unset` of the temporary fields ({@link buildMongoQuery}).
- *
- * @since 0.1.147
  */
 export function mongoFilterStages(
   filter: FilterExpr | undefined,
@@ -470,8 +460,6 @@ export function mongoFilterStages(
 /**
  * The stages of a {@link TMongoFilterPlan}, in order: `$match(pre)`, the
  * lookups, `$match(match)`, `$unset` of the temporary fields.
- *
- * @since 0.1.147
  */
 export function planStages(plan: TMongoFilterPlan): Document[] {
   return stagesOf(plan, true);

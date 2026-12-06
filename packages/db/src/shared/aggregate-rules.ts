@@ -5,10 +5,9 @@ import { getTypeFields } from "./annotation-utils";
 /**
  * Editor-time twin of the runtime `isStrictTable`: a table whose structure
  * declares any `@db.column.dimension` or `@db.column.measure` is strict —
- * only dimensions can be grouped by. With `doc` (since 0.1.192) the fields
+ * only dimensions can be grouped by. With `doc` the fields
  * the table inherits count too ({@link getTypeFields}), as at run time;
  * without it, only the structure's own fields.
- * @since 0.1.148
  */
 export function isStrictAggregateStruct(struct: SemanticStructureNode, doc?: AtscriptDoc): boolean {
   const fields = (doc && getTypeFields(struct, doc)) ?? struct.props;

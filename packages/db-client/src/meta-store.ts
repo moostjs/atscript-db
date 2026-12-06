@@ -42,8 +42,6 @@ interface KeyEntry {
  *
  * It is a pure cache: the server decides on every request whether the body
  * is still valid. Failures are never stored.
- *
- * @since 0.1.153
  */
 export class MetaStore {
   private readonly _maxEntries: number;
@@ -158,7 +156,7 @@ function opaque(etag: string): string {
 /**
  * The store every {@link Client} uses unless `ClientOptions.metaStore` says
  * otherwise, so all clients in a page share revalidated `/meta` bodies.
- * Exported since 0.1.155: `client.metaStore === defaultMetaStore` tells a
+ * Exported: `client.metaStore === defaultMetaStore` tells a
  * client on the shared store from one with its own.
  */
 export const defaultMetaStore = new MetaStore();
@@ -166,8 +164,6 @@ export const defaultMetaStore = new MetaStore();
 /**
  * Clears the shared default {@link MetaStore}. Call it on sign-out or any
  * identity change (together with `Client.invalidateMeta()` on live clients).
- *
- * @since 0.1.153
  */
 export function clearMetaStore(): void {
   defaultMetaStore.clear();

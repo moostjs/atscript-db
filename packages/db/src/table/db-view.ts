@@ -45,8 +45,8 @@ import { inheritedFields, viewEntryType } from "../shared/view-entry";
 import { isViewType, tableNameOf } from "../rel/relation-helpers";
 import type { TViewJsonType } from "../types";
 
-// Since 0.1.141 the primitive JSON-leaf type lives in `types.ts` (derived
-// columns share it); re-exported here so the public import path is unchanged.
+// The primitive JSON-leaf type lives in `types.ts` (derived columns share
+// it); re-exported here so the public import path is unchanged.
 export type { TViewJsonType } from "../types";
 
 export interface TViewColumnMapping {
@@ -58,7 +58,6 @@ export interface TViewColumnMapping {
   /**
    * Logical view field path (`address.city` for a flattened object leaf) —
    * how `@db.view.having` refers to the column.
-   * @since 0.1.136
    */
   viewPath: string;
   sourceTable: string;
@@ -69,16 +68,14 @@ export interface TViewColumnMapping {
    * source field, a leaf inside a JSON-stored value, an undeclared path, or a
    * column of a left-joined table. Document adapters coalesce such a source
    * to `null`; a required source is read as a plain path (index-friendly).
-   * @since 0.1.136
    */
   nullable?: true;
   /**
    * Set when the source is a primitive leaf inside a JSON column
    * ({@link sourceColumn}): the path within it and the leaf's declared type.
-   * Since 0.1.162 also set, with an empty `path` (the JSON root), when the
+   * Also set, with an empty `path` (the JSON root), when the
    * source is itself a primitive `@db.json` column — the view reads its typed
    * value, not the JSON text.
-   * @since 0.1.136
    */
   json?: { path: string[]; type: TViewJsonType };
   /**
@@ -91,14 +88,13 @@ export interface TViewColumnMapping {
   /**
    * The exact kind (`decimal` / `long`) of a column whose source field holds
    * one — a plain column, or a `sum` / `avg` / `min` / `max` over one (never
-   * a count, a computed column or a JSON leaf). Since 0.1.209 (replaces
-   * 0.1.207's `decimal: true`, which only marked aggregates over a decimal).
+   * a count, a computed column or a JSON leaf).
    */
   exact?: TExactKind;
   /**
    * Row predicate of a conditional aggregate — the `@db.agg.*` 2nd argument:
    * only rows where it holds are aggregated. Refs resolve like
-   * `@db.view.filter` (entry table + joins). @since 0.1.136
+   * `@db.view.filter` (entry table + joins).
    */
   aggFilter?: AtscriptQueryNode;
   /**
@@ -107,7 +103,6 @@ export interface TViewColumnMapping {
    * source column — `sourceTable` is the entry table and `sourceColumn` is
    * `""` (unused). Renderers evaluate it in IEEE double with division by zero
    * → NULL; `nullable` is set when the expression may be NULL.
-   * @since 0.1.147
    */
   expr?: AtscriptExprNode;
 }
@@ -229,7 +224,7 @@ const sealedViews = new WeakSet<TAtscriptAnnotatedType>();
 
 /**
  * Carries the read seals of each view column's source field onto the view
- * type's own field metadata (since 0.1.143), so a view never exposes a value
+ * type's own field metadata, so a view never exposes a value
  * differently from the table it reads:
  *
  * - `@db.writeOnly` — a column reading a write-only field (or a leaf of a
@@ -320,7 +315,7 @@ function inheritViewFieldSeals(viewType: TAtscriptAnnotatedType): void {
 export class AtscriptDbView<
   T extends TAtscriptAnnotatedType = TAtscriptAnnotatedType,
   DataType = TAtscriptDataType<T>,
-  // Optional columns read back / filter as `null` too (since 0.1.128).
+  // Optional columns read back / filter as `null` too.
   FlatType = NullableOptional<FlatOf<T>>,
   A extends BaseDbAdapter = BaseDbAdapter,
   IdType = PrimaryKeyOf<T>,
@@ -362,8 +357,6 @@ export class AtscriptDbView<
    * returns the rows of its creation or last refresh). A no-op where the view
    * is live: a plain view, or an adapter without native materialized views
    * (`BaseDbAdapter.refreshView`).
-   *
-   * @since 0.1.205
    */
   async refresh(): Promise<void> {
     if (!this.isExternal && this.viewPlan.materialized) {
@@ -486,11 +479,10 @@ export class AtscriptDbView<
    * layout rules, the path inside a JSON column, and whether the value may be
    * absent. An unqualified ref resolves against the entry table. `table` is
    * the physical table / view name, or the alias name for a `@db.alias`
-   * target (since 0.1.141); a source that is itself a managed view resolves
+   * target; a source that is itself a managed view resolves
    * to that view's own columns.
    * @throws for a ref without storage (`@db.ignore`, navigation relation) or
    *   inside an `@db.encrypted` field (relational adapters).
-   * @since 0.1.136
    */
   resolveRefSource(ref: AtscriptQueryFieldRef): { table: string; source: TViewSource } {
     const src = viewSourceOf(ref.type ? ref.type() : this.viewPlan.entryType());
@@ -566,7 +558,6 @@ export class AtscriptDbView<
    *
    * Memoised per dropped-join set. Adapters use it to read through an
    * inline, pruned definition instead of the stored view.
-   * @since 0.1.153
    */
   readPlan(needed: Iterable<string> | undefined): TViewReadPlan | undefined {
     if (this.isExternal) return undefined;
@@ -627,7 +618,6 @@ export class AtscriptDbView<
    * a controller reads through the view and writes to {@link entryTable}.
    * The space refuses a marked view whose rows are not 1:1 with the table's
    * ({@link writableRefusal}).
-   * @since 0.1.205
    */
   get isWritable(): boolean {
     return this._type.metadata.has("db.view.writable");
@@ -638,7 +628,6 @@ export class AtscriptDbView<
    * where the writes of a `@db.view.writable` view go.
    * @throws for an external view, an entry that is a view, or a view built
    *   outside a DbSpace.
-   * @since 0.1.205
    */
   get entryTable(): AtscriptDbTable {
     const table = this._entryReadable();
@@ -655,7 +644,6 @@ export class AtscriptDbView<
    * (`extends`), so other tables' foreign keys name its entry table — the
    * entry's own answer, through views over views. An external view answers
    * its own name.
-   * @since 0.1.205
    */
   override get relationTableName(): string {
     if (this.isExternal) return this.tableName;
@@ -675,12 +663,12 @@ export class AtscriptDbView<
     return entry?.isView ? undefined : entry;
   }
 
-  /** The table's on a `@db.view.writable` view ({@link _identityTable}). Since 0.1.205. */
+  /** The table's on a `@db.view.writable` view ({@link _identityTable}). */
   override get identifications(): readonly TIdentification[] {
     return this._identityTable()?.identifications ?? super.identifications;
   }
 
-  /** The table's on a `@db.view.writable` view ({@link _identityTable}). Since 0.1.205. */
+  /** The table's on a `@db.view.writable` view ({@link _identityTable}). */
   override identificationsVisibleTo(
     isFieldVisible?: TIdResolveOptions["isFieldVisible"],
   ): readonly TIdentification[] {
@@ -690,7 +678,7 @@ export class AtscriptDbView<
     );
   }
 
-  /** The table's on a `@db.view.writable` view ({@link _identityTable}). Since 0.1.205. */
+  /** The table's on a `@db.view.writable` view ({@link _identityTable}). */
   override get preferredId(): readonly string[] {
     return this._identityTable()?.preferredId ?? super.preferredId;
   }
@@ -700,7 +688,6 @@ export class AtscriptDbView<
    * they are, so a controller may read through the view and write to the
    * table (the rule: {@link rowPreservingProblems} of `view-read-plan`).
    * Computed once.
-   * @since 0.1.205
    */
   rowPreservingProblems(): readonly string[] {
     this._rowPreserving ??= this.isExternal
@@ -714,7 +701,6 @@ export class AtscriptDbView<
    * entry table's (the first of {@link rowPreservingProblems}) — the message
    * `DbSpace.getView` throws and schema sync's pre-flight reports. `undefined`
    * for any other view.
-   * @since 0.1.205
    */
   writableRefusal(): string | undefined {
     if (!this.isWritable) return undefined;
@@ -730,7 +716,6 @@ export class AtscriptDbView<
    * does not list. Empty for an external view or when every feature is
    * rendered. Schema sync refuses such a view; the adapter's `ensureTable()`
    * throws for it (fail-closed for adapters that predate the features).
-   * @since 0.1.147
    */
   viewCapabilityProblems(): string[] {
     if (this.isExternal) return [];
@@ -762,7 +747,6 @@ export class AtscriptDbView<
    * projection view (rules T1–T6 of `view-read-through`), the only kind a
    * backend without native views serves (`BaseDbAdapter.supportsNativeViews()`).
    * Computed once.
-   * @since 0.1.205
    */
   readThroughProblems(): readonly string[] {
     return (this._readThroughProblems ??= readThroughProblems(this));
@@ -969,7 +953,6 @@ export class AtscriptDbView<
  * `instanceof AtscriptDbView` — in a bundle that carries two copies of the
  * core (app bundle + external adapter), `instanceof` is false and the adapter
  * would create an empty physical table under the view's name.
- * @since 0.1.128
  */
 export function isAtscriptDbView(
   readable: AtscriptDbReadable<any, any, any, any, any, any, any>,

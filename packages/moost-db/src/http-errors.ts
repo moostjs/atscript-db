@@ -6,7 +6,7 @@ import { registerMessages } from "moost";
 import type { TCapabilityVerdict } from "./meta/field-capabilities";
 
 /**
- * moost-db's own code-keyed English templates (since 0.1.173), registered
+ * moost-db's own code-keyed English templates, registered
  * with moost's `registerMessages` on import: `MoostHttp` translates an error
  * body by its `code`, and a translated `/meta` serves the templates as
  * `$i18n`.
@@ -16,7 +16,7 @@ import type { TCapabilityVerdict } from "./meta/field-capabilities";
  *   form, an unknown delegated action. Neutral text: other libraries (e.g.
  *   a permission layer) answer their 404s with the same id.
  *
- * Since 0.1.175 every 400 / 403 / 409 moost-db answers is coded too — the
+ * Every 400 / 403 / 409 moost-db answers is coded too — the
  * envelope's top-level `code` / `params` and each `errors` entry's. The
  * English `message` stays the detailed sentence (with its hints); the
  * template is the wording a translator starts from. `params`:
@@ -32,7 +32,7 @@ import type { TCapabilityVerdict } from "./meta/field-capabilities";
  *   used in that position (no `@db.column.filterable` / `sortable`, the
  *   adapter cannot, …);
  * - `FIELD_HOST_COMPUTED` `{ field, op }` — a view's `@db.compute.host` field
- *   outside `$select` (since 0.1.205);
+ *   outside `$select`;
  * - `FIELD_NESTED_OBJECT` `{ field, op }` — a nested object where a leaf is
  *   needed;
  * - `FIELD_IN_JSON` `{ field, column, op }` — a path inside a JSON-stored
@@ -48,18 +48,17 @@ import type { TCapabilityVerdict } from "./meta/field-capabilities";
  * - `ACTION_FORBIDDEN` `{ action }` — the 403 of a refused action;
  * - `ISOLATION_MISMATCH` `{ requested, open, join }` — the 500 of a nested
  *   `withTransaction` the open transaction does not satisfy: a fault of the
- *   server's code, not of the request (since 0.1.179; 400 `INVALID_QUERY`
- *   before). `open` is `null` when there is no level to compare, so the
+ *   server's code, not of the request. `open` is `null` when there is no level to compare, so the
  *   template names `{requested}` only;
  * - `NOT_SUPPORTED` — the core's code for what the adapter cannot perform
- *   when no more specific code exists (since 0.1.196); the English message
+ *   when no more specific code exists; the English message
  *   names the capability, no `params`;
  * - `INVALID_QUERY` — every other malformed request (bad query string,
  *   unsupported control or combination, unknown search index, …). Also the
  *   top-level code of the core's query errors, whose entries carry the
  *   field codes above.
  *
- * Since 0.1.197 the answers to a failing backing store are coded too — the
+ * The answers to a failing backing store are coded too — the
  * adapter's `DbError` code, on the envelope and on each entry without one of
  * its own. The English `message` is the adapter's; entry `params` pass through:
  *
@@ -100,7 +99,7 @@ export type TMoostDbErrorCode = keyof typeof MOOST_DB_MESSAGES;
 registerMessages(MOOST_DB_MESSAGES);
 
 /**
- * The 404 every moost-db endpoint answers (since 0.1.173):
+ * The 404 every moost-db endpoint answers:
  * `{ statusCode: 404, code: "NOT_FOUND", message: "Not found" }`. A row that
  * is missing and a row outside the caller's scope answer these same bytes,
  * so a permission layer refusing a row should throw this too.
@@ -110,7 +109,7 @@ export function notFoundError(): HttpError {
 }
 
 /**
- * The 409 a stale `$cas` / `If-Match` write answers (since 0.1.198):
+ * The 409 a stale `$cas` / `If-Match` write answers:
  * `{ statusCode: 409, code: "VERSION_MISMATCH", message: "version_mismatch",
  * params: { currentVersion }, kind: "version_mismatch", currentVersion }` —
  * db-client turns it into a `VersionMismatchError` carrying `currentVersion`.
@@ -123,7 +122,7 @@ export function notFoundError(): HttpError {
 export function versionMismatchError(currentVersion: TDbVersion): HttpError {
   // Wooks' `HttpError.body` sets `error` to the status text ("Conflict"), so
   // the proposal's `error: "version_mismatch"` travels as `message` / `kind`;
-  // clients discriminate on `code` (since 0.1.175; `kind` for older clients).
+  // clients discriminate on `code` (`kind` is kept for older clients).
   return new HttpError(409, {
     message: "version_mismatch",
     statusCode: 409,
@@ -139,15 +138,15 @@ export interface THttpErrorEntry {
   path: string;
   message: string;
   /**
-   * Machine-readable reason of the entry (since 0.1.165) — a `DbError`
+   * Machine-readable reason of the entry — a `DbError`
    * entry's code (`UNIQUE`, `FK_MISSING`, `FK_RESTRICT`).
    */
   code?: string;
-  /** Values the message names, for translating it (since 0.1.165). */
+  /** Values the message names, for translating it. */
   params?: Record<string, unknown>;
   /**
    * The message is your own text, not one of the library's: a translator
-   * looks it up by its text, never by `code` (since 0.1.175; moost reads it).
+   * looks it up by its text, never by `code` (moost reads it).
    */
   custom?: boolean;
 }
@@ -160,11 +159,11 @@ export const NESTED_NOT_SUPPORTED_MESSAGE =
   "Two-level aggregates ($from) are not supported on this endpoint";
 
 /**
- * The structured error envelope every `moost-db` rejection uses (since
- * 0.1.128 all of them do): `{ message, statusCode, errors: [{ path, message }] }`
+ * The structured error envelope every `moost-db` rejection uses:
+ * `{ message, statusCode, errors: [{ path, message }] }`
  * — the same shape the validation interceptor renders for `ValidatorError` /
  * `DbError`, so clients parse one format. A `DbError` adds its `code` and
- * each entry's `code` / `params` (since 0.1.165); `params` (since 0.1.175)
+ * each entry's `code` / `params`; `params`
  * are the top-level message's.
  */
 export function errorEnvelope(
@@ -193,8 +192,8 @@ export interface TBadRequestOptions {
 
 /**
  * A 400 with a single `errors` entry: `path` names the offending logical
- * path / body position, `message` the reason, `code` (required since
- * 0.1.175 — see {@link MOOST_DB_MESSAGES}) the machine-readable reason, set
+ * path / body position, `message` the reason, `code` (required — see
+ * {@link MOOST_DB_MESSAGES}) the machine-readable reason, set
  * on the entry and as the envelope's top-level `code` (with `params`), so a
  * translator never has to match the English text.
  */
@@ -217,8 +216,8 @@ export function invalidQuery(path: string, message: string): HttpError {
 /**
  * The 400 for a refusal text an application chose (a `validateControls` /
  * `validateInsights` override): the entry is marked `custom` and the envelope
- * has no top-level `code`, so moost's translator looks the text up as it is
- * (a bare `{ message }` did the same before 0.1.175). The entry keeps
+ * has no top-level `code`, so moost's translator looks the text up as it is.
+ * The entry keeps
  * `INVALID_QUERY` for clients.
  * @internal
  */
@@ -231,8 +230,6 @@ export function controlsRefusal(message: string, path = ""): HttpError {
  * `hasField` (the two answer alike): `Unknown field "<path>"`, code
  * `UNKNOWN_FIELD` with `{ field }`. A permission layer that refuses a field
  * itself should throw this.
- *
- * @since 0.1.175
  */
 export function unknownFieldError(path: string): HttpError {
   return badRequest(path, unknownFieldMessage(path), "UNKNOWN_FIELD", { params: { field: path } });
@@ -254,8 +251,6 @@ export function verdictError(verdict: TCapabilityVerdict): HttpError {
  * the envelope message listing `visible` (the relations the caller CAN
  * load at that level). The single source of this wording — a permission
  * layer that rejects a relation itself should throw this.
- *
- * @since 0.1.143
  */
 export function unknownRelationError(name: string, visible: readonly string[]): HttpError {
   return badRequest("$with", `Unknown relation "${name}"`, "UNKNOWN_RELATION", {
@@ -283,7 +278,7 @@ export function unknownInsight(insights: Map<string, unknown>, path: string): st
  * it is the controller's own {@link unknownInsight} refusal (an override
  * passing `super`'s answer through included), else the message an override
  * chose, as a `custom` entry without a top-level code — a translator finds it
- * by its text (since 0.1.175; a bare `{ message }` before).
+ * by its text.
  */
 export function insightError(insights: Map<string, unknown>, message: string): HttpError {
   const entry = insightPaths.get(insights);

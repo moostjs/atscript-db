@@ -1,7 +1,7 @@
 import { isLongText } from "@atscript/typescript/utils";
 
 /**
- * The exact kinds (since 0.1.209): `decimal` and `long` are text in JS — the
+ * The exact kinds: `decimal` and `long` are text in JS — the
  * engine's exact value, never a JS number — and engines compare, sort and
  * aggregate them by value. Browser-safe: no Node built-ins.
  */
@@ -19,9 +19,9 @@ const EXPONENT_RE = /^([+-]?)(\d+)(?:\.(\d*))?e([+-]?\d+)$/i;
 
 /**
  * A decimal as read from storage → its decimal string, never in exponent
- * notation (since 0.1.207): a string as it is, a number by `String()` (the
+ * notation: a string as it is, a number by `String()` (the
  * shortest text of that double), any other value — a bigint, an engine's
- * decimal object such as MongoDB's `Decimal128` (since 0.1.207) — by its
+ * decimal object such as MongoDB's `Decimal128` — by its
  * `toString()`; then exponent notation is written out: `5e-8` →
  * `"0.00000005"`, `Decimal128`'s `"0E-8"` → `"0.00000000"` (its scale
  * kept), `"1E+2"` → `"100"`. The digits are never otherwise changed: no
@@ -88,7 +88,6 @@ const INT64_MAX = 2n ** 63n - 1n;
  * leading zeros tolerated: `" +007 "` → `"7"`, `"-0"` → `"0"`), a safe-integer
  * number, a bigint, or an engine object whose `toString()` is one (MongoDB's
  * `Long`). A number beyond 2^53 is refused — it is no exact integer anymore.
- * @since 0.1.209
  */
 export function canonicalLong(value: unknown): string | undefined {
   switch (typeof value) {
@@ -130,7 +129,7 @@ const NUMERIC_TEXT_RE = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i;
 const MAX_EXPONENT = 6200;
 
 /**
- * The value identity of a decimal or long (since 0.1.209): its text with no
+ * The value identity of a decimal or long: its text with no
  * `+`, no leading zeros, no trailing fraction zeros, no trailing `.` and no
  * exponent, and `-0` as `"0"` — so two values are equal exactly when their
  * keys are (`"1.0"`, `"1.00"`, `1` and `1n` all key `"1"`). `undefined` for a
@@ -196,7 +195,7 @@ function compareMagnitude(a: string, b: string): number {
 }
 
 /**
- * Orders two decimals or longs by value (since 0.1.209): negative when `a <
+ * Orders two decimals or longs by value: negative when `a <
  * b`, `0` when equal (`"1.0"` and `"1.00"`), positive when `a > b`; `NaN` when
  * either is no number ({@link exactKey}). Exact at any length — no JS number
  * is involved.
@@ -215,7 +214,7 @@ export function compareExact(a: unknown, b: unknown): number {
 // ── core read / write steps ─────────────────────────────────────────────────
 
 /**
- * The core's read step of a decimal column (since 0.1.209): a string — the
+ * The core's read step of a decimal column: a string — the
  * engine's exact text — passes through untouched; an engine number, bigint
  * or decimal object becomes its text ({@link toDecimalString}).
  */
@@ -226,7 +225,7 @@ export function readDecimal(value: unknown): unknown {
 }
 
 /**
- * The core's read step of a long column (since 0.1.209): a string passes
+ * The core's read step of a long column: a string passes
  * through; an engine number, bigint or `Long` becomes its decimal text.
  */
 export function readLong(value: unknown): unknown {
@@ -234,7 +233,7 @@ export function readLong(value: unknown): unknown {
 }
 
 /**
- * The core's write / comparand step of a decimal column (since 0.1.209): a
+ * The core's write / comparand step of a decimal column: a
  * number or bigint becomes its decimal text ({@link toDecimalString}); a
  * string is written as given (no canonicalization) and any other value
  * (an operator payload such as `$exists: true`) passes through.
@@ -244,7 +243,7 @@ export function writeDecimal(value: unknown): unknown {
 }
 
 /**
- * The core's write / comparand step of a long column (since 0.1.209): a
+ * The core's write / comparand step of a long column: a
  * string, safe-integer number or bigint becomes its canonical text
  * ({@link canonicalLong}); anything else passes through unchanged.
  */
@@ -267,7 +266,7 @@ export const EXACT_STEPS: Readonly<
 /**
  * A `number` value read as engine text or a bigint — a NUMERIC / DECIMAL
  * column or aggregate (PostgreSQL, MySQL return those as text), an INTEGER
- * read with bigints (SQLite) — as its JS number (since 0.1.209); any other
+ * read with bigints (SQLite) — as its JS number; any other
  * value (a number, `null`, text that is no number) as it is.
  */
 export function numericToNumber(value: unknown): unknown {

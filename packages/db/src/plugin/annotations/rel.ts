@@ -102,7 +102,7 @@ function fkTarget(
  * its own `@db.rel.FK` checked over the fields of the type declaring it (a
  * base that is no table, or a table of its own) is a constraint of THIS
  * table too, so it is checked over this table's fields — reported on the
- * table's `@db.table` (since 0.1.194).
+ * table's `@db.table`.
  */
 export function inheritedForeignKeyProblems(
   owner: SemanticNode,
@@ -187,7 +187,7 @@ export const dbRelAnnotations: TAnnotationsTree = {
         }
 
         // F2: Field type must be a chain reference (`User.id`, or `User.id | null`
-        // since 0.1.165 — the same optional foreign key as `field?: User.id`)
+        // — the same optional foreign key as `field?: User.id`)
         const ref = fkChainRef(field.getDefinition());
         if (!ref) {
           errors.push({

@@ -31,10 +31,10 @@ const TIMESTAMP_TEXT = /^(\d{4,})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)(?:\.(\d{1,6
 
 /**
  * Parses TIMESTAMP (without time zone) to epoch milliseconds, reading the
- * wall time as UTC — the same instant whatever the process time zone (since
- * 0.1.151; it used to be the process's local time). Matches the MySQL
- * adapter's DATETIME reading. Sub-millisecond digits are truncated; other
- * forms (`infinity`, BC dates) keep the previous parse.
+ * wall time as UTC — the same instant whatever the process time zone.
+ * Matches the MySQL adapter's DATETIME reading. Sub-millisecond digits are
+ * truncated; other forms (`infinity`, BC dates) go through `new Date()`
+ * (kept as text when it cannot parse them).
  */
 export function parseTimestampUtc(val: string): number | string {
   const m = TIMESTAMP_TEXT.exec(val);
@@ -55,8 +55,8 @@ export function parseTimestampUtc(val: string): number | string {
 }
 
 /**
- * NUMERIC as its exact text (since 0.1.209; a JS number before, which rounded
- * past 15 significant digits): a `decimal` reads it as it is (`"12.50"` of a
+ * NUMERIC as its exact text (never a JS number, which rounds past 15
+ * significant digits): a `decimal` reads it as it is (`"12.50"` of a
  * `NUMERIC(10,2)`); a `number` stored as NUMERIC — and every aggregate alias /
  * view column holding numbers — is converted by the adapter.
  */
@@ -80,7 +80,7 @@ const INT8_OID = 20;
  *
  * - TIMESTAMPTZ → epoch milliseconds (number); TIMESTAMP → epoch ms of its
  *   wall time read as UTC (independent of the process time zone)
- * - NUMERIC → its exact text (since 0.1.209)
+ * - NUMERIC → its exact text
  * - INT8/BIGINT → number within the JS-safe range, its text beyond — counts
  *   and ids stay numbers, a `long` is exact
  */
@@ -144,8 +144,8 @@ function lostConnectionMessage(err: Error, where: string): string {
  * ```
  *
  * A broken pool connection (a terminated backend, failover, network reset) is
- * logged through `options.logger` instead of crashing the process (since
- * 0.1.154): idle clients of a pool the driver creates, and clients checked out
+ * logged through `options.logger` instead of crashing the process: idle
+ * clients of a pool the driver creates, and clients checked out
  * for a transaction. A pre-created `pg.Pool` is the caller's — attach your own
  * `pool.on('error', …)` listener, or an idle client's error crashes the process.
  *

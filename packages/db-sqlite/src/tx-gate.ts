@@ -37,7 +37,6 @@ export type SqliteAdapterOptions = Pick<
    * Read a managed view through an inline definition without the LEFT joins
    * the query does not need (default `true`) — see the views guide,
    * "Performance". `false` always reads the stored view by name.
-   * @since 0.1.153
    */
   viewJoinPruning?: boolean;
   /**
@@ -48,7 +47,6 @@ export type SqliteAdapterOptions = Pick<
    * not ship comes from a SQLite extension loaded through the driver's
    * `loadExtensions`. Words, digits, `_` and spaces only. Changing it rebuilds
    * the index on the next schema sync.
-   * @since 0.1.175
    */
   ftsTokenizers?: Partial<Record<TDbFulltextLanguage, string>>;
   /**
@@ -58,7 +56,6 @@ export type SqliteAdapterOptions = Pick<
    * index instead of scanning the term list. Integers 1–999, at most 31 of
    * them; order and duplicates do not matter. Changing it rebuilds the FTS5
    * tables on the next schema sync. Unset or `[]`: no prefix indexes.
-   * @since 0.1.175
    */
   ftsPrefix?: readonly number[];
 };

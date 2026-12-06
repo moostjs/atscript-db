@@ -39,7 +39,7 @@ export interface GetOneControlsDto {
     $actions?: boolean
 }
 
-// `/geo` (since 0.1.143 — validated like `/query`). `$center` / `$maxDistance` /
+// `/geo` (validated like `/query`). `$center` / `$maxDistance` /
 // `$minDistance` are parsed by the handler first (distances arrive as numbers).
 // Property order is the `crud.geo` control list order.
 export interface GeoControlsDto {
@@ -82,7 +82,7 @@ interface SortControlDto {
     [*]: 1 | -1
 }
 
-// NULL placement per `$sort` / `$rowOrder` key (URL suffix `$sort=-amount:last`; since 0.1.153)
+// NULL placement per `$sort` / `$rowOrder` key (URL suffix `$sort=-amount:last`)
 interface NullsControlDto {
     [*]: 'first' | 'last'
 }

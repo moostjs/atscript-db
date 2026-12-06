@@ -50,7 +50,7 @@ export function compareLeaves(a: unknown, b: unknown): number {
 
 /**
  * {@link compareLeaves} for an exact kind (a `decimal` / `long`, kept as its
- * text; since 0.1.209): two numbers order by value (`compareExact` — `"9"`
+ * text): two numbers order by value (`compareExact` — `"9"`
  * before `"10"`, at any number of digits); a value that is no number falls
  * back to {@link compareLeaves}.
  */
@@ -63,9 +63,9 @@ export function compareExactLeaves(a: unknown, b: unknown): number {
 /**
  * {@link compareLeaves} with a NULL placement: `'first'` / `'last'` put
  * `null`/`undefined` before / after every value, and `desc` reverses only the
- * comparison of two values (since 0.1.153). Without `nulls`, nil is the
+ * comparison of two values. Without `nulls`, nil is the
  * smallest value and `desc` reverses everything, as before. `compare` orders
- * two values ({@link compareExactLeaves} for an exact kind, since 0.1.209).
+ * two values ({@link compareExactLeaves} for an exact kind).
  */
 export function compareSortKey(
   a: unknown,
@@ -120,17 +120,17 @@ export { deletePath };
  * - `tieBreak`, when supplied, is the FINAL deterministic tie-break key for a
  *   TOTAL order, so rows with equal sort keys still order deterministically
  *   (the adapter instead appends its primary-key fields to `$sort`, compared
- *   by value like every other key — since 0.1.153). When ABSENT the
+ *   by value like every other key). When ABSENT the
  *   sort falls back to preserving input order among equal keys (via each row's
  *   original index), so a consumer with no primary key keeps insertion order.
- * - `topK` (since 0.1.151), when supplied, asks for only the first `topK` rows
+ * - `topK`, when supplied, asks for only the first `topK` rows
  *   of that order (e.g. `$skip + $limit`): a small one is selected in one pass
  *   instead of sorting everything. The rows returned are exactly the head of
  *   the full sort — same comparator, same stable tie handling.
- * - `nulls` (since 0.1.153) — the `$nulls` control: a `$sort` key with an
+ * - `nulls` — the `$nulls` control: a `$sort` key with an
  *   entry puts `null`/missing values `'first'` or `'last'` in either
  *   direction; a key without one keeps them smallest.
- * - `exactPaths` (since 0.1.209) — the sort keys holding an exact kind (a
+ * - `exactPaths` — the sort keys holding an exact kind (a
  *   `decimal` / `long`, kept as its text): ordered by value
  *   ({@link compareExactLeaves}), not as text.
  *

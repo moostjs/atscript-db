@@ -15,7 +15,7 @@ import { joinPath } from "./path-utils";
  * `items` of an array operator as an aggregation operand. Always a
  * `$literal`: the items are data, and an aggregation expression would read a
  * `$`-prefixed string in them as a field path — storing another field's
- * value, a secret one included, where the string was sent (since 0.1.180).
+ * value, a secret one included, where the string was sent.
  */
 const literal = (items: unknown[]): Document => ({ $literal: items });
 
@@ -269,7 +269,6 @@ export class CollectionPatcher {
    * The update half of {@link preparePatch}: the pipeline and its options,
    * without the `_id` filter — for a caller that targets the document by a
    * filter of its own (the adapter's patch paths).
-   * @since 0.1.215
    */
   public prepareUpdate(): { updateFilter: Document[]; updateOptions: UpdateOptions } {
     this.flattenPayload(this.payload);
@@ -389,8 +388,8 @@ export class CollectionPatcher {
       const childIsObject =
         typeof childValue === "object" && childValue !== null && !Array.isArray(childValue);
       const propIsJson = propType.metadata?.has("db.json");
-      // An array operator on an array of this object (since 0.1.180; before,
-      // the operator object itself was stored as the field's value)
+      // An array operator on an array of this object (applied, not stored as
+      // the field's value)
       const childFlatType = this.collection.flatMap.get(childKey);
       if (
         childIsObject &&
@@ -434,15 +433,14 @@ export class CollectionPatcher {
         : new Set<string>();
     const keys = keyProps.size > 0 ? [...keyProps] : [];
 
-    // `$replace` stands alone, as on the other adapters (since 0.1.180; before,
-    // the other operators were applied to the new array)
+    // `$replace` stands alone, as on the other adapters (the other operators
+    // are not applied to the new array)
     if (toReplace !== undefined) {
       this._replace(key, toReplace);
       return;
     }
     // The documented order, as the read-modify-write of the other adapters
-    // applies them: remove → update → upsert → insert (since 0.1.180; before,
-    // insert → upsert → update)
+    // applies them: remove → update → upsert → insert
     this._remove(key, toRemove, keys, flatType);
     this._update(key, toUpdate, keys);
     this._upsert(key, toUpsert, keys);
@@ -517,12 +515,11 @@ export class CollectionPatcher {
   /**
    * Key-less `$upsert` / unique `$insert`: each item is appended, as sent and
    * in the order sent, unless a stored element or an earlier item equals it.
-   * One rule for every item (since 0.1.182): an item that holds an object
+   * One rule for every item: an item that holds an object
    * equals whatever the order of the objects' properties, as on the other
-   * adapters — before, BSON equality, which follows stored property order,
-   * appended a re-ordered item next to the equal element; a scalar as BSON
-   * compares it, so an `ObjectId` never equals its hex string (see
-   * {@link itemForm}; before, it did when another item held an object).
+   * adapters (not BSON equality, which follows stored property order); a
+   * scalar as BSON compares it, so an `ObjectId` never equals its hex string
+   * (see {@link itemForm}).
    * Stored elements stay as they are.
    */
   private _appendAbsent(key: string, input: unknown[]): void {
@@ -545,8 +542,7 @@ export class CollectionPatcher {
   }
 
   /**
-   * `$insert` — what the read-modify-write of the other adapters does (since
-   * 0.1.180; before, a keyed or unique insert was an upsert / a set union):
+   * `$insert` — what the read-modify-write of the other adapters does:
    * - keyed  → append, skipping an item whose key is already stored
    * - unique → append, skipping an item equal to a stored one
    * - else   → append every item
@@ -573,9 +569,7 @@ export class CollectionPatcher {
   }
 
   /**
-   * `$upsert` — as on the other adapters (since 0.1.180; before, a keyed
-   * upsert moved the element to the end and a key-less one was a set union,
-   * which also dropped duplicates already stored):
+   * `$upsert` — as on the other adapters:
    * - keyed    → replace / merge into the element(s) of that key in place,
    *              or append when none has it
    * - key-less → append unless an equal element is stored
@@ -609,9 +603,8 @@ export class CollectionPatcher {
   /**
    * `$update`
    * - keyed       → map array and merge / replace matching element(s)
-   * - non-keyed   → nothing: there is no key to find an element by (since
-   *   0.1.180, as on every other adapter; before, the items were added to
-   *   the array as a set union)
+   * - non-keyed   → nothing: there is no key to find an element by (as on
+   *   every other adapter)
    */
   private _update(key: string, input: any[] | undefined, keys: string[]) {
     if (!input?.length || keys.length === 0) {
@@ -647,9 +640,7 @@ export class CollectionPatcher {
   /**
    * `$remove`
    * - keyed    → filter out any element whose key set matches a payload item
-   * - key-less → filter out every element equal to a payload item (since
-   *              0.1.180; before, a `$setDifference`, which also dropped
-   *              duplicates of the elements that stay)
+   * - key-less → filter out every element equal to a payload item
    */
   private _remove(
     key: string,
@@ -688,8 +679,8 @@ export class CollectionPatcher {
     } else {
       // An item without objects matches as BSON compares (`$in`); one that
       // holds objects whatever the order of their properties, as on the other
-      // adapters (since 0.1.182; before, BSON equality: an item sent in
-      // another property order removed nothing)
+      // adapters (not BSON equality, which would let an item sent in another
+      // property order remove nothing)
       const scalars = input.filter((item) => !holdsObject(item));
       const equal = distinctItems(input.filter(holdsObject)).map((item) =>
         equalsItem("$$el", item),
@@ -703,8 +694,8 @@ export class CollectionPatcher {
 /**
  * Whether a plain-object patch value replaces the stored object instead of
  * merging into it: a `@db.json` object, or a union of objects / `T | null`
- * whose member may switch (since 0.1.155); a `db.geoPoint` in its GeoJSON
- * storage form (since 0.1.209 — it may replace a stored coordinate pair). A
+ * whose member may switch; a `db.geoPoint` in its GeoJSON
+ * storage form (it may replace a stored coordinate pair). A
  * field the patcher cannot type (e.g. under a `@db.column` name) keeps the
  * merge.
  */
@@ -716,8 +707,8 @@ function replacesWhole(value: unknown, type: TAtscriptAnnotatedType | undefined)
 
 /**
  * A `db.geoPoint` as the adapter's formatter stores it — a GeoJSON Point:
- * one value, never an array patch (since 0.1.209; before, a patched point was
- * read as an operator object without operators, and nothing was written).
+ * one value, never an array patch (not an operator object without
+ * operators, which would write nothing).
  */
 function isGeoJsonPoint(value: unknown): boolean {
   return (

@@ -147,7 +147,7 @@ interface TReadPlan {
 
 /**
  * Extracts nav prop names from a query's `$with` array — mutable or readonly
- * (`as const`, since 0.1.165), object entries or the string shorthand.
+ * (`as const`), object entries or the string shorthand.
  * Returns `never` when `$with` is absent → all nav props stripped from response.
  */
 type ExtractWith<Q> = Q extends { controls: { $with: ReadonlyArray<infer E> } }
@@ -162,8 +162,8 @@ type ExtractWith<Q> = Q extends { controls: { $with: ReadonlyArray<infer E> } }
 type TopName<S extends string> = S extends `${infer H}.${string}` ? H : S;
 
 /**
- * The top-level field names a literal `$select` array of `Q` keeps (since
- * 0.1.207); `never` (no narrowing) for no `$select`, the object form, an empty
+ * The top-level field names a literal `$select` array of `Q` keeps;
+ * `never` (no narrowing) for no `$select`, the object form, an empty
  * array or a non-literal one (`string[]`).
  */
 type SelectNames<Q> = Q extends { controls: { $select: ReadonlyArray<infer E> } }
@@ -186,7 +186,7 @@ type BySelect<R, Q> = [SelectNames<Q>] extends [never]
  * Computes the response type for a query:
  * - Strips all nav props from the base DataType
  * - Adds back only the nav props requested via `$with`
- * - Keeps only the fields a literal `$select` array names (since 0.1.207; a
+ * - Keeps only the fields a literal `$select` array names (a
  *   dotted path keeps its top-level field whole)
  *
  * When no `$with` is provided, result is `Omit<DataType, keyof NavType>`.
@@ -216,7 +216,7 @@ export type DbResponse<Data, Nav, Q> = BySelect<
  * otherwise trips up every adapter author.
  *
  * For union types (e.g., from flattened `{...} | {...}` objects):
- * - `null` / `undefined` members are left out (since 0.1.155): `T | null`
+ * - `null` / `undefined` members are left out: `T | null`
  *   resolves to the design type of `T`
  * - If all other members resolve to the same type → returns that type (strong type)
  * - If members disagree → returns `'union'` (out of scope for type management)
@@ -248,12 +248,10 @@ export function resolveDesignType(fieldType: TAtscriptAnnotatedType): string {
  * The JS value of a `@db.default` literal (the `value` of a
  * `{ kind: "value" }` default) for a field of `designType`: the text itself
  * for a `string`, `decimal` or `long` field (a decimal and a long are strings
- * at runtime — `JSON.parse` would round a long beyond 2^53; since 0.1.209),
+ * at runtime — `JSON.parse` would round a long beyond 2^53),
  * otherwise the literal parsed as JSON (`"0"` → `0`, `"true"` → `true`,
  * `"[]"` → `[]`). A literal that is not valid JSON is returned as is, so the
  * validator reports it against the field.
- *
- * @since 0.1.170
  */
 export function parseDefaultLiteral(designType: string, literal: string): unknown {
   if (designType === "string" || designType === "decimal" || designType === "long") return literal;
@@ -354,7 +352,7 @@ function withGroupBy<Q extends AggregateQuery | NestedAggregateQuery>(query: Q):
   return { ...query, controls: { ...controls, $groupBy: [] } } as Q;
 }
 
-/** Whether `query` is a two-level aggregate (`controls.$from`, since 0.1.168). */
+/** Whether `query` is a two-level aggregate (`controls.$from`). */
 function isNestedAggregate(
   query: AggregateQuery | NestedAggregateQuery,
 ): query is NestedAggregateQuery {
@@ -362,7 +360,7 @@ function isNestedAggregate(
 }
 
 /**
- * Refuses `$rank: false` (since 0.1.175) on a read whose order IS its result —
+ * Refuses `$rank: false` on a read whose order IS its result —
  * `ordered` names it (`"vectorSearch results are similarity-ordered"`).
  */
 function refuseUnranked(controls: object | undefined, ordered: string): void {
@@ -396,7 +394,7 @@ function withInnerKeys(query: AggregateQuery): AggregateQuery {
  * compares it, or `undefined` when it cannot be a value of the field — the
  * identification then matches no row, on every adapter, without a read.
  *
- * The type of the field's column decides (since 0.1.194; `T | null` is a
+ * The type of the field's column decides (`T | null` is a
  * `T`, number literals a number — `resolveDesignType`):
  *
  * - a number takes what a filter on the field takes ({@link acceptsFilterValue}):
@@ -405,8 +403,8 @@ function withInnerKeys(query: AggregateQuery): AggregateQuery {
  *   and its sizes, `number.timestamp`, `@expect.int`, `@db.default.increment`
  *   / `@db.default.now`) whole numbers only (`'1.5'` is none);
  * - a `long` its canonical integer text (`canonicalLong`: integer text or a
- *   safe-integer number; since 0.1.209);
- * - a boolean exactly `true` / `false` (since 0.1.192);
+ *   safe-integer number);
+ * - a boolean exactly `true` / `false`;
  * - an object or array an object;
  * - anything else text, with the field's `@normalize.*` applied (like a
  *   filter's equality).
@@ -442,7 +440,7 @@ function keyPartValue(
 
 /**
  * A typed read's query `Q` with each control a keyword of {@link DbReadControls}: a
- * misspelled one fails to compile, beside valid ones too (since 0.1.213).
+ * misspelled one fails to compile, beside valid ones too.
  */
 type DbReadArg<Own, Nav extends Record<string, unknown>, Q> = Q &
   ValidControls<DbReadControls<Own, Nav>, Q>;
@@ -458,7 +456,7 @@ type DbReadArg<Own, Nav extends Record<string, unknown>, Q> = Q &
 export class AtscriptDbReadable<
   T extends TAtscriptAnnotatedType = TAtscriptAnnotatedType,
   DataType = TAtscriptDataType<T>,
-  // Optional columns read back / filter as `null` too (since 0.1.128).
+  // Optional columns read back / filter as `null` too.
   _FlatType = NullableOptional<FlatOf<T>>,
   A extends BaseDbAdapter = BaseDbAdapter,
   IdType = PrimaryKeyOf<T>,
@@ -641,7 +639,6 @@ export class AtscriptDbReadable<
    * related table's physical names.
    *
    * @internal Adapter-facing surface; not part of the consumer API.
-   * @since 0.1.147
    */
   public _translateForAdapter(query: Uniquery): ReturnType<FieldMappingStrategy["translateQuery"]> {
     this._ensureBuilt();
@@ -655,7 +652,7 @@ export class AtscriptDbReadable<
   /**
    * `query` with a `$select` naming a `@db.compute.host` field planned by
    * {@link planHostSelect}: the host fields removed, their inputs added — a
-   * host field never reaches the adapter (since 0.1.205). Any other
+   * host field never reaches the adapter. Any other
    * `$select` is kept as written; the db layer never fills nor strips.
    */
   private _withHostSelect(query: Uniquery): Uniquery {
@@ -684,7 +681,6 @@ export class AtscriptDbReadable<
    * `controls` are the logical read controls the rows were read with.
    *
    * @internal Adapter-facing surface; not part of the consumer API.
-   * @since 0.1.147
    */
   public async _rowsFromAdapter(
     rows: Record<string, unknown>[],
@@ -702,7 +698,6 @@ export class AtscriptDbReadable<
    * `resolveWithInRead`. `path` is the navigation chain above (messages).
    *
    * @internal Core wiring of in-read relations; not consumer API.
-   * @since 0.1.196
    */
   public _resolveWithInRead(withRelations: WithRelation[], path: string): TInReadPlan {
     this._ensureBuilt();
@@ -715,7 +710,6 @@ export class AtscriptDbReadable<
    * table's own `_rowsFromInRead` and attached to the logical rows.
    *
    * @internal Core wiring of in-read relations; not consumer API.
-   * @since 0.1.196
    */
   public async _rowsFromInRead(
     rows: Record<string, unknown>[],
@@ -820,7 +814,6 @@ export class AtscriptDbReadable<
    * how a `@db.rel.from` / `@db.rel.via` relation finds its foreign key: the
    * readable's own name; a managed view's, its entry table's (the relations
    * of a view are the ones it inherits from its entry).
-   * @since 0.1.205
    */
   public get relationTableName(): string {
     return this.tableName;
@@ -861,7 +854,6 @@ export class AtscriptDbReadable<
    * Physical column lists that must be unique: the primary key (when declared)
    * followed by every unique index and every adapter-contributed unique field / key. Used by
    * conflict-ignoring inserts and view read pruning.
-   * @since 0.1.148
    */
   public get uniqueKeySets(): string[][] {
     this._ensureBuilt();
@@ -908,7 +900,7 @@ export class AtscriptDbReadable<
 
   /**
    * The {@link identifications} an id may resolve through when fields are
-   * hidden per request (since 0.1.134): a unique index with a field that
+   * hidden per request: a unique index with a field that
    * fails `isFieldVisible` is dropped, as if it did not exist. Primary-key,
    * `preferredId` and `@meta.id` fields always count as visible. Without a
    * predicate, every identification.
@@ -972,7 +964,7 @@ export class AtscriptDbReadable<
 
   /**
    * Whether the version column holds a token the store issues
-   * (`@db.column.version.token`, since 0.1.196) rather than a counter: the
+   * (`@db.column.version.token`) rather than a counter: the
    * adapter fills it, moves it on every write and compares `expectedVersion`
    * (a string) by equality — see `BaseDbAdapter.supportsVersionTokens()`.
    *
@@ -984,7 +976,7 @@ export class AtscriptDbReadable<
   }
 
   /**
-   * Physical column names of the `@db.onUpdate.inc` fields (since 0.1.162):
+   * Physical column names of the `@db.onUpdate.inc` fields:
    * adapters add `col = col + 1` to every replace. Empty when there are none.
    *
    * @internal Adapter-facing surface; not part of the consumer API.
@@ -998,7 +990,7 @@ export class AtscriptDbReadable<
 
   /**
    * Physical column names of the insert-only fields (`number.timestamp.created`,
-   * since 0.1.165; `@db.writable.create`, since 0.1.213): a full replace
+   * `@db.writable.create`): a full replace
    * keeps their stored values. Empty when there are none.
    *
    * @internal Adapter-facing surface; not part of the consumer API.
@@ -1020,7 +1012,6 @@ export class AtscriptDbReadable<
    * whose direct children are all exempt. A patch that writes only these (and
    * no `$cas`) does not bump the version column. Empty when the table has no
    * `@db.column.version`.
-   * @since 0.1.150
    */
   public get versionExemptFields(): ReadonlySet<string> {
     this._ensureBuilt();
@@ -1065,7 +1056,7 @@ export class AtscriptDbReadable<
   /**
    * The view's `@db.compute.host` fields → the fields each reads (its
    * inputs; empty for a bare marker). No column: the host serving the view
-   * fills them after the read — see `planHostSelect`. Since 0.1.205.
+   * fills them after the read — see `planHostSelect`.
    */
   public get hostComputedFields(): ReadonlyMap<string, readonly string[]> {
     this._ensureBuilt();
@@ -1074,7 +1065,7 @@ export class AtscriptDbReadable<
 
   /**
    * `@db.column.derived` fields (logical name → what they read) — computed
-   * from a JSON leaf of the same row, never written. Since 0.1.141.
+   * from a JSON leaf of the same row, never written.
    */
   public get derivedFields(): ReadonlyMap<string, TDerivedColumn> {
     this._ensureBuilt();
@@ -1117,8 +1108,6 @@ export class AtscriptDbReadable<
    * relation's alias when it has one, else by the target table. `undefined`
    * for an unknown name, a `@db.rel.from` / `@db.rel.via` relation (their key
    * lives on the other table) or a TO relation without a matching FK.
-   *
-   * @since 0.1.143
    */
   public foreignKeyOf(relationName: string): TDbForeignKey | undefined {
     const relation = this.relations.get(relationName);
@@ -1133,8 +1122,6 @@ export class AtscriptDbReadable<
    * filter or sort, so a permission layer treats it atomically (visible whole
    * or not at all). Navigation fields excluded; empty on document adapters
    * (they store nested values natively).
-   *
-   * @since 0.1.143
    */
   public get jsonParents(): ReadonlySet<string> {
     this._ensureBuilt();
@@ -1163,7 +1150,6 @@ export class AtscriptDbReadable<
   /**
    * Physical column (or document path) of a logical field path —
    * `@db.column` renames and flattening applied.
-   * @since 0.1.147
    */
   public physicalPath(logical: string): string {
     this._ensureBuilt();
@@ -1203,18 +1189,18 @@ export class AtscriptDbReadable<
   /**
    * Translates a read query for the adapter. A `$select` that leaves out a
    * key a `$with` relation joins on — a TO relation's foreign key, the key a
-   * FROM / VIA relation is looked up by — is widened with it for the read
-   * (since 0.1.143), and {@link _finishRead} strips it again once the
+   * FROM / VIA relation is looked up by — is widened with it for the read,
+   * and {@link _finishRead} strips it again once the
    * relations are loaded: the joined object never reads `null` just because
    * its key was not selected. A `$select` naming a `@db.compute.host` field
-   * is planned first ({@link _withHostSelect}, since 0.1.205).
+   * is planned first ({@link _withHostSelect}).
    */
   private _translateRead(query: Uniquery | undefined): TReadPlan {
     let readQuery = this._withHostSelect((query ?? {}) as Uniquery);
     let controls = readQuery.controls as UniqueryControls | undefined;
     let withRelations = controls?.$with as WithRelation[] | undefined;
     if (withRelations?.length) {
-      // `$with: ["a.b"]` → `a($with=b)` (since 0.1.165; before, it was skipped).
+      // `$with: ["a.b"]` → `a($with=b)`.
       const nested = nestDottedWith(withRelations);
       if (nested !== withRelations) {
         withRelations = nested;
@@ -1309,7 +1295,7 @@ export class AtscriptDbReadable<
 
   private _nullsCache?: NullsSource;
 
-  /** NULL-placement resolution for this table (`$nulls`, `@db.sort.nulls`; since 0.1.153). */
+  /** NULL-placement resolution for this table (`$nulls`, `@db.sort.nulls`). */
   private get _nulls(): NullsSource {
     return (this._nullsCache ??= new NullsSource({
       meta: this._meta,
@@ -1320,7 +1306,7 @@ export class AtscriptDbReadable<
   }
 
   /**
-   * `$sort` with the primary-key tie-breaker appended (since 0.1.153), or
+   * `$sort` with the primary-key tie-breaker appended, or
    * `undefined` when the read keeps its `$sort` as written. Rows that tie on
    * every `$sort` key otherwise come back in an engine-chosen order that can
    * differ between two reads, so offset pages overlap or skip rows. The
@@ -1473,7 +1459,6 @@ export class AtscriptDbReadable<
    * The descriptors schema sync manages as columns: non-ignored, and on
    * nested-object adapters without the `@db.column.derived` fields (they store
    * nothing there). See `TableMetadata.columnDescriptors`.
-   * @since 0.1.141
    */
   public get columnDescriptors(): readonly TDbFieldMeta[] {
     this._ensureBuilt();
@@ -1484,7 +1469,6 @@ export class AtscriptDbReadable<
    * The columns that hold a value of their own (non-ignored, not derived) —
    * what a table recreation copies and a full replace assigns. See
    * `TableMetadata.storedDescriptors`.
-   * @since 0.1.141
    */
   public get storedDescriptors(): readonly TDbFieldMeta[] {
     this._ensureBuilt();
@@ -1492,7 +1476,7 @@ export class AtscriptDbReadable<
   }
 
   /**
-   * The target table of the navigation relation `navField` (since 0.1.134),
+   * The target table of the navigation relation `navField`,
    * resolved through the table resolver this readable was built with (the
    * `DbSpace`'s). `undefined` when `navField` is not a relation of this table
    * or no resolver is available (a table constructed without a `DbSpace`).
@@ -1515,7 +1499,7 @@ export class AtscriptDbReadable<
   /**
    * Resolves whether `path` references a real field — directly via `flatMap`
    * or through a nav relation by recursing into the target table: a table's
-   * flatten stops at its navigation properties (since 0.1.198), so
+   * flatten stops at its navigation properties, so
    * `author.name` is the `name` of the table `author` leads to (wired by a
    * `DbSpace`; without a table resolver a path below a nav is `false`). A
    * path may cross the same relation any number of times
@@ -1552,8 +1536,8 @@ export class AtscriptDbReadable<
   // ── Read operations ────────────────────────────────────────────────────────
 
   /**
-   * The row lock a `findOne` / `findMany` asked for (`opts.lock`, since
-   * 0.1.162), validated — `undefined` when none was asked for.
+   * The row lock a `findOne` / `findMany` asked for (`opts.lock`),
+   * validated — `undefined` when none was asked for.
    *
    * @throws DbError `INVALID_QUERY` — bad `lock` / `wait` value, a view, a
    *   grouped / aggregate / `$count` read, or no `withTransaction` scope of
@@ -1606,7 +1590,7 @@ export class AtscriptDbReadable<
    * The return type automatically excludes nav props unless they are
    * explicitly requested via `$with`.
    *
-   * `opts.lock` (since 0.1.162) makes it a locking read — see
+   * `opts.lock` makes it a locking read — see
    * {@link TReadLockOptions}:
    *
    * ```typescript
@@ -1648,7 +1632,7 @@ export class AtscriptDbReadable<
    * The return type automatically excludes nav props unless they are
    * explicitly requested via `$with`.
    *
-   * `opts.lock` (since 0.1.162) makes it a locking read — see
+   * `opts.lock` makes it a locking read — see
    * {@link TReadLockOptions}. Sort by the primary key when locking several
    * rows, so concurrent transactions take the locks in the same order.
    */
@@ -1674,7 +1658,6 @@ export class AtscriptDbReadable<
    * read rows to keep before their own `$with` relations load.
    *
    * @internal Relation-loader surface; not part of the consumer API.
-   * @since 0.1.147
    */
   public async _findManyForRelation(
     query: Uniquery,
@@ -1731,7 +1714,7 @@ export class AtscriptDbReadable<
    * - the controls: only aggregate controls (`$groupBy`, `$select`,
    *   `$having`, `$sort`, `$nulls`, `$rowOrder`, `$skip`, `$limit`, `$count`,
    *   `$search`, `$index`, `$from`; `$with` only empty) — anything else is
-   *   `INVALID_QUERY` (since 0.1.168)
+   *   `INVALID_QUERY`
    * - `$select` computed entries and calendar buckets (the shared normalizer,
    *   `normalizeComputedSelect`: shapes, unit, zone, alias, grouping)
    * - Plain fields in $select are a subset of $groupBy
@@ -1740,20 +1723,20 @@ export class AtscriptDbReadable<
    *   a `countDistinct` field — each of a field list — may also be a dimension)
    * - conditional aggregates (`$where`) and `countDistinct` field lists: the
    *   adapter's `supportsConditionalAggregates()` / `supportsDistinctFieldLists()`,
-   *   and a condition's fields pass the same rules as the filter's (since 0.1.168)
+   *   and a condition's fields pass the same rules as the filter's
    * - the path guard (a bucket source must pass `bucketSourceVerdict` —
    *   timestamp type, no JSON ancestor, a dimension in strict mode, an
    *   adapter with calendar buckets), the adapter's aggregate functions
    *   (`AGG_FN_NOT_SUPPORTED`) and calendar-bucket units
    *   (`BUCKET_NOT_SUPPORTED`)
    *
-   * A query with `controls.$from` is a two-level aggregate (since 0.1.168):
+   * A query with `controls.$from` is a two-level aggregate:
    * the inner level is validated as a standalone grouped query over the
    * filter, then uniqu's `resolveNested` resolves both levels; the outer
    * level reads inner columns only. Needs `supportsNestedAggregates()`
    * (`AGG_NESTED_NOT_SUPPORTED`).
    *
-   * Typed since 0.1.207 (like the db-client's): the filter by the table's
+   * Typed (like the db-client's): the filter by the table's
    * fields, the controls by `AggregateCheck`, the rows by `AggregateRows`. An
    * untyped table accepts any field; a query built at runtime is passed with a
    * cast (`query as never`) and answers plain rows.
@@ -1788,7 +1771,7 @@ export class AtscriptDbReadable<
     const { computed } = checked;
     const { $select } = query.controls;
 
-    // NULL placement of `$sort` / `$rowOrder` keys (since 0.1.153)
+    // NULL placement of `$sort` / `$rowOrder` keys
     const ordered = this._aggregateNulls(query, computed.rowOrder);
 
     // Translate and delegate
@@ -1801,8 +1784,8 @@ export class AtscriptDbReadable<
     );
     const results = await this.adapter.aggregate(dbQuery);
 
-    // Aggregate rows take the same reverse path as regular rows (since
-    // 0.1.128): physical → logical names, fromStorage formatters, boolean /
+    // Aggregate rows take the same reverse path as regular rows:
+    // physical → logical names, fromStorage formatters, boolean /
     // decimal / JSON coercion of grouped columns, and a flattened leaf
     // (`stats__views`) nests as `{ stats: { views } }`. Keys that are not
     // columns — aggregate aliases such as `total` or `count_star`, calendar
@@ -1811,7 +1794,7 @@ export class AtscriptDbReadable<
     // value, never formatted as that column. Rows an adapter already returns
     // nested (MongoDB) pass through unchanged. A grouped derived field on a
     // document adapter is filled from its source path (the grouped dimension)
-    // and the source pruned (since 0.1.141).
+    // and the source pruned.
     return this._fromAggregateRead(
       results,
       query.controls,
@@ -1964,7 +1947,7 @@ export class AtscriptDbReadable<
   }
 
   /**
-   * A two-level aggregate (`controls.$from`, since 0.1.168) — see
+   * A two-level aggregate (`controls.$from`) — see
    * {@link aggregate}. Order: the shape of both levels (uniqu's
    * `resolveNested` without schema answers), the inner level as a standalone
    * grouped query (capabilities, encryption, strict mode — the gate a hidden
@@ -2066,8 +2049,8 @@ export class AtscriptDbReadable<
   }
 
   /**
-   * What each computed alias of `select` holds ({@link aliasKinds}, since
-   * 0.1.209) — its value is coerced by it on read: a `number` alias to a JS
+   * What each computed alias of `select` holds ({@link aliasKinds})
+   * — its value is coerced by it on read: a `number` alias to a JS
    * number (engines may return numeric text or a bigint), a `decimal` /
    * `long` alias to its text, a `boolean` alias to a boolean. `kindOf` names
    * what a source holds (a table field; an inner column at the outer level
@@ -2095,7 +2078,7 @@ export class AtscriptDbReadable<
 
   /**
    * The filter operators the adapter executes on a field, `undefined` for no
-   * restriction (proxies adapter capability). @since 0.1.196
+   * restriction (proxies adapter capability).
    */
   public filterOps(fd: TDbFieldMeta): readonly (ComparisonOp | "$geoWithin")[] | undefined {
     return this.adapter.filterOps(fd);
@@ -2106,27 +2089,27 @@ export class AtscriptDbReadable<
     return this.adapter.calendarBucketUnits();
   }
 
-  /** Whether the adapter renders aggregate arithmetic (proxies adapter capability). @since 0.1.148 */
+  /** Whether the adapter renders aggregate arithmetic (proxies adapter capability). */
   public supportsAggregateExpressions(): boolean {
     return this.adapter.supportsAggregateExpressions();
   }
 
-  /** Whether the adapter renders conditional aggregates (`$where`; proxies adapter capability). @since 0.1.168 */
+  /** Whether the adapter renders conditional aggregates (`$where`; proxies adapter capability). */
   public supportsConditionalAggregates(): boolean {
     return this.adapter.supportsConditionalAggregates();
   }
 
-  /** Whether the adapter renders `countDistinct` over a field list (proxies adapter capability). @since 0.1.168 */
+  /** Whether the adapter renders `countDistinct` over a field list (proxies adapter capability). */
   public supportsDistinctFieldLists(): boolean {
     return this.adapter.supportsDistinctFieldLists();
   }
 
-  /** Whether the adapter runs two-level aggregates (`$from`; proxies adapter capability). @since 0.1.168 */
+  /** Whether the adapter runs two-level aggregates (`$from`; proxies adapter capability). */
   public supportsNestedAggregates(): boolean {
     return this.adapter.supportsNestedAggregates();
   }
 
-  /** Aggregate functions the adapter renders (proxies adapter capability). @since 0.1.136 */
+  /** Aggregate functions the adapter renders (proxies adapter capability). */
   public aggregateFns(): ReadonlySet<AggregateFn> {
     return this.adapter.aggregateFns();
   }
@@ -2134,7 +2117,6 @@ export class AtscriptDbReadable<
   /**
    * Whether the adapter honours a requested NULL placement (`$nulls`,
    * `@db.sort.nulls`) — proxies adapter capability.
-   * @since 0.1.153
    */
   public supportsNullsPlacement(): boolean {
     return this.adapter.supportsNullsPlacement();
@@ -2196,8 +2178,8 @@ export class AtscriptDbReadable<
 
   /**
    * Vector similarity search with query translation and result reconstruction.
-   * Rows come closest first; each carries a computed `$score` (since
-   * 0.1.183): higher = closer, on the threshold's scale (`$threshold` /
+   * Rows come closest first; each carries a computed `$score`:
+   * higher = closer, on the threshold's scale (`$threshold` /
    * `@db.search.vector.threshold`), so every returned row has
    * `$score >= threshold`. Returned under any `$select`.
    *
@@ -2256,10 +2238,10 @@ export class AtscriptDbReadable<
   }
 
   /**
-   * {@link _guardQuery} for a vector search, which also refuses `$rank: false`
-   * (since 0.1.175): the nearest rows ARE the result, so there is no unranked
-   * vector search; and a `$threshold` that is not a finite number (since
-   * 0.1.183 — HTTP `$threshold=abc` arrives as `NaN`).
+   * {@link _guardQuery} for a vector search, which also refuses `$rank: false`:
+   * the nearest rows ARE the result, so there is no unranked
+   * vector search; and a `$threshold` that is not a finite number
+   * (HTTP `$threshold=abc` arrives as `NaN`).
    */
   private _guardVectorQuery(query: Uniquery | undefined): void {
     refuseUnranked(query?.controls, "vectorSearch results are similarity-ordered");
@@ -2434,7 +2416,7 @@ export class AtscriptDbReadable<
    * or single-field unique index.
    * The return type excludes nav props unless `$with` is provided in controls.
    *
-   * The id addresses exactly ONE row, primary key first (since 0.1.143) —
+   * The id addresses exactly ONE row, primary key first —
    * see {@link resolveRowFilter}: when a scalar id equals one row's primary
    * key and another row's unique key, the primary-key row is returned.
    *
@@ -2445,7 +2427,7 @@ export class AtscriptDbReadable<
    * // With relations — only requested nav props appear
    * const user = await table.findById('123', { controls: { $with: [{ name: 'posts' }] } })
    *
-   * // Locking read inside a transaction (since 0.1.162) — see TReadLockOptions
+   * // Locking read inside a transaction — see TReadLockOptions
    * const user = await table.findById('123', { lock: 'update' })
    * ```
    */
@@ -2471,14 +2453,12 @@ export class AtscriptDbReadable<
    * must also match `opts.scope` (an out-of-scope row answers `null` like a
    * missing one).
    *
-   * `opts.lock` / `opts.wait` (since 0.1.162) lock the row found — see
+   * `opts.lock` / `opts.wait` lock the row found — see
    * {@link TReadLockOptions}. The id is then resolved to its one row first
    * (an unlocked read, exactly like {@link resolveRowFilter}) and that row is
    * read with the lock: with `wait: 'skipLocked'` a row another transaction
    * holds answers `null` — never a lower-precedence identification naming a
    * different row.
-   *
-   * @since 0.1.143
    */
   public async findOneByRow<
     Q extends { controls?: UniqueryControls<OwnProps, NavType> } = Record<string, never>,
@@ -2514,7 +2494,7 @@ export class AtscriptDbReadable<
    * same identifications as {@link findById}. Public so callers can
    * AND-combine the id-filter with a row-level read overlay before issuing
    * `findOne` (avoiding the existence leak that `findById` would cause).
-   * `opts.isFieldVisible` (since 0.1.134) drops unique indexes over hidden
+   * `opts.isFieldVisible` drops unique indexes over hidden
    * fields — see {@link identificationsVisibleTo}.
    *
    * The result is a plain `$or` over every identification the id is
@@ -2529,7 +2509,7 @@ export class AtscriptDbReadable<
 
   /**
    * Resolve an id value (scalar or object) into a filter that matches exactly
-   * ONE row, deterministically and primary key first (since 0.1.143):
+   * ONE row, deterministically and primary key first:
    *
    * - an id that yields a single identification (e.g. a numeric PK with no
    *   type-compatible unique key) resolves to it without a read;
@@ -2777,7 +2757,7 @@ export class AtscriptDbReadable<
    * Loads `$with` relations onto rows already read (in place). Used by
    * adapters for nested `$with` delegation.
    *
-   * Refused (`NOT_SUPPORTED`, since 0.1.196) on a table whose adapter reads
+   * Refused (`NOT_SUPPORTED`) on a table whose adapter reads
    * relations inside the read (`supportsWithInRead()`): request them with
    * `$with` on the read instead.
    */

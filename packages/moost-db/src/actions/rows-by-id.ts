@@ -263,8 +263,8 @@ export function requiredFieldsOf(opts: unknown): readonly string[] {
 
 /**
  * Id columns (`preferredId`, else the primary key) plus `requiredFields` —
- * minus any `isVisible` hides (since 0.1.143; `hasField`, and a derived
- * field over a hidden source): a hidden column is never loaded, so a
+ * minus any `isVisible` hides (`hasField`, and a derived field over a
+ * hidden source): a hidden column is never loaded, so a
  * `disabled` predicate sees it as `undefined`. What an action's gate loads.
  */
 export function actionRowFields(

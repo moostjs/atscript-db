@@ -18,7 +18,6 @@ import type { TViewColumnMapping } from "./db-view";
 /**
  * One read variant of a managed view with the left joins its query does not
  * need removed — see `AtscriptDbView.readPlan`.
- * @since 0.1.153
  */
 export interface TViewReadPlan {
   /** The view plan without the dropped joins (entry table and view filter unchanged). */
@@ -57,7 +56,6 @@ export interface TViewPrunerHost {
 
 /**
  * What {@link rowPreservingProblems} reads beyond the pruner's host.
- * @since 0.1.205
  */
 export interface TRowPreservingHost extends TViewPrunerHost {
   /** The view's primary-key fields. */
@@ -122,8 +120,8 @@ function literalMatches(value: unknown, designType: string): boolean {
  *   Other conjuncts only narrow the match.
  *
  * Never for an inner join (it filters), a target that is a view without a
- * known key — a grouped managed view's key is its GROUP BY columns (since
- * 0.1.205), any other view's uniqueness is unknown — or a predicate with
+ * known key — a grouped managed view's key is its GROUP BY columns,
+ * any other view's uniqueness is unknown — or a predicate with
  * `$or` / `$not`. On a document store every pinned key field must also be
  * required: a unique index over an optional field is partial there, and a
  * missing value would match many.
@@ -186,7 +184,6 @@ function atMostOneMatch(host: TViewPrunerHost, join: TViewJoin): boolean {
  *
  * Computed columns, JSON leaves and first-row joins are fine. An external
  * view is the caller's to refuse (it has no plan).
- * @since 0.1.205
  */
 export function rowPreservingProblems(host: TRowPreservingHost): string[] {
   const plan = host.viewPlan;
@@ -326,7 +323,6 @@ function prunerState(host: TViewPrunerHost): TPrunerState | undefined {
 
 /**
  * The read planner of one managed view: memoised per dropped-join set.
- * @since 0.1.153
  */
 export class ViewReadPlanner {
   private _state?: TPrunerState | null;

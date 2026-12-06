@@ -39,7 +39,6 @@ export interface TDbSpaceOptions {
    * Pass the resource the space does not own by itself, e.g.
    * `() => driver.close()`. The `createAdapter` helpers of the adapter
    * packages set it to close the driver they built.
-   * @since 0.1.148
    */
   onClose?: () => void | Promise<void>;
   /**
@@ -48,14 +47,13 @@ export interface TDbSpaceOptions {
    * `"strip"` (default) drops it and writes the rest (a create-only column
    * keeps its stored value); `"reject"` refuses the write with
    * `DbError("FIELD_NOT_WRITABLE")`, one entry per field (moost-db: 400).
-   * @since 0.1.213
    */
   unwritable?: "strip" | "reject";
 }
 
 /**
  * A `@db.alias` type only names a join scope inside a view definition — it
- * is never a table or view of its own (since 0.1.141).
+ * is never a table or view of its own.
  */
 function assertNotAlias(type: TAtscriptAnnotatedType): void {
   const target = aliasTargetOf(type);
@@ -101,7 +99,7 @@ export class DbSpace implements AsyncDisposable {
 
   /**
    * Per-table-name memo of {@link _getCascadeTargets} / {@link _getFkLookupTarget}
-   * (since 0.1.151) — both scan every table; cleared whenever a table is added.
+   * — both scan every table; cleared whenever a table is added.
    */
   private _cascadeTargets = new Map<string, TCascadeTarget[]>();
   private _fkLookupTargets = new Map<string, TFkLookupTarget | undefined>();
@@ -205,8 +203,8 @@ export class DbSpace implements AsyncDisposable {
   /**
    * Returns the view for the given annotated type.
    * Creates the view + adapter on first access, caches for subsequent calls.
-   * On an adapter without native views (`supportsNativeViews()`, since
-   * 0.1.205) a managed view reads through its entry table; one that is not a
+   * On an adapter without native views (`supportsNativeViews()`) a
+   * managed view reads through its entry table; one that is not a
    * projection view (`AtscriptDbView.readThroughProblems`) throws, every call.
    * So does a `@db.view.writable` view whose rows are not 1:1 with its entry
    * table's (`AtscriptDbView.writableRefusal`).
@@ -277,7 +275,7 @@ export class DbSpace implements AsyncDisposable {
 
   /**
    * Drops a view by name. Used by schema sync to remove views no longer in the schema.
-   * `schema` — the view's `@db.schema`, when it declares one (since 0.1.205).
+   * `schema` — the view's `@db.schema`, when it declares one.
    * See `BaseDbAdapter.dropViewByName` for an adapter that does not support it.
    */
   async dropViewByName(viewName: string, schema?: string): Promise<void> {
@@ -288,7 +286,6 @@ export class DbSpace implements AsyncDisposable {
   /**
    * Drops a group of mutually referencing tables as one operation.
    * Used by schema sync to remove a foreign-key cycle no longer in the schema.
-   * @since 0.1.128
    */
   async dropTablesByName(
     tableNames: string[],
@@ -302,7 +299,6 @@ export class DbSpace implements AsyncDisposable {
    * Live foreign keys referencing `tableName`, or `undefined` when the
    * adapter cannot introspect them. Used by schema sync for drop ordering
    * and surviving-reference checks of tables without a registered readable.
-   * @since 0.1.128
    */
   async getReferencingForeignKeys(
     tableName: string,
@@ -318,7 +314,6 @@ export class DbSpace implements AsyncDisposable {
    * the connection's default — or `undefined` when the adapter cannot tell
    * (no `getObjectKind`). Used by schema sync for view sources and FK targets
    * outside the inventory.
-   * @since 0.1.205
    */
   async objectExists(name: string, schema?: string): Promise<boolean | undefined> {
     this._assertOpen();
@@ -349,7 +344,7 @@ export class DbSpace implements AsyncDisposable {
     return adapter;
   }
 
-  /** `true` once {@link close} was called. @since 0.1.148 */
+  /** `true` once {@link close} was called. */
   get closed(): boolean {
     return this._closing !== undefined;
   }
@@ -368,7 +363,6 @@ export class DbSpace implements AsyncDisposable {
    * It does not cancel or drain in-flight queries: call it after the server
    * stopped accepting requests. After close, `get*` and operations on existing
    * table/view handles throw `DbError("SPACE_CLOSED")`.
-   * @since 0.1.148
    */
   close(): Promise<void> {
     return (this._closing ??= this._doClose());
@@ -400,7 +394,6 @@ export class DbSpace implements AsyncDisposable {
    * references. For adapters whose column types depend on it (MySQL makes a
    * referenced string a `VARCHAR`): schema sync registers every type it syncs
    * before it maps any of them.
-   * @since 0.1.170
    */
   getReferencedFields(tableName: string, schema?: string): ReadonlySet<string> {
     this._referencedFields ??= this._scanReferencedFields();

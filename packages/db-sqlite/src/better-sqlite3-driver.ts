@@ -10,7 +10,6 @@ export interface TBetterSqlite3DriverOptions extends Record<string, unknown> {
    * Max prepared statements kept per connection (least-recently-used evicted).
    * `run` / `all` / `get` reuse the statement prepared for the same SQL text
    * instead of preparing it on every call. Default: 256; `0` disables the cache.
-   * @since 0.1.151
    */
   statementCacheSize?: number;
 }
@@ -121,8 +120,8 @@ export class BetterSqlite3Driver implements TSqliteDriver {
   }
 
   /**
-   * {@link _prepare}, with `safeIntegers` set as `opts.bigInts` asks (since
-   * 0.1.209) — toggled only when it differs from the statement's state.
+   * {@link _prepare}, with `safeIntegers` set as `opts.bigInts` asks —
+   * toggled only when it differs from the statement's state.
    */
   private _statement(sql: string, opts: TSqliteStatementOptions | undefined): TStatement {
     const stmt = this._prepare(sql);

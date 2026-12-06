@@ -5,7 +5,6 @@ import { SERVER_STAMPED_ON_UPDATE_KEYS, WRITABLE_KEYS } from "./server-stamped";
  * The rules the compiler plugin and the runtime share about entities and
  * `@db.column.derived` fields — one dependency-free list each, so a
  * compile-time diagnostic and its runtime mirror can never disagree.
- * @since 0.1.141
  */
 
 /** The annotations that make a declaration a DB entity: a table, or a managed / external view. */

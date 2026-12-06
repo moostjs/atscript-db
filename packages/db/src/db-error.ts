@@ -15,7 +15,7 @@ export type DbErrorCode =
    * nested insert goes through a relation linked by an update-only foreign key
    * (any space, at the relation's path). One entry per field, at its path,
    * with `params` `{ field, write }` (`write`: `"insert"` or `"update"`).
-   * moost-db: 400. @since 0.1.213
+   * moost-db: 400.
    */
   | "FIELD_NOT_WRITABLE"
   | "CAS_EXHAUSTED"
@@ -40,28 +40,28 @@ export type DbErrorCode =
   /** The engine cannot resolve the bucket's time zone — a store-configuration condition (moost-db: 501). */
   | "BUCKET_TZ_UNAVAILABLE"
   // ── Aggregate functions ($select `{ $fn, $field }`) ──
-  /** A known aggregate function the adapter's `aggregateFns()` lacks (moost-db: 400). @since 0.1.136 */
+  /** A known aggregate function the adapter's `aggregateFns()` lacks (moost-db: 400). */
   | "AGG_FN_NOT_SUPPORTED"
   /**
    * The adapter's `supportsAggregateExpressions()` is false and the query uses
    * arithmetic (`{ $expr }`, `{ $fn, $expr }`) in an aggregate `$select`
-   * (moost-db: 400). @since 0.1.148
+   * (moost-db: 400).
    */
   | "AGG_EXPR_NOT_SUPPORTED"
   /**
    * The adapter's `supportsConditionalAggregates()` is false and an aggregate
-   * `$select` entry carries a `$where` (moost-db: 400). @since 0.1.168
+   * `$select` entry carries a `$where` (moost-db: 400).
    */
   | "AGG_WHERE_NOT_SUPPORTED"
   /**
    * The adapter's `supportsDistinctFieldLists()` is false and a
-   * `countDistinct` lists several fields (moost-db: 400). @since 0.1.168
+   * `countDistinct` lists several fields (moost-db: 400).
    */
   | "AGG_FIELD_LIST_NOT_SUPPORTED"
   /**
    * The adapter's `supportsNestedAggregates()` is false, or the HTTP endpoint
    * turned two-level aggregates off, and the query has a `$from` (moost-db:
-   * 400). @since 0.1.168
+   * 400).
    */
   | "AGG_NESTED_NOT_SUPPORTED"
   // ── Relational filter predicates ($some / $none) ──
@@ -69,21 +69,21 @@ export type DbErrorCode =
    * The adapter (or the table's wiring) cannot run a relational predicate:
    * `supportsRelationFilters()` is false for the read/write mode, the related
    * table lives on a different adapter, or the table was built without a
-   * `DbSpace` (moost-db: 400). @since 0.1.147
+   * `DbSpace` (moost-db: 400).
    */
   | "REL_FILTER_NOT_SUPPORTED"
   // ── Space lifecycle ──
-  /** The `DbSpace` was closed; the table/view handle can no longer be used (moost-db: 503). @since 0.1.148 */
+  /** The `DbSpace` was closed; the table/view handle can no longer be used (moost-db: 503). */
   | "SPACE_CLOSED"
   // ── Conflict-ignoring insert ──
-  /** The adapter does not implement `insertManyIgnore` (moost-db: 400). @since 0.1.148 */
+  /** The adapter does not implement `insertManyIgnore` (moost-db: 400). */
   | "ON_CONFLICT_NOT_SUPPORTED"
   // ── Generic capability gap ──
   /**
    * The adapter cannot perform what was asked, and no more specific code
    * exists (the `*_NOT_SUPPORTED` codes above win). The message names the
    * capability; the error has no `params`. Every such refusal is one the
-   * request can avoid (moost-db: 400). @since 0.1.196
+   * request can avoid (moost-db: 400).
    */
   | "NOT_SUPPORTED"
   // ── SQLite transaction gate (waiter timed out; moost-db maps it to 503) ──
@@ -92,7 +92,7 @@ export type DbErrorCode =
   /**
    * The engine chose this transaction as a deadlock victim (MySQL errno 1213,
    * PostgreSQL 40P01) and rolled it back. Retry the WHOLE transaction.
-   * `retryable` is `true`. @since 0.1.153
+   * `retryable` is `true`.
    */
   | "DEADLOCK"
   /**
@@ -102,25 +102,24 @@ export type DbErrorCode =
    * `innodb_rollback_on_timeout` is set, PostgreSQL aborts it — retry the
    * whole transaction. On SQLite: `SQLITE_BUSY` (any extended busy code —
    * another connection held the database lock past `busy_timeout`) at
-   * `BEGIN IMMEDIATE`, on any statement and at `COMMIT` (since 0.1.177;
-   * before 0.1.177 only `COMMIT`). A busy `BEGIN` opened nothing and the
+   * `BEGIN IMMEDIATE`, on any statement and at `COMMIT`. A busy `BEGIN` opened nothing and the
    * callback did not run; the failing statement did not run — earlier
    * statements of a non-transactional schema call may have applied; a busy
    * `COMMIT` is rolled back by `withTransaction` before the error reaches the
-   * caller. The driver error is the `cause`. `retryable` is `true`. @since 0.1.153
+   * caller. The driver error is the `cause`. `retryable` is `true`.
    */
   | "LOCK_TIMEOUT"
   /**
    * PostgreSQL could not serialize the transaction (`40001`: under
    * `REPEATABLE READ` / `SERIALIZABLE`, e.g. a row locked or updated after it
    * changed since the snapshot). The transaction is aborted — retry it whole.
-   * Also thrown (since 0.1.162, path `limit`) by a bounded `updateMany` /
+   * Also thrown (path `limit`) by a bounded `updateMany` /
    * `deleteMany` whose picked rows concurrent writers kept taking while rows
    * still matched — retry the call (or its transaction).
-   * `retryable` is `true`. @since 0.1.153
+   * `retryable` is `true`.
    */
   | "SERIALIZATION_FAILURE"
-  // ── Locking reads & isolation (since 0.1.162; moost-db maps both to 501) ──
+  // ── Locking reads & isolation (moost-db maps both to 501) ─────────────────
   /**
    * The adapter cannot take a row lock on a read (`findOne` / `findMany`
    * with `{ lock }`) — MongoDB, or an adapter whose `supportsReadLocks()` is
@@ -134,7 +133,7 @@ export type DbErrorCode =
    * `isolationLevels()` lacks it.
    */
   | "ISOLATION_NOT_SUPPORTED"
-  // ── The backing store failed (since 0.1.197) ──
+  // ── The backing store failed ──
   // An adapter over a remote store reports the store's failure as
   // `new DbError(code, [{ path: "", message, params? }], undefined, { cause: storeError })`.
   // `message` reaches HTTP clients: keep it generic — the store's own error
@@ -144,18 +143,18 @@ export type DbErrorCode =
   /**
    * The backing store failed to answer the call, could not be reached, or
    * refused the adapter's own access (its credentials or session) —
-   * moost-db: 502. @since 0.1.197
+   * moost-db: 502.
    */
   | "STORE_FAILED"
   /**
    * The backing store did not answer in time — moost-db: 504. A timed-out
-   * write may still have been applied. @since 0.1.197
+   * write may still have been applied.
    */
   | "STORE_TIMEOUT"
   /**
    * The backing store refused the call for its rate limits — moost-db: 429,
    * with `Retry-After` when the error's entry carries `params.retryAfter`
-   * (seconds, a positive number). @since 0.1.197
+   * (seconds, a positive number).
    */
   | "STORE_THROTTLED";
 
@@ -167,7 +166,7 @@ const RETRYABLE_CODES: ReadonlySet<DbErrorCode> = new Set<DbErrorCode>([
 ]);
 
 /**
- * Per-entry reasons of a constraint violation (since 0.1.165), stable
+ * Per-entry reasons of a constraint violation, stable
  * UPPER_SNAKE keys a client can translate (with {@link TDbErrorEntry.params}):
  * - `UNIQUE` — a unique key (or the primary key) already holds the value;
  *   params `{ index, fields }` (`index` is the declared unique-index name, or
@@ -178,7 +177,7 @@ const RETRYABLE_CODES: ReadonlySet<DbErrorCode> = new Set<DbErrorCode>([
  * - `FK_RESTRICT` — a delete is blocked by referencing rows; params
  *   `{ table, referencedBy? }`.
  *
- * Query-path rejections (`INVALID_QUERY`, since 0.1.175) code their entry
+ * Query-path rejections (`INVALID_QUERY`) code their entry
  * too: `UNKNOWN_FIELD` `{ field }`, `UNKNOWN_RELATION` `{ relation }`,
  * `NOT_A_RELATION` `{ field }`, `NAVIGATION_PATH` / `FIELD_NOT_PERMITTED` /
  * `FIELD_NESTED_OBJECT` / `FIELD_ENCRYPTED` `{ field, op }`, `FIELD_IN_JSON`
@@ -186,7 +185,7 @@ const RETRYABLE_CODES: ReadonlySet<DbErrorCode> = new Set<DbErrorCode>([
  * over HTTP (its `MOOST_DB_MESSAGES` holds their English templates).
  *
  * A nested `withTransaction` that fails its `join` check (`INVALID_QUERY`,
- * `path` `isolation`, since 0.1.177) codes its entry `ISOLATION_MISMATCH`
+ * `path` `isolation`) codes its entry `ISOLATION_MISMATCH`
  * `{ requested, open, join }` — see `TTransactionOptions.join`.
  */
 export type TDbErrorEntryCode = "UNIQUE" | "FK_MISSING" | "FK_RESTRICT";
@@ -198,22 +197,22 @@ export interface TDbErrorEntry {
   /** Human-readable English message. */
   message: string;
   /**
-   * Machine-readable reason of this entry (since 0.1.165) — see
+   * Machine-readable reason of this entry — see
    * {@link TDbErrorEntryCode}. Absent on entries whose reason is the
    * error's own {@link DbError.code}.
    */
   code?: TDbErrorEntryCode | (string & {});
-  /** The values {@link message} names, for rendering it in another language (since 0.1.165). */
+  /** The values {@link message} names, for rendering it in another language. */
   params?: Record<string, unknown>;
   /**
-   * The engine's raw text, kept for logs when the message was normalized
-   * (since 0.1.165). Never sent to HTTP clients.
+   * The engine's raw text, kept for logs when the message was normalized.
+   * Never sent to HTTP clients.
    */
   details?: string;
 }
 
 /**
- * What an adapter could tell about a violated constraint (since 0.1.165) —
+ * What an adapter could tell about a violated constraint —
  * the core resolves it against the table's metadata into logical paths
  * (see {@link constraintViolation}). Physical names throughout.
  */
@@ -251,7 +250,7 @@ export class DbError extends Error {
    * `true` when retrying the whole transaction may succeed — a transient
    * concurrency condition (`DEADLOCK`, `LOCK_TIMEOUT`,
    * `SERIALIZATION_FAILURE`), not a fault of the
-   * request. @since 0.1.153
+   * request.
    */
   get retryable(): boolean {
     return RETRYABLE_CODES.has(this.code);
@@ -261,7 +260,7 @@ export class DbError extends Error {
 /**
  * Whether `error` is a retryable `DbError` (`DEADLOCK` / `LOCK_TIMEOUT` /
  * `SERIALIZATION_FAILURE`):
- * re-running the whole transaction may succeed. @since 0.1.153
+ * re-running the whole transaction may succeed.
  */
 export function isRetryableDbError(error: unknown): error is DbError {
   return error instanceof DbError && error.retryable;
@@ -273,8 +272,8 @@ export function isConflict(error: unknown): error is DbError {
 }
 
 /**
- * The error an adapter throws for an engine unique / foreign-key violation
- * (since 0.1.165): `CONFLICT` (unique, primary key, blocked delete) or
+ * The error an adapter throws for an engine unique / foreign-key violation:
+ * `CONFLICT` (unique, primary key, blocked delete) or
  * `FK_VIOLATION`, carrying the engine's `raw` text and whatever `hint` the
  * engine gave. The table layer rewrites it into one entry per logical field
  * of the violated constraint, with `code` / `params` and the raw text in
@@ -299,7 +298,7 @@ export function invalidQuery(path: string, message: string): DbError {
 
 /**
  * @internal The `FIELD_NOT_WRITABLE` entry of `field` (at `path`) in a
- * `write` that may not set it (since 0.1.213).
+ * `write` that may not set it.
  */
 export function fieldNotWritableEntry(
   path: string,
@@ -337,7 +336,7 @@ export function aggregateFailure(label: string, errors: unknown[]): AggregateErr
 
 /**
  * Thrown when a write payload nests deeper than the table's declared
- * `@db.depth.limit N`, or (since 0.1.199) deeper than the call's `maxDepth`
+ * `@db.depth.limit N`, or deeper than the call's `maxDepth`
  * (`declared` is then that `maxDepth`). Surfaced as HTTP 400 in moost-db.
  */
 export class DepthLimitExceededError extends DbError {
@@ -358,7 +357,7 @@ export class DepthLimitExceededError extends DbError {
  * without a successful CAS commit — the target row kept changing under
  * the read-modify-write loop. Surfaces the attempt count and the
  * last-observed version so callers can log/report the contention
- * (a string on a `@db.column.version.token` table, since 0.1.196).
+ * (a string on a `@db.column.version.token` table).
  */
 export class CasExhaustedError extends DbError {
   name = "CasExhaustedError";
@@ -399,7 +398,7 @@ export class CasMismatchError extends DbError {
  * The engine cannot resolve a calendar bucket's time zone (`BUCKET_TZ_UNAVAILABLE`,
  * `path` `$select`; moost-db: 501). The zone already passed the core's IANA
  * validation, so this is a store-configuration condition — an outdated or
- * missing server time zone database — never a malformed query. Since 0.1.132.
+ * missing server time zone database — never a malformed query.
  */
 export function bucketTimeZoneUnavailable(message: string): DbError {
   return new DbError("BUCKET_TZ_UNAVAILABLE", [{ path: "$select", message }]);
@@ -408,7 +407,7 @@ export function bucketTimeZoneUnavailable(message: string): DbError {
 /**
  * A `$with` entry names a relation the table does not have (`INVALID_QUERY`,
  * entry `UNKNOWN_RELATION` `{ relation }`, `path` `$with`; moost-db: 400) —
- * the message names only the requested relation. Since 0.1.175.
+ * the message names only the requested relation.
  */
 export function unknownWithRelation(name: string): DbError {
   return new DbError(
@@ -429,7 +428,6 @@ export function unknownWithRelation(name: string): DbError {
  * The adapter's `supportsAggregateExpressions()` is false (or its SQL dialect
  * cannot cast to a double) and the query uses arithmetic in an aggregate
  * `$select` (`AGG_EXPR_NOT_SUPPORTED`, `path` `$select`; moost-db: 400).
- * @since 0.1.148
  */
 export function aggregateExpressionsNotSupported(): DbError {
   return new DbError("AGG_EXPR_NOT_SUPPORTED", [
@@ -440,7 +438,7 @@ export function aggregateExpressionsNotSupported(): DbError {
 /**
  * The adapter cannot perform what was asked (`NOT_SUPPORTED`; moost-db: 400)
  * — for refusals without a more specific code. `message` names the
- * capability. @internal @since 0.1.196
+ * capability. @internal
  */
 export function notSupported(message: string, path = ""): DbError {
   return new DbError("NOT_SUPPORTED", [{ path, message }]);

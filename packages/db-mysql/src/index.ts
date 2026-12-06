@@ -27,7 +27,7 @@ export type {
  * @param uri - MySQL connection URI (e.g., `mysql://root@localhost:3306/mydb`)
  * @param options - Additional pool options passed to mysql2. `strictMode: false`
  *   (not a pool option) opts out of the per-session `STRICT_TRANS_TABLES` ({@link Mysql2Driver});
- *   `viewJoinPruning: false` (not a pool option, since 0.1.153) reads managed views by name
+ *   `viewJoinPruning: false` (not a pool option) reads managed views by name
  *   ({@link TMysqlAdapterOptions}).
  * @returns A `DbSpace` that creates `MysqlAdapter` instances per table.
  */

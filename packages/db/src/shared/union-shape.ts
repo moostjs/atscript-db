@@ -47,7 +47,7 @@ export function soleUnionMember(type: TAtscriptAnnotatedType): TAtscriptAnnotate
 /**
  * The object stored behind a field: its own object type, or the object `T`
  * of a `T | null` (a nullable `T` is a `T`); `undefined` for anything else.
- * The one reading of "a stored object" the patch paths share (since 0.1.184).
+ * The one reading of "a stored object" the patch paths share.
  */
 export function storedObjectType(
   type: TAtscriptAnnotatedType | undefined,

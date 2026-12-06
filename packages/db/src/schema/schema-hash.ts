@@ -36,14 +36,12 @@ export interface TFieldSnapshot {
    * without one hashes exactly as before; the column diff compares it with
    * the model to detect an expression change (engines normalize the stored
    * expression text, so the snapshot is the baseline).
-   * @since 0.1.141
    */
   derived?: Omit<TDerivedColumn, "sourcePath">;
   /**
    * A non-binary `@db.column.collate` — changing it changes the snapshot hash
    * on every adapter (MongoDB builds the field's indexes with its collation).
    * Absent for byte-wise fields, so a table without one hashes as before.
-   * @since 0.1.151
    */
   collate?: TDbCollation;
 }
@@ -52,11 +50,11 @@ interface TIndexSnapshot {
   key: string;
   type: string;
   fields: Array<{ name: string; sort: string; integer?: true }>;
-  /** Fulltext `@db.index.fulltext.language` (since 0.1.168) — absent when unset, so older hashes hold. */
+  /** Fulltext `@db.index.fulltext.language` — absent when unset, so older hashes hold. */
   language?: string;
   /**
    * Fulltext: the engine setting an adapter option gives the index's language
-   * (`fulltextEngineConfig`, since 0.1.175) — absent when unset, so older hashes hold.
+   * (`fulltextEngineConfig`) — absent when unset, so older hashes hold.
    */
   engineConfig?: string;
 }
@@ -79,9 +77,8 @@ export interface TTableSnapshot {
 }
 
 /**
- * One join of a managed view as stored in its snapshot.
- * @since 0.1.128 — `joinTables` elements were bare target-table names before;
- * the ON predicate is now part of the view definition.
+ * One join of a managed view as stored in its snapshot. The ON predicate is
+ * part of the view definition.
  */
 export interface TViewJoinSnapshot {
   /**
@@ -92,16 +89,15 @@ export interface TViewJoinSnapshot {
   /**
    * Physical table / view of an aliased join. Emitted only when the target
    * is a `@db.alias` type — a plain join serializes exactly as before.
-   * @since 0.1.141
    */
   table?: string;
   /** Canonical JSON of the join condition (see {@link canonicalizeQueryNode}). */
   condition: string;
-  /** Emitted only for `"left"` — an inner join (the default) carries no key. @since 0.1.136 */
+  /** Emitted only for `"left"` — an inner join (the default) carries no key. */
   kind?: "inner" | "left";
   /**
    * First-row joins only: canonical JSON `[["<scope>.<column>", 1 | -1], …]`
-   * of the ordering, the appended primary key included. @since 0.1.147
+   * of the ordering, the appended primary key included.
    */
   order?: string;
 }
@@ -110,7 +106,6 @@ export interface TViewJoinSnapshot {
  * One column of a managed view as stored in its snapshot — the PHYSICAL
  * source it reads, so a source rename (`@db.column`, flattening, a moved
  * JSON leaf) or an aggregate change recreates the view.
- * @since 0.1.136
  */
 export interface TViewColumnSnapshot {
   column: string;
@@ -126,7 +121,6 @@ export interface TViewColumnSnapshot {
   /**
    * Computed columns only: canonical JSON of the `@db.compute` expression —
    * leaves `{c: "<viewColumn>"}`, literals `{n: x}`, nodes `{op, a: [...]}`.
-   * @since 0.1.147
    */
   expr?: string;
 }
@@ -140,19 +134,19 @@ export interface TViewSnapshot {
    * join-less view (`[]`) serializes byte-identically to older snapshots.
    */
   joinTables?: TViewJoinSnapshot[];
-  /** @since 0.1.136 — view columns and their physical sources, sorted by `column`. */
+  /** View columns and their physical sources, sorted by `column`. */
   columns?: TViewColumnSnapshot[];
   filterHash?: string;
-  /** @since 0.1.128 — hash of the canonical `@db.view.having` predicate. */
+  /** Hash of the canonical `@db.view.having` predicate. */
   havingHash?: string;
   materialized?: boolean;
   /**
-   * @since 0.1.137 — the adapter's `viewRenderRevision()`, present only when
+   * The adapter's `viewRenderRevision()`, present only when
    * the adapter defines one (managed views only).
    */
   renderRevision?: string;
   /**
-   * @since 0.1.205 — `true` for a view read through its entry table (an
+   * `true` for a view read through its entry table (an
    * adapter without native views), absent otherwise: a store that changes
    * sides recreates the view (or drops its stale object).
    */
@@ -164,7 +158,6 @@ export interface TViewSnapshot {
  * The physical sources a stored view snapshot reads: its entry table and the
  * physical table of every join (an aliased join's `table`). External views
  * (no plan) yield `[]`.
- * @since 0.1.141
  */
 export function viewSnapshotSources(snapshot: TViewSnapshot): string[] {
   const sources = (snapshot.joinTables ?? []).map((j) => j.table ?? j.targetTable);
@@ -258,7 +251,7 @@ export function computeTableSnapshot(
     .toSorted((a, b) => a.key.localeCompare(b.key));
 
   // Physical column names (`@db.column` renames applied) — compared with the
-  // desired FKs by `computeForeignKeyDiff` (since 0.1.147; logical before).
+  // desired FKs by `computeForeignKeyDiff`.
   const foreignKeys: TForeignKeySnapshot[] = [...readable.foreignKeys.values()]
     .map((fk) => ({
       fields: [...fkColumns(fk).fields].toSorted(),
@@ -400,7 +393,6 @@ export type TCanonicalQueryNode =
  * and literal values are kept as-is, `$and`/`$or` keep declaration order, and
  * no function references survive. Two identical models produce byte-identical
  * JSON.
- * @since 0.1.128
  */
 export function canonicalizeQueryNode(
   node: AtscriptQueryNode,
@@ -442,7 +434,6 @@ export type TCanonicalViewExpr =
  * Converts a `@db.compute` expression into a serializable structure whose
  * JSON is a stable function of its meaning: leaves become the view column
  * they read (`column(path)`), literals `{ n }`, operations `{ op, a }`.
- * @since 0.1.147
  */
 export function canonicalizeViewExpr(
   expr: AtscriptExprNode,
@@ -481,13 +472,13 @@ export function computeTableHash(snapshot: TTableSnapshot | TViewSnapshot): stri
  * native column introspection (e.g., MongoDB).
  *
  * The `type` field uses `mappedType` when available (adapter-specific),
- * falling back to `designType`. Derived fields are left out (since 0.1.141):
+ * falling back to `designType`. Derived fields are left out:
  * an adapter without column introspection stores no derived column, and a
  * `physicalName` of one is its SOURCE path — reporting it as an existing
  * column would have the diff drop the source leaf.
  *
  * With `readable`, the subfields of its navigation properties are left out
- * too: a document adapter's snapshot stored until 0.1.197 lists them
+ * too: an older snapshot of a document adapter may list them
  * although nothing is stored under a nav field — they are not columns to drop.
  */
 export function snapshotToExistingColumns(

@@ -27,7 +27,6 @@ import {
  * table's annotated type that lays the table out with `TableMetadata`'s
  * rules (flattened `__` columns, `@db.column` renames, `@db.json` / array
  * JSON columns, document paths on nested-object adapters).
- * @since 0.1.136
  */
 export interface TViewSource {
   /**
@@ -46,7 +45,6 @@ export interface TViewSource {
    * Set when the path is itself a JSON-stored column (relational) — a
    * `@db.json` field, an array or a structured mixed union — so
    * {@link column} holds its JSON text, not the typed value.
-   * @since 0.1.162
    */
   jsonColumn?: true;
   /**
@@ -55,7 +53,6 @@ export interface TViewSource {
    * written, not as their declared type's storage form (a `decimal` there is
    * text, never a MongoDB `Decimal128`). Both adapter families (relational:
    * with {@link jsonColumn} / {@link jsonPath}).
-   * @since 0.1.209
    */
   inJsonValue?: true;
   /**
@@ -68,7 +65,6 @@ export interface TViewSource {
 /**
  * A view source as a view plan addresses it: a table, a view (managed or
  * external) or a `@db.alias` type over one of them.
- * @since 0.1.141
  */
 export interface TViewSourceRef {
   /**
@@ -89,7 +85,6 @@ export interface TViewSourceRef {
  * How a view plan addresses a source type: a plain table or view is scoped
  * by its physical name; a `@db.alias` type is scoped by its own type name
  * over the aliased table / view (`JOIN "employees" AS "Manager"`).
- * @since 0.1.141
  */
 export function viewSourceOf(type: TAtscriptAnnotatedType): TViewSourceRef {
   const target = aliasTargetOf(type);
@@ -123,7 +118,7 @@ interface TSourceIndex {
   encrypted: Set<string>;
   /** Paths declared optional (the fallback of {@link pathPresence} inside an array). */
   optional: Set<string>;
-  /** `@db.column.derived` paths → the JSON-leaf source path they read (since 0.1.141). */
+  /** `@db.column.derived` paths → the JSON-leaf source path they read. */
   derived: Map<string, string>;
 }
 
@@ -196,13 +191,12 @@ function sourceIndex(type: TAtscriptAnnotatedType): TSourceIndex {
 }
 
 /**
- * The read seals a view column inherits from the source path it reads
- * (since 0.1.143): `writeOnly` when the path or any ancestor object is
+ * The read seals a view column inherits from the source path it reads:
+ * `writeOnly` when the path or any ancestor object is
  * `@db.writeOnly` (a leaf of a sealed object is sealed too); `encrypted` when
  * the path itself is `@db.encrypted` (it reads the ciphertext column).
  * Reads the source's live field metadata, so a source VIEW whose own fields
  * inherited a seal (see `inheritViewFieldSeals`) passes it on.
- * @since 0.1.143
  */
 export function sourceFieldSeals(
   sourceType: TAtscriptAnnotatedType,
@@ -228,7 +222,6 @@ export function sourceFieldSeals(
 /**
  * The annotations of one LOGICAL path of a source table (`undefined` for a
  * path the type does not declare).
- * @since 0.1.153
  */
 export function sourceFieldMetadata(
   sourceType: TAtscriptAnnotatedType,
@@ -251,7 +244,7 @@ export function sourceFieldMetadata(
  * its `@db.column` or name. Nested-object adapters use the document path
  * (only a top-level key is renamed) and never a JSON path.
  *
- * A `@db.column.derived` path (since 0.1.141) resolves to its generated
+ * A `@db.column.derived` path resolves to its generated
  * column on relational adapters and to its JSON-leaf source path on
  * nested-object adapters — always optional (the extraction yields NULL for a
  * missing or off-type leaf).

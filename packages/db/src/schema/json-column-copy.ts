@@ -9,7 +9,7 @@ import { serializeDefaultValue, type TTableSnapshot } from "./schema-hash";
 
 /**
  * The data migration from the column layout atscript-db ≤ 0.1.154 gave union
- * fields on relational storage (since 0.1.155). That layout stored a whole
+ * fields on relational storage. That layout stored a whole
  * `T | null` object, union of objects or mixed union in ONE text column (JSON
  * text for objects / arrays, plain text for scalars) under the field's name.
  *
@@ -105,7 +105,7 @@ export function planJsonColumnMigration(
             ? `cannot fill ${problems.join(", ")} from it`
             : "the adapter cannot copy JSON values into columns";
         out.errors.push(
-          `Column "${source}" of ${name} holds "${parent}" as JSON text (the layout of atscript-db ≤ 0.1.154) and ${why}. ` +
+          `Column "${source}" of ${name} holds "${parent}" as JSON text (the legacy single-column union layout) and ${why}. ` +
             `Annotate "${parent}" with @db.json to keep it in one column, or migrate the data and drop "${source}" manually.`,
         );
         continue;

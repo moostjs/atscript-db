@@ -10,27 +10,27 @@ import { candidateIds, createScopeContext, type TDbActionScopeContext } from "./
 
 /**
  * The key of `AsDbReadableController`'s internal action-overlay method —
- * its `rowOverlay()` (since 0.1.147 without the action's `actionRowScope`,
+ * its `rowOverlay()` (without the action's `actionRowScope`,
  * which needs the candidate rows — see {@link ACTION_SCOPE}). A registered
  * symbol: not an overridable seam, and still found when moost-db loads in
  * two module realms (moost-vite SSR).
  */
 export const ACTION_OVERLAY = Symbol.for("atscript-db.actionOverlay");
 
-/** The controller's internal `actionRowScope` call for candidate rows (since 0.1.147). */
+/** The controller's internal `actionRowScope` call for candidate rows. */
 export const ACTION_SCOPE = Symbol.for("atscript-db.actionScope");
 
-/** `true` when the controller overrides `actionRowScope` (since 0.1.147). */
+/** `true` when the controller overrides `actionRowScope`. */
 export const ACTION_SCOPED = Symbol.for("atscript-db.actionScoped");
 
-/** The controller's internal `resolveRowIds` call for an action's ids (since 0.1.148). */
+/** The controller's internal `resolveRowIds` call for an action's ids. */
 export const ROW_RESOLVE_IDS = Symbol.for("atscript-db.resolveRowIds");
 
-/** `true` when the controller overrides `resolveRowIds` (since 0.1.148). */
+/** `true` when the controller overrides `resolveRowIds`. */
 export const ROW_RESOLVES = Symbol.for("atscript-db.rowResolves");
 
 /**
- * What the actions module applies to action ids / rows (since 0.1.143): the
+ * What the actions module applies to action ids / rows: the
  * controller's {@link ACTION_OVERLAY} / {@link ACTION_SCOPE} methods and
  * `fieldVisibility`, reached duck-typed like the rest of the controller
  * surface (see `id-cache.controllerTable`).
@@ -70,9 +70,9 @@ export const scopedControllerSlot = cached<TScopedController | null>((ctx) => {
  * `rowOverlay()`, the overlay `/one/:id` ANDs in; `null` when empty (no hook
  * call, no extra query when the controller overrides neither `transformOne`
  * nor `transformFilter`). Evaluated once per request, after the controller's
- * `prepareRequest` (since 0.1.143) and before the request body is read. The
+ * `prepareRequest` and before the request body is read. The
  * action's `actionRowScope` is applied to the loaded rows afterwards (see
- * {@link applyActionScope}, since 0.1.147).
+ * {@link applyActionScope}).
  */
 export const dbActionOverlaySlot = cached<Promise<FilterExpr | null>>(async (ctx) => {
   const ctrl = ctx.get(scopedControllerSlot);
@@ -84,7 +84,7 @@ export const dbActionOverlaySlot = cached<Promise<FilterExpr | null>>(async (ctx
 
 /**
  * The loaded `rows` (already inside the row overlay) with every row outside
- * the action's `actionRowScope` replaced by `undefined` (since 0.1.147). The
+ * the action's `actionRowScope` replaced by `undefined`. The
  * hook sees the rows' identities (`purpose: "execute"`); a non-empty scope
  * costs ONE id-only query. No-op when the controller does not override the
  * hook.

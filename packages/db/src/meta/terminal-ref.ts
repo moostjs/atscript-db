@@ -13,7 +13,7 @@ import { soleUnionMember } from "../shared/union-shape";
 
 /**
  * Terminal-reference resolution for `/meta` and `/meta/form/:name`
- * (since 0.1.128; in `@atscript/db` since 0.1.197 — moost-db re-exports it).
+ * (moost-db re-exports it).
  *
  * A prop declared through a reference chain — a view field `code: Issue.code`
  * where `Issue.code: Dict.code` carries `@db.rel.FK` — serializes with
@@ -57,7 +57,7 @@ export function resolveProp(
  * a plain column) is reached. Cycle-safe (visited on `<typeId>.<field>`) and
  * bounded by chain length. Only chain hops count — a plain ref (`field: ""`,
  * a column typed with a named type) is the end of the chain. A hop into a
- * `@db.alias` type (a view's join alias, since 0.1.141) continues on the
+ * `@db.alias` type (a view's join alias) continues on the
  * aliased table / view — the alias is no value domain for a picker.
  */
 export function resolveTerminalRef(def: TAtscriptAnnotatedType): TTerminalRef | undefined {
@@ -136,7 +136,7 @@ function walk(
       if (!sProp) continue;
       // Nav subtrees expand fully and their FK props are direct hops — skip.
       if (isNavRelation(prop)) continue;
-      // `X.id | null` (since 0.1.165): the union's value member names the
+      // `X.id | null`: the union's value member names the
       // reference — served on the prop like `field?: X.id`'s, for value help.
       const member = !prop.ref && sProp.ref === undefined ? soleUnionMember(prop) : undefined;
       if (member?.ref?.field) {

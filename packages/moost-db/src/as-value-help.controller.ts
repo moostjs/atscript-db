@@ -25,8 +25,6 @@ import {
 /**
  * A value-help projection: the parsed `$select` (inclusion list, or a
  * `{ path: 0 | 1 }` map for the `-field` exclusion form).
- *
- * @since 0.1.143
  */
 export type ValueHelpSelect<T> = (keyof T | string)[] | Record<string, 0 | 1>;
 
@@ -43,7 +41,7 @@ export interface ValueHelpQuery<T> {
     $search?: string;
     $select?: (keyof T | string)[];
     $sort?: unknown;
-    /** NULL placement per `$sort` key (URL `$sort=-name:last`; since 0.1.153). */
+    /** NULL placement per `$sort` key (URL `$sort=-name:last`). */
     $nulls?: Partial<Record<string, NullsPlacement>>;
     [key: string]: unknown;
   };
@@ -65,7 +63,7 @@ export interface ValueHelpQuery<T> {
  * one of their own (see {@link AsDbReadableController} for the
  * `@db.column.filterable` / `@db.column.sortable` pattern).
  *
- * **Per-request scoping** (since 0.1.143) — the same three seams as the DB
+ * **Per-request scoping** — the same three seams as the DB
  * controllers, applied by the base routes to every value-help source:
  * {@link transformFilter} (row overlay: `/query` / `/pages` filter, `/one`
  * rows), {@link transformProjection} (returned columns) and {@link hasField}
@@ -73,11 +71,10 @@ export interface ValueHelpQuery<T> {
  * never matches `$search`).
  *
  * **Actions are NOT supported on value-help controllers.** The `/meta`
- * payload still includes `actions: []` for shape uniformity; since 0.1.143
- * any `@DbAction` / `@DbActions*` on a value-help controller is a hard error
- * (at decoration, or at construction for actions inherited from a base) —
- * previously it was dropped from `/meta` while its `@Post` route still ran
- * without any gate. Value-help is for FK pickers and dictionary surfaces.
+ * payload still includes `actions: []` for shape uniformity; any
+ * `@DbAction` / `@DbActions*` on a value-help controller is a hard error
+ * (at decoration, or at construction for actions inherited from a base).
+ * Value-help is for FK pickers and dictionary surfaces.
  */
 @Inherit()
 export abstract class AsValueHelpController<
@@ -101,8 +98,7 @@ export abstract class AsValueHelpController<
 
   /**
    * Top-level fields holding an exact kind (`decimal`, `long` — text in JS):
-   * an in-memory filter or sort over the rows compares them by value (since
-   * 0.1.209).
+   * an in-memory filter or sort over the rows compares them by value.
    */
   protected readonly exactFields: ReadonlySet<string>;
 
@@ -176,8 +172,6 @@ export abstract class AsValueHelpController<
    * `/one` evaluates `transformFilter({})` against the found row in memory: a
    * row outside it answers 404, exactly like a missing one. Default: identity.
    * May be async.
-   *
-   * @since 0.1.143
    */
   protected transformFilter(filter: FilterExpr): FilterExpr | Promise<FilterExpr> {
     return filter;
@@ -188,8 +182,6 @@ export abstract class AsValueHelpController<
    * absent; `/one` always passes `undefined`) and returns the projection to
    * apply: an inclusion list / `{ path: 1 }` map, or an exclusion
    * `{ path: 0 }` map. Default: identity. May be async.
-   *
-   * @since 0.1.143
    */
   protected transformProjection(
     select: ValueHelpSelect<DataType> | undefined,
@@ -279,7 +271,7 @@ export abstract class AsValueHelpController<
   }
 
   /**
-   * `/pages` controls without a `$sort` (since 0.1.153): ordered by the
+   * `/pages` controls without a `$sort`: ordered by the
    * primary key, ascending, so consecutive pages neither overlap nor skip
    * rows — like the DB controllers' `/pages`. A request with `$sort` or
    * `$search` keeps its order; a source without a primary key stays as is.
@@ -299,7 +291,7 @@ export abstract class AsValueHelpController<
 
   /**
    * **GET /pages** — paginated row window plus total count. Without a
-   * `$sort` the rows come in primary-key order (since 0.1.153).
+   * `$sort` the rows come in primary-key order.
    */
   @Get("pages")
   async runPages(@Url() url: string): Promise<
@@ -400,7 +392,7 @@ export abstract class AsValueHelpController<
   protected override buildCrud(): TCrudPermissions {
     return {
       ...super.buildCrud(),
-      // value-help serves rows only: no aggregate controls (since 0.1.168)
+      // value-help serves rows only: no aggregate controls
       query: QUERY_CONTROLS.filter((c) => !AGGREGATE_ONLY_CONTROLS.has(c)),
       pages: [...PAGES_CONTROLS],
       one: [...ONE_CONTROLS],

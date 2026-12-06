@@ -137,7 +137,7 @@ export const dbViewAnnotations: TAnnotationsTree = {
     for: new AnnotationSpec({
       description: annotationExample(
         "Specifies the entry/primary source for a computed view — a `@db.table`, or another " +
-          "`@db.view` (views over views, since 0.1.141). Required for views that map fields via chain refs. " +
+          "`@db.view` (views over views). Required for views that map fields via chain refs. " +
           "A `@db.alias` type cannot be the entry.",
         "@db.view.for Order",
         "@db.view.filter `Order.status = 'active'`",
@@ -187,7 +187,7 @@ export const dbViewAnnotations: TAnnotationsTree = {
         "Declares an explicit join for a view. Joins are INNER by default — pass `'left'` as the " +
           "third argument to keep entry rows without a match (fields read from a left-joined table " +
           "must be optional). A join condition may reference the entry table and joins declared " +
-          "before it (chained joins). The target is a `@db.table`, a `@db.view` (since 0.1.141), or a " +
+          "before it (chained joins). The target is a `@db.table`, a `@db.view`, or a " +
           "`@db.alias` type — the way to join one table twice or to self-join the entry table: " +
           "every scope name (entry + joins) must be unique.",
         "@db.view.for Order",
@@ -196,7 +196,7 @@ export const dbViewAnnotations: TAnnotationsTree = {
         "export interface OrderRegion { ... }",
         "```",
         "",
-        "**First-row join** (since 0.1.147): a 4th argument — an ordering of the target's fields (`` `raisedAt, id` ``, `` `severity desc` ``) — joins only the FIRST matching target row by that ordering (the target's primary key is appended as the final tie-break), so every field read through the join comes from that one row. NULL sorts first in `asc`.",
+        "**First-row join**: a 4th argument — an ordering of the target's fields (`` `raisedAt, id` ``, `` `severity desc` ``) — joins only the FIRST matching target row by that ordering (the target's primary key is appended as the final tie-break), so every field read through the join comes from that one row. NULL sorts first in `asc`.",
         "```atscript",
         "@db.view.joins OldestOpenIssue, `OldestOpenIssue.ticketId = Ticket.id and OldestOpenIssue.status = 'open'`, 'left', `raisedAt`",
       ),

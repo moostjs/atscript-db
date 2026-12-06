@@ -20,7 +20,6 @@ export type {
 /**
  * `true` when a query-tree operand is a field reference (`{ field, type? }`)
  * rather than a literal — e.g. the right side of a field-to-field comparison.
- * @since 0.1.136
  */
 export function isFieldRef(value: unknown): value is AtscriptQueryFieldRef {
   return value !== null && typeof value === "object" && "field" in value;
@@ -34,21 +33,18 @@ export interface TViewJoin {
   /**
    * `@db.schema` of {@link targetTable} — schema-qualifying dialects render
    * `"schema"."table" AS <scope>`.
-   * @since 0.1.205
    */
   targetSchema?: string;
   /**
    * The name the join is addressed by in conditions, filters and column
    * mappings: {@link targetTable} for a plain target, the alias's type name
    * for a `@db.alias` target (`JOIN "employees" AS "Manager"`).
-   * @since 0.1.141
    */
   scope: string;
   condition: AtscriptQueryNode;
   /**
    * `inner` (default) drops entry rows without a match; `left` keeps them
    * with the target's columns as NULL. Joins apply in declaration order.
-   * @since 0.1.136
    */
   kind: "inner" | "left";
   /**
@@ -58,7 +54,6 @@ export interface TViewJoin {
    * primary key appended as the final ascending key unless already a key;
    * `key` is that primary key's logical path — the anchor of the join's
    * correlated subquery. NULL is the smallest value (first in `asc`).
-   * @since 0.1.147
    */
   first?: {
     order: Array<{ ref: AtscriptQueryFieldRef; desc: boolean }>;
@@ -73,7 +68,6 @@ export interface TViewPlan {
   /**
    * `@db.schema` of {@link entryTable} — schema-qualifying dialects render
    * `"schema"."table" AS "table"`.
-   * @since 0.1.205
    */
   entrySchema?: string;
   joins: TViewJoin[];
@@ -85,7 +79,7 @@ export interface TViewPlan {
 /**
  * Translates a JS-emitted query tree into a FilterExpr.
  * Resolves field references (type + field path) to physical column names
- * via the provided resolver function. `literalOf` (since 0.1.209) gives a
+ * via the provided resolver function. `literalOf` gives a
  * literal compared with `ref` — not a `matches` pattern — the form the
  * engine compares it in (an exact-kind literal as the engine's decimal).
  */
@@ -138,7 +132,6 @@ export function translateQueryTree(
  * Calls `leaf` with the field path of every field-reference leaf of a
  * computed-column expression (`@db.compute`), in source order — leaves name
  * the view's own fields.
- * @since 0.1.147
  */
 export function walkViewExpr(expr: AtscriptExprNode, leaf: (path: string) => void): void {
   if (typeof expr === "number") return;
@@ -176,7 +169,6 @@ export function walkQueryRefs(
  * operators are binary: nest a longer sum as `(a + b) + c`). `path` is the
  * control (or view column) the entry reports — `$select` by default. Checks
  * one node; {@link assertExprTreeArity} checks a whole tree.
- * @since 0.1.175
  */
 export function assertExprArity(
   node: { op: string; args: readonly unknown[] },
@@ -204,7 +196,6 @@ export function assertExprArity(
  * {@link assertExprArity} over every operation node of a computed expression.
  * Run it once when the expression is translated — not per row in
  * {@link evaluateExpr}, which trusts its tree.
- * @since 0.1.175
  */
 export function assertExprTreeArity(expr: AtscriptExprNode, path = "$select"): void {
   if (typeof expr === "number" || "field" in expr) return;
@@ -219,7 +210,6 @@ export function assertExprTreeArity(expr: AtscriptExprNode, path = "$select"): v
  * is `null`, `coalesce` returns its first non-null value. The tree must be
  * well-formed (operators with their arguments): check it once with
  * {@link assertExprTreeArity} when you build it, not per row here.
- * @since 0.1.148
  */
 export function evaluateExpr(
   expr: AtscriptExprNode,
@@ -260,7 +250,6 @@ export function evaluateExpr(
  * Whether a computed-column expression may yield NULL: a `/` (division by
  * zero is NULL), a leaf for which `nullableLeaf` holds, or an operation over
  * a nullable operand — `coalesce` only when every argument is nullable.
- * @since 0.1.147
  */
 export function viewExprNullable(
   expr: AtscriptExprNode,
@@ -275,7 +264,6 @@ export function viewExprNullable(
 
 /**
  * The `@db.compute` expression of a view field, if any.
- * @since 0.1.147
  */
 export function computeOf(
   fieldType: TAtscriptAnnotatedType | undefined,
@@ -289,7 +277,6 @@ export function computeOf(
  * (`via`) the computed fields passed through. `undefined` when `field` is not
  * computed. Cycles are not followed (they are rejected where the view's
  * columns are built).
- * @since 0.1.147
  */
 export function computedOperands(
   viewType: TAtscriptAnnotatedType,

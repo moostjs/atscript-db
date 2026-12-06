@@ -504,7 +504,7 @@ function outerLevel(
  * so the bind parameters follow the text: the row source's (conditions, the
  * inner level, WHERE), HAVING, LIMIT, OFFSET.
  *
- * A two-level aggregate (`controls.$from`, since 0.1.168) reads the inner
+ * A two-level aggregate (`controls.$from`) reads the inner
  * level's rows: `SELECT … FROM (<inner aggregate>) AS "__as_inner" …` — its
  * columns are the inner `$groupBy` keys and aliases.
  */

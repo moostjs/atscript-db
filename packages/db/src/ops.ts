@@ -13,7 +13,7 @@ export interface TDbFieldOp {
 
 /**
  * A row version: an integer counter (`@db.column.version`), or an opaque
- * string the store issues (`@db.column.version.token`, since 0.1.196).
+ * string the store issues (`@db.column.version.token`).
  */
 export type TDbVersion = number | string;
 
@@ -25,7 +25,7 @@ export type TDbVersion = number | string;
  *
  * The map shape is forward-compatible with multi-field CAS; v1 has
  * exactly one entry keyed by the table's version column name. A string
- * value is a version token (since 0.1.196); an integer version column
+ * value is a version token; an integer version column
  * refuses it at run time.
  */
 export interface TDbCas {
@@ -202,7 +202,7 @@ export function separateFieldOps(data: Record<string, unknown>): TFieldOps | und
  * - `$cas` is not a plain object → `"$cas operator: ..."`
  * - `$cas` map is empty
  * - `$cas` value is non-numeric / non-integer (with `token`, an `@internal`
- *   flag for a `@db.column.version.token` column since 0.1.196: not a
+ *   flag for a `@db.column.version.token` column: not a
  *   non-empty string)
  * - `$cas` has more than one entry (v1 single-column constraint)
  * - `$cas` key does not match `versionColumn` (when provided)
@@ -212,7 +212,7 @@ export function separateFieldOps(data: Record<string, unknown>): TFieldOps | und
  */
 /**
  * Reconciles the two spellings of one write item's expected version, in
- * place (since 0.1.128): the SDK operator `$cas: { [versionColumn]: N }` and a
+ * place: the SDK operator `$cas: { [versionColumn]: N }` and a
  * top-level `[versionColumn]: N` (the HTTP wire shape, where a body's version
  * column is a CAS predicate, not a SET). Shared by the moost-db controller
  * (`target: "cas"` — normalises to `$cas` for the table) and the db-client
@@ -231,7 +231,7 @@ export function separateFieldOps(data: Record<string, unknown>): TFieldOps | und
  *
  * Only a finite number counts as a present version column value — anything
  * else is left untouched for the write validator to reject. With `token`
- * (a `@db.column.version.token` column, since 0.1.196) a string counts
+ * (a `@db.column.version.token` column) a string counts
  * instead.
  *
  * @param token - @internal The version column holds a store-issued token.
@@ -320,7 +320,7 @@ export function separateCas(
 
   const foundValue = map[foundKey];
   if (token) {
-    // A store-issued token (since 0.1.196): compared by equality, never parsed
+    // A store-issued token: compared by equality, never parsed
     if (typeof foundValue !== "string" || foundValue === "") {
       throw new DbError("INVALID_QUERY", [
         {

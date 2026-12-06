@@ -100,8 +100,8 @@ export function discoverActions(
 }
 
 /**
- * The `'row'` / `'rows'`-level subset of {@link discoverActions} (since
- * 0.1.145 public) — the actions `$actions` and `GET /meta/actions/:id`
+ * The `'row'` / `'rows'`-level subset of {@link discoverActions} — the
+ * actions `$actions` and `GET /meta/actions/:id`
  * consider, in `/meta.actions` order. Memoized per controller class.
  */
 export function discoverRowLevelActions(

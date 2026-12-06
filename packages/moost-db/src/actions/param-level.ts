@@ -6,7 +6,7 @@ export interface ParamLevelScan {
   single: boolean;
   multi: boolean;
   hasRowParam: boolean;
-  /** A `@DbActionTarget()` param (since 0.1.147) — `'rows'` level, batch gate. */
+  /** A `@DbActionTarget()` param — `'rows'` level, batch gate. */
   hasTarget: boolean;
   /** A `@DbActionID*` / `@DbActionRow*` param — not combinable with `@DbActionTarget()`. */
   hasIdOrRowParam: boolean;

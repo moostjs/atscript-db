@@ -27,8 +27,8 @@ export interface TDbClassActionMeta {
 }
 
 /**
- * Class-level entry written by `@DbActionsFrom(source, opts)` (since
- * 0.1.147): a controller whose row-level actions this controller delegates.
+ * Class-level entry written by `@DbActionsFrom(source, opts)`: a controller
+ * whose row-level actions this controller delegates.
  */
 export interface TDbActionsFromMeta {
   /** Lazy reference to the source controller class. */

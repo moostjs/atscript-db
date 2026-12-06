@@ -233,7 +233,7 @@ function evalRelational(fieldValue: unknown, op: string, value: unknown): boolea
   }
 }
 
-// ── Exact kinds (decimal / long, since 0.1.209) ─────────────────────────────
+// ── Exact kinds (decimal / long) ─────────────────────────────
 
 /**
  * The value identity of an exact-kind leaf (`exactKey`: `"1.0"`, `"1.00"`
@@ -429,7 +429,7 @@ const baseVisitor: FilterVisitor<Predicate> = {
   },
 };
 
-// ── Relational predicates ($some / $none, since 0.1.147) ───────────────────
+// ── Relational predicates ($some / $none) ───────────────────
 
 /**
  * Per-predicate correlation sets: for every {@link ResolvedRelationFilter} of
@@ -554,8 +554,6 @@ function relationPredicate(
  * Nested predicates are prepared against the related table's rows first
  * (their source is this predicate's target). Returns `undefined` when the
  * filter holds no predicate — callers then stay on the plain synchronous path.
- *
- * @since 0.1.147
  */
 export async function prepareRelationSets(
   filter: FilterExpr | undefined,
@@ -647,12 +645,12 @@ async function correlationSet(
  * An empty/absent filter (for which `walkFilter` returns `undefined`) compiles
  * to a match-everything predicate.
  *
- * A filter holding relational predicates (`ResolvedRelationFilter` operands,
- * since 0.1.147) needs `relationSets` — prepared internally by
+ * A filter holding relational predicates (`ResolvedRelationFilter` operands)
+ * needs `relationSets` — prepared internally by
  * `MemoryAdapter` from the related tables; a standalone call on such a
  * filter throws `REL_FILTER_NOT_SUPPORTED`.
  *
- * `exactPaths` (since 0.1.209) are the paths holding an exact kind — a
+ * `exactPaths` are the paths holding an exact kind — a
  * `decimal` or `long`, kept as its text — compared by value: `"1.0"` equals
  * `"1.00"`, `"9"` is less than `"10"`, at any number of digits.
  */

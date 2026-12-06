@@ -177,7 +177,7 @@ import {
   QUERY_CONTROLS,
 } from "./permissions/crud-controls";
 
-/** Options of {@link AsDbReadableController.resolveQuery}. @since 0.1.149 */
+/** Options of {@link AsDbReadableController.resolveQuery}. */
 export interface TDbResolveQueryOpts<K extends string = string> {
   /** Fields to return besides the identity. Gated like `/query` `$select` under `hasField`. */
   select?: readonly K[];
@@ -195,8 +195,6 @@ export type TDbDecorateEndpoint = "query" | "pages" | "geo" | "one";
 
 /**
  * Context passed to {@link AsDbReadableController.decorateRows}.
- *
- * @since 0.1.136
  */
 export interface TDbDecorateContext {
   /** Endpoint that produced the rows. `/one` and `/one/:id` both report `"one"`. */
@@ -216,8 +214,6 @@ export interface TDbDecorateContext {
  * Context passed to {@link AsDbReadableController.computeHost}: the neutral
  * `THostComputeContext` of `@atscript/db` — `fields`, the host fields this
  * response serves — plus the read's endpoint, projection and controls.
- *
- * @since 0.1.205
  */
 export type TDbComputeHostContext<V = Record<string, unknown>> = THostComputeContext<V> &
   TDbDecorateContext;
@@ -228,8 +224,6 @@ type THostRowOf<DataType> = unknown extends DataType ? Record<string, unknown> :
 /**
  * One text / vector / geo index of the bound readable with the LOGICAL field
  * paths it reads — see {@link AsDbReadableController.indexFieldPaths}.
- *
- * @since 0.1.143
  */
 export interface TDbIndexFieldPaths {
   /** The name a request addresses the index by (`$index` for text and geo, `$vector` for vector). */
@@ -237,7 +231,6 @@ export interface TDbIndexFieldPaths {
   /**
    * Other names that address the same index (the adapter's deprecated
    * `TSearchIndexInfo.aliases`); omitted when there are none.
-   * @since 0.1.165
    */
   aliases?: readonly string[];
   type: "text" | "vector" | "geo";
@@ -254,8 +247,6 @@ export interface TDbIndexFieldPaths {
 /**
  * The field visibility of a DB readable controller — see
  * {@link AsDbReadableController.fieldVisibility}.
- *
- * @since 0.1.143
  */
 export interface TDbFieldVisibility {
   /** `true` when `hasField` is overridden (visibility is request-scoped); else every real path is visible. */
@@ -264,9 +255,9 @@ export interface TDbFieldVisibility {
    * `hasField(path)` and — when {@link scoped} — a `@db.column.derived`
    * field of the bound readable only while its source path is visible too
    * (a derived copy must not outlive a hidden source), a computed view
-   * column (`@db.compute`, since 0.1.147) only while every operand and every
+   * column (`@db.compute`) only while every operand and every
    * intermediate computed field it reads through is, a host-computed field
-   * (`@db.compute.host`, since 0.1.205) only while every input — an object
+   * (`@db.compute.host`) only while every input — an object
    * input: its whole subtree — is.
    */
   readonly isVisible: (path: string) => boolean;
@@ -306,7 +297,7 @@ function routedController(ctx: EventContext): unknown {
  */
 function computedMode(parsed: { controls?: object }): true | undefined {
   const controls = parsed.controls as { $select?: unknown; $from?: unknown } | undefined;
-  // A two-level aggregate is an aggregate, whatever its outer `$select` holds (since 0.1.168)
+  // A two-level aggregate is an aggregate, whatever its outer `$select` holds
   if (controls?.$from !== undefined) return true;
   const select = controls?.$select;
   return (Array.isArray(select) && select.some((item) => typeof item !== "string")) || undefined;
@@ -385,11 +376,11 @@ interface TAugmentationPrep {
   widenedSelect: string[] | null;
   /**
    * The row overlay (resolving alongside the read) when `actionRowScope` is
-   * overridden — its groups need the read's rows (since 0.1.147); `null` =
+   * overridden — its groups need the read's rows; `null` =
    * hook not overridden.
    */
   scopeOverlay: Promise<FilterExpr | undefined> | null;
-  /** `@DbActionsFrom` delegations whose verdicts join `$actions` (since 0.1.147). */
+  /** `@DbActionsFrom` delegations whose verdicts join `$actions`. */
   delegations: readonly TDelegation[];
 }
 
@@ -418,7 +409,7 @@ export class AsDbReadableController<
    * posture is "generic reads + named `@DbAction` mutations" — action handlers
    * write through this instead of re-importing the DbSpace module for a
    * module-scope `getTable`. On a `@db.view.writable` view it is the view's
-   * entry table (since 0.1.205): the view is that table's read model, its
+   * entry table: the view is that table's read model, its
    * rows are the table's. Throws for any other view (or non-table readable).
    */
   protected get table(): AtscriptDbTable<T> {
@@ -441,7 +432,7 @@ export class AsDbReadableController<
   }
 
   /**
-   * Per-path capability index (since 0.1.128): the ONE input both `/meta.fields`
+   * Per-path capability index: the ONE input both `/meta.fields`
    * and the request gate ({@link checkCapabilities}) are computed from, so
    * metadata and runtime can never diverge.
    *
@@ -449,7 +440,7 @@ export class AsDbReadableController<
    * change (`FieldCapabilityIndex.adapterSignature`: geo support, calendar
    * buckets) — PostgreSQL learns PostGIS only during schema sync, which may
    * run after this controller is constructed, so a constructor-time snapshot
-   * would keep advertising (and gating) the pre-sync answer (since 0.1.132).
+   * would keep advertising (and gating) the pre-sync answer.
    */
   protected get capabilities(): FieldCapabilityIndex {
     const readable = this.readable;
@@ -493,7 +484,7 @@ export class AsDbReadableController<
     fnsSize: number;
     expr: boolean;
   };
-  /** The client relational-predicate gate (since 0.1.147), built on first use — see {@link _relationGate}. */
+  /** The client relational-predicate gate, built on first use — see {@link _relationGate}. */
   private _relGate?: RelationPredicateGate;
   /**
    * The client's `$with` tree per request, keyed by its controls object —
@@ -507,7 +498,7 @@ export class AsDbReadableController<
     return this.capabilities;
   }
   /**
-   * THE field-visibility answer (since 0.1.143) every read surface consults:
+   * THE field-visibility answer every read surface consults:
    * the capability gate, the index gate and `$search` fallback, id
    * resolution, the `@db.writeOnly` / derived seals of the projection and of
    * every `$with` level, `$actions` widening and action `requiredFields`
@@ -544,7 +535,7 @@ export class AsDbReadableController<
   /** {@link _nativeSearch} per request, keyed by the request's parsed controls. */
   private readonly _nativeSearchByRequest = new WeakMap<object, boolean>();
   /**
-   * Id-resolution options (since 0.1.134): `{ isFieldVisible }` (the
+   * Id-resolution options: `{ isFieldVisible }` (the
    * {@link fieldVisibility} check) when a subclass overrides {@link hasField},
    * else `undefined` (the default accepts every real path, so resolution
    * stays unfiltered). A unique index over a hidden field is never an
@@ -565,15 +556,15 @@ export class AsDbReadableController<
   private readonly _hasAllowedActions: boolean;
   /** Per cached `/meta` envelope, the row / rows-level envelopes it lists — see {@link _listedRowLevelActions}. */
   private readonly _listedRowLevel = new WeakMap<TMetaResponse, readonly TDbActionEnvelope[]>();
-  /** The bound view's `@db.compute.host` fields → their inputs (since 0.1.205); filled by {@link computeHost}. */
+  /** The bound view's `@db.compute.host` fields → their inputs; filled by {@link computeHost}. */
   private readonly _hostFields: ReadonlyMap<string, readonly string[]>;
   /** What `planHostSelect` reads of the bound readable (its fallback field is the request's first visible one). */
   private readonly _hostSource: THostSelectSource;
   /** `true` when a subclass overrides {@link actionRowScope} (the gate, `$actions` and `/meta/actions` apply it). */
   private readonly _hasActionRowScope: boolean;
-  /** @internal `true` when a subclass overrides {@link resolveRowIds} (every id-addressed endpoint calls it; since 0.1.148). */
+  /** @internal `true` when a subclass overrides {@link resolveRowIds} (every id-addressed endpoint calls it). */
   readonly [ROW_RESOLVES]: boolean;
-  /** `true` when the class declares `@DbActionsFrom` (since 0.1.147). */
+  /** `true` when the class declares `@DbActionsFrom`. */
   private readonly _hasDelegations: boolean;
   /** `transformProjection` is overridden (a delegation's id paths are checked against it). */
   private readonly _hasProjectionHook: boolean;
@@ -605,7 +596,7 @@ export class AsDbReadableController<
     this.readable = resolved;
     // Own fields only: a related table's `@db.writeOnly` paths (`rel.secret`)
     // are sealed per `$with` level — listing them here put navigation paths
-    // into the root `$select` seal, which the core rejects (since 0.1.147).
+    // into the root `$select` seal, which the core rejects.
     this._writeOnlySet = this._writeOnlyOf(resolved);
     this._derivedSource = this._derivedSourcesOf(resolved);
     this._invertibleFields = this._collectInvertibleFields();
@@ -657,8 +648,8 @@ export class AsDbReadableController<
   }
 
   /**
-   * The identifications this request may address rows through (since
-   * 0.1.134): the readable's own, minus unique indexes over fields
+   * The identifications this request may address rows through: the
+   * readable's own, minus unique indexes over fields
    * {@link hasField} hides. Used by `/one?…`, `DELETE /?…` and action `ids`.
    * Stable per distinct outcome, so per-source caches keyed on it hit.
    */
@@ -716,7 +707,7 @@ export class AsDbReadableController<
         // a computed field also depends on the computed fields it reads through
         if (fd.computed) out.set(fd.path, [...fd.computed.operands, ...fd.computed.via]);
         // a host field is visible only while every input — an object input:
-        // its whole subtree — is (since 0.1.205)
+        // its whole subtree — is
         if (fd.hostComputed) {
           const { inputs } = fd.hostComputed;
           const below = inputs.flatMap((input) => this._leavesBelow(readable, input));
@@ -731,13 +722,13 @@ export class AsDbReadableController<
 
   /**
    * THE field-visibility hook: every gated path consults it before any
-   * capability check (since 0.1.133) — filter keys (inside `$and` / `$or` /
+   * capability check — filter keys (inside `$and` / `$or` /
    * `$not`, existence predicates included), `$sort`, `$select`,
    * `$groupBy`, `$having` keys, aggregate and calendar-bucket `$field`s,
    * `$with` relation names and sub-query paths, and the `$search` fallback
    * fields. A path it rejects is answered exactly like a nonexistent one
    * (`Unknown field "x"` / `Unknown relation "x"`), so override it to hide
-   * fields per request (read scopes). Since 0.1.134 it also governs row
+   * fields per request (read scopes). It also governs row
    * identification — a unique index over a hidden field is not an
    * identification for `/one/:id`, `/one?…`, `DELETE`, a PK-less `PATCH` or
    * an action id (primary key and `preferredId` always are) — and the
@@ -746,7 +737,7 @@ export class AsDbReadableController<
    * there with `applyMetaOverlay` ({@link indexFieldPaths} names what each
    * search / geo index reads).
    *
-   * Since 0.1.143 an override also gates the engine's indexes: a native
+   * An override also gates the engine's indexes: a native
    * text-search index (`$index`, or the default one), a vector index
    * (`$vector`) or a geo index (`/geo`, `$index`) reading a hidden path
    * answers exactly like a nonexistent index (400); a hidden DEFAULT text
@@ -759,8 +750,8 @@ export class AsDbReadableController<
    * for the request, like a `@db.writeOnly` field. The same holds for a
    * computed view column (`@db.compute`) and each of its operands, including
    * the intermediate computed fields it reads through, and for a view's
-   * `@db.compute.host` field and its inputs (since 0.1.205; it is then not
-   * served, and `/meta` drops it).
+   * `@db.compute.host` field and its inputs (it is then not served, and
+   * `/meta` drops it).
    */
   protected hasField(path: string): boolean {
     // Guarded for the partial-mock readables in *.spec.ts that omit
@@ -776,8 +767,8 @@ export class AsDbReadableController<
    * present) takes the aggregate controls only — `$groupBy`, `$select`,
    * `$having`, `$sort`, `$nulls`, `$rowOrder`, `$skip`, `$limit`, `$count`,
    * `$search`, `$index`, `$from` (and `$actions`, which grouped rows never
-   * carry) — and answers any other `$`-control with a 400 rather than ignoring it (since 0.1.168; before, the aggregate path
-   * skipped the controls check). `"nested"` (the inner level of a two-level
+   * carry) — and answers any other `$`-control with a 400 rather than ignoring
+   * it. `"nested"` (the inner level of a two-level
    * aggregate) is accepted here — its shape is uniqu's `resolveNested`'s.
    * Every other request is checked against its DTO. Override (call `super`)
    * for per-control authorization; the override sees `"nested"` too.
@@ -806,8 +797,6 @@ export class AsDbReadableController<
    * `true`; the adapter must support them too
    * (`supportsNestedAggregates()`), else `$from` is a 400
    * `AGG_NESTED_NOT_SUPPORTED` either way.
-   *
-   * @since 0.1.168
    */
   protected nestedAggregates(): boolean {
     return true;
@@ -921,7 +910,7 @@ export class AsDbReadableController<
   }
 
   /**
-   * Structural capability gate (since 0.1.128): walks the PARSED query —
+   * Structural capability gate: walks the PARSED query —
    * filter tree, `$sort`, `$select`, `$groupBy`, `$having`, aggregate
    * `$field`s — and checks every root path against {@link capabilities}, the
    * same index `/meta.fields` is projected from. Runs on the wire request,
@@ -935,8 +924,8 @@ export class AsDbReadableController<
    * ran first); a bucket's source is checked like any other path (op
    * `bucket`). After the per-path checks the core `$having` rule runs
    * (`checkHavingKeys`: aliases or `$groupBy` fields only), so a readable mock
-   * and a real table answer alike. Last (since 0.1.143, when {@link hasField}
-   * is overridden) the index gate: a text / vector / geo index the request
+   * and a real table answer alike. Last (when {@link hasField} is
+   * overridden) the index gate: a text / vector / geo index the request
    * uses must read only visible paths — see {@link indexFieldPaths}.
    */
   protected checkCapabilities(parsed: {
@@ -959,7 +948,7 @@ export class AsDbReadableController<
     // Each filter entry is judged on its own predicate class — the same
     // classification the core guard applies — so an existence-only
     // `{ metrics: { $exists: true } }` never exempts `{ metrics: … }` elsewhere.
-    // A relational predicate (since 0.1.147) goes through the predicate gate,
+    // A relational predicate goes through the predicate gate,
     // root filter and `$with` sub-filters sharing one request-wide count.
     const relState = { nodes: 0 };
     for (const ref of refs.filter) {
@@ -1088,7 +1077,7 @@ export class AsDbReadableController<
    * resolved against the target table through `isValidFieldPath`.
    */
   protected override validateInsights(insights: Map<string, unknown>): string | undefined {
-    // A relational predicate's navigation key first (since 0.1.147): a hidden
+    // A relational predicate's navigation key first: a hidden
     // relation answers like a nonexistent one, before its operand paths.
     const hiddenRel = hiddenRelationInsight(insights, (path) => this.hasField(path));
     if (hiddenRel !== undefined) return unknownInsight(insights, hiddenRel);
@@ -1096,8 +1085,7 @@ export class AsDbReadableController<
     for (const [key] of insights) {
       if (key === "*") continue;
       // uniqu's marker of a control it could not read (a malformed `$where`,
-      // a `$from` inside `$with`, …): no field starts with `$` — fail closed
-      // (since 0.1.168).
+      // a `$from` inside `$with`, …): no field starts with `$` — fail closed.
       if (key.startsWith("$")) return unknownInsight(insights, key);
       const dot = key.indexOf(".");
       if (dot === -1) continue;
@@ -1111,11 +1099,11 @@ export class AsDbReadableController<
 
   /**
    * {@link checkComputedSelect} (before the controls DTO), on `/pages` the
-   * aggregate 400 (since 0.1.155), the controls DTO
+   * aggregate 400, the controls DTO
    * ({@link validateControls}), then the `$with` relation names at every
    * level — BEFORE the `$with` sub-query paths ({@link validateInsights}),
    * so a hidden or nonexistent nested relation answers `Unknown relation`,
-   * never `Unknown field "rel.sub"` (since 0.1.143) — then the insights and
+   * never `Unknown field "rel.sub"` — then the insights and
    * the joined-row write-only veto.
    */
   protected override validateParsed(
@@ -1128,7 +1116,7 @@ export class AsDbReadableController<
     }
     const controls = parsed.controls as Record<string, unknown>;
     // Aggregates — grouped or not (an aggregate `$select`) — are `/query`'s
-    // (since 0.1.155 one 400 naming the reason; before, the controls DTO rejected both).
+    // (one 400 naming the reason).
     if (type === "pages" && (controls?.$groupBy !== undefined || computedMode(parsed))) {
       // (`$from` counts: computedMode)
       return invalidQuery(
@@ -1137,7 +1125,7 @@ export class AsDbReadableController<
       );
     }
     // Record the client's `$with` tree before `validateControls` may conjoin
-    // server row scopes into it (since 0.1.147 — see `snapshotClientWith`).
+    // server row scopes into it (see `snapshotClientWith`).
     if (controls && typeof controls === "object") {
       this._clientWith.set(controls, snapshotClientWith(controls.$with) ?? null);
     }
@@ -1147,7 +1135,7 @@ export class AsDbReadableController<
     }
     // The inner level of a two-level aggregate is validated on its own, so a
     // per-control policy (an override of `validateControls`) sees its
-    // `$groupBy` / `$select` too — the root's name inner columns (since 0.1.168).
+    // `$groupBy` / `$select` too — the root's name inner columns.
     if (type === "query" && isPlainObject(controls.$from)) {
       const nestedError = this.validateControls(
         controls.$from as Record<string, unknown>,
@@ -1203,10 +1191,10 @@ export class AsDbReadableController<
     return undefined;
   }
 
-  // ── $with: one visitor for the veto and the seal (since 0.1.143) ────────
+  // ── $with: one visitor for the veto and the seal ────────
 
   /**
-   * `$with` relation names at every level (nested `$with` since 0.1.143):
+   * `$with` relation names at every level (nested `$with` included):
    * each segment of an entry's (dotted) name must be a relation of its
    * level's readable that {@link hasField} accepts at its full path from
    * this controller (`rel`, then `rel.sub` for a nested / dotted one) —
@@ -1263,7 +1251,7 @@ export class AsDbReadableController<
   private _sealedFor(readable: AtscriptDbReadable<any>, prefix: string): ReadonlySet<string> {
     const writeOnly = readable === this.readable ? this._writeOnlySet : this._writeOnlyOf(readable);
     if (!this._hasFieldOverridden) return writeOnly;
-    // A host field has no column to seal: the served set drops it (since 0.1.205)
+    // A host field has no column to seal: the served set drops it
     const hosts = readable.hostComputedFields as ReadonlyMap<string, unknown> | undefined;
     let out: Set<string> | undefined;
     // Computed fields share operands — ask `hasField` once per source path
@@ -1349,7 +1337,7 @@ export class AsDbReadableController<
     return out;
   }
 
-  // ── Index visibility gating (since 0.1.143) ────────────────────────────
+  // ── Index visibility gating ────────────────────────────
 
   /**
    * The text / vector / geo indexes of the bound readable with the LOGICAL
@@ -1362,8 +1350,6 @@ export class AsDbReadableController<
    * overlays use it to prune `/meta` (`searchIndexes`, `searchable`,
    * `vectorSearchable`, `geoSearchable`). Computed once. Override to describe
    * an index the model cannot express.
-   *
-   * @since 0.1.143
    */
   protected indexFieldPaths(): readonly TDbIndexFieldPaths[] {
     return (this._indexFieldPathsCache ??= [
@@ -1627,7 +1613,7 @@ export class AsDbReadableController<
 
   /**
    * Rewrites the sub-filter of a CLIENT relational predicate before it runs
-   * — the row overlay of the related table (since 0.1.147). `path` is the
+   * — the row overlay of the related table. `path` is the
    * dotted navigation chain from this controller's table: `"ticket"` for
    * `ticket=$some(…)`, `"ticket.team"` for a predicate nested in its
    * operand, `"tickets.issues"` for `$with=tickets(issues=$some(…))`.
@@ -1648,8 +1634,6 @@ export class AsDbReadableController<
    *   return path === "ticket" ? { $and: [{ teamId: { $in: currentTeams() } }, filter] } : filter
    * }
    * ```
-   *
-   * @since 0.1.147
    */
   protected transformRelationFilter(
     _path: string,
@@ -1658,7 +1642,7 @@ export class AsDbReadableController<
     return filter;
   }
 
-  /** The client relational-predicate gate (since 0.1.147) — one per controller. */
+  /** The client relational-predicate gate — one per controller. */
   private _relationGate(): RelationPredicateGate {
     return (this._relGate ??= new RelationPredicateGate({
       readable: this.readable,
@@ -1673,7 +1657,7 @@ export class AsDbReadableController<
   /**
    * The client filter with every relational predicate operand rewritten by
    * {@link transformRelationFilter} — and `parsed.controls.$with` replaced by
-   * its rewritten tree (since 0.1.147). Costs nothing unless the hook is
+   * its rewritten tree. Costs nothing unless the hook is
    * overridden.
    */
   private async _relationOverlay<F extends FilterExpr | undefined>(parsed: {
@@ -1711,9 +1695,9 @@ export class AsDbReadableController<
   }
 
   /**
-   * The subset of the row-level action `names` the caller may run (since
-   * 0.1.145) — what `$actions` and `GET /meta/actions/:id` list from.
-   * `names` holds only actions {@link buildActions} lists (since 0.1.200): an
+   * The subset of the row-level action `names` the caller may run — what
+   * `$actions` and `GET /meta/actions/:id` list from.
+   * `names` holds only actions {@link buildActions} lists: an
    * action hidden there is in no action list. The default keeps the names
    * present in the per-request `/meta` envelope (`applyMetaOverlay` over the
    * cached one), or all of them when `applyMetaOverlay` is not overridden
@@ -1721,8 +1705,6 @@ export class AsDbReadableController<
    * without building the whole `/meta` overlay on every `$actions` read.
    * Runs after {@link prepareRequest}. Names it returns that are not in
    * `names` are ignored.
-   *
-   * @since 0.1.145
    */
   protected allowedActions(
     names: readonly string[],
@@ -1737,7 +1719,7 @@ export class AsDbReadableController<
   }
 
   /**
-   * The rows the row-level action `actionName` may run on (since 0.1.145),
+   * The rows the row-level action `actionName` may run on,
    * as an extra row filter; `undefined` or `{}` = no restriction (the
    * default). Enforced by the action gate — the action's ids / rows are
    * loaded under {@link rowOverlay}, then checked against this filter (or —
@@ -1775,7 +1757,7 @@ export class AsDbReadableController<
    * }
    * ```
    *
-   * The scope may use relational predicates (since 0.1.147) — a server-side
+   * The scope may use relational predicates — a server-side
    * filter, so no `@db.rel.filterable` opt-in and no
    * {@link transformRelationFilter} apply. On an Issue controller:
    *
@@ -1786,8 +1768,6 @@ export class AsDbReadableController<
    *     : undefined
    * }
    * ```
-   *
-   * @since 0.1.145
    */
   protected actionRowScope(
     _actionName: string,
@@ -1797,8 +1777,8 @@ export class AsDbReadableController<
   }
 
   /**
-   * The read scope a query target (an action request `{ query }`, since
-   * 0.1.147) resolves under, on top of the action's row overlay — so "every
+   * The read scope a query target (an action request `{ query }`) resolves
+   * under, on top of the action's row overlay — so "every
    * row matching the query" never reaches rows the caller cannot list. A
    * view resolving a delegated action's query target applies it too.
    * Default: `transformFilter({})` (the read overlay of `/query`). Throw an
@@ -1818,8 +1798,6 @@ export class AsDbReadableController<
    * never filters on, nor counts by, a field the caller can't read.
    * {@link resolveQuery} does not call it (there is no action of this
    * controller to scope).
-   *
-   * @since 0.1.147
    */
   protected queryTargetScope(
     _action: string,
@@ -1837,7 +1815,7 @@ export class AsDbReadableController<
     return projection;
   }
 
-  // ── Host-computed view fields (@db.compute.host, since 0.1.205) ───────
+  // ── Host-computed view fields (@db.compute.host) ───────
 
   /**
    * The shared projection step of `/query`, `/pages`, `/geo` and `/one`:
@@ -1977,8 +1955,8 @@ export class AsDbReadableController<
    * The logical paths an exclusion keeps. A path goes when it, an ancestor
    * or a descendant is excluded: excluding an object parent excludes its
    * whole subtree, and a kept parent would carry an excluded child back
-   * (its other leaves stay listed on their own). Before 0.1.134 only the
-   * exact paths were dropped, so `$select=-a` still returned `a`'s leaves.
+   * (its other leaves stay listed on their own). Dropping only the exact
+   * paths would let `$select=-a` return `a`'s leaves.
    */
   private _invertExclusion(excluded: ReadonlySet<string>): string[] {
     return this._invertibleFields.filter((path) => {
@@ -2076,8 +2054,8 @@ export class AsDbReadableController<
   }
 
   /**
-   * The row / rows-level actions this controller lists at all (since
-   * 0.1.200): those the cached `/meta` envelope lists — the names
+   * The row / rows-level actions this controller lists at all: those the
+   * cached `/meta` envelope lists — the names
    * {@link buildActions} returned when it was built — in `/meta.actions`
    * order. `$actions`, `GET /meta/actions…` and a view delegating to this
    * controller start from it, so they always agree with the current
@@ -2138,8 +2116,8 @@ export class AsDbReadableController<
   /**
    * Returns a widened `$select` only when at least one `requiredFields` entry
    * is missing; `null` means "no widening needed". A field the request may
-   * not see (`hasField`, derived source) is never added (since 0.1.143), nor
-   * a host field (no column; since 0.1.205) — the action predicate sees it as
+   * not see (`hasField`, derived source) is never added, nor
+   * a host field (no column) — the action predicate sees it as
    * `undefined`.
    */
   private _widenSelectForActions(
@@ -2306,8 +2284,8 @@ export class AsDbReadableController<
 
   /**
    * @internal The action gate's row overlay (reached by the `@DbAction`
-   * interceptor through {@link ACTION_OVERLAY}): {@link rowOverlay}. Since
-   * 0.1.147 the action's {@link actionRowScope} is applied separately to the
+   * interceptor through {@link ACTION_OVERLAY}): {@link rowOverlay}. The
+   * action's {@link actionRowScope} is applied separately to the
    * loaded candidates ({@link ACTION_SCOPE}).
    */
   [ACTION_OVERLAY](): Promise<FilterExpr | undefined> {
@@ -2315,8 +2293,8 @@ export class AsDbReadableController<
   }
 
   /**
-   * @internal {@link resolveRowIds} for an action's validated ids (since
-   * 0.1.148): the output validated, duplicate identities collapsed, and the
+   * @internal {@link resolveRowIds} for an action's validated ids: the
+   * output validated, duplicate identities collapsed, and the
    * ids as the client sent them kept for the error bodies and summaries.
    */
   async [ROW_RESOLVE_IDS](
@@ -2327,18 +2305,18 @@ export class AsDbReadableController<
     return applyResolvedIds(ids, resolved);
   }
 
-  /** @internal {@link actionRowScope} for the gate's loaded candidates (since 0.1.147). */
+  /** @internal {@link actionRowScope} for the gate's loaded candidates. */
   [ACTION_SCOPE](action: string, ctx: TDbActionScopeContext): Promise<FilterExpr | undefined> {
     return this._actionScope(action, ctx);
   }
 
-  /** @internal `true` when {@link actionRowScope} is overridden (since 0.1.147). */
+  /** @internal `true` when {@link actionRowScope} is overridden. */
   get [ACTION_SCOPED](): boolean {
     return this._hasActionRowScope;
   }
 
   /**
-   * @internal Resolves a query target (phase 1, since 0.1.147): the `query`
+   * @internal Resolves a query target (phase 1): the `query`
    * body validated (shape, `$search` / `$index` only, the read's capability
    * and index gate), then ONE read of `select` ordered by identity —
    * `filter (+ $search) ∧ overlay ∧ queryTargetScope ∧ ¬exclude`, at most
@@ -2642,7 +2620,7 @@ export class AsDbReadableController<
 
   /**
    * Rows of THIS controller matching `q`, resolved as a READ of it for the
-   * current event's caller (since 0.1.149) — from your own command, e.g. to
+   * current event's caller — from your own command, e.g. to
    * act on "every issue matching this search". `q` is a `GET /query` string
    * (`$search` / `$index` and a filter only) or a query-target envelope
    * `{ q, exclude?, expectCount?, maxRows? }` (no `dryRun`).
@@ -2724,12 +2702,12 @@ export class AsDbReadableController<
   }
 
   /**
-   * Runs `fn` as a READ of this controller (since 0.1.147): in a child of
+   * Runs `fn` as a READ of this controller: in a child of
    * the current event whose controller context is this controller's `query`
    * handler, after `prepareRequest({ endpoint: "query", controls, filter })` — the
    * request-scoped state a permission layer builds there (read grant, field
-   * visibility) is the read's and stays in the child. `routeParams` (since
-   * 0.1.149) replaces the route params the child's hooks read.
+   * visibility) is the read's and stays in the child. `routeParams`
+   * replaces the route params the child's hooks read.
    */
   private _asRead<R>(
     controls: Record<string, unknown>,
@@ -2870,7 +2848,7 @@ export class AsDbReadableController<
    * Merges the `$search` fallback into the filter: a case-insensitive literal
    * substring match OR'd across the `@db.column.searchable` fields, `$and`-combined
    * with the existing filter. Applies only when native search does not serve
-   * the request (no native search, or — since 0.1.143 — its default index
+   * the request (no native search, or its default index
    * reads a field {@link hasField} hides) and the request isn't a vector
    * search (`$vector` consumes the term). Lenient on list endpoints: a term
    * nothing can apply is ignored. Resolvers (query targets, `resolveQuery`)
@@ -2880,7 +2858,7 @@ export class AsDbReadableController<
    * A string field matches when the term is a substring of its text; an
    * INTEGER field (`number.int` and its sizes, `@expect.int`,
    * `@db.default.increment`) when it is a substring of the number's decimal
-   * text — `2946` finds `29461277` (since 0.1.150). To search numeric IDs
+   * text — `2946` finds `29461277`. To search numeric IDs
    * declare `@db.column.searchable` (fallback) or `@db.index.fulltext`
    * (native, exact number) on the integer field — override this hook only for
    * search rules the annotations cannot express.
@@ -2897,7 +2875,7 @@ export class AsDbReadableController<
     const fields = this._searchFallbackFields.filter((f) => this.fieldVisibility.isVisible(f));
     if (fields.length === 0) return filter;
     // An integer field matches when the term is a substring of its decimal
-    // text (`$regex` on an integer column, since 0.1.150).
+    // text (`$regex` on an integer column).
     const rx = `/${term.replace(/[.*+?^${}()|[\]\\/]/g, String.raw`\$&`)}/i`;
     const fragment = {
       $or: fields.map((f) => ({ [f]: { $regex: rx } })),
@@ -3021,7 +2999,7 @@ export class AsDbReadableController<
   }
 
   /**
-   * Fills the bound view's `@db.compute.host` fields (since 0.1.205) — the
+   * Fills the bound view's `@db.compute.host` fields — the
    * view fields the `.as` model declares and the host serving it computes.
    * REQUIRED when the bound view declares any: a controller without it fails
    * to construct, naming the fields. Runs once per response on `/query`,
@@ -3047,8 +3025,6 @@ export class AsDbReadableController<
    *   for (const row of rows) row.unread = unread.get(row.id!) ?? 0
    * }
    * ```
-   *
-   * @since 0.1.205
    */
   protected computeHost?(
     rows: Partial<THostRowOf<DataType>>[],
@@ -3081,8 +3057,6 @@ export class AsDbReadableController<
    *   for (const row of rows) row.$unread = unread.get(row.id) ?? 0
    * }
    * ```
-   *
-   * @since 0.1.136
    */
   protected decorateRows?(
     rows: Record<string, unknown>[],
@@ -3151,7 +3125,7 @@ export class AsDbReadableController<
     return pending;
   }
 
-  // ── @DbActionsFrom (since 0.1.147) ─────────────────────────────────────
+  // ── @DbActionsFrom ─────────────────────────────────────
 
   /** The class's `@DbActionsFrom` delegations, validated on first use (per app). */
   private async _delegations(): Promise<readonly TDelegation[]> {
@@ -3232,13 +3206,13 @@ export class AsDbReadableController<
   }
 
   /**
-   * The cached `/meta` envelope through {@link applyMetaOverlay}, plus —
-   * since 0.1.147 — the `@DbActionsFrom` actions the caller may run as their
+   * The cached `/meta` envelope through {@link applyMetaOverlay}, plus the
+   * `@DbActionsFrom` actions the caller may run as their
    * source decides (`allowedActions` of the source, evaluated as itself) and,
    * under an overridden {@link hasField}, the search surface narrowed to the
    * indexes the request may use (the index gate's rule) and the host fields
-   * the request cannot be served dropped from `fields` and `type` (since
-   * 0.1.205). Delegated entries never pass this controller's own
+   * the request cannot be served dropped from `fields` and `type`.
+   * Delegated entries never pass this controller's own
    * `applyMetaOverlay`.
    */
   protected override resolveMeta(): TMetaResponse | Promise<TMetaResponse> {
@@ -3415,7 +3389,7 @@ export class AsDbReadableController<
 
   /**
    * Maps the ids an id-addressed endpoint received to the rows' current ids
-   * (since 0.1.148) — the seam for stale or alias ids, e.g. a natural key that
+   * — the seam for stale or alias ids, e.g. a natural key that
    * was renamed. Called once per request, after {@link prepareRequest} and
    * after the request's own validation, before anything reads the row, by:
    *
@@ -3469,8 +3443,6 @@ export class AsDbReadableController<
    *   }))
    * }
    * ```
-   *
-   * @since 0.1.148
    */
   protected resolveRowIds(
     ids: readonly TDbRowIdInput[],
@@ -3524,7 +3496,7 @@ export class AsDbReadableController<
 
   /**
    * The filter addressing exactly the ONE row `id` means — the readable's
-   * PK-first `resolveRowFilter` (since 0.1.143) under this request's
+   * PK-first `resolveRowFilter` under this request's
    * identifications (`_idOpts`). `scope` (the row overlay) restricts which
    * rows count while the id is pinned, so a row outside it never shadows one
    * inside it. Readables without it (partial mocks) fall back to
@@ -3540,8 +3512,8 @@ export class AsDbReadableController<
   }
 
   /**
-   * The answer to a versioned write that matched no row (since 0.1.200 on
-   * every readable controller; `AsDbController`'s `PUT` / `PATCH` answer
+   * The answer to a versioned write that matched no row (on every readable
+   * controller; `AsDbController`'s `PUT` / `PATCH` answer
    * their stale `$cas` writes with it). Call it after a write of your own
    * (an action, a custom route, a store behind an adapter) was refused as
    * stale — `matchedCount === 0` under a version precondition — and throw
@@ -3556,7 +3528,7 @@ export class AsDbReadableController<
    * full primary key addresses that row only, never a different row that
    * merely shares a unique value with the payload; a payload without
    * identifying fields answers the 404. A `@db.view.writable` view re-reads
-   * its table (since 0.1.205). A readable without `recordFilter` (a view, a
+   * its table. A readable without `recordFilter` (a view, a
    * partial mock) resolves the row through {@link resolveRowFilter}.
    *
    * The re-read applies no row overlay: call it only for a row the caller
@@ -3585,8 +3557,8 @@ export class AsDbReadableController<
 
   /**
    * The ONE row `id` addresses, read with `controls`. A hidden unique key is
-   * not an identification (since 0.1.134): the id resolves as if that index
-   * did not exist. Since 0.1.143 it resolves primary key first, counting
+   * not an identification: the id resolves as if that index
+   * did not exist. It resolves primary key first, counting
    * only rows inside the overlay — an out-of-scope row never shadows an
    * in-scope one, so the answer is the same as if it did not exist — in one
    * step (`findOneByRow`). Readables without it (partial mocks) pin the row
@@ -3617,7 +3589,7 @@ export class AsDbReadableController<
    * The row overlay id-addressed endpoints (`/one`, `DELETE`) apply:
    * `transformOne({})` when non-empty, and only when a subclass overrides
    * {@link transformOne} / {@link transformFilter} — `undefined` otherwise,
-   * at no cost (since 0.1.143).
+   * at no cost.
    */
   protected async rowOverlay(): Promise<FilterExpr | undefined> {
     if (!this._hasRowOverlay) return undefined;
@@ -3627,7 +3599,7 @@ export class AsDbReadableController<
   /**
    * Pick the first identification (PK or unique index) whose fields are all
    * present in the query. A unique index over a field {@link hasField} hides
-   * is not a candidate (since 0.1.134) — `?hidden=x` answers exactly like
+   * is not a candidate — `?hidden=x` answers exactly like
    * `?nope=x`, so it cannot probe whether a row with that value exists.
    */
   protected extractIdShape(query: Record<string, string>): Record<string, unknown> | HttpError {
@@ -3656,8 +3628,8 @@ export class AsDbReadableController<
   async query(@Url() url: string): Promise<DataType[] | number | HttpError> {
     const { parsed, controls } = await this.parseRequest("query", url);
 
-    // An aggregate `$select` without `$groupBy` is the ungrouped aggregate
-    // (since 0.1.155): one row over the filtered set. It is given `$groupBy: []`
+    // An aggregate `$select` without `$groupBy` is the ungrouped aggregate:
+    // one row over the filtered set. It is given `$groupBy: []`
     // — the core's ungrouped form — so every hook and rule keyed on `$groupBy`
     // (`validateControls` overrides, the DTO bypass, the gates below) treats
     // it as the aggregate query it is.
@@ -3800,7 +3772,7 @@ export class AsDbReadableController<
   }
 
   /**
-   * The `/pages` read without a `$sort` (since 0.1.153): ordered by the
+   * The `/pages` read without a `$sort`: ordered by the
    * primary key, ascending, so consecutive pages neither overlap nor skip
    * rows. A request with `$sort` keeps it (the core appends the primary key
    * as the tie-breaker); a source without a primary key (a view without
@@ -3819,7 +3791,7 @@ export class AsDbReadableController<
 
   /**
    * **GET /pages** — returns paginated records with metadata. Without a
-   * `$sort` the rows come in primary-key order (since 0.1.153).
+   * `$sort` the rows come in primary-key order.
    */
   @Get("pages")
   async pages(@Url() url: string): Promise<
@@ -3910,8 +3882,8 @@ export class AsDbReadableController<
    * (meters), `$index` (geo index name), plus the standard filter / `$select` /
    * `$with` / pagination syntax. Each row carries a computed `$distance`
    * (meters). With `$page` / `$size` the response is the `/pages` envelope;
-   * otherwise a plain row array (`$skip` / `$limit` compose). Since 0.1.143
-   * the controls pass {@link validateParsed} (type `"geo"`) like `/query`'s,
+   * otherwise a plain row array (`$skip` / `$limit` compose). The controls
+   * pass {@link validateParsed} (type `"geo"`) like `/query`'s,
    * and the geo index must read only fields {@link hasField} shows.
    */
   @Get("geo")
@@ -3939,8 +3911,8 @@ export class AsDbReadableController<
     }
     const indexName = typeof controls.$index === "string" ? controls.$index : undefined;
 
-    // Same pipeline as `/query` (since 0.1.143 — `/geo` used to skip the
-    // controls DTO / `validateControls` and the `$with` relation check).
+    // Same pipeline as `/query`: the controls DTO / `validateControls` and the
+    // `$with` relation check.
     const error = this.validateParsed(parsed, "geo");
     if (error) {
       return error;
@@ -4069,10 +4041,10 @@ export class AsDbReadableController<
 
   /**
    * The row `GET /one/<id>` would answer the caller, for a write that asked
-   * for its representation (`Prefer: return=representation`, since 0.1.168):
+   * for its representation (`Prefer: return=representation`):
    * {@link prepareRequest} runs again with `endpoint: "one"`, then the `/one`
    * pipeline, with the id in the form `/one` receives it (text) — an object id
-   * (a composite primary key, since 0.1.169) as `GET /one?k=v` takes it, through
+   * (a composite primary key) as `GET /one?k=v` takes it, through
    * {@link extractIdShape}. `undefined` when that read answers or throws an
    * error (no read grant, outside the read overlay, a failing hook) — the write
    * it follows is already committed, so the failure is logged, not answered.
@@ -4095,9 +4067,8 @@ export class AsDbReadableController<
   }
 
   /**
-   * The shared `/one` pipeline: validation + capability gate (since 0.1.128
-   * on the composite form too — an unknown `$select` path used to reach the
-   * driver there), the sealed projection, the row read and its augmentation.
+   * The shared `/one` pipeline: validation + capability gate (on the
+   * composite form too), the sealed projection, the row read and its augmentation.
    */
   private async _readOne(
     id: string | Record<string, unknown>,
@@ -4147,14 +4118,14 @@ export class AsDbReadableController<
   /**
    * **GET /meta/actions/:id** — the row-level actions the caller may run on
    * the row `id` addresses (the `/one/:id` id forms), as
-   * `{ actions, disabledReasons? }` — no row data (since 0.1.145). Exactly
+   * `{ actions, disabledReasons? }` — no row data. Exactly
    * what calling each action would do: the action survives
    * {@link applyMetaOverlay}, the row resolves under its gate overlay
    * ({@link actionOverlay}) and its `disabled` rule passes on the fields the
    * gate loads. Needs no read grant; an unknown or out-of-scope id answers
    * `{ actions: [] }`. {@link prepareRequest} runs first with
    * `endpoint: "availableActions"`. The answer is per row and per caller:
-   * `Cache-Control: private, no-store` (since 0.1.172; kept when the
+   * `Cache-Control: private, no-store` (kept when the
    * response already has a `Cache-Control`), and its headers never depend on
    * the row (with a translator registered, `Vary: Accept-Language`).
    */
@@ -4245,7 +4216,7 @@ export class AsDbReadableController<
 
   /**
    * **POST /delegated-actions/:name** — a query target for a `@DbActionsFrom`
-   * action whose source action declares `queryTarget` (since 0.1.147); the
+   * action whose source action declares `queryTarget`; the
    * action's `/meta` entry points here (`queryTarget.url`). Body
    * `{ query: { q, exclude?, expectCount?, maxRows?, dryRun? }, input? }`.
    *
@@ -4567,8 +4538,8 @@ export class AsDbReadableController<
         name,
         direction: rel.direction,
         isArray: rel.isArray,
-        // Clients may filter by related rows (`nav=$some(…)`) — since 0.1.147;
-        // only when the adapter renders relational predicates since 0.1.196.
+        // Clients may filter by related rows (`nav=$some(…)`) — only when the
+        // adapter renders relational predicates.
         ...(rel.filterable === true &&
           this.readable.dbAdapter.supportsRelationFilters("read") && { filterable: true as const }),
       });
@@ -4590,14 +4561,14 @@ export class AsDbReadableController<
     // kind. Nested-object parents and navigation paths are never listed.
     const capabilities = this.capabilities;
     const fields: TMetaResponse["fields"] = {};
-    // A writable view's own fields — no part of its write model (since 0.1.209).
+    // A writable view's own fields — no part of its write model.
     const own = writableViewReadOnlyFields(this.readable.type);
     for (const [path, cap, fd] of capabilities.entries()) {
       const entry: TFieldMeta = { sortable: cap.sortable, filterable: cap.filterable };
       if (cap.filterOps) {
         // The operators that pass: narrower predicates of a non-filterable
         // field (`$exists` on a relational adapter's JSON column), or the
-        // adapter's `filterOps(fd)` list on any field (since 0.1.196).
+        // adapter's `filterOps(fd)` list on any field.
         entry.filterOps = [...cap.filterOps];
       }
       if (cap.indexed) {
@@ -4640,13 +4611,13 @@ export class AsDbReadableController<
         entry.computed = true;
       }
       if (fd.derived || fd.computed || own.has(path.split(".", 1)[0]!)) {
-        // Not in the model's write model (since 0.1.209): a write drops the
+        // Not in the model's write model: a write drops the
         // key — UIs render it read-only and never send it.
         entry.readOnly = true;
       }
       fields[path] = entry;
     }
-    // A view's @db.compute.host fields: no column — selectable only (since 0.1.205)
+    // A view's @db.compute.host fields: no column — selectable only
     for (const path of this._hostFields.keys()) {
       fields[path] = { sortable: false, filterable: false, hostComputed: true, readOnly: true };
     }
@@ -4678,7 +4649,7 @@ export class AsDbReadableController<
       // Arithmetic in an aggregate `$select`; operands are `fields[P].numeric`.
       aggregateExpressions: capabilities.aggregateExpressions,
       // Conditional aggregates (`$where`), countDistinct over a field list and
-      // two-level aggregates (`$from`; the endpoint may turn them off) — since 0.1.168.
+      // two-level aggregates (`$from`; the endpoint may turn them off).
       conditionalAggregates: this._readableSays("supportsConditionalAggregates"),
       distinctFieldLists: this._readableSays("supportsDistinctFieldLists"),
       nestedAggregates: this._nestedAggregatesOn(),
@@ -4690,7 +4661,7 @@ export class AsDbReadableController<
   protected override buildCrud(): TCrudPermissions {
     return {
       ...super.buildCrud(),
-      // `from` only while `/query` takes two-level aggregates (since 0.1.168); the
+      // `from` only while `/query` takes two-level aggregates; the
       // other aggregate-only controls (`AGGREGATE_ONLY_CONTROLS`) always apply here
       query: this._nestedAggregatesOn()
         ? [...QUERY_CONTROLS]

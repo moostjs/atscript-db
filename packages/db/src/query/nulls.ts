@@ -23,7 +23,7 @@ export interface TNullsSourceInit {
 }
 
 /**
- * Per-table NULL-placement resolution (since 0.1.153): built once per
+ * Per-table NULL-placement resolution: built once per
  * readable, memoizing the per-path answers every sorted read asks for.
  */
 export class NullsSource {

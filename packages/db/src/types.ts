@@ -38,7 +38,7 @@ export type {
   AggregateQuery,
   AggregateResult,
   DecimalText,
-  // two-level aggregates (re-exported since 0.1.177)
+  // two-level aggregates
   AggregateStage,
   NestedAggregateControls,
   NestedAggregateQuery,
@@ -56,11 +56,10 @@ export interface DbControls extends Omit<_UniqueryControls, "$select" | "$rowOrd
    * The `$with` relations, resolved by the core. Set only for an adapter
    * whose `supportsWithInRead()` is true; otherwise the core loads the
    * relations itself and the adapter never sees them.
-   * @since 0.1.196
    */
   $with?: TResolvedWith[];
   /**
-   * The inner level of a two-level aggregate (since 0.1.168; only on adapters
+   * The inner level of a two-level aggregate (only on adapters
    * whose `supportsNestedAggregates()` is true): a grouped aggregate over the
    * query's filtered rows whose `$select` lists every inner column. The root
    * controls aggregate its rows — see `BaseDbAdapter.supportsNestedAggregates`.
@@ -68,7 +67,7 @@ export interface DbControls extends Omit<_UniqueryControls, "$select" | "$rowOrd
   $from?: DbControls;
   /**
    * `false` — a text search computes no relevance score: rows come in `$sort`
-   * order, or primary-key order without one (since 0.1.175). `vectorSearch()`
+   * order, or primary-key order without one. `vectorSearch()`
    * and `geoSearch()` reject it — their order is the similarity / distance.
    * Default `true`.
    */
@@ -82,8 +81,8 @@ export interface DbQuery {
   /** Pre-computed query insights (field → operators). Adapters may use this to apply query-time behaviour (e.g. collation). */
   insights?: UniqueryInsights;
   /**
-   * Row lock the read takes (`findOne` / `findMany` with `{ lock }`; since
-   * 0.1.162). Only ever set on a table read inside a transaction of the
+   * Row lock the read takes (`findOne` / `findMany` with `{ lock }`).
+   * Only ever set on a table read inside a transaction of the
    * adapter's owner, and only when `supportsReadLocks()` is true. SQL
    * adapters render `FOR UPDATE` / `FOR SHARE` [`NOWAIT` / `SKIP LOCKED`];
    * an adapter whose transaction already serialises writers may ignore it.
@@ -96,7 +95,6 @@ export interface DbQuery {
  * receives it, in `query.controls.$with` of a row read. The adapter returns
  * every row with the related row(s) under `nav` (`null` / `[]` when there
  * are none), read with `query`.
- * @since 0.1.196
  */
 export interface TResolvedWith {
   kind: Exclude<TDbRelation["direction"], "via">;
@@ -114,7 +112,7 @@ export interface TResolvedWith {
   query: DbQuery;
 }
 
-// ── Locking reads & isolation (since 0.1.162) ──────────────────────────────
+// ── Locking reads & isolation ──────────────────────────────
 
 /** Lock strength of a locking read: exclusive (`update`) or shared (`share`). */
 export type TDbLockMode = "update" | "share";
@@ -143,8 +141,6 @@ export interface TDbReadLock {
  * rejected. Only the root rows are locked — `$with` relations load with
  * plain reads. The locks are held until the outermost transaction commits
  * or rolls back.
- *
- * @since 0.1.162
  */
 export interface TReadLockOptions {
   /** `'update'` — exclusive row lock (`FOR UPDATE`); `'share'` — shared lock (`FOR SHARE`). */
@@ -158,8 +154,6 @@ export interface TReadLockOptions {
  * controls over the fields `T` and the relations `Nav`, and the search keywords below. A
  * typed table's controls are closed: a misspelled keyword fails to compile. An untyped
  * table's pass any `$`-keyword through.
- *
- * @since 0.1.213
  */
 export type DbReadControls<
   T,
@@ -186,8 +180,6 @@ export type DbReadControls<
 /**
  * A typed read query: uniqu's query with {@link DbReadControls}. Generic code reading a
  * table of any `T` passes a query built at run time as `DbReadQuery<any, any>`.
- *
- * @since 0.1.213
  */
 export interface DbReadQuery<
   T,
@@ -199,12 +191,11 @@ export interface DbReadQuery<
 /**
  * Transaction isolation level. Semantics are "at least this level": an
  * engine that always runs stricter (SQLite) satisfies every level.
- * @since 0.1.162
  */
 export type TDbIsolationLevel = "read committed" | "repeatable read" | "serializable";
 
 /**
- * Options of `withTransaction(fn, opts)` (since 0.1.162). `isolation` opens
+ * Options of `withTransaction(fn, opts)`. `isolation` opens
  * the outermost call's transaction at that level. A nested call joins the
  * open transaction; it may request a level only when the open transaction
  * passes the {@link join} check (otherwise `INVALID_QUERY`).
@@ -217,7 +208,7 @@ export interface TTransactionOptions {
    */
   isolation?: TDbIsolationLevel;
   /**
-   * How a NESTED call checks the open transaction (since 0.1.177; requires `isolation`):
+   * How a NESTED call checks the open transaction (requires `isolation`):
    * - `'atLeast'` (default): joins when the open transaction runs at `isolation`
    *   or stricter. An adapter's inherent level counts, so SQLite / memory satisfy every request.
    * - `'same'`: joins only when the open transaction's OUTERMOST call asked for exactly
@@ -248,7 +239,6 @@ export interface TSearchIndexInfo {
    * kept for compatibility: the internal key (`atscript__fulltext__<name>`) on
    * PostgreSQL and MySQL, and `'DEFAULT'` for MongoDB's default text index.
    * Deprecated — address an index by {@link name}.
-   * @since 0.1.165
    */
   aliases?: string[];
   /** Human-readable label for UI display. */
@@ -259,13 +249,11 @@ export interface TSearchIndexInfo {
    * LOGICAL field paths the index reads. Absent when the adapter cannot tell
    * (e.g. a dynamic document search mapping) — treat it as "every field"
    * (fail closed) when gating access by field visibility.
-   * @since 0.1.143
    */
   fields?: string[];
   /**
    * `true` on the index of its `type` that answers a request naming none
    * (at most one per type).
-   * @since 0.1.143
    */
   isDefault?: boolean;
 }
@@ -277,12 +265,12 @@ export interface TSearchIndexInfo {
 /** Relation summary in a meta response. */
 export interface TRelationInfo {
   name: string;
-  /** See `TDbRelation.direction` (`"store"` since 0.1.196). */
+  /** See `TDbRelation.direction`. */
   direction: "to" | "from" | "via" | "store";
   isArray: boolean;
   /**
    * Present (true) when the relation is `@db.rel.filterable`: clients may
-   * filter by related rows (`nav=$some(…)` / `nav=$none(…)`). @since 0.1.147
+   * filter by related rows (`nav=$some(…)` / `nav=$none(…)`).
    */
   filterable?: true;
 }
@@ -296,9 +284,9 @@ export interface TFieldMeta {
    * `filterable` verdict says. With `filterable: false`: the predicates that
    * still pass the gate — `$exists` on a relational adapter's JSON / array
    * column, `$geoWithin` on a geoPoint of a geo-searchable adapter (what
-   * moost-db reports; since 0.1.132). With `filterable: true`: a server that
+   * moost-db reports). With `filterable: true`: a server that
    * accepts only some comparison operators lists them (moost-db: the
-   * adapter's `filterOps(fd)`, since 0.1.196), and a client offers only the
+   * adapter's `filterOps(fd)`), and a client offers only the
    * conditions whose operators are all listed. Absent: the `filterable`
    * verdict alone decides.
    */
@@ -315,7 +303,7 @@ export interface TFieldMeta {
   writeOnly?: boolean;
   /**
    * Present (true) when the field is read, never written, through this
-   * endpoint (since 0.1.209) — the counterpart of {@link writeOnly}. The
+   * endpoint — the counterpart of {@link writeOnly}. The
    * server marks every field not in the model's write model: a
    * `@db.column.derived` field, a `@db.compute` or `@db.compute.host` view
    * field, and a `@db.view.writable` view's own fields (join columns,
@@ -331,49 +319,49 @@ export interface TFieldMeta {
    * Present (true) when the field is index-backed (explicit `@db.index*`,
    * primary key or unique field). Advisory only — a hint for UIs that want to
    * steer users toward cheap sort keys; it never affects whether a `$sort`
-   * is accepted (`sortable` does). Since 0.1.128.
+   * is accepted (`sortable` does).
    */
   indexed?: boolean;
   /**
    * Present (true) exactly when a calendar bucket over this field passes the
    * gate: a physically filterable `number.timestamp` field (a dimension, when
    * the table declares dimensions) on an adapter with calendar buckets
-   * (`bucketUnits`). Since 0.1.132.
+   * (`bucketUnits`).
    */
   bucketable?: true;
   /**
    * Present (true) exactly when the field may be an operand of query-time
    * arithmetic (`sum(price*qty)`, `expr(a/b)`) — a plain `number` (not a
    * decimal or timestamp) that is visible and physically aggregatable — on an
-   * adapter with `aggregateExpressions`. Since 0.1.148.
+   * adapter with `aggregateExpressions`.
    */
   numeric?: true;
   /**
    * Present (true) when the field is a `@db.column.derived` column: its value
    * is computed from a `@db.json` field of the same row — why it is
-   * {@link readOnly} (since 0.1.209). Since 0.1.141.
+   * {@link readOnly}.
    */
   derived?: true;
   /**
    * Present (true) when the field is a computed view column (`@db.compute`):
    * its value is arithmetic over other fields of the view, evaluated by the
-   * database — why it is {@link readOnly} (since 0.1.209). Sorting /
-   * filtering follow `sortable` / `filterable`. Since 0.1.147.
+   * database — why it is {@link readOnly}. Sorting /
+   * filtering follow `sortable` / `filterable`.
    */
   computed?: true;
   /**
    * Present (true) exactly when `$groupBy` on this field passes the gate:
    * physically filterable (adapter, not write-only, not encrypted) and, on a
-   * table declaring dimensions or measures, a dimension. Since 0.1.148.
+   * table declaring dimensions or measures, a dimension.
    */
   groupable?: true;
   /**
    * Present (true) for a view's host-computed field (`@db.compute.host`): no
    * column — the host serving the view fills it after each read. Name it in
    * `$select` to receive it; it is never filterable, sortable or groupable
-   * (`FIELD_HOST_COMPUTED`), and it is {@link readOnly} (since 0.1.209).
+   * (`FIELD_HOST_COMPUTED`), and it is {@link readOnly}.
    * Its definition is in `type`, where `db.compute.host` lists the fields it
-   * reads. Since 0.1.205.
+   * reads.
    */
   hostComputed?: true;
 }
@@ -422,15 +410,13 @@ export interface TMetaResponse {
   /**
    * Calendar-bucket units the adapter can group by (`{ $bucket }` in an
    * aggregate `$select`, URL `bucket(field,unit,…)`); omitted when it has
-   * none. Since 0.1.132.
+   * none.
    */
   bucketUnits?: BucketUnit[];
   /**
    * Aggregate functions the adapter renders (`{ $fn }` in an aggregate
    * `$select`, URL `sum(field)` / `countDistinct(field)` …) — see
    * `BaseDbAdapter.aggregateFns()`.
-   *
-   * @since 0.1.136
    */
   aggregateFns?: AggregateFn[];
   /**
@@ -438,8 +424,6 @@ export interface TMetaResponse {
    * (`{ $expr }`, URL `expr(a/b):alias`, `sum(price*qty):alias`) — see
    * `BaseDbAdapter.supportsAggregateExpressions()`. Fields that may be
    * operands are flagged `fields[P].numeric`.
-   *
-   * @since 0.1.148
    */
   aggregateExpressions?: boolean;
   /**
@@ -447,15 +431,11 @@ export interface TMetaResponse {
    * aggregate `$select` entry, URL `sum(amount|status=paid):paid`) — see
    * `BaseDbAdapter.supportsConditionalAggregates()`. The condition's fields
    * must be filterable (`fields[P].filterable`).
-   *
-   * @since 0.1.168
    */
   conditionalAggregates?: boolean;
   /**
    * Whether the endpoint accepts `countDistinct` over several fields (URL
    * `countDistinct(a,b):pairs`) — see `BaseDbAdapter.supportsDistinctFieldLists()`.
-   *
-   * @since 0.1.168
    */
   distinctFieldLists?: boolean;
   /**
@@ -463,8 +443,6 @@ export interface TMetaResponse {
    * `$from=($groupBy=…&$select=…)`) — the adapter's
    * `BaseDbAdapter.supportsNestedAggregates()`, unless the controller turned
    * it off.
-   *
-   * @since 0.1.168
    */
   nestedAggregates?: boolean;
   /**
@@ -472,8 +450,6 @@ export interface TMetaResponse {
    * sorts: the `$nulls` control (URL suffix `$sort=-amount:last`) and the
    * fields' `@db.sort.nulls` defaults (serialized in {@link type} as the
    * `db.sort.nulls` annotation) — see `BaseDbAdapter.supportsNullsPlacement()`.
-   *
-   * @since 0.1.153
    */
   nullsPlacement?: true;
 }
@@ -543,7 +519,7 @@ export interface TDbActionInfo {
    * and `'rows'` level actions whose decorator declared a `disabled` function.
    * The function is the batch shape `(rows: TRow[]) => (boolean | string)[]`
    * (sync). Per entry: truthy = disabled — test truthiness, not `=== true`; a
-   * non-empty string is also the human-readable reason (since 0.1.141). The
+   * non-empty string is also the human-readable reason. The
    * UI evaluates against a level-specific scope to grey-out / hide the
    * button. The server has already enforced this predicate before the
    * action's handler ran — the server is authoritative; this field is purely
@@ -566,8 +542,6 @@ export interface TDbActionInfo {
    * their base URL. Present only together with {@link inputForm}, when the
    * form is served by another endpoint than this controller's
    * `meta/form/:name`; clients fetch it instead of the relative route.
-   *
-   * @since 0.1.136
    */
   formUrl?: string;
   /**
@@ -576,8 +550,6 @@ export interface TDbActionInfo {
    * server-absolute base path. `value`, `formUrl` and the per-row
    * `GET {owner}/meta/actions/:id` live there; `disabled` is not sent (the
    * row's `$actions` verdict is authoritative).
-   *
-   * @since 0.1.147
    */
   owner?: string;
   /**
@@ -585,8 +557,6 @@ export interface TDbActionInfo {
    * path in THIS controller's rows that carries its value. Clients build the
    * action's `ids` from a row through it. Absent when every pair is
    * identical and is exactly this controller's `preferredId`.
-   *
-   * @since 0.1.147
    */
   idMap?: Record<string, string>;
   /**
@@ -595,8 +565,6 @@ export interface TDbActionInfo {
    * most `maxRows` rows. `url` (server-absolute) is where such a request is
    * POSTed when it is not `value` (a delegated action: this controller
    * resolves the query and runs the owner's action in batches).
-   *
-   * @since 0.1.147
    */
   queryTarget?: { maxRows: number; url?: string };
 }
@@ -607,8 +575,6 @@ export interface TDbActionInfo {
  * many the handler processed, and the rows left out — `skipped` by the gate
  * (disabled, out of scope, or `"stale"`: the row no longer matches the query
  * it was selected by) and `failed` as reported by the handler.
- *
- * @since 0.1.147
  */
 export interface TDbActionTargetSummary {
   matched: number;
@@ -620,7 +586,7 @@ export interface TDbActionTargetSummary {
         id: Record<string, unknown>;
         reason: string;
         /**
-         * The row was failed by an error (since 0.1.200) — one the handler passed
+         * The row was failed by an error — one the handler passed
          * to `fail()`, or the error that aborted the run while the handler held
          * the row: the HTTP status a request failing with it would answer (an
          * `HttpError`'s own; a `DbError`'s or validation error's coded answer;
@@ -655,8 +621,6 @@ export interface TDbActionTargetSummary {
  * actions the caller may run on that one row right now — the same answer
  * a row's `$actions` / `$disabledReasons` give, without a read grant.
  * Unknown and out-of-scope ids both answer `{ actions: [] }`.
- *
- * @since 0.1.145
  */
 export interface TDbAvailableActions {
   /** Action names runnable on the row, in `/meta.actions` order. */
@@ -678,7 +642,6 @@ export interface TDbInsertManyResult {
 
 /**
  * `insertOne` result in conflict-ignoring mode (`onConflict: 'ignore'`).
- * @since 0.1.148
  */
 export interface TDbInsertIgnoreResult {
   /** Id of the inserted row; absent when the row was skipped. */
@@ -691,7 +654,6 @@ export interface TDbInsertIgnoreResult {
  * `insertMany` result in conflict-ignoring mode (`onConflict: 'ignore'`):
  * `insertedCount` / `insertedIds` cover the INSERTED rows only (dense, input
  * order); `inserted` and `conflicts` map back to input indices.
- * @since 0.1.148
  */
 export interface TDbInsertManyIgnoreResult extends TDbInsertManyResult {
   /** Input index of each `insertedIds` entry. */
@@ -708,7 +670,6 @@ export type TDbInsertIgnoreSlot = { insertedId: unknown } | null;
 
 /**
  * Options the table hands to `BaseDbAdapter.insertManyIgnore`.
- * @since 0.1.153
  */
 export interface TDbInsertIgnoreOptions {
   /**
@@ -733,18 +694,18 @@ export interface TDbUpdateResult {
 }
 
 /**
- * Per-call options of an adapter UPDATE (since 0.1.150).
+ * Per-call options of an adapter UPDATE.
  */
 export interface TDbUpdateOptions {
   /**
    * The patch writes only `@db.column.version.exempt` fields: leave the
    * version column untouched (no `+1`). The core sets it only for CAS-free
    * patches — never together with `expectedVersion`. An adapter that ignores
-   * the option keeps bumping (the pre-0.1.150 behaviour).
+   * the option keeps bumping.
    */
   keepVersion?: boolean;
   /**
-   * Bounded update (`updateMany(filter, data, { limit })`, since 0.1.162):
+   * Bounded update (`updateMany(filter, data, { limit })`):
    * write at most `limit.limit` rows, the first ones in `limit.sort` order.
    * Sent only to an adapter whose {@link BaseDbAdapter.supportsWriteLimit}
    * is `true`; the core emulates it for the others.
@@ -754,7 +715,7 @@ export interface TDbUpdateOptions {
 
 /**
  * The row bound of a bounded `updateMany` / `deleteMany` as the adapter
- * receives it (since 0.1.162): physical column names, the primary key always
+ * receives it: physical column names, the primary key always
  * included in `sort` as the final tie-breaker so the order is total.
  */
 export interface TDbWriteLimit {
@@ -766,14 +727,14 @@ export interface TDbWriteLimit {
   nulls?: DbControls["$nulls"];
 }
 
-/** Per-call options of an adapter `deleteMany` (since 0.1.162). */
+/** Per-call options of an adapter `deleteMany`. */
 export interface TDbDeleteManyOptions {
   /** Bounded delete — see {@link TDbWriteLimit}. Sent only when `supportsWriteLimit()`. */
   limit?: TDbWriteLimit;
 }
 
 /**
- * Options of `AtscriptDbTable.updateMany` / `deleteMany` (since 0.1.162).
+ * Options of `AtscriptDbTable.updateMany` / `deleteMany`.
  * Not exposed over HTTP.
  */
 export interface TBulkWriteOptions<FlatType = Record<string, unknown>> {
@@ -819,7 +780,7 @@ export interface TDbIndexField {
   designType?: string;
   /**
    * Fulltext member matched by exact whole-number equality, never part of the
-   * physical text index (integer field; since 0.1.150). Adapters exclude it
+   * physical text index (integer field). Adapters exclude it
    * from text DDL and OR `member = n` into their search predicate when the
    * search term is a whole number (see `searchTermInteger`).
    */
@@ -828,8 +789,8 @@ export interface TDbIndexField {
 
 /**
  * One problem {@link AtscriptDbTable.validateRows} found: the row's position
- * in the input, the field path and the message (since 0.1.165), with the
- * `code` / `params` a write's error carries for it (since 0.1.173) — the
+ * in the input, the field path and the message, with the
+ * `code` / `params` a write's error carries for it — the
  * validator's codes (`MIN_LENGTH`, `REQUIRED`, the `DB_VALIDATOR_MESSAGES`
  * codes, …; `custom` when the message is the app's own text), a structural
  * refusal's `DbError` code (`DEPTH_EXCEEDED`), and `FK_MISSING` for a
@@ -859,19 +820,19 @@ export interface TDbIndex {
   /** Ordered list of fields in the index. */
   fields: TDbIndexField[];
   /**
-   * Fulltext only: the text language of `@db.index.fulltext.language`
-   * (since 0.1.168). Unset — the adapter's default.
+   * Fulltext only: the text language of `@db.index.fulltext.language`.
+   * Unset — the adapter's default.
    */
   language?: TDbFulltextLanguage;
   /**
    * Fulltext only: whether a search needs every term (`"all"`) or any term
-   * (`"any"`), from `@db.index.fulltext.match` (since 0.1.168). Unset — the
+   * (`"any"`), from `@db.index.fulltext.match`. Unset — the
    * adapter's default.
    */
   match?: TDbFulltextMatch;
 }
 
-/** A language of `@db.index.fulltext.language` ({@link DB_FULLTEXT_LANGUAGES}, since 0.1.168). */
+/** A language of `@db.index.fulltext.language` ({@link DB_FULLTEXT_LANGUAGES}). */
 export type TDbFulltextLanguage = (typeof DB_FULLTEXT_LANGUAGES)[number];
 
 /** `@db.index.fulltext.match`: every term (`"all"`) or any term (`"any"`). */
@@ -881,7 +842,7 @@ export type TDbFulltextMatch = (typeof DB_FULLTEXT_MATCH_MODES)[number];
 
 /**
  * A function default (`@db.default.increment` / `.uuid` / `.now`), or
- * `"store"` (`@db.default.store`, since 0.1.196): the store fills the value
+ * `"store"` (`@db.default.store`): the store fills the value
  * when an insert leaves it out — only on an adapter whose
  * `nativeDefaultFns()` lists it.
  */
@@ -924,7 +885,7 @@ export type TViewJsonType = "string" | "number" | "boolean";
 
 /**
  * Where a `@db.column.derived` field reads its value from: a primitive leaf
- * inside a `@db.json` field of the SAME table (since 0.1.141).
+ * inside a `@db.json` field of the SAME table.
  */
 export interface TDerivedColumn {
   /** Logical path of the source leaf (`payload.customer.id`). */
@@ -961,9 +922,9 @@ export interface TDbFieldMeta {
   /** Default value from @db.default.* */
   defaultValue?: TDbDefaultValue;
   /**
-   * Set by the insert only — a top-level `number.timestamp.created` (since
-   * 0.1.165), or a `@db.writable.create` field and every column of one
-   * (since 0.1.213). A replace keeps the stored value: SQL adapters leave the
+   * Set by the insert only — a top-level `number.timestamp.created`, or a
+   * `@db.writable.create` field and every column of one.
+   * A replace keeps the stored value: SQL adapters leave the
    * column out of the replace's assignment, document adapters carry it over.
    */
   insertOnly?: boolean;
@@ -1020,7 +981,7 @@ export interface TDbFieldMeta {
    */
   isGeoPoint?: boolean;
   /**
-   * `@db.column.derived` (since 0.1.141): the value is computed from a JSON
+   * `@db.column.derived`: the value is computed from a JSON
    * leaf of the same row. Relational adapters store it as a generated column
    * (`physicalName` is that column); document adapters store nothing —
    * `physicalName` is the source's document path, which filters, sorts,
@@ -1030,7 +991,7 @@ export interface TDbFieldMeta {
    */
   derived?: TDerivedColumn;
   /**
-   * A computed view column (`@db.compute`, since 0.1.147): `operands` are the
+   * A computed view column (`@db.compute`): `operands` are the
    * logical paths of the view fields its value is computed from — transitive
    * (a computed operand is replaced by its own operands), never computed
    * themselves. `via` lists the intermediate computed fields the value is
@@ -1041,7 +1002,7 @@ export interface TDbFieldMeta {
    */
   computed?: { operands: readonly string[]; via: readonly string[] };
   /**
-   * A host-computed view field (`@db.compute.host`, since 0.1.205): no
+   * A host-computed view field (`@db.compute.host`): no
    * column (`ignored` is `true`) — the host serving the view fills it after
    * the read. `inputs` are the view fields it reads (empty for a bare
    * marker), which list every field whose data the value may reveal.
@@ -1054,7 +1015,7 @@ export interface TDbFieldMeta {
 export interface TValueFormatterPair {
   /**
    * Converts a JS value to storage representation (write + filter paths).
-   * Optional since 0.1.209: a read-only pair leaves writes as they are.
+   * Optional: a read-only pair leaves writes as they are.
    */
   toStorage?: (value: unknown) => unknown;
   /** Converts a storage value back to JS representation (read path). */
@@ -1115,7 +1076,6 @@ export interface TExistingColumn {
    * field is stored as on relational adapters. Adapters that introspect it
    * set it (SQLite `table_xinfo.hidden`, MySQL `EXTRA`, PostgreSQL
    * `is_generated`); the column diff then decides kind changes by it.
-   * @since 0.1.141
    */
   generated?: boolean;
 }
@@ -1125,13 +1085,12 @@ export interface TExistingColumn {
  * `kind` — a regular column became derived or a derived one became regular;
  * `expression` — the source column, path or leaf type changed (compared with
  * the stored snapshot); `type` — the mapped column type differs.
- * @since 0.1.141
  */
 export type TDerivedChangeReason = "kind" | "expression" | "type";
 
 /**
  * One column {@link BaseDbAdapter.copyFromJsonColumn} fills from the JSON
- * text of a column the previous layout stored a whole value in (since 0.1.155).
+ * text of a column the previous layout stored a whole value in.
  */
 export interface TJsonCopyTarget {
   /** Physical column to fill. */
@@ -1171,7 +1130,6 @@ export interface TColumnDiff {
    * nested-object adapters derived fields are not part of the diff at all
    * (`TableMetadata.columnDescriptors` leaves them out: they store nothing
    * there), so `added` never carries one either.
-   * @since 0.1.141
    */
   derivedChanged?: Array<{ field: TDbFieldMeta; reason: TDerivedChangeReason }>;
   /**
@@ -1179,12 +1137,11 @@ export interface TColumnDiff {
    * (set semantics — a composite-key reorder is not a change, consistent with
    * the schema hash). Column names are physical; a renamed PK column is
    * compared under its new name. Only reported when the table exists.
-   * @since 0.1.128
    */
   primaryKeyChanged?: TPrimaryKeyChange;
 }
 
-// ── Schema Sync: primary keys & FK introspection (since 0.1.128) ─────────
+// ── Schema Sync: primary keys & FK introspection ─────────
 
 /** Old and new primary-key column sets of a table whose key definition moved. */
 export interface TPrimaryKeyChange {
@@ -1235,7 +1192,7 @@ export interface TEnsureTableOptions {
 }
 
 /**
- * Options accepted by `BaseDbAdapter.syncIndexes` (since 0.1.156): indexes
+ * Options accepted by `BaseDbAdapter.syncIndexes`: indexes
  * that stay as they are because safe mode skipped the change they depend on
  * (`entry.skipped`) — it is pending, applied by the next run without `safe`.
  */
@@ -1258,7 +1215,6 @@ export interface TSyncIndexesOptions {
  * `BaseDbAdapter.syncIndexes` / `planIndexes` and reported on schema-sync
  * entries (`entry.indexChanges`). `name` is the physical index name (or the
  * adapter's artifact for it, e.g. SQLite's FTS5 table).
- * @since 0.1.162
  */
 export interface TIndexChange {
   name: string;
@@ -1270,7 +1226,6 @@ export interface TIndexChange {
  * e.g. dropped by hand) or drops from it (not in the model) — matched by
  * the sorted local columns. `targetTable` is set for an added constraint;
  * a dropped one may leave it out.
- * @since 0.1.162
  */
 export interface TForeignKeyChange {
   fields: string[];
@@ -1321,7 +1276,6 @@ export interface TMetadataOverrides {
    * Multi-field unique keys (logical paths) the adapter enforces with an index
    * of its own — no field of one is unique alone (MongoDB: a composite
    * `@meta.id` beside an explicit `_id`, indexed as one `__pk` key).
-   * @since 0.1.153
    */
   addUniqueKeys?: string[][];
   /** Synthetic fields to inject into flatMap (e.g. MongoDB's `_id`). */
@@ -1497,7 +1451,7 @@ export type TCascadeResolver = (tableName: string) => TCascadeTarget[];
 export interface TFkLookupTarget {
   count(filter: Record<string, unknown>): Promise<number>;
   /**
-   * The rows matching `filter`, projected to `fields` (since 0.1.165) — lets
+   * The rows matching `filter`, projected to `fields` — lets
    * `validateRows({ fk: true })` diff existing keys in memory. Optional: a
    * target without it is counted instead.
    */
@@ -1518,7 +1472,7 @@ export type TFkLookupResolver = (tableName: string) => TFkLookupTarget | undefin
 export interface TDbRelation {
   /**
    * Direction: 'to' (FK is local), 'from' (FK is remote), 'via' (M:N
-   * junction), or 'store' (since 0.1.196, `@db.rel.store`): no foreign key —
+   * junction), or 'store' (`@db.rel.store`): no foreign key —
    * the store correlates the rows; `isArray` is the cardinality.
    */
   direction: "to" | "from" | "via" | "store";
@@ -1533,13 +1487,11 @@ export interface TDbRelation {
   /**
    * `@db.rel.filterable` — HTTP clients may filter the parent rows by this
    * relation (`{ nav: { $some | $none: … } }`). Server-side code may always.
-   * @since 0.1.147
    */
   filterable?: boolean;
   /**
    * `@db.rel.filter` condition: part of the relation's meaning — applied when
    * the relation is loaded (`$with`) and inside relational predicates.
-   * @since 0.1.147
    */
   filter?: AtscriptQueryNode;
 }
@@ -1559,13 +1511,12 @@ type TDbWriteValue<V> = undefined extends V ? V | null : V;
 type TDbWritePayload<D, Closed> = TDbOpenData<D> extends true ? object : Closed;
 
 /**
- * The array patch operators a top-level array column takes in a patch (since
- * 0.1.168). `$update` / `$remove` match object elements by their
+ * The array patch operators a top-level array column takes in a patch.
+ * `$update` / `$remove` match object elements by their
  * `@expect.array.key` fields; `$remove` matches primitive elements by value
  * (`$update` changes nothing without key fields). A `@db.json` array is
  * stored whole: send the new array, the operators are rejected. In
- * `updateMany` the operators apply to each matched row's own stored array
- * (since 0.1.182; 0.1.180 – 0.1.181 took `$replace` only).
+ * `updateMany` the operators apply to each matched row's own stored array.
  */
 export type TDbArrayOps<E> = TArrayPatch<E[]>;
 
@@ -1576,7 +1527,7 @@ type TDbPatchValue<V> =
   | (NonNullable<V> extends ReadonlyArray<infer E> ? TDbArrayOps<E> : never);
 
 /**
- * Write payload for inserts (since 0.1.168): every key optional, and optional
+ * Write payload for inserts: every key optional, and optional
  * columns additionally accept `null` (an explicit NULL — `undefined` means
  * "absent" and is dropped before the row reaches defaults or validation).
  * No field operators and no `$cas`. A value of the table's own interface type
@@ -1586,7 +1537,7 @@ export type DbInsert<D> = TDbWritePayload<D, { [K in keyof D]?: TDbWriteValue<D[
 
 /**
  * Write payload for patch paths: every key optional, and optional columns
- * additionally accept `null` (an explicit NULL). Since 0.1.168 a number
+ * additionally accept `null` (an explicit NULL). A number
  * column also takes `$inc` / `$dec` / `$mul` ({@link TDbFieldOp}), a
  * top-level array column the array operators ({@link TDbArrayOps}), and the
  * payload a `$cas` version check. A value of the table's own interface type
@@ -1617,7 +1568,7 @@ export type TDbWriteAction =
   | "updateMany";
 
 /**
- * Context handed to a write {@link TWriteOptions.guard} (since 0.1.128) — and
+ * Context handed to a write {@link TWriteOptions.guard} — and
  * through it to `AsDbController.guardWrite()`. The table invokes the guard
  * exactly once, inside its own transaction, after `undefined`-pruning,
  * defaults and validation and before encryption / nested-relation phases.
@@ -1634,19 +1585,19 @@ export interface TDbWriteGuardContext<Row = Record<string, unknown>> {
   readonly rows: Row[];
   /**
    * Parallel to `rows`: expected version lifted from `$cas`, or `undefined`
-   * (a string on a `@db.column.version.token` table, since 0.1.196).
+   * (a string on a `@db.column.version.token` table).
    */
   readonly expectedVersions: ReadonlyArray<TDbVersion | undefined>;
   /**
    * Lazy, memoised pre-image of `rows[i]` by its identifying filter, read
    * inside the transaction. Identified exactly like the write (primary key
-   * first, then a unique index — since 0.1.143), so it is always the row the
+   * first, then a unique index), so it is always the row the
    * write targets. `null` when the row is missing OR when it carries
    * no identifying key yet (e.g. auto-increment inserts) — never throws.
    */
   current(i: number): Promise<Row | null>;
   /**
-   * Every row's pre-image in ONE read (since 0.1.143): parallel to `rows`,
+   * Every row's pre-image in ONE read: parallel to `rows`,
    * each entry exactly what `current(i)` resolves to — a single `findMany`
    * by the rows' record filters inside the transaction, which fills the
    * same per-index memo (an index `current(i)` already read is reused, a
@@ -1655,7 +1606,7 @@ export interface TDbWriteGuardContext<Row = Record<string, unknown>> {
    */
   currentAll(): Promise<Array<Row | null>>;
   /**
-   * The exact filter the write identifies `rows[i]` by (since 0.1.143) —
+   * The exact filter the write identifies `rows[i]` by —
    * its primary key, else the unique index it carries (see `current(i)`),
    * each naming at most ONE row — or `null` when the row has no identifying
    * key yet (e.g. an auto-increment insert). The filter `current(i)` reads
@@ -1669,7 +1620,7 @@ export interface TDbWriteGuardContext<Row = Record<string, unknown>> {
 }
 
 /**
- * Context handed to a delete {@link TDeleteOptions.guard} (since 0.1.128) —
+ * Context handed to a delete {@link TDeleteOptions.guard} —
  * and through it to `AsDbController.guardRemove()`. Runs inside the table's
  * transaction; an id that resolves to no filter never reaches the guard
  * (`deleteOne` answers `{ deletedCount: 0 }`).
@@ -1679,7 +1630,7 @@ export interface TDbRemoveGuardContext<Row = Record<string, unknown>> {
   readonly id: unknown;
   /**
    * The exact filter the delete targets — `table.resolveRowFilter(id)`, pinned
-   * inside the transaction (primary key first, since 0.1.143). Never null here.
+   * inside the transaction (primary key first). Never null here.
    */
   readonly filter: _FilterExpr;
   /** Lazy, memoised pre-image of the row about to be deleted (`null` when missing). */
@@ -1696,7 +1647,7 @@ export type TDbRemoveGuard<Row = Record<string, unknown>> = (
   ctx: TDbRemoveGuardContext<Row>,
 ) => void | Promise<void>;
 
-/** Options of `AtscriptDbTable.touchMany` (since 0.1.129). */
+/** Options of `AtscriptDbTable.touchMany`. */
 export interface TTouchManyOptions {
   /**
    * `'all'` (default): every key must match its stored version — a stale or
@@ -1708,7 +1659,7 @@ export interface TTouchManyOptions {
 
 /**
  * Options of `insertOne/Many`, `replaceOne` / `bulkReplace`, `updateOne` / `bulkUpdate`.
- * `isFieldVisible` (since 0.1.134, see {@link TIdResolveOptions}) applies to the
+ * `isFieldVisible` (see {@link TIdResolveOptions}) applies to the
  * top-level rows only — a payload without its primary key identifies through
  * a unique index; nested-relation writes ignore it.
  *
@@ -1722,7 +1673,7 @@ export interface TWriteOptions<Row = Record<string, unknown>> extends TIdResolve
   /** Nested-relation write recursion limit (default 3). */
   maxDepth?: number;
   /**
-   * Validated-stage guard (since 0.1.128): invoked exactly once inside the
+   * Validated-stage guard: invoked exactly once inside the
    * table's transaction, after defaults + validation and before encryption
    * and nested-relation phases, with the rows the table is about to write.
    * Rows may be enriched in place — they are validated again afterwards. A
@@ -1731,7 +1682,7 @@ export interface TWriteOptions<Row = Record<string, unknown>> extends TIdResolve
    */
   guard?: TDbWriteGuard<Row>;
   /**
-   * Post-write check (since 0.1.143): invoked exactly once per top-level call,
+   * Post-write check: invoked exactly once per top-level call,
    * inside the table's transaction, AFTER the main write and every
    * nested-relation phase — see {@link TDbWriteCheckContext}. A throw rolls
    * the transaction back (when `ctx.transactional`) and propagates unchanged.
@@ -1742,7 +1693,6 @@ export interface TWriteOptions<Row = Record<string, unknown>> extends TIdResolve
 
 /**
  * Options of `insertOne` / `insertMany`.
- * @since 0.1.148
  */
 export interface TInsertOptions<Row = Record<string, unknown>> extends TWriteOptions<Row> {
   /**
@@ -1765,13 +1715,12 @@ export interface TInsertOptions<Row = Record<string, unknown>> extends TWriteOpt
    * in-memory adapter need no row locks and ignore it. Outside a caller
    * transaction it is a no-op (the call's own transaction ends on return).
    * Throws `INVALID_QUERY` without `onConflict: 'ignore'`.
-   * @since 0.1.153
    */
   lockConflicts?: boolean;
 }
 
 /**
- * Options of `insertOne` (since 0.1.165): {@link TInsertOptions} plus
+ * Options of `insertOne`: {@link TInsertOptions} plus
  * `returning` — read the stored row back by its primary key in the insert's
  * transaction (`true`: every field, server defaults and stamps included; a
  * field list: those fields) and answer it as `row`. A row skipped by
@@ -1782,7 +1731,7 @@ export interface TInsertOneOptions<Row = Record<string, unknown>> extends TInser
 }
 
 /**
- * Context handed to a write {@link TWriteOptions.check} (since 0.1.143) — and
+ * Context handed to a write {@link TWriteOptions.check} — and
  * through it to `AsDbController.checkWrite()`. Lets a permission layer verify
  * the POST-image of a write with the database's own filter semantics (a
  * row-level "WITH CHECK"): count the written rows that still match a policy
@@ -1813,21 +1762,21 @@ export interface TDbWriteCheckContext {
 export type TDbWriteCheck = (ctx: TDbWriteCheckContext) => void | Promise<void>;
 
 /**
- * Options of `deleteOne`. `isFieldVisible` since 0.1.134 — see
- * {@link TIdResolveOptions}. `scope` since 0.1.143 — see
+ * Options of `deleteOne`. `isFieldVisible` — see
+ * {@link TIdResolveOptions}. `scope` — see
  * {@link TRowResolveOptions}; on `deleteOne` it also restricts the delete
  * itself (an out-of-scope row is not deleted, `{ deletedCount: 0 }`).
  */
 export interface TDeleteOptions<Row = Record<string, unknown>> extends TRowResolveOptions {
   /**
-   * Validated-stage guard (since 0.1.128): invoked inside the table's
+   * Validated-stage guard: invoked inside the table's
    * transaction after the id resolved to a filter and before cascade /
    * delete. A throw rolls the transaction back and propagates unchanged.
    */
   guard?: TDbRemoveGuard<Row>;
 }
 
-/** Options of `resolveIdFilter` / `identificationsVisibleTo` (since 0.1.134). */
+/** Options of `resolveIdFilter` / `identificationsVisibleTo`. */
 export interface TIdResolveOptions {
   /**
    * Field-visibility predicate (e.g. a per-request read scope). A unique-index
@@ -1841,8 +1790,6 @@ export interface TIdResolveOptions {
 
 /**
  * Options of `resolveRowFilter` (and `deleteOne`) — see {@link TIdResolveOptions}.
- *
- * @since 0.1.143
  */
 export interface TRowResolveOptions extends TIdResolveOptions {
   /**
@@ -1858,7 +1805,7 @@ export interface TRowResolveOptions extends TIdResolveOptions {
   scope?: _FilterExpr;
 }
 
-// ── Nullable typing (Group C: read-side generics; since 0.1.128) ─────────────
+// ── Nullable typing (Group C: read-side generics) ─────────────
 
 /**
  * Adds `null` to every optional property of `O`. Optional columns store SQL

@@ -1,6 +1,6 @@
 /**
- * The request's translation of a served `/meta` envelope or form schema (since
- * 0.1.170) — the last layer, after every per-principal overlay. Texts are
+ * The request's translation of a served `/meta` envelope or form schema —
+ * the last layer, after every per-principal overlay. Texts are
  * translated with moost's translator (`setTranslator`), the type root gets the
  * texts a client translates itself as `$i18n`.
  */

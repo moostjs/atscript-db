@@ -14,7 +14,6 @@ type TWalk = "none" | "exempt" | "versioned";
  * merge-strategy object recurses (only the supplied children are written);
  * anything else is a non-exempt write.
  * True iff at least one key is covered and none is not.
- * @since 0.1.150
  */
 export function isVersionExemptPatch(
   data: Record<string, unknown>,

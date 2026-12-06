@@ -34,7 +34,7 @@ export type {
   TCrudPermissions,
 } from "@atscript/db";
 
-// ── Capability index + terminal refs (since 0.1.128) ────────────────────────
+// ── Capability index + terminal refs ────────────────────────
 export {
   FieldCapabilityIndex,
   type TFieldCapability,
@@ -42,7 +42,7 @@ export {
   type TCapabilityVerdict,
   type TGateOp,
 } from "./meta/field-capabilities";
-// Terminal refs live in the core since 0.1.197 (`@atscript/db/meta`, browser-safe).
+// Terminal refs live in the core (`@atscript/db/meta`, browser-safe).
 export { applyTerminalRefs, resolveTerminalRef, resolveProp } from "@atscript/db";
 export type { TTerminalRef } from "@atscript/db";
 // The structural query walker and its op / refs types live in the core (one
@@ -58,12 +58,12 @@ export {
   unknownRelationError,
   versionMismatchError,
 } from "./http-errors";
-// HTTP client budget for relational predicates (since 0.1.147).
+// HTTP client budget for relational predicates.
 export { REL_FILTER_CLIENT_MAX_DEPTH, REL_FILTER_CLIENT_MAX_NODES } from "./relation-predicates";
 export type { TBadRequestOptions, THttpErrorEntry, TMoostDbErrorCode } from "./http-errors";
 
 // Validated-stage guard contexts for `AsDbController.guardWrite` / `guardRemove`
-// (since 0.1.128) and the post-write `checkWrite` context (since 0.1.143) —
+// and the post-write `checkWrite` context —
 // re-exported so controllers need a single import.
 export type {
   TDbWriteAction,

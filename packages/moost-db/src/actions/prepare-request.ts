@@ -12,7 +12,7 @@ interface TPreparingController {
 
 /**
  * The controller's `prepareRequest({ endpoint: "action", action })` for this
- * `@DbAction` event (since 0.1.143) — started once per event, before the
+ * `@DbAction` event — started once per event, before the
  * action's ids are validated, its rows loaded or its row overlay built (each
  * of those awaits it first). `undefined` when the controller defines no
  * `prepareRequest` (nothing to await) or outside an action handler.

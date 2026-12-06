@@ -15,7 +15,6 @@ export const VECTOR_DISTANCE_ALIAS = GEO_DISTANCE_ALIAS;
  * A similarity metric with a `$score` scale, by its distance (lower = closer):
  * `cosine` `1 − cos` (0 to 2), `euclidean` the straight-line distance,
  * `dotProduct` the NEGATIVE inner product (pgvector's `<#>`).
- * @since 0.1.183
  */
 export type TVectorMetric = "cosine" | "euclidean" | "dotProduct";
 
@@ -23,7 +22,6 @@ export type TVectorMetric = "cosine" | "euclidean" | "dotProduct";
  * The `$score` of a row at `distance` on `metric`: higher = closer, on the
  * MongoDB Atlas `vectorSearchScore` scale (`dotProduct` leaves 0–1 for
  * vectors that are not normalized).
- * @since 0.1.183
  */
 export function vectorScoreFromDistance(metric: TVectorMetric, distance: number): number {
   switch (metric) {
@@ -43,7 +41,6 @@ export function vectorScoreFromDistance(metric: TVectorMetric, distance: number)
  * The largest distance whose {@link vectorScoreFromDistance} reaches
  * `threshold` — a row is kept iff its distance is at most this. `undefined`
  * = no cap (a `euclidean` threshold at or below `0`).
- * @since 0.1.183
  */
 export function vectorMaxDistance(metric: TVectorMetric, threshold: number): number | undefined {
   switch (metric) {
@@ -63,7 +60,6 @@ export function vectorMaxDistance(metric: TVectorMetric, threshold: number): num
  * Replaces a vector search row's {@link VECTOR_DISTANCE_ALIAS} column with
  * `$score` (in place). Every row has a distance: a row source never yields
  * one without ({@link vectorDistanceSource}).
- * @since 0.1.183
  */
 export function addVectorScore(
   row: Record<string, unknown>,
@@ -79,8 +75,8 @@ const SOURCE_ALIAS = "_v";
 
 /**
  * The row source of a vector search over a plain table — the rows that have
- * a distance (a row without a stored vector has none; since 0.1.183 it is
- * never returned nor counted):
+ * a distance (a row without a stored vector has none; it is never returned
+ * nor counted):
  *
  * ```sql
  * SELECT * FROM (SELECT t.*, <distExpr> AS __atscript_distance FROM <table> t WHERE <where>) _d
@@ -90,7 +86,6 @@ const SOURCE_ALIAS = "_v";
  * `withRows: false` selects the distance only (the count companion).
  * Placeholders stay `?`-style. An engine's own vector-index source (SQLite
  * `vec0`) holds only rows with a vector.
- * @since 0.1.143
  */
 export function vectorDistanceSource(
   dialect: SqlDialect,
@@ -145,7 +140,6 @@ function outerWhere(
  * always selected. `maxDistance` is the threshold on the engine's distance scale;
  * a `residual` filter references the source's columns qualified by `_v`.
  * Placeholders are finalized for the dialect.
- * @since 0.1.143
  */
 export function buildVectorSearchSelect(
   dialect: SqlDialect,
@@ -176,7 +170,6 @@ export function buildVectorSearchSelect(
  * Count companion for {@link buildVectorSearchSelect} — rows the search
  * could return (distance cap and residual applied, pagination ignored).
  * Returns one row: `{ cnt }`.
- * @since 0.1.143
  */
 export function buildVectorSearchCount(
   dialect: SqlDialect,

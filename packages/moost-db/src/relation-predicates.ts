@@ -15,8 +15,8 @@ import { badRequest, invalidQuery, unknownFieldError, verdictError } from "./htt
 import { FieldCapabilityIndex } from "./meta/field-capabilities";
 
 /**
- * Client relational predicates (`nav=$some(…)` / `nav=$none(…)`, since
- * 0.1.147) at the HTTP layer: the request gate and the
+ * Client relational predicates (`nav=$some(…)` / `nav=$none(…)`) at the
+ * HTTP layer: the request gate and the
  * `transformRelationFilter` overlay walk. Server-side filters
  * (`transformFilter`, `transformOne`, `actionRowScope`) never pass through
  * here — they are the authorization rule itself.
@@ -34,8 +34,6 @@ import { FieldCapabilityIndex } from "./meta/field-capabilities";
  * Nesting limit of CLIENT relational predicates per predicate chain (`$with`
  * hops don't count; server-added predicates are not counted). Below the
  * core's `REL_FILTER_MAX_DEPTH` so server overlays have headroom.
- *
- * @since 0.1.147
  */
 export const REL_FILTER_CLIENT_MAX_DEPTH = 3;
 
@@ -43,8 +41,6 @@ export const REL_FILTER_CLIENT_MAX_DEPTH = 3;
  * Count limit of CLIENT relational predicates per request — root filter and
  * `$with` sub-filters together. Below the core's `REL_FILTER_MAX_NODES` so
  * server overlays have headroom.
- *
- * @since 0.1.147
  */
 export const REL_FILTER_CLIENT_MAX_NODES = 8;
 
@@ -325,7 +321,7 @@ type TRelationHook = (path: string, filter: FilterExpr) => FilterExpr | Promise<
 
 /**
  * The CLIENT's `$with` tree of one request, recorded before
- * `validateControls` (since 0.1.147) — a server hook may conjoin row scopes
+ * `validateControls` — a server hook may conjoin row scopes
  * (which may themselves use relational predicates) into `$with` entry
  * filters there. The gate judges {@link tree} only, and the overlay rewrites
  * only the predicate maps in {@link predicates}, so server-added predicates
@@ -563,7 +559,7 @@ function hasClientPredicate(filter: unknown): boolean {
 
 /**
  * A read's {@link TDbRequestContext}: controls, plus the client filter when
- * present (since 0.1.147) — a frozen copy, made on first read, so the hook
+ * present — a frozen copy, made on first read, so the hook
  * can never rewrite the object the request gate judges afterwards — and
  * whether it holds relational predicates (`hasRelationFilters`, computed
  * without copying).

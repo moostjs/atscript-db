@@ -29,8 +29,7 @@ export type {
  * Output alias of a computed `$select` entry: `$as`, else `{fn}_{field}` for an
  * aggregate or `{unit}_{field}` for a calendar bucket, with `'*'` spelled
  * `star` (`count(*)` → `count_star`). This is uniqu's rule — the one the URL
- * parser applies — re-exported so every layer names a column alike (until
- * 0.1.131 this module spelled `count(*)` as `count_*`).
+ * parser applies — re-exported so every layer names a column alike.
  */
 export { resolveAlias, isAggregateExpr, isBucketExpr } from "@uniqu/core";
 export type { TResolvedBucket } from "./query/buckets";

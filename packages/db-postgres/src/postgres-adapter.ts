@@ -156,7 +156,7 @@ const GEO_PROBE_SQL = `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname =
 /** A column type node-postgres parses on read. */
 const PG_JSON_TYPE = /^\s*jsonb?\s*$/i;
 
-/** A `number` column type PostgreSQL returns as text (the driver reads NUMERIC exactly, since 0.1.209). */
+/** A `number` column type PostgreSQL returns as text (the driver reads NUMERIC exactly). */
 const PG_NUMERIC_TYPE = /^\s*(?:numeric|decimal)\b/i;
 /** The column types a `number` view column reads as text: NUMERIC, and INT8 past 2^53. */
 const PG_VIEW_TEXT_TYPE = /^\s*(?:numeric|decimal|bigint|int8)\b/i;
@@ -515,7 +515,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     return this._table?.schema ?? null;
   }
 
-  /** `textSearchConfigs` — the text search configuration per fulltext language (since 0.1.175). */
+  /** `textSearchConfigs` — the text search configuration per fulltext language. */
   private readonly _textSearchConfigs: TPostgresAdapterOptions["textSearchConfigs"];
 
   constructor(
@@ -529,7 +529,7 @@ export class PostgresAdapter extends BaseDbAdapter {
 
   // ── Transaction primitives ──────────────────────────────────────────────
 
-  /** Every adapter over this pool shares one transaction (since 0.1.128). */
+  /** Every adapter over this pool shares one transaction. */
   protected override _transactionOwner(): unknown {
     return this.driver;
   }
@@ -657,8 +657,6 @@ export class PostgresAdapter extends BaseDbAdapter {
   /**
    * Relational predicates (`$some` / `$none`) render as correlated
    * `[NOT] EXISTS` subqueries — in reads and in mutation filters alike.
-   *
-   * @since 0.1.147
    */
   override supportsRelationFilters(_mode: "read" | "write"): boolean {
     return true;
@@ -740,13 +738,13 @@ export class PostgresAdapter extends BaseDbAdapter {
   /**
    * Locking reads: `SELECT … FOR UPDATE` / `FOR SHARE` [`NOWAIT` /
    * `SKIP LOCKED`]. Under REPEATABLE READ / SERIALIZABLE, locking a row that
-   * changed since the snapshot fails with `SERIALIZATION_FAILURE`. @since 0.1.162
+   * changed since the snapshot fails with `SERIALIZATION_FAILURE`.
    */
   override supportsReadLocks(): boolean {
     return true;
   }
 
-  /** Every level, via `BEGIN ISOLATION LEVEL …`. @since 0.1.162 */
+  /** Every level, via `BEGIN ISOLATION LEVEL …`. */
   override isolationLevels(): ReadonlySet<TDbIsolationLevel> {
     return ALL_ISOLATION_LEVELS;
   }
@@ -757,10 +755,10 @@ export class PostgresAdapter extends BaseDbAdapter {
   }
 
   /**
-   * See BaseDbAdapter.viewRenderRevision. "1" = 0.1.205: a
-   * `@db.view.materialized` view is a native materialized view (it was a plain
-   * view) — only those views carry it, so the next sync recreates them once
-   * and leaves the plain views as they are. BUMP (for every view) whenever
+   * See BaseDbAdapter.viewRenderRevision. "1": a `@db.view.materialized`
+   * view is a native materialized view (a snapshot without it rendered a
+   * plain view) — only those views carry it, so a sync recreates such a view
+   * once and leaves the plain views as they are. BUMP (for every view) whenever
    * `buildCreateView` output changes for an unchanged view definition.
    */
   override viewRenderRevision(): string | undefined {
@@ -847,7 +845,7 @@ export class PostgresAdapter extends BaseDbAdapter {
    * The pg driver serializes JS arrays as PostgreSQL array literals `{1,2,3}` which is
    * invalid for the pgvector `vector` type — it expects bracket-delimited `[1,2,3]`.
    *
-   * Exact kinds (since 0.1.209): a `decimal` (NUMERIC, read as its exact
+   * Exact kinds: a `decimal` (NUMERIC, read as its exact
    * text) and a `long` (BIGINT, read as a number within ±2^53 and as text
    * beyond) need no formatter — the core makes both text, and their text
    * comparands are bound untyped, so PostgreSQL compares them as the
@@ -901,13 +899,13 @@ export class PostgresAdapter extends BaseDbAdapter {
     }
     // node-postgres hands JSON / JSONB back parsed, while the relational
     // mapper parses a string read from a JSON column (SQLite stores text): a
-    // JSON string value — a string member of a mixed union (since 0.1.155) —
+    // JSON string value — a string member of a mixed union —
     // is re-encoded so that parse gives the string back. A text column
     // (`@db.pg.type 'TEXT'`) already returns the JSON text.
     if (field.storage === "json" && !field.encrypted && PG_JSON_TYPE.test(this.typeMapper(field))) {
       return { fromStorage: reencodeJsonString };
     }
-    // A number read as text (since 0.1.209): a NUMERIC column; on a view also
+    // A number read as text: a NUMERIC column; on a view also
     // an aggregate / computed column and a BIGINT one (INT8 past 2^53 is text)
     if (field.designType === "number" && !field.encrypted && field.storage !== "json") {
       const readsText = this._table.isView
@@ -1000,8 +998,8 @@ export class PostgresAdapter extends BaseDbAdapter {
    * one-row chunk (or a table without keys) maps exactly by construction, so
    * it needs no savepoint — and a single such chunk no transaction either.
    * `ON CONFLICT DO NOTHING` takes no lock on a stored conflicting row, so a
-   * caller's transaction is left without any. `opts.lockConflicts` (since
-   * 0.1.153) locks them: one `SELECT … FOR UPDATE` of the stored rows matching
+   * caller's transaction is left without any. `opts.lockConflicts` locks
+   * them: one `SELECT … FOR UPDATE` of the stored rows matching
    * the batch's keys, in primary-key order, BEFORE the insert, and one more
    * for the skipped rows a concurrent writer committed in between.
    */
@@ -1145,7 +1143,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     const keySets = this._table.uniqueKeySets;
     const returning = [...new Set(keySets.flat())];
     const returningCols = new Set(returning);
-    // A `long` key comes back as the canonical text it was written as (since 0.1.209)
+    // A `long` key comes back as the canonical text it was written as
     const nonTextKeyCols = new Set(
       this._table.fieldDescriptors
         .filter(
@@ -1313,7 +1311,7 @@ export class PostgresAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Bounded writes (since 0.1.162): PostgreSQL has no `UPDATE/DELETE … LIMIT`,
+   * Bounded writes: PostgreSQL has no `UPDATE/DELETE … LIMIT`,
    * so the statement is re-keyed on the primary key through an ordered,
    * limited subquery — the `deleteOne` / `updateOne` pattern with `n` rows.
    */
@@ -1358,7 +1356,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     expectedVersion?: number,
   ): Promise<TDbUpdateResult> {
     // Use UPDATE instead of DELETE+INSERT to avoid triggering CASCADE deletes.
-    // Full replace (since 0.1.128): every column is assigned — omitted ones
+    // Full replace: every column is assigned — omitted ones
     // become NULL, native function defaults (`now` / `uuid` / `increment`)
     // re-apply their DDL DEFAULT — matching the document adapters' whole-row
     // replace instead of silently merging with the old row.
@@ -1488,7 +1486,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     await this._exec().exec(sql);
   }
 
-  // ── Schema sync primitives (since 0.1.128) ─────────────────────────────
+  // ── Schema sync primitives ─────────────────────────────
 
   /** `name`, quoted and qualified with `schema` (default: the bound table's `@db.schema`). */
   private _qualify(name: string, schema: string | null = this._schema): string {
@@ -1575,7 +1573,7 @@ export class PostgresAdapter extends BaseDbAdapter {
 
   /**
    * One multi-table `DROP TABLE a, b` — PostgreSQL resolves the mutual FKs
-   * inside the set. No CASCADE. Each in its `schemas[i]` (since 0.1.205),
+   * inside the set. No CASCADE. Each in its `schemas[i]`,
    * else the bound table's.
    */
   override async dropTablesByName(
@@ -1705,7 +1703,7 @@ export class PostgresAdapter extends BaseDbAdapter {
   /**
    * The columns of a materialized view named `tableName` (`[]` when none is):
    * `information_schema.columns` leaves materialized views out, so an external
-   * `@db.view` over one is checked against `pg_attribute` (since 0.1.205). The
+   * `@db.view` over one is checked against `pg_attribute`. The
    * type is `format_type()`'s; a materialized view has no constraints.
    */
   private async _readMaterializedViewColumns(
@@ -2251,7 +2249,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     }
   }
 
-  /** In `schema` (since 0.1.205), else the bound table's, else `current_schema()`. No CASCADE. */
+  /** In `schema`, else the bound table's, else `current_schema()`. No CASCADE. */
   override async dropTableByName(tableName: string, schema?: string): Promise<void> {
     const ddl = `DROP TABLE IF EXISTS ${this._qualify(tableName, schema)}`;
     this._log(ddl);
@@ -2261,7 +2259,7 @@ export class PostgresAdapter extends BaseDbAdapter {
   /**
    * `DROP VIEW`, or `DROP MATERIALIZED VIEW` when that is what lives under the
    * name — in `schema` (the view's `@db.schema`), else the bound table's, else
-   * `current_schema()` (both since 0.1.205).
+   * `current_schema()`.
    */
   override async dropViewByName(viewName: string, schema?: string): Promise<void> {
     const kind = await this.getObjectKind(viewName, schema);
@@ -2271,7 +2269,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     await this._exec().exec(ddl);
   }
 
-  /** `REFRESH MATERIALIZED VIEW` of the bound `@db.view.materialized` view (since 0.1.205). */
+  /** `REFRESH MATERIALIZED VIEW` of the bound `@db.view.materialized` view. */
   async refreshView(): Promise<void> {
     const ddl = buildRefreshView(this.resolveTableName());
     this._log(ddl);
@@ -2282,7 +2280,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     const newName = this._table.tableName;
     // Already renamed by an earlier run that stopped before recording it.
     if (!(await this.getObjectKind(oldName)) && (await this.getObjectKind(newName))) return;
-    // The old name lives in the table's `@db.schema` too (since 0.1.205)
+    // The old name lives in the table's `@db.schema` too
     const ddl = `ALTER TABLE ${this._qualify(oldName)} RENAME TO ${qi(newName)}`;
     this._log(ddl);
     await this._exec().exec(ddl);
@@ -2357,7 +2355,7 @@ export class PostgresAdapter extends BaseDbAdapter {
           definition: tsConfigOfIndexDef(r.def),
         }));
       },
-      // `@db.index.fulltext.language` changed → rebuild (since 0.1.168)
+      // `@db.index.fulltext.language` changed → rebuild
       renderDesiredDefinition: (index) =>
         index.type === "fulltext" ? this._textSearchConfig(index) : undefined,
       createIndex: async (index: TDbIndex) => {
@@ -2592,7 +2590,7 @@ export class PostgresAdapter extends BaseDbAdapter {
 
   /**
    * The search predicate (AND the request filter) and its relevance order
-   * (`rank`, since 0.1.165) — used as the ORDER BY when the read has no
+   * (`rank`) — used as the ORDER BY when the read has no
    * `$sort`: exact-number hits first, then `ts_rank` over the text members
    * (per-field weights through `setweight` buckets), then the primary key;
    * the primary key alone under `$rank: false`. Grouped searches use only
@@ -2626,7 +2624,7 @@ export class PostgresAdapter extends BaseDbAdapter {
       const tsquery = `${fn}('${config}', ?)`;
       parts.push(`${tsvector} @@ ${tsquery}`);
       params.push(term);
-      // `$rank: false` (since 0.1.175): no ts_rank — primary-key order
+      // `$rank: false`: no ts_rank — primary-key order
       if (query.controls?.$rank !== false) {
         textRank = {
           sql: `${this._buildTsRankExpr(textFields, tsvector, config, tsquery)} DESC`,
@@ -2654,7 +2652,7 @@ export class PostgresAdapter extends BaseDbAdapter {
 
   /**
    * The text search configuration of a fulltext index: the one
-   * `textSearchConfigs` gives its language (since 0.1.175), else
+   * `textSearchConfigs` gives its language, else
    * {@link pgTextSearchConfig}.
    */
   private _textSearchConfig(index: TDbIndex): string {
@@ -2663,7 +2661,7 @@ export class PostgresAdapter extends BaseDbAdapter {
 
   /**
    * The `textSearchConfigs` entry of the index's language — an index without
-   * one is `english` here — or `undefined`. Part of the schema hash (since 0.1.175).
+   * one is `english` here — or `undefined`. Part of the schema hash.
    */
   override fulltextEngineConfig(index: TDbIndex): string | undefined {
     return this._textSearchConfigs?.[index.language ?? "english"];
@@ -3093,10 +3091,10 @@ const FRACTIONAL_TYPE = /^\s*(?:double precision|float[48]?|real|numeric|decimal
  * The value goes through text, so one that does not parse as the new type
  * fails the statement instead of being coerced. A TEXT / VARCHAR(n) / CHAR(n)
  * target stops at `::text`: an explicit cast to VARCHAR(n) / CHAR(n) would
- * truncate an over-long value, the assignment into the column rejects it
- * (since 0.1.137). An epoch-ms fractional column (`existingType`) becoming
+ * truncate an over-long value, the assignment into the column rejects it.
+ * An epoch-ms fractional column (`existingType`) becoming
  * the `BIGINT` of `@db.default.now` (`number.timestamp` →
- * `number.timestamp.created`) is rounded (since 0.1.155): its text
+ * `number.timestamp.created`) is rounded: its text
  * (`1700000000123.5`) does not parse as an integer. Any other fractional
  * value still fails a change to an integer type.
  */
@@ -3325,7 +3323,7 @@ function tsConfigOfIndexDef(def: string | null): string | undefined {
 const PG_CONFIG_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 
 /**
- * Checks `textSearchConfigs` (since 0.1.175): every key a
+ * Checks `textSearchConfigs`: every key a
  * `@db.index.fulltext.language` value, every configuration an unquoted
  * lowercase identifier (it is inlined into DDL and queries). Throws on the
  * first bad entry.
@@ -3349,7 +3347,7 @@ function validateTextSearchConfigs(configs: TPostgresAdapterOptions["textSearchC
 /**
  * The tsquery function and its text for a search: `plainto_tsquery` (every
  * word) by default; `websearch_to_tsquery` under `@db.index.fulltext.match`
- * (since 0.1.168) — `"any"` OR-s the terms (quoted phrases kept whole, no
+ * — `"any"` OR-s the terms (quoted phrases kept whole, no
  * `-` exclusions).
  */
 function pgTsQuery(index: TDbIndex, text: string): { fn: string; term: string } {

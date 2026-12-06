@@ -13,7 +13,6 @@ export function sqlStringLiteral(value: string): string {
 /**
  * The value of a single-quoted SQL string literal (`'it''s'` → `it's`) — as
  * engines report a column default — or `undefined` when `literal` is not one.
- * @since 0.1.162
  */
 export function unquoteSqlStringLiteral(literal: string): string | undefined {
   if (literal.length < 2 || !literal.startsWith("'") || !literal.endsWith("'")) return undefined;
@@ -25,12 +24,11 @@ export function unquoteSqlStringLiteral(literal: string): string | undefined {
  * (`'$."a"."b"'`) — the path argument of SQLite's and MySQL's `json_extract` /
  * `json_type`; an empty path is the JSON root (`'$'`).
  *
- * @since 0.1.136
  * @throws as {@link quotedJsonPathSegments}.
  */
 export function jsonDollarPath(
   path: readonly string[],
-  /** The dialect's string literal (`SqlDialect.stringLiteral`). @since 0.1.162 */
+  /** The dialect's string literal (`SqlDialect.stringLiteral`). */
   stringLiteral: (value: string) => string = sqlStringLiteral,
 ): string {
   return stringLiteral(["$", ...quotedJsonPathSegments(path)].join("."));
@@ -76,7 +74,7 @@ export function toSqlValue(value: unknown): unknown {
 }
 
 /**
- * A `long` column's value as a `bigint` (since 0.1.209) — the toStorage of a
+ * A `long` column's value as a `bigint` — the toStorage of a
  * long on engines that bind it as an integer (MySQL writes it unquoted,
  * SQLite as an INTEGER): the canonical integer text the core hands the
  * adapter (writes, filter comparands). Anything else — an operator payload,
@@ -100,7 +98,7 @@ const VIEW_VALUE_KEYS = [
 
 /**
  * Whether a `number` column of a VIEW may read as engine text, so it needs
- * the `numericToNumber` read step (since 0.1.209). The view field's ref chain
+ * the `numericToNumber` read step. The view field's ref chain
  * is followed to its source column: an aggregate or computed column on the
  * way (the engine picks its type — an exact sum or average is NUMERIC /
  * DECIMAL) reads as text, so does a field whose source is not reached (an
@@ -195,14 +193,14 @@ const DECIMAL_LITERAL_RE = /^([+-]?)(\d+(?:\.\d+)?)$/;
 /**
  * Converts a stored default value string to a SQL DEFAULT literal,
  * respecting the field's designType. Booleans become 0/1, numbers stay unquoted,
- * decimals and longs are written verbatim as unquoted numeric literals (since
- * 0.1.209 — never through a JS number; anything else is `0`), strings are
+ * decimals and longs are written verbatim as unquoted numeric literals (never
+ * through a JS number; anything else is `0`), strings are
  * single-quote-escaped.
  */
 export function defaultValueToSqlLiteral(
   designType: string,
   value: string,
-  /** The dialect's string literal (`SqlDialect.stringLiteral`). @since 0.1.162 */
+  /** The dialect's string literal (`SqlDialect.stringLiteral`). */
   stringLiteral: (value: string) => string = sqlStringLiteral,
 ): string {
   switch (designType) {
@@ -215,7 +213,7 @@ export function defaultValueToSqlLiteral(
       return Number.isFinite(n) ? String(n) : "0";
     }
     case "decimal": {
-      // Verbatim (since 0.1.209): a JS number would round digits past the 15th.
+      // Verbatim: a JS number would round digits past the 15th.
       const m = DECIMAL_LITERAL_RE.exec(value.trim());
       return m ? `${m[1] === "-" ? "-" : ""}${m[2]}` : "0";
     }
@@ -270,7 +268,7 @@ function predicateLiteral(value: unknown, stringLiteral: (value: string) => stri
 export function queryNodeToSql(
   node: AtscriptQueryNode,
   resolveFieldRef: (ref: AtscriptQueryFieldRef) => string,
-  /** The dialect's string literal (`SqlDialect.stringLiteral`). @since 0.1.162 */
+  /** The dialect's string literal (`SqlDialect.stringLiteral`). */
   stringLiteral: (value: string) => string = sqlStringLiteral,
 ): string {
   if ("$and" in node) {

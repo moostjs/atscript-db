@@ -1,6 +1,6 @@
 /**
- * English templates of the errors the db validator plugin reports, by code
- * (since 0.1.170). Each error carries its `code` and the `params` its
+ * English templates of the errors the db validator plugin reports, by code.
+ * Each error carries its `code` and the `params` its
  * template names (`{name}`); its `message` is the template filled with them.
  * Translate them like the validator's own codes (`VALIDATOR_MESSAGES`):
  * `registerMessages(DB_VALIDATOR_MESSAGES)` on a moost server (moost-db does
@@ -21,8 +21,7 @@ export const DB_VALIDATOR_MESSAGES = Object.freeze({
     'Field operations ($inc/$dec/$mul) are not supported inside @db.json fields, array items, or nested objects without @db.patch.strategy "merge"',
   /**
    * An array patch operator (`$insert`, `$remove`, `$upsert`, `$update`,
-   * `$replace`) on a `@db.json` field, which is stored and written whole
-   * (since 0.1.175; `TYPE_ARRAY` before).
+   * `$replace`) on a `@db.json` field, which is stored and written whole.
    */
   ARRAY_OP_ON_JSON:
     "Array patch operators are not supported on a @db.json field — send the whole array",
@@ -34,7 +33,7 @@ export const DB_VALIDATOR_MESSAGES = Object.freeze({
   NAV_NULL: "Cannot process null navigation property '{field}'",
   /**
    * A value (`null` included) in a `@db.rel.store` navigation, which the
-   * store reads and nothing writes (since 0.1.196).
+   * store reads and nothing writes.
    */
   NAV_STORE_WRITE: "Navigation property '{field}' is read from the store and cannot be written",
   /** A 1:N / M:N relation patched with a plain value. `{ relation }`: `1:N` / `M:N`. */

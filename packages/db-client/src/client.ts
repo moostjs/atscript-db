@@ -59,11 +59,11 @@ type Own<T> = OwnOf<T>;
 type Nav<T> = NavOf<T>;
 type Id<T> = IdOf<T>;
 type Response<T, Q> = ClientResponse<T, Q>;
-/** A read query `Q` with each control a keyword of `ReadControls<T>` (since 0.1.213). */
+/** A read query `Q` with each control a keyword of `ReadControls<T>`. */
 type ReadArg<T, Q> = Q & ValidControls<ReadControls<T>, Q>;
 /**
  * A `query()` / `pages()` row: the response over `T`, plus `$score` on a vector read
- * (`$search` with `$vector`, since 0.1.183): higher = closer, on the scale of `$threshold`.
+ * (`$search` with `$vector`): higher = closer, on the scale of `$threshold`.
  */
 export type ReadRow<T, Q> = Response<T, Q> &
   (Q extends { controls: { $search: string; $vector: string } } ? { $score: number } : unknown);
@@ -112,11 +112,11 @@ interface TLoadedForm {
  * const page = await users.pages({ filter: { active: true } }, 1, 20)
  * ```
  *
- * `W` (since 0.1.205; before: the display-only fields `D`) is the write model:
+ * `W` is the write model:
  * `insert`, `update`, `replace` and `remove` are typed by `W`, every read —
  * rows, `$select`, filter, sort, `$groupBy`, `one()`, action ids, the row
  * `insert(…, { returning: true })` answers — by `T`. It defaults to
- * {@link WriteOf}`<T>` (since 0.1.207; before: `T`): a `@db.view.writable`
+ * {@link WriteOf}`<T>`: a `@db.view.writable`
  * view's table, else `T`. A writable view reads through the view and writes its
  * table with no second argument:
  *
@@ -126,7 +126,7 @@ interface TLoadedForm {
  * await tickets.update({ id: 1, title: 'Renamed' }) // typed by Ticket
  * ```
  *
- * `O` (since 0.1.199) types the per-call options the read / write methods
+ * `O` types the per-call options the read / write methods
  * take (an interface extending {@link TClientCallOptions}). An implementation
  * of `ClientLike` that has per-call options of its own declares them as `O`;
  * `Client` itself reads only `signal` (and `insert`'s `onConflict` /
@@ -201,7 +201,7 @@ export class Client<
   /**
    * `GET /query` with `$groupBy` — aggregate query with typed dimension/measure fields.
    * `$groupBy: []` is the ungrouped aggregate: one row over the filtered set (served
-   * by moost-db since 0.1.155 — the URL carries the aggregate `$select` and no `$groupBy`).
+   * by moost-db — the URL carries the aggregate `$select` and no `$groupBy`).
    *
    * `$select` may carry calendar buckets (`{ $bucket, $field, $tz?, $weekStart?, $as? }`);
    * a `$groupBy` entry must be a dimension or a bucket alias (`ValidGroupBy`), and a
@@ -209,13 +209,13 @@ export class Client<
    * (`| null` for an optional source).
    * Gap-fill between labels with `nextBucketLabel` (re-exported here).
    *
-   * Arithmetic (since 0.1.148): `{ $fn: 'sum', $expr, $as }` aggregates a per-row
+   * Arithmetic: `{ $fn: 'sum', $expr, $as }` aggregates a per-row
    * expression over numeric fields; `{ $expr, $as }` computes over aliases of other
    * numeric entries or numeric `$groupBy` fields (`number | null`). `first` / `last`
    * read a representative row ordered by `$rowOrder`. The URL forms are `expr(a/b):x`,
    * `sum(a*b):x`, `first(f):x` and `$rowOrder=f,-id`.
    *
-   * Since 0.1.168 (server: `/meta` `distinctFieldLists`, `conditionalAggregates`,
+   * Advanced aggregates (server: `/meta` `distinctFieldLists`, `conditionalAggregates`,
    * `nestedAggregates`):
    * - `{ $fn: 'countDistinct', $field: ['a', 'b'] }` counts distinct combinations (a row
    *   with any NULL field is not counted); URL `countDistinct(a,b)`;
@@ -225,11 +225,11 @@ export class Client<
    *   rows, the root controls aggregate its rows and name its columns (its `$groupBy`
    *   keys and aliases) — typed by `ValidNested`, rows by `NestedAggregateResult`.
    *
-   * Since 0.1.207 the type parameter is the controls (`C`): the `filter` is typed by `T`'s
+   * The type parameter is the controls (`C`): the `filter` is typed by `T`'s
    * fields — relation predicates (`$some` / `$none` / …) included — so a misspelled filter
    * field fails to compile; a flat query's `$sort` keys must be `$groupBy` keys or `$select`
    * fields / aliases (`ValidAggSort`); `sum` / `avg` of a decimal is typed `decimal` (a
-   * string: the server answers a decimal string). Since 0.1.213 the controls are closed to
+   * string: the server answers a decimal string). The controls are closed to
    * the aggregate keywords (`DbAggregateControls`: uniqu's and a grouped `$search` /
    * `$index`), and `sum` / `avg` take number, `decimal` and `long` fields only. The check
    * and the rows are `@atscript/db`'s `AggregateCheck` / `AggregateRows` (re-exported here).
@@ -340,7 +340,7 @@ export class Client<
   async insert(data: InsertOf<W>[], opts?: O): Promise<TDbInsertManyResult>;
   /**
    * `POST /?$onConflict=ignore` — insert many records, skipping the ones that
-   * collide; the result reports inserted and skipped input indices (since 0.1.148).
+   * collide; the result reports inserted and skipped input indices.
    */
   async insert(
     data: InsertOf<W>[],
@@ -348,7 +348,7 @@ export class Client<
   ): Promise<TDbInsertManyIgnoreResult>;
   /**
    * `POST /` with `Prefer: return=representation` — insert one record and
-   * get the stored row back as `row` (since 0.1.168): server defaults and
+   * get the stored row back as `row`: server defaults and
    * stamps included, shaped as `one()` would answer it. `row` is absent when
    * the server could not apply the preference (the caller may not read the
    * row, or a skipped conflict).
@@ -372,7 +372,7 @@ export class Client<
   async insert(data: InsertOf<W>, opts?: O): Promise<TDbInsertResult>;
   /**
    * `POST /?$onConflict=ignore` — insert one record, skipping it when it
-   * collides on the primary key or a unique index (since 0.1.148).
+   * collides on the primary key or a unique index.
    */
   async insert(
     data: InsertOf<W>,
@@ -395,7 +395,7 @@ export class Client<
   /**
    * `PATCH /` — partial update one or many records by primary key.
    *
-   * Accepts both OCC shapes (since 0.1.128): a bare `version: N` (the wire
+   * Accepts both OCC shapes: a bare `version: N` (the wire
    * contract) or the SDK `$cas: { version: N }`, which is lifted to `version`
    * before preflight and sending. A stale version surfaces as
    * {@link VersionMismatchError}; a PK-only body with a version is a real
@@ -464,8 +464,6 @@ export class Client<
    * ETag`). Equal ETags mean byte-identical `/meta` bodies, so it can key
    * anything derived from them (deserialized types, validators, column
    * definitions) across clients and route params.
-   *
-   * @since 0.1.153
    */
   metaEtag(): string | undefined {
     return this._metaEtag;
@@ -477,8 +475,6 @@ export class Client<
    * `undefined` when that option was `false`. Read-only: clear it on an
    * identity change (`client.metaStore?.clear()`) together with
    * {@link invalidateMeta}.
-   *
-   * @since 0.1.155
    */
   get metaStore(): MetaStore | undefined {
     return this._metaStore;
@@ -495,8 +491,6 @@ export class Client<
    * The next `meta()` still revalidates through the meta store, so an
    * unchanged `/meta` costs a `304`, not a download. On an identity change
    * also clear the store (`clearMetaStore()` / `metaStore.clear()`).
-   *
-   * @since 0.1.151
    */
   invalidateMeta(): void {
     this._metaPromise = undefined;
@@ -542,7 +536,7 @@ export class Client<
    * `{ ids?, input? }` — `ids` carries `id` (object or array per level),
    * `input` carries the form payload.
    *
-   * **Delegated actions** (since 0.1.147). An action another controller owns
+   * **Delegated actions**. An action another controller owns
    * (`owner`, e.g. a view listing its source table's actions) may carry
    * `idMap`: each `id` is then a row (or identifier) of THIS controller and
    * is mapped to the owner's identification — `{ [ownerField]:
@@ -584,7 +578,7 @@ export class Client<
   }
 
   /**
-   * Runs a `'rows'` action on every row matching a query (since 0.1.147) —
+   * Runs a `'rows'` action on every row matching a query —
    * the action's `/meta` entry must carry `queryTarget`. POSTs
    * `{ query: { q, exclude?, expectCount?, maxRows? }, input? }` to
    * `queryTarget.url` (a delegated action: the view resolves the rows and
@@ -597,8 +591,6 @@ export class Client<
    * {@link ActionTargetError}: `TARGET_TOO_LARGE` (`cap`), `TARGET_CHANGED`
    * (`matched` differs from `expectCount`), `TARGET_INVALID`. Throws
    * {@link ActionUnsupportedError} when the action takes no query target.
-   *
-   * @since 0.1.147
    */
   async actionOnQuery<R = TDbActionTargetSummary>(
     name: string,
@@ -615,8 +607,6 @@ export class Client<
    * How many rows {@link actionOnQuery} would target right now (a dry run:
    * the handler does not run) — pass the answer as `expectCount` to make the
    * real run fail with `TARGET_CHANGED` if the set changed in between.
-   *
-   * @since 0.1.147
    */
   async countActionTarget(name: string, target: TDbQueryTarget<T>): Promise<{ matched: number }> {
     const action = await this._queryTargetAction(name);
@@ -649,8 +639,6 @@ export class Client<
    * reasons of those disabled with one: `{ actions, disabledReasons? }`.
    * Works for rows the caller cannot read; an unknown or out-of-scope id
    * resolves to `{ actions: [] }`. Id forms as {@link one}.
-   *
-   * @since 0.1.145
    */
   async availableActions(id: Id<T>): Promise<TDbAvailableActions> {
     return this._request("GET", this._idUrl("meta/actions", id)) as Promise<TDbAvailableActions>;
@@ -679,8 +667,6 @@ export class Client<
    * or the action has no form. Read from the same cached response as
    * {@link getActionForm}; merge them into your UI texts to show the form's
    * expression results in the user's language.
-   *
-   * @since 0.1.170
    */
   async getActionFormTexts(actionName: string): Promise<Record<string, string> | undefined> {
     return (await this._actionForm(actionName))?.texts;
@@ -1111,7 +1097,7 @@ function valueAt(row: Record<string, unknown>, path: string): unknown {
 
 /**
  * The identifier `action` takes for one row (or identifier) of the
- * controller whose `/meta` listed it (since 0.1.147):
+ * controller whose `/meta` listed it:
  *
  * - a delegated action with `idMap` → the owner's identification,
  *   `{ [ownerField]: rowOrId[path] }` (dot paths allowed); a missing value
@@ -1121,8 +1107,6 @@ function valueAt(row: Record<string, unknown>, path: string): unknown {
  *
  * UIs build `ids` from loaded rows with it; `Client.action()` applies the
  * `idMap` mapping itself.
- *
- * @since 0.1.147
  */
 export function actionIdentifier(
   action: Pick<TDbActionInfo, "name" | "idMap">,

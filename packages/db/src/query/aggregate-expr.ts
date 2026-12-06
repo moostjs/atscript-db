@@ -48,8 +48,6 @@ export const QUERY_EXPANDED_MAX_NODES = 1024;
  * double — and not a timestamp-tagged number) with plain column storage. The
  * runtime twin of `@db.compute`'s operand rule, so declared and query-time
  * arithmetic accept the same fields.
- *
- * @since 0.1.148
  */
 export function numericOperandProblem(fd: TDbFieldMeta): string | undefined {
   if (fd.encrypted) return "is encrypted";
@@ -68,8 +66,6 @@ export function numericOperandProblem(fd: TDbFieldMeta): string | undefined {
  * An operator with the wrong number of arguments (`+` with three) throws
  * `INVALID_QUERY` ({@link assertExprArity}) at `path` (`$select`). This is
  * where a query's expression is checked — once, at translation.
- *
- * @since 0.1.148
  */
 export function arithToExprNode(
   expr: ArithExpr,
@@ -149,7 +145,6 @@ export function rowOrderKeys(rowOrder: unknown): string[] {
  * Unknown fields are the path guard's, so they are skipped here.
  *
  * @throws DbError `INVALID_QUERY` with every issue.
- * @since 0.1.148
  */
 export function checkAggregateExprs(
   meta: TableMetadata,

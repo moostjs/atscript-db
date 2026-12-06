@@ -171,7 +171,7 @@ function checkType(
   if (expected === "boolean" && typeof value !== "boolean") {
     return scalarMismatch(path, expected, value);
   }
-  // A long is its canonical integer text (since 0.1.209) — a JSON number above 2^53 is already rounded.
+  // A long is its canonical integer text — a JSON number above 2^53 is already rounded.
   if (expected === "long" && !(typeof value === "string" && isLongText(value))) {
     return scalarMismatch(path, "a long (canonical integer text)", value);
   }

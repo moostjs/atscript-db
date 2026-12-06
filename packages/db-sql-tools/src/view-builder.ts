@@ -79,7 +79,6 @@ export function viewAggExpr(
  * everywhere and yields that same value.
  *
  * @throws when the dialect has no `castDouble`, or a leaf names no column.
- * @since 0.1.147
  */
 export function viewComputeExpr(
   dialect: SqlDialect,
@@ -126,7 +125,6 @@ export function viewComputeExpr(
  * deterministic; NULL sorts first in `asc` (`nullsSortLargest` dialects
  * render `NULLS FIRST` / `NULLS LAST`). No window functions — SQLite, MySQL 8
  * and PostgreSQL render it alike.
- * @since 0.1.147
  */
 function firstRowOn(
   dialect: SqlDialect,
@@ -145,7 +143,7 @@ function firstRowOn(
 
 /**
  * A view's source in `FROM` / `JOIN`: `"table"`; addressed by `scope` —
- * `"table" AS "Alias"` for a `@db.alias` target, and (since 0.1.205)
+ * `"table" AS "Alias"` for a `@db.alias` target, and
  * `"schema"."table" AS "table"` for a source in a `@db.schema` on a
  * {@link SqlDialect.schemaQualified} dialect, so column refs keep their
  * bare `"table"."column"` form.
@@ -178,19 +176,18 @@ export function buildCreateView(
 }
 
 /**
- * The SELECT of a managed view — the body of its CREATE VIEW, and (since
- * 0.1.153) the inline definition a pruned view read selects from (with a
+ * The SELECT of a managed view — the body of its CREATE VIEW, and the
+ * inline definition a pruned view read selects from (with a
  * `AtscriptDbView.readPlan` variant's plan and columns), so the two can never
  * drift. Parameter-free: predicate literals are inlined.
  *
  * Joins render in declaration order — `JOIN` (inner, the default) or
  * `LEFT JOIN` for `kind: "left"`; a `@db.alias` target renders as
- * `JOIN "table" AS "Alias"` and is addressed by the alias everywhere else
- * (since 0.1.141). Column mappings carry PHYSICAL source names (the alias
+ * `JOIN "table" AS "Alias"` and is addressed by the alias everywhere else.
+ * Column mappings carry PHYSICAL source names (the alias
  * name for an aliased join); `resolveFieldRef` renders predicate refs (join
  * ON, WHERE, HAVING fallbacks) as `"table"."column"`. The entry table and a
  * join target may be views.
- * @since 0.1.153
  */
 export function buildViewSelect(
   dialect: SqlDialect,

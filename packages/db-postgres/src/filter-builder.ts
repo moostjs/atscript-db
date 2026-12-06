@@ -19,8 +19,6 @@ export type { TSqlFragment };
  * Relational predicates (`$some` / `$none`) render as correlated `EXISTS`
  * subqueries referencing the outer table by `opts.qualifier` (default: the
  * source table) — a statement with an aliased FROM must pass its alias.
- *
- * @param opts - since 0.1.147
  */
 export function buildWhere(filter: FilterExpr, opts?: TFilterVisitorOptions): TSqlFragment {
   return _buildWhere(pgDialect, filter, opts);

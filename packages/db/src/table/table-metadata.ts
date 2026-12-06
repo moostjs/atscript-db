@@ -92,7 +92,7 @@ export function documentPath(columnMap: ReadonlyMap<string, string>, path: strin
 }
 
 /**
- * A formatter of a nested document path (document adapters, since 0.1.209 —
+ * A formatter of a nested document path (document adapters —
  * {@link TableMetadata.nestedFormatters}): the physical path's segments and
  * the column's `toStorage` / `fromStorage`.
  */
@@ -132,7 +132,7 @@ export function isNavRelation(metadata: TMetadataMap<AtscriptMetadata>): boolean
  * A union whose value members disagree on their design type and include a
  * structure — `Addr | string`, or the leaf `a` of `{ a: Addr } | { a: string }`.
  * It has no column layout of its own: relational storage keeps it as one
- * JSON column, like `@db.json` (since 0.1.155).
+ * JSON column, like `@db.json`.
  */
 export function isStructuredMixedUnion(type: TAtscriptAnnotatedType): boolean {
   if (type.type.kind !== "union" || resolveDesignType(type) !== "union") return false;
@@ -217,7 +217,7 @@ const INDEX_KEY = /^db\.(?:[a-z]+\.)?(?:index|search)\./;
 /**
  * A field's annotations without its index and search-index ones — how the
  * fields a view inherits from its entry table (`extends`) are scanned, by the
- * core and by the adapter's `onFieldScanned` (since 0.1.205): they share the
+ * core and by the adapter's `onFieldScanned`: they share the
  * table's annotations, and those indexes are the table's.
  */
 function withoutIndexes(metadata: TMetadataMap<AtscriptMetadata>): TMetadataMap<AtscriptMetadata> {
@@ -262,9 +262,8 @@ function isInlinePrimitive(type: TAtscriptAnnotatedType): boolean {
  * and constraint information derived from Atscript annotations. Built lazily
  * on first access via {@link build}, then immutable.
  *
- * This class owns the build pipeline that was previously part of
- * `AtscriptDbReadable._flatten()`. The Readable delegates all metadata
- * access to this class.
+ * This class owns the metadata build pipeline. The Readable delegates all
+ * metadata access to this class.
  */
 export class TableMetadata {
   // ── Adapter capability (set in constructor) ──────────────────────────────
@@ -281,14 +280,12 @@ export class TableMetadata {
    * `@db.column.derived` fields, which store nothing there (their
    * `physicalName` is the source's document path). The desired side of every
    * column diff and the column list of a fresh create.
-   * @since 0.1.141
    */
   columnDescriptors: readonly TDbFieldMeta[] = [];
   /**
    * The columns that hold a value of their own — non-ignored and not derived
    * (a generated column is computed, never assigned): what a table recreation
    * copies and a full replace assigns.
-   * @since 0.1.141
    */
   storedDescriptors: readonly TDbFieldMeta[] = [];
   primaryKeys: string[] = [];
@@ -303,7 +300,6 @@ export class TableMetadata {
    * `@db.compute.host` fields → the fields of the view the host reads to
    * compute each (its inputs; `[]` for a bare marker). Ignored fields too —
    * no column, SELECT, hash or sync; the host fills them after the read.
-   * @since 0.1.205
    */
   hostComputed = new Map<string, readonly string[]>();
   uniqueProps = new Set<string>();
@@ -313,33 +309,31 @@ export class TableMetadata {
   /**
    * Logical paths annotated with `@db.onUpdate.now` (`number.timestamp.updated`
    * applies it): set to the current time by every update and replace.
-   * @since 0.1.156
    */
   onUpdateNow = new Set<string>();
   /**
    * Top-level fields never written after the insert — no patch or replace
    * sets them, whoever sends the value (a write guard included), and a
-   * replace keeps the stored one: `number.timestamp.created` (since 0.1.165)
-   * and `@db.writable.create` fields (since 0.1.213, {@link createOnly}). The
+   * replace keeps the stored one: `number.timestamp.created`
+   * and `@db.writable.create` fields ({@link createOnly}). The
    * one set the patch's SET, the replace's columns and
    * `TDbFieldMeta.insertOnly` read.
    */
   insertOnly = new Set<string>();
   /**
-   * Top-level `@db.writable.create` fields (since 0.1.213), all in
+   * Top-level `@db.writable.create` fields, all in
    * {@link insertOnly}: a caller's value in a patch or replace is dropped or
    * refused (the space's `unwritable`).
    */
   createOnly = new Set<string>();
   /**
-   * Top-level `@db.writable.update` fields (since 0.1.213): never set by the
+   * Top-level `@db.writable.update` fields: never set by the
    * insert — its value is dropped or refused (the space's `unwritable`).
    */
   updateOnly = new Set<string>();
   /**
    * Top-level fields annotated with `@db.onUpdate.inc`: `0` on insert, `+1` in
    * the same statement on every update and replace.
-   * @since 0.1.162
    */
   onUpdateInc = new Set<string>();
   /** Logical path → `@db.column` override (top-level keys only on document storage). */
@@ -349,14 +343,14 @@ export class TableMetadata {
   /** Logical field name annotated with `@db.column.version`, if any. */
   versionField?: string;
   /**
-   * The version column is a store-issued token (`@db.column.version.token`,
-   * since 0.1.196): no `0` default, no bump, no touch.
+   * The version column is a store-issued token (`@db.column.version.token`):
+   * no `0` default, no bump, no touch.
    */
   versionToken = false;
-  /** Paths annotated with `@db.column.version.exempt`, as declared (since 0.1.150). */
+  /** Paths annotated with `@db.column.version.exempt`, as declared. */
   private _versionExemptDeclared = new Set<string>();
   /**
-   * Version-exempt paths (since 0.1.150): the declared ones plus every object
+   * Version-exempt paths: the declared ones plus every object
    * whose direct children are all exempt (upward closure). A path is exempt
    * when it, or an ancestor, is in this set — see {@link isVersionExemptPath}.
    * Empty when the table declares no `@db.column.version`.
@@ -367,8 +361,8 @@ export class TableMetadata {
   /** Logical paths annotated with `@db.encrypted` — stored as one opaque ciphertext column. */
   encryptedFields = new Set<string>();
   /**
-   * `@db.column.derived` fields (top-level logical name → what they read),
-   * since 0.1.141. A generated column on relational adapters; on nested-object
+   * `@db.column.derived` fields (top-level logical name → what they read).
+   * A generated column on relational adapters; on nested-object
    * adapters nothing is stored — {@link physicalPath} maps the name to the
    * source's document path and reads fill the field from it.
    */
@@ -383,7 +377,7 @@ export class TableMetadata {
   selectExpansion = new Map<string, string[]>();
   booleanFields = new Set<string>();
   /**
-   * Physical columns of `long` fields (relational adapters; since 0.1.209) —
+   * Physical columns of `long` fields (relational adapters) —
    * e.g. for a driver that must read 64-bit integers exactly (as a bigint)
    * from the statements of a table that has one.
    */
@@ -400,25 +394,25 @@ export class TableMetadata {
    * Per-column write / comparand formatters (physical name → fn): the
    * adapter's `formatValue` `toStorage` — for a `decimal` / `long` column
    * composed after the core's step (a number written as decimal text, a
-   * long as its canonical text; since 0.1.209).
+   * long as its canonical text).
    */
   toStorageFormatters?: Map<string, (value: unknown) => unknown>;
   /**
    * Per-column read formatters (physical name → fn): the adapter's
    * `formatValue` `fromStorage` — for a `decimal` / `long` column followed by
    * the core's step (an engine number / bigint / decimal or `Long` object →
-   * text; a string passes through; since 0.1.209).
+   * text; a string passes through).
    */
   fromStorageFormatters?: Map<string, (value: unknown) => unknown>;
   /**
-   * Per-column filter comparand formatters (physical name → fn; since
-   * 0.1.209): {@link toStorageFormatters}, and for a plain `number` column
+   * Per-column filter comparand formatters (physical name → fn):
+   * {@link toStorageFormatters}, and for a plain `number` column
    * (scalar storage, not encrypted) a numeric-string comparand made a JS
    * number first (then its `toStorage`, if any).
    */
   filterFormatters?: Map<string, (value: unknown) => unknown>;
   /**
-   * Columns holding an exact kind (physical name → kind; since 0.1.209): the
+   * Columns holding an exact kind (physical name → kind): the
    * `decimal` / `long` columns the core reads, writes and compares by their
    * kind ({@link toStorageFormatters}) — scalar, not encrypted, not inside a
    * JSON value.
@@ -426,14 +420,14 @@ export class TableMetadata {
   exactFields = new Map<string, TExactKind>();
   /**
    * The adapter's `exactComparand` hook (bound), used for the `$having`
-   * comparands of exact-kind aliases (since 0.1.209).
+   * comparands of exact-kind aliases.
    */
   exactComparand?: (kind: TExactKind, text: string) => unknown;
   /**
    * Document adapters (nested objects): the formatters whose column is a
    * nested document path, with the path pre-split — writes and reads walk
-   * plain nested objects to apply them (never arrays or JSON values; since
-   * 0.1.209). Empty on relational adapters (a nested leaf is a column).
+   * plain nested objects to apply them (never arrays or JSON values).
+   * Empty on relational adapters (a nested leaf is a column).
    */
   nestedFormatters: ReadonlyArray<TNestedFormatter> = [];
 
@@ -463,7 +457,7 @@ export class TableMetadata {
    */
   jsonParents: ReadonlySet<string> = new Set<string>();
 
-  /** Paths whose `@db.patch.strategy "merge"` applies ({@link mergeStrategyPaths}, since 0.1.184). */
+  /** Paths whose `@db.patch.strategy "merge"` applies ({@link mergeStrategyPaths}). */
   mergePaths: ReadonlySet<string> = new Set<string>();
 
   /**
@@ -480,7 +474,6 @@ export class TableMetadata {
    * against the related tables — installed by the owning readable when the
    * table has navigation fields and a table resolver (a `DbSpace`). The field
    * mappers and the path guard reach the related tables through it.
-   * @since 0.1.147
    */
   relationFilters?: TRelationFilterHost;
 
@@ -522,8 +515,8 @@ export class TableMetadata {
   /**
    * Set at build when the model uses what the adapter does not declare (a
    * `@db.column.version.token` without `supportsVersionTokens()`, a
-   * `@db.default.store` without `"store"` in `nativeDefaultFns()`; since
-   * 0.1.196). The table refuses every use with this message. @internal
+   * `@db.default.store` without `"store"` in `nativeDefaultFns()`).
+   * The table refuses every use with this message. @internal
    */
   adapterProblem?: string;
 
@@ -531,7 +524,6 @@ export class TableMetadata {
    * Whether the value of the LOGICAL field `path` is always there, may be
    * NULL / missing, or is declared by only some members of a union of
    * objects on the way ({@link TPathPresence}); `undefined` inside an array.
-   * @since 0.1.155
    */
   presence(path: string): TPathPresence | undefined {
     if (this._presence.has(path)) return this._presence.get(path);
@@ -546,7 +538,6 @@ export class TableMetadata {
    * parent object is optional or a `| null` union, or only some members of
    * a union of objects declare it. Inside an array: the field or a parent
    * is optional.
-   * @since 0.1.155
    */
   isNullable(path: string): boolean {
     const presence = this.presence(path);
@@ -563,7 +554,7 @@ export class TableMetadata {
 
   /**
    * The stored fields under the object field `path` that a null test on the
-   * object reads (`rewriteObjectNullTests`, since 0.1.155): its leaf columns
+   * object reads (`rewriteObjectNullTests`): its leaf columns
    * on relational storage, its scalar / array / JSON fields on document
    * storage (not inside an array or a JSON value). `undefined` when `path`
    * is no stored object (a leaf, a `@db.json` / encrypted / ignored field,
@@ -626,7 +617,6 @@ export class TableMetadata {
    * Drops the `@db.column.derived` keys of a write payload in place (a
    * derived field is always top-level): the column is computed from the row
    * and never written, so a row read back can be written back as-is.
-   * @since 0.1.141
    */
   stripDerived(data: Record<string, unknown>): void {
     for (const field of this.derivedFields.keys()) {
@@ -972,7 +962,7 @@ export class TableMetadata {
     if (metadata.has("db.onUpdate.now")) {
       this.onUpdateNow.add(fieldName);
     } else if (!fieldName.includes(".") && hasPrimitiveTag(fieldType, "created")) {
-      // `number.timestamp.created` (top level): written by the insert only (since 0.1.165)
+      // `number.timestamp.created` (top level): written by the insert only
       this.insertOnly.add(fieldName);
     }
 
@@ -1050,7 +1040,7 @@ export class TableMetadata {
     if (metadata.has("db.rel.FK")) {
       const raw = metadata.get("db.rel.FK");
       const alias = (raw === true ? undefined : raw) as string | undefined;
-      // `Target.id | null` names its target through the union's value member (since 0.1.165).
+      // `Target.id | null` names its target through the union's value member.
       const fkRef = fieldType.ref ?? soleUnionMember(fieldType)?.ref;
       if (fkRef) {
         const targetTable = tableNameOf(fkRef.type());
@@ -1201,7 +1191,7 @@ export class TableMetadata {
       } else {
         this.versionField = fieldName;
         if (metadata.has("db.column.version.token")) {
-          // A store-issued token (since 0.1.196): the store fills and moves it
+          // A store-issued token: the store fills and moves it
           if (this.defaults.has(fieldName)) {
             throw new Error(
               `@db.column.version.token on "${fieldName}" cannot coexist with @db.default* — a token is issued by the store`,
@@ -1292,7 +1282,7 @@ export class TableMetadata {
     this.versionExemptPaths = exempt;
   }
 
-  /** Whether `path` — or an ancestor of it — is version-exempt (since 0.1.150). */
+  /** Whether `path` — or an ancestor of it — is version-exempt. */
   isVersionExemptPath(path: string): boolean {
     return selfOrAncestor(path, this.versionExemptPaths) !== undefined;
   }
@@ -1791,7 +1781,7 @@ export class TableMetadata {
    * Builds the per-column value formatters — the adapter's `formatValue`,
    * per column (a derived field on a document adapter shares its physical
    * path with the source leaf, which has its own formatting rules) — and
-   * composes the core's per-designType steps into them (since 0.1.209):
+   * composes the core's per-designType steps into them:
    *
    * - `decimal` / `long` (a scalar column, not encrypted, not inside a JSON
    *   value): writes and comparands go through the core step
@@ -1995,7 +1985,7 @@ export class TableMetadata {
   }
 
   /**
-   * `@db.index.fulltext.language` / `.match` (since 0.1.168): an option with
+   * `@db.index.fulltext.language` / `.match`: an option with
    * an index name sets that fulltext index, one without sets every fulltext
    * index the named ones leave alone.
    */
@@ -2112,8 +2102,8 @@ export class TableMetadata {
   }
 
   /**
-   * Fields that always count as visible for row identification (since
-   * 0.1.134): primary key, `preferredId` and `@meta.id` fields — see
+   * Fields that always count as visible for row identification:
+   * primary key, `preferredId` and `@meta.id` fields — see
    * `AtscriptDbReadable.identificationsVisibleTo`.
    */
   public getAlwaysAddressable(): ReadonlySet<string> {
@@ -2137,7 +2127,7 @@ export class TableMetadata {
   }
 }
 
-/** `TDbFieldMeta.computed` of a top-level `@db.compute` view field (since 0.1.147). */
+/** `TDbFieldMeta.computed` of a top-level `@db.compute` view field. */
 function computedMeta(
   rootType: TAtscriptAnnotatedType<TAtscriptTypeObject>,
   path: string,

@@ -13,16 +13,12 @@ import { dbErrorToHttp } from "../validation-interceptor";
  * - `TARGET_TOO_LARGE` (400) — more rows match than the cap (`cap`);
  * - `TARGET_CHANGED` (409) — the match count differs from `expectCount`
  *   (`matched` carries the current count).
- *
- * @since 0.1.147
  */
 export type TActionTargetErrorCode = "TARGET_INVALID" | "TARGET_TOO_LARGE" | "TARGET_CHANGED";
 
 /**
  * Wire body of {@link ActionTargetError} — the moost `ServerError` envelope
  * plus the `name` discriminator `@atscript/db-client` maps to its typed error.
- *
- * @since 0.1.147
  */
 export interface ActionTargetErrorBody {
   name: "ActionTargetError";
@@ -38,8 +34,6 @@ export interface ActionTargetErrorBody {
 
 /**
  * A refused query target (400 / 409) — see {@link TActionTargetErrorCode}.
- *
- * @since 0.1.147
  */
 export class ActionTargetError extends HttpError<ActionTargetErrorBody> {
   override name = "ActionTargetError";
@@ -67,13 +61,13 @@ export type TFailedRow = TDbActionTargetSummary["failed"][number];
 export type TErrorFailure = Omit<Extract<TFailedRow, { status: number }>, "id">;
 
 /**
- * What a request failing with `error` would answer (since 0.1.200), as a
+ * What a request failing with `error` would answer, as a
  * `failed` entry's `reason` (the message, untranslated), `status` and
  * `code`: an `HttpError`'s own status, body message and body `code`; a
  * `DbError`'s or validation error's as the validation interceptor renders it
- * (since 0.1.180 — a unique-index conflict is 409, contention 503; both were
- * 500 before); anything else — any other `Error`, even one carrying a `body`
- * of its own (a client error relaying a remote answer) — 500 with its
+ * (a unique-index conflict is 409, contention 503); anything else — any
+ * other `Error`, even one carrying a `body` of its own (a client error
+ * relaying a remote answer) — 500 with its
  * message, exactly as the HTTP layer answers it. `aborted` of a run takes
  * its `status` and `reason`.
  */

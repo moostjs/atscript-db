@@ -39,9 +39,9 @@ export interface TPlainIndex {
    * unique indexes (all fields required) and non-unique indexes.
    */
   partialFilterExpression?: Record<string, unknown>;
-  /** Text indexes: `@db.index.fulltext.language` → the index's `default_language` (since 0.1.168). */
+  /** Text indexes: `@db.index.fulltext.language` → the index's `default_language`. */
   defaultLanguage?: string;
-  /** Text indexes: `@db.index.fulltext.match` (since 0.1.168). */
+  /** Text indexes: `@db.index.fulltext.match`. */
   match?: "all" | "any";
 }
 
@@ -69,7 +69,7 @@ export interface TSearchIndex {
   /**
    * LOGICAL paths of the fields the index maps (search_text) or embeds
    * (vector); absent for a dynamic mapping (every field). Reported as
-   * `TSearchIndexInfo.fields` (since 0.1.143).
+   * `TSearchIndexInfo.fields`.
    */
   paths?: string[];
 }
@@ -88,8 +88,6 @@ export interface TMongoCollation {
  * `@db.column.collate` values: `'unicode'` wins over `'nocase'`; `undefined`
  * when every one is byte-wise. Queries and the indexes schema sync builds
  * share this rule, so a collated query can use the matching index.
- *
- * @since 0.1.151
  */
 export function mongoCollationOf(
   collations: Iterable<TDbCollation | undefined>,

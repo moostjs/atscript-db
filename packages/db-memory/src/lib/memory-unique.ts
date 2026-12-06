@@ -23,7 +23,7 @@ export interface RecordedUniqueIndex {
 
 /**
  * Builds an empty {@link RecordedUniqueIndex}. A member in `exactFields` (a
- * `decimal` / `long` kept as its text; since 0.1.209) is read as its value
+ * `decimal` / `long` kept as its text) is read as its value
  * identity, so `"1.0"` and `"1.00"` collide as they do in SQL.
  */
 export function recordUniqueIndex(

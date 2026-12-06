@@ -5,19 +5,19 @@ import { ValidatorError } from "@atscript/typescript/utils";
 /**
  * Wire-shape of an action request body. Both fields are optional:
  *
- * - `ids` — what previously sat at the body root: a single identifier object
+ * - `ids` — a single identifier object
  *   (`'row'`-level), an array of identifier objects (`'rows'`-level), or
  *   absent (`'table'`-level).
  * - `input` — present only when the action declares an `@InputForm()`
  *   parameter; carries the form payload the user filled out.
- * - `query` — a query target instead of `ids` (since 0.1.147): "every row
+ * - `query` — a query target instead of `ids`: "every row
  *   matching this query", for `'rows'` actions declaring `queryTarget` — see
  *   {@link TDbActionQueryTarget}. Never together with `ids`.
  */
 export interface DbActionEnvelope {
   ids?: unknown;
   input?: unknown;
-  /** @since 0.1.147 — validated by the action's gate (`TDbActionQueryTarget`). */
+  /** Validated by the action's gate (`TDbActionQueryTarget`). */
   query?: unknown;
 }
 

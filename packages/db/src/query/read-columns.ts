@@ -5,7 +5,6 @@ import { aggregateColumns } from "./uniqu-select";
 /**
  * What a read renders: rows (`findOne` / `findMany` / per-partition pages),
  * a row count, or an aggregate (`aggregate`, with or without `$count`).
- * @since 0.1.153
  */
 export type TReadColumnsKind = "rows" | "count" | "aggregate";
 
@@ -66,7 +65,6 @@ function collectFilter(filter: unknown, out: Set<string>): boolean {
  * `$select`, so `SELECT *`), or its filter holds an operator this collector
  * does not recognise. A view read may drop a left join only when no returned
  * column reads it, so over-inclusion is always safe.
- * @since 0.1.153
  */
 export function queryReadColumns(
   query: DbQuery,

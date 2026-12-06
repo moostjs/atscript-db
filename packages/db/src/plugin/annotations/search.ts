@@ -30,7 +30,7 @@ function dimensionsProblem(arg: Token | undefined): TMessages[number] | undefine
   };
 }
 
-/** A threshold like `1e999` reads as `Infinity` (since 0.1.183). */
+/** A threshold like `1e999` reads as `Infinity`. */
 function thresholdProblem(arg: Token | undefined): TMessages[number] | undefined {
   if (!arg || Number.isFinite(Number(arg.text))) return undefined;
   return {

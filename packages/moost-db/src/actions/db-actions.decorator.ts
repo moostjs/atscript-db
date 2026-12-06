@@ -16,7 +16,7 @@ import type { TDbActionLevel } from "@atscript/db";
  * `disabled` predicate is type-narrowed by its own `requiredFields` literal.
  *
  * Multiple `@DbActions` (and shortcut) decorators on the same class
- * accumulate. Throws on a value-help controller (since 0.1.143).
+ * accumulate. Throws on a value-help controller.
  */
 export function DbActions<TRow = unknown, const D extends Record<string, unknown> = {}>(
   dict: D & ValidatedDict<TRow, D>,

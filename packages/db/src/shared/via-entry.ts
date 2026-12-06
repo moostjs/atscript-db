@@ -1,7 +1,7 @@
 /**
  * How a nested write treats each `@db.rel.via` (M:N) entry — the one
  * classification the nested writer applies and the `@db.depth.limit` gate
- * counts levels by (since 0.1.199).
+ * counts levels by.
  */
 
 /**

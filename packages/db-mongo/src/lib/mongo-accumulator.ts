@@ -59,7 +59,7 @@ export function buildAccumulator(
 
 /**
  * The operand of a `sum` / `avg` of a `decimal` or `long` field, read as a
- * `Decimal128` (since 0.1.207; longs since 0.1.209): exact, where `$sum`
+ * `Decimal128`: exact, where `$sum`
  * over Int64 values overflows to a double and `$avg` of them is a double. A
  * stored `Decimal128` is unchanged, a decimal stored as text by an earlier
  * version is read by its value; a value that is no number (`""`) reads as
@@ -71,7 +71,7 @@ export function asDecimal(src: unknown): Document {
 
 /**
  * `src` as a double — a `Decimal128` / `Long` (a `number` view column over a
- * decimal / long source, since 0.1.209); null when it is no number.
+ * decimal / long source); null when it is no number.
  */
 export function asDoubleOrNull(src: unknown): Document {
   return { $convert: { input: src, to: "double", onError: null, onNull: null } };

@@ -15,8 +15,6 @@ import type { TDbQueryTargetOpts } from "./query-target";
  * disabled for that row; falsy (`false`, `""`) = enabled. A non-empty string
  * disables the action AND carries a human-readable reason — surfaced in the
  * 409 `ActionDisabledError` message/body and in the row's `$disabledReasons`.
- *
- * @since 0.1.141 (`string`)
  */
 export type TDbActionDisabledVerdict = boolean | string;
 
@@ -130,8 +128,6 @@ interface BaseActionOpts extends Partial<
    * `'rows'` level (`@DbActionIDs` / `@DbActionRows`): the most identifiers
    * one request may carry. Above it the request is rejected with 400 before
    * any row is loaded. Default `1000`. Server-internal — never on the wire.
-   *
-   * @since 0.1.143
    */
   maxIds?: number;
   /**
@@ -144,8 +140,6 @@ interface BaseActionOpts extends Partial<
    * matched rows; a `@DbActionTarget()` handler gets them in `batchSize`
    * batches, a `@DbActionIDs` / `@DbActionRows` handler at once (then also
    * capped by `maxIds`).
-   *
-   * @since 0.1.147
    */
   queryTarget?: TDbQueryTargetOpts;
 }
@@ -187,8 +181,6 @@ interface DbActionsEntryCommonBase {
    * Not allowed with `processor: 'navigate'`. Class-level entries only
    * describe the action — validating `input` is the target handler's job
    * (e.g. its own `@InputForm(Type)` param).
-   *
-   * @since 0.1.136
    */
   inputForm?: TAtscriptAnnotatedType | { name: string; url: string };
 }
@@ -246,8 +238,6 @@ export type ValidatedUnpinnedDict<TRow, D extends DbActionsDictBase> = {
  * An id as an id-addressed endpoint received it: a path scalar (always a
  * string from the URL) or an identification object (`?field=value` forms,
  * action bodies).
- *
- * @since 0.1.148
  */
 export type TDbRowIdInput = string | number | boolean | Record<string, unknown>;
 
@@ -258,15 +248,11 @@ export type TDbRowIdInput = string | number | boolean | Record<string, unknown>;
  * - `"available"` — `GET /meta/actions/:id` | `?…` (and a view asking its source);
  * - `"one"` — `GET /one/:id` | `?…`;
  * - `"remove"` — `DELETE /:id` | `?…`.
- *
- * @since 0.1.148
  */
 export type TDbRowIdPurpose = "action" | "available" | "one" | "remove";
 
 /**
  * Context of `AsDbReadableController.resolveRowIds`.
- *
- * @since 0.1.148
  */
 export interface TDbRowIdsContext {
   readonly purpose: TDbRowIdPurpose;

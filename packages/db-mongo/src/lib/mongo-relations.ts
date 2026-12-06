@@ -103,7 +103,7 @@ function collectionOf(readable: TMongoRelationReadable): string {
  * Native `$with` loading: one aggregation over the source collection
  * (re-selected by primary key) with a `$lookup` per relation.
  *
- * Every name is physical (since 0.1.147): join fields go through each
+ * Every name is physical: join fields go through each
  * side's `physicalPath`, and the `$with` sub-query (filter — relational
  * predicates included —, `$sort`, `$select`) through the related table's
  * own translation. The relation's `@db.rel.filter` is part of the lookup

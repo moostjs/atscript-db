@@ -128,8 +128,7 @@ export class ApplicationIntegrity extends IntegrityStrategy {
         if (count < expectedCount) {
           const sample = firstValues.slice(0, 3).join(", ");
           const suffix = firstValues.length > 3 ? `, ... (${firstValues.length} total)` : "";
-          // One entry per FK field (since 0.1.165; before, one entry whose
-          // path joined the fields: "a, b").
+          // One entry per FK field.
           throw new DbError(
             "FK_VIOLATION",
             fkMissingEntries(fk.fields, fk.targetTable, `values: ${sample}${suffix}`),
@@ -325,7 +324,7 @@ export class ApplicationIntegrity extends IntegrityStrategy {
   }
 
   /**
-   * A resolver is set and — when `tableName` is given (since 0.1.151) — some
+   * A resolver is set and — when `tableName` is given — some
    * table references `tableName` with an `onDelete` action: a delete from a
    * table nothing references needs no cascade pass (nor its transaction).
    */

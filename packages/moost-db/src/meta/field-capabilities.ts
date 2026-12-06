@@ -34,7 +34,7 @@ import { unknownFieldMessage } from "../http-errors";
 /**
  * Per-path HTTP capability of a DB readable — the single source that both the
  * `/meta.fields` projection and the request gate are computed from, so the
- * two can never disagree (since 0.1.128).
+ * two can never disagree.
  *
  * Physical capability (adapter `canFilterField` / `canSortField`, storage,
  * `@db.encrypted`) is combined with HTTP policy (`@db.writeOnly`,
@@ -45,7 +45,7 @@ import { unknownFieldMessage } from "../http-errors";
  * A filter entry is judged by its predicate class (the core's `canFilterLeaf`):
  * `filterable` is the value-comparison verdict, `filterOps` the narrower
  * predicates that still pass where it is `false` — or, when the adapter's
- * `filterOps(fd)` defines a list (since 0.1.196), the operators of that list
+ * `filterOps(fd)` defines a list, the operators of that list
  * the field accepts, on a filterable field too; an entry passes only when
  * every one of its operators is listed.
  *
@@ -62,7 +62,7 @@ export interface TFieldCapability {
   filterable: boolean;
   /**
    * Present when `filterable` is `false` yet narrower predicates (`$exists`,
-   * `$geoWithin`) pass the gate; or (since 0.1.196) the operators the
+   * `$geoWithin`) pass the gate; or the operators the
    * adapter's `filterOps(fd)` list accepts on the field, whatever `filterable` says.
    */
   filterOps?: string[];
@@ -78,13 +78,13 @@ export interface TFieldCapability {
   sortReason?: string;
   /**
    * A calendar bucket over this path passes the gate (¬writeOnly ∧ the core's
-   * `bucketSourceVerdict`). Since 0.1.132.
+   * `bucketSourceVerdict`).
    */
   bucketable: boolean;
   /**
    * `$groupBy` on this path passes the gate: physically filterable (adapter ∧
    * ¬writeOnly ∧ ¬encrypted) and, on a table declaring dimensions / measures,
-   * a dimension. Since 0.1.148.
+   * a dimension.
    */
   groupable: boolean;
   /** Present when `groupable` is `false` — the reason clause appended to the HTTP 400 message. */
@@ -95,14 +95,14 @@ export interface TFieldCapability {
    * The path may be an operand of query-time arithmetic: a numeric field
    * ({@link numericOperandProblem}) that aggregates (`$groupBy` / aggregate
    * capability, ¬writeOnly, visible). Only on an adapter with
-   * `supportsAggregateExpressions()`. Since 0.1.148.
+   * `supportsAggregateExpressions()`.
    */
   numeric: boolean;
 }
 
 /**
  * One rejected path: `path` is the offending logical path, `message` the
- * full sentence, `code` / `params` (since 0.1.175) its machine-readable
+ * full sentence, `code` / `params` its machine-readable
  * reason — `UNKNOWN_FIELD`, `NAVIGATION_PATH`, `FIELD_NOT_PERMITTED`,
  * `FIELD_HOST_COMPUTED`, `FIELD_NESTED_OBJECT`, `FIELD_IN_JSON`,
  * `FIELD_ENCRYPTED` or `FIELD_WRITE_ONLY` (see `MOOST_DB_MESSAGES`), with
@@ -152,8 +152,8 @@ export type TCapabilityReadable = Pick<
   | "dimensions"
   | "measures"
 > &
-  // Optional: a readable without it has no operator lists (since 0.1.196),
-  // without `hostComputedFields` no host field (since 0.1.205).
+  // Optional: a readable without it has no operator lists,
+  // without `hostComputedFields` no host field.
   Partial<Pick<AtscriptDbReadable, "filterOps" | "hostComputedFields">>;
 
 interface TEntry {
@@ -183,7 +183,7 @@ function reasonCode(reason: string | undefined): string {
   if (reason === REASON_NOT_RELATION) return "NOT_A_RELATION";
   return "FIELD_NOT_PERMITTED";
 }
-/** The predicate alternative named by a filter on a navigation path (since 0.1.147). */
+/** The predicate alternative named by a filter on a navigation path. */
 const PREDICATE_HINT = "to filter by related rows (requires @db.rel.filterable)";
 
 /** Sentence subject per op ("Filtering on field …"). */
@@ -255,7 +255,7 @@ function refused(
 
 /**
  * The rejection of a navigation path. A filter names the relational
- * predicate that expresses it (since 0.1.147) — `ticket=$some(status=…)` —
+ * predicate that expresses it — `ticket=$some(status=…)` —
  * and, at the controller's own level (`inOperand` false), the `$with`
  * alternative; other positions keep the `$with` hint alone.
  */
@@ -359,7 +359,7 @@ export class FieldCapabilityIndex implements TQueryPathSource {
 
   private readonly _entries = new Map<string, TEntry>();
   /**
-   * The `@db.compute.host` fields of a view (since 0.1.205) → their inputs:
+   * The `@db.compute.host` fields of a view → their inputs:
    * no column, selectable only (`FIELD_HOST_COMPUTED` anywhere else) — the
    * {@link TQueryPathSource} view for `classifyQueryPath`.
    */
@@ -443,7 +443,7 @@ export class FieldCapabilityIndex implements TQueryPathSource {
     const ignored = source.ignoredFields;
     for (const [path, entry] of flatMap as Map<string, TAtscriptAnnotatedType>) {
       if (!path || this._entries.has(path) || this._objectParents.has(path)) continue;
-      // An object, a union of objects or `T | null` of one (since 0.1.155)
+      // An object, a union of objects or `T | null` of one
       if (!entry?.type || resolveDesignType(entry) !== "object") continue;
       const meta = (entry as { metadata?: { has?: (k: string) => boolean } }).metadata;
       if (meta?.has?.("db.json")) continue;
@@ -571,13 +571,13 @@ export class FieldCapabilityIndex implements TQueryPathSource {
    * Gate check for one path in one position. Returns `undefined` when the
    * path is accepted.
    *
-   * `exists` runs FIRST, for every path (since 0.1.133): it is the
+   * `exists` runs FIRST, for every path: it is the
    * controller's `hasField`, the visibility hook subclasses narrow per
    * request (e.g. a projection-scoped viewer). A path it rejects answers
    * `Unknown field "x"` exactly like a nonexistent one — never a capability
    * or navigation hint, which would reveal the field and let a filter or
-   * sort on it act as a value oracle. Before 0.1.133 listed leaves and
-   * navigation paths skipped it.
+   * sort on it act as a value oracle. Listed leaves and navigation paths
+   * run it too.
    *
    * Then: navigation paths (a nav path exists on the target table but is
    * never a column here), a listed leaf's capability, and for other paths
@@ -587,21 +587,21 @@ export class FieldCapabilityIndex implements TQueryPathSource {
    * JSON-stored column" — clients pin that wording, so do not "align" it
    * with the core backstop's text.
    *
-   * A `@db.compute.host` field (since 0.1.205) passes `select` only — any
+   * A `@db.compute.host` field passes `select` only — any
    * other position (`groupedSelect`, a `$select` of an aggregate query,
    * included) is a `FIELD_HOST_COMPUTED` refusal. Whether it exists is
    * `exists`'s: the controller's visibility hides it while an input is hidden.
    *
    * `predicate` is a filter entry's class (`collectQueryPaths` records it per
    * occurrence); it only matters for `op === "filter"` on a listed leaf, and so
-   * do `ops`, the entry's operators (`TFilterRef.ops`, since 0.1.196): every
+   * do `ops`, the entry's operators (`TFilterRef.ops`): every
    * one must be in the adapter's `filterOps(fd)` list when it defines one.
    *
-   * `nullTest` (since 0.1.155): the filter entry only tests presence
+   * `nullTest`: the filter entry only tests presence
    * (`TFilterRef.nullTest`) — accepted on a nested-object parent whose leaves
    * are all visible.
    *
-   * `prefix` (since 0.1.147) is this index's readable's dotted path from the
+   * `prefix` is this index's readable's dotted path from the
    * controller when it judges a relational predicate's operand (`"ticket."`):
    * `exists` still receives the LOCAL path, the verdict's `path` and message
    * name the prefixed one. A filter on a navigation path names the predicate
@@ -713,7 +713,7 @@ export class FieldCapabilityIndex implements TQueryPathSource {
       case "objectParent": {
         if (op === "select") return undefined;
         // The hint names visible leaves only — a hidden sibling must not leak
-        // through it (since 0.1.134). A parent whose every leaf is hidden
+        // through it. A parent whose every leaf is hidden
         // answers like a nonexistent path.
         const all = this._objectParents.get(local)!;
         const leaves = all.filter(exists).map((leaf) => prefix + leaf);
@@ -721,7 +721,7 @@ export class FieldCapabilityIndex implements TQueryPathSource {
           return unknownField(path);
         }
         // A null test (`obj=null`, `obj!=null`, `$exists`) is `$exists` on
-        // every leaf (since 0.1.155) — accepted only while each leaf is visible
+        // every leaf — accepted only while each leaf is visible
         // and takes `$exists` itself (not writeOnly, encrypted or policy-blocked).
         if (
           op === "filter" &&

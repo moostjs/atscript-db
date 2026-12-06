@@ -59,8 +59,8 @@ export function rowMatchesKey(row: Record<string, unknown>, key: Record<string, 
  * Identity of the key tuple `fields` of `row` for uniqueness checks, or
  * `undefined` when any component is null / missing (a NULL never collides).
  * Equal across driver representations (see {@link keyString}). A field in
- * `exactFields` (`TableMetadata.exactFields`: a `decimal` / `long`; since
- * 0.1.209) is keyed by its value ({@link exactKey}) — `"1.5"`, `"1.50"` and a
+ * `exactFields` (`TableMetadata.exactFields`: a `decimal` / `long`)
+ * is keyed by its value ({@link exactKey}) — `"1.5"`, `"1.50"` and a
  * stored `Decimal128` of either are one key, as a unique index has them.
  */
 export function uniqueKeyTuple(
@@ -83,7 +83,6 @@ export function uniqueKeyTuple(
  * one hash index per distinct filter key set instead of a scan per filter.
  * A filter holding a `null` / `undefined` value (where {@link sameKey}
  * differs from string identity) is matched by the scan. `undefined` = no row.
- * @since 0.1.151
  */
 export function findRowsByKeys<R extends Record<string, unknown>>(
   rows: readonly R[],

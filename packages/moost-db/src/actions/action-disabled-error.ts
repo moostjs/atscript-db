@@ -13,10 +13,9 @@ import { useVerdictReason } from "./verdict";
  * - `id?` — present only for `'row'`-level rejections.
  * - `ids?` — present only for `'rows'`-level rejections.
  * - `reason?` — the reason shared by every rejected row, when the
- *   `disabled` predicate returned one (since 0.1.141).
+ *   `disabled` predicate returned one.
  * - `reasons?` — `'rows'` level only: index-aligned with `ids`, `null` where
- *   that row carries no reason. Present only when at least one reason exists
- *   (since 0.1.141).
+ *   that row carries no reason. Present only when at least one reason exists.
  *
  * `message` is populated with a human-readable string so generic
  * `ClientError` consumers (which read `body.message`) still get something
@@ -29,9 +28,7 @@ export interface ActionDisabledErrorBody {
   action: string;
   id?: Record<string, unknown>;
   ids?: Record<string, unknown>[];
-  /** @since 0.1.141 */
   reason?: string;
-  /** @since 0.1.141 */
   reasons?: (string | null)[];
 }
 
@@ -67,7 +64,7 @@ function rowsMessage(action: string, count: number, reasons: readonly (string | 
  *
  * `reasons` entries are verdict reasons (`verdictReason`): anything but a
  * non-empty string counts as "no reason". With moost's translator registered,
- * reasons are translated to the request's language (since 0.1.170), as in
+ * reasons are translated to the request's language, as in
  * `$disabledReasons`.
  */
 export class ActionDisabledError extends HttpError<ActionDisabledErrorBody> {

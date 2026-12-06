@@ -37,7 +37,7 @@ const noColor: TSyncColors = {
 export type TSyncEntryStatus = "create" | "alter" | "drop" | "in-sync" | "error";
 
 /**
- * Desired work safe mode did not apply (since 0.1.128): the primary-key
+ * Desired work safe mode did not apply: the primary-key
  * rebuild, the `@db.sync.method 'drop'` recreate of a type change, the
  * recreate a destructive table-option change needs, and nullable/default
  * changes on adapters that need DDL for them.
@@ -47,17 +47,17 @@ export type TSyncSkippedWork =
   | "recreate"
   | "table-options"
   | "nullable-defaults"
-  /** A derived column's drop + add (kind / expression / type change) — since 0.1.141. */
+  /** A derived column's drop + add (kind / expression / type change). */
   | "derived"
   /**
-   * A type change over a column a removed table still references (since
-   * 0.1.173): safe mode keeps the removed table, and the change waits for
+   * A type change over a column a removed table still references: safe
+   * mode keeps the removed table, and the change waits for
    * the run that drops it — see {@link TSyncTypeChange.waitsFor}.
    */
   | "retype";
 
 /**
- * One column type change of an entry. `waitsFor` (since 0.1.173) names the
+ * One column type change of an entry. `waitsFor` names the
  * removed tables safe mode keeps whose foreign key references the column
  * (or, on a table whose type changes rebuild it, any of its columns): the
  * change is skipped — pending, `skipped` includes `"retype"` — and the next
@@ -84,7 +84,7 @@ export function quoteList(names: readonly string[]): string {
 }
 
 /**
- * One derived-column rebuild as plan and run entries report it (since 0.1.141):
+ * One derived-column rebuild as plan and run entries report it:
  * `reason` as the column diff classified it, `derived` whether the MODEL side
  * is the derived one (`kind` reads `regular → derived` / `derived → regular`).
  */
@@ -122,20 +122,17 @@ export interface TSyncEntryInit {
    * Derived columns the run drops and re-adds (a generated column's
    * expression cannot be altered in place) — kept on the entry when safe
    * mode skipped the rebuild (`skipped` includes `'derived'`).
-   * @since 0.1.141
    */
   derivedChanges?: TSyncDerivedChange[];
   /**
-   * Text columns of the atscript-db ≤ 0.1.154 union layout whose JSON values
+   * Text columns of the legacy single-column union layout whose JSON values
    * the run copies into the columns that replace them, before the old
    * column is dropped (see `planJsonColumnMigration`).
-   * @since 0.1.155
    */
   jsonCopies?: Array<{ from: string; to: string[] }>;
   /**
    * Text columns of that layout becoming JSON columns: their plain-text
    * values are rewritten as JSON strings first.
-   * @since 0.1.155
    */
   jsonified?: string[];
   columnsAdded?: string[];
@@ -147,10 +144,9 @@ export interface TSyncEntryInit {
   /**
    * The table's primary-key field set changes. `rebuild: true` when sync
    * rebuilds the key; `false` when the rebuild is skipped (safe mode).
-   * `populated: true` (since 0.1.155) when the table has rows — they satisfy
+   * `populated: true` when the table has rows — they satisfy
    * the new key; a populated table whose rows do not is refused instead (see
    * `refused`).
-   * @since 0.1.128
    */
   pkChange?: { from: string[]; to: string[]; rebuild: boolean; populated?: boolean };
   /**
@@ -163,41 +159,35 @@ export interface TSyncEntryInit {
    * table's snapshot and the schema hash are withheld, and the next run
    * without `safe` applies it. Printed as `… — skipped (safe mode)`.
    * Identical in the plan and in the run.
-   * @since 0.1.128
    */
   skipped?: ReadonlyArray<TSyncSkippedWork>;
   /**
    * Names of the tables this entry's DDL waits for (FK parents for tables,
    * entry/join tables for views, referencing children for drops).
    * Informational — schema sync already executes in that order.
-   * @since 0.1.128
    */
   dependsOn?: string[];
   /**
    * Present when the table is dropped together with the other members of a
    * foreign-key cycle (one group operation).
-   * @since 0.1.128
    */
   dropGroup?: string[];
   /**
    * `true` when this `error` entry is a pre-flight refusal: schema sync
    * detected a change it cannot apply safely and issued no DDL at all.
-   * @since 0.1.128
    */
   refused?: boolean;
   /**
    * What this view reads that the run changes under it, forcing the view's
    * own drop-and-recreate (its definition is unchanged): managed views the
-   * run recreates and (since 0.1.205) tables it rebuilds or retypes. Printed
+   * run recreates and tables it rebuilds or retypes. Printed
    * as `· upstream "x" changed`.
-   * @since 0.1.141
    */
   cascadeFrom?: string[];
   /**
    * `true` on a managed view whose own definition changed since the last
    * sync — the reason it is dropped and recreated. Printed as
    * `· definition changed`.
-   * @since 0.1.162
    */
   definitionChanged?: boolean;
   /**
@@ -207,7 +197,6 @@ export interface TSyncEntryInit {
    * run creates, recreates or renames). On a run entry: what it did — not
    * reported for a created or recreated table. Either marks the entry
    * `alter`.
-   * @since 0.1.162
    */
   indexChanges?: TIndexChange[];
 }
@@ -230,11 +219,11 @@ export class SyncEntry {
   readonly fkAdded: Array<{ fields: string[]; targetTable: string }>;
   readonly fkRemoved: Array<{ fields: string[]; targetTable: string }>;
   readonly fkChanged: Array<{ fields: string[]; targetTable: string; details: string }>;
-  /** @since 0.1.141 — see {@link TSyncEntryInit.derivedChanges}. */
+  /** See {@link TSyncEntryInit.derivedChanges}. */
   readonly derivedChanges: TSyncDerivedChange[];
-  /** @since 0.1.155 — see {@link TSyncEntryInit.jsonCopies}. */
+  /** See {@link TSyncEntryInit.jsonCopies}. */
   readonly jsonCopies: Array<{ from: string; to: string[] }>;
-  /** @since 0.1.155 — see {@link TSyncEntryInit.jsonified}. */
+  /** See {@link TSyncEntryInit.jsonified}. */
   readonly jsonified: string[];
 
   // Result fields
@@ -244,21 +233,21 @@ export class SyncEntry {
   readonly recreated: boolean;
   readonly errors: string[];
   readonly renamedFrom?: string;
-  /** @since 0.1.128 — see {@link TSyncEntryInit.pkChange}. */
+  /** See {@link TSyncEntryInit.pkChange}. */
   readonly pkChange?: { from: string[]; to: string[]; rebuild: boolean; populated?: boolean };
-  /** @since 0.1.128 — see {@link TSyncEntryInit.skipped}. */
+  /** See {@link TSyncEntryInit.skipped}. */
   readonly skipped: ReadonlyArray<TSyncSkippedWork>;
-  /** @since 0.1.128 — see {@link TSyncEntryInit.dependsOn}. */
+  /** See {@link TSyncEntryInit.dependsOn}. */
   readonly dependsOn: string[];
-  /** @since 0.1.128 — see {@link TSyncEntryInit.dropGroup}. */
+  /** See {@link TSyncEntryInit.dropGroup}. */
   readonly dropGroup?: string[];
-  /** @since 0.1.128 — see {@link TSyncEntryInit.refused}. */
+  /** See {@link TSyncEntryInit.refused}. */
   readonly refused: boolean;
-  /** @since 0.1.141 — see {@link TSyncEntryInit.cascadeFrom}. */
+  /** See {@link TSyncEntryInit.cascadeFrom}. */
   readonly cascadeFrom: string[];
-  /** @since 0.1.162 — see {@link TSyncEntryInit.definitionChanged}. */
+  /** See {@link TSyncEntryInit.definitionChanged}. */
   readonly definitionChanged: boolean;
-  /** @since 0.1.162 — see {@link TSyncEntryInit.indexChanges}. */
+  /** See {@link TSyncEntryInit.indexChanges}. */
   readonly indexChanges: TIndexChange[];
 
   constructor(init: TSyncEntryInit) {
@@ -298,7 +287,6 @@ export class SyncEntry {
   /**
    * The init object this entry was built from — lets callers derive a
    * modified copy (`new SyncEntry({ ...entry.toInit(), status: "error" })`).
-   * @since 0.1.128
    */
   toInit(): TSyncEntryInit {
     // Every init key is an own enumerable field of the same name; the
@@ -310,7 +298,6 @@ export class SyncEntry {
    * This entry as an `error` entry with `msg` appended to its errors — the
    * shape a DDL failure inside the entry's step reports (the planned work is
    * kept, the status says it did not land).
-   * @since 0.1.129
    */
   withError(msg: string): SyncEntry {
     return new SyncEntry({ ...this.toInit(), status: "error", errors: [...this.errors, msg] });
@@ -322,7 +309,6 @@ export class SyncEntry {
    * `skipped`). A pending entry withholds its snapshot and the schema hash,
    * so the next run retries / applies it. External views are advisory and
    * never pending.
-   * @since 0.1.128
    */
   get pending(): boolean {
     return (this.status === "error" && this.viewType !== "E") || this.skipped.length > 0;

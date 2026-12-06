@@ -57,7 +57,7 @@ const EXACT_NUMBER_RE = /^-?\d+(?:\.\d+)?$/;
 const MAX_EXACT_DIGITS = 65;
 
 /**
- * A `decimal` bound as an exact numeric literal (since 0.1.209): mysql2
+ * A `decimal` bound as an exact numeric literal: mysql2
  * inlines `toSqlString()` unquoted, so MySQL takes it as a DECIMAL — a
  * quoted string compared with a DECIMAL column or aggregate is compared as a
  * DOUBLE, which matches a 20-digit value's neighbours. Its text is a plain
@@ -94,7 +94,7 @@ export class MysqlExactNumber {
 }
 
 /**
- * The toStorage of a MySQL `decimal` column (since 0.1.209): its text as a
+ * The toStorage of a MySQL `decimal` column: its text as a
  * {@link MysqlExactNumber}; anything else as it is.
  */
 export function mysqlDecimalParam(value: unknown): unknown {
@@ -106,7 +106,6 @@ export function mysqlDecimalParam(value: unknown): unknown {
  * reads `\` as an escape in a string literal (unless the server runs with
  * `NO_BACKSLASH_ESCAPES`), so the shared `sqlStringLiteral` would drop or
  * reinterpret them (`'a\b'` stores a backspace, `'x\'` is unterminated).
- * @since 0.1.162
  */
 export function mysqlStringLiteral(value: string): string {
   return `'${value.replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
@@ -130,12 +129,11 @@ export interface TMysqlTableOptions {
   /**
    * Target tables whose inline FOREIGN KEY constraints are omitted (added by
    * `syncForeignKeys` once every member of a foreign-key cycle exists).
-   * @since 0.1.128
    */
   deferForeignKeysTo?: ReadonlySet<string>;
 }
 
-// ── Column definitions (since 0.1.128) ──────────────────────────────────────
+// ── Column definitions ──────────────────────────────────────
 
 /** A character set and, when it is not the set's default, its collation. */
 export interface TMysqlCharset {
@@ -248,12 +246,12 @@ export function mysqlTypeDefault(sqlType: string, field: TDbFieldMeta): string {
   return defaultValueForType(field.designType);
 }
 
-// ── Index key-length prefixes (since 0.1.128) ──────────────────────────────
+// ── Index key-length prefixes ──────────────────────────────
 
 /** InnoDB maximum index key part in bytes (ROW_FORMAT=DYNAMIC/COMPRESSED, the default since 5.7.7). */
 export const MYSQL_MAX_KEY_PART_BYTES = 3072;
 
-/** Prefix used for TEXT/BLOB key parts — unchanged from earlier releases so existing indexes keep their definition. */
+/** Prefix used for TEXT/BLOB key parts — kept at 255 so existing indexes keep their definition. */
 export const MYSQL_TEXT_PREFIX = 255;
 
 /** Bytes per character of a table charset (unknown charsets assume the widest, 4). */
@@ -328,7 +326,7 @@ export function mysqlIndexPrefix(mappedType: string, bytesPerChar: number): numb
  *    a foreign-key column's is the referenced column's);
  * 6. ON UPDATE.
  *
- * A `@db.column.derived` field (since 0.1.141) renders as a VIRTUAL generated
+ * A `@db.column.derived` field renders as a VIRTUAL generated
  * column — `type [COLLATE …] GENERATED ALWAYS AS (<json extraction>) VIRTUAL`
  * — with no nullability, DEFAULT, AUTO_INCREMENT or ON UPDATE, on every purpose.
  */
@@ -479,7 +477,7 @@ export const mysqlDialect: SqlDialect = {
   derivedMergeHint(alias: string) {
     return `/*+ MERGE(${qi(alias)}) */`;
   },
-  // an exact decimal literal (since 0.1.209) is mysql2's to inline — never JSON
+  // an exact decimal literal is mysql2's to inline — never JSON
   toValue: (value: unknown) => (value instanceof MysqlExactNumber ? value : toSqlValue(value)),
   toParam(value: unknown) {
     if (value === undefined) {
@@ -511,7 +509,7 @@ export const mysqlDialect: SqlDialect = {
   // Why MySQL needs it: see `SqlDialect.bucketAliasInHaving`.
   bucketAliasInHaving: true,
   jsonExtract: mysqlJsonExtract,
-  // Schema sync's copy out of a JSON text column (since 0.1.155)
+  // Schema sync's copy out of a JSON text column
   jsonExtractText: (quotedCol, path) => {
     const e = `JSON_EXTRACT(${quotedCol}, ${jsonDollarPath(path, mysqlStringLiteral)})`;
     return `CASE WHEN JSON_TYPE(${e}) = 'NULL' THEN NULL ELSE JSON_UNQUOTE(${e}) END`;
@@ -525,14 +523,14 @@ export const mysqlDialect: SqlDialect = {
   // DOUBLE (not DECIMAL): no `div_precision_increment` rounding (MySQL 8.0.17+)
   castDouble: (expr: string) => `CAST(${expr} AS DOUBLE)`,
   // No aggregate FILTER clause: a conditional aggregate's argument is
-  // `CASE WHEN "c" THEN x END` (since 0.1.168).
+  // `CASE WHEN "c" THEN x END`.
   conditionalAggregate: "case",
   // Native multi-column COUNT(DISTINCT), which skips a row with any NULL
-  // column; a condition gates each column (since 0.1.168).
+  // column; a condition gates each column.
   countDistinctColumns: (columns, when) =>
     `COUNT(DISTINCT ${columns.map((c) => (when ? `CASE WHEN ${when} THEN ${c} END` : c)).join(", ")})`,
   createViewPrefix: "CREATE OR REPLACE VIEW",
-  // `@db.schema` qualifies a view's sources (since 0.1.205)
+  // `@db.schema` qualifies a view's sources
   schemaQualified: true,
 };
 
@@ -812,7 +810,7 @@ export function buildDelete(
   return _buildDelete(mysqlDialect, table, where, limit);
 }
 
-/** `ORDER BY … LIMIT n` of a bounded write (since 0.1.162), `undefined` when unbounded. */
+/** `ORDER BY … LIMIT n` of a bounded write, `undefined` when unbounded. */
 export function writeLimitClause(bound: TDbWriteLimit | undefined): TSqlWriteLimit | undefined {
   return (
     bound && {
@@ -1014,7 +1012,7 @@ export function mysqlTypeFromField(field: TDbFieldMeta, keyed = false): string {
       return "DECIMAL(10,2)";
     }
     case "long": {
-      // a signed 64-bit integer (since 0.1.209); AUTO_INCREMENT with @db.default.increment
+      // a signed 64-bit integer; AUTO_INCREMENT with @db.default.increment
       return unsigned ? "BIGINT UNSIGNED" : "BIGINT";
     }
     case "boolean": {
@@ -1035,7 +1033,7 @@ export function mysqlTypeFromField(field: TDbFieldMeta, keyed = false): string {
         return "LONGTEXT";
       }
       // A uuid-defaulted string holds a 36-character UUID — as a primary key,
-      // a referenced key or a plain column (since 0.1.170; VARCHAR(255) before)
+      // a referenced key or a plain column
       if (field.defaultValue?.kind === "fn" && field.defaultValue.fn === "uuid") {
         return "CHAR(36)";
       }

@@ -121,7 +121,7 @@ export class AsJsonValueHelpController<
 
     // 3. Sort — normalize the flexible value-help `$sort` grammar to an ordered
     //    `{ field: 1 | -1 }` map, then hand comparison/ordering to the engine
-    //    (with the `$nulls` placement of its keys, since 0.1.153).
+    //    (with the `$nulls` placement of its keys).
     const sort = this.normalizeSort(controls.controls.$sort);
     if (sort) {
       rows = sortRows(

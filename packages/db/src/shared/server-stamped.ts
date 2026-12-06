@@ -4,7 +4,6 @@
  * `@db.onUpdate.inc` — so a client value is overwritten (now) or dropped
  * (inc). Dependency-free: UI and plugin code can import it from
  * `@atscript/db/validator` without pulling the compiler into a bundle.
- * @since 0.1.163
  */
 export const SERVER_STAMPED_ON_UPDATE_KEYS: ReadonlySet<string> = new Set([
   "db.onUpdate.now",
@@ -15,7 +14,6 @@ export const SERVER_STAMPED_ON_UPDATE_KEYS: ReadonlySet<string> = new Set([
  * Whether a field's metadata marks it as stamped by the server on every
  * update (`@db.onUpdate.now` or `@db.onUpdate.inc`) — e.g. to render it
  * read-only in an edit form.
- * @since 0.1.163
  */
 export function isServerStampedOnUpdate(metadata: { has(key: string): boolean }): boolean {
   for (const key of SERVER_STAMPED_ON_UPDATE_KEYS) {
@@ -29,7 +27,6 @@ export function isServerStampedOnUpdate(metadata: { has(key: string): boolean })
  * out — `@db.default <value>`, `.increment`, `.uuid`, `.now` and `.store` —
  * so the field is optional on insert whatever its type says.
  * Dependency-free, like {@link SERVER_STAMPED_ON_UPDATE_KEYS}.
- * @since 0.1.210
  */
 export const DEFAULTED_ON_INSERT_KEYS: ReadonlySet<string> = new Set([
   "db.default",
@@ -43,7 +40,6 @@ export const DEFAULTED_ON_INSERT_KEYS: ReadonlySet<string> = new Set([
  * Whether a field's metadata gives its column a database default
  * (`@db.default*`), so an insert may leave it out — e.g. to keep it optional
  * and unset on a create form.
- * @since 0.1.210
  */
 export function isDefaultedOnInsert(metadata: { has(key: string): boolean }): boolean {
   for (const key of DEFAULTED_ON_INSERT_KEYS) {
@@ -63,7 +59,6 @@ export const UPDATE_ONLY_KEY = "db.writable.update";
  * never changed after) and `@db.writable.update` (never set by the insert,
  * written by updates). A field without either is written both ways.
  * Dependency-free, like {@link SERVER_STAMPED_ON_UPDATE_KEYS}.
- * @since 0.1.213
  */
 export const WRITABLE_KEYS: ReadonlySet<string> = new Set([CREATE_ONLY_KEY, UPDATE_ONLY_KEY]);
 
@@ -72,7 +67,6 @@ export const WRITABLE_KEYS: ReadonlySet<string> = new Set([CREATE_ONLY_KEY, UPDA
  * field but a `@db.writable.update` one, an update (patch or replace) every
  * field but a `@db.writable.create` one — e.g. to render the field read-only
  * on a create or an edit form.
- * @since 0.1.213
  */
 export function writableIn(
   metadata: { has(key: string): boolean },

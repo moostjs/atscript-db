@@ -58,8 +58,8 @@ import { aggregateRows } from "./memory-aggregate";
 import type { AggregateFn, BucketUnit, NullsPlacement, UniquSelect } from "@atscript/db";
 
 /**
- * The exclusive lock of one `withTransaction` scope of the in-memory adapter
- * (since 0.1.182): taken by a `lock: 'update'` read — also the read of an
+ * The exclusive lock of one `withTransaction` scope of the in-memory adapter:
+ * taken by a `lock: 'update'` read — also the read of an
  * array-operator patch — and held until the outermost scope ends. One lock
  * for the whole process, so there is no lock order and no deadlock between
  * scopes.
@@ -106,7 +106,7 @@ interface MemoryTableState {
   opaquePk: boolean;
   /**
    * Per-field `@db.default.increment` counters (physical name → last value;
-   * a bigint for a `long` field, since 0.1.209).
+   * a bigint for a `long` field).
    */
   incrementCounters: Map<string, number | bigint>;
 }
@@ -214,8 +214,6 @@ export class MemoryAdapter extends BaseDbAdapter {
    * its own adapter's snapshot seam, so a provider-backed related table works
    * too — and each predicate becomes a set of matching correlation keys
    * (see {@link _relationSets}). Predicate-free filters take the plain path.
-   *
-   * @since 0.1.147
    */
   override supportsRelationFilters(_mode: "read" | "write"): boolean {
     return true;
@@ -236,8 +234,8 @@ export class MemoryAdapter extends BaseDbAdapter {
    * Mirrors the Mongo adapter's `prepareId` MINUS its `objectId` branch (an
    * in-memory store has no ObjectId ids). The field's column type decides
    * (`resolveDesignType`: `T | null` is a `T`, number literals `1 | 2 | 3` a
-   * number — since 0.1.194): a boolean field keeps the boolean the framework
-   * hands over (a key part `active: boolean`, since 0.1.192), a number field
+   * number): a boolean field keeps the boolean the framework
+   * hands over (a key part `active: boolean`), a number field
    * coerces via `Number(id)`, everything else via `String(id)`.
    */
   override prepareId(id: unknown, _fieldType: unknown): unknown {
@@ -326,7 +324,7 @@ export class MemoryAdapter extends BaseDbAdapter {
   /**
    * PHYSICAL paths of the fields holding an exact kind — a `decimal` or a
    * `long`, stored as its text (the core's `exactFields`) — which the engine
-   * compares, sorts, groups and keys by value (since 0.1.209): filters,
+   * compares, sorts, groups and keys by value: filters,
    * `$sort`, unique indexes, primary keys, aggregates. Memoized like
    * {@link _physicalPkFields}.
    */
@@ -388,7 +386,7 @@ export class MemoryAdapter extends BaseDbAdapter {
    *   counter.
    * - Explicit value present → keep it, but advance the counter to
    *   `max(counter, value)` so a later auto value can never collide with it.
-   * - A `long` field (since 0.1.209) counts in a bigint — exact past 2^53 —
+   * - A `long` field counts in a bigint — exact past 2^53 —
    *   and gets the value's integer text.
    */
   private _applyIncrements(
@@ -435,7 +433,7 @@ export class MemoryAdapter extends BaseDbAdapter {
    * and re-key paths raise an identical CONFLICT.
    */
   private _pkConflict(): DbError {
-    // The table layer resolves the hint into the key's logical paths (since 0.1.165).
+    // The table layer resolves the hint into the key's logical paths.
     return constraintViolation("CONFLICT", { primaryKey: true }, "Duplicate primary key");
   }
 
@@ -796,7 +794,7 @@ export class MemoryAdapter extends BaseDbAdapter {
 
   /**
    * Sets each `@db.onUpdate.inc` counter of a full replace to the old row's
-   * value + 1 (a missing one counts as `0`; since 0.1.162).
+   * value + 1 (a missing one counts as `0`).
    */
   private _bumpCounters(target: Record<string, unknown>, oldRow: Record<string, unknown>): void {
     for (const col of this._table.onUpdateIncPhysical) {
@@ -806,7 +804,7 @@ export class MemoryAdapter extends BaseDbAdapter {
 
   /**
    * Carries the old row's insert-only values (`number.timestamp.created`)
-   * over to a full replace (since 0.1.165).
+   * over to a full replace.
    */
   private _keepInsertOnly(target: Record<string, unknown>, oldRow: Record<string, unknown>): void {
     for (const col of this._table.insertOnlyPhysical) {
@@ -890,7 +888,7 @@ export class MemoryAdapter extends BaseDbAdapter {
    * a row keeping/rewriting its own unique value never self-conflicts), then
    * commits. Nothing is written to the store until both the unique and PK checks
    * pass, so a conflict leaves the store untouched. `keepVersion` skips the
-   * bump (a version-exempt patch, since 0.1.150).
+   * bump (a version-exempt patch).
    */
   // oxlint-disable-next-line max-params
   private _commitUpdate(
@@ -974,7 +972,7 @@ export class MemoryAdapter extends BaseDbAdapter {
    * Stable multi-key comparator from `$sort`, with the primary-key fields it
    * leaves out appended in the direction of its LAST key and compared by
    * value (numbers numerically, `Date`s by instant) — the same tie-breaker
-   * the core appends before a read reaches any adapter (since 0.1.153), so a
+   * the core appends before a read reaches any adapter, so a
    * direct adapter call orders ties the same way. Returns the input unchanged
    * (insertion order) when there is no `$sort`. Delegates to the shared pure
    * {@link sortRows}; `topK` asks for the head of that order only
@@ -1013,8 +1011,8 @@ export class MemoryAdapter extends BaseDbAdapter {
    *
    * - No projection → a full clone.
    * - INCLUSION form (`{ field: 1 }`) → a new object with exactly the selected
-   *   paths — like the SQL adapters (since 0.1.145; it used to add the primary
-   *   key, which made projected responses differ across adapters).
+   *   paths — like the SQL adapters (no primary key added, so projected
+   *   responses match across adapters).
    * - EXCLUSION form (`{ field: 0 }`) → a clone with those paths removed.
    *
    * Top-level and nested dot-paths are supported; exotic Mongo projection
@@ -1157,7 +1155,7 @@ export class MemoryAdapter extends BaseDbAdapter {
    * `sum` / `avg` over no numeric value are `null`, `$count` counts the groups
    * that survive `$having`. Conditional aggregates, `countDistinct` field
    * lists and two-level aggregates (`$from`, over the same snapshot) run in
-   * the engine too (since 0.1.168).
+   * the engine too.
    *
    * `$search` never reaches here: this adapter is not searchable, so the core
    * rejects a grouped search before dispatch.
@@ -1185,17 +1183,17 @@ export class MemoryAdapter extends BaseDbAdapter {
     return true;
   }
 
-  /** Conditional aggregates (`$where`) — the memory filter predicate over each row. @since 0.1.168 */
+  /** Conditional aggregates (`$where`) — the memory filter predicate over each row. */
   override supportsConditionalAggregates(): boolean {
     return true;
   }
 
-  /** `countDistinct` over a field list — distinct combinations by type-tagged identity. @since 0.1.168 */
+  /** `countDistinct` over a field list — distinct combinations by type-tagged identity. */
   override supportsDistinctFieldLists(): boolean {
     return true;
   }
 
-  /** Two-level aggregates (`$from`) — the grouping engine over its own output rows. @since 0.1.168 */
+  /** Two-level aggregates (`$from`) — the grouping engine over its own output rows. */
   override supportsNestedAggregates(): boolean {
     return true;
   }
@@ -1206,10 +1204,10 @@ export class MemoryAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Locking reads are accepted inside a `withTransaction` scope (since
-   * 0.1.162). `lock: 'update'` with the default `wait: 'block'` waits for
+   * Locking reads are accepted inside a `withTransaction` scope.
+   * `lock: 'update'` with the default `wait: 'block'` waits for
    * any other scope holding the adapter's exclusive lock, then holds it until
-   * its own outermost scope ends (since 0.1.182; it was ignored before) — so
+   * its own outermost scope ends — so
    * concurrent read-modify-writes in one process, such as array-operator
    * patches, do not overwrite each other. `share`, `nowait` and `skipLocked`
    * are accepted and ignored.
@@ -1250,7 +1248,7 @@ export class MemoryAdapter extends BaseDbAdapter {
     await scope.acquired;
   }
 
-  /** Every level is accepted and ignored (no transaction isolation). @since 0.1.162 */
+  /** Every level is accepted and ignored (no transaction isolation). */
   override isolationLevels(): ReadonlySet<TDbIsolationLevel> {
     return ALL_ISOLATION_LEVELS;
   }
@@ -1260,7 +1258,7 @@ export class MemoryAdapter extends BaseDbAdapter {
   }
 
   /**
-   * No native views (since 0.1.205): `DbSpace` reads a managed projection
+   * No native views: `DbSpace` reads a managed projection
    * view through its entry table and refuses any other (joins, aggregates,
    * computed columns, renamed fields) — memory is not a view engine. Use
    * SQLite `:memory:` for full view semantics. External views stay this
@@ -1387,7 +1385,6 @@ export class MemoryAdapter extends BaseDbAdapter {
    * {@link ensureTable} (or a first write) and not dropped since. Schema sync
    * reports a table that does not exist as `create`. An external view always
    * exists: nothing in memory creates one, its rows come from a provider.
-   * @since 0.1.137
    */
   async tableExists(): Promise<boolean> {
     if (isAtscriptDbView(this._table) && this._table.isExternal) {
@@ -1400,7 +1397,6 @@ export class MemoryAdapter extends BaseDbAdapter {
    * Kind of the object stored under `name` in the space's in-memory database,
    * or `undefined` when nothing is. Lets schema sync refuse a table declared
    * where a view exists (and the reverse) and an FK to a table that is missing.
-   * @since 0.1.138
    */
   async getObjectKind(name: string): Promise<TDbObjectKind | undefined> {
     return this._db.get(name)?.kind;
@@ -1410,7 +1406,6 @@ export class MemoryAdapter extends BaseDbAdapter {
    * Drops a table by name: its rows, unique indexes and increment counters go,
    * so the table added back starts empty. A missing table is not an error;
    * a view under that name is (`dropViewByName` drops views).
-   * @since 0.1.137
    */
   async dropTableByName(tableName: string): Promise<void> {
     this._dropByName(tableName, "table");
@@ -1419,7 +1414,6 @@ export class MemoryAdapter extends BaseDbAdapter {
   /**
    * Drops a view by name — its (empty) state; a view holds no rows here.
    * A missing view is not an error; a table under that name is.
-   * @since 0.1.137
    */
   async dropViewByName(viewName: string): Promise<void> {
     this._dropByName(viewName, "view");

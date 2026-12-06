@@ -53,7 +53,7 @@ import { isNullTest } from "./object-null";
  *   encrypted subtrees.
  * - every filter / `$having` comparison value must be able to denote its
  *   field's declared type (`?n='x'` on a number) → `INVALID_QUERY`, after
- *   the path guard (see `guardFilterValues`, since 0.1.147).
+ *   the path guard (see `guardFilterValues`).
  */
 
 /** Validates a `[lng, lat]` tuple (GeoJSON coordinate order). */
@@ -218,7 +218,7 @@ export type TQueryPathOp =
   | "groupBy"
   | "having"
   | "aggregate"
-  /** The source field of a calendar bucket (`{ $bucket, $field }` in `$select`). Since 0.1.132. */
+  /** The source field of a calendar bucket (`{ $bucket, $field }` in `$select`). */
   | "bucket";
 
 const OP_VERB: Record<TQueryPathOp, string> = {
@@ -241,17 +241,17 @@ export interface TGuardedQuery {
     $having?: unknown;
     $rowOrder?: unknown;
     $nulls?: unknown;
-    /** The inner level of a two-level aggregate (since 0.1.168). */
+    /** The inner level of a two-level aggregate. */
     $from?: unknown;
   };
 }
 
 /**
  * A query-path rejection: one entry for `path` with its own machine-readable
- * `reason` (since 0.1.175) — `UNKNOWN_FIELD` `{ field }`, `NOT_A_RELATION`
+ * `reason` — `UNKNOWN_FIELD` `{ field }`, `NOT_A_RELATION`
  * `{ field }`, `NAVIGATION_PATH` / `FIELD_NOT_PERMITTED` /
- * `FIELD_NESTED_OBJECT` / `FIELD_ENCRYPTED` / `FIELD_HOST_COMPUTED` (since
- * 0.1.205) `{ field, op }`, `FIELD_IN_JSON`
+ * `FIELD_NESTED_OBJECT` / `FIELD_ENCRYPTED` / `FIELD_HOST_COMPUTED`
+ * `{ field, op }`, `FIELD_IN_JSON`
  * `{ field, column, op }`, or `INVALID_QUERY` — the same codes moost-db's
  * HTTP gate answers with, under the error's own `code`.
  */
@@ -320,12 +320,12 @@ export function sortFieldNames(sort: unknown): string[] {
 // ── Filter predicate classes (shared by the core guard and the HTTP gate) ─────
 
 /**
- * The operator class a filter entry needs from its field (since 0.1.132):
+ * The operator class a filter entry needs from its field:
  * - `compare` — value comparison (bare values, `$eq`, `$gt`, `$in`, `$regex`, any mix);
  * - `geo` — a `$geoWithin` entry;
  * - `exists` — an entry whose sole operator is `$exists`;
  * - `relation` — a relational predicate (`$some` / `$none` only) on a
- *   navigation field (since 0.1.147).
+ *   navigation field.
  */
 export type TFilterPredicate = "compare" | "geo" | "exists" | "relation";
 
@@ -335,17 +335,17 @@ export interface TFilterRef {
   predicate: TFilterPredicate;
   /**
    * The entry only tests presence (`null`, `$eq` / `$ne: null`, `$exists`)
-   * — the one filter a stored object accepts (since 0.1.155).
+   * — the one filter a stored object accepts.
    */
   nullTest?: boolean;
   /**
    * `relation` entries: each operator with its operand (a filter on the
-   * related table, not walked here). @since 0.1.147
+   * related table, not walked here).
    */
   relation?: Array<{ op: RelationOp; filter: FilterExpr }>;
   /**
    * Other entries: the entry's operators (`$eq` for a bare value), checked
-   * against the adapter's `filterOps(fd)` list. @since 0.1.196
+   * against the adapter's `filterOps(fd)` list.
    */
   ops?: string[];
 }
@@ -419,7 +419,7 @@ function relationOpsOf(value: unknown): Array<{ op: RelationOp; filter: FilterEx
  * - `geo` → a `db.geoPoint` leaf on a geo-searchable adapter.
  *
  * `@db.encrypted` vetoes every class. With `ops` (the entry's operators,
- * `TFilterRef.ops`, since 0.1.196) every one of them must also be in the
+ * `TFilterRef.ops`) every one of them must also be in the
  * adapter's `filterOps(fd)` list when it defines one — a sole `$exists`
  * included; without `ops` only the type's rule is answered.
  */
@@ -451,7 +451,7 @@ export function canFilterLeaf(
 
 /**
  * The first of `ops` missing from an adapter's `filterOps(fd)` `list`;
- * `undefined` when every one is listed or there is no list. @since 0.1.196
+ * `undefined` when every one is listed or there is no list.
  */
 export function unlistedFilterOp(
   list: readonly string[] | undefined,
@@ -468,7 +468,7 @@ function predicateOfOp(op: string): TFilterPredicate {
 /**
  * The operators of the adapter's `filterOps(fd)` list the leaf's type
  * accepts, in the list's order (what `/meta` serves as `filterOps`);
- * `undefined` when the adapter defines no list. @since 0.1.196
+ * `undefined` when the adapter defines no list.
  */
 export function listedFilterOps(
   fd: TDbFieldMeta,
@@ -490,8 +490,8 @@ export function unlistedOpReason(op: string, accepted: readonly string[]): strin
 
 /**
  * The operators of the non-`compare` predicate classes a leaf accepts — its
- * type's rule intersected with the adapter's `filterOps(fd)` list (since
- * 0.1.196) — named in a value-comparison rejection by the core guard, and
+ * type's rule intersected with the adapter's `filterOps(fd)` list —
+ * named in a value-comparison rejection by the core guard, and
  * listed (under the HTTP policy) as `/meta.fields[P].filterOps`.
  */
 export function narrowerFilterOps(fd: TDbFieldMeta, adapter: TFilterCapabilitySource): string[] {
@@ -563,7 +563,7 @@ export type TGroupSourceVerdict =
   | { ok: false; code: "encrypted" | "notFilterable" | "notDimension"; reason: string };
 
 /**
- * Whether the stored leaf `fd` may be a `$groupBy` key (since 0.1.148) — the
+ * Whether the stored leaf `fd` may be a `$groupBy` key — the
  * one rule for the core's strict-table check and moost-db's capability index
  * (`/meta.fields[P].groupable` and the HTTP gate). First failing rule wins:
  *
@@ -592,7 +592,7 @@ export function groupSourceVerdict(
 
 /**
  * Whether the stored leaf `fd` may be the source of a calendar bucket
- * (since 0.1.133) — every schema and adapter rule, once, for the core path
+ * — every schema and adapter rule, once, for the core path
  * guard ({@link guardPath} op `bucket`) and moost-db's capability index
  * (`/meta.fields[P].bucketable` and the HTTP gate) alike. First failing rule
  * wins, in this order:
@@ -636,12 +636,11 @@ export function bucketSourceVerdict(
 
 // ── Structural path collection ───────────────────────────────────────────────
 
-/** Every logical path a parsed query references, grouped by position (since 0.1.128). */
+/** Every logical path a parsed query references, grouped by position. */
 export interface TQueryPathRefs {
   /**
    * Filter entries (recursing through `$and` / `$or` / `$not`), one per
-   * occurrence, each with its predicate class (since 0.1.132; replaces the
-   * `string[]` + `geoFilter` split).
+   * occurrence, each with its predicate class.
    */
   filter: TFilterRef[];
   sort: string[];
@@ -651,7 +650,7 @@ export interface TQueryPathRefs {
   having: string[];
   /** Aggregate `$field`s (`*` excluded). Only populated in aggregate mode. */
   aggregate: string[];
-  /** Calendar-bucket source `$field`s (since 0.1.132). Only populated in aggregate mode. */
+  /** Calendar-bucket source `$field`s. Only populated in aggregate mode. */
   bucket: string[];
   /**
    * `true` in aggregate mode: `$select` computed entries (aggregates, calendar
@@ -664,7 +663,7 @@ export interface TQueryPathRefs {
    */
   unsupportedOperator?: string;
   /**
-   * A two-level aggregate (`controls.$from` is an object, since 0.1.168):
+   * A two-level aggregate (`controls.$from` is an object):
    * every list holds the INNER level's paths (with the query filter) — the
    * table paths the query reads. The root controls name inner columns, not
    * table paths; uniqu's `resolveNested` checks them (after the paths here).
@@ -795,7 +794,7 @@ export function collectQueryPaths(query: TGuardedQuery, aggregate?: boolean): TQ
   }
   // `$rowOrder` keys are columns (never aliases) ordered like `$sort` keys.
   if (refs.aggregateMode) refs.sort.push(...rowOrderKeys(controls.$rowOrder));
-  // `$nulls` keys (since 0.1.153) are gated like the `$sort` keys they place.
+  // `$nulls` keys are gated like the `$sort` keys they place.
   const nulls = controls.$nulls;
   if (isPlainObject(nulls)) {
     for (const name of Object.keys(nulls)) {
@@ -810,7 +809,7 @@ export function collectQueryPaths(query: TGuardedQuery, aggregate?: boolean): TQ
 
 // ── Path classification (shared by the core guard and the HTTP gate) ─────────
 
-/** What a logical path is on THIS readable / adapter (since 0.1.128). */
+/** What a logical path is on THIS readable / adapter. */
 export type TQueryPathKind =
   /** A navigation relation or anything under one — never a column of this table. */
   | "nav"
@@ -822,7 +821,7 @@ export type TQueryPathKind =
   | "jsonDescendant"
   /** A descendant of an `@db.encrypted` field (the ciphertext column covers the subtree). */
   | "encryptedDescendant"
-  /** A `@db.compute.host` field: no column — the host fills it after the read (since 0.1.205). */
+  /** A `@db.compute.host` field: no column — the host fills it after the read. */
   | "host"
   /** Unknown to this table. */
   | "unknown";
@@ -836,7 +835,7 @@ export interface TQueryPathSource {
   objectParents: { has(path: string): boolean };
   jsonParents: ReadonlySet<string>;
   encryptedFields: ReadonlySet<string>;
-  /** `@db.compute.host` fields (since 0.1.205; absent: none). */
+  /** `@db.compute.host` fields (absent: none). */
   hostComputed?: { has(path: string): boolean };
 }
 
@@ -913,7 +912,7 @@ function pathSourceOf(meta: TableMetadata): TQueryPathSource {
  * - everything else is rejected.
  *
  * `predicate` is a filter entry's class and `ops` its operators (checked
- * against the adapter's `filterOps(fd)` list, since 0.1.196); other
+ * against the adapter's `filterOps(fd)` list); other
  * positions leave the defaults.
  *
  * Messages are the short programmatic forms; the HTTP wording (moost-db's
@@ -939,7 +938,7 @@ export function guardPath(
     );
   }
   // `{ obj: null }` / `$ne: null` / `$exists` on a stored object test its
-  // leaves (`rewriteObjectNullTests`, since 0.1.155)
+  // leaves (`rewriteObjectNullTests`)
   if (op === "filter" && nullTest && meta.objectLeaves(path)?.length) return;
   switch (kind) {
     case "nav":
@@ -1107,7 +1106,7 @@ function guardRelationRef(
  * the default) are exempt in `$sort` / `$having`.
  *
  * Then every filter comparison value must be able to denote its field's
- * declared type (`guardFilterValues`, since 0.1.147) — after the paths, so
+ * declared type (`guardFilterValues`) — after the paths, so
  * an unknown or unfilterable field keeps its own rejection.
  *
  * Returns the collected refs so callers can run further structural rules
@@ -1163,7 +1162,7 @@ export function guardQuery(
     return;
   }
   // A two-level aggregate is `aggregate()`'s only: a read that ignored `$from`
-  // would run its root controls against the table (since 0.1.168).
+  // would run its root controls against the table.
   if (query.controls?.$from !== undefined) {
     throw pathError("$from", "$from is only valid in an aggregate query", INVALID);
   }
@@ -1269,7 +1268,7 @@ export function guardAggregate(
 
 /**
  * The per-entry rules of conditional aggregates (`$where`) and
- * `countDistinct` field lists, before the path guard (since 0.1.168):
+ * `countDistinct` field lists, before the path guard:
  *
  * - a `$where` needs `supportsConditionalAggregates()` (`AGG_WHERE_NOT_SUPPORTED`),
  *   a field list `supportsDistinctFieldLists()` (`AGG_FIELD_LIST_NOT_SUPPORTED`);
@@ -1329,8 +1328,8 @@ export function guardAggregateEntries(adapter: BaseDbAdapter, select: unknown): 
 }
 
 /**
- * The adapter rules of the OUTER level of a two-level aggregate (since
- * 0.1.168), after uniqu's `resolveNested` resolved it against the inner
+ * The adapter rules of the OUTER level of a two-level aggregate,
+ * after uniqu's `resolveNested` resolved it against the inner
  * columns: conditions and field lists ({@link guardAggregateEntries}), the
  * adapter's aggregate functions and arithmetic, its calendar-bucket units,
  * and a `$having` without relational predicates or `$geoWithin` (it names
@@ -1388,8 +1387,6 @@ function whereOperatorProblem(where: unknown): string | undefined {
  * Rejects an arithmetic `$select` entry (`{ $expr }`, `{ $fn, $expr }`) on an
  * adapter whose `supportsAggregateExpressions()` is false with
  * `AGG_EXPR_NOT_SUPPORTED`, before anything is translated.
- *
- * @since 0.1.148
  */
 function guardAggregateExpressions(
   adapter: BaseDbAdapter,

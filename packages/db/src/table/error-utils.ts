@@ -12,7 +12,7 @@ import type { TableMetadata } from "./table-metadata";
 export function prefixErrorPaths<E extends { path: string }>(errors: E[], prefix: string): E[] {
   return errors.map((err) => {
     const out = { ...err, path: err.path ? `${prefix}.${err.path}` : prefix };
-    // A constraint entry's `params.fields` names the same paths (since 0.1.165).
+    // A constraint entry's `params.fields` names the same paths.
     const params = (err as { params?: { fields?: unknown } }).params;
     if (params && Array.isArray(params.fields)) {
       (out as { params?: unknown }).params = {
@@ -58,7 +58,7 @@ export async function normalizeWriteErrors<R>(
 }
 
 /**
- * The table layer's constraint-error normaliser (since 0.1.165). An adapter
+ * The table layer's constraint-error normaliser. An adapter
  * reports a unique / foreign-key violation with whatever the engine told it
  * ({@link constraintViolation}: columns, constraint / index name); this
  * resolves that against the table's indexes and foreign keys into ONE entry

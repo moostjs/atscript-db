@@ -11,10 +11,9 @@ const memo = new WeakMap<TAtscriptAnnotatedType, ReadonlySet<string>>();
  * path, through stored objects only ({@link storedObjectType}: a `T | null`
  * is a `T`). Below an array or tuple element, a union member or a `@db.json`
  * / `@db.encrypted` field, and on such a field itself, it is inert. A
- * navigation property is not entered (since 0.1.198): its target's paths are
+ * navigation property is not entered: its target's paths are
  * the target table's own — ask with the target type. The one answer every
  * patch path reads; memoized per type.
- * @since 0.1.184
  */
 export function mergeStrategyPaths(root: TAtscriptAnnotatedType): ReadonlySet<string> {
   let paths = memo.get(root);

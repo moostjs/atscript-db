@@ -43,7 +43,7 @@ export abstract class IntegrityStrategy {
 
   /**
    * Whether a delete must run the application-level cascade pass. `tableName`
-   * (optional, since 0.1.151) lets the strategy answer `false` for a table
+   * (optional) lets the strategy answer `false` for a table
    * nothing references.
    */
   abstract needsCascade(cascadeResolver: TCascadeResolver | undefined, tableName?: string): boolean;

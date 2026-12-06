@@ -56,7 +56,6 @@ export function findRemoteFK(
 /**
  * Whether `type` declares a view (managed `@db.view.for` or external
  * `@db.view`) — how `DbSpace.get` tells views from tables.
- * @since 0.1.143
  */
 export function isViewType(type: TAtscriptAnnotatedType): boolean {
   return type.metadata.has("db.view") || type.metadata.has("db.view.for");
@@ -64,10 +63,9 @@ export function isViewType(type: TAtscriptAnnotatedType): boolean {
 
 /**
  * Physical name of an annotated type — its `@db.table`, else its `@db.view`
- * name (a view is a readable source too, since 0.1.141), else its type id
+ * name (a view is a readable source too), else its type id
  * (`""` when none is set). The rule relations, foreign keys and view plans
  * use to name a referenced table or view.
- * @since 0.1.136
  */
 export function tableNameOf(type: TAtscriptAnnotatedType | undefined): string {
   const table = type?.metadata?.get("db.table") as string | undefined;

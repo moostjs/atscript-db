@@ -2,8 +2,8 @@ import type { AtscriptDbReadable, AtscriptDbView } from "@atscript/db";
 
 /**
  * Whether `readable` is a `@db.view.writable` view — its entry table's read
- * model: the controller reads through the view and writes to the table
- * (since 0.1.205). Duck-typed, like the other readable probes.
+ * model: the controller reads through the view and writes to the table.
+ * Duck-typed, like the other readable probes.
  */
 export function isWritableView(
   readable: AtscriptDbReadable<any>,

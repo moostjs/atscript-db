@@ -6,8 +6,8 @@ const BAREWORD = /^[\p{L}\p{N}_]+$/u;
 const KEYWORD = /^(?:AND|OR|NOT|NEAR)$/i;
 
 /**
- * Turns a user's `$search` text into a safe FTS5 MATCH expression (since
- * 0.1.150). FTS5 reads the raw text as a query language — `-2946`, `a AND`,
+ * Turns a user's `$search` text into a safe FTS5 MATCH expression. FTS5
+ * reads the raw text as a query language — `-2946`, `a AND`,
  * `title:x`, `(`, a stray `"` — and throws a syntax error on most of it.
  * Every term is therefore quoted (plain words are already safe barewords)
  * so no user text can raise one:
@@ -16,7 +16,7 @@ const KEYWORD = /^(?:AND|OR|NOT|NEAR)$/i;
  * - a bare word stays a word, and a trailing `*` keeps its prefix meaning
  *   (`quok*` finds `quokka`);
  * - words are AND-ed, as before — OR-ed when `match` is `"any"`
- *   (`@db.index.fulltext.match`, since 0.1.168);
+ *   (`@db.index.fulltext.match`);
  * - everything else — `AND` / `OR` / `NOT`, `-`, `+`, `^`, `NEAR(…)`,
  *   `column:`, parentheses — is plain text (the tokenizer drops punctuation).
  *
@@ -46,7 +46,7 @@ export function quoteFtsTerm(text: string, match?: "all" | "any"): string {
 const TOKENIZER_SPEC = /^[A-Za-z0-9_]+(?: +[A-Za-z0-9_]+)*$/;
 
 /**
- * Checks `ftsTokenizers` (since 0.1.175): every key a `@db.index.fulltext.language`
+ * Checks `ftsTokenizers`: every key a `@db.index.fulltext.language`
  * value, every tokenizer a plain spec (it is inlined into `CREATE VIRTUAL TABLE`).
  * Throws on the first bad entry.
  */
@@ -71,7 +71,7 @@ const FTS_PREFIX_MAX_LENGTH = 999;
 const FTS_PREFIX_MAX_COUNT = 31;
 
 /**
- * Checks `ftsPrefix` (since 0.1.175) and returns its canonical FTS5 `prefix`
+ * Checks `ftsPrefix` and returns its canonical FTS5 `prefix`
  * value — the distinct lengths ascending, space-separated (`"2 3"`) — or
  * `undefined` when unset or empty. Throws on anything but integers 1–999
  * (at most 31 distinct).
@@ -112,8 +112,8 @@ export function ftsPrefixMatch(createSql: string, spec: string | undefined): boo
 
 /**
  * The FTS5 `tokenize` option of a fulltext index: `configured` — the
- * `ftsTokenizers` entry of its `@db.index.fulltext.language` (since 0.1.175)
- * — else `english` adds the Porter stemmer (since 0.1.168); every other
+ * `ftsTokenizers` entry of its `@db.index.fulltext.language`
+ * — else `english` adds the Porter stemmer; every other
  * language — FTS5 ships no other stemmer — and no language keep FTS5's
  * default `unicode61` (`undefined`: no `tokenize` clause).
  */

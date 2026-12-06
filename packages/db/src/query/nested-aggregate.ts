@@ -26,7 +26,7 @@ import {
 } from "./buckets";
 
 /**
- * The controls an aggregate query takes (since 0.1.168). Any other `$`-key is
+ * The controls an aggregate query takes. Any other `$`-key is
  * rejected (`INVALID_QUERY`): an aggregate that ignored a control it does not
  * know would answer a different question than the one asked. `$with` is
  * accepted only empty.
@@ -51,8 +51,6 @@ export const AGGREGATE_CONTROLS: ReadonlySet<string> = new Set([
  * Rejects (`INVALID_QUERY`, `path` = the control) an aggregate control that is
  * not one of {@link AGGREGATE_CONTROLS}, and a non-empty `$with` (relations do
  * not load on grouped rows). `undefined` values are ignored.
- *
- * @since 0.1.168
  */
 export function checkAggregateControls(controls: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(controls)) {
@@ -79,8 +77,6 @@ function nestedIssues(issues: readonly QueryIssue[]): DbError {
  * `INVALID_QUERY`. Without `isNumericField` it answers the shape only — run
  * it so before the inner level's capability gate, and with `isNumericField`
  * (which must answer `undefined` for a field the request may not see) after.
- *
- * @since 0.1.168
  */
 export function resolveNestedOrThrow(
   controls: Record<string, unknown>,
@@ -102,8 +98,6 @@ export function resolveNestedOrThrow(
  * `number` / `integer` leaf with scalar storage — timestamps included (an
  * outer bucket reads them). A decimal is no number here (its values are
  * exact strings), nor is an encrypted field.
- *
- * @since 0.1.168
  */
 export function holdsNumbers(fd: TDbFieldMeta): boolean {
   if (fd.encrypted || isJsonValueField(fd)) return false;
@@ -122,8 +116,6 @@ export function metaIsNumericField(meta: TableMetadata): (field: string) => bool
  * The inner level of a two-level aggregate as a standalone grouped query —
  * the stage's own controls ({@link NESTED_STAGE_CONTROLS}), the query filter
  * and the root `$search` / `$index`, which narrow the rows it groups.
- *
- * @since 0.1.168
  */
 export function innerAggregateQuery(query: NestedAggregateQuery): AggregateQuery {
   const root = query.controls as unknown as Record<string, unknown>;
@@ -150,7 +142,7 @@ export interface TInnerColumnSource {
   /** The field whose values the column holds, when it holds one field's values. */
   fd?: TDbFieldMeta;
   /**
-   * What the column holds ({@link TAliasKind}, since 0.1.209): JS numbers (a
+   * What the column holds ({@link TAliasKind}): JS numbers (a
    * number field's values, a count, a sum or average of numbers, an
    * expression), a decimal's or long's text (such a key, a `min` / `max` /
    * `first` / `last` of one, a `sum` of one, an `avg` of one — a decimal),
@@ -166,8 +158,6 @@ export interface TInnerColumnSource {
 /**
  * Every inner column of a two-level aggregate by name: the plain `$groupBy`
  * keys, then the computed `$select` aliases (bucket labels included).
- *
- * @since 0.1.168
  */
 export function innerColumnSources(
   stage: Record<string, unknown>,
@@ -209,8 +199,6 @@ export function innerColumnSources(
  * inner column holding timestamps — a timestamp `$groupBy` key, or the `min`
  * / `max` / `first` / `last` of a timestamp field. The outer level is not
  * subject to strict (dimension / measure) mode.
- *
- * @since 0.1.168
  */
 export function checkOuterBucketSources(
   resolution: Extract<NestedResolution, { ok: true }>,

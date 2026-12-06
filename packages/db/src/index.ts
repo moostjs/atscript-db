@@ -4,10 +4,10 @@ export { DB_FULLTEXT_LANGUAGES, DB_FULLTEXT_MATCH_MODES } from "./shared/fulltex
 export { TableMetadata } from "./table/table-metadata";
 export { FieldMappingStrategy, DocumentFieldMapper } from "./strategies/field-mapping";
 export type { TReadControls } from "./strategies/field-mapping";
-// Exact kinds (`decimal`, `long`; since 0.1.209): canonical long text, value identity and order,
+// Exact kinds (`decimal`, `long`): canonical long text, value identity and order,
 // and the core's per-cell read / write steps (for adapters that decode engine objects);
-// `toDecimalString` (since 0.1.207): a decimal as read from storage → its decimal string;
-// `numericToNumber` (since 0.1.209): a `number` read as engine text / a bigint → a JS number
+// `toDecimalString`: a decimal as read from storage → its decimal string;
+// `numericToNumber`: a `number` read as engine text / a bigint → a JS number
 export {
   canonicalLong,
   compareExact,
@@ -92,7 +92,7 @@ export { getDbFieldOp, separateFieldOps, separateCas, reconcileCas } from "./ops
 export type { TFieldOps } from "./ops";
 export { isPlainObject, isEmptyObject, getPath, deletePath, stableJson } from "./shared/object";
 export { uniqueKeyTuple } from "./shared/keys";
-// ── Since 0.1.143 ────────────────────────────────────────────────────────────
+// ── Path ancestry, index-not-found messages ──────────────────────────────────
 export { selfOrAncestor } from "./shared/object";
 export {
   searchIndexNotFoundMessage,
@@ -100,7 +100,7 @@ export {
   geoIndexNotFoundMessage,
 } from "./shared/index-messages";
 
-// ── Since 0.1.150 ────────────────────────────────────────────────────────────
+// ── Search terms, fulltext indexes ───────────────────────────────────────────
 export {
   INTEGER_REGEX_OP,
   searchTermInteger,
@@ -108,34 +108,34 @@ export {
   describeFulltext,
   defaultFulltextIndex,
 } from "./shared/search-term";
-// ── Since 0.1.165 ────────────────────────────────────────────────────────────
+// ── Fulltext index resolution, `$with` nesting, union shape ──────────────────
 export { resolveFulltextIndex } from "./shared/search-term";
 export { nestDottedWith } from "./shared/with-nesting";
 export { soleUnionMember } from "./shared/union-shape";
-// ── Since 0.1.184 ────────────────────────────────────────────────────────────
+// ── Stored object type, search member kind ───────────────────────────────────
 export { storedObjectType } from "./shared/union-shape";
 export { searchMemberKind } from "./shared/search-fields";
 export type { TSearchMemberKind } from "./shared/search-fields";
 
 export type { DbResponse } from "./table/db-readable";
-// Since 0.1.207: the aggregate typing `aggregate()` checks a query and types its rows by (the db-client's too)
+// The aggregate typing `aggregate()` checks a query and types its rows by (the db-client's too)
 export type {
   AggregateCheck,
   AggregateControlsCheck,
   AggregateOwn,
   AggregateRows,
-  // Since 0.1.213: the controls `aggregate()` takes (uniqu's, and a grouped `$search` / `$index`)
+  // The controls `aggregate()` takes (uniqu's, and a grouped `$search` / `$index`)
   DbAggregateControls,
 } from "./query/aggregate-types";
 export { AtscriptDbTable } from "./table/db-table";
 export type { MutationFilter } from "./table/db-table";
 export { AtscriptDbView, isAtscriptDbView } from "./table/db-view";
-// Since 0.1.205: a managed view's entry type, a `@db.view.writable` view's own (read-only) fields
+// A managed view's entry type, a `@db.view.writable` view's own (read-only) fields
 export { viewEntryType, writableViewReadOnlyFields } from "./shared/view-entry";
-// Since 0.1.207: the inputs of a `@db.compute.host` field from its metadata value
+// The inputs of a `@db.compute.host` field from its metadata value
 export { hostComputeInputs } from "./query/host-select";
 export type { TViewColumnMapping, TViewJsonType } from "./table/db-view";
-// ── Since 0.1.153: view read pruning ─────────────────────────────────────────
+// ── View read pruning ────────────────────────────────────────────────────────
 export type { TViewReadPlan } from "./table/view-read-plan";
 export { queryReadColumns } from "./query/read-columns";
 export type { TReadColumnsKind } from "./query/read-columns";
@@ -163,7 +163,7 @@ export {
   assertExprTreeArity,
 } from "./query/query-tree";
 export { isViewType, tableNameOf } from "./rel/relation-helpers";
-// ── Since 0.1.141 ────────────────────────────────────────────────────────────
+// ── Alias targets, entity types, view plan and query tree types ──────────────
 export { aliasTargetOf } from "./shared/alias-target";
 export { isDbEntityType } from "./table/db-entity";
 export type {
@@ -176,7 +176,7 @@ export type {
   AtscriptExprNode,
   AtscriptOrderItem,
 } from "./query/query-tree";
-// ── Since 0.1.197: the `/meta` type (browser-safe, also `@atscript/db/meta`) ──
+// ── The `/meta` type (browser-safe, also `@atscript/db/meta`) ────────────────
 export {
   metaSerializeOptions,
   serializeMetaType,
@@ -252,7 +252,7 @@ export type {
   TJsonCopyTarget,
   TTableOptionDiff,
   TSyncColumnResult,
-  // Schema sync primitives (since 0.1.128)
+  // Schema sync primitives
   TPrimaryKeyChange,
   TExistingForeignKey,
   TReferencingForeignKey,
@@ -307,7 +307,7 @@ export type {
   TDbLockWait,
   TDbReadLock,
   TReadLockOptions,
-  // Since 0.1.213: the controls / query of a typed read (the db-client's `ReadControls` build on them)
+  // The controls / query of a typed read (the db-client's `ReadControls` build on them)
   DbReadControls,
   DbReadQuery,
   TDbIsolationLevel,
@@ -321,10 +321,10 @@ export { createFailureCollector, createChangeRecorder } from "./shared/failure-c
 export { walkFilter, isPrimitive, computeInsights } from "@uniqu/core";
 export type { FilterVisitor } from "@uniqu/core";
 
-// ── Relational filter predicates ($some / $none, since 0.1.147) ─────────────
+// ── Relational filter predicates ($some / $none) ─────────────
 export { isRelationOp, RELATION_OPS } from "@uniqu/core";
 // Text form of an arithmetic `$expr` (`"a*2 + b"` → node tree), for aggregate
-// `$select` entries built in code (since 0.1.168).
+// `$select` entries built in code.
 export { parseArith } from "@uniqu/core";
 export type { ArithExpr } from "@uniqu/core";
 export type { RelationOp } from "@uniqu/core";
@@ -347,7 +347,7 @@ export type {
   TRelationStaticFilter,
 } from "./query/relation-filter";
 
-// ── Query path guard + nullable typing (since 0.1.128) ──────────────────────
+// ── Query path guard + nullable typing ──────────────────────
 export {
   guardPath,
   guardPaths,
@@ -381,7 +381,7 @@ export type {
 } from "./query/query-guards";
 export { findAncestorInSet } from "./table/table-metadata";
 
-// ── Calendar buckets (since 0.1.132) ─────────────────────────────────────────
+// ── Calendar buckets ─────────────────────────────────────────
 export {
   normalizeComputedSelect,
   resolveCalendarBuckets,
@@ -391,7 +391,7 @@ export {
 } from "./query/buckets";
 export type { TResolvedBucket, TBucketFieldSource } from "./query/buckets";
 export { numericOperandProblem } from "./query/aggregate-expr";
-// ── Two-level aggregates, aggregate controls (since 0.1.168) ─────────────────
+// ── Two-level aggregates, aggregate controls ─────────────────
 export {
   AGGREGATE_CONTROLS,
   checkAggregateControls,

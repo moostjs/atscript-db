@@ -118,7 +118,6 @@ export function reachable(seeds: Iterable<string>, edges: Iterable<TDependencyEd
  * - Dependencies outside `nodes` are ignored.
  * - A dependency cycle is reported as `cycle` (the closed path, e.g.
  *   `["a", "b", "a"]`) and the order is undefined.
- * @since 0.1.141
  */
 export function stableTopo(
   nodes: Iterable<string>,

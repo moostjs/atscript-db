@@ -163,7 +163,7 @@ function mapBusy(error: unknown): unknown {
 /**
  * A statement's driver error as the `DbError` it means: `SQLITE_BUSY` →
  * {@link mapBusy}'s `LOCK_TIMEOUT`, an `integer overflow` (a `SUM()` of a
- * `long` beyond 64 bits, since 0.1.209) → the "Arithmetic overflow" 400.
+ * `long` beyond 64 bits) → the "Arithmetic overflow" 400.
  */
 function mapStatementError(error: unknown): unknown {
   return sqliteDialect.mapQueryError?.(error, false) ?? mapBusy(error);
@@ -218,7 +218,7 @@ function decodeFloat32Blob(value: unknown): unknown {
 }
 
 /**
- * A decimal to its `REAL` column (since 0.1.207): numeric text as its number
+ * A decimal to its `REAL` column: numeric text as its number
  * — the REAL SQLite stores for it — so a filter's text comparand compares by
  * value against a column without the `REAL` affinity too (an aggregation
  * view's `SUM`).
@@ -232,8 +232,8 @@ function decimalToReal(value: unknown): unknown {
 /**
  * A COMPUTED decimal — a `sum` / `avg` of a `REAL` decimal column — as its
  * text with 15 significant digits, the digits a double holds exactly, so the
- * sum of `0.1` and `0.2` reads `"0.3"`, not `"0.30000000000000004"` (since
- * 0.1.207); the number, or its text when the core read the column first. A
+ * sum of `0.1` and `0.2` reads `"0.3"`, not `"0.30000000000000004"`; the
+ * number, or its text when the core read the column first. A
  * stored decimal reads with every digit its double has.
  */
 function roundComputedDecimal(value: unknown): unknown {
@@ -246,7 +246,7 @@ function roundComputedDecimal(value: unknown): unknown {
 /**
  * The aliases of an aggregate level holding a computed decimal
  * ({@link roundComputedDecimal}): a `sum` / `avg` of a decimal, an `avg` of a
- * `long` (a `REAL`; since 0.1.209 — a long's `sum` is an exact INTEGER) and,
+ * `long` (a `REAL`; a long's `sum` is an exact INTEGER) and,
  * at the outer level of a two-level aggregate, a `min` / `max` / `first` /
  * `last` or group key over an inner one.
  */
@@ -343,7 +343,7 @@ export class SqliteAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Locking reads are accepted as a no-op (since 0.1.162): every transaction
+   * Locking reads are accepted as a no-op: every transaction
    * starts with `BEGIN IMMEDIATE`, which holds the database write lock, so
    * reads inside it are current and no other writer can run until it ends.
    */
@@ -351,7 +351,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     return true;
   }
 
-  /** Every level — a `BEGIN IMMEDIATE` transaction is serializable. @since 0.1.162 */
+  /** Every level — a `BEGIN IMMEDIATE` transaction is serializable. */
   override isolationLevels(): ReadonlySet<TDbIsolationLevel> {
     return ALL_ISOLATION_LEVELS;
   }
@@ -390,9 +390,9 @@ export class SqliteAdapter extends BaseDbAdapter {
   /** Open {@link _atomically} units of the current (synchronous) call. */
   private _unitDepth = 0;
   private readonly _txOptions: SqliteAdapterOptions;
-  /** `ftsTokenizers` — the FTS5 tokenizer per fulltext language (since 0.1.175). */
+  /** `ftsTokenizers` — the FTS5 tokenizer per fulltext language. */
   private readonly _ftsTokenizers: SqliteAdapterOptions["ftsTokenizers"];
-  /** `ftsPrefix` as the FTS5 `prefix` value (`"2 3"`), `undefined` when unset (since 0.1.175). */
+  /** `ftsPrefix` as the FTS5 `prefix` value (`"2 3"`), `undefined` when unset. */
   private readonly _ftsPrefix: string | undefined;
   /** Whether the driver has the calendar-bucket UDF — fixed at construction, when it is registered. */
   private readonly _hasBucketFn: boolean;
@@ -417,7 +417,7 @@ export class SqliteAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Whether a scanned field is a `long` (since 0.1.209) — the table's INTEGERs
+   * Whether a scanned field is a `long` — the table's INTEGERs
    * are then read as bigints ({@link _rowOpts}), so its `number` fields read
    * through a `fromStorage` ({@link formatValue}). Known before the
    * formatters are built; a superset of `longFields` (a long inside a JSON or
@@ -458,7 +458,7 @@ export class SqliteAdapter extends BaseDbAdapter {
   }
 
   /**
-   * A `$having` comparand of an exact-kind alias (since 0.1.209): a decimal
+   * A `$having` comparand of an exact-kind alias: a decimal
    * as its number (a `REAL`, like the column — an aggregate has no affinity,
    * so text never equals it), a long as a BigInt (an `INTEGER`; integer
    * text beyond int64 — a `sum` of longs may compare with one — as a decimal,
@@ -470,7 +470,7 @@ export class SqliteAdapter extends BaseDbAdapter {
   }
 
   /**
-   * A vector field (since 0.1.178): with sqlite-vec a Float32 BLOB
+   * A vector field: with sqlite-vec a Float32 BLOB
    * ({@link float32Blob}), the column type `typeMapper` gives it — the mapper
    * hands the formatter JSON text, converted when it holds an array of
    * numbers (anything else is stored as is); without sqlite-vec, JSON text.
@@ -486,11 +486,11 @@ export class SqliteAdapter extends BaseDbAdapter {
    * a field whose annotation was removed.
    *
    * A `decimal` column is a `REAL`: its numeric text is written and
-   * compared as the number ({@link decimalToReal}, since 0.1.207); an
+   * compared as the number ({@link decimalToReal}); an
    * aggregation view's `sum` / `avg` of one reads to 15 significant digits
    * ({@link roundComputedDecimal}).
    *
-   * A `long` column is an INTEGER (since 0.1.209): its canonical text is
+   * A `long` column is an INTEGER: its canonical text is
    * written and compared as a bigint ({@link longParam}) — exact, and by
    * value against a column without the INTEGER affinity too (a view's
    * `SUM`). On a table or view with a long, INTEGERs are read as bigints
@@ -595,7 +595,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     return { ...this._txOptions, logger: this.logger };
   }
 
-  /** Every adapter over this driver shares one transaction — and one gate (since 0.1.128). */
+  /** Every adapter over this driver shares one transaction — and one gate. */
   protected override _transactionOwner(): unknown {
     return this.driver;
   }
@@ -626,8 +626,8 @@ export class SqliteAdapter extends BaseDbAdapter {
   }
 
   /**
-   * The statement options of a row read or an insert of this table / view
-   * (since 0.1.209): {@link BIG_INTS} when it has a `long` column
+   * The statement options of a row read or an insert of this table / view:
+   * {@link BIG_INTS} when it has a `long` column
    * (`TableMetadata.longFields`) — its INTEGERs read exactly, as bigints
    * (the core reads a long as its text, a `number` through {@link formatValue}'s
    * `fromStorage`) — else none, so every other statement runs as before.
@@ -715,7 +715,7 @@ export class SqliteAdapter extends BaseDbAdapter {
   /**
    * The FROM source of a read of this adapter's table or view: a managed
    * view read that needs only some of its LEFT joins reads an inline,
-   * pruned definition (`viewReadSource`, since 0.1.153) — SQLite omits an
+   * pruned definition (`viewReadSource`) — SQLite omits an
    * unused LEFT JOIN only in a non-aggregate query, so a view's `COUNT(*)`
    * and aggregates otherwise probe every join. Off with `viewJoinPruning: false`.
    */
@@ -733,8 +733,6 @@ export class SqliteAdapter extends BaseDbAdapter {
   /**
    * Relational predicates (`$some` / `$none`) render as correlated
    * `[NOT] EXISTS` subqueries — in reads and in mutation filters alike.
-   *
-   * @since 0.1.147
    */
   override supportsRelationFilters(_mode: "read" | "write"): boolean {
     return true;
@@ -762,13 +760,11 @@ export class SqliteAdapter extends BaseDbAdapter {
     } catch (error: unknown) {
       if (error instanceof Error) {
         if (error.message.includes("FOREIGN KEY constraint failed")) {
-          // SQLite never names the failing key: probe the written row's keys
-          // (since 0.1.165; before, every FK field was reported).
+          // SQLite never names the failing key: probe the written row's keys.
           const columns = row ? this._probeFkViolation(row) : undefined;
           throw constraintViolation("FK_VIOLATION", columns ? { columns } : {}, error.message);
         }
-        // `UNIQUE constraint failed: t.a, t.b` — every column of the key
-        // (since 0.1.165; before, the capture kept `a,` of a compound key).
+        // `UNIQUE constraint failed: t.a, t.b` — every column of the key.
         const unique = error.message.match(/UNIQUE constraint failed:\s*(.+)$/);
         if (unique) {
           const columns = unique[1]!
@@ -1018,7 +1014,7 @@ export class SqliteAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Bounded writes (since 0.1.162) through an ordered, limited rowid subquery
+   * Bounded writes through an ordered, limited rowid subquery
    * (`rowid IN (SELECT rowid … ORDER BY … LIMIT n)`) — no
    * `SQLITE_ENABLE_UPDATE_DELETE_LIMIT` build needed.
    */
@@ -1080,7 +1076,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     const where = this._oneRowWhere(filter);
     const versionColumn = this._table.versionColumnPhysical;
     // Use UPDATE instead of DELETE+INSERT to avoid triggering CASCADE deletes.
-    // Full replace (since 0.1.128): every column is assigned — omitted ones
+    // Full replace: every column is assigned — omitted ones
     // become NULL — so the result matches the whole-row replace of the
     // document adapters instead of silently merging with the old row.
     const full = fillReplacePayload(
@@ -1430,7 +1426,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     });
   }
 
-  // ── Schema sync primitives (since 0.1.128) ─────────────────────────────
+  // ── Schema sync primitives ─────────────────────────────
 
   /**
    * Drops a group of mutually referencing tables with FK enforcement off for
@@ -1550,7 +1546,7 @@ export class SqliteAdapter extends BaseDbAdapter {
   }
 
   /**
-   * `PRAGMA table_xinfo` (since 0.1.141; `table_info` before): it lists
+   * `PRAGMA table_xinfo` (not `table_info`): it lists
    * generated columns too (`hidden` 2 = VIRTUAL, 3 = STORED — `table_info`
    * omits them, so a `@db.column.derived` column would be re-added on every
    * sync). A virtual table's hidden columns (`hidden` 1) are skipped.
@@ -1694,7 +1690,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     const controls = query.controls || {};
     const sorted = orderByList(sqliteDialect, controls.$sort, controls.$nulls, "t.");
     if (controls.$rank === false || (!plan.join && (sorted || plan.textFields === 0))) {
-      // Unranked (`$rank: false`, since 0.1.175), or a numeric branch (or no
+      // Unranked (`$rank: false`), or a numeric branch (or no
       // text members) with its own order: the predicate form through the
       // shared builder — `$sort`, else the primary key.
       const { sql, params } = buildSelect(
@@ -1835,7 +1831,7 @@ export class SqliteAdapter extends BaseDbAdapter {
    * The search restated as a standalone WHERE fragment: the FTS5 match
    * `rowid IN (SELECT rowid FROM "<table>__fts__<idx>" WHERE "<table>__fts__<idx>" MATCH ?)`
    * OR exact equality on each integer member when the whole term is a whole
-   * number (since 0.1.150).
+   * number.
    *
    * The external-content FTS5 tables this adapter creates carry
    * `content_rowid='rowid'`, so the virtual table's `rowid` IS the content
@@ -1947,7 +1943,7 @@ export class SqliteAdapter extends BaseDbAdapter {
   /**
    * The FTS5 settings adapter options give the index — its language's
    * `ftsTokenizers` entry and `ftsPrefix` (`"trigram; prefix=2 3"`) — part of
-   * the schema hash (since 0.1.175). `undefined` when neither is set.
+   * the schema hash. `undefined` when neither is set.
    */
   override fulltextEngineConfig(index: TDbIndex): string | undefined {
     const tokenizer = this._configuredFtsTokenizer(index);
@@ -1956,7 +1952,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     return tokenizer === undefined ? prefix : `${tokenizer}; ${prefix}`;
   }
 
-  /** The `ftsTokenizers` entry of the index's language (since 0.1.175). */
+  /** The `ftsTokenizers` entry of the index's language. */
   private _configuredFtsTokenizer(index: TDbIndex): string | undefined {
     return index.language === undefined ? undefined : this._ftsTokenizers?.[index.language];
   }
@@ -2008,7 +2004,7 @@ export class SqliteAdapter extends BaseDbAdapter {
         await apply({ name: ftsTable, action: "rebuild" }, ftsTable, () => {
           // before the drop: a missing tokenizer must not leave the index gone
           this._probeFtsTokenizer(index);
-          // one unit (since 0.1.178): a failed create keeps the old index
+          // one unit: a failed create keeps the old index
           this._atomically(() => {
             this._dropFtsTable(ftsTable);
             this._createFtsTable(tableName, ftsTable, index);
@@ -2021,7 +2017,7 @@ export class SqliteAdapter extends BaseDbAdapter {
 
   /**
    * Throws a clear error when SQLite lacks the index's configured tokenizer
-   * (since 0.1.175) — a tokenizer FTS5 does not ship (`snowball`, …) comes
+   * — a tokenizer FTS5 does not ship (`snowball`, …) comes
    * from an extension. Creates and drops a `temp` FTS5 table with it, so a
    * rebuild fails before it drops the live table.
    */
@@ -2055,7 +2051,7 @@ export class SqliteAdapter extends BaseDbAdapter {
 
   /**
    * Creates an FTS5 virtual table with sync triggers and rebuilds the index —
-   * all or nothing (since 0.1.178, see {@link _atomically}).
+   * all or nothing (see {@link _atomically}).
    */
   private _createFtsTable(tableName: string, ftsTable: string, index: TDbIndex): void {
     this._atomically(() => {
@@ -2099,7 +2095,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     });
   }
 
-  /** Drops an FTS5 virtual table and its sync triggers — all or nothing (since 0.1.178). */
+  /** Drops an FTS5 virtual table and its sync triggers — all or nothing. */
   private _dropFtsTable(ftsTable: string): void {
     this._atomically(() => {
       for (const suffix of ["__ai", "__ad", "__au"]) {
@@ -2112,7 +2108,7 @@ export class SqliteAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Runs the synchronous `fn` as one all-or-nothing unit (since 0.1.178) —
+   * Runs the synchronous `fn` as one all-or-nothing unit —
    * the FTS5 / vec0 shadow-table steps: a statement failing between a
    * `CREATE VIRTUAL TABLE` and its triggers left the table without them, and
    * the next sync, seeing the table, kept it: the index silently stopped
@@ -2587,7 +2583,7 @@ export class SqliteAdapter extends BaseDbAdapter {
       .filter(Boolean)
       .join(", ");
 
-    // All or nothing (since 0.1.178, see `_atomically`)
+    // All or nothing (see `_atomically`)
     this._atomically(() => {
       const createSql = `CREATE VIRTUAL TABLE IF NOT EXISTS "${esc(vecTable)}" USING vec0(${ddlCols})`;
       this._log(createSql);
@@ -2625,7 +2621,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     });
   }
 
-  /** Drops a vec0 virtual table and its sync triggers — all or nothing (since 0.1.178). */
+  /** Drops a vec0 virtual table and its sync triggers — all or nothing. */
   private _dropVecTable(vecTable: string): void {
     this._atomically(() => {
       for (const suffix of ["__ai", "__ad", "__au"]) {

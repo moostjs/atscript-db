@@ -93,7 +93,7 @@ interface TRemoteMongoIndex {
   unique?: boolean;
   /** Surfaced from listIndexes() so a plain→present-only change is migrated. */
   partialFilterExpression?: Record<string, unknown>;
-  /** Surfaced from listIndexes() so a collation change is migrated (since 0.1.151). */
+  /** Surfaced from listIndexes() so a collation change is migrated. */
   collation?: { locale?: string; strength?: number };
 }
 
@@ -669,7 +669,7 @@ export async function syncIndexesImpl(
         // listIndexes() reports the same { field: 1 } key, so the old index
         // would be silently kept and the new options never applied.
         const wantedCollation = indexCollation(host, local);
-        // A text index: its language (`@db.index.fulltext.language`, since 0.1.168)
+        // A text index: its language (`@db.index.fulltext.language`)
         const optionsMatch =
           local.type === "text"
             ? textLanguage(local.defaultLanguage) === textLanguage(remote.default_language)
@@ -866,7 +866,7 @@ export async function syncIndexesImpl(
 // ── Index comparison helpers ─────────────────────────────────────────────────
 
 /**
- * The collation a plain / unique index is built with (since 0.1.151): the
+ * The collation a plain / unique index is built with: the
  * one a query filtering its fields runs with (`mongoCollationOf` over the
  * fields' `@db.column.collate`), so collated queries can use it — `undefined`
  * (byte-wise) when no field is collated. A collated UNIQUE index enforces
@@ -939,8 +939,7 @@ function bsonPresentTypes(designType?: string): string | string[] {
     case "decimal":
     case "long":
       // The "number" alias matches int, long, double, and decimal: a decimal
-      // is a Decimal128, a long an Int64 (since 0.1.209 — in 0.1.207–0.1.208
-      // a decimal was stored as its text, and this was "string").
+      // is a Decimal128, a long an Int64.
       return "number";
     case "boolean":
       return "bool";

@@ -43,7 +43,7 @@ export interface TMongoSearchHost {
   getMongoSearchIndexes(): Map<string, TMongoIndex>;
   /**
    * Stored paths of the integer members of the given search index —
-   * matched by exact number next to the text match (since 0.1.150).
+   * matched by exact number next to the text match.
    */
   getNumericSearchKeys(index: TMongoIndex): readonly string[];
   getVectorThreshold(indexKey?: string): number | undefined;
@@ -77,7 +77,7 @@ function filterOptionsOf(host: TMongoSearchHost | TMongoGeoHost): TMongoFilterOp
  * Returns available search indexes as generic metadata for UI. Each index is
  * listed once, by its declared name; the text default (the index `search()`
  * answers with when none is named) carries `isDefault` and lists `DEFAULT` —
- * which also resolves — as an alias (since 0.1.165). Only an index without a
+ * which also resolves — as an alias. Only an index without a
  * name of its own (a dynamic Atlas mapping) is listed as `DEFAULT`. The vector
  * default is the first vector index.
  */
@@ -207,7 +207,7 @@ interface TSearchPlan {
 
 /**
  * The runner options of a text search: the plan's relevance order — none
- * under `$rank: false` (since 0.1.175), which orders by `_id` instead (an
+ * under `$rank: false`, which orders by `_id` instead (an
  * Atlas `$search` included).
  */
 function textRunOptions(plan: TSearchPlan, query: DbQuery): TSearchRunOptions {
@@ -225,10 +225,9 @@ const SCORE_FIELD = "__atscript_score";
 /**
  * Classic `$text` relevance order: the rows an integer member matched by
  * exact number first (`exact`: one `$eq` expression per member of a
- * whole-number search, since 0.1.186 — as the SQL adapters order them), then
- * `textScore` descending, `_id` breaking ties (since 0.1.165). The score is
- * dropped after `$skip` / `$limit`, so a row carries no score field (since
- * 0.1.185; before, rows carried `_score`).
+ * whole-number search — as the SQL adapters order them), then
+ * `textScore` descending, `_id` breaking ties. The score is
+ * dropped after `$skip` / `$limit`, so a row carries no score field.
  */
 function relevanceOrder(exact: Document[]): TSortStages {
   const text = { $meta: "textScore" };
@@ -243,7 +242,10 @@ function relevanceOrder(exact: Document[]): TSortStages {
     cleanup: { $project: { [SCORE_FIELD]: 0 } },
   };
 }
-/** The order of a search without a text rank (`$rank: false`, since 0.1.175; an integer-only index): the primary key. */
+/**
+ * The order of a search without a text rank (`$rank: false`, or an
+ * integer-only index): the primary key.
+ */
 const UNRANKED_ORDER: TSortStages = { stages: [{ $sort: { _id: 1 } }] };
 
 /** Vector search via $vectorSearch aggregation stage. */
@@ -754,7 +756,7 @@ const VECTOR_FILTER_OPS = new Set(["$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "
 
 /**
  * A value `$vectorSearch.filter` compares like `$match` (no `null`, arrays,
- * regexes): a `long`'s Int64 included (since 0.1.209); a `decimal`'s
+ * regexes): a `long`'s Int64 included; a `decimal`'s
  * `Decimal128` is no type the vector index filters on — such a condition
  * runs after the search.
  */
@@ -904,7 +906,7 @@ interface TSearchRunOptions {
   vector?: { threshold?: number };
   /**
    * The order without a `$sort`: relevance for a classic `$text` match, `_id`
-   * under `$rank: false` (since 0.1.175); none keeps the leading stage's order.
+   * under `$rank: false`; none keeps the leading stage's order.
    */
   defaultOrder?: TSortStages;
   /** The filter stages after the leading stage (default: the whole request filter). */
@@ -1042,7 +1044,7 @@ async function runSearchWithMeta(
 
 /**
  * A `$text` search with every word required (`@db.index.fulltext.match
- * "all"`, since 0.1.168): each word becomes a phrase — MongoDB AND-s phrases,
+ * "all"`): each word becomes a phrase — MongoDB AND-s phrases,
  * matching them as written (no stemming). A `"quoted phrase"` stays one phrase;
  * a word is split on non-letter, non-digit characters first.
  */

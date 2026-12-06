@@ -29,10 +29,8 @@ import { judgeRows, useVerdictReason, type TDisabledFn } from "./verdict";
 
 /**
  * The rows a `'rows'` action runs on, as the handler surface of
- * `@DbActionTarget()` / {@link useDbActionTarget} (since 0.1.147) — the same
+ * `@DbActionTarget()` / {@link useDbActionTarget} — the same
  * for an id target (`{ ids }`) and a query target (`{ query }`).
- *
- * @since 0.1.147
  */
 export interface TDbActionTarget<Row = Record<string, unknown>> {
   /** `"ids"` — the body listed identifiers; `"query"` — a query target. */
@@ -50,7 +48,7 @@ export interface TDbActionTarget<Row = Record<string, unknown>> {
   /**
    * Reports a row the handler could not process — listed in {@link summary}'s
    * `failed`; the first report of an identity stands. `reason` is the text to
-   * report, or (since 0.1.200) the error that failed the row: the entry then
+   * report, or the error that failed the row: the entry then
    * carries the `status`, `code` and message the request itself would be
    * answered with for that error — an `HttpError` its own status, body
    * `code` and message; a `DbError` its coded answer (`STORE_THROTTLED` 429,
@@ -73,13 +71,11 @@ export const dbActionTargetKey = key<TDbActionTarget>("atscript_db_action_target
 export const dbActionAbortedKey = key<TDbActionTargetSummary>("atscript_db_action_aborted");
 
 /**
- * The current `'rows'` action's {@link TDbActionTarget} (since 0.1.147).
+ * The current `'rows'` action's {@link TDbActionTarget}.
  * Available in the handler of every `'rows'` action — `@DbActionTarget()`
  * handlers process it batch by batch; `@DbActionIDs()` / `@DbActionRows()`
  * handlers read it for `summary()` (the ids `onDisabledRows: 'skip'`
  * dropped, with their reasons).
- *
- * @since 0.1.147
  */
 export function useDbActionTarget<Row = Record<string, unknown>>(
   ctx: EventContext = current(),
@@ -94,8 +90,8 @@ export function useDbActionTarget<Row = Record<string, unknown>>(
 }
 
 /**
- * Parameter decorator injecting the action's {@link TDbActionTarget}
- * (since 0.1.147). Makes the action `'rows'` level and switches its gate to
+ * Parameter decorator injecting the action's {@link TDbActionTarget}.
+ * Makes the action `'rows'` level and switches its gate to
  * batch mode: the handler iterates `target.batches()`, each batch gated on
  * its own (skip semantics — rows failing the gate are skipped and reported
  * in `summary()`, never rejected). Accepts `{ ids }` bodies, and `{ query }`
@@ -110,8 +106,6 @@ export function useDbActionTarget<Row = Record<string, unknown>>(
  *   return target.summary()
  * }
  * ```
- *
- * @since 0.1.147
  */
 export function DbActionTarget(): ParameterDecorator {
   return ApplyDecorators(
@@ -134,7 +128,7 @@ class TargetBase {
   constructor(
     readonly kind: "ids" | "query",
     readonly matched: number,
-    /** Every id a summary reports is the request's (`resolveRowIds`, since 0.1.148). */
+    /** Every id a summary reports is the request's (`resolveRowIds`). */
     protected readonly ctx: EventContext,
   ) {}
 
@@ -150,7 +144,7 @@ class TargetBase {
       this.failedKeys.add(k);
     }
     if (typeof reason === "string") this.failed.push({ id, reason });
-    // No reason given: the entry names the row only (as before 0.1.200).
+    // No reason given: the entry names the row only.
     else if (reason === undefined || reason === null) this.failed.push({ id });
     else this.failed.push({ id, ...this.failureOf(reason) });
   }

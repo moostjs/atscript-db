@@ -8,8 +8,6 @@ import { isNullExpr } from "./mongo-view-expr";
  * Prefix of the temporary fields a NULL-placement sort adds (one per placed
  * key: `__atscript_nulls_0`, `__atscript_nulls_1`, …). Reserved — a stored
  * field never carries it — and dropped before any row leaves the pipeline.
- *
- * @since 0.1.153
  */
 export const NULLS_FLAG_PREFIX = "__atscript_nulls_";
 

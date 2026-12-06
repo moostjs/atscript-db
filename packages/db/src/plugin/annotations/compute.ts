@@ -334,7 +334,7 @@ export const dbComputeAnnotations: TAnnotationsTree = {
   compute: {
     $self: new AnnotationSpec({
       description: annotationExample(
-        "Declares a **computed view column** (since 0.1.147): closed arithmetic over the view's own " +
+        "Declares a **computed view column**: closed arithmetic over the view's own " +
           "fields — dimensions, aggregates, first-row-join fields and other computed fields — " +
           "evaluated by the database, so the column sorts, filters and pages like any other.\n\n" +
           "Grammar: `+ - * /`, unary `-`, parentheses, numeric literals, `coalesce(a, b, …)`. " +
@@ -360,7 +360,7 @@ export const dbComputeAnnotations: TAnnotationsTree = {
     }),
     host: new AnnotationSpec({
       description: annotationExample(
-        "Declares a **host-computed view field** (since 0.1.205): the database has no column " +
+        "Declares a **host-computed view field**: the database has no column " +
           "for it — the host serving the view fills it after each read (a moost-db controller's " +
           "`computeHost(rows, ctx)`, a browser client, any runtime serving the model). Every " +
           "host of the view must compute it.\n\n" +

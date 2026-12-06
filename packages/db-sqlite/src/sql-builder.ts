@@ -33,7 +33,7 @@ import {
 export { sqlStringLiteral, defaultValueForType, defaultValueToSqlLiteral };
 
 /**
- * The generated-column clause of a `@db.column.derived` field (since 0.1.141):
+ * The generated-column clause of a `@db.column.derived` field:
  * `GENERATED ALWAYS AS (<json extraction>) VIRTUAL` — computed per read,
  * never stored, nullable (a missing or off-type leaf is NULL), no DEFAULT;
  * `COLLATE` may follow it. Shared by CREATE TABLE and ADD COLUMN.
@@ -194,7 +194,7 @@ export const sqliteDialect: SqlDialect = {
   // queries before this renders.
   calendarBucket: sqliteCalendarBucket,
   jsonExtract: sqliteJsonExtract,
-  // Schema sync's copy out of a JSON text column (since 0.1.155): `json_extract`
+  // Schema sync's copy out of a JSON text column: `json_extract`
   // gives scalars as SQL values and objects / arrays as JSON text; `->` gives
   // JSON text (`'null'` for JSON null).
   jsonExtractText: (quotedCol, path) => `json_extract(${quotedCol}, ${jsonDollarPath(path)})`,
@@ -204,21 +204,21 @@ export const sqliteDialect: SqlDialect = {
   castDouble: (expr: string) => `CAST(${expr} AS REAL)`,
   // A `first` / `last` of a decimal keeps its column's `REAL` affinity, so a
   // text comparand (`$having: { last: "5.01" }`, the stored value's text)
-  // compares by value, as on the column itself (since 0.1.207).
+  // compares by value, as on the column itself.
   anyValue: (expr, field) =>
     field?.designType === "decimal" ? `CAST(MIN(${expr}) AS REAL)` : `MIN(${expr})`,
   // `NULLS FIRST` / `NULLS LAST` — SQLite ≥ 3.30 (better-sqlite3 bundles a newer one).
   nullsPlacementSyntax: true,
-  // Conditional aggregates: `SUM(x) FILTER (WHERE "c")` — SQLite ≥ 3.30 (since 0.1.168)
+  // Conditional aggregates: `SUM(x) FILTER (WHERE "c")` — SQLite ≥ 3.30
   conditionalAggregate: "filter",
   // One distinct value per combination (no string concatenation, so no
   // separator can collide); `json_array` of a NULL is not NULL, so a row with
-  // any NULL column is left out explicitly (since 0.1.168).
+  // any NULL column is left out explicitly.
   countDistinctColumns: (columns) =>
     `COUNT(DISTINCT CASE WHEN ${columns.map((c) => `${c} IS NOT NULL`).join(" AND ")} THEN json_array(${columns.join(", ")}) END)`,
   createViewPrefix: "CREATE VIEW IF NOT EXISTS",
-  // `SUM()` of INTEGERs beyond 64 bits throws `integer overflow` (a `long` column, since
-  // 0.1.209) — the "Arithmetic overflow" 400 PostgreSQL and MySQL answer an overflow with
+  // `SUM()` of INTEGERs beyond 64 bits throws `integer overflow` (a `long` column) — the
+  // "Arithmetic overflow" 400 PostgreSQL and MySQL answer an overflow with
   mapQueryError(error: unknown) {
     return isIntegerOverflow(error) ? arithOverflowError() : undefined;
   },
@@ -405,7 +405,7 @@ export function sqliteTypeFromDesignType(designType: string): string {
     }
     case "boolean":
     case "long": {
-      // a `long` is a 64-bit INTEGER (since 0.1.209) — exact, read with bigints
+      // a `long` is a 64-bit INTEGER — exact, read with bigints
       return "INTEGER";
     }
     case "string": {
@@ -420,8 +420,7 @@ export function sqliteTypeFromDesignType(designType: string): string {
 
 /**
  * Whether a primary key of `designType` is an INTEGER (the rowid alias, and
- * `AUTOINCREMENT` with `@db.default.increment`): a `number` or — since
- * 0.1.209 — a `long`.
+ * `AUTOINCREMENT` with `@db.default.increment`): a `number` or a `long`.
  */
 export function isIntegerKeyType(designType: string): boolean {
   return designType === "number" || designType === "integer" || designType === "long";

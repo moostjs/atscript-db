@@ -85,7 +85,7 @@ export const dbIndexAnnotations: TAnnotationsTree = {
         validate(token, args, doc): TMessages {
           const field = annotationTarget(token, doc);
           if (!field) return [];
-          // `atscript__…` keys alias the declared names (since 0.1.165): a declared
+          // `atscript__…` keys alias the declared names: a declared
           // name with that prefix could shadow another index's key.
           const indexName = args[0]?.text;
           if (indexName?.startsWith("atscript__")) {

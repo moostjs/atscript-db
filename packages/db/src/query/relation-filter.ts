@@ -22,8 +22,6 @@ import { isFieldRef, translateQueryTree } from "./query-tree";
  * (physical names on every side, the inner filter translated by the related
  * table's own field mapper) before the adapter sees the filter — adapters
  * only render it.
- *
- * @since 0.1.147
  */
 
 /**
@@ -84,7 +82,7 @@ export interface ResolvedKeyRelationFilter extends TResolvedRelationFilterBase {
 }
 
 /**
- * A predicate on a `@db.rel.store` relation (since 0.1.196): no foreign key
+ * A predicate on a `@db.rel.store` relation: no foreign key
  * — the store correlates the rows by the navigation `nav`; no `pairs`.
  */
 export interface ResolvedStoreRelationFilter extends TResolvedRelationFilterBase {
@@ -102,7 +100,7 @@ export interface ResolvedStoreRelationFilter extends TResolvedRelationFilterBase
  *   key part);
  * - `via`: `pairs` is empty — `junction.toSource` correlates the junction
  *   with the source row, `junction.toTarget` with the target row;
- * - `store` (since 0.1.196): no `pairs` — the store correlates by `nav`.
+ * - `store`: no `pairs` — the store correlates by `nav`.
  *
  * `filter` is the inner filter on the TARGET (already translated by the
  * target's field mapper: renames, flattening, value formatters; nested
@@ -110,8 +108,6 @@ export interface ResolvedStoreRelationFilter extends TResolvedRelationFilterBase
  * relation's `@db.rel.filter`. `{}` matches every related row.
  *
  * `new ResolvedRelationFilter(init)` builds one; `instanceof` works too.
- *
- * @since 0.1.147
  */
 export type ResolvedRelationFilter = ResolvedKeyRelationFilter | ResolvedStoreRelationFilter;
 
@@ -327,8 +323,6 @@ const staticFilterCache = new WeakMap<TDbRelation, TRelationStaticFilter>();
  * `target`, the `@db.rel.via` junction's to `junction`. A single condition
  * that reads both sides (e.g. an `or` across them) or compares two fields is
  * rejected with `INVALID_QUERY` — `name` is the navigation field (error path).
- *
- * @since 0.1.147
  */
 export function relationStaticFilter(relation: TDbRelation, name = ""): TRelationStaticFilter {
   if (!relation.filter) return NO_STATIC_FILTER;

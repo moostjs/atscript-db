@@ -7,7 +7,6 @@
 /**
  * `Search index "<name>" not found`, or — without a name — the "no default
  * text index" message.
- * @since 0.1.143
  */
 export function searchIndexNotFoundMessage(indexName?: string): string {
   return indexName ? `Search index "${indexName}" not found` : "No search index available";
@@ -16,7 +15,6 @@ export function searchIndexNotFoundMessage(indexName?: string): string {
 /**
  * `Vector index "<name>" not found`, or — without a name — the "no vector
  * index" message.
- * @since 0.1.143
  */
 export function vectorIndexNotFoundMessage(indexName?: string): string {
   return indexName ? `Vector index "${indexName}" not found` : "No vector index available";
@@ -25,7 +23,6 @@ export function vectorIndexNotFoundMessage(indexName?: string): string {
 /**
  * `Geo index "<name>" not found on table "<table>"`, or — without a name —
  * the "table declares no geo index" message.
- * @since 0.1.143
  */
 export function geoIndexNotFoundMessage(tableName: string, indexName?: string): string {
   return indexName === undefined

@@ -21,8 +21,8 @@ export function sanitizeParams(params?: unknown[]): unknown[] {
  * Custom type-casting for mysql2 result columns to maintain cross-adapter consistency.
  *
  * - TIMESTAMP/DATETIME → epoch milliseconds (number) instead of Date objects
- * - DECIMAL/NEWDECIMAL → its exact text (since 0.1.209; a JS number before,
- *   which rounded past 15 significant digits), whatever a pool's
+ * - DECIMAL/NEWDECIMAL → its exact text (never a JS number, which rounds
+ *   past 15 significant digits), whatever a pool's
  *   `decimalNumbers`: a `decimal` field reads it as it is (`"12.50"` of a
  *   `DECIMAL(10,2)`), a `number` field stored as DECIMAL — and every
  *   aggregate alias / view column holding numbers — is converted by the
@@ -30,7 +30,7 @@ export function sanitizeParams(params?: unknown[]): unknown[] {
  * - BIGINT keeps mysql2's `supportBigNumbers` reading: a JS number when it
  *   is exact, its text beyond 2^53 — counts and ids stay numbers, a `long`
  *   is exact
- * - JSON → its text (since 0.1.155), as MariaDB's `LONGTEXT` JSON and SQLite
+ * - JSON → its text, as MariaDB's `LONGTEXT` JSON and SQLite
  *   return it: the relational mapper parses JSON text, so a JSON string value
  *   is not mistaken for JSON text. Done here as well as with `jsonStrings`:
  *   mysql2 caches compiled row parsers per process without keying them by
@@ -40,8 +40,8 @@ function atscriptTypeCast(field: any, next: () => any): any {
   if (field.type === "JSON") {
     // UTF-8 bytes: a table column reports charset 63, a view / expression
     // column the connection's (utf8mb4 by default; a non-UTF-8 pool `charset`
-    // has the server transcode it, still decoded as UTF-8 — as before, and as
-    // mysql2's own JSON path does). Bytes, not `string()`: it warns
+    // has the server transcode it, still decoded as UTF-8 — as mysql2's own
+    // JSON path does). Bytes, not `string()`: it warns
     // "interpreted as BINARY" whenever the encoding asked for equals the
     // reported one, which the typeCast field does not expose.
     const bytes: Buffer | null = field.buffer();
@@ -61,7 +61,7 @@ function atscriptTypeCast(field: any, next: () => any): any {
 }
 
 /**
- * The options of every query the driver runs (since 0.1.209): mysql2 takes
+ * The options of every query the driver runs: mysql2 takes
  * `typeCast` and `supportBigNumbers` per query over the pool's own, so a
  * pre-created pool reads rows as a pool the driver creates does — a DECIMAL
  * as its exact text, a BIGINT beyond 2^53 as its text (a `long` never
@@ -80,7 +80,7 @@ function queryOf(sql: string, params?: unknown[]): import("mysql2").QueryOptions
 export interface TMysql2DriverOptions {
   /**
    * Add `STRICT_TRANS_TABLES` to the session `sql_mode` of every new pool
-   * connection (default `true`, since 0.1.148). The server's own modes are
+   * connection (default `true`). The server's own modes are
    * kept — the mode is appended, never replaced. A non-strict server (Amazon
    * RDS defaults to `NO_ENGINE_SUBSTITUTION`) otherwise coerces a `NOT NULL`,
    * out-of-range or too-long value instead of failing the write. Pass `false`
@@ -144,12 +144,12 @@ function ensureStrict(pool: import("mysql2/promise").Pool): void {
  * ```
  *
  * Every new pool connection gets `STRICT_TRANS_TABLES` appended to its session
- * `sql_mode` (since 0.1.148); pass `{ strictMode: false }` as the second
+ * `sql_mode`; pass `{ strictMode: false }` as the second
  * argument to opt out. A pre-created `Pool` is covered too: connections it
  * opened earlier get the statement when they are first acquired through it.
  *
- * A pre-created `Pool` reads rows the driver's way too (since 0.1.209: the
- * `typeCast` and `supportBigNumbers` go with every query); keep its
+ * A pre-created `Pool` reads rows the driver's way too (the `typeCast` and
+ * `supportBigNumbers` go with every query); keep its
  * `bigNumberStrings` off, so counts and ids read as numbers.
  *
  * Requires `mysql2` to be installed:

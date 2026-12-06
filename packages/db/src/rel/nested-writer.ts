@@ -325,8 +325,8 @@ async function storedRowsByKey(
  * Whether `value` names the same `field` value of `table` as the `stored`
  * one: the same key, or strings the database compares equal (a
  * case-insensitive collation: `"ABC"` = `"abc"`) — the one rule of every
- * nested write that must name the row a stored key references (a TO patch,
- * and since 0.1.214 a TO replace, per key part). `table` undefined (no
+ * nested write that must name the row a stored key references (a TO patch
+ * and a TO replace, per key part). `table` undefined (no
  * writable table) → the same key only.
  */
 export async function sameStoredKey(
@@ -428,9 +428,8 @@ function nestedToObjects(
 /**
  * Refuses navigational data a write could not process — past the call's
  * `maxDepth` (or without a table resolver) it would be silently dropped:
- * `DEPTH_EXCEEDED` (a {@link DepthLimitExceededError}, HTTP 400 — since
- * 0.1.199; a plain `Error` before). A `@db.rel.store` navigation is skipped:
- * the validator refuses any value in it.
+ * `DEPTH_EXCEEDED` (a {@link DepthLimitExceededError}, HTTP 400). A
+ * `@db.rel.store` navigation is skipped: the validator refuses any value in it.
  */
 export function checkDepthOverflow(
   payloads: Array<Record<string, unknown>>,
@@ -945,7 +944,7 @@ function assertPkLinked(
 
 /**
  * The FROM / VIA nested writes of a batch, validated by
- * {@link planNestedFromVia} before the main write (since 0.1.143).
+ * {@link planNestedFromVia} before the main write.
  */
 export interface TNestedFromViaPlan {
   /**
@@ -959,8 +958,8 @@ export interface TNestedFromViaPlan {
 }
 
 /**
- * Validates the FROM and VIA nested writes of a batch BEFORE the main write
- * (since 0.1.143), so a rejected nested operation never leaves the main
+ * Validates the FROM and VIA nested writes of a batch BEFORE the main write,
+ * so a rejected nested operation never leaves the main
  * write applied — even on adapters whose transaction is a pass-through. One
  * read per relation for the whole batch; the entries are evaluated in memory
  * in apply order (`$replace` → `$update` → `$upsert`). `mode: "patch"`
@@ -970,7 +969,7 @@ export interface TNestedFromViaPlan {
  * - VIA: a keyed `$update` / `$upsert` target not linked to the parent →
  *   `CONFLICT`; a `$update` entry without the target PK → `NOT_FOUND`; an
  *   existing target a write links (PUT arrays, `$replace`, `$insert`) must be
- *   stored → else `FK_VIOLATION` (since 0.1.169).
+ *   stored → else `FK_VIOLATION`.
  *
  * The apply phases write the planned FROM children through filters
  * constrained to their parent (`{ pk, fk: parentPK }`), so a child
@@ -1055,7 +1054,7 @@ interface TNestedLevelSet {
 
 /**
  * A FROM relation linked by a `@db.writable.update` foreign key takes no
- * nested insert (since 0.1.213): linking the new child would set the key on
+ * nested insert: linking the new child would set the key on
  * create → `FIELD_NOT_WRITABLE` at the navigation, before any write, in both
  * `unwritable` modes — never an orphan child, never a refusal at a field the
  * caller did not send.
@@ -1303,8 +1302,8 @@ export interface TNestedToPatchPlan {
 }
 
 /**
- * Plans the TO relation patches of a batch BEFORE the main patch (since
- * 0.1.143). A nested TO object always patches the row the STORED foreign key
+ * Plans the TO relation patches of a batch BEFORE the main patch.
+ * A nested TO object always patches the row the STORED foreign key
  * references. `targets[i]` is item `i`'s stored row (at least its foreign-key
  * columns; `null` = missing) as the table pinned it inside the transaction;
  * omitted, each item's row is read here. Rejected with `INVALID_QUERY`
@@ -1422,7 +1421,7 @@ export async function applyPatchNestedTo(
     if (patches.length === 0) {
       continue;
     }
-    // The target's errors name the relation, as a FROM level's do (since 0.1.184)
+    // The target's errors name the relation, as a FROM level's do
     await wrapNestedError(plan.navField, () =>
       plan.targetTable.bulkUpdate(patches, { maxDepth, _depth: depth + 1 }),
     );
@@ -1618,8 +1617,8 @@ export async function batchPatchNestedVia(
           (viaEntryWrite("upsert", rec, targetPK) === "patch" ? toUpdate : toInsert).push(rec);
         }
 
-        // Keyed entries update targets already linked to this parent (since
-        // 0.1.143 an unlinked one is rejected by the plan — link it with `$insert`).
+        // Keyed entries update targets already linked to this parent (an
+        // unlinked one is rejected by the plan — link it with `$insert`).
         if (toUpdate.length > 0) {
           await targetTable.bulkUpdate(toUpdate, { maxDepth, _depth: depth + 1 });
         }
@@ -1707,7 +1706,7 @@ function keyFilter(
 
 /**
  * Nested `$update` entries are identified by the related table's primary key
- * only (since 0.1.143) — a unique key could name a row outside the relation.
+ * only — a unique key could name a row outside the relation.
  */
 function requireKeys(
   entries: unknown[],
@@ -1808,7 +1807,7 @@ async function checkFromOwnership(
 /**
  * VIA half of {@link planNestedFromVia}: ONE junction read for every keyed
  * `$update` / `$upsert` target of the batch; a target not currently linked
- * to its parent → `CONFLICT` (since 0.1.143) — whether or not the target
+ * to its parent → `CONFLICT` — whether or not the target
  * exists. Linking an existing target is `$insert`'s job.
  */
 async function checkViaLinks(
@@ -2025,7 +2024,7 @@ async function storedChildren(
 
 /**
  * The current (keyed) children of several parents in ONE read — what
- * {@link fromReplace} reads per parent, grouped by parent key (since 0.1.151).
+ * {@link fromReplace} reads per parent, grouped by parent key.
  * The writes stay per parent and in order; only this read is shared, which is
  * safe because each parent's writes are pinned to its own children (the
  * foreign key is filtered on and never SET) and no child entry of the batch

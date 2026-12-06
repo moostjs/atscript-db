@@ -25,8 +25,7 @@ export interface WithOptimisticRetryOptions {
  *
  * A mutator that returns `undefined` or an empty object `{}` aborts without
  * writing: the helper resolves `{ matchedCount: 1, modifiedCount: 0 }` and the
- * version does not move (since 0.1.128 — previously `{}` reported a fabricated
- * match as well, but through the empty-patch short-circuit).
+ * version does not move.
  *
  * The filter (typically the primary key) is threaded into the update payload
  * so the table layer can extract the row identity. If `mutator` returns
@@ -81,7 +80,7 @@ export async function withOptimisticRetry<TRow extends Record<string, unknown>>(
     lastSeenVersion = row[versionColumn] as TDbVersion;
     const patch = await mutator(row);
 
-    // Explicit no-write (since 0.1.128): a mutator returning `undefined` or `{}`
+    // Explicit no-write: a mutator returning `undefined` or `{}`
     // decided there is nothing to change. Nothing is written and nothing bumps
     // — a no-op must not invalidate every other reader's version. The row was
     // just read by `findOne`, so `matchedCount: 1` is honest. Callers who want

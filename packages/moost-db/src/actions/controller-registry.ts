@@ -37,7 +37,7 @@ export function isAsValueHelpControllerSubclass(ctor: Function): boolean {
   return hasBrand(ctor, VALUE_HELP_BRAND);
 }
 
-/** The error every `@DbAction*` on a value-help controller fails with (since 0.1.143). */
+/** The error every `@DbAction*` on a value-help controller fails with. */
 export function valueHelpActionError(ctorName: string, actions: readonly string[]): Error {
   return new Error(
     `${WARN_PREFIX} ${ctorName} is a value-help controller — @DbAction / @DbActions are not supported ` +
@@ -49,7 +49,7 @@ export function valueHelpActionError(ctorName: string, actions: readonly string[
 const checkedValueHelp = new WeakSet<Function>();
 
 /**
- * Bind-time check for value-help controllers (since 0.1.143): throws when the
+ * Bind-time check for value-help controllers: throws when the
  * class — or anything it inherits — carries `@DbAction` / `@DbActions*`
  * metadata. The decorators throw on their own when applied to a value-help
  * subclass directly; this catches actions inherited from a non-value-help

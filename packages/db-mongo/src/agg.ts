@@ -39,7 +39,7 @@ import { exprToMongo, orNull, whereToExpr } from "./lib/mongo-view-expr";
  * `undefined`. Its comparands arrive in storage form: a decimal / long
  * field's a `Decimal128` / `Long` (the field's formatter), an exact inner
  * column's at the outer level of a two-level aggregate a `Decimal128` (the
- * core's `exactComparand`, since 0.1.209).
+ * core's `exactComparand`).
  */
 function conditionOf(where: unknown): Document | undefined {
   return where === undefined ? undefined : whereToExpr(where as FilterExpr);
@@ -48,7 +48,7 @@ function conditionOf(where: unknown): Document | undefined {
 /**
  * Maps an AggregateExpr to its MongoDB `$group` accumulator (see
  * `buildAccumulator`), restricted to the rows `where` matches. A field list
- * (since 0.1.168) is `countDistinct`'s only.
+ * is `countDistinct`'s only.
  */
 function toAccumulator(
   expr: AggregateExpr,
@@ -77,7 +77,7 @@ const asDouble = (path: string): Document => ({ $toDouble: `$${path}` });
 /**
  * The operand a single-field aggregate reads: `"*"` for `count(*)`, the field
  * path — for a `sum` / `avg` of a `decimal` or `long` field read as a
- * `Decimal128` ({@link asDecimal}; longs since 0.1.209): exact. A `min` /
+ * `Decimal128` ({@link asDecimal}): exact. A `min` /
  * `max` / `first` / `last` reads the stored `Decimal128` / `Long`, ordered by
  * value. The core reads the result back as the alias kind's text.
  */
@@ -172,8 +172,8 @@ export function bucketExpression(b: TResolvedBucket): Document {
 
 /**
  * The stages yielding the rows a grouped level aggregates: `[search →]
- * $match(filter)` — or, for a two-level aggregate (`controls.$from`, since
- * 0.1.168), those followed by the INNER level's grouped stages, whose
+ * $match(filter)` — or, for a two-level aggregate (`controls.$from`), those
+ * followed by the INNER level's grouped stages, whose
  * projected documents (every inner column: `$groupBy` keys at their paths,
  * computed aliases at the top) are the outer level's rows.
  *
@@ -187,7 +187,7 @@ function sourceStages(
   searchStage: Document | undefined,
   filterOptions: TMongoFilterOptions | undefined,
 ): Document[] {
-  // Relational predicates (since 0.1.147) add their `$lookup`s here, before `$group`.
+  // Relational predicates add their `$lookup`s here, before `$group`.
   const filterStages = mongoFilterStages(query.filter, filterOptions);
   const rows = searchStage ? [searchStage, ...filterStages] : filterStages;
   const inner = query.controls?.$from;
@@ -255,8 +255,8 @@ function buildGroupedStages(
 
   // `first` / `last`: order the rows BEFORE grouping (the portable `$sort` +
   // `$first` / `$last`, MongoDB 3.6+); BSON order puts null / missing first,
-  // like the SQL adapters, unless a key places NULL (`nulls`, since 0.1.153 —
-  // `$last` reads the same forward order). The key list ends with the primary key.
+  // like the SQL adapters, unless a key places NULL (`nulls` — `$last` reads
+  // the same forward order). The key list ends with the primary key.
   const firstLast = controls.$select?.firstLast ?? [];
   const rowOrder = controls.$select?.rowOrder ?? [];
   if (firstLast.length > 0 && rowOrder.length > 0) {
@@ -317,7 +317,7 @@ function buildGroupedStages(
  * Builds a full MongoDB aggregation pipeline for GROUP BY queries.
  *
  * Pipeline: [search →] $match → $group → $project → $match(having) → $sort →
- * $skip → $limit. A two-level aggregate (`controls.$from`, since 0.1.168)
+ * $skip → $limit. A two-level aggregate (`controls.$from`)
  * runs the inner level's `$group` → `$project` → `$match(having)` first; the
  * outer stages group its documents (no filter, no search of their own).
  *
@@ -428,7 +428,7 @@ export function emptyGroupStages(
  * `allowDiskUse` for a pipeline that sorts before it groups (`first` / `last`
  * order every matching row by `$rowOrder` first, which may exceed the
  * in-memory sort limit), and for a two-level aggregate (two `$group` stages:
- * the outer one groups every inner group, since 0.1.168); `undefined`
+ * the outer one groups every inner group); `undefined`
  * otherwise.
  */
 export function aggregateOptions(pipeline: Document[]): { allowDiskUse: true } | undefined {

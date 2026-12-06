@@ -50,7 +50,7 @@ export const SOURCE_VALUE_FNS: ReadonlySet<string> = new Set(["min", "max", "fir
 
 /**
  * What a computed alias — or an inner column of a two-level aggregate —
- * holds (since 0.1.209): JS numbers, the exact kinds' text (`decimal`,
+ * holds: JS numbers, the exact kinds' text (`decimal`,
  * `long`), or booleans. Reads coerce an alias to its kind
  * (`coerceAliasValues`); a `$having` comparand of a `number` alias is a
  * number, one of an exact-kind alias the kind's text (then the adapter's
@@ -62,7 +62,6 @@ export type TAliasKind = "number" | "decimal" | "long" | "boolean";
  * The {@link TAliasKind} of `fd`'s values: a `number` (timestamps included),
  * a `decimal`, a `long` or a `boolean` field; `undefined` for any other
  * (text, JSON, an encrypted field — its column holds ciphertext).
- * @since 0.1.209
  */
 export function fieldKind(fd: TDbFieldMeta | undefined): TAliasKind | undefined {
   switch (fd?.designType) {
@@ -84,7 +83,7 @@ export function fieldKind(fd: TDbFieldMeta | undefined): TAliasKind | undefined 
 /**
  * The {@link TAliasKind} of one `$select` entry, `kindOf` naming what a
  * source field (or inner column) holds — the one rule for reads and
- * `$having` (since 0.1.209):
+ * `$having`:
  * - `count`, `countDistinct`, an aggregate over an expression and a
  *   group-level expression → `number`;
  * - `min` / `max` / `first` / `last` → the source's kind;
@@ -121,7 +120,6 @@ export function aliasKind(
 /**
  * The computed `$select` aliases by {@link aliasKind} (entries of no kind are
  * left out) — reads coerce them, `$having` converts their comparands.
- * @since 0.1.209
  */
 export function aliasKinds(
   select: unknown,
@@ -142,7 +140,6 @@ export function aliasKinds(
  * source of a {@link SOURCE_VALUE_FNS} entry, or of a `sum` / `avg` over an
  * exact kind (its value is that kind's text) — by `fdOf`; `undefined` for a
  * count, a number's sum or average, a field list or an expression.
- * @since 0.1.209
  */
 export function aliasSourceField(
   item: unknown,
@@ -193,9 +190,7 @@ export const BASE_AGGREGATE_FNS: ReadonlySet<TDbAggregateFn> = new Set<TDbAggreg
 
 /**
  * Every aggregate function — what an adapter that renders them all returns
- * from `aggregateFns()` (`first` / `last` since 0.1.148).
- *
- * @since 0.1.136
+ * from `aggregateFns()`.
  */
 export const ALL_AGGREGATE_FNS: ReadonlySet<TDbAggregateFn> = new Set(SUPPORTED_AGGREGATE_FNS);
 

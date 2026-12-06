@@ -31,7 +31,6 @@ export interface TRefArgumentOptions {
    * `refFilter` completes with (`lsp-scopes`), so a diagnostic and the
    * completion list never disagree. A `@db.alias` declaration it rejects
    * gets the alias-specific message.
-   * @since 0.1.141
    */
   accept?: (decl: SemanticNode) => boolean;
   /** What {@link accept} demands, for the diagnostic: `Type 'X' <expected>`. */
@@ -43,7 +42,7 @@ export function isDbSourceDecl(node: SemanticNode): boolean {
   return DB_ENTITY_ANNOTATIONS.some((name) => node.countAnnotations(name) > 0);
 }
 
-/** Whether a declaration node is a `@db.alias` type. @since 0.1.141 */
+/** Whether a declaration node is a `@db.alias` type. */
 export function isAliasDecl(node: SemanticNode): boolean {
   return node.countAnnotations("db.alias") > 0;
 }
@@ -106,7 +105,6 @@ export function validateRefArgument(
  * The declaration a view source name stands for: the named table / view, or
  * — for a `@db.alias` type — the aliased table / view. `undefined` when the
  * name does not resolve (unknown, or an import that is not loaded yet).
- * @since 0.1.141
  */
 function resolveViewSourceDecl(
   name: string,
@@ -129,7 +127,6 @@ function resolveViewSourceDecl(
  * the view back to itself (`["A", "B", "A"]`), or `undefined`. Walks
  * `@db.view.for` / `@db.view.joins` of the referenced declarations across
  * documents; `@db.alias` sources resolve to their target.
- * @since 0.1.141
  */
 export function findViewCycle(owner: SemanticNode, doc: AtscriptDoc): string[] | undefined {
   const start = owner.id;
@@ -168,7 +165,7 @@ export interface TFKFieldMatch {
 
 /**
  * The chain reference (`User.id`) an `@db.rel.FK` field's type names, else
- * `undefined`. `User.id | null` names it too (since 0.1.165) — the same
+ * `undefined`. `User.id | null` names it too — the same
  * optional foreign key as `field?: User.id`; any other union does not.
  */
 export function fkChainRef(def: SemanticNode | undefined): SemanticRefNode | undefined {
@@ -187,7 +184,7 @@ export function fkChainRef(def: SemanticNode | undefined): SemanticRefNode | und
 /**
  * Find all `@db.rel.FK` fields on a type that reference `targetTypeName`.
  * Inherited fields included ({@link getTypeFields}) — also when `iface` is
- * the structure an interface with `extends` declares (since 0.1.192).
+ * the structure an interface with `extends` declares.
  */
 export function findFKFieldsPointingTo(
   doc: AtscriptDoc,
@@ -261,7 +258,6 @@ export function joinTargets(joins: readonly TAnnotationTokens[]): string[] {
  * The targets of the `@db.view.joins` declared before `join` among the
  * view's `joins` ({@link viewJoins}) — what a chained join condition may
  * reference besides its target and the entry.
- * @since 0.1.141
  */
 export function earlierJoinTargets(
   joins: readonly TAnnotationTokens[],
@@ -293,7 +289,6 @@ export function hasAnyViewAnnotation(node: SemanticNode): boolean {
  * Every field ref of a backtick argument — a predicate (`queryNode`), an
  * arithmetic expression (`exprNode`) or an ordering (`orderNode`) — in source
  * order. `[]` when the argument did not parse.
- * @since 0.1.147
  */
 function backtickFieldRefs(token: Token): SemanticQueryFieldRefNode[] {
   if (token.queryNode) {
@@ -368,7 +363,6 @@ export function validateQueryScope(
 /**
  * Calls `fn` for every field reference of a query expression — both operands
  * of a field-to-field comparison included.
- * @since 0.1.141
  */
 export function forEachFieldRef(
   expr: SemanticQueryExprNode,

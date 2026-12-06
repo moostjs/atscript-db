@@ -33,7 +33,7 @@ const dbErrorCodeToStatus: Record<string, number> = {
   LOCK_NOT_SUPPORTED: 501,
   ISOLATION_NOT_SUPPORTED: 501,
   // The store behind the adapter failed, timed out or throttled the call
-  // (since 0.1.197) — gateway answers: the fault lies upstream of this
+  // — gateway answers: the fault lies upstream of this
   // server. A throttled call may name its wait in `params.retryAfter`.
   STORE_FAILED: 502,
   STORE_TIMEOUT: 504,
@@ -45,15 +45,14 @@ const dbErrorCodeToStatus: Record<string, number> = {
  * translator never receives the bare English sentence (see {@link dbErrorToHttp}).
  */
 const ENTRY_CODE_FALLBACK: ReadonlySet<string> = new Set([
-  "INVALID_QUERY", // since 0.1.175
-  // since 0.1.196 — answered the default 400: the request can avoid what the
-  // adapter cannot perform
+  "INVALID_QUERY",
+  // Answered the default 400: the request can avoid what the adapter cannot
+  // perform
   "NOT_SUPPORTED",
-  // since 0.1.197
   "STORE_FAILED",
   "STORE_TIMEOUT",
   "STORE_THROTTLED",
-  // since 0.1.213 — a field-level 400 like a validation error: each entry
+  // A field-level 400 like a validation error: each entry
   // names its field (`path`, `params.field`) and the write (`params.write`)
   "FIELD_NOT_WRITABLE",
 ]);
@@ -62,11 +61,11 @@ const ENTRY_CODE_FALLBACK: ReadonlySet<string> = new Set([
  * The HTTP answer of a `DbError` — what a request gets when the core throws it.
  * A permission layer answering "like the core would" builds the same `DbError`
  * and returns this, so the two answers cannot drift apart. Pure: the
- * `Retry-After` header of a `STORE_THROTTLED` 429 (since 0.1.197) is set by
+ * `Retry-After` header of a `STORE_THROTTLED` 429 is set by
  * the validation interceptor, not here.
  */
 export function dbErrorToHttp(error: DbError): HttpError {
-  // The engine text an entry keeps in `details` stays server-side (since 0.1.165).
+  // The engine text an entry keeps in `details` stays server-side.
   const fallback = ENTRY_CODE_FALLBACK.has(error.code) ? error.code : undefined;
   const errors = error.errors.map(({ path, message, code = fallback, params }) => ({
     path,
@@ -77,8 +76,7 @@ export function dbErrorToHttp(error: DbError): HttpError {
   // A nested `withTransaction` that fails its `join` check is a fault of the
   // server's code (the outermost call opened the transaction at another level,
   // or at none) — no request can fix it, although the core codes the error
-  // `INVALID_QUERY`. Answered 500 under the entry's code (since 0.1.179; 400
-  // `INVALID_QUERY` before).
+  // `INVALID_QUERY`. Answered 500 under the entry's code.
   const [first] = errors;
   if (error.code === "INVALID_QUERY" && first?.code === "ISOLATION_MISMATCH") {
     return errorEnvelope(500, error.message, errors, first.code, first.params);

@@ -1,7 +1,7 @@
 import type { WithRelation } from "@uniqu/core";
 
 /**
- * Rewrites dotted `$with` names into nesting (since 0.1.165):
+ * Rewrites dotted `$with` names into nesting:
  * `{ name: "a.b", filter, controls }` becomes
  * `{ name: "a", controls: { $with: [{ name: "b", filter, controls }] } }`,
  * at every depth. Entries naming the same relation at one level are merged

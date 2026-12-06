@@ -34,7 +34,7 @@ export interface DbValidationContext {
   flatMap?: Map<string, TAtscriptAnnotatedType>;
   /**
    * The write picks its rows by a filter, not by the payload's primary key
-   * (`replaceMany(filter, data)`, since 0.1.162): a missing top-level
+   * (`replaceMany(filter, data)`): a missing top-level
    * `@meta.id` is accepted in `replace` mode.
    */
   keyless?: boolean;
@@ -44,14 +44,14 @@ export interface DbValidationContext {
    * Depth-limit enforcement: `@db.depth.limit N` — a nested level reached
    * through more than `N` unbroken levels is refused. A `@db.rel.from` nav is
    * a level; a `@db.rel.via` nav is one when its entries create or change a
-   * target row (since 0.1.199 — an entry that only links an existing row by
+   * target row (an entry that only links an existing row by
    * its key is not, see `viaEntryWrite`). Set only on the root write call;
    * nested re-entries leave it unset so the root's check isn't repeated.
    */
   depthLimit?: number;
   /**
    * The primary key of the table a `@db.rel.via` nav field leads to — what
-   * the depth gate tells a link-by-key entry by (since 0.1.199). Set with
+   * the depth gate tells a link-by-key entry by. Set with
    * {@link depthLimit}; without it every VIA entry counts as writing a row.
    */
   viaTargetKeys?: (nav: TAtscriptAnnotatedType) => readonly string[] | undefined;
@@ -70,7 +70,7 @@ export interface ValidationContext {
  *
  * This is the client-side equivalent of the server's `TableMetadata.build()`,
  * without any adapter-specific processing (physical columns, index resolution, etc.).
- * Like it, the flatten stops at navigation properties (since 0.1.198): a nav
+ * Like it, the flatten stops at navigation properties: a nav
  * field is listed, its target's paths are not.
  *
  * @param type - A deserialized annotated type (from `deserializeAnnotatedType(meta.type)`).
@@ -114,7 +114,7 @@ function navTargetTable(def: TAtscriptAnnotatedType | undefined): TPathTable | u
 }
 
 /**
- * The table a patch path belongs to (since 0.1.198): its maps and the path
+ * The table a patch path belongs to: its maps and the path
  * relative to it. A table's flatten stops at its navigation properties, so a
  * path below one is read in the table the nearest nav ancestor leads to (hop
  * by hop: that table's own navs next); any other path in the root's
@@ -343,7 +343,7 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
     }
 
     // ── Insert: a `@db.writable.update` field is never required nor validated ─
-    // (since 0.1.213) — its value is the insert's gate's: dropped or refused
+    // — its value is the insert's gate's: dropped or refused
     // before validation (a nested row's by its own table, after this
     // validation of the whole tree).
     if (dbCtx.mode === "insert" && !writableIn(def.metadata, "insert")) {
@@ -371,19 +371,19 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
       );
       const has = (key: keyof AtscriptMetadata) =>
         defaulted && (meta.has(key) || baseMeta?.has(key) === true);
-      // Server-managed fields: defaulted columns (`@db.default.store`, since
-      // 0.1.196: filled by the store, never by the SDK), the OCC version column
+      // Server-managed fields: defaulted columns (`@db.default.store`: filled
+      // by the store, never by the SDK), the OCC version column
       // (adapter-initialised to 0 on insert, auto-bumped on every write),
       // derived columns (computed from the row; a payload value is dropped),
       // a view's `@db.compute` columns (a write through a `@db.view.writable`
-      // view drops them — db-client validates against the served view, since
-      // 0.1.205) and, in a replace, `@db.onUpdate.now` columns (set by the write),
+      // view drops them — db-client validates against the served view) and,
+      // in a replace, `@db.onUpdate.now` columns (set by the write),
       // `@db.onUpdate.inc` counters (0 on insert, incremented by the write) —
       // single source of truth for both the server validators and db-client.
       // The two `onUpdate` keys stay explicit (not `isServerStampedOnUpdate`):
       // `.now` is server-managed only in a replace and honours the defaulted /
       // union-base lookup, `.inc` always and on the prop's own metadata. A
-      // `@db.writable.create` field (since 0.1.213) is never required by a
+      // `@db.writable.create` field is never required by a
       // replace: the stored value is kept.
       const serverManaged =
         isDefaultedOnInsert({ has }) ||
@@ -602,11 +602,11 @@ function handleNavField(
   // VIA items can be references (ID only) or new objects — validated by
   // their own table. Where the depth gate counts this level, the entries that
   // write a row are validated here as rows, like FROM children: the levels
-  // below them are counted too (since 0.1.199). Link-only entries are not.
+  // below them are counted too. Link-only entries are not.
   if (isVia) {
     if (def.type.kind !== "array") return true;
     // Only an array is written: anything else is validated as the array it
-    // must be (`TYPE_ARRAY`), never dropped (since 0.1.199).
+    // must be (`TYPE_ARRAY`), never dropped.
     if (!Array.isArray(value)) return undefined;
     if (depth === undefined) return true;
     const element = (def.type as TAtscriptTypeArray).of;

@@ -10,7 +10,7 @@ export function isNavRelation(type: TAtscriptAnnotatedType): boolean {
 }
 
 /**
- * The `stopAt` of a table's `flattenAnnotatedType` (since 0.1.198): a
+ * The `stopAt` of a table's `flattenAnnotatedType`: a
  * navigation property is listed, nothing below it — the target's paths
  * belong to the target table.
  */

@@ -10,8 +10,6 @@ const KEY = "db.http.path";
 /**
  * Normalizes a controller prefix into a public path: one leading slash, no
  * empty segments, no trailing slash.
- *
- * @since 0.1.150
  */
 export function normalizeHttpPath(prefix: string): string {
   return `/${prefix.split("/").filter(Boolean).join("/")}`;
@@ -180,8 +178,8 @@ function buildScope(app: Moost, s: TAppState): THttpPathScope {
       parametric: isParametricPath(path),
     };
     addMount(mounts, model, mount);
-    // A `@db.view.writable` view's controller serves its table's rows too
-    // (since 0.1.205): its route is also a read-model mount of the table, for
+    // A `@db.view.writable` view's controller serves its table's rows too:
+    // its route is also a read-model mount of the table, for
     // value help into the table (an FK picker, another table's `$with`).
     if (model.metadata.has("db.view.writable")) {
       const entry = viewEntryType(model);

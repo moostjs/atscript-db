@@ -20,7 +20,6 @@ function resolveTypeRef(value: unknown): TAtscriptAnnotatedType | undefined {
 /**
  * The table / view a `@db.alias` type stands for, or `undefined` when `type`
  * is not an alias.
- * @since 0.1.141
  */
 export function aliasTargetOf(
   type: TAtscriptAnnotatedType | undefined,

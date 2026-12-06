@@ -14,7 +14,6 @@ import { buildViewPipeline } from "./mongo-view-pipeline";
  * A pruned read of a managed view: the view's own pipeline without the
  * `$lookup` + `$unwind` of the joins the read does not need, run on the
  * entry collection (`entry`), followed by the read's own stages.
- * @since 0.1.153
  */
 export interface TMongoViewRead {
   /** The entry collection the pipeline runs on. */

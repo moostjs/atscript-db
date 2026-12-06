@@ -14,7 +14,7 @@ export interface TExprAggregate {
   /** The distinct physical columns the expression reads. */
   names: readonly string[];
   /**
-   * Conditional aggregate (`$where`, since 0.1.168): only the rows matching
+   * Conditional aggregate (`$where`): only the rows matching
    * this filter (translated: physical names, storage values) are aggregated.
    * Only reaches adapters whose `supportsConditionalAggregates()` is true.
    */
@@ -44,7 +44,6 @@ export interface TRowOrderKey {
    * Requested NULL placement (`$nulls`, or the field's `@db.sort.nulls`);
    * absent: the uniform "NULL is the smallest value" order. Only set on
    * adapters whose `supportsNullsPlacement()` is `true`.
-   * @since 0.1.153
    */
   nulls?: NullsPlacement;
 }
@@ -84,7 +83,7 @@ export class UniquSelect {
    * zone, week start, alias) with the PHYSICAL source `field` and its
    * descriptor `fd`. `undefined` when there are none. A `$groupBy` key equal
    * to a bucket's `alias` groups by that bucket (aliases never collide with
-   * columns). Since 0.1.132.
+   * columns).
    */
   readonly buckets: readonly TResolvedBucket[] | undefined;
   /**
@@ -93,7 +92,7 @@ export class UniquSelect {
    * `first` / `last` are listed separately ({@link firstLast}), so an adapter
    * written before them never meets one here.
    *
-   * Since 0.1.168 an entry may carry a `$where` (a conditional aggregate:
+   * An entry may carry a `$where` (a conditional aggregate:
    * translated like the query filter — physical names, storage values) on an
    * adapter whose `supportsConditionalAggregates()` is true, and a
    * `countDistinct` may name a `string[]` of physical columns on an adapter
@@ -101,26 +100,24 @@ export class UniquSelect {
    * is not counted). Use {@link aggregateColumns} to read either form.
    */
   readonly aggregates: AggregateExpr[] | undefined;
-  /** The `first` / `last` entries of an array-form `$select` (since 0.1.148); `undefined` when none. */
+  /** The `first` / `last` entries of an array-form `$select`; `undefined` when none. */
   readonly firstLast: readonly TFirstLast[] | undefined;
   /**
    * Row-level expression aggregates (`sum(price*qty)`) — leaves are physical
    * columns; render `fn(<expr>)` per row. `undefined` when there are none.
    * Only reaches adapters whose `supportsAggregateExpressions()` is true.
-   * Since 0.1.148.
    */
   readonly exprAggregates: readonly TExprAggregate[] | undefined;
   /**
    * Group-level expressions in dependency order: each leaf names an alias
    * defined by an aggregate / `first` / `last` / expression entry or a
    * grouped column; evaluate after grouping. `undefined` when there are none.
-   * Since 0.1.148.
    */
   readonly exprs: readonly TSelectExpr[] | undefined;
   /**
    * The order of the rows inside each group that `first` / `last` read, as
    * physical columns, with the primary key appended as the final ascending
-   * tie-break. `undefined` without `first` / `last`. Since 0.1.148.
+   * tie-break. `undefined` without `first` / `last`.
    */
   readonly rowOrder: readonly TRowOrderKey[] | undefined;
   /**
@@ -130,14 +127,13 @@ export class UniquSelect {
    * a number to sum or order it, as MongoDB and the memory adapter do). At
    * the outer level of a two-level aggregate, an inner column's: the field
    * whose values it holds (an inner `min` / `max` / `first` / `last`, or a
-   * `sum` / `avg` of a decimal). Since 0.1.148; before 0.1.207 only the
-   * columns of a `min` / `max` / `first` / `last`.
+   * `sum` / `avg` of a decimal).
    */
   readonly sources: ReadonlyMap<string, TDbFieldMeta>;
   /**
    * The output alias of every computed entry but the calendar buckets, in the
    * order adapters emit them: {@link aggregates}, {@link exprAggregates},
-   * {@link firstLast}, then {@link exprs} (which read the others). Since 0.1.148.
+   * {@link firstLast}, then {@link exprs} (which read the others).
    */
   readonly computedAliases: readonly string[];
 
@@ -272,8 +268,6 @@ export class UniquSelect {
 /**
  * The columns an aggregate reads, as a list: `[]` for `count(*)`, the field
  * list of a `countDistinct` over several fields, else the one `$field`.
- *
- * @since 0.1.168
  */
 export function aggregateColumns(expr: Pick<AggregateExpr, "$field">): readonly string[] {
   const field = expr.$field as string | readonly string[];

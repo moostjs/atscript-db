@@ -27,8 +27,6 @@ import { isPlainObject, mapItems } from "./object";
  * Pure and copy-on-change. `opts` are the validator options the result is
  * validated with (union branches are judged with them); pass the same object
  * every call (it keys a cache). Never validates.
- *
- * @since 0.1.170
  */
 export function normalizeWritePayload<P>(
   type: TAtscriptAnnotatedType,

@@ -27,7 +27,6 @@ export function buildInsert(
  * signature — the same SQL {@link buildInsert} renders, built once per
  * distinct key list (in order) of the rows of one table instead of per row.
  * Bounded: once `max` signatures are held the cache starts over.
- * @since 0.1.151
  */
 export class InsertSqlCache {
   private readonly _sql = new Map<string, string>();
@@ -49,7 +48,6 @@ export class InsertSqlCache {
    * {@link buildInsertMany} of `rows` over `columns` — through {@link build}
    * when that is the same statement: one row whose own keys are `columns`,
    * in that order.
-   * @since 0.1.215
    */
   buildMany(
     table: string,
@@ -166,9 +164,9 @@ export function buildInsertMany(
 
 /**
  * Builds a SELECT statement with optional sort, limit, offset, projection.
- * `table` may be a derived source (a pruned view read, since 0.1.153).
- * `lock` (since 0.1.162) appends a row-locking clause — see {@link readLockSql}.
- * `defaultOrder` (since 0.1.165) is the ORDER BY list used when `$sort` orders
+ * `table` may be a derived source (a pruned view read).
+ * `lock` appends a row-locking clause — see {@link readLockSql}.
+ * `defaultOrder` is the ORDER BY list used when `$sort` orders
  * nothing — a search's relevance order; its params bind after the WHERE's.
  */
 export function buildSelect(
@@ -213,7 +211,7 @@ export function buildSelect(
  * The row-locking clause of a locking read — `" FOR UPDATE"`,
  * `" FOR SHARE NOWAIT"`, `" FOR UPDATE SKIP LOCKED"`, … (PostgreSQL and
  * MySQL 8 share the syntax); `""` without a lock. Goes after `LIMIT` /
- * `OFFSET`. @since 0.1.162
+ * `OFFSET`.
  */
 export function readLockSql(lock: TDbReadLock | undefined): string {
   if (!lock) return "";
@@ -228,7 +226,6 @@ export function readLockSql(lock: TDbReadLock | undefined): string {
  * nothing. A key with a `$nulls` entry places NULL as asked
  * ({@link nullsOrderSql}); `prefix` is prepended verbatim to each quoted
  * column (`t.` → `t."col"`).
- * @since 0.1.153 (exported)
  */
 export function orderByList(
   dialect: SqlDialect,
@@ -256,7 +253,6 @@ export function orderByList(
 /**
  * The row-number column {@link buildPartitionedSelect} adds to every row;
  * {@link stripPartitionRowNumber} removes it from the result rows.
- * @since 0.1.147
  */
 export const PARTITION_ROW_NUMBER_ALIAS = "__atscript_rn";
 
@@ -268,7 +264,6 @@ export const PARTITION_ROW_NUMBER_ALIAS = "__atscript_rn";
  * of each partition come out in `$sort` order (partitions interleave); every
  * row carries {@link PARTITION_ROW_NUMBER_ALIAS}. Window functions need
  * SQLite ≥ 3.25, MySQL ≥ 8.0 or MariaDB ≥ 10.2.
- * @since 0.1.147
  */
 export function buildPartitionedSelect(
   dialect: SqlDialect,
@@ -305,7 +300,7 @@ export function stripPartitionRowNumber<R extends Record<string, unknown>>(rows:
   return rows;
 }
 
-// ── Full replace (since 0.1.128) ────────────────────────────────────────────
+// ── Full replace ────────────────────────────────────────────
 
 /**
  * Marker value for {@link buildUpdate}: the column is assigned its DDL
@@ -335,7 +330,7 @@ export interface TReplaceColumn {
  * defaults are filled SDK-side before the adapter sees the row, so only
  * native function defaults are flagged. Ignored and derived descriptors in
  * `fields` are skipped, so `fieldDescriptors` works too. Insert-only columns
- * (`number.timestamp.created`, since 0.1.165) are left out: a replace keeps
+ * (`number.timestamp.created`) are left out: a replace keeps
  * their stored value.
  */
 export function replaceColumnsFor(
@@ -344,7 +339,7 @@ export function replaceColumnsFor(
 ): TReplaceColumn[] {
   const out: TReplaceColumn[] = [];
   for (const fd of fields) {
-    // Insert-only columns (`number.timestamp.created`) keep their stored value (since 0.1.165).
+    // Insert-only columns (`number.timestamp.created`) keep their stored value.
     if (fd.ignored || fd.isPrimaryKey || fd.derived || fd.insertOnly) continue;
     const def = fd.defaultValue;
     out.push({
@@ -362,8 +357,8 @@ export function replaceColumnsFor(
  * retains a value the caller left out. This is the SQL counterpart of the
  * whole-document replace the memory and MongoDB adapters do natively. The
  * version column is excluded (`buildUpdate` appends the OCC bump itself), and
- * so are `skip` columns (`@db.onUpdate.inc` counters, since 0.1.162 — the
- * statement increments them). Returns a new object; `data` is not mutated.
+ * so are `skip` columns (`@db.onUpdate.inc` counters — the statement
+ * increments them). Returns a new object; `data` is not mutated.
  */
 export function fillReplacePayload(
   data: Record<string, unknown>,
@@ -398,7 +393,7 @@ export function fillReplacePayload(
  *   `versionColumn` (CAS targets that column); supplying `expectedVersion`
  *   without `versionColumn` is a programmer error and throws.
  *
- * `limit` renders `LIMIT n`; as `{ count, orderBy }` (since 0.1.162) also
+ * `limit` renders `LIMIT n`; as `{ count, orderBy }` also
  * `ORDER BY <orderBy>` before it (MySQL's bounded `UPDATE`).
  */
 // oxlint-disable-next-line max-params
@@ -474,7 +469,7 @@ export function buildUpdate(
 
 /**
  * Builds a DELETE ... WHERE statement with an optional LIMIT — as
- * `{ count, orderBy }` (since 0.1.162) with an ORDER BY before it.
+ * `{ count, orderBy }` with an ORDER BY before it.
  */
 export function buildDelete(
   dialect: SqlDialect,
@@ -492,7 +487,6 @@ export function buildDelete(
  * equal to a scalar (`{ id: 5 }` or `{ id: { $eq: 5 } }`) — what the core
  * sends for a by-id write. Such a filter needs no `LIMIT 1` re-keying
  * subquery: the outer predicate is the key equality either way.
- * @since 0.1.215
  */
 export function isExactKeyFilter(filter: unknown, keyColumns: readonly string[]): boolean {
   if (
@@ -533,7 +527,7 @@ export function isExactKeyFilter(filter: unknown, keyColumns: readonly string[])
 
 /**
  * The row bound of an `UPDATE` / `DELETE` on engines that render
- * `ORDER BY … LIMIT n` on writes (MySQL; since 0.1.162).
+ * `ORDER BY … LIMIT n` on writes (MySQL).
  */
 export interface TSqlWriteLimit {
   /** Rows the statement may touch (rendered inline). */
@@ -557,7 +551,6 @@ function limitSql(limit: number | TSqlWriteLimit | undefined): string {
  * `CREATE TABLE` / `ADD COLUMN` as `GENERATED ALWAYS AS (<expr>)`.
  *
  * @throws when `field` is not derived or the dialect has no `jsonExtract`.
- * @since 0.1.141
  */
 export function derivedColumnExpr(dialect: SqlDialect, field: TDbFieldMeta): string {
   const derived = field.derived;
@@ -581,7 +574,7 @@ export function derivedColumnExpr(dialect: SqlDialect, field: TDbFieldMeta): str
  *
  * @param qualifier - optional table alias every column (and the `*`
  *   fallback) is qualified with (`"t"."col"`), for projections over a joined
- *   or aliased source such as the geo / vector search subqueries (since 0.1.143).
+ *   or aliased source such as the geo / vector search subqueries.
  */
 export function buildProjection(
   dialect: SqlDialect,
@@ -608,7 +601,6 @@ export function buildProjection(
  * a primary key: rows with a NULL in one of them, plus every row of a group
  * sharing the same values. Schema sync asks it before rebuilding the key of
  * a populated table (result column `violations`).
- * @since 0.1.155
  */
 export function buildKeyViolationCount(
   dialect: SqlDialect,
@@ -631,7 +623,7 @@ export { buildCreateView } from "./view-builder";
 
 /**
  * Narrows an UPDATE / DELETE to the first rows of a bounded write
- * ({@link TDbWriteLimit}, since 0.1.162) on engines without
+ * ({@link TDbWriteLimit}) on engines without
  * `UPDATE/DELETE … ORDER BY … LIMIT`: `where AND <key> IN (SELECT <key> FROM
  * <table> WHERE where ORDER BY … LIMIT n)`. `keyCols` are already-quoted key
  * expressions (the primary key columns, or SQLite's `rowid`). The filter is

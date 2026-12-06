@@ -26,7 +26,7 @@ export function otherBaseProblem(base: string): string {
   return `is a ${base}`;
 }
 
-/** What a field's declared type and annotations say about searching it (since 0.1.150). */
+/** What a field's declared type and annotations say about searching it. */
 export interface TSearchFieldDescriptor {
   /** Primitive base (`string`, `number`, `decimal`, `boolean`, …) or `undefined` when not a plain primitive. */
   base: string | undefined;
@@ -84,7 +84,6 @@ export function searchMemberKind(
  * ciphertext — refused on an `@db.encrypted` field, on any field inside one
  * and on a view field over an encrypted source (compile time and metadata
  * build).
- * @since 0.1.162
  */
 export const ENCRYPTED_SEARCH_FEATURES = [
   "db.column.searchable",
@@ -111,7 +110,6 @@ const ENCRYPTED_SEARCH_WHY: Readonly<Record<(typeof ENCRYPTED_SEARCH_FEATURES)[n
  * Annotations an `@db.encrypted` field cannot carry, with the reason — the
  * compile-time `@db.encrypted` check and the metadata build share it (the
  * search rows are {@link ENCRYPTED_SEARCH_FEATURES}).
- * @since 0.1.162
  */
 export const ENCRYPTED_INCOMPATIBLE: ReadonlyArray<[annotation: string, why: string]> = [
   ["meta.id", "the primary key must be addressable"],

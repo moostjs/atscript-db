@@ -12,7 +12,6 @@ export type { TSqlFragment } from "@atscript/db-sql-tools";
  * subqueries referencing the outer table by `opts.qualifier` (default: the
  * source table name) — a statement with an aliased FROM must pass its alias.
  *
- * @param opts - since 0.1.147
  * @returns `{ sql, params }` — the WHERE clause (without "WHERE") and bound params.
  *          Returns `{ sql: '1=1', params: [] }` for empty/null filters.
  */
@@ -23,7 +22,7 @@ export function buildWhere(filter: FilterExpr, opts?: TFilterVisitorOptions): TS
 /**
  * Like {@link buildWhere} but prefixes all column references with a table alias.
  * Produces `alias."col"` instead of `"col"` — needed for JOINed queries (e.g. FTS5 search).
- * Relational predicates correlate to the same alias (since 0.1.147); their
+ * Relational predicates correlate to the same alias; their
  * own subquery aliases stay unprefixed.
  */
 export function buildPrefixedWhere(alias: string, filter: FilterExpr): TSqlFragment {

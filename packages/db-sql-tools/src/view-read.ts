@@ -35,7 +35,6 @@ interface TReadableLike {
  * names resolve against that schema, the derived table's against the
  * connection's — or renamed by an adapter subclass), or anything `readPlan`
  * keeps whole.
- * @since 0.1.153
  */
 export function viewReadSource(
   dialect: SqlDialect,

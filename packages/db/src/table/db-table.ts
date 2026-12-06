@@ -391,7 +391,7 @@ function concurrentChange(): DbError {
   ]);
 }
 
-/** Hand-off for a version-exempt patch (since 0.1.150) — shared, never mutated. */
+/** Hand-off for a version-exempt patch — shared, never mutated. */
 const KEEP_VERSION: TDbUpdateOptions = Object.freeze({ keepVersion: true });
 
 /** The row lock of an array-operator read-modify-write (`_arrayOpsRead`) — shared, never mutated. */
@@ -470,7 +470,7 @@ function fkTupleKey(values: readonly unknown[]): string {
 }
 
 /**
- * The filter of `updateMany` / `replaceMany` / `deleteMany` (since 0.1.165):
+ * The filter of `updateMany` / `replaceMany` / `deleteMany`:
  * the flat field paths with the nav keys taking relational predicates
  * (`$some` / `$none`), as in the read filter. Before, a nav key was typed as
  * the flat type's empty value, so a predicate failed to typecheck. A table
@@ -560,7 +560,7 @@ export class AtscriptDbTable<
   }
 
   /**
-   * `@db.writable.create` / `.update` (since 0.1.213): the fields of `rows` a
+   * `@db.writable.create` / `.update`: the fields of `rows` a
    * `write` may not set — a create-only field in an update (patch or
    * replace), an update-only field in an insert — are dropped, or refused
    * with `FIELD_NOT_WRITABLE` (one entry per field, `[i].` before the path
@@ -663,7 +663,7 @@ export class AtscriptDbTable<
 
   /**
    * A standard purpose's validator called WITHOUT a context validates in that
-   * purpose's write mode (since 0.1.165): `getValidator("insert").validate(row, true)`
+   * purpose's write mode: `getValidator("insert").validate(row, true)`
    * accepts what an insert accepts — omitted primary key, defaulted, FK and
    * navigation fields. Before, the db plugin saw no mode and ran inert while
    * navigation fields were forced required. An explicit context still wins.
@@ -697,7 +697,7 @@ export class AtscriptDbTable<
   }
 
   /**
-   * A write payload as a write in `mode` normalizes it (since 0.1.173): the
+   * A write payload as a write in `mode` normalizes it: the
    * type's `@normalize.*` applied with this table's validator options — see
    * `normalizeWritePayload`. An array is normalized row by row. Pure and
    * copy-on-change: the caller's payload is never modified, and the same
@@ -716,8 +716,8 @@ export class AtscriptDbTable<
   }
 
   /**
-   * Validates rows exactly as a write in `mode` would, without writing
-   * (since 0.1.165): each row is cloned, given the defaults / stamps that
+   * Validates rows exactly as a write in `mode` would, without writing:
+   * each row is cloned, given the defaults / stamps that
    * write applies, and validated with that write's validator and context.
    * Returns one `{ index, path, message }` per problem — `[]` when every row
    * is valid; the caller's rows are not modified.
@@ -900,7 +900,7 @@ export class AtscriptDbTable<
   ): Promise<TDbInsertResult | TDbInsertIgnoreResult> {
     const { returning, ...insertOpts } = opts ?? {};
     if (!returning) return this._insertOneRow(payload, insertOpts);
-    // Read-back by primary key in the insert's transaction (since 0.1.165).
+    // Read-back by primary key in the insert's transaction.
     return this.adapter.withTransaction(async () => {
       const result = await this._insertOneRow(payload, insertOpts);
       if (result.insertedId === undefined) return result;
@@ -939,9 +939,9 @@ export class AtscriptDbTable<
    * with their own nav data trigger further batch inserts at each level.
    * Recursive up to `maxDepth` (default 3).
    *
-   * `opts.guard` (since 0.1.128) runs once inside the transaction, after
-   * defaults + validation, with the prepared rows; `opts.check` (since
-   * 0.1.143) runs once after every phase with the inserted rows' primary-key
+   * `opts.guard` runs once inside the transaction, after
+   * defaults + validation, with the prepared rows; `opts.check` runs once
+   * after every phase with the inserted rows' primary-key
    * filters — see {@link TWriteOptions}.
    */
   public async insertMany(
@@ -1141,8 +1141,8 @@ export class AtscriptDbTable<
    * after (they receive our PKs as their FKs), VIA relations clear and
    * re-create junction rows. Fully recursive up to `maxDepth` (default 3).
    *
-   * `opts.guard` (since 0.1.128) runs once inside the transaction, after
-   * `$cas` extraction, defaults + validation; `opts.check` (since 0.1.143)
+   * `opts.guard` runs once inside the transaction, after
+   * `$cas` extraction, defaults + validation; `opts.check`
    * after every phase — see {@link TWriteOptions}. The nested phases run only
    * for the rows the main replace matched.
    */
@@ -1344,9 +1344,9 @@ export class AtscriptDbTable<
    * relations will error — use {@link bulkReplace} for those.
    * Recursive up to `maxDepth` (default 3).
    *
-   * `opts.guard` (since 0.1.128) runs once inside the transaction, after
+   * `opts.guard` runs once inside the transaction, after
    * `$cas` extraction and validation, with the patches (identifying fields
-   * present, `$cas` removed); `opts.check` (since 0.1.143) after every
+   * present, `$cas` removed); `opts.check` after every
    * phase — see {@link TWriteOptions}. The nested phases run only for the
    * rows the main patch matched; a nested TO object patches the row the
    * STORED foreign key references.
@@ -1436,7 +1436,7 @@ export class AtscriptDbTable<
         // are stripped from the SET below, so they never change).
         const rowFilters = this._rowFilters(cloned, opts);
 
-        // A version token (since 0.1.196) has no touch: refused for every item
+        // A version token has no touch: refused for every item
         // before any write (a passthrough `withTransaction` would keep earlier ones).
         if (this._meta.versionToken) {
           cloned.forEach((payload, i) => {
@@ -1535,7 +1535,7 @@ export class AtscriptDbTable<
             continue;
           }
 
-          // Version-exempt patch (since 0.1.150): only `@db.column.version.exempt`
+          // Version-exempt patch: only `@db.column.version.exempt`
           // fields are written and no `$cas` asked for → the adapter must not
           // bump (nor check) the version. Decided on the logical patch, keys only.
           // Passed as a trailing rest-arg only when set, so the common call shape is unchanged.
@@ -1569,7 +1569,7 @@ export class AtscriptDbTable<
               // Read-modify-write: two statements — always transactional (this
               // joins the write's own transaction; a single-statement write
               // opened none, so the pair gets one of its own). The read locks
-              // the row where the adapter can (since 0.1.182).
+              // the row where the adapter can.
               result = await this.adapter.withTransaction(async () => {
                 const current = (await this.adapter.findOne(
                   this._arrayOpsRead({ filter: translatedFilter, controls: {} }),
@@ -1632,10 +1632,10 @@ export class AtscriptDbTable<
   }
 
   /**
-   * Batch versioned touch (since 0.1.129): bumps the version of every listed
+   * Batch versioned touch: bumps the version of every listed
    * row by exactly one, each row guarded by its own expected version. This is
-   * the batch fence `updateMany(orFilter, {})` used to be before 0.1.128 (an
-   * empty patch is a no-op since then and takes no lock).
+   * the batch fence — `updateMany(orFilter, {})` is not one (an empty patch is
+   * a no-op and takes no lock).
    *
    * Each key carries the primary key field(s) (composite supported) plus the
    * version column and NOTHING else — a touch has no payload. Unique indexes
@@ -1727,7 +1727,7 @@ export class AtscriptDbTable<
     }
 
     // A touch writes the row: `@db.onUpdate.now` / `@db.onUpdate.inc` move
-    // with the version (since 0.1.162).
+    // with the version.
     const stamps: Record<string, unknown> = {};
     this._stampTopLevel(stamps, Date.now(), true);
     const { update, ops } = isEmptyObject(stamps)
@@ -1757,20 +1757,20 @@ export class AtscriptDbTable<
   /**
    * Deletes a single record by any type-compatible identifier — primary key
    * or single-field unique index. Uses the same resolution logic as `findById`:
-   * the id addresses exactly ONE row, primary key first (since 0.1.143 — see
+   * the id addresses exactly ONE row, primary key first (see
    * {@link resolveRowFilter}); an id that could name several rows is pinned
    * inside the transaction, so the guard, the cascade and the delete all see
    * the same row. Without a guard or a core cascade, outside a caller's
-   * transaction (since 0.1.216), such an id is first deleted by the primary
+   * transaction, such an id is first deleted by the primary
    * key alone — a row with that key is the row `findById` returns — in one
    * statement; only when that deletes nothing is the id pinned.
    *
    * When the adapter does not support native foreign keys (e.g. MongoDB),
    * cascade and setNull actions are applied before the delete.
    *
-   * `opts.guard` (since 0.1.128) runs inside the transaction once the id has
+   * `opts.guard` runs inside the transaction once the id has
    * resolved to a filter, before cascade / delete — see {@link TDeleteOptions}.
-   * `opts.scope` (since 0.1.143) is a row scope: an ambiguous id is pinned
+   * `opts.scope` is a row scope: an ambiguous id is pinned
    * among in-scope rows only (see {@link TRowResolveOptions}) and the delete
    * — guard `current()` and cascade included — targets the row only while it
    * matches the scope, so an out-of-scope row answers `{ deletedCount: 0 }`
@@ -1838,18 +1838,18 @@ export class AtscriptDbTable<
 
   /**
    * Patches every row matching `filter` with `data` (own fields only — no
-   * relations, no `$cas`). Since 0.1.162 the payload is validated in `patch`
+   * relations, no `$cas`). The payload is validated in `patch`
    * mode, exactly like {@link updateOne}: a type mismatch, `null` on a
    * non-nullable field, `@meta.required` or `@expect.*` failures throw a
    * `ValidatorError` before any statement runs.
    *
-   * `opts.limit` (since 0.1.162) bounds the write to the first `limit` matching
+   * `opts.limit` bounds the write to the first `limit` matching
    * rows in `opts.sort` order (default: primary key ascending; the primary key
    * always breaks ties). Loop until `matchedCount === 0` to process every
    * match in batches. Not exposed over HTTP.
    *
-   * The array operators `$insert`, `$upsert`, `$update` and `$remove` (since
-   * 0.1.182) apply to each matched row's own stored array: every row ends
+   * The array operators `$insert`, `$upsert`, `$update` and `$remove`
+   * apply to each matched row's own stored array: every row ends
    * with the array `updateOne` gives it. MongoDB applies them in its update
    * statement; the other adapters read the matched rows and write them one
    * by one, by primary key, in one transaction (a table without a primary
@@ -1898,7 +1898,7 @@ export class AtscriptDbTable<
     if (versionColumn !== undefined) {
       assertNoVersionWrites(dataCopy, versionColumn);
     }
-    // Version-exempt patch (since 0.1.150): decided on the logical payload,
+    // Version-exempt patch: decided on the logical payload,
     // before decomposition (keys only — encryption does not change them).
     const keepVersion =
       versionColumn !== undefined && isVersionExemptPatch(dataCopy, this as AtscriptDbTable);
@@ -1909,12 +1909,10 @@ export class AtscriptDbTable<
     await this._encryptItems([dataCopy], "patch");
     const { update, ops } = this._translatePatch(dataCopy);
     // `$insert` / `$upsert` / `$update` / `$remove` need each row's stored
-    // array (`$replace` is a plain set by now): applied to each row's own
-    // (since 0.1.182; 0.1.180 – 0.1.181 refused them, and before that the
-    // decomposed `field.__$op` key reached the adapter). A native-patch
+    // array (`$replace` is a plain set by now): applied to each row's own. A native-patch
     // adapter also takes there every write of a field inside an embedded
     // object, which a classic update cannot create under an object stored as
-    // `null` (since 0.1.183) — a nested `$replace` included; a top-level one
+    // `null` — a nested `$replace` included; a top-level one
     // is a plain set of the array.
     const arrayOps = getArrayOpsFields(update);
     if (
@@ -1958,7 +1956,7 @@ export class AtscriptDbTable<
 
   /**
    * `updateMany` whose patch carries `$insert` / `$upsert` / `$update` /
-   * `$remove` (since 0.1.182): every matched row gets the array `updateOne`
+   * `$remove`: every matched row gets the array `updateOne`
    * gives it.
    *
    * An adapter with `nativePatchMany` gets the patch as `nativePatch` does,
@@ -2059,7 +2057,7 @@ export class AtscriptDbTable<
   /**
    * `query` as a read of an array-operator read-modify-write (`updateOne` /
    * `bulkUpdate` reading the row, `updateMany` picking its rows and reading
-   * their arrays; since 0.1.182): row-locked (`FOR UPDATE`) where the adapter
+   * their arrays): row-locked (`FOR UPDATE`) where the adapter
    * takes row locks, so a concurrent patch of the same row waits instead of
    * being overwritten, and the read sees the latest committed row, not an
    * older snapshot of the caller's transaction. Always called inside the
@@ -2082,7 +2080,7 @@ export class AtscriptDbTable<
 
   /**
    * Replaces the own fields of every row matching `filter` with `data`. The
-   * payload is validated in `replace` mode (since 0.1.162) — every required
+   * payload is validated in `replace` mode — every required
    * field must be present — except the primary key, which the filter
    * replaces as a row picker.
    */
@@ -2143,7 +2141,7 @@ export class AtscriptDbTable<
    * Deletes every row matching `filter` (application-level cascades run first
    * where the adapter has no native foreign keys).
    *
-   * `opts.limit` (since 0.1.162) bounds the delete to the first `limit`
+   * `opts.limit` bounds the delete to the first `limit`
    * matching rows in `opts.sort` order (default: primary key ascending; the
    * primary key always breaks ties) — for retention sweeps that keep each
    * statement small. Loop until `deletedCount === 0`, not until it is below
@@ -2428,8 +2426,8 @@ export class AtscriptDbTable<
    * The record filter a guard's `current(i)` reads its pre-image by: `null`
    * when the row has no identifying key (e.g. an auto-increment insert) or
    * the key cannot be resolved — never throws for a missing key. Identified
-   * exactly like the write itself (primary key first, then a unique index —
-   * since 0.1.143), so it is always the row the write targets.
+   * exactly like the write itself (primary key first, then a unique index),
+   * so it is always the row the write targets.
    * @internal
    */
   _recordFilterOrNull(row: unknown, opts?: TIdResolveOptions): FilterExpr | null {
@@ -2463,12 +2461,12 @@ export class AtscriptDbTable<
 
   /**
    * Whether a `*One` / `bulk*` write of `payloads` is a single statement that
-   * needs no wrapping transaction (since 0.1.151): one root-level row, no
+   * needs no wrapping transaction: one root-level row, no
    * `guard` / `check` (their reads and the write must share one snapshot),
    * no nested navigation data (multi-table phases), and FK integrity enforced
    * by the database (application-level FK checks read before writing). The
    * write then calls the adapter outside any transaction of its own — one
-   * `insertMany([row])` / `insertManyIgnore([row])` (since 0.1.216) /
+   * `insertMany([row])` / `insertManyIgnore([row])` /
    * `replaceOne` / `updateOne` / `nativePatch`, or a read-only `count` for an
    * empty patch; the array-operator read-modify-write still opens a
    * transaction for its pair. Adapters may rely on it.
@@ -2549,7 +2547,7 @@ export class AtscriptDbTable<
 
   /**
    * The TO relations a nested object of which sets one of `fields` — its
-   * local foreign key (`@db.writable.*`, since 0.1.213); none for no fields.
+   * local foreign key (`@db.writable.*`); none for no fields.
    */
   private _toLinksBy(fields: ReadonlySet<string>): TToRelation[] {
     if (fields.size === 0) return [];
@@ -2799,8 +2797,8 @@ export class AtscriptDbTable<
    * the prepared row (e.g. a driver-assigned `_id`), else the adapter's
    * `insertedIds` — the id itself for a single-field key (auto-increment), the
    * part of the id object for a composite one (a server-generated part). A
-   * `@db.default.store` key part comes from `insertedIds` first (since
-   * 0.1.196): the store decides, also over a value the caller sent.
+   * `@db.default.store` key part comes from `insertedIds` first:
+   * the store decides, also over a value the caller sent.
    */
   private _insertedPkFilters(
     items: Array<Record<string, unknown>>,
@@ -2855,7 +2853,7 @@ export class AtscriptDbTable<
     return data;
   }
 
-  /** `separateCas`'s token flag: the version column is a store-issued token (since 0.1.196). */
+  /** `separateCas`'s token flag: the version column is a store-issued token. */
   private get _casToken(): true | undefined {
     return this._meta.versionToken || undefined;
   }
@@ -2867,8 +2865,8 @@ export class AtscriptDbTable<
    * whether its TO objects stay (a later 0-match for such an item is a
    * concurrent change and rolls back).
    *
-   * A TO object linked by a `@db.writable.create` foreign key (since
-   * 0.1.213) may name only the row the stored key references (the related
+   * A TO object linked by a `@db.writable.create` foreign key
+   * may name only the row the stored key references (the related
    * row sent back as read; a key the database compares equal, {@link
    * sameStoredKey}): naming another would change the key — dropped, or
    * `FIELD_NOT_WRITABLE` at the key under `unwritable: "reject"` (`mode`
@@ -2970,7 +2968,7 @@ export class AtscriptDbTable<
    * Applies `@db.default` values in place to a row's absent fields — the
    * defaults pass every insert / replace path runs before validation.
    * Static value defaults (`@db.default 'x'`) are filled on EVERY adapter
-   * (since 0.1.128 — writing the column's own default explicitly is
+   * (writing the column's own default explicitly is
    * equivalent to leaving it to the DDL `DEFAULT`, and write guards see the
    * full row). Function defaults (`now` / `uuid` / `increment` / custom) the
    * adapter handles natively are NOT filled — the field stays absent so the
@@ -3015,7 +3013,7 @@ export class AtscriptDbTable<
   /**
    * The SDK's maker of `field`'s default `def` — `undefined` when the SDK
    * leaves it alone: the version column, `increment`, `store` (the store
-   * fills it, since 0.1.196), and function defaults the adapter generates
+   * fills it), and function defaults the adapter generates
    * natively (outside a JSON value).
    */
   private _sdkDefaultMaker(
@@ -3059,7 +3057,7 @@ export class AtscriptDbTable<
   }
 
   /**
-   * `@db.onUpdate.now` (since 0.1.156): sets each such field of a replace /
+   * `@db.onUpdate.now`: sets each such field of a replace /
    * patch payload to `now`, overriding the caller's value. A nested field
    * (`audit.updatedAt`) is set inside its object only when the payload
    * carries that object — in every item of an array on the way and of the
@@ -3073,7 +3071,7 @@ export class AtscriptDbTable<
     // dropped — a patch gets `$inc: 1` from {@link _stampTopLevel}, a replace
     // from the adapter (`col = col + 1`).
     for (const field of this._meta.onUpdateInc) delete data[field];
-    // `number.timestamp.created` (since 0.1.165): never written after the
+    // `number.timestamp.created`: never written after the
     // insert — the caller's value (or the default a replace just filled in)
     // is dropped; the adapter keeps the stored one. (A `@db.writable.create`
     // value went through the gate: what is left is the key finding the row.)
@@ -3161,8 +3159,6 @@ export class AtscriptDbTable<
    * see {@link _extractRecordFilter}), so a caller explaining a write's
    * outcome (e.g. a CAS mismatch) reads exactly the row the write addressed.
    * Throws `NOT_FOUND` when the payload carries no identifying fields.
-   *
-   * @since 0.1.143
    */
   public recordFilter(payload: Record<string, unknown>, opts?: TIdResolveOptions): FilterExpr {
     this._ensureBuilt();
@@ -3178,8 +3174,8 @@ export class AtscriptDbTable<
    * 2. Single-field unique index — first `@db.index.unique` field found.
    * 3. Compound unique index — first compound unique index whose fields are all present.
    *
-   * Throws when no identifying fields can be found. With `isFieldVisible`
-   * (since 0.1.134), a unique index over a hidden field is skipped, as if it
+   * Throws when no identifying fields can be found. With `isFieldVisible`,
+   * a unique index over a hidden field is skipped, as if it
    * did not exist — see {@link identificationsVisibleTo}.
    */
   protected _extractRecordFilter(

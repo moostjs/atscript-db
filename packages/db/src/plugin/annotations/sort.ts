@@ -11,7 +11,7 @@ import {
 import { viewFieldSeals } from "../../shared/view-validation";
 
 /**
- * `@db.sort.nulls` (since 0.1.153) — a field's default NULL placement when a
+ * `@db.sort.nulls` — a field's default NULL placement when a
  * read sorts by it without a `$nulls` entry for it.
  */
 export const dbSortAnnotations: TAnnotationsTree = {

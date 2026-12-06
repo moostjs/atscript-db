@@ -5,9 +5,9 @@ export {
   formatIdentifier,
   formatIdentifierField,
 } from "./client";
-// The types `Client`'s signatures name (since 0.1.196), for `ClientLike` implementers.
+// The types `Client`'s signatures name, for `ClientLike` implementers.
 export type { ReadRow, InsertedRow, SingleInsertOf } from "./client";
-// The aggregate typing, shared with the server's `aggregate()` (from @atscript/db since 0.1.207).
+// The aggregate typing, shared with the server's `aggregate()` (from @atscript/db).
 export type {
   AggregateCheck,
   AggregateControlsCheck,
@@ -24,7 +24,7 @@ export {
   ActionTargetError,
   VersionMismatchError,
   TransportError,
-  // A value export since 0.1.165 (before: type-only, the class lived in /validator).
+  // A value export (the same class `/validator` exports).
   ClientValidationError,
 } from "./client-error";
 export type {

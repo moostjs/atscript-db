@@ -198,8 +198,6 @@ let aggModule: typeof import("../agg") | undefined;
 
 /**
  * Options of a {@link MongoAdapter} (and of `createAdapter`).
- *
- * @since 0.1.151
  */
 export interface TMongoAdapterOptions {
   /**
@@ -218,7 +216,6 @@ export interface TMongoAdapterOptions {
    * without the `$lookup` + `$unwind` stages of the joins the read does not
    * need (default `true`) — see the views guide, "Performance". `false`
    * always reads the stored view.
-   * @since 0.1.153
    */
   viewJoinPruning?: boolean;
 }
@@ -292,7 +289,7 @@ export class MongoAdapter extends BaseDbAdapter {
     return this.client;
   }
 
-  /** Every adapter over this client (or database handle) shares one session (since 0.1.128). */
+  /** Every adapter over this client (or database handle) shares one session. */
   protected override _transactionOwner(): unknown {
     return this.client ?? this.db;
   }
@@ -300,7 +297,7 @@ export class MongoAdapter extends BaseDbAdapter {
   /**
    * Same store = same client (or database handle) AND the same database: a
    * `$lookup` only reads collections of the pipeline's own database, and one
-   * client may serve several (since 0.1.147).
+   * client may serve several.
    */
   override sharesStoreWith(other: BaseDbAdapter): boolean {
     return (
@@ -320,13 +317,13 @@ export class MongoAdapter extends BaseDbAdapter {
    * transactions; a standalone `mongod` (or an adapter without a client)
    * runs `fn` without one.
    *
-   * `opts.isolation` (since 0.1.162): a MongoDB transaction reads one
+   * `opts.isolation`: a MongoDB transaction reads one
    * snapshot, which satisfies `'read committed'` and `'repeatable read'`;
    * `'serializable'` throws `ISOLATION_NOT_SUPPORTED` (snapshot isolation
    * allows write skew), and so does any level where `fn` would run without
    * a transaction. A nested call under `join: 'atLeast'` joins with no level
-   * check (the snapshot satisfies both levels); `join: 'same'` (since
-   * 0.1.177) is checked as on every adapter.
+   * check (the snapshot satisfies both levels); `join: 'same'` is checked as
+   * on every adapter.
    */
   override async withTransaction<T>(fn: () => Promise<T>, opts?: TTransactionOptions): Promise<T> {
     const isolation = this._checkIsolation(opts);
@@ -378,7 +375,6 @@ export class MongoAdapter extends BaseDbAdapter {
    * read satisfies both. No `'serializable'` (snapshot isolation allows
    * write skew). Locking reads are not supported (`supportsReadLocks()` is
    * false → `LOCK_NOT_SUPPORTED`): use `$cas` / `withOptimisticRetry`.
-   * @since 0.1.162
    */
   override isolationLevels(): ReadonlySet<TDbIsolationLevel> {
     return MongoAdapter._ISOLATION_LEVELS;
@@ -499,7 +495,7 @@ export class MongoAdapter extends BaseDbAdapter {
       return id instanceof ObjectId ? id : new ObjectId(id as string);
     }
     // The field's column type decides (`T | null` is a `T`, number literals
-    // `1 | 2 | 3` a number — since 0.1.194): a boolean key part compares as
+    // `1 | 2 | 3` a number): a boolean key part compares as
     // the boolean the framework hands over, a number one as a number.
     const designType = resolveDesignType(fieldType);
     if (designType === "boolean") {
@@ -560,27 +556,27 @@ export class MongoAdapter extends BaseDbAdapter {
   /**
    * Conditional aggregates (`$where`): the condition as an aggregation
    * expression inside each accumulator (`$cond`), in SQL's three-valued logic
-   * (`whereToExpr`). @since 0.1.168
+   * (`whereToExpr`).
    */
   override supportsConditionalAggregates(): boolean {
     return true;
   }
 
-  /** `countDistinct` over a field list: `$addToSet` of the value arrays, then `$size`. @since 0.1.168 */
+  /** `countDistinct` over a field list: `$addToSet` of the value arrays, then `$size`. */
   override supportsDistinctFieldLists(): boolean {
     return true;
   }
 
   /**
    * Two-level aggregates (`$from`): the inner level's grouped stages, then the
-   * outer level's over their documents, in one pipeline (`allowDiskUse`). @since 0.1.168
+   * outer level's over their documents, in one pipeline (`allowDiskUse`).
    */
   override supportsNestedAggregates(): boolean {
     return true;
   }
 
   /**
-   * `$nulls` placement (since 0.1.153): a placed `$sort` / `$rowOrder` key
+   * `$nulls` placement: a placed `$sort` / `$rowOrder` key
    * gets a null-or-missing flag ordered before it (`mongo-sort.ts`) — reads
    * then run as a pipeline with a blocking sort instead of `find().sort()`.
    */
@@ -594,8 +590,8 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   /**
-   * See BaseDbAdapter.viewRenderRevision. 2 = 0.1.137 (null-guarded field filters, nested document paths);
-   * 3 = 0.1.207 (decimal aggregate views only); 4 = 0.1.209, every view: decimals and longs stay
+   * See BaseDbAdapter.viewRenderRevision. 2: null-guarded field filters, nested document paths;
+   * 3: decimal aggregate views only; 4, every view: decimals and longs stay
    * `Decimal128` / `Long` in the view, an unconditional `sum` over no value is null, a `number` column over
    * a decimal or long source is a double, predicate literals compared with one are `Decimal128`s.
    * BUMP whenever `buildViewPipeline` output changes for an unchanged view definition.
@@ -635,8 +631,8 @@ export class MongoAdapter extends BaseDbAdapter {
    * ObjectIds — and reads return the hex strings the declared type promises.
    * Top-level fields only: a nested id has always been stored as its hex text.
    *
-   * Stores a `decimal` as a `Decimal128` and a `long` as an Int64 (since
-   * 0.1.209; `mongo-exact.ts`), at any depth of plain nested objects — reads
+   * Stores a `decimal` as a `Decimal128` and a `long` as an Int64
+   * (`mongo-exact.ts`), at any depth of plain nested objects — reads
    * need no decoding (the core turns either into its text).
    *
    * Never a leaf inside a JSON value (an array, a `@db.json` field) or an
@@ -675,7 +671,7 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   /**
-   * A `$having` comparand of an exact-kind alias (since 0.1.209): a
+   * A `$having` comparand of an exact-kind alias: a
    * `Decimal128` for a decimal and a long alike — the server compares it with
    * the aggregate's `Decimal128` (a `sum` / `avg`) or the stored `Decimal128`
    * / `Long` (a `min` / `max` / `first` / `last`) by value.
@@ -718,8 +714,6 @@ export class MongoAdapter extends BaseDbAdapter {
    * (it would govern the join keys and every related field too); each
    * table's `'nocase'` fields are compared case-insensitively explicitly
    * ({@link TMongoFilterOptions.collation}) — on reads and on these writes.
-   *
-   * @since 0.1.147
    */
   override supportsRelationFilters(_mode: "read" | "write"): boolean {
     return true;
@@ -729,8 +723,6 @@ export class MongoAdapter extends BaseDbAdapter {
    * The `@db.column.collate` of a field (physical or logical path), or
    * `undefined` for a byte-wise one — how predicate pipelines render this
    * table's `'nocase'` comparisons ({@link TMongoFilterOptions.collation}).
-   *
-   * @since 0.1.147
    */
   fieldCollation(field: string): TDbCollation | undefined {
     // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- trigger lazy init (onAfterFlatten)
@@ -826,7 +818,7 @@ export class MongoAdapter extends BaseDbAdapter {
     );
     if (updateFilter.length === 0) {
       // Nothing to set (an empty operator list, `$update` on an array without
-      // key props): the row is only looked up (since 0.1.180; it threw before)
+      // key props): the row is only looked up
       return this._countUnpatched(mongoFilter, { limit: 1 });
     }
     this._log("updateOne (patch)", mongoFilter, updateFilter);
@@ -839,7 +831,7 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   /**
-   * `updateMany` with array operators (since 0.1.182): the pipeline
+   * `updateMany` with array operators: the pipeline
    * {@link nativePatch} builds, in one `updateMany` over every matching
    * document — per batch of matching `_id`s for a filter holding relational
    * predicates. Never CAS-checks; bumps the version unless `opts.keepVersion`.
@@ -1208,7 +1200,7 @@ export class MongoAdapter extends BaseDbAdapter {
           ...(index.match ? { match: index.match } : {}),
         };
         if (index === defaultFulltext) defaultIndex = converted;
-        // Every fulltext index — the default one too (since 0.1.165) — is
+        // Every fulltext index — the default one too — is
         // addressable by its declared name; `DEFAULT` stays an alias.
         if (!this._searchIndexesMap.has(index.name)) {
           this._searchIndexesMap.set(index.name, converted);
@@ -1251,7 +1243,7 @@ export class MongoAdapter extends BaseDbAdapter {
 
   /**
    * Stored paths of the integer members matched by exact number next to a
-   * text search on `index` (since 0.1.150). A classic text index contributes
+   * text search on `index`. A classic text index contributes
    * the integer members of its own `@db.index.fulltext` (per index, as on the
    * SQL adapters); an Atlas index the integer members it maps (every fulltext
    * integer member is mapped, so they are in its reported `paths`).
@@ -1527,7 +1519,7 @@ export class MongoAdapter extends BaseDbAdapter {
   private _mapConstraintError(error: unknown): never {
     const duplicate = duplicateKeyViolation(error);
     if (duplicate) {
-      // Every key of the violated index (since 0.1.165; before, only the first);
+      // Every key of the violated index;
       // the table layer resolves them into logical paths.
       throw constraintViolation(
         "CONFLICT",
@@ -1824,7 +1816,7 @@ export class MongoAdapter extends BaseDbAdapter {
       // pipeline update via $replaceWith — the replacement document is rebuilt
       // with `version` set to `$<col> + 1` (and every `@db.onUpdate.inc`
       // counter likewise), evaluated atomically server-side. Insert-only
-      // fields (`number.timestamp.created`, since 0.1.165) keep `$<col>`.
+      // fields (`number.timestamp.created`) keep `$<col>`.
       // `$literal`: a stored value is data, never an expression (a string
       // starting with `$`, an object with `$`-keys).
       const replacement: Record<string, unknown> = {};
@@ -2052,8 +2044,8 @@ export class MongoAdapter extends BaseDbAdapter {
 
   /**
    * An allocated `@db.default.increment` value in its storage form — the
-   * column's write formatter applied (a `long` field's is an Int64, since
-   * 0.1.209). The insert's own values are formatted before they reach here.
+   * column's write formatter applied (a `long` field's is an Int64). The
+   * insert's own values are formatted before they reach here.
    */
   private _storageForm(physical: string, value: number): unknown {
     const fmt = this._table.getMetadata().toStorageFormatters?.get(physical);
@@ -2132,7 +2124,7 @@ export class MongoAdapter extends BaseDbAdapter {
 
   /**
    * The pruned read of this adapter's managed view for `query` followed by
-   * `stages` (`mongoViewRead`, since 0.1.153): the view pipeline without the
+   * `stages` (`mongoViewRead`): the view pipeline without the
    * joins the read does not need, on the entry collection — or `undefined`
    * to read the stored view: pruning off, not a view, nothing droppable, an
    * operation-wide collation (it would govern the view's join keys too), or

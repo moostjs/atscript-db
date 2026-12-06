@@ -13,11 +13,10 @@ import { getKeyProps } from "./patch-types";
  *
  * 1. Detects `__$` operator keys in the update object
  * 2. Reads the current record to get existing array values: the column's
- *   `fromStorage` formatter's result when it is an array (since 0.1.178;
- *   e.g. a vector stored as a Float32 BLOB on SQLite), else the stored value
+ *   `fromStorage` formatter's result when it is an array (e.g. a vector
+ *   stored as a Float32 BLOB on SQLite), else the stored value
  *   with JSON text parsed; a `null` / missing value is `[]`. A value that is
- *   still not an array throws (since 0.1.178; it was spread item by item —
- *   a string into its characters)
+ *   still not an array throws
  * 3. Applies operations in‑memory
  * 4. Replaces operator keys with resolved plain values (written as any
  *   other update value — no `toStorage` formatting of the result)
@@ -26,10 +25,10 @@ import { getKeyProps } from "./patch-types";
  *   column keys, potentially containing `field.__$insert`, `field.__$remove`, etc.
  * @param currentRecord - The current record fetched from the database (a raw
  *   adapter row, physical column keys — or, on an adapter that stores nested
- *   objects, the document a dotted column path leads into, since 0.1.182).
+ *   objects, the document a dotted column path leads into).
  *   Can be `null` if the record doesn't exist.
  * @param table - The AtscriptDbTable for metadata access (key props, unique items,
- *   merge strategy — found by the column's logical path since 0.1.178, so a
+ *   merge strategy — found by the column's logical path, so a
  *   `@db.column`-renamed or flattened array column keeps them).
  * @returns A new update object with all `__$` keys resolved to plain values.
  * @throws Error when a field's stored value is not an array.
@@ -103,7 +102,7 @@ export function resolveArrayOps(
     // The array's settings (key props, `uniqueItems`, merge strategy) are
     // annotations of the logical field — `flatMap` is keyed by its path. A
     // nested-object adapter keys it by document path: a renamed top-level key
-    // reads back to its field (since 0.1.184).
+    // reads back to its field.
     const top = field.split(".")[0]!;
     const renamed = [...meta.columnMap].find(([, column]) => column === top)?.[0];
     const path =
@@ -122,7 +121,7 @@ export function resolveArrayOps(
 
     // A null / missing array stays null when the operators have nothing to
     // apply (empty item lists, `$update` without key props) — MongoDB sets
-    // nothing then either (since 0.1.180; before, `[]` was written)
+    // nothing then either
     const idle =
       !ops.remove?.length &&
       !ops.upsert?.length &&
@@ -140,9 +139,7 @@ export function resolveArrayOps(
 /**
  * The stored value of `field` in a raw row: its own key — a column, a
  * flattened `a__b` one included — or, on an adapter that stores nested
- * objects (in-memory), the value the dotted path leads to in the document
- * (since 0.1.182; before, such an array read as missing and its stored items
- * were dropped).
+ * objects (in-memory), the value the dotted path leads to in the document.
  */
 function storedValue(row: Record<string, unknown> | null, field: string): unknown {
   if (!row) return undefined;
@@ -191,7 +188,7 @@ function applyOps(
   }
 
   // 2. $update — replaces the matched element, or merges into it under
-  //    `@db.patch.strategy 'merge'` (since 0.1.180; it always merged before)
+  //    `@db.patch.strategy 'merge'`
   if (ops.update) {
     result = applyUpdate(result, ops.update, keyProps, mergeStrategy);
   }
@@ -255,8 +252,7 @@ function applyUpsert(
   mergeStrategy: boolean,
 ): unknown[] {
   // Without key props: append unless an equal element is stored. The stored
-  // element stays as it is, as on MongoDB (since 0.1.182; before, it was
-  // replaced by the item — an equal object then took the item's property order)
+  // element stays as it is, as on MongoDB.
   if (keyProps.size === 0) {
     return appendAbsent(arr, items);
   }
@@ -290,7 +286,7 @@ function applyInsert(
   }
 
   // An item whose key is already there is skipped — two elements with one key
-  // are never meant (since 0.1.180; before, only under `uniqueItems`)
+  // are never meant
   const result = [...arr];
   for (const item of items) {
     const exists = result.some((el) =>
@@ -309,8 +305,7 @@ function applyInsert(
  * The form elements without key props are compared by: JSON text with the
  * keys of every object sorted. PostgreSQL `JSONB` and MySQL `JSON` return an
  * object's keys in their own order, so the plain JSON text of an equal
- * element differs there (since 0.1.180; before, `$remove` of a stored object
- * matched nothing on those two).
+ * element differs there.
  */
 const canonical = stableJson;
 

@@ -55,7 +55,6 @@ function within(path: string, root: string): boolean {
  *   a SQL view's three-valued logic.
  *
  * `AtscriptDbView.readThroughProblems()` memoizes it.
- * @since 0.1.205
  */
 export function readThroughProblems(view: AtscriptDbView): string[] {
   if (view.isExternal) return ["it is an external view — its definition is unknown"];
@@ -146,7 +145,6 @@ function readThroughFilter(
  * cannot be read through its entry table — the one message `DbSpace.getView`
  * throws and schema sync's pre-flight reports. `undefined` when the view is
  * native, external, or a projection view.
- * @since 0.1.205
  */
 export function readThroughRefusal(view: AtscriptDbView): string | undefined {
   if (!readsThrough(view)) return undefined;
@@ -161,7 +159,6 @@ export function readThroughRefusal(view: AtscriptDbView): string | undefined {
 /**
  * Whether a managed view is read through its entry table — its adapter has
  * no native views — so schema sync creates nothing for it.
- * @since 0.1.205
  */
 export function readsThrough(view: AtscriptDbView): boolean {
   return !view.isExternal && !view.dbAdapter.supportsNativeViews();
@@ -175,7 +172,6 @@ export function readsThrough(view: AtscriptDbView): boolean {
  * The view's physical columns are the entry's (rule T4), so queries pass
  * through untranslated. Capabilities are the entry adapter's; the view exists
  * as long as its entry does, so there is nothing to create; writes throw.
- * @since 0.1.205
  */
 export class ViewReadThroughAdapter extends BaseDbAdapter {
   private _filter?: FilterExpr | null;

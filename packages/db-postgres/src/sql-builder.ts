@@ -75,7 +75,6 @@ export interface TPgTableOptions {
   /**
    * Target tables whose inline FOREIGN KEY constraints are omitted (added by
    * `syncForeignKeys` once every member of a foreign-key cycle exists).
-   * @since 0.1.128
    */
   deferForeignKeysTo?: ReadonlySet<string>;
 }
@@ -199,7 +198,7 @@ export const pgDialect: SqlDialect = {
   },
   calendarBucket: pgCalendarBucket,
   jsonExtract: pgJsonExtract,
-  // Schema sync's copy out of a JSON text column (since 0.1.155)
+  // Schema sync's copy out of a JSON text column
   jsonExtractText: (quotedCol, path) => `((${quotedCol})::jsonb #>> ${pgJsonPath(path)})`,
   jsonExtractValue: (quotedCol, path) =>
     `NULLIF((${quotedCol})::jsonb #> ${pgJsonPath(path)}, 'null'::jsonb)`,
@@ -213,16 +212,16 @@ export const pgDialect: SqlDialect = {
   anyValue: pgAnyValue,
   // No MIN / MAX over a boolean
   booleanAggregates: { min: "BOOL_AND", max: "BOOL_OR" },
-  // Conditional aggregates: `SUM(x) FILTER (WHERE "c")` (since 0.1.168)
+  // Conditional aggregates: `SUM(x) FILTER (WHERE "c")`
   conditionalAggregate: "filter",
   // A row value with a NULL field is not NULL itself (COUNT would count it):
-  // only rows whose every column is set form a combination (since 0.1.168).
+  // only rows whose every column is set form a combination.
   countDistinctColumns: (columns) =>
     `COUNT(DISTINCT CASE WHEN ${columns.map((c) => `${c} IS NOT NULL`).join(" AND ")} THEN (${columns.join(", ")}) END)`,
   /**
    * SQLSTATE 22003 (`numeric_value_out_of_range`), a double overflow in
    * aggregate arithmetic or a value outside its integer column's range, and
-   * 22P02 (`invalid_text_representation`, since 0.1.216), text the column's
+   * 22P02 (`invalid_text_representation`), text the column's
    * type cannot read — an email against a `uuid` column — are
    * `INVALID_QUERY`; SQLSTATE 22023
    * (`invalid_parameter_value`, `time zone "…" not recognized`), raised by a
@@ -254,7 +253,7 @@ export const pgDialect: SqlDialect = {
   nullsSortLargest: true,
   nullsPlacementSyntax: true,
   createViewPrefix: "CREATE OR REPLACE VIEW",
-  // `@db.schema` qualifies a view's sources (since 0.1.205)
+  // `@db.schema` qualifies a view's sources
   schemaQualified: true,
   paramPlaceholder(index: number) {
     return `$${index}`;
@@ -431,7 +430,7 @@ export function buildDelete(table: string, where: TSqlFragment, limit?: number):
 }
 
 /**
- * `CREATE OR REPLACE VIEW`, or — for `@db.view.materialized`, since 0.1.205 —
+ * `CREATE OR REPLACE VIEW`, or — for `@db.view.materialized` —
  * `CREATE MATERIALIZED VIEW IF NOT EXISTS`, populated on creation. It has no
  * `OR REPLACE` form: schema sync drops a changed one first, and an existing
  * one keeps its rows until {@link buildRefreshView}.
@@ -453,7 +452,7 @@ export function buildDropView(viewName: string, materialized: boolean): string {
   return `DROP ${materialized ? "MATERIALIZED VIEW" : "VIEW"} IF EXISTS ${quoteTableName(viewName)}`;
 }
 
-/** `REFRESH MATERIALIZED VIEW` — re-runs a materialized view's query (since 0.1.205). */
+/** `REFRESH MATERIALIZED VIEW` — re-runs a materialized view's query. */
 export function buildRefreshView(viewName: string): string {
   return `REFRESH MATERIALIZED VIEW ${quoteTableName(viewName)}`;
 }
@@ -495,7 +494,7 @@ export function pgCollateClause(field: TDbFieldMeta): string {
 }
 
 /**
- * The definition of a `@db.column.derived` column (since 0.1.141):
+ * The definition of a `@db.column.derived` column:
  * `"col" type [COLLATE …] GENERATED ALWAYS AS (<json extraction>) STORED` —
  * always STORED (PostgreSQL's only generated kind before 18; adding one
  * rewrites the table), nullable, no DEFAULT. Shared by CREATE TABLE and
@@ -642,7 +641,7 @@ export function pgTypeFromField(field: TDbFieldMeta): string {
       return "NUMERIC(10,2)";
     }
     case "long": {
-      // a signed 64-bit integer (since 0.1.209); an identity with @db.default.increment
+      // a signed 64-bit integer; an identity with @db.default.increment
       return "BIGINT";
     }
     case "boolean": {

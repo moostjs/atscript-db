@@ -74,8 +74,8 @@ export interface TMysqlConnection {
   /** Release this connection back to the pool. */
   release(): void;
   /**
-   * Close this connection instead of returning it to the pool (since
-   * 0.1.162) — used when its session state cannot be trusted, e.g. a
+   * Close this connection instead of returning it to the pool — used when
+   * its session state cannot be trusted, e.g. a
    * one-shot `SET TRANSACTION` left pending by a failed
    * `START TRANSACTION`. Optional: a driver without it gets `release()`.
    */
@@ -84,7 +84,6 @@ export interface TMysqlConnection {
 
 /**
  * `MysqlAdapter` options.
- * @since 0.1.153
  */
 export interface TMysqlAdapterOptions {
   /**

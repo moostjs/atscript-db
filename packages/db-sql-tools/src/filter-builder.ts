@@ -25,8 +25,6 @@ export interface TFilterVisitorOptions {
    * predicate's source table (`dialect.quoteTable(node.source.table)`), which
    * is right for every statement whose FROM is the bare table; a statement
    * that aliases its FROM (`FROM "items" AS "t"`) must pass that alias here.
-   *
-   * @since 0.1.147
    */
   qualifier?: string;
   /**
@@ -35,7 +33,6 @@ export interface TFilterVisitorOptions {
    * aliases. A visitor created without one starts its own.
    *
    * @internal
-   * @since 0.1.147
    */
   aliasSeq?: TRelationAliasSeq;
 }
@@ -44,7 +41,6 @@ export interface TFilterVisitorOptions {
  * Alias counter of the relational-predicate subqueries of one statement.
  *
  * @internal
- * @since 0.1.147
  */
 export interface TRelationAliasSeq {
   n: number;
@@ -285,8 +281,6 @@ function getVisitor(dialect: SqlDialect): FilterVisitor<TSqlFragment> {
  * {@link TFilterVisitorOptions.qualifier}). `opts.columnRef` overrides how
  * the filter's own columns render (e.g. `t."col"` for an aliased FROM).
  * Placeholders stay positional `?` in textual order.
- *
- * @param opts - since 0.1.147
  */
 export function buildWhere(
   dialect: SqlDialect,
@@ -307,7 +301,7 @@ export function buildWhere(
  * Rewrites every `$or` whose branches include several equalities on ONE
  * field (`{ f: v }`, `{ f: { $eq: v } }`, `{ f: { $in: [...] } }`, v a
  * non-null scalar, all of one JS type) into one `{ f: { $in: [...] } }`
- * branch (since 0.1.165).
+ * branch.
  * Same rows, but one predicate instead of an OR chain whose depth grows with
  * the batch: SQLite refuses an expression tree deeper than 1000, which a
  * per-row key filter over a large batch reached. Composite, null, operator

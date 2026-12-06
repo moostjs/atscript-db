@@ -35,7 +35,6 @@ const NULL_SAFE_AGG_ANNOTATIONS = SUPPORTED_AGGREGATE_FNS.filter(
 /**
  * What a chain type-ref (`Order.payload.customer.id`) reads, as the compiler
  * sees it — the one chain walk views (VW8) and `@db.column.derived` share.
- * @since 0.1.141
  */
 export interface TJsonChainInfo {
   /** The referenced type (`Order`). */
@@ -63,7 +62,6 @@ export interface TJsonChainInfo {
  * Walks a chain ref step by step (`Order.payload`, `Order.payload.customer`, …)
  * and reports the JSON root, arrays, encryption, optionality and the leaf type.
  * A chain shorter than 2 is not a field path (`resolved: false`).
- * @since 0.1.141
  */
 export function jsonChainInfo(ref: SemanticRefNode, doc: AtscriptDoc): TJsonChainInfo {
   const typeName = ref.id ?? "";
@@ -96,7 +94,7 @@ export function jsonChainInfo(ref: SemanticRefNode, doc: AtscriptDoc): TJsonChai
   return info;
 }
 
-/** Read seals of a view field ({@link viewFieldSeals}). @since 0.1.162 */
+/** Read seals of a view field ({@link viewFieldSeals}). */
 export interface TViewFieldSeals {
   writeOnly: boolean;
   encrypted: boolean;
@@ -119,7 +117,6 @@ export interface TViewFieldSeals {
  * and fields of anything but a view report no seal — a field a view inherits
  * from its entry (`extends`) included: it IS the entry's field and carries
  * its own seals.
- * @since 0.1.162
  */
 export function viewFieldSeals(field: SemanticNode, doc: AtscriptDoc, depth = 0): TViewFieldSeals {
   const seals: TViewFieldSeals = { writeOnly: false, encrypted: false };
@@ -213,7 +210,6 @@ function viewSourceSealProblem(
  * would read ciphertext: a field inside an `@db.encrypted` object, or a view
  * field over an encrypted source — or `undefined`. The field's own
  * `@db.encrypted` is reported by that spec.
- * @since 0.1.162
  */
 export function encryptedSearchProblem(
   token: Token,
@@ -268,7 +264,6 @@ export function sealedSearchProblem(
  * An annotation's `validate` refusing it on a field that reads ciphertext
  * ({@link encryptedSearchProblem}) — for the search features of sibling
  * adapter plugins too.
- * @since 0.1.162
  */
 export function refuseCiphertext(annotation: string): TAnnotationSpecConfig["validate"] {
   return (token, _args, doc) => {
@@ -280,8 +275,7 @@ export function refuseCiphertext(annotation: string): TAnnotationSpecConfig["val
 /**
  * Navigation relation annotations — a navigation field holds another table's
  * rows, never part of this table's stored value. The one list of
- * `@atscript/core/nav` (`db.rel.store` included since 0.1.196).
- * @since 0.1.162
+ * `@atscript/core/nav` (`db.rel.store` included).
  */
 export const NAV_ANNOTATIONS = NAV_PROP_ANNOTATIONS;
 
@@ -293,11 +287,10 @@ export function isNavProp(prop: SemanticNode): boolean {
 /**
  * Walks the fields stored in `root` (an interface, a structure or a type ref)
  * depth-first — nested objects, type refs and the fields an interface
- * inherits (since 0.1.192) included, navigation fields and arrays skipped —
+ * inherits included, navigation fields and arrays skipped —
  * and returns the first non-`undefined` result of `visit`.
  * `path` is the field's dotted path below `prefix`; `viaRef` tells whether
  * a type ref was followed to reach it.
- * @since 0.1.162
  */
 export function findStoredField<T>(
   root: SemanticNode | undefined,
@@ -339,7 +332,6 @@ export function findStoredField<T>(
  * `@db.index.fulltext city`) — the shared type's own annotations cannot see
  * that this use encrypts them. Fields declared inline are reported by their
  * own annotation (see {@link encryptedSearchProblem}).
- * @since 0.1.162
  */
 export function encryptedTypeSearchProblem(
   token: Token,
@@ -410,7 +402,6 @@ function validateJsonChain(
  * a field the view inherits from its entry — which IS the entry's field: it
  * reads the entry's own column under its own name. `undefined` without an
  * entry, or when it does not resolve.
- * @since 0.1.205
  */
 function viewEntryFields(
   owner: SemanticNode,
@@ -426,7 +417,6 @@ function viewEntryFields(
  * only: a field another `@db.table` / `@db.view` declares would read a table
  * the view does not read. One error per `extends` name bringing such a field
  * (`entryFields`: {@link viewEntryFields}, `undefined` for an external view).
- * @since 0.1.205
  */
 export function viewBaseProblems(
   owner: SemanticNode,
@@ -477,24 +467,23 @@ function isConditionalSum(prop: SemanticNode): boolean {
  *   inherited from another `@db.table` / `@db.view` are refused
  *   ({@link viewBaseProblems});
  * - a chain ref reads the entry or a joined type — any other type is not in
- *   the view's FROM clause (since 0.1.205);
+ *   the view's FROM clause;
  * - a field without a chain ref (no aggregate, computed or ignored field)
  *   reads the entry's field of the same name: an error when the entry has
- *   none, a warning when their primitive types differ (since 0.1.205);
+ *   none, a warning when their primitive types differ;
  * - VW7 — a field reading from a left-joined table must be optional (the
  *   join yields NULL for unmatched rows); `@db.agg.count` / `countDistinct`
  *   fields (they count 0, never NULL) and a conditional `@db.agg.sum`
- *   (`COALESCE(…, 0)`, since 0.1.205) are exempt.
+ *   (`COALESCE(…, 0)`) are exempt.
  * - VW8 — a chain ref through a `@db.json` or array node must end at a
  *   primitive string / number / boolean leaf.
  * - H7 — a field reading an upstream view's `@db.compute.host` field (by
- *   chain ref or by name) is an error: it has no column (since 0.1.205).
+ *   chain ref or by name) is an error: it has no column.
  *   A host-computed field of this view reads nothing and is skipped.
  *
  * The view's fields include the ones it inherits (`extends`); those are
  * written in the base, so their problems are reported on `token` (the
  * view's `@db.view.for`).
- * @since 0.1.136
  */
 export function validateViewInterface(
   owner: SemanticNode,
@@ -596,7 +585,6 @@ export function validateViewInterface(
  *
  * Each problem is reported on the annotation that causes it when the view
  * declares it, else on `token` (the `@db.view.writable`).
- * @since 0.1.205
  */
 export function validateWritableView(
   owner: SemanticNode,
@@ -696,7 +684,7 @@ function ownFieldMustBeOptional(prop: SemanticNode, entryName: string, doc: Atsc
 }
 
 /**
- * H7 of `@db.compute.host` (since 0.1.205): a view field reading an upstream
+ * H7 of `@db.compute.host`: a view field reading an upstream
  * view's host-computed field, which has no column.
  */
 function hostReadProblem(
@@ -717,7 +705,7 @@ function hostReadProblem(
  * differ. Aggregates (their own field), computed, host-computed and ignored
  * fields read no same-named field — written on the field or given by an
  * `annotate` block: from any file for a field the view declares
- * ({@link effectiveAnnotationNames}; since 0.1.216), from the view's own file
+ * ({@link effectiveAnnotationNames}), from the view's own file
  * for one it inherits.
  */
 function sameNameProblems(

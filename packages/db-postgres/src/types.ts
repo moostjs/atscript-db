@@ -71,8 +71,8 @@ export interface TPgConnection {
   /** Release this connection back to the pool. */
   release(): void;
   /**
-   * Close this connection instead of returning it to the pool (since
-   * 0.1.175) — used when its transaction state cannot be trusted, e.g. a
+   * Close this connection instead of returning it to the pool — used when
+   * its transaction state cannot be trusted, e.g. a
    * COMMIT that failed on the client (a timeout) and may have left the
    * transaction open. Optional: a driver without it gets a best-effort
    * `ROLLBACK`, then `release()`.
@@ -82,7 +82,6 @@ export interface TPgConnection {
 
 /**
  * `PostgresAdapter` options.
- * @since 0.1.175
  */
 export interface TPostgresAdapterOptions {
   /**

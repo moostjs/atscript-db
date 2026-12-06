@@ -15,7 +15,7 @@ import { INTEGER_REGEX_OP } from "../shared/search-term";
 import { searchMemberKind } from "../shared/search-fields";
 
 /**
- * Filter VALUE guard (since 0.1.147): every comparison operand must be able
+ * Filter VALUE guard: every comparison operand must be able
  * to denote the field's declared scalar type, so a mistyped value is one
  * `INVALID_QUERY` on every adapter instead of an engine error (PostgreSQL
  * `invalid input syntax`), a silent cast (MySQL `'x'` → `0`, wrong rows) or
@@ -27,10 +27,10 @@ import { searchMemberKind } from "../shared/search-fields";
  *
  * - `number` and `decimal` — a number, a bigint, or a numeric string
  *   (`'5'`, `'-1.5e3'`, `'12.50'`) — for a `number`, one a JS number holds
- *   (`'1e400'` is refused, since 0.1.209);
+ *   (`'1e400'` is refused);
  * - `long` — a safe-integer number, a bigint, or integer text (blanks, a `+`
- *   and leading zeros tolerated) within the signed 64-bit range (since
- *   0.1.209; the core canonicalizes it — `canonicalLong`);
+ *   and leading zeros tolerated) within the signed 64-bit range (the
+ *   core canonicalizes it — `canonicalLong`);
  * - an integer (`number.int` and its sizes, `number.timestamp`, a number
  *   with `@expect.int`, `@db.default.increment` or `@db.default.now`) — an
  *   integral number, a bigint, or an integer string (`'5'`, a finite JS
@@ -58,7 +58,7 @@ interface TValueType {
   kinds: ReadonlySet<TScalarKind>;
   /** A `number.timestamp` member — the message names epoch milliseconds. */
   timestamp: boolean;
-  /** An integer search member — `$regex` matches its decimal text (since 0.1.150). */
+  /** An integer search member — `$regex` matches its decimal text. */
   integerText?: boolean;
 }
 
@@ -196,14 +196,14 @@ function valueTypeOf(meta: TableMetadata, fd: TDbFieldMeta): TValueType {
   return vt;
 }
 
-/** Whether `$regex` on `fd` matches the decimal text of an integer (since 0.1.150). */
+/** Whether `$regex` on `fd` matches the decimal text of an integer. */
 export function isIntegerTextField(meta: TableMetadata, fd: TDbFieldMeta): boolean {
   return valueTypeOf(meta, fd).integerText === true;
 }
 
 /**
  * Whether a filter on `fd` accepts `value` as a comparison operand — the
- * guard above (a key part takes the same values, since 0.1.194).
+ * guard above (a key part takes the same values).
  */
 export function acceptsFilterValue(meta: TableMetadata, fd: TDbFieldMeta, value: unknown): boolean {
   return rejectedValue(valueTypeOf(meta, fd), value) === undefined;
@@ -220,8 +220,8 @@ const INTEGER_RE = /^\s*[+-]?\d+\s*$/;
 
 /**
  * Whether numeric text is a finite JS number — a `number` comparand becomes
- * one (`numericComparand`), so `"1e400"` (Infinity) is refused (since
- * 0.1.209); a `decimal`'s text is never read as a JS number.
+ * one (`numericComparand`), so `"1e400"` (Infinity) is refused; a
+ * `decimal`'s text is never read as a JS number.
  */
 function finiteText(text: string): boolean {
   return Number.isFinite(Number(text));
@@ -365,7 +365,7 @@ export function numericComparand(value: unknown): unknown {
 /**
  * A `$having` entry of an alias whose values are numbers (a bare value or an
  * operator map) with every numeric-string comparand — `$in` / `$nin`
- * elements included — as a number (since 0.1.207): engines compare a
+ * elements included — as a number: engines compare a
  * computed number with a string by type, not by value (SQLite, MongoDB), so
  * `{ total: { $gt: "5" } }` matched nothing there.
  */
@@ -448,7 +448,7 @@ export function guardFilterValues(meta: TableMetadata, filter: FilterExpr | unde
  * integer; a `min` / `max` / `first` / `last` its source field's type; a
  * `sum` / `avg` / expression by {@link aliasKind} (a number, or — over a
  * decimal or long — that kind: `sum` of a long any integer, as the sum may
- * pass the int64 range, `avg` of one a decimal; since 0.1.209); a calendar-bucket alias a string label; any other
+ * pass the int64 range, `avg` of one a decimal); a calendar-bucket alias a string label; any other
  * key a `$groupBy` field's own type. A numeric string is accepted for a
  * number alias and reaches the adapter as a number; an exact-kind alias's
  * comparand reaches it as the kind's text (`exactComparand`).

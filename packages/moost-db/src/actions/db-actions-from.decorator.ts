@@ -27,7 +27,7 @@ function routeDelegatedActions(target: Function): void {
   DbEndpoint("delegatedAction")(proto, DELEGATED_HANDLER, descriptor!);
 }
 
-/** Options of {@link DbActionsFrom}. @since 0.1.147 */
+/** Options of {@link DbActionsFrom}. */
 export interface TDbActionsFromOpts {
   /**
    * Source identification field → the path in THIS controller's rows that
@@ -45,7 +45,7 @@ export interface TDbActionsFromOpts {
 /**
  * Lists another controller's row / rows-level actions on THIS controller —
  * typically a `@ViewController` over the table whose actions the view's
- * rows stand for (since 0.1.147). The actions stay the source's: its route
+ * rows stand for. The actions stay the source's: its route
  * runs them (`value`), its gate, permissions, `actionRowScope` and
  * `disabled` decide; the view only maps its rows to source ids.
  *
@@ -76,8 +76,6 @@ export interface TDbActionsFromOpts {
  *
  * @DbActionsFrom(() => IssueController, { idMap: { id: "issueId" }, actions: ["close"] })
  * ```
- *
- * @since 0.1.147
  */
 export function DbActionsFrom(
   source: () => Function,

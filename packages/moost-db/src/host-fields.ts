@@ -7,8 +7,8 @@ import { selectShape } from "./select-shape";
 type TSelect = UniqueryControls["$select"] | undefined;
 
 /**
- * A read's plan for the bound view's `@db.compute.host` fields (since
- * 0.1.205): core `planHostSelect` plus what the controller strips again.
+ * A read's plan for the bound view's `@db.compute.host` fields: core
+ * `planHostSelect` plus what the controller strips again.
  */
 export interface THostPlan {
   /**

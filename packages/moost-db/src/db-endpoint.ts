@@ -13,7 +13,7 @@ export function DbEndpoint(endpoint: TDbRequestEndpoint): MethodDecorator {
 
 /**
  * The `prepareRequest` endpoint a controller handler delegates its
- * authorization to (since 0.1.145) — `undefined` for a handler that is
+ * authorization to — `undefined` for a handler that is
  * authorized on its own like any other route. `target` is the controller
  * instance or class; the tag is inherited through the class chain (a
  * subclass override of a tagged handler keeps it). Today only

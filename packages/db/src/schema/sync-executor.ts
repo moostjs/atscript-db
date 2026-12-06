@@ -107,17 +107,17 @@ export interface TTableFacts {
    */
   inboundFks?: TReferencingForeignKey[];
   /**
-   * The live inbound FKs over a column whose type this run changes (since
-   * 0.1.170) — an engine refuses the change while such a constraint is in
+   * The live inbound FKs over a column whose type this run changes — an
+   * engine refuses the change while such a constraint is in
    * place. Those of removed tables are dropped right before this table,
    * those a child no longer declares before the walk (`execute()` step 2b).
    */
   retypedInboundFks?: TReferencingForeignKey[];
-  /** Safe mode only (since 0.1.173): the type changes {@link deferRetainedRetypes} held back. */
+  /** Safe mode only: the type changes {@link deferRetainedRetypes} held back. */
   deferredRetypes?: TSyncTypeChange[];
   /** Physical object kind under `dbName` (`undefined` = absent or not introspectable). */
   objectKind?: TDbObjectKind;
-  /** The data migration from the ≤ 0.1.154 union layout (Path A, since 0.1.155). */
+  /** The data migration from the ≤ 0.1.154 union layout (Path A). */
   jsonMigration?: TJsonColumnMigration;
 }
 
@@ -140,7 +140,7 @@ export interface TTableExecOptions {
   /**
    * Leave the index / foreign-key work (and `afterSyncTable`) to a later
    * {@link executeTableConstraints} call: the table's remaining work is handed
-   * here. Set when `beforeConstraints` data steps run in between (since 0.1.168).
+   * here. Set when `beforeConstraints` data steps run in between.
    */
   deferConstraints?: (work: TDeferredConstraints) => void;
 }
@@ -281,7 +281,7 @@ export function pkRebuildUnsupported(
  * plan already marks `error` (`SchemaSync.execute()` reports the plan entry
  * for those without DDL).
  *
- * A statement the engine refuses anywhere in those phases (since 0.1.129)
+ * A statement the engine refuses anywhere in those phases
  * becomes an `error` entry — the plan entry plus `<phase> failed on <table>:
  * <cause>` — and the run goes on with the next table. The entry names the
  * foreign keys already dropped ahead of the failure (by `execute()` step 2
@@ -554,7 +554,7 @@ async function applyTableConstraints(
 
 /**
  * Finishes a table whose constraints {@link executeSyncTable} deferred
- * (`beforeConstraints` data steps ran in between, since 0.1.168). A failure
+ * (`beforeConstraints` data steps ran in between). A failure
  * turns the entry into an error entry, like the same failure inside
  * `executeSyncTable`.
  */
@@ -576,7 +576,7 @@ export async function executeTableConstraints(
 
 /**
  * The text of a failed table step: `error`'s message, then — for a `DbError`
- * of several entries (since 0.1.178) — each entry that adds something,
+ * of several entries — each entry that adds something,
  * `; `-separated, as `<message>: <details>` when it has details: e.g. the
  * index failures collected before contention ended the batch (their engine
  * text is in `details`). An entry whose message is empty, the error's own or
@@ -663,11 +663,10 @@ export interface TViewSyncPlan {
   definitionChanged: boolean;
   /**
    * What this view reads (directly) that the run changes under it — managed
-   * views it drops and recreates, and (since 0.1.205) tables it rebuilds or
+   * views it drops and recreates, and tables it rebuilds or
    * retypes ({@link rebuiltUnderViews}): the view is recreated with them, its
    * own definition unchanged. Set by `SchemaSync` after every view's plan is
    * known.
-   * @since 0.1.141
    */
   upstreamRecreated?: string[];
 }
@@ -775,7 +774,7 @@ export function describeTypeChanges(diff: TColumnDiff): TSyncTypeChange[] {
  * `recreateTable` handle inbound FKs themselves, so `'recreate'` is not a
  * trigger). Both need `dropTable`. One predicate for discovery (which
  * schedules the removed tables that block the drop right before it — both
- * halves are covered since 0.1.128) and for the executor, whose two sites
+ * halves are covered) and for the executor, whose two sites
  * each pass the half they decide and perform the drop — or, in safe mode,
  * record it as skipped — so they cannot drift.
  */
@@ -817,7 +816,7 @@ function markSkipped(init: TSyncEntryInit, kind: TSyncSkippedWork): void {
  * every other change of it): a live-introspected adapter without
  * `syncForeignKeys` (SQLite) — the executor's Path A rule. MongoDB keeps its
  * foreign keys in the generic layer and rebuilds nothing. One rule for the
- * plan, the index prediction, the view cascade and safe mode (since 0.1.205).
+ * plan, the index prediction, the view cascade and safe mode.
  */
 export function fkChangeRecreates(facts: TTableFacts): boolean {
   const adapter = facts.readable.dbAdapter;
@@ -885,8 +884,6 @@ export function runRecreatesTable(facts: TTableFacts, safe = false): boolean {
  *   views reading one of them ({@link viewColumnReads});
  * - `undefined` — nothing.
  * One rule for every adapter — the recreate is cheap where nothing refuses.
- *
- * @since 0.1.205
  */
 export function rebuiltUnderViews(
   facts: TTableFacts,
@@ -925,8 +922,6 @@ export function rebuiltUnderViews(
  * aggregate predicates (an aliased join's under its table). `undefined` when
  * a ref does not resolve — callers then treat the view as reading every
  * column, so a missed ref fails loudly at the engine, never silently.
- *
- * @since 0.1.205
  */
 function viewColumnReads(view: AtscriptDbView): Map<string, Set<string>> | undefined {
   try {
@@ -976,7 +971,6 @@ function viewColumnReads(view: AtscriptDbView): Map<string, Set<string>> | undef
  * a whole or in a column the view reads ({@link viewColumnReads}; unresolved
  * reads count as every column). PostgreSQL refuses each under a dependent
  * view.
- * @since 0.1.205
  */
 export function viewCascadeSources(
   view: AtscriptDbView,
@@ -1106,8 +1100,6 @@ export function safeModeSkips(facts: TTableFacts): TSyncSkippedWork[] {
  * and reported with `waitsFor` (`skipped: "retype"`, pending). A `'drop'`
  * type change is skipped by safe mode anyway, and a recreate an FK change
  * forces carries every change with it.
- *
- * @since 0.1.173
  */
 export function deferRetainedRetypes(facts: TTableFacts, removedTables: ReadonlySet<string>): void {
   const { readable, diff } = facts;
