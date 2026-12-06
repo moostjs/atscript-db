@@ -1,5 +1,6 @@
 import { annotationExample } from "@atscript/core";
 import type { TAtscriptPlugin } from "@atscript/core";
+import { byReferenceWarnings } from "./by-reference";
 import { generateModelManifest, type TDbManifestOptions } from "./manifest";
 import { dbAggAnnotations } from "./annotations/agg";
 import { dbAliasAnnotations } from "./annotations/alias";
@@ -36,6 +37,8 @@ export const dbPlugin: (options?: TDbPluginOptions) => TAtscriptPlugin = (option
       typeof options.manifest === "string" ? { path: options.manifest } : options.manifest;
     await generateModelManifest(manifestOptions, output, format, repo);
   },
+
+  diagnostics: byReferenceWarnings,
 
   config() {
     return {
