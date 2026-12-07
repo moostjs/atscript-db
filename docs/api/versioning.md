@@ -323,6 +323,8 @@ await withOptimisticRetry(users, { id }, mutator, {
 
 A [`check`](/api/crud#write-check) judges the row as stored after the write: on a `@db.patch.strategy 'merge'` block that is the merged block, children the patch did not send included, which a hand-merged `{ ...row, ...patch }` in the mutator misses. Write a cross-field rule as in the [rule across fields](/http/customization#cross-field-rule) recipe. A check that throws is not retried: its error propagates unchanged.
 
+Called from an HTTP handler of your own (not a generated controller), put [`@UseValidationErrorTransform()`](/http/crud#own-endpoints) on it, or a write the table refuses answers `500` instead of `400`.
+
 This helper is optional sugar — the raw `$cas` API is fine for callers that want explicit control over retry policy.
 
 ## Direct-Write Rejection

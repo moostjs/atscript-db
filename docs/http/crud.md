@@ -534,7 +534,7 @@ Clients should test `code === "VERSION_MISMATCH"` (or `kind === "version_mismatc
 
 Clients using `@atscript/db-client` get a typed `VersionMismatchError` subclass thrown automatically — no need to inspect `body.kind`. See the [client doc](./client#writes) for the pattern.
 
-A custom write path answers the same 409: when your own endpoint — or a controller over a store that checks the version itself — learns that a versioned write matched nothing, read the row again and throw `notFoundError()` when it is gone, `versionMismatchError(row.version)` from `@atscript/moost-db` when it is there. db-client turns the latter into a `VersionMismatchError` carrying `currentVersion`.
+A custom write path answers the same 409: when your own endpoint — or a controller over a store that checks the version itself — learns that a versioned write matched nothing, read the row again and throw `notFoundError()` when it is gone, `versionMismatchError(row.version)` from `@atscript/moost-db` when it is there. db-client turns the latter into a `VersionMismatchError` carrying `currentVersion`. Such an endpoint needs [`@UseValidationErrorTransform()`](#own-endpoints) to answer a refused write as a controller does.
 
 ```typescript
 import { notFoundError, versionMismatchError } from "@atscript/moost-db";
@@ -680,6 +680,25 @@ The controller automatically transforms errors into appropriate HTTP responses:
 | A request the gates refuse (unknown field, field not permitted, malformed query, …)         | 400 / 403       | `{ message, statusCode, code, params?, errors: [{ path, message, code, params? }] }` — every one coded, see [Request error codes](/http/i18n#request-error-codes)                                                                                                                         |
 | `version` + differing `$cas`                                                                | 400             | `{ message, statusCode, errors: [{ path: "$cas", message }] }`                                                                                                                                                                                                                            |
 | Not found — a missing row, a row outside the caller's scope, an unknown form or action      | 404             | `code: "NOT_FOUND"`, the same body everywhere — see [Not found](#not-found)                                                                                                                                                                                                               |
+
+### Your own endpoints {#own-endpoints}
+
+The generated controllers carry the interceptor that turns these errors into the bodies above. A handler of your own that writes a table — a custom `@Patch` that calls `table.updateOne()` or [`withOptimisticRetry()`](/api/versioning#withoptimisticretry-the-retry-helper) with the request body — needs it too: put `@UseValidationErrorTransform()` from `@atscript/moost-db` on its class or method. A refused write then answers as in the table above: a `ValidatorError` as the structured `400`, a `DbError` with its mapped status. Without it, both answer `500`.
+
+```typescript
+import { Body, Param, Patch } from "@moostjs/event-http";
+import { UseValidationErrorTransform } from "@atscript/moost-db";
+import { Controller } from "moost";
+
+@UseValidationErrorTransform()
+@Controller("orders")
+export class OrderActions {
+  @Patch(":id/items")
+  async setItems(@Param("id") id: string, @Body() body: unknown) {
+    return orders.updateOne({ id, ...(body as object) }); // orders: an AtscriptDbTable
+  }
+}
+```
 
 ### Not found {#not-found}
 

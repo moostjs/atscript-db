@@ -327,6 +327,8 @@ When CAS misses on a row that exists, the controller does a disambiguation `find
 
 Discriminate on `code === "VERSION_MISMATCH"` (`params: { currentVersion }`) or `kind === "version_mismatch"`, plus `currentVersion`. The Wooks framework owns the `error` field and overrides whatever the controller sets — that's why the discriminator lives on `kind`. Client side (`VersionMismatchError`, raw `fetch`): [versioning.md § Handling 409](versioning.md#handling-409).
 
+Own handler (outside the generated controllers) that writes a table (`table.updateOne`, `withOptimisticRetry`, …) → put `@UseValidationErrorTransform()` (from `@atscript/moost-db`) on its class or method; without it a `ValidatorError` / `DbError` answers 500 instead of the structured 400 / mapped status.
+
 Custom write path / adapter-backed store that refused a stale precondition → re-read the row: missing → `throw notFoundError()`, present → `throw versionMismatchError(currentVersion)` (exported from `@atscript/moost-db`; exactly the body above; db-client → `VersionMismatchError`). Inside ANY readable controller do both in one call: `throw await this._disambiguateMismatch(data, versionColumn)` — re-reads the row the write targeted (`recordFilter` PK-first; a view via `resolveRowFilter`; no row overlay), returns the coded 404 / the 409 with the current version. NO row overlay on the re-read → call it only for a row the caller was allowed to write (own scope check / behind the action gate), else it leaks existence + `currentVersion`.
 
 ### 404 body — `NOT_FOUND`

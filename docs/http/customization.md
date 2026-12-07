@@ -873,6 +873,8 @@ Every built-in write failure is **thrown** as an `HttpError` — `500 "Not saved
 
 #### Answering like the core — `dbErrorToHttp` {#dberrortohttp}
 
+A handler of your own outside the generated controllers that writes a table also needs [`@UseValidationErrorTransform()`](/http/crud#own-endpoints), or a refused write answers `500`.
+
 A permission layer that should answer exactly as the core would — a hidden thing reported like a missing one — builds the same `DbError` and throws (or returns) `dbErrorToHttp(error)` from `@atscript/moost-db`. It produces the `HttpError` the validation interceptor sends for a thrown `DbError`: the status for its code (as in [Error Handling](./crud#error-handling)), the message, the error's `code`, and each entry's `path`, `message`, `code` and `params` (never `details`).
 
 ```typescript

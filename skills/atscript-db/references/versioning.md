@@ -184,7 +184,7 @@ Mechanics:
 
 The filter argument is a full `FilterExpr` (not just an id) so composite keys and non-id tables work. Mutator may return `undefined` to abort without writing.
 
-Every option other than `maxAttempts` / `delay` is a `TWriteOptions` option (`guard`, `check`, …), passed to the `updateOne` of EVERY attempt. A `check` throw is not retried; it propagates unchanged ([crud.md § Post-write check](crud.md#post-write-check-check)). Cross-field rules on a `@db.patch.strategy 'merge'` block → a `check` (it sees the merged post-image). Do NOT validate a hand-merged `{ ...row, ...patch }` in the mutator — it misses the children a merge keeps.
+Every option other than `maxAttempts` / `delay` is a `TWriteOptions` option (`guard`, `check`, …), passed to the `updateOne` of EVERY attempt. A `check` throw is not retried; it propagates unchanged ([crud.md § Post-write check](crud.md#post-write-check-check)). Cross-field rules on a `@db.patch.strategy 'merge'` block → a `check` (it sees the merged post-image). Do NOT validate a hand-merged `{ ...row, ...patch }` in the mutator — it misses the children a merge keeps. From an HTTP handler of your own → `@UseValidationErrorTransform()` on it, or a refused write answers 500.
 
 For custom retry policies (exponential backoff, jitter, custom logging) just write the loop by hand — `$cas` is a 3-line primitive.
 
