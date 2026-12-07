@@ -1286,6 +1286,15 @@ export class MongoAdapter extends BaseDbAdapter {
   override isVectorSearchable(): boolean {
     return isVectorSearchableImpl(this as any as TMongoSearchHost);
   }
+  /**
+   * `$snippet` comes from Atlas Search highlighting: an Atlas Search index
+   * (`@db.mongo.search.*`) answers it, a classic text index
+   * (`@db.index.fulltext` → `$text`) has no highlighter.
+   */
+  override supportsSearchSnippets(indexName: string): boolean {
+    const type = this.getMongoSearchIndex(indexName)?.type;
+    return type === "search_text" || type === "dynamic_text";
+  }
   override async search(text: string, query: DbQuery, indexName?: string) {
     return searchImpl(this as any as TMongoSearchHost, text, query, indexName);
   }

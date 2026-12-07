@@ -109,7 +109,15 @@ export {
   defaultFulltextIndex,
 } from "./shared/search-term";
 // ── Fulltext index resolution, `$with` nesting, union shape ──────────────────
-export { resolveFulltextIndex } from "./shared/search-term";
+export { findSearchIndex, resolveFulltextIndex } from "./shared/search-term";
+// ── Search snippets ($snippet): the markers adapters ask their engine for, the window rule ──
+export {
+  SNIPPET_CUT,
+  SNIPPET_HIT_END,
+  SNIPPET_HIT_START,
+  clipSnippet,
+  parseSnippet,
+} from "./shared/snippet";
 export { nestDottedWith } from "./shared/with-nesting";
 export { soleUnionMember } from "./shared/union-shape";
 // ── Stored object type, search member kind ───────────────────────────────────
@@ -196,6 +204,9 @@ export type {
   DbQuery,
   DbControls,
   TResolvedWith,
+  TResolvedSnippet,
+  TDbSnippetPart,
+  DbSnippetRow,
   FilterExpr,
   FieldOpsFor,
   NullsPlacement,

@@ -72,7 +72,37 @@ export interface DbControls extends Omit<_UniqueryControls, "$select" | "$rowOrd
    * Default `true`.
    */
   $rank?: boolean;
+  /** The resolved `$snippet` of a text search — see `BaseDbAdapter.supportsSearchSnippets`. */
+  $snippet?: TResolvedSnippet;
 }
+
+/**
+ * A `$snippet` as the adapter receives it: `field` is the PHYSICAL name of a
+ * text member of the index searched, `size` the excerpt's length in words
+ * (1–64) — see `BaseDbAdapter.supportsSearchSnippets`.
+ */
+export interface TResolvedSnippet {
+  field: string;
+  size: number;
+}
+
+/**
+ * One part of a `$snippet` excerpt: a run of plain text, or a word the search
+ * matched (`hit: true`). Render `text` as text (never as HTML): the parts carry
+ * the stored text as is, markup included.
+ */
+export interface TDbSnippetPart {
+  text: string;
+  hit?: true;
+}
+
+/**
+ * The `$snippet` a row of query `Q` carries: `{ $snippet: TDbSnippetPart[] }`
+ * when `Q`'s controls name one, else nothing.
+ */
+export type DbSnippetRow<Q> = Q extends { controls: { $snippet: string } }
+  ? { $snippet: TDbSnippetPart[] }
+  : unknown;
 
 /** Query object with resolved projection. Passed to adapter methods. */
 export interface DbQuery {
@@ -175,6 +205,15 @@ export type DbReadControls<
   $maxDistance?: number;
   /** Geo search: the nearest distance (meters) a row is returned at. */
   $minDistance?: number;
+  /**
+   * Text search: an excerpt of a text field of the index searched, around the
+   * words the search matched there — `"body"`, or with its length in words,
+   * `"body:32"` (1–64, default 20). Each returned row carries it as `$snippet`:
+   * {@link TDbSnippetPart}s, `[]` when the field holds no match. An engine
+   * without a highlighter refuses it (`NOT_SUPPORTED`), any read but a text
+   * search too (`INVALID_QUERY`).
+   */
+  $snippet?: string;
 };
 
 /**

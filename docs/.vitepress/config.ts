@@ -225,6 +225,7 @@ const schemaApiSidebar = [
       { text: "Host-Computed Fields", link: "/views/host-computed" },
       { text: "Writable Views", link: "/views/writable-views" },
       { text: "Text Search", link: "/search/" },
+      { text: "Search Snippets", link: "/search/snippets" },
       { text: "Vector Search", link: "/search/vector-search" },
       { text: "Geo Search", link: "/search/geo-search" },
     ],

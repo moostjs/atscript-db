@@ -150,7 +150,9 @@ The adapter creates a companion `articles__fts__<indexName>` virtual table and t
 const results = await articles.search("database optimization", {});
 ```
 
-Without a `$sort`, results are ordered by FTS5 `bm25()` (with the index's per-field weights), then the primary key. With `$rank: false` no `bm25()` is computed and the order is the primary key — see [Unranked search](/search/#unranked).
+Without a `$sort`, results are ordered by FTS5 `bm25()`, then the primary key. The per-field weights of `@db.index.fulltext` (`@db.index.fulltext "idx", 3`) are `bm25()`'s column weights, applied at query time — changing one needs no rebuild. With `$rank: false` no `bm25()` is computed and the order is the primary key — see [Unranked search](/search/#unranked).
+
+**Snippets**: [`$snippet`](/search/snippets) excerpts come from FTS5's own `snippet()`, so the porter stemmer or the tokenizer of the index decides the hits. The size counts that tokenizer's tokens: words with the default tokenizers, about one per character with [`trigram`](#fulltext-trigram).
 
 Schema sync creates, rebuilds and drops an FTS5 table together with its triggers as one unit: either all of it is there or none of it. A failure, contention included (the retryable `LOCK_TIMEOUT`), leaves the previous state, so a failed rebuild keeps the old index, and the next sync retries. The unit runs in a transaction of its own (`BEGIN IMMEDIATE`, which waits for the write lock up to `busy_timeout`), or as a savepoint when a transaction is already open. The `vec0` tables of [vector indexes](#vector-storage) are handled the same way.
 

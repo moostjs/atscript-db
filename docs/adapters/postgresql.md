@@ -288,6 +288,8 @@ The configuration is `english` unless `@db.index.fulltext.language` names anothe
 
 Without a `$sort`, results are ordered by `ts_rank` descending, then the primary key. Per-field weights (`@db.index.fulltext 'idx', 5`) apply to that ranking: the distinct weights map to `setweight` buckets A–D (highest first) with their relative values. The match itself keeps using the unweighted GIN expression, so the index needs no rebuild — but the rank recomputes `to_tsvector` for every matched row before `LIMIT`; on a broad term over a large table, narrow with a filter, pass a `$sort`, or turn ranking off with [`$rank: false`](/search/#unranked). `getSearchIndexes()` lists the index under its declared name (the `atscript__fulltext__<name>` key is an alias).
 
+**Snippets**: [`$snippet`](/search/snippets) excerpts come from `ts_headline`, with the index's text search configuration and the same `plainto_tsquery` / `websearch_to_tsquery` the match uses, so the hits are the words the match matched.
+
 **Integer members** are left out of the tsvector — `coalesce(int, '')` would not even be valid SQL — and matched by exact number instead. When the whole search term is a whole number, the predicate becomes `(<tsvector match> OR "ref_no" = CAST(? AS BIGINT))`; the `BIGINT` cast keeps a 10-digit term from overflowing an `INTEGER` column, and the member's btree index serves the equality next to the GIN index (a bitmap OR). An index of integer members only creates no DDL. See [Text Search — Integer fields](/search/#integer-fields-exact-number-match).
 
 ### Text search configuration per language {#text-search-configs}

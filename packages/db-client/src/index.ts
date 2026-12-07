@@ -44,6 +44,8 @@ export type {
   TDbActionProcessor,
   TCrudOp,
   TCrudPermissions,
+  // A `$snippet` excerpt's parts (`query()` / `pages()` rows with `$snippet`)
+  TDbSnippetPart,
 } from "@atscript/db";
 export type {
   ClientLike,

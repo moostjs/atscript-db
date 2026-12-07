@@ -306,6 +306,8 @@ describe("text / vector / geo index gating through hasField", () => {
     ]);
     vi.spyOn(table, "isSearchable").mockReturnValue(true);
     vi.spyOn(table, "isGeoSearchable").mockReturnValue(true);
+    // every text index returns `$snippet` excerpts
+    vi.spyOn(table, "supportsSearchSnippets").mockReturnValue(true);
     const spies = {
       search: vi.spyOn(table, "search").mockResolvedValue([]),
       vectorSearch: vi.spyOn(table, "vectorSearch").mockResolvedValue([]),
@@ -452,7 +454,7 @@ describe("text / vector / geo index gating through hasField", () => {
     // No text index visible either: nothing to search with.
     HIDDEN = new Set(["secretNote", "note", "embedding"]);
     const none = (await c.meta()) as any;
-    const searchControls = ["search", "index", "fuzzy", "rank", "vector", "threshold"];
+    const searchControls = ["search", "index", "fuzzy", "rank", "snippet", "vector", "threshold"];
     expect(none.crud.query).toEqual(without(QUERY_CONTROLS, searchControls));
     expect(none.crud.pages).toEqual(without(PAGES_CONTROLS, searchControls));
     expect(none.crud.geo).toEqual([...GEO_CONTROLS]);

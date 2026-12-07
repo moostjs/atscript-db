@@ -1572,6 +1572,24 @@ export abstract class BaseDbAdapter {
     throw new Error("Search not supported by this adapter");
   }
 
+  /**
+   * Whether a text search on the index `indexName` (the name
+   * {@link getSearchIndexes} lists it under) can return `$snippet` excerpts.
+   * Default `false`: the core refuses `$snippet` with `NOT_SUPPORTED`.
+   *
+   * When true, `search()` and `searchWithCount()` receive
+   * `query.controls.$snippet` (`TResolvedSnippet`) and set `$snippet` on each
+   * returned row — computed for those rows only — to the engine's excerpt of
+   * that field: its hits between `SNIPPET_HIT_START` / `SNIPPET_HIT_END`, and
+   * `SNIPPET_CUT` at an end where it is cut from the text (`clipSnippet` cuts
+   * a marked text to `size` words). The engine's own highlighter decides the
+   * hits. A row without an excerpt gets none (`undefined` / `null`); the core
+   * turns the excerpts into parts (`[]` when there is no hit).
+   */
+  supportsSearchSnippets(_indexName: string): boolean {
+    return false;
+  }
+
   // ── Vector Search ─────────────────────────────────────────────────────
 
   /**

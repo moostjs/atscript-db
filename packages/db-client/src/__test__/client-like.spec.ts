@@ -56,6 +56,7 @@ function readOnlyItems(rows: Array<{ id: number; name: string }>): ClientLike<ty
     one: async (id) => rows.find((row) => row.id === id) ?? null,
     count: async () => rows.length,
     getValidator: () => notSupported("getValidator"),
+    preflight: () => notSupported("preflight"),
     invalidateMeta: () => {},
     metaEtag: () => undefined,
     metaStore: undefined,

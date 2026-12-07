@@ -310,9 +310,15 @@ type OmitKeys<X, K extends PropertyKey> = { [P in keyof X as P extends K ? never
  * any `$`-keyword through. The keywords the server's reads take too (`$rank`,
  * `$threshold`, …) are `@atscript/db`'s `DbReadControls`; the HTTP ones below.
  */
-export type ReadControls<T> = OmitKeys<DbReadControls<OwnOf<T>, NavOf<T>>, "$with"> & {
+export type ReadControls<T> = OmitKeys<DbReadControls<OwnOf<T>, NavOf<T>>, "$with" | "$snippet"> & {
   /** Relations to load; a readonly list (`as const`) too. */
   $with?: readonly TypedWithRelation<NavOf<T>>[];
+  /**
+   * With `$search`: each row's excerpt of a text field around the words the
+   * search matched — `"body"`, or with its length in words, `"body:32"`
+   * (1–64, default 20). Rows carry it as `$snippet` (`TDbSnippetPart[]`).
+   */
+  $snippet?: (keyof OwnOf<T> & string) | `${keyof OwnOf<T> & string}:${number}`;
   /** Text search term; with `$vector`, the text a vector search embeds. */
   $search?: string;
   /** The search index `$search` uses (the geo reads: the geo index). */

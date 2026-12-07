@@ -168,6 +168,8 @@ export function buildInsertMany(
  * `lock` appends a row-locking clause — see {@link readLockSql}.
  * `defaultOrder` is the ORDER BY list used when `$sort` orders
  * nothing — a search's relevance order; its params bind after the WHERE's.
+ * `extraColumns` are parameter-free SELECT-list items appended verbatim after
+ * the projection.
  */
 export function buildSelect(
   dialect: SqlDialect,
@@ -176,8 +178,10 @@ export function buildSelect(
   controls?: DbControls,
   lock?: TDbReadLock,
   defaultOrder?: TSqlFragment,
+  extraColumns?: string,
 ): TSqlFragment {
-  const cols = buildProjection(dialect, controls?.$select);
+  const projection = buildProjection(dialect, controls?.$select);
+  const cols = extraColumns ? `${projection}, ${extraColumns}` : projection;
   let sql = `SELECT ${fromSourceHint(table)}${cols} FROM ${fromSourceSql(dialect, table)} WHERE ${where.sql}`;
   const params = [...where.params];
 

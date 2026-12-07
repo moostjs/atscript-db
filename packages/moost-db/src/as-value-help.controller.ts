@@ -14,7 +14,7 @@ import {
   registerAsValueHelpController,
 } from "./actions/controller-registry";
 import { AsReadableController } from "./as-readable.controller";
-import { invalidQuery, notFoundError } from "./http-errors";
+import { badRequest, invalidQuery, notFoundError } from "./http-errors";
 import {
   AGGREGATE_ONLY_CONTROLS,
   ONE_CONTROLS,
@@ -260,7 +260,7 @@ export abstract class AsValueHelpController<
   @Get("query")
   async runQuery(@Url() url: string): Promise<DataType[] | HttpError> {
     const { parsed, controls } = await this.parseRequest("query", url);
-    const validateError = this.validateParsed(parsed, "query");
+    const validateError = this.validateParsed(parsed, "query") ?? snippetRefusal(controls);
     if (validateError) {
       return validateError;
     }
@@ -305,7 +305,7 @@ export abstract class AsValueHelpController<
     | HttpError
   > {
     const { parsed, controls } = await this.parseRequest("pages", url);
-    const validateError = this.validateParsed(parsed, "pages");
+    const validateError = this.validateParsed(parsed, "pages") ?? snippetRefusal(controls);
     if (validateError) {
       return validateError;
     }
@@ -392,12 +392,25 @@ export abstract class AsValueHelpController<
   protected override buildCrud(): TCrudPermissions {
     return {
       ...super.buildCrud(),
-      // value-help serves rows only: no aggregate controls
-      query: QUERY_CONTROLS.filter((c) => !AGGREGATE_ONLY_CONTROLS.has(c)),
-      pages: [...PAGES_CONTROLS],
+      // value-help serves rows only: no aggregate controls; no search index: no snippets
+      query: QUERY_CONTROLS.filter((c) => !AGGREGATE_ONLY_CONTROLS.has(c) && c !== "snippet"),
+      pages: PAGES_CONTROLS.filter((c) => c !== "snippet"),
       one: [...ONE_CONTROLS],
     };
   }
+}
+
+/**
+ * `$snippet` needs a database search index to mark the hits — a value-help
+ * source has none (its `$search` is a substring match): `NOT_SUPPORTED`.
+ */
+function snippetRefusal(controls: Record<string, unknown>): HttpError | undefined {
+  if (controls.$snippet === undefined) return undefined;
+  return badRequest(
+    "$snippet",
+    "$snippet needs the database's text search — a value-help source has none",
+    "NOT_SUPPORTED",
+  );
 }
 
 // Self-register so the @DbAction decorator factory can reject actions on

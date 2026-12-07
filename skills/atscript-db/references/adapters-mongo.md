@@ -105,6 +105,8 @@ Hex ↔ native `ObjectId` mapping is automatic for every **top-level** `mongo.ob
 
 ## Atlas Search
 
+`$snippet` ([crud.md § Snippets](crud.md#snippets)): ONLY on an Atlas Search index (`@db.mongo.search.static` / `.dynamic`) — Atlas Search `highlight`, the best passage cut to `size` words (shorter when the passage is). The field must be mapped as a string (`.text`, `.autocomplete` — double-mapped — or any string of a dynamic index). Atlas highlights EVERY doc its search stage passes on, not just the page: more than the page with ANY filter (request or server scope via `transformFilter` — applied after `$search`), ANY `$sort`, `$rank: false` (orders by `_id` → all matches), and `$skip` (earlier pages' rows highlighted too — deep pages cost more). Classic text index (`@db.index.fulltext` → `$text`) → `NOT_SUPPORTED`. `@db.index.fulltext` weights = the text index's `weights` (drift → rebuild); Atlas Search indexes take none.
+
 Text:
 
 ```atscript

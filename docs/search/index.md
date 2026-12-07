@@ -28,7 +28,7 @@ export interface Article {
 }
 ```
 
-Fields sharing the same index name form a **composite** full-text index. The optional weight argument controls relevance ranking — here, matches in `title` score 3× higher.
+Fields sharing the same index name form a **composite** full-text index. The optional weight argument controls relevance ranking — here, matches in `title` score 3× higher (which adapters apply weights: [Ranking](#ranking)).
 
 ### Integer fields: exact-number match
 
@@ -155,7 +155,21 @@ The `search()` method returns records ranked by relevance.
 
 #### Ranking {#ranking}
 
-Without a `$sort`, results come in relevance order on every adapter: PostgreSQL ranks with `ts_rank`, SQLite with FTS5 `bm25()`, MySQL by `MATCH … AGAINST`, MongoDB by `textScore`. The weights of `@db.index.fulltext` apply on PostgreSQL, SQLite and MongoDB. When the whole term is a whole number, rows matched by an [integer member](#integer-fields-exact-number-match) come first. The primary key breaks ties (`_id` on MongoDB's classic text index), so offset pages are stable — except an Atlas `$search`, which keeps Atlas's own score order with no tie-breaker. An explicit `$sort` replaces relevance order. The rank only orders the rows: a row carries no score field on any adapter.
+Without a `$sort`, results come in relevance order on every adapter: PostgreSQL ranks with `ts_rank`, SQLite with FTS5 `bm25()`, MySQL by `MATCH … AGAINST`, MongoDB by `textScore`.
+
+The weights of `@db.index.fulltext` (`@db.index.fulltext "idx", 3`) multiply a field's share of that relevance:
+
+| Adapter                  | Per-field weights                                                                                                |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| **PostgreSQL**           | Applied: the distinct weights map to `setweight` buckets A–D (highest first) of the `ts_rank` order              |
+| **SQLite**               | Applied: `bm25()` column weights                                                                                 |
+| **MongoDB** (text index) | Applied: the text index's field `weights`                                                                        |
+| **MySQL**                | Ignored: `FULLTEXT` has no per-column weight                                                                     |
+| **MongoDB Atlas Search** | Not used: Atlas indexes are declared with the [`@db.mongo.search.*`](/adapters/mongodb#atlas-search) annotations |
+
+A weight on an integer member is ignored on every adapter (it matches by exact number, not by relevance).
+
+When the whole term is a whole number, rows matched by an [integer member](#integer-fields-exact-number-match) come first. The primary key breaks ties (`_id` on MongoDB's classic text index), so offset pages are stable — except an Atlas `$search`, which keeps Atlas's own score order with no tie-breaker. An explicit `$sort` replaces relevance order. The rank only orders the rows: a row carries no score field on any adapter.
 
 On PostgreSQL the rank recomputes `to_tsvector` for every matched row before `LIMIT` applies (the GIN index serves the match, not the rank), so a broad term over a large table costs a pass over all its matches. Narrow with a filter, or turn ranking off with `$rank: false` when relevance does not matter.
 
@@ -233,7 +247,7 @@ GET /articles/pages?$search=typescript&$page=1&$size=20
 GET /articles/query?$search=typescript&$rank=false
 ```
 
-The `$search` parameter provides the search text. Add `$index` to target a specific fulltext index when multiple exist, and `$rank=false` for an [unranked search](#unranked). Regular filter parameters (like `category=tech`) combine with search results using AND logic.
+The `$search` parameter provides the search text. Add `$index` to target a specific fulltext index when multiple exist, `$rank=false` for an [unranked search](#unranked), and `$snippet=<field>` for an excerpt of a field around the match on each row ([Search Snippets](./snippets)). Regular filter parameters (like `category=tech`) combine with search results using AND logic.
 
 See [HTTP — Advanced](/http/advanced) for the full URL query syntax.
 
@@ -265,6 +279,7 @@ The `$search` text is passed to the engine, so each engine's own operator syntax
 
 ## Next Steps
 
+- [Search Snippets](./snippets) — an excerpt around the match on each row (`$snippet`)
 - [Vector Search](./vector-search) — similarity search with embedding vectors
 - [Geo Search](./geo-search) — distance-ranked search over coordinates
 - [Indexes & Constraints](/api/indexes) — other index types (plain, unique)

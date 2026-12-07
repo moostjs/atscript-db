@@ -428,7 +428,9 @@ export interface Article {
 }
 ```
 
-Fields sharing the same index name (`'content_idx'`) form a **composite text index**. The optional second argument is a weight — here `body` has weight `2`, making matches in it score twice as high as `title` (default weight `1`).
+Fields sharing the same index name (`'content_idx'`) form a **composite text index**. The optional second argument is a weight — here `body` has weight `2`, making matches in it score twice as high as `title` (default weight `1`). The weights are the text index's `weights` option, so changing one rebuilds the index on the next schema sync. Atlas Search indexes do not use them.
+
+The classic text index has no highlighter: [`$snippet`](/search/snippets) on it is refused with `NOT_SUPPORTED` — use an [Atlas Search](#atlas-search) index for excerpts.
 
 Query with `search()`:
 
@@ -655,6 +657,19 @@ const results = await table.search("query", {}, "product_search");
 `searchWithCount` on an Atlas Search index with **no filter** reads the page directly and takes the total from the search metadata (`$searchMeta` with `count: { type: "total" }`), so only the page's documents are fetched. With a filter, a classic text index or a vector index, the rows and the total come from one `$facet` over every match. A plain `findManyWithCount` without relational predicates runs a `find` plus a `countDocuments` (concurrently; one after the other inside a transaction).
 
 Running your own `$search` pipeline with the raw MongoDB driver instead of `table.search()`? You must pass the **physical** index name (`atscript__search_text__product_search`), not the logical annotation name — see [Physical index names (raw-driver `$search`)](#physical-index-names-raw-driver-search).
+
+### Snippets {#atlas-snippets}
+
+[`$snippet`](/search/snippets) on an Atlas Search index (`@db.mongo.search.*`) uses Atlas Search highlighting, so the index's analyzer decides the hits. The excerpt is the best-scoring passage (about a sentence), cut to the requested size around its hits, so it can be shorter than the size. The field must be mapped as a string by the index (a `@db.mongo.search.text` or `.autocomplete` field, or any string field of a dynamic index).
+
+Atlas computes the highlights in its search stage, for every document it passes on, not only for the returned page. It passes on more documents than the page when the read has:
+
+- a filter, applied after the search stage: the request's own, or a scope the server adds (a controller's `transformFilter`);
+- a `$sort`;
+- `$rank: false` (ordered by `_id`, so every match is read);
+- a `$skip`: the rows of the earlier pages are highlighted too, so deep pages cost more.
+
+Without any of these, Atlas highlights about the page.
 
 ## Vector Search
 

@@ -147,6 +147,33 @@ describe("AsValueHelpController — @ui.dict.* are hints, not gates", () => {
     expect(result).toEqual([STATUSES[0]]);
   });
 
+  it("$snippet is refused (NOT_SUPPORTED) on /query and /pages, and not listed in /meta crud", async () => {
+    // protects: no search index, no highlighter — never a JavaScript excerpt over a substring match
+    const type = makeValueHelpType({
+      props: {
+        id: { designType: "string", annotations: { "meta.id": true } },
+        label: { designType: "string" },
+      },
+    });
+    const controller = new AsJsonValueHelpController<typeof type, Status>(
+      type,
+      STATUSES,
+      makeApp(),
+    );
+    for (const result of [
+      await controller.runQuery("?$search=act&$snippet=label"),
+      await controller.runPages("?$search=act&$snippet=label"),
+    ]) {
+      expect(result).toBeInstanceOf(HttpError);
+      const body = (result as HttpError).body as any;
+      expect(body.code).toBe("NOT_SUPPORTED");
+      expect(body.errors[0].path).toBe("$snippet");
+    }
+    const meta = await controller.meta();
+    expect(meta.crud.query).not.toContain("snippet");
+    expect(meta.crud.pages).not.toContain("snippet");
+  });
+
   it("sort is applied regardless of @ui.dict.sortable presence", async () => {
     const type = makeValueHelpType({
       props: {

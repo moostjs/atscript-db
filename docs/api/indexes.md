@@ -47,7 +47,7 @@ title: string
 body?: string
 ```
 
-The weight defaults to `1` when omitted. Weighted full-text search is supported by MongoDB and PostgreSQL. SQLite uses FTS5 virtual tables with auto-managed sync triggers — schema sync creates and maintains them automatically.
+The weight defaults to `1` when omitted; which adapters apply it: [Text Search — Ranking](/search/#ranking). SQLite uses FTS5 virtual tables with auto-managed sync triggers — schema sync creates and maintains them automatically.
 
 A member may also be an **integer** field, matched by exact number instead of by the text index. Rules (index-backing, accepted types, term syntax): [Text Search — Integer fields](/search/#integer-fields-exact-number-match).
 

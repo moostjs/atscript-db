@@ -11,6 +11,7 @@ import type {
   AggregateControlsCheck,
   AggregateRows,
   DbAggregateControls,
+  DbSnippetRow,
   TDbActionInfo,
   TDbActionTargetSummary,
   TDbAvailableActions,
@@ -63,10 +64,12 @@ type Response<T, Q> = ClientResponse<T, Q>;
 type ReadArg<T, Q> = Q & ValidControls<ReadControls<T>, Q>;
 /**
  * A `query()` / `pages()` row: the response over `T`, plus `$score` on a vector read
- * (`$search` with `$vector`): higher = closer, on the scale of `$threshold`.
+ * (`$search` with `$vector`): higher = closer, on the scale of `$threshold`; and
+ * `$snippet` (`TDbSnippetPart[]`) on a read with `$snippet`.
  */
 export type ReadRow<T, Q> = Response<T, Q> &
-  (Q extends { controls: { $search: string; $vector: string } } ? { $score: number } : unknown);
+  (Q extends { controls: { $search: string; $vector: string } } ? { $score: number } : unknown) &
+  DbSnippetRow<Q>;
 type THttpMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 /** Per-request transport options of the private request helpers. */
 type TRequestOptions = {
@@ -384,7 +387,7 @@ export class Client<
   ): Promise<unknown> {
     const query = opts?.onConflict === "ignore" ? "?$onConflict=ignore" : "";
     const headers = opts?.returning ? { Prefer: "return=representation" } : undefined;
-    return this._request("POST", query, await this._prepareWrite(data, "insert"), {
+    return this._request("POST", query, await this.preflight(data, "insert"), {
       signal: opts?.signal,
       headers,
     });
@@ -402,7 +405,7 @@ export class Client<
    * write (the server bumps the version).
    */
   async update(data: PatchOf<W> | PatchOf<W>[], opts?: O): Promise<TDbUpdateResult> {
-    return this._request("PATCH", "", await this._prepareWrite(data, "patch"), {
+    return this._request("PATCH", "", await this.preflight(data, "patch"), {
       signal: opts?.signal,
     }) as Promise<TDbUpdateResult>;
   }
@@ -414,7 +417,7 @@ export class Client<
    * shapes as {@link update}; the version column itself is optional.
    */
   async replace(data: RowOf<W> | RowOf<W>[], opts?: O): Promise<TDbUpdateResult> {
-    return this._request("PUT", "", await this._prepareWrite(data, "replace"), {
+    return this._request("PUT", "", await this.preflight(data, "replace"), {
       signal: opts?.signal,
     }) as Promise<TDbUpdateResult>;
   }
@@ -716,8 +719,29 @@ export class Client<
     return this._getValidator();
   }
 
-  /** Lifts `$cas` to the wire shape, normalizes, then validates the result — which is what gets sent. */
-  private async _prepareWrite(data: unknown, mode: ValidatorMode): Promise<unknown> {
+  /**
+   * The checks a write runs in the browser before it sends anything, without
+   * sending: `insert()` runs them in `"insert"` mode, `update()` in `"patch"`,
+   * `replace()` in `"replace"`. A `$cas` is lifted to the version field, the
+   * type's `@normalize.*` are applied, and the result is validated against the
+   * `/meta` type for `mode`. Takes one record or an array, as the write does.
+   *
+   * @returns the payload exactly as the write would send it: a `$cas` lifted
+   *   into the version field, normalized values. It is a new object only where
+   *   something changed — when nothing did, it is the very object you passed.
+   *   Typed as the input, though a lifted `$cas` is gone from it.
+   * @throws ClientValidationError — the error the write would throw, with the
+   *   same `errors` (`path`, `message`).
+   *
+   * ```typescript
+   * // Check an order before creating the address it refers to
+   * await orders.preflight(orderDraft, "insert");
+   * ```
+   */
+  async preflight<D extends InsertOf<W> | InsertOf<W>[]>(data: D, mode: "insert"): Promise<D>;
+  async preflight<D extends PatchOf<W> | PatchOf<W>[]>(data: D, mode: "patch"): Promise<D>;
+  async preflight<D extends RowOf<W> | RowOf<W>[]>(data: D, mode: "replace"): Promise<D>;
+  async preflight(data: unknown, mode: ValidatorMode): Promise<unknown> {
     const validator = await this._getValidator();
     const prepared = validator.normalize(validator.liftCas(data, mode), mode);
     validator.validate(prepared, mode);

@@ -76,3 +76,24 @@ export function resolveFulltextIndex<T extends Pick<TDbIndex, "name" | "key">>(
 ): T | undefined {
   return indexes.find((i) => i.name === indexName) ?? indexes.find((i) => i.key === indexName);
 }
+
+/**
+ * The search index a read names, among `indexes` as `getSearchIndexes()` lists
+ * them (of one type): the one of that name, else the one listing it as an
+ * alias; with no name, the default one — the one flagged `isDefault`, else the
+ * one named `DEFAULT` (document adapters alias their default there), else the
+ * first.
+ */
+export function findSearchIndex<
+  T extends { name: string; aliases?: readonly string[]; isDefault?: boolean },
+>(indexes: readonly T[], name: string | undefined): T | undefined {
+  if (name) {
+    return (
+      indexes.find((i) => i.name === name) ??
+      indexes.find((i) => i.aliases?.includes(name) === true)
+    );
+  }
+  return (
+    indexes.find((i) => i.isDefault) ?? indexes.find((i) => i.name === "DEFAULT") ?? indexes[0]
+  );
+}

@@ -139,8 +139,12 @@ export const dbIndexAnnotations: TAnnotationsTree = {
             name: "weight",
             type: "number",
             description:
-              "Field importance in search results (higher = more relevant). " +
-              "Defaults to `1`. Supported by databases with weighted fulltext (e.g., MongoDB, PostgreSQL). " +
+              "Field importance in search results (higher = more relevant). Defaults to `1`.\n\n" +
+              "- **PostgreSQL**: applied to the `ts_rank` order (`setweight` buckets A–D).\n" +
+              "- **SQLite**: applied as FTS5 `bm25()` column weights.\n" +
+              "- **MongoDB**: applied as the text index's field `weights` (Atlas Search indexes, " +
+              "declared with `@db.mongo.search.*`, do not use it).\n" +
+              "- **MySQL**: ignored — `FULLTEXT` has no per-column weight.\n\n" +
               "Ignored on integer members.",
           },
         ],

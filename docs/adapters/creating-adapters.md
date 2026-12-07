@@ -1070,6 +1070,12 @@ Optional. Renders a string as the SQL literal the builders inline into view pred
 
 Whether the adapter can run **text** search. Defaults to `true` when `getSearchIndexes()` returns at least one non-vector entry — see the tagging contract below. Override for custom logic.
 
+#### `supportsSearchSnippets(indexName)`
+
+Whether a text search on the index listed as `indexName` (see `getSearchIndexes()`) can return [`$snippet`](/search/snippets) excerpts. Default `false`: the core then refuses `$snippet` with `NOT_SUPPORTED` before your `search()` runs. Return `true` only when your engine has a highlighter of its own, so that its tokenizer and stemming decide the hits.
+
+When it is `true`, `search()` and `searchWithCount()` receive the checked control as `query.controls.$snippet`: `{ field, size }`, with `field` the physical name of a text member of the searched index and `size` from 1 to 64 words. On each row you return, and only on those (never on rows `$skip` / `$limit` drop), set `$snippet` to the engine's excerpt of that field as a string: each hit between `SNIPPET_HIT_START` and `SNIPPET_HIT_END`, and `SNIPPET_CUT` at an end where the excerpt is cut from the text (SQLite's `snippet()` takes it as its ellipsis). An engine that returns the whole text or a passage with its hits marked: cut it with `clipSnippet(marked, size)`, which adds the cut markers (pass `{ start, end }` for a passage that already leaves text out). The core turns the excerpts into parts; a row with no excerpt (`undefined` / `null`) or no hit gets `[]`.
+
 #### `isVectorSearchable()`
 
 Whether the adapter supports vector similarity search. Defaults to `false`. Override in adapters that support vector search.

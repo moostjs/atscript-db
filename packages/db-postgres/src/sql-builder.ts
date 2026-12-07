@@ -409,8 +409,9 @@ export function buildSelect(
   controls?: DbControls,
   lock?: TDbReadLock,
   defaultOrder?: TSqlFragment,
+  extraColumns?: string,
 ): TSqlFragment {
-  return _buildSelect(pgDialect, table, where, controls, lock, defaultOrder);
+  return _buildSelect(pgDialect, table, where, controls, lock, defaultOrder, extraColumns);
 }
 
 export function buildUpdate(

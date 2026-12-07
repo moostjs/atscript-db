@@ -15,6 +15,9 @@ import {
   splitFulltextFields,
   defaultFulltextIndex,
   resolveDesignType,
+  SNIPPET_CUT,
+  SNIPPET_HIT_END,
+  SNIPPET_HIT_START,
   toDecimalString,
   numericToNumber,
   exactKindOf,
@@ -45,6 +48,7 @@ import type {
   TColumnDiff,
   TJsonCopyTarget,
   TSyncColumnResult,
+  TResolvedSnippet,
   TSearchIndexInfo,
   TValueFormatterPair,
 } from "@atscript/db";
@@ -131,6 +135,19 @@ import {
   quoteFtsTerm,
   validateFtsTokenizers,
 } from "./fts-term";
+
+/** The column a search page carries each row's rowid in while `$snippet` is computed. */
+const SNIPPET_ROWID = "__atscript_rowid";
+
+/** How a search runs — see `SqliteAdapter._searchPlan`. */
+interface TSearchPlan {
+  index: TDbIndex;
+  predicate: TSqlFragment;
+  join: boolean;
+  textFields: number;
+  /** The exact-number arm for `searchRankOrder`: one equality per integer member. */
+  exact: { exactEqualities: string[]; n: number | undefined };
+}
 
 /**
  * Whether `error` is an `SQLITE_BUSY` driver error — another connection held
@@ -1678,6 +1695,11 @@ export class SqliteAdapter extends BaseDbAdapter {
     return indexes;
   }
 
+  /** Every FTS5 index answers `$snippet` — see {@link _withSnippets}. */
+  override supportsSearchSnippets(): boolean {
+    return true;
+  }
+
   override async search(
     text: string,
     query: DbQuery,
@@ -1687,7 +1709,19 @@ export class SqliteAdapter extends BaseDbAdapter {
       return [];
     }
     const plan = this._searchPlan(text, indexName);
+    const rows = await this._searchPage(text, query, plan);
+    const snippet = query.controls?.$snippet;
+    return snippet ? this._withSnippets(rows, text, plan.index, snippet) : rows;
+  }
+
+  /** The rows of a search; with `$snippet` each carries its rowid as {@link SNIPPET_ROWID}. */
+  private async _searchPage(
+    text: string,
+    query: DbQuery,
+    plan: TSearchPlan,
+  ): Promise<Array<Record<string, unknown>>> {
     const controls = query.controls || {};
+    const rowid = controls.$snippet !== undefined;
     const sorted = orderByList(sqliteDialect, controls.$sort, controls.$nulls, "t.");
     if (controls.$rank === false || (!plan.join && (sorted || plan.textFields === 0))) {
       // Unranked (`$rank: false`), or a numeric branch (or no
@@ -1698,6 +1732,7 @@ export class SqliteAdapter extends BaseDbAdapter {
         andWhere(plan.predicate, buildWhere(query.filter)),
         query.controls,
         searchRankOrder(sqliteDialect, { ...plan.exact, pkColumns: this._pkColumns() }),
+        rowid ? `rowid AS "${SNIPPET_ROWID}"` : undefined,
       );
       this._log(sql, params);
       return this._stmt(() => this.driver.all(sql, params, this._rowOpts()));
@@ -1744,6 +1779,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     if (controls.$select?.asArray?.length) {
       cols = controls.$select.asArray.map((c: string) => `t."${esc(c)}"`).join(", ");
     }
+    if (rowid) cols += `, t.rowid AS "${SNIPPET_ROWID}"`;
     const cte = plan.join
       ? ""
       : `WITH m AS MATERIALIZED (SELECT rowid AS __atscript_r, ${this._bm25Expr(`"${esc(fts)}"`, plan.index)} AS __atscript_s FROM "${esc(fts)}" WHERE "${esc(fts)}" MATCH ?) `;
@@ -1791,6 +1827,54 @@ export class SqliteAdapter extends BaseDbAdapter {
     this._log(countSql, countParams);
     const row = await this._stmt(() => this.driver.get<{ cnt: number }>(countSql, countParams));
     return { data, count: row?.cnt ?? 0 };
+  }
+
+  /**
+   * Puts `$snippet` on the rows of a search page and takes their rowid off:
+   * FTS5's `snippet()` in a second statement, a MATCH on the index's FTS5
+   * table restricted to the page's rowids. An auxiliary function only runs in a
+   * MATCH query on its own table, and the ranked read computes its result
+   * columns for every match before the sort — so the page is read first and
+   * only its rows are snippeted. A row the text MATCH did not find (an
+   * exact-number hit) gets none.
+   */
+  private async _withSnippets(
+    rows: Array<Record<string, unknown>>,
+    text: string,
+    index: TDbIndex,
+    snippet: TResolvedSnippet,
+  ): Promise<Array<Record<string, unknown>>> {
+    const ids = rows.map((row) => {
+      const id = row[SNIPPET_ROWID];
+      delete row[SNIPPET_ROWID];
+      return id;
+    });
+    const excerpts = new Map<string, string | null>();
+    if (ids.length > 0) {
+      const column = splitFulltextFields(index).text.findIndex((f) => f.name === snippet.field);
+      const fts = `"${esc(this._ftsTableName(index.name))}"`;
+      // The page's rowids as ONE JSON array parameter: any page size stays
+      // within SQLite's bound-parameter limit, and the ids read back as INTEGER
+      // (a JS number binds as REAL, which an FTS5 rowid constraint ignores).
+      const sql =
+        `SELECT rowid AS r, snippet(${fts}, ${column}, ?, ?, ?, ?) AS s FROM ${fts}` +
+        ` WHERE ${fts} MATCH ? AND rowid IN (SELECT value FROM json_each(?))`;
+      const params = [
+        SNIPPET_HIT_START,
+        SNIPPET_HIT_END,
+        SNIPPET_CUT,
+        snippet.size,
+        quoteFtsTerm(text, index.match),
+        `[${ids.map((id) => String(id)).join(",")}]`,
+      ];
+      this._log(sql, params);
+      const found = await this._stmt(() =>
+        this.driver.all<{ r: unknown; s: string | null }>(sql, params),
+      );
+      for (const row of found) excerpts.set(String(row.r), row.s);
+    }
+    for (let i = 0; i < rows.length; i++) rows[i]!.$snippet = excerpts.get(String(ids[i]));
+    return rows;
   }
 
   // ── FTS5 internals ────────────────────────────────────────────────────────
@@ -1853,17 +1937,7 @@ export class SqliteAdapter extends BaseDbAdapter {
    * may keep its FTS5 JOIN form (text members and no numeric branch — zero
    * behavior change for text-only searches).
    */
-  private _searchPlan(
-    text: string,
-    indexName?: string,
-  ): {
-    index: TDbIndex;
-    predicate: TSqlFragment;
-    join: boolean;
-    textFields: number;
-    /** The exact-number arm for {@link searchRankOrder}: one equality per integer member. */
-    exact: { exactEqualities: string[]; n: number | undefined };
-  } {
+  private _searchPlan(text: string, indexName?: string): TSearchPlan {
     const index = this._resolveFtsIndex(indexName);
     const { text: textFields, integer: integerFields } = splitFulltextFields(index);
     const n = integerFields.length > 0 ? searchTermInteger(text) : undefined;

@@ -30,9 +30,11 @@ import {
   checkHavingKeys,
   classifyQueryPath,
   collectQueryPaths,
+  findSearchIndex,
   holdsNumbers,
   geoIndexNotFoundMessage,
   normalizeComputedSelect,
+  parseSnippet,
   resolveNestedOrThrow,
   searchIndexNotFoundMessage,
   searchMemberKind,
@@ -991,10 +993,77 @@ export class AsDbReadableController<
     // `$groupBy` fields — the core rule, answered here with the same wording.
     const having = checkHavingKeys(refs);
     if (having) return invalidQuery(having.path, having.message);
+    const snippetError = this._checkSnippetField(parsed.controls);
+    if (snippetError) return snippetError;
     return (
       this.checkGates(parsed) ??
       this._checkIndexGate((parsed.controls ?? {}) as Record<string, unknown>)
     );
+  }
+
+  /**
+   * The `$snippet` field — an excerpt returns its text — passes the `$select`
+   * gate: a field this request cannot see answers exactly like an unknown one.
+   * A `@db.writeOnly` field is refused (`FIELD_WRITE_ONLY`, op `snippet`). A
+   * malformed `$snippet` answers the core's refusal. The projection hooks are
+   * checked once the read is planned ({@link _checkSnippet}).
+   */
+  private _checkSnippetField(controls: object | undefined): HttpError | undefined {
+    const raw = (controls as { $snippet?: unknown } | undefined)?.$snippet;
+    if (raw === undefined) return undefined;
+    let field: string;
+    try {
+      field = parseSnippet(raw).field;
+    } catch (error) {
+      return dbErrorToHttp(error as DbError);
+    }
+    const verdict = this.capabilities.check(field, "select", this.fieldVisibility.isVisible);
+    if (verdict) return verdictError(verdict);
+    if (selfOrAncestor(field, this._writeOnlySet) !== undefined) {
+      return badRequest(
+        field,
+        `Field "${field}" is @db.writeOnly and cannot be snippeted`,
+        "FIELD_WRITE_ONLY",
+        {
+          params: { field, op: "snippet" },
+        },
+      );
+    }
+    return undefined;
+  }
+
+  /**
+   * A row read's `$snippet` past the capability gate: refused with `$count`
+   * (it applies to rows); the field must survive this request's projection —
+   * {@link transformProjection} and the seals, run on `$select=<field>`, as
+   * if the caller selected it — else it answers exactly like an unknown
+   * field; and a `$search` the database's own search does not serve (the
+   * `@db.column.searchable` fallback) cannot produce one (`NOT_SUPPORTED`).
+   */
+  private async _checkSnippet(controls: Record<string, unknown>): Promise<HttpError | undefined> {
+    if (controls.$snippet === undefined) return undefined;
+    if (controls.$count) {
+      return invalidQuery(
+        "$snippet",
+        "$snippet applies to rows — it cannot be combined with $count",
+      );
+    }
+    const field = parseSnippet(controls.$snippet).field;
+    const { finish } = await this._projectRead({ $select: [field] });
+    const probe = finish();
+    if (probe instanceof HttpError) return probe;
+    const kept = probe.kept();
+    if (kept !== null && selfOrAncestor(field, new Set(kept)) === undefined) {
+      return unknownFieldError(field);
+    }
+    if (controls.$search && controls.$vector === undefined && !this._nativeSearch(controls)) {
+      return badRequest(
+        "$snippet",
+        "$snippet needs the database's text search — this $search is not served by a search index",
+        "NOT_SUPPORTED",
+      );
+    }
+    return undefined;
   }
 
   /** {@link checkCapabilities} reusing `refs` (the walk it makes) when the method is not overridden. */
@@ -1371,13 +1440,13 @@ export class AsDbReadableController<
       if (info.aliases?.length) entry.aliases = info.aliases;
       return entry;
     });
-    // An adapter that flags no default: its `DEFAULT`-named index (document
-    // adapters alias their default there), else the first of that type.
+    // An adapter that flags no default: the core's default of that type.
     for (const type of ["text", "vector"] as const) {
-      const ofType = out.filter((entry) => entry.type === type);
-      if (ofType.some((entry) => entry.isDefault)) continue;
-      const fallback = ofType.find((entry) => entry.name === "DEFAULT") ?? ofType[0];
-      if (fallback) fallback.isDefault = true;
+      const def = findSearchIndex(
+        out.filter((entry) => entry.type === type),
+        undefined,
+      );
+      if (def) def.isDefault = true;
     }
     return out;
   }
@@ -1489,10 +1558,11 @@ export class AsDbReadableController<
     }
     if (!this.readable.isSearchable()) return undefined; // the searchable-column fallback
     if (name) {
-      // Declared names first, then aliases — the core's `$index` resolution order.
-      const text = this.indexFieldPaths().filter((e) => e.type === "text");
-      const entry =
-        text.find((e) => e.name === name) ?? text.find((e) => e.aliases?.includes(name) === true);
+      // The core's `$index` resolution: declared names first, then aliases.
+      const entry = findSearchIndex(
+        this.indexFieldPaths().filter((e) => e.type === "text"),
+        name,
+      );
       if (!entry || !this._indexVisible(entry)) {
         return invalidQuery("$index", searchIndexNotFoundMessage(name));
       }
@@ -1555,6 +1625,7 @@ export class AsDbReadableController<
     const searchable = isSearchable ? visibleDefault("text") : fallbackVisible.some(Boolean);
     // The read controls the index gate would refuse, left out of `crud`:
     // `$index` / `$fuzzy` / `$rank` with no visible text index (nor the fallback),
+    // `$snippet` with no visible text index that returns excerpts,
     // `$vector` / `$threshold` with no visible vector index, `$search` with
     // neither; `/geo` with no visible geo index.
     const textUsable = searchable || (isSearchable && anyVisible("text"));
@@ -1562,6 +1633,9 @@ export class AsDbReadableController<
     const unusable = new Set<string>();
     if (has("text") && !anyVisible("text")) unusable.add("index");
     if (meta.searchable && !textUsable) unusable.add("fuzzy").add("rank");
+    if (!entries.some((e, i) => e.type === "text" && indexVisible[i] && this._snippets(e.name))) {
+      unusable.add("snippet");
+    }
     if (has("vector") && !vectorUsable) unusable.add("vector").add("threshold");
     if ((meta.searchable || has("vector")) && !textUsable && !vectorUsable) unusable.add("search");
     const crud: TCrudPermissions = { ...meta.crud };
@@ -1807,7 +1881,9 @@ export class AsDbReadableController<
 
   /**
    * Transform projection before querying.
-   * May return a Promise for async lookups.
+   * May return a Promise for async lookups. A request with `$snippet` runs it
+   * once more with `$select=<the snippet field>`: the excerpt is served only
+   * when the result keeps that field.
    */
   protected transformProjection(
     projection?: UniqueryControls["$select"],
@@ -3715,6 +3791,9 @@ export class AsDbReadableController<
 
     // ── Regular query path ──────────────────────────────────────────
 
+    const snippetError = await this._checkSnippet(controls);
+    if (snippetError) return snippetError;
+
     const [transformedFilter, { sealed, finish }] = await Promise.all([
       this.transformFilter(clientFilter),
       this._projectRead(controls),
@@ -3815,6 +3894,8 @@ export class AsDbReadableController<
     if (gateError) {
       return gateError;
     }
+    const snippetError = await this._checkSnippet(controls);
+    if (snippetError) return snippetError;
     const clientFilter = await this._relationOverlay(parsed);
     const page = Math.max(Number(controls.$page || 1), 1);
     const size = Math.max(Number(controls.$size || 10), 1);
@@ -4659,17 +4740,30 @@ export class AsDbReadableController<
   }
 
   protected override buildCrud(): TCrudPermissions {
+    // `snippet` only while a text index returns excerpts (not on an engine
+    // without a highlighter, nor on a table without native text search)
+    const snippets = this.indexFieldPaths().some(
+      (e) => e.type === "text" && this._snippets(e.name),
+    );
+    const drop = new Set<string>(snippets ? [] : ["snippet"]);
+    // `from` only while `/query` takes two-level aggregates; the
+    // other aggregate-only controls (`AGGREGATE_ONLY_CONTROLS`) always apply here
+    if (!this._nestedAggregatesOn()) drop.add("from");
     return {
       ...super.buildCrud(),
-      // `from` only while `/query` takes two-level aggregates; the
-      // other aggregate-only controls (`AGGREGATE_ONLY_CONTROLS`) always apply here
-      query: this._nestedAggregatesOn()
-        ? [...QUERY_CONTROLS]
-        : QUERY_CONTROLS.filter((c) => c !== "from"),
-      pages: [...PAGES_CONTROLS],
+      query: QUERY_CONTROLS.filter((c) => !drop.has(c)),
+      pages: PAGES_CONTROLS.filter((c) => !drop.has(c)),
       one: [...ONE_CONTROLS],
       ...(this._isGeoSearchable() ? { geo: [...GEO_CONTROLS] } : {}),
     };
+  }
+
+  /** Whether a text search on the index `name` returns `$snippet` excerpts. */
+  private _snippets(name: string): boolean {
+    const readable = this.readable as Partial<AtscriptDbReadable>;
+    return (
+      typeof readable.supportsSearchSnippets === "function" && readable.supportsSearchSnippets(name)
+    );
   }
 
   /** Adapter supports geo search AND the table declares at least one geo index. */

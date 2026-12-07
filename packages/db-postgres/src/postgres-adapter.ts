@@ -18,6 +18,9 @@ import {
   resolveFulltextIndex,
   searchIndexNotFoundMessage,
   splitFulltextFields,
+  clipSnippet,
+  SNIPPET_HIT_END,
+  SNIPPET_HIT_START,
   uniqueKeyTuple,
   numericToNumber,
 } from "@atscript/db";
@@ -2530,6 +2533,11 @@ export class PostgresAdapter extends BaseDbAdapter {
     return indexes;
   }
 
+  /** Every fulltext index answers `$snippet` — see {@link _searchPage}. */
+  override supportsSearchSnippets(): boolean {
+    return true;
+  }
+
   override async search(
     text: string,
     query: DbQuery,
@@ -2538,16 +2546,59 @@ export class PostgresAdapter extends BaseDbAdapter {
     if (!text.trim()) {
       return [];
     }
-    const combinedWhere = this._buildSearchWhere(text, query, indexName);
-    const { sql, params } = buildSelect(
-      this.resolveTableName(),
-      combinedWhere,
+    const where = this._buildSearchWhere(text, query, indexName);
+    return this._searchPage(where, query).catch(rethrowPgError);
+  }
+
+  /**
+   * The page of a search. With `$snippet` the page is wrapped: `ts_headline`
+   * runs in the OUTER query, over the rows the inner one already ordered, cut
+   * and limited, so only the returned rows are headlined — with the
+   * configuration and query the match uses, and `HighlightAll`: the field's
+   * whole text with every hit marked, which {@link clipSnippet} cuts to the
+   * excerpt. The outer query adds no ORDER BY: it reads the ordered page as
+   * is. It lists the page's own columns, so a field the `$select` leaves out
+   * is read for the headline only.
+   */
+  private async _searchPage(
+    where: TSearchWhere,
+    query: DbQuery,
+  ): Promise<Array<Record<string, unknown>>> {
+    const table = this.resolveTableName();
+    const snippet = query.controls?.$snippet;
+    if (!snippet) {
+      const { sql, params } = buildSelect(table, where, query.controls, undefined, where.rank);
+      this._log(sql, params);
+      return this._exec().all(sql, params);
+    }
+    const fields = query.controls?.$select?.asArray;
+    const listed = fields !== undefined && fields.length > 0;
+    const page = buildSelect(
+      table,
+      where,
       query.controls,
       undefined,
-      combinedWhere.rank,
+      where.rank,
+      listed && !fields.includes(snippet.field) ? qi(snippet.field) : undefined,
     );
+    // A `$snippet` field is a text member of the index: the match has a tsquery.
+    const { config, fn, term } = where.tsquery!;
+    const n = page.params.length;
+    const columns = listed ? fields.map((f) => `p.${qi(f)}`).join(", ") : "p.*";
+    // The row order is the inner query's ORDER BY: the outer query has none
+    // and returns the ordered, limited subquery's rows as they come. Keep it a
+    // plain projection over that one subquery — a join, an aggregate, DISTINCT
+    // or a set operation here would let PostgreSQL reorder the page.
+    const sql =
+      `SELECT ${columns}, ts_headline('${config}', p.${qi(snippet.field)}, ${fn}('${config}', $${n + 1}), $${n + 2})` +
+      ` AS "$snippet" FROM (${page.sql}) AS p`;
+    const params = [...page.params, term, SNIPPET_HEADLINE_OPTIONS];
     this._log(sql, params);
-    return this._exec().all(sql, params).catch(rethrowPgError);
+    const rows = await this._exec().all(sql, params);
+    for (const row of rows) {
+      if (typeof row.$snippet === "string") row.$snippet = clipSnippet(row.$snippet, snippet.size);
+    }
+    return rows;
   }
 
   override async searchWithCount(
@@ -2561,17 +2612,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     const combinedWhere = this._buildSearchWhere(text, query, indexName);
     const tableName = this.resolveTableName();
 
-    const selectPromise = (async () => {
-      const { sql, params } = buildSelect(
-        tableName,
-        combinedWhere,
-        query.controls,
-        undefined,
-        combinedWhere.rank,
-      );
-      this._log(sql, params);
-      return this._exec().all(sql, params);
-    })();
+    const selectPromise = this._searchPage(combinedWhere, query);
 
     const countPromise = (async () => {
       const raw = {
@@ -2596,11 +2637,7 @@ export class PostgresAdapter extends BaseDbAdapter {
    * the primary key alone under `$rank: false`. Grouped searches use only
    * the predicate.
    */
-  private _buildSearchWhere(
-    text: string,
-    query: DbQuery,
-    indexName?: string,
-  ): { sql: string; params: unknown[]; rank: TSqlFragment } {
+  private _buildSearchWhere(text: string, query: DbQuery, indexName?: string): TSearchWhere {
     const fulltextIndex = this._getFulltextIndex(indexName);
     if (!fulltextIndex) {
       throw new Error(searchIndexNotFoundMessage(indexName));
@@ -2617,10 +2654,12 @@ export class PostgresAdapter extends BaseDbAdapter {
     const equalities =
       n === undefined ? [] : integerFields.map((f) => `${qi(f.name)} = CAST(? AS BIGINT)`);
     let textRank: TSqlFragment | undefined;
+    let match: TSearchWhere["tsquery"];
     if (textFields.length > 0) {
       const config = this._textSearchConfig(fulltextIndex);
       const tsvector = `to_tsvector('${config}', ${this._buildTsvectorExpr(textFields)})`;
       const { fn, term } = pgTsQuery(fulltextIndex, text);
+      match = { config, fn, term };
       const tsquery = `${fn}('${config}', ?)`;
       parts.push(`${tsvector} @@ ${tsquery}`);
       params.push(term);
@@ -2641,6 +2680,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     return {
       sql: where.sql === "1=1" ? clause.sql : `${where.sql} AND ${clause.sql}`,
       params: [...where.params, ...clause.params],
+      tsquery: match,
       rank: searchRankOrder(pgDialect, {
         exactEqualities: equalities,
         n,
@@ -3360,6 +3400,18 @@ function pgTsQuery(index: TDbIndex, text: string): { fn: string; term: string } 
     .filter(Boolean);
   return { fn: "websearch_to_tsquery", term: terms.join(" or ") };
 }
+
+/** `ts_headline` options of a `$snippet`: the whole text, its hits between the core's markers. */
+const SNIPPET_HEADLINE_OPTIONS = `StartSel=${SNIPPET_HIT_START}, StopSel=${SNIPPET_HIT_END}, HighlightAll=true`;
+
+/**
+ * A search's predicate (AND the request filter), its relevance order and, when
+ * the index has text members, the text match's configuration and tsquery.
+ */
+type TSearchWhere = TSqlFragment & {
+  rank: TSqlFragment;
+  tsquery?: { config: string; fn: string; term: string };
+};
 
 /** A fulltext member's weight (`@db.index.fulltext 'idx', w`), `1` when unset. */
 function weightOf(f: TDbIndex["fields"][number]): number {

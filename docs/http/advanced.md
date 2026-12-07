@@ -127,7 +127,7 @@ When using `$select` alongside `$with`, foreign key fields needed for joining ar
 
 For the programmatic equivalent, see [Relations — Loading](/relations/loading).
 
-## Text Search ($search, $index, $fuzzy, $rank) {#text-search}
+## Text Search ($search, $index, $fuzzy, $rank, $snippet) {#text-search}
 
 Perform full-text search on fields annotated with `@db.index.fulltext` or similar search indexes.
 
@@ -207,6 +207,14 @@ curl "http://localhost:3000/articles/query?\$search=mongodb&\$rank=false&\$selec
 ```
 
 A request with `$vector` refuses it (400). See [Text Search — Unranked search](/search/#unranked).
+
+### Snippets
+
+`$snippet=<field>` puts each returned row's excerpt of that field around the match on it, as `$snippet` parts; `$snippet=<field>:<size>` sets its length in words (1–64, default 20). The rules, the engines and the refusals: [Search Snippets](/search/snippets).
+
+```bash
+curl "http://localhost:3000/articles/query?\$search=cough&\$snippet=body:24&\$select=id,title"
+```
 
 ### Combining with Filters
 

@@ -63,7 +63,8 @@ Each `DbSpace` instance owns its adapters; create a new space per test to guaran
 
 ## FTS5 specifics
 
-- `@db.index.fulltext 'search', 3` on one field + `@db.index.fulltext 'search', 1` on another → one FTS5 virtual table backing both; the weights feed `bm25()`.
+- `@db.index.fulltext 'search', 3` on one field + `@db.index.fulltext 'search', 1` on another → one FTS5 virtual table backing both; the weights feed `bm25()` as column weights at query time (a changed weight needs no rebuild).
+- `$snippet` ([crud.md § Snippets](crud.md#snippets)) = FTS5 `snippet()` of that column (the index's tokenizer decides the hits; the size counts its tokens — words for `unicode61` / `porter`, about one per character for `trigram`), page rows only.
 - `search('term', query, indexName)` joins the FTS5 table on `rowid`; no `$sort` → `ORDER BY bm25(<fts>, w…), <pk>`; a whole-number term ranks exact-number hits first. `$sort` replaces it. `controls.$rank: false` → no `bm25`, `$sort` else PK order.
 - Raw SQL against an FTS5 table: better-sqlite3 binds JS integers as REAL and FTS5 ignores `rowid = ?` with a REAL value (returns every match) — write `rowid = CAST(? AS INTEGER)` or bind a `BigInt`. atscript-db's own queries never bind a rowid.
 - `isSearchable()` → `true` when any `@db.index.fulltext` is declared (an integer-only index counts, but has no FTS5 table).

@@ -11,6 +11,7 @@ export interface QueryControlsDto {
     $vector?: string
     $threshold?: string
     $rank?: boolean
+    $snippet?: string
     $with?: WithRelationDto[]
     $actions?: boolean
 }
@@ -29,6 +30,7 @@ export interface PagesControlsDto {
     $vector?: string
     $threshold?: string
     $rank?: boolean
+    $snippet?: string
     $with?: WithRelationDto[]
     $actions?: boolean
 }

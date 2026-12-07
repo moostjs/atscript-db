@@ -1,12 +1,15 @@
 import { ObjectId, type Collection, type Document } from "mongodb";
 import {
   andFilters,
+  clipSnippet,
   containsRelationFilter,
   DbError,
   geoIndexNotFoundMessage,
   isPlainObject,
   searchIndexNotFoundMessage,
   searchTermInteger,
+  SNIPPET_HIT_END,
+  SNIPPET_HIT_START,
   vectorIndexNotFoundMessage,
 } from "@atscript/db";
 import type {
@@ -15,6 +18,7 @@ import type {
   FilterExpr,
   TDbCollation,
   TDbIndex,
+  TResolvedSnippet,
   TSearchIndexInfo,
 } from "@atscript/db";
 import { resolveAggregateSearch } from "@atscript/db/agg";
@@ -178,7 +182,14 @@ export async function searchImpl(
   indexName?: string,
 ): Promise<Array<Record<string, unknown>>> {
   const plan = requireSearchStage(host, text, indexName, query.controls);
-  return runSearchPipeline(host, plan.stage, query, "search", textRunOptions(plan, query));
+  const rows = await runSearchPipeline(
+    host,
+    plan.stage,
+    query,
+    "search",
+    textRunOptions(plan, query),
+  );
+  return withSnippets(rows, query.controls?.$snippet);
 }
 
 /** Text search with faceted count. */
@@ -189,13 +200,14 @@ export async function searchWithCountImpl(
   indexName?: string,
 ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
   const plan = requireSearchStage(host, text, indexName, query.controls);
-  return runSearchWithCountPipeline(
+  const result = await runSearchWithCountPipeline(
     host,
     plan.stage,
     query,
     "searchWithCount",
     textRunOptions(plan, query),
   );
+  return { data: withSnippets(result.data, query.controls?.$snippet), count: result.count };
 }
 
 /** The leading stage of a text search and the order of its rows without a `$sort`. */
@@ -213,6 +225,91 @@ interface TSearchPlan {
 function textRunOptions(plan: TSearchPlan, query: DbQuery): TSearchRunOptions {
   if (query.controls?.$rank === false) return { defaultOrder: UNRANKED_ORDER };
   return { defaultOrder: plan.relevance };
+}
+
+// ── $snippet (Atlas Search highlighting) ─────────────────────────────────────
+
+/** Field a page row carries its Atlas Search highlights in (dropped from the rows). */
+const SNIPPET_HIGHLIGHTS = "__atscript_snippet";
+
+/** Field a page row carries the `$snippet` field's text in (dropped from the rows). */
+const SNIPPET_TEXT = "__atscript_snippet_text";
+
+/**
+ * The `$search` stage asking Atlas Search to highlight the `$snippet` field:
+ * its best passage (`maxNumPassages: 1`).
+ */
+function withHighlight(stage: Document, snippet: TResolvedSnippet): Document {
+  return {
+    $search: {
+      ...(stage.$search as Document),
+      highlight: { path: snippet.field, maxNumPassages: 1 },
+    },
+  };
+}
+
+/**
+ * The stage reading a page row's highlights and the field's text, after
+ * `$skip` / `$limit` — the highlight is the search stage's work; it is read
+ * for the returned rows only.
+ */
+function snippetStage(snippet: TResolvedSnippet): Document {
+  return {
+    $addFields: {
+      [SNIPPET_HIGHLIGHTS]: { $meta: "searchHighlights" },
+      [SNIPPET_TEXT]: `$${snippet.field}`,
+    },
+  };
+}
+
+/** The rows of a `$snippet` search with `$snippet` set ({@link atlasSnippet}) and the helper fields dropped. */
+function withSnippets(
+  rows: Array<Record<string, unknown>>,
+  snippet: TResolvedSnippet | undefined,
+): Array<Record<string, unknown>> {
+  if (!snippet) return rows;
+  for (const row of rows) {
+    row.$snippet = atlasSnippet(row[SNIPPET_HIGHLIGHTS], row[SNIPPET_TEXT], snippet.size);
+    delete row[SNIPPET_HIGHLIGHTS];
+    delete row[SNIPPET_TEXT];
+  }
+  return rows;
+}
+
+/** One Atlas Search highlight: a passage of a field, its hits marked. */
+interface TAtlasHighlight {
+  score?: number;
+  texts?: Array<{ value?: unknown; type?: unknown }>;
+}
+
+/**
+ * The `$snippet` excerpt of a row from its Atlas Search highlights: the
+ * best-scoring passage (Atlas's own analyzer marked its hits), clipped to
+ * `size` words around its hits ({@link clipSnippet}) — cut also where the
+ * passage's place in `text` (the field's value) leaves words of the field out.
+ * None without a highlight (no hit in the field) or a text value.
+ */
+function atlasSnippet(highlights: unknown, text: unknown, size: number): string | undefined {
+  if (!Array.isArray(highlights) || typeof text !== "string") return undefined;
+  let best: TAtlasHighlight | undefined;
+  for (const highlight of highlights as TAtlasHighlight[]) {
+    if (!Array.isArray(highlight?.texts)) continue;
+    if (!best || (highlight.score ?? 0) > (best.score ?? 0)) best = highlight;
+  }
+  if (!best) return undefined;
+  let marked = "";
+  let plain = "";
+  for (const part of best.texts!) {
+    const value = typeof part.value === "string" ? part.value : "";
+    plain += value;
+    marked += part.type === "hit" ? SNIPPET_HIT_START + value + SNIPPET_HIT_END : value;
+  }
+  const at = text.indexOf(plain);
+  const wordIn = (piece: string) => /[\p{L}\p{N}]/u.test(piece);
+  return clipSnippet(marked, size, {
+    start: at < 0 || wordIn(text.slice(0, at)),
+    end: at < 0 || wordIn(text.slice(at + plain.length)),
+  });
 }
 
 /**
@@ -326,7 +423,7 @@ export async function geoSearchImpl(
   }
   const limit = (controls.$limit as number) || 1000;
   pipeline.push({ $limit: limit });
-  pushProjection(pipeline, query.controls, DISTANCE_FIELD);
+  pushProjection(pipeline, query.controls, [DISTANCE_FIELD]);
 
   host._log("aggregate (geoSearch)", pipeline);
   const rows = await wrapInvalidQuery(() =>
@@ -352,7 +449,7 @@ export async function geoSearchWithCountImpl(
   if (controls.$limit) {
     dataStages.push({ $limit: controls.$limit });
   }
-  pushProjection(dataStages, query.controls, DISTANCE_FIELD);
+  pushProjection(dataStages, query.controls, [DISTANCE_FIELD]);
 
   const pipeline: Document[] = [
     ...buildGeoNearStages(host, point, query, indexName),
@@ -426,8 +523,9 @@ function resolveGeoKeyPath(host: TMongoGeoHost, indexName?: string): string {
 }
 
 /**
- * Appends the `$select` `$project` stage, keeping the computed field `keep`
- * (the geo distance, the vector score) in inclusion mode. That key goes on a
+ * Appends the `$select` `$project` stage, keeping the computed fields `keep`
+ * (the geo distance, the vector score, a snippet's helper fields) in
+ * inclusion mode. Those keys go on a
  * COPY: `asProjection` (and `dedupeProjection`) hand back the caller's own
  * `$select` map when nothing needs rewriting — an object the caller may share
  * across queries (moost-db memoizes, and in dev / test deep-freezes, the
@@ -436,15 +534,21 @@ function resolveGeoKeyPath(host: TMongoGeoHost, indexName?: string): string {
 function pushProjection(
   stages: Document[],
   controls: DbControls | undefined,
-  keep: string | undefined,
+  keep: readonly string[],
 ): void {
   const projection = controls?.$select?.asProjection;
   if (!projection) {
     return;
   }
   const deduped = dedupeProjection(projection) as Record<string, 0 | 1>;
-  const isInclusion = keep !== undefined && Object.values(deduped).some((v) => v === 1);
-  stages.push({ $project: isInclusion ? { ...deduped, [keep]: 1 } : deduped });
+  const isInclusion = keep.length > 0 && Object.values(deduped).some((v) => v === 1);
+  if (!isInclusion) {
+    stages.push({ $project: deduped });
+    return;
+  }
+  const kept: Record<string, 0 | 1> = { ...deduped };
+  for (const key of keep) kept[key] = 1;
+  stages.push({ $project: kept });
 }
 
 /** Renames an internal computed field to its public `$`-prefixed name (in place). */
@@ -913,6 +1017,15 @@ interface TSearchRunOptions {
   filterStages?: Document[];
 }
 
+/**
+ * The computed fields a page's `$select` keeps: the vector score, or a
+ * `$snippet`'s helper fields ({@link withSnippets} turns them into `$snippet`).
+ */
+function keptFields(vector: boolean, snippet: TResolvedSnippet | undefined): string[] {
+  if (vector) return [SCORE_FIELD];
+  return snippet ? [SNIPPET_HIGHLIGHTS, SNIPPET_TEXT] : [];
+}
+
 /** The order of a search: an explicit `$sort` (with its `$nulls` placement flags) replaces the default. */
 function searchOrder(controls: DbControls, defaultOrder: TSortStages | undefined): TSortStages {
   const explicit = sortStages(controls);
@@ -928,7 +1041,8 @@ async function runSearchPipeline(
   { vector, defaultOrder, filterStages }: TSearchRunOptions = {},
 ): Promise<Array<Record<string, unknown>>> {
   const controls = query.controls || {};
-  const pipeline: Document[] = [stage];
+  const snippet = controls.$snippet;
+  const pipeline: Document[] = [snippet ? withHighlight(stage, snippet) : stage];
   if (vector) {
     pipeline.push(...vectorScoreStages(vector.threshold));
   }
@@ -941,7 +1055,8 @@ async function runSearchPipeline(
   const limit = controls.$limit || 1000;
   pipeline.push({ $limit: limit });
   if (cleanup) pipeline.push(cleanup);
-  pushProjection(pipeline, controls, vector ? SCORE_FIELD : undefined);
+  if (snippet) pipeline.push(snippetStage(snippet));
+  pushProjection(pipeline, controls, keptFields(!!vector, snippet));
 
   host._log(`aggregate (${label})`, pipeline);
   return wrapInvalidQuery(() =>
@@ -959,7 +1074,9 @@ async function runSearchPipeline(
  * directly (cut by `$skip` / `$limit` instead of fetching every hit into a
  * `$facet`) and the total comes from the search metadata (`$searchMeta`,
  * `count: total` — the same counts `$$SEARCH_META` reports), concurrently
- * outside a transaction.
+ * outside a transaction. A `$snippet` search with a filter reads the page and
+ * the count apart too: its search stage highlights, and a `$facet` holds every
+ * matching document.
  */
 async function runSearchWithCountPipeline(
   host: TMongoSearchHost,
@@ -969,6 +1086,7 @@ async function runSearchWithCountPipeline(
   { vector, defaultOrder, filterStages }: TSearchRunOptions = {},
 ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
   const controls = query.controls || {};
+  const snippet = controls.$snippet;
 
   const preStages = vector ? vectorScoreStages(vector.threshold) : [];
 
@@ -981,11 +1099,22 @@ async function runSearchWithCountPipeline(
     dataStages.push({ $limit: controls.$limit });
   }
   if (cleanup) dataStages.push(cleanup);
-  pushProjection(dataStages, controls, vector ? SCORE_FIELD : undefined);
+  if (snippet) dataStages.push(snippetStage(snippet));
+  pushProjection(dataStages, controls, keptFields(!!vector, snippet));
 
   const stages = filterStages ?? mongoFilterStages(query.filter, filterOptionsOf(host));
+  const head = snippet ? withHighlight(stage, snippet) : stage;
   if ("$search" in stage && preStages.length === 0 && stages.every(isNoopMatch)) {
-    return runSearchWithMeta(host, stage, dataStages, label);
+    return runSearchWithMeta(host, stage, [head, ...dataStages], label);
+  }
+  if (snippet) {
+    const page = [head, ...stages, ...dataStages];
+    const { data, counted } = await runTwo(host, label, page, [
+      stage,
+      ...stages,
+      { $count: "count" },
+    ]);
+    return { data, count: (counted[0]?.count as number | undefined) ?? 0 };
   }
 
   const pipeline: Document[] = [
@@ -1016,30 +1145,37 @@ function isNoopMatch(stage: Document): boolean {
   return match !== undefined && Object.keys(stage).length === 1 && Object.keys(match).length === 0;
 }
 
-/** Search-with-count of an unfiltered Atlas `$search`: the page plus `$searchMeta`'s total. */
+/** Search-with-count of an unfiltered Atlas `$search` (`stage`): the page `pipeline` plus `$searchMeta`'s total. */
 async function runSearchWithMeta(
   host: TMongoSearchHost,
   stage: Document,
-  dataStages: Document[],
+  pipeline: Document[],
   label: string,
 ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
-  const pipeline: Document[] = [stage, ...dataStages];
   const meta: Document[] = [
     { $searchMeta: { ...(stage.$search as Document), count: { type: "total" } } },
   ];
-  host._log(`aggregate (${label})`, pipeline, meta);
+  const { data, counted } = await runTwo(host, label, pipeline, meta);
+  const total = (counted[0]?.count as { total?: unknown } | undefined)?.total;
+  return { data, count: Number(total ?? 0) };
+}
+
+/** Two aggregations of one read — concurrently, or one after the other in a transaction (a session runs one operation at a time). */
+async function runTwo(
+  host: TMongoSearchHost,
+  label: string,
+  pipeline: Document[],
+  counting: Document[],
+): Promise<{ data: Document[]; counted: Document[] }> {
+  host._log(`aggregate (${label})`, pipeline, counting);
   const run = (p: Document[]) =>
     wrapInvalidQuery(() => host.collection.aggregate(p, host._getSessionOpts()).toArray());
-  let data: Document[];
-  let metaRows: Document[];
   if (inSession(host)) {
-    data = await run(pipeline);
-    metaRows = await run(meta);
-  } else {
-    [data, metaRows] = await Promise.all([run(pipeline), run(meta)]);
+    const data = await run(pipeline);
+    return { data, counted: await run(counting) };
   }
-  const total = (metaRows[0]?.count as { total?: unknown } | undefined)?.total;
-  return { data, count: Number(total ?? 0) };
+  const [data, counted] = await Promise.all([run(pipeline), run(counting)]);
+  return { data, counted };
 }
 
 /**

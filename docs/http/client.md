@@ -187,7 +187,7 @@ const active = await users.query({
 });
 ```
 
-The `$search`, `$vector`, `$index`, `$threshold` and `$rank` controls are also passed through `query()`:
+The `$search`, `$vector`, `$index`, `$threshold`, `$rank` and `$snippet` controls are also passed through `query()`:
 
 ```typescript
 // Text search
@@ -205,9 +205,15 @@ const similar = await posts.query({
   controls: { $vector: "embedding", $search: "machine learning" },
 });
 similar[0].$score; // number, higher = closer
+
+// Text search with an excerpt of `body` around the match on each row
+const hits = await posts.query({
+  controls: { $search: "cough", $snippet: "body:24", $select: ["id", "title"] },
+});
+hits[0].$snippet; // TDbSnippetPart[] — { text, hit? }
 ```
 
-A query whose controls hold both `$search` and `$vector` types `$score` on its rows, in `query()` and `pages()`. See [Result fields](/search/vector-search#result-fields).
+A query whose controls hold both `$search` and `$vector` types `$score` on its rows, in `query()` and `pages()`. See [Result fields](/search/vector-search#result-fields). A query with `$snippet` types `$snippet: TDbSnippetPart[]` on its rows (`TDbSnippetPart` is exported by the client); `$snippet` takes a field of `T`, or `` `${field}:${number}` `` with a size — a misspelled field fails to compile. See [Search Snippets](/search/snippets).
 
 Filters may select rows by their related rows with [`$some` / `$none`](/api/queries#relational-filters). The client sends them as [URL predicates](./query-syntax#relational-predicates); the relation must be [`@db.rel.filterable`](/relations/navigation#db-rel-filterable) on the server:
 
@@ -994,6 +1000,20 @@ Before it validates, the preflight applies the served type's [`@normalize.*`](/a
 await users.insert({ email: " Ann@Example.COM ", name: "Ann" });
 // sends { email: "ann@example.com", name: "Ann" }
 ```
+
+### Checking a record without writing it — `preflight()` {#preflight}
+
+`preflight(data, mode)` runs exactly the checks a write runs before it sends anything, and sends nothing. `mode` is `"insert"` (what `insert()` runs), `"patch"` (`update()`) or `"replace"` (`replace()`). It lifts `$cas` to the version field, applies `@normalize.*`, validates the result for that mode, and returns the payload the write would send. A record that fails throws the `ClientValidationError` the write would throw, with the same `errors`.
+
+```typescript
+// The order refers to a new address: check the order first, so an invalid
+// order leaves no address behind (a missing @db.rel.FK field passes the insert checks)
+await orders.preflight(orderDraft, "insert");
+const { insertedId } = await addresses.insert(addressDraft);
+await orders.insert({ ...orderDraft, addressId: insertedId });
+```
+
+It takes one record or an array, typed like the write of the same mode. The result is the payload as the write would send it: a `$cas` lifted into the version field (`{ id, $cas: { version: 4 } }` → `{ id, version: 4 }`) and the normalized values. It is a new object only where something changed; when nothing did, it is the object you passed in, so copy it before you change it. The write methods call `preflight` themselves: there is no need to call it right before `insert()`, `update()` or `replace()`.
 
 Access the validator directly for form generation or custom validation:
 

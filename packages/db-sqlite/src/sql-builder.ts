@@ -300,15 +300,17 @@ export function buildInsert(table: string, data: Record<string, unknown>): TSqlF
 }
 
 /**
- * Builds a SELECT statement with optional sort, limit, offset, projection.
+ * Builds a SELECT statement with optional sort, limit, offset, projection
+ * (`extraColumns`: verbatim SELECT-list items after it).
  */
 export function buildSelect(
   table: TSqlFromSource,
   where: TSqlFragment,
   controls?: DbControls,
   defaultOrder?: TSqlFragment,
+  extraColumns?: string,
 ): TSqlFragment {
-  return _buildSelect(sqliteDialect, table, where, controls, undefined, defaultOrder);
+  return _buildSelect(sqliteDialect, table, where, controls, undefined, defaultOrder, extraColumns);
 }
 
 /**

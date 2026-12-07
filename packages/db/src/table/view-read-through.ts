@@ -430,6 +430,10 @@ export class ViewReadThroughAdapter extends BaseDbAdapter {
     return this.entryAdapter.isSearchable();
   }
 
+  override supportsSearchSnippets(indexName: string): boolean {
+    return this.entryAdapter.supportsSearchSnippets(indexName);
+  }
+
   override isVectorSearchable(): boolean {
     return this.entryAdapter.isVectorSearchable();
   }

@@ -24,6 +24,8 @@ await listings.geoSearch([-122.42, 37.77], { controls: { $maxDistance: 50_000 } 
 await listings.geoPages([-122.42, 37.77], {}, 1, 20);
 // Vector (server `computeEmbedding`): controls with $search + $vector → rows typed `$score: number` (query + pages)
 await docs.query({ controls: { $search: "ml", $vector: "embedding", $threshold: 0.8 } }); // every row $score >= 0.8
+// Text search excerpt: $snippet = a field of T, or `${field}:${size}` (1–64 words, default 20) → rows typed `$snippet: TDbSnippetPart[]` (query + pages)
+await docs.query({ controls: { $search: "cough", $snippet: "body:24", $select: ["id", "title"] } }); // parts { text, hit?: true } → crud.md#snippets
 // Typed controls are CLOSED (`ReadControls<T>`): `{ $limit: 5, $sortt: … }` → compile error, in a `$with` entry's controls too; untyped Client: any `$`-key
 await users.one(42); // GET /api/users/one/42 — server calls `resolveIdFilter(id)` which matches the PK or any primary identification (configurable via `@db.table.preferredId.uniqueIndex`)
 await users.one({ username: "admin" }); // single-field unique idx → GET /api/users/one?username=admin (deterministic field-shape, no ambiguity)
@@ -379,6 +381,8 @@ validator.validate(payload, "insert"); // throws ClientValidationError with `err
 validator.validate(payload, "patch");
 validator.validate(payload, "replace");
 ```
+
+`client.preflight(data, mode)` (`mode`: `"insert"` | `"patch"` | `"replace"` — what `insert()` / `update()` / `replace()` run) = the write's own client-side checks WITHOUT sending: `$cas` lifted → `@normalize.*` → validated for the mode; returns the payload AS SENT (`$cas` lifted into the version field, normalized values; copy-on-change — the caller's own object when nothing changed, so don't mutate it), throws the write's `ClientValidationError`. One record or an array, typed like the write. The writes call it themselves — use it to check a record before creating another one it depends on, never "to be safe" before the same write.
 
 Pre-flight validation saves a round-trip on bad payloads. Server-managed fields (the plugin's skip list, derived `$inc/$dec/$mul` rejection) follow the server's rules — see [validation.md § Version column](validation.md#version-column).
 

@@ -10,7 +10,7 @@
 import { describe, it, expectTypeOf } from "vite-plus/test";
 
 import { Client } from "../client";
-import type { ClientLike } from "../index";
+import type { ClientLike, TDbSnippetPart } from "../index";
 
 // Synthetic Atscript-shaped type. Inlined here (not imported) to keep the
 // brand fields explicit and stable across fixture regeneration.
@@ -208,6 +208,26 @@ describe("Client<T> — generic typing (compile-only assertions)", () => {
       // A plain or text-only read has no score
       const text = c.query({ controls: { $search: "cats" } });
       expectTypeOf<Awaited<typeof text>[number]>().not.toHaveProperty("$score");
+    }
+  });
+
+  it("a read with $snippet types $snippet on every row; the field must be one of T", () => {
+    // protects: the typed control (a field, or field:size) and the row type
+    if (!shouldRun()) {
+      const c = new Client<typeof Post>("/api/posts");
+      const rows = c.query({ controls: { $search: "cats", $snippet: "body" } });
+      expectTypeOf<Awaited<typeof rows>[number]["$snippet"]>().toEqualTypeOf<TDbSnippetPart[]>();
+      const page = c.pages({ controls: { $search: "cats", $snippet: "body:32" } }, 1, 5);
+      expectTypeOf<Awaited<typeof page>["data"][number]["$snippet"]>().toEqualTypeOf<
+        TDbSnippetPart[]
+      >();
+      // A read without one has none
+      const plain = c.query({ controls: { $search: "cats" } });
+      expectTypeOf<Awaited<typeof plain>[number]>().not.toHaveProperty("$snippet");
+      // @ts-expect-error — `bdy` is not a field
+      void c.query({ controls: { $search: "cats", $snippet: "bdy" } });
+      // @ts-expect-error — the size is a number
+      void c.query({ controls: { $search: "cats", $snippet: "body:many" } });
     }
   });
 

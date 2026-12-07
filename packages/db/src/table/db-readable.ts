@@ -38,6 +38,7 @@ import { NoopLogger } from "../logger";
 import type {
   DbReadControls,
   DbReadQuery,
+  DbSnippetRow,
   NullableOptional,
   TDbDefaultValue,
   TDbFieldMeta,
@@ -52,6 +53,7 @@ import type {
   TIdResolveOptions,
   TReadLockOptions,
   TRowResolveOptions,
+  TResolvedSnippet,
   TSearchIndexInfo,
   TTableResolver,
   TWriteTableResolver,
@@ -100,11 +102,14 @@ import {
   guardAggregate,
   guardNestedOuter,
   guardFilter,
+  guardPath,
   guardPaths,
   groupSourceVerdict,
   guardQuery,
   isStrictTable,
 } from "../query/query-guards";
+import { parseSnippet, snippetParts } from "../shared/snippet";
+import { findSearchIndex } from "../shared/search-term";
 import {
   createRelationFilterHost,
   type TRelationFilterOwner,
@@ -123,7 +128,7 @@ import {
 import { aggregateColumns } from "../query/uniqu-select";
 import { computedAliases } from "../query/aggregate-expr";
 import { NullsSource } from "../query/nulls";
-import { geoIndexNotFoundMessage } from "../shared/index-messages";
+import { geoIndexNotFoundMessage, searchIndexNotFoundMessage } from "../shared/index-messages";
 import { canonicalLong } from "../shared/exact";
 import { deletePath, isEmptyObject, selfOrAncestor } from "../shared/object";
 import { rowMatchesKey } from "../shared/keys";
@@ -325,6 +330,17 @@ const LOCK_WAITS: ReadonlySet<TDbLockWait> = new Set<TDbLockWait>([
   "nowait",
   "skipLocked",
 ]);
+
+/** A text search's rows with each adapter excerpt (`$snippet`) turned into its parts. */
+function withSnippetParts(
+  rows: Array<Record<string, unknown>>,
+  read: TReadPlan,
+): Array<Record<string, unknown>> {
+  if (read.translated.controls?.$snippet) {
+    for (const row of rows) row.$snippet = snippetParts(row.$snippet);
+  }
+  return rows;
+}
 
 /** A plain row read — not grouped, aggregated or `$count`. */
 function isRowRead(controls: UniqueryControls | undefined): boolean {
@@ -603,8 +619,18 @@ export class AtscriptDbReadable<
     );
   }
 
-  /** Engine-agnostic query-time guards (encrypted-field refs, $geoWithin shape). */
+  /**
+   * Engine-agnostic query-time guards (encrypted-field refs, $geoWithin shape).
+   * `$snippet` is a text search's own control ({@link search} takes it out
+   * first): any other read refuses it.
+   */
   protected _guardQuery(query: Uniquery | undefined): void {
+    if ((query?.controls as { $snippet?: unknown } | undefined)?.$snippet !== undefined) {
+      throw invalidQuery(
+        "$snippet",
+        "$snippet applies to the rows of a text search ($search) — not to this read",
+      );
+    }
     guardQuery(this._meta, this.adapter, query as Parameters<typeof guardQuery>[2]);
   }
 
@@ -2133,40 +2159,123 @@ export class AtscriptDbReadable<
   }
 
   /**
+   * Whether a text search on the index `indexName` (as {@link getSearchIndexes}
+   * lists it) can return `$snippet` excerpts: the table is natively searchable
+   * and its engine highlights that index.
+   */
+  public supportsSearchSnippets(indexName: string): boolean {
+    return this.isSearchable() && this.adapter.supportsSearchSnippets(indexName);
+  }
+
+  /**
    * Full-text search with query translation and result reconstruction.
+   * With `controls.$snippet` each row carries `$snippet` — see
+   * {@link DbReadControls.$snippet}.
    */
   public async search<Q extends DbReadQuery<OwnProps, NavType>>(
     text: string,
     query: DbReadArg<OwnProps, NavType, Q>,
     indexName?: string,
-  ): Promise<Array<DbResponse<DataType, NavType, Q>>> {
-    this._ensureBuilt();
-    this._ensureSearchable();
-    this._guardQuery(query as Uniquery);
-    const read = this._translateRead(query as Uniquery);
+  ): Promise<Array<DbResponse<DataType, NavType, Q> & DbSnippetRow<Q>>> {
+    const read = this._prepareSearch(query as Uniquery, indexName);
     const results = await this.adapter.search(text, read.translated, indexName);
-    const rows = await this._finishRead(results, read);
-    return rows as Array<DbResponse<DataType, NavType, Q>>;
+    const rows = await this._finishRead(withSnippetParts(results, read), read);
+    return rows as Array<DbResponse<DataType, NavType, Q> & DbSnippetRow<Q>>;
   }
 
   /**
-   * Full-text search with count for paginated search results.
+   * Full-text search with count for paginated search results (`$snippet` as
+   * in {@link search}).
    */
   public async searchWithCount<Q extends DbReadQuery<OwnProps, NavType>>(
     text: string,
     query: DbReadArg<OwnProps, NavType, Q>,
     indexName?: string,
-  ): Promise<{ data: Array<DbResponse<DataType, NavType, Q>>; count: number }> {
-    this._ensureBuilt();
-    this._ensureSearchable();
-    this._guardQuery(query as Uniquery);
-    const read = this._translateRead(query as Uniquery);
+  ): Promise<{
+    data: Array<DbResponse<DataType, NavType, Q> & DbSnippetRow<Q>>;
+    count: number;
+  }> {
+    const read = this._prepareSearch(query as Uniquery, indexName);
     const result = await this.adapter.searchWithCount(text, read.translated, indexName);
-    const rows = await this._finishRead(result.data, read);
+    const rows = await this._finishRead(withSnippetParts(result.data, read), read);
     return {
-      data: rows as Array<DbResponse<DataType, NavType, Q>>,
+      data: rows as Array<DbResponse<DataType, NavType, Q> & DbSnippetRow<Q>>,
       count: result.count,
     };
+  }
+
+  /**
+   * The guarded, translated read of a text search; its `$snippet` (taken out
+   * of the query before the read guards, which refuse it) is checked by
+   * {@link _resolveSnippet} and handed to the adapter resolved.
+   */
+  private _prepareSearch(query: Uniquery | undefined, indexName: string | undefined): TReadPlan {
+    this._ensureBuilt();
+    this._ensureSearchable();
+    const raw = (query?.controls as { $snippet?: unknown } | undefined)?.$snippet;
+    if (raw === undefined) {
+      this._guardQuery(query);
+      return this._translateRead(query);
+    }
+    const { $snippet: _, ...controls } = query!.controls as Record<string, unknown>;
+    const snippet = this._resolveSnippet(raw, controls, indexName);
+    const rest = { ...query, controls } as Uniquery;
+    this._guardQuery(rest);
+    const read = this._translateRead(rest);
+    const { translated } = read;
+    return {
+      ...read,
+      translated: { ...translated, controls: { ...translated.controls, $snippet: snippet } },
+    };
+  }
+
+  /**
+   * A text search's `$snippet` for the adapter: its shape (`"field"` /
+   * `"field:size"`), a read of rows (no `$groupBy`, aggregate `$select` or
+   * `$count`), the index searched and the adapter's support for it
+   * (`NOT_SUPPORTED`), then the field — a path a `$select` may name, and a
+   * text (string) member of that index that is not `@db.encrypted`.
+   */
+  private _resolveSnippet(
+    raw: unknown,
+    controls: Record<string, unknown>,
+    indexName: string | undefined,
+  ): TResolvedSnippet {
+    const { field, size } = parseSnippet(raw);
+    if (!isRowRead(controls as UniqueryControls)) {
+      throw invalidQuery(
+        "$snippet",
+        "$snippet applies to the rows of a text search — not with $groupBy, an aggregate $select or $count",
+      );
+    }
+    const index = findSearchIndex(
+      this.adapter.getSearchIndexes().filter((info) => info.type !== "vector"),
+      indexName,
+    );
+    if (!index) {
+      throw invalidQuery(indexName ? "$index" : "$search", searchIndexNotFoundMessage(indexName));
+    }
+    if (!this.adapter.supportsSearchSnippets(index.name)) {
+      throw notSupported(
+        `Search index "${index.name}" of table "${this.tableName}" cannot return snippets ($snippet)`,
+        "$snippet",
+      );
+    }
+    guardPath(this._meta, this.adapter, field, "select");
+    const fd = this._meta.descriptorByPath.get(field);
+    const member = index.fields === undefined || index.fields.includes(field);
+    if (
+      !fd ||
+      !member ||
+      resolveDesignType(fd.type) !== "string" ||
+      selfOrAncestor(field, this._meta.encryptedFields) !== undefined
+    ) {
+      throw invalidQuery(
+        "$snippet",
+        `Field "${field}" is not a text field of search index "${index.name}"`,
+      );
+    }
+    return { field: this._meta.physicalPath(field), size };
   }
 
   // ── Vector Search ─────────────────────────────────────────────────────
