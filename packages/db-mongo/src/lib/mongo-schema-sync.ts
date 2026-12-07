@@ -553,7 +553,7 @@ export async function syncIndexesImpl(
     let mongoType: TPlainIndex["type"];
     if (index.type === "fulltext") {
       mongoType = "text";
-      // Integer members are matched by exact number, never part of the text
+      // Integer members are matched by number, never part of the text
       // index; an index of integer members only has no physical artifact.
       const textFields = index.fields.filter((f) => !f.integer);
       if (textFields.length === 0) continue;

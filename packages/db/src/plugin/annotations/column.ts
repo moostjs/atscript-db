@@ -25,6 +25,7 @@ import {
   getParentStruct,
   getParentTypeName,
   getTypeFields,
+  isArrayType,
   isNestedField,
   isNullMember,
   isViewField,
@@ -33,7 +34,7 @@ import {
   validateFieldBaseType,
   validateIncompatible,
 } from "../../shared/annotation-utils";
-import { ENCRYPTED_INCOMPATIBLE } from "../../shared/search-fields";
+import { ENCRYPTED_INCOMPATIBLE, SEARCH_PROBLEM } from "../../shared/search-fields";
 import { DERIVED_INCOMPATIBLE, JSON_LEAF_TYPES } from "../../shared/derived-rules";
 import {
   CREATE_ONLY_KEY,
@@ -715,38 +716,76 @@ export const dbColumnAnnotations: TAnnotationsTree = {
       description: annotationExample(
         "Includes this column in the generic `$search` fallback: when the adapter reports no " +
           "native search capability (no FTS / Atlas index configured), the readable controller " +
-          "matches the `$search` term as a case-insensitive substring across all " +
-          "`@db.column.searchable` fields (`$or`). Where adapter-native search IS available it " +
-          "wins and this annotation is not consulted. The term is escaped literally — no " +
-          "user-supplied regex. String and integer columns only: an integer column " +
-          "(`number.int` and its sizes, `@expect.int`, `@db.default.increment`) matches when the " +
-          "term is a substring of the number's decimal text (`2946` finds `29461277`). " +
-          "Floats, decimals and timestamps are refused.",
+          "matches the `$search` term across all `@db.column.searchable` fields (`$or`). Where " +
+          "adapter-native search IS available it wins and this annotation is not consulted. " +
+          "String and integer columns only; floats, decimals and timestamps are refused.\n\n" +
+          "- A **string** column matches when the term is a case-insensitive substring of its " +
+          "text. The term is escaped literally — no user-supplied regex.\n" +
+          "- An **integer** column (`number.int` and its sizes, `@expect.int`, " +
+          "`@db.default.increment`) matches when the term is a substring of the number's decimal " +
+          "text (`2946` finds `29461277`).\n" +
+          '- **`"prefix"`** (integer columns only): the column matches when its decimal text ' +
+          "STARTS with the term, which must be digits only (`180` finds `18000`–`18099`, not " +
+          "`21800`). It filters by value ranges, which an index on the column serves, cut to " +
+          "the field's `@expect.min` / `@expect.max` — a fixed-width code (`@expect.min 10000`, " +
+          "`@expect.max 39999`) is one range. Negative " +
+          "values never match, and a term with any other character matches nothing on this " +
+          'column. On an integer member of a `@db.index.fulltext` index, `"prefix"` makes ' +
+          "native search match the same prefix ranges instead of the exact number. Refused on " +
+          "an array field and on a field inside an array.",
         '@db.table "jobs"',
         "export interface Job {",
         "  @db.column.searchable",
         "  jobName: string",
         "  @db.column.searchable",
-        "  description: string",
-        "  @db.column.searchable",
         "  refNo: number.int",
+        '  @db.column.searchable "prefix"',
+        "  @expect.min 10000",
+        "  @expect.max 39999",
+        "  code: number.int",
         "}",
       ),
       nodeType: ["prop"],
       passedWhenReferred: false,
       multiple: false,
-      validate(token, _args, doc) {
+      argument: {
+        optional: true,
+        name: "match",
+        type: "string",
+        values: ["prefix"],
+        description:
+          '`"prefix"` — an integer column matches when its decimal text starts with the ' +
+          "digits-only term (value ranges), instead of a substring of it (fallback) or the exact " +
+          "number (`@db.index.fulltext` member).",
+      },
+      validate(token, args, doc) {
         const sealed = sealedSearchProblem(token, doc, "@db.column.searchable");
         if (sealed) return [sealed];
         const field = annotationTarget(token, doc);
         if (!field) return [];
         const verdict = searchFieldVerdict(field, doc);
-        if (!("problem" in verdict)) return [];
+        if ("problem" in verdict) {
+          return [
+            {
+              message: `@db.column.searchable needs a string or an integer field — "${field.id}" ${verdict.problem}`,
+              severity: 1,
+              range: token.range,
+            },
+          ];
+        }
+        if (args[0]?.text !== "prefix") return [];
+        const problem =
+          isArrayType(field.getDefinition(), doc) || walkFieldAncestors(field, []).whole
+            ? SEARCH_PROBLEM.prefixArray
+            : verdict.kind === "integer"
+              ? undefined
+              : SEARCH_PROBLEM.prefix;
+        if (!problem) return [];
         return [
           {
-            message: `@db.column.searchable needs a string or an integer field — "${field.id}" ${verdict.problem}`,
+            message: `@db.column.searchable 'prefix' on "${field.id}" ${problem}`,
             severity: 1,
-            range: token.range,
+            range: args[0].range,
           },
         ];
       },

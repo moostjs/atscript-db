@@ -9,6 +9,7 @@ import type {
   TQueryPathRefs,
   TCrudPermissions,
   TDbActionInfo,
+  TDbIntegerRange,
   TDbActionTargetSummary,
   TDbAvailableActions,
   TDbVersion,
@@ -38,6 +39,8 @@ import {
   resolveNestedOrThrow,
   searchIndexNotFoundMessage,
   searchMemberKind,
+  searchPrefixBounds,
+  searchTermIntegerRanges,
   selfOrAncestor,
   unlistedFilterOp,
   unsupportedOperatorMessage,
@@ -346,6 +349,12 @@ function writeOnlyError(path: string, op: "filter" | "sort"): HttpError {
   return verdictError(writeOnlyVerdict(path, op));
 }
 
+/** One `@db.column.searchable` field of the `$search` fallback; `prefix` = a `'prefix'` integer's value bounds. */
+interface TSearchFallbackField {
+  path: string;
+  prefix?: TDbIntegerRange;
+}
+
 /** Read controls with every projection level sealed — see `_sealControls`. */
 type TSealedControls = Record<string, unknown> & {
   $select: UniqueryControls["$select"] | undefined;
@@ -572,8 +581,8 @@ export class AsDbReadableController<
   private readonly _hasProjectionHook: boolean;
   /** path → sibling-ref path for `@db.amount.currency.ref` / `@db.unit.ref`. */
   private readonly _quantityRefByPath: ReadonlyMap<string, string>;
-  /** `@db.column.searchable` paths — the `$search` fallback when the adapter has no native search. */
-  private readonly _searchFallbackFields: readonly string[];
+  /** `@db.column.searchable` fields — the `$search` fallback when the adapter has no native search. */
+  private readonly _searchFallbackFields: readonly TSearchFallbackField[];
   /** `@db.writeOnly` paths — settable in writes, sealed out of every read surface. */
   private readonly _writeOnlySet: ReadonlySet<string>;
   /**
@@ -1595,7 +1604,7 @@ export class AsDbReadableController<
     const isSearchable = this.readable.isSearchable();
     const fallbackVisible = isSearchable
       ? []
-      : this._searchFallbackFields.map((f) => this.fieldVisibility.isVisible(f));
+      : this._searchFallbackFields.map((f) => this.fieldVisibility.isVisible(f.path));
     return metaVariant(
       this._metaVariants,
       meta,
@@ -2802,22 +2811,28 @@ export class AsDbReadableController<
   }
 
   /**
-   * `@db.column.searchable` paths, minus anything the adapter can't filter
-   * (JSON storage, encrypted, a `filterOps(fd)` list without `$regex`),
-   * `@db.writeOnly` fields and navigation descendants — physical capability
-   * only (manual-mode policy does not apply to `$search`).
+   * `@db.column.searchable` fields, minus anything the adapter can't filter
+   * (JSON storage, encrypted, a `filterOps(fd)` list without the operators
+   * the field's arm uses — `$regex`, or `$gte` / `$lte` for a `'prefix'`
+   * field), `@db.writeOnly` fields and navigation descendants — physical
+   * capability only (manual-mode policy does not apply to `$search`). A
+   * `'prefix'` field carries its value bounds.
    */
-  private _collectSearchFallbackFields(): string[] {
-    const out: string[] = [];
+  private _collectSearchFallbackFields(): TSearchFallbackField[] {
+    const out: TSearchFallbackField[] = [];
     for (const fd of this.readable.fieldDescriptors) {
       if (fd.ignored) continue;
       if (!fd.type?.metadata?.has?.("db.column.searchable")) continue;
       // A float / decimal / timestamp is not searchable (the runtime metadata build refuses it).
       if (typeof searchMemberKind(fd.type) === "object") continue;
       if (!this.capabilities.isPhysicallyFilterable(fd.path)) continue;
-      // The fallback filters with `$regex`: a list without it would refuse every `$search`.
-      if (unlistedFilterOp(this.readable.filterOps?.(fd), ["$regex"]) !== undefined) continue;
-      out.push(fd.path);
+      // (the field's flat entry: a `T | null` column's `fd.type` is `T`'s type without `T`'s
+      // own bounds — a sized integer's)
+      const prefix = searchPrefixBounds(this.readable.flatMap?.get(fd.path) ?? fd.type);
+      // A list without the arm's operators would refuse every `$search`.
+      const ops = prefix ? ["$gte", "$lte"] : ["$regex"];
+      if (unlistedFilterOp(this.readable.filterOps?.(fd), ops) !== undefined) continue;
+      out.push({ path: fd.path, prefix });
     }
     return out;
   }
@@ -2921,23 +2936,31 @@ export class AsDbReadableController<
   }
 
   /**
-   * Merges the `$search` fallback into the filter: a case-insensitive literal
-   * substring match OR'd across the `@db.column.searchable` fields, `$and`-combined
-   * with the existing filter. Applies only when native search does not serve
+   * Merges the `$search` fallback into the filter: one arm per
+   * `@db.column.searchable` field OR'd, `$and`-combined with the existing
+   * filter. Applies only when native search does not serve
    * the request (no native search, or its default index
    * reads a field {@link hasField} hides) and the request isn't a vector
    * search (`$vector` consumes the term). Lenient on list endpoints: a term
-   * nothing can apply is ignored. Resolvers (query targets, `resolveQuery`)
-   * refuse it — a subclass override that applies the term must return a new
-   * filter object.
+   * no field can apply (none declared or visible) is ignored. Resolvers
+   * (query targets, `resolveQuery`) refuse it — a subclass override that
+   * applies the term must return a new filter object.
    *
-   * A string field matches when the term is a substring of its text; an
-   * INTEGER field (`number.int` and its sizes, `@expect.int`,
-   * `@db.default.increment`) when it is a substring of the number's decimal
-   * text — `2946` finds `29461277`. To search numeric IDs
-   * declare `@db.column.searchable` (fallback) or `@db.index.fulltext`
-   * (native, exact number) on the integer field — override this hook only for
-   * search rules the annotations cannot express.
+   * - A string field matches when the term is a case-insensitive literal
+   *   substring of its text (`$regex`, escaped).
+   * - An INTEGER field (`number.int` and its sizes, `@expect.int`,
+   *   `@db.default.increment`) matches when the term is a substring of the
+   *   number's decimal text — `2946` finds `29461277`.
+   * - A `'prefix'` integer field (`@db.column.searchable 'prefix'`) matches
+   *   when its decimal text starts with the digits-only term: its ranges
+   *   (`searchTermIntegerRanges`, cut to the field's bounds) as
+   *   `{ f: { $gte, $lte } }` arms. A term that gives it no range adds no arm;
+   *   when no field adds one, the fragment is `{ $or: [] }` — it matches
+   *   nothing, never every row.
+   *
+   * To search numeric IDs declare `@db.column.searchable` (fallback) or
+   * `@db.index.fulltext` (native) on the integer field — override this hook
+   * only for search rules the annotations cannot express.
    */
   protected applySearchFallback(
     filter: FilterExpr | undefined,
@@ -2948,14 +2971,23 @@ export class AsDbReadableController<
     if (this._nativeSearch(controls)) return filter;
     // Only fields visible to this request — a hidden field would turn the
     // term into a substring oracle over its values.
-    const fields = this._searchFallbackFields.filter((f) => this.fieldVisibility.isVisible(f));
+    const fields = this._searchFallbackFields.filter((f) => this.fieldVisibility.isVisible(f.path));
     if (fields.length === 0) return filter;
     // An integer field matches when the term is a substring of its decimal
     // text (`$regex` on an integer column).
     const rx = `/${term.replace(/[.*+?^${}()|[\]\\/]/g, String.raw`\$&`)}/i`;
-    const fragment = {
-      $or: fields.map((f) => ({ [f]: { $regex: rx } })),
-    } as FilterExpr;
+    const arms: FilterExpr[] = [];
+    for (const { path, prefix } of fields) {
+      if (!prefix) {
+        arms.push({ [path]: { $regex: rx } } as FilterExpr);
+        continue;
+      }
+      for (const { min, max } of searchTermIntegerRanges(term, prefix)) {
+        arms.push({ [path]: { $gte: min, $lte: max } } as FilterExpr);
+      }
+    }
+    // No arm (a non-digit term over `'prefix'` fields only): `$or: []` matches nothing.
+    const fragment = { $or: arms } as FilterExpr;
     const base = nonEmptyFilter(filter);
     return base ? ({ $and: [base, fragment] } as FilterExpr) : fragment;
   }

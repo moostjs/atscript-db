@@ -28,6 +28,13 @@ export interface TFilterVisitorOptions {
    */
   qualifier?: string;
   /**
+   * The placeholder of one comparison operand (`$eq` … `$lte`, each `$in` /
+   * `$nin` item) on `field` (`CAST(? AS BIGINT)` on PostgreSQL's narrow
+   * integer columns); default `?`, one param either way.
+   * Relational-predicate subqueries (another table's columns) keep `?`.
+   */
+  placeholder?: (field: string, value: unknown) => string;
+  /**
    * Alias sequence of the relational-predicate subqueries (`_rf1`, `_rf2`, …),
    * shared by the visitors of one statement so nested predicates get distinct
    * aliases. A visitor created without one starts its own.
@@ -56,6 +63,7 @@ export function createFilterVisitor(
   const columnRef = options?.columnRef ?? ((field: string) => dialect.quoteIdentifier(field));
   const qualifier = options?.qualifier;
   const aliasSeq = options?.aliasSeq ?? { n: 0 };
+  const placeholder = options?.placeholder ?? (() => "?");
   return {
     comparison(field, op, value) {
       if ((op as string) === "$geoWithin") {
@@ -78,32 +86,32 @@ export function createFilterVisitor(
           if (v === null) {
             return { sql: `${col} IS NULL`, params: [] };
           }
-          return { sql: `${col} = ?`, params: [v] };
+          return { sql: `${col} = ${placeholder(field, v)}`, params: [v] };
         }
         case "$ne": {
           if (v === null) {
             return { sql: `${col} IS NOT NULL`, params: [] };
           }
-          return { sql: `${col} != ?`, params: [v] };
+          return { sql: `${col} != ${placeholder(field, v)}`, params: [v] };
         }
         case "$gt": {
-          return { sql: `${col} > ?`, params: [v] };
+          return { sql: `${col} > ${placeholder(field, v)}`, params: [v] };
         }
         case "$gte": {
-          return { sql: `${col} >= ?`, params: [v] };
+          return { sql: `${col} >= ${placeholder(field, v)}`, params: [v] };
         }
         case "$lt": {
-          return { sql: `${col} < ?`, params: [v] };
+          return { sql: `${col} < ${placeholder(field, v)}`, params: [v] };
         }
         case "$lte": {
-          return { sql: `${col} <= ?`, params: [v] };
+          return { sql: `${col} <= ${placeholder(field, v)}`, params: [v] };
         }
         case "$in": {
           const arr = (value as unknown[]).map((x) => dialect.toParam(x));
           if (arr.length === 0) {
             return EMPTY_OR;
           }
-          const placeholders = arr.map(() => "?").join(", ");
+          const placeholders = arr.map((x) => placeholder(field, x)).join(", ");
           return { sql: `${col} IN (${placeholders})`, params: arr };
         }
         case "$nin": {
@@ -111,7 +119,7 @@ export function createFilterVisitor(
           if (arr.length === 0) {
             return EMPTY_AND;
           }
-          const placeholders = arr.map(() => "?").join(", ");
+          const placeholders = arr.map((x) => placeholder(field, x)).join(", ");
           return { sql: `${col} NOT IN (${placeholders})`, params: arr };
         }
         case "$exists": {

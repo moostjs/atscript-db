@@ -10,7 +10,6 @@ import {
   createChangeRecorder,
   searchIndexNotFoundMessage,
   vectorIndexNotFoundMessage,
-  searchTermInteger,
   describeFulltext,
   splitFulltextFields,
   defaultFulltextIndex,
@@ -36,6 +35,7 @@ import type {
   TDbDeleteResult,
   TDbFieldMeta,
   TDbIndex,
+  TDbIndexField,
   TIndexChange,
   TDbInsertManyResult,
   TDbInsertIgnoreSlot,
@@ -68,6 +68,7 @@ import {
   writeLimitWhere,
   EMPTY_AND,
   orFragment,
+  integerSearchArms,
   searchRankOrder,
   buildPartitionedSelect,
   orderByList,
@@ -145,8 +146,8 @@ interface TSearchPlan {
   predicate: TSqlFragment;
   join: boolean;
   textFields: number;
-  /** The exact-number arm for `searchRankOrder`: one equality per integer member. */
-  exact: { exactEqualities: string[]; n: number | undefined };
+  /** The index's integer members — their arms, `t.`-qualified, lead the ranked text path. */
+  integer: TDbIndexField[];
 }
 
 /**
@@ -1731,7 +1732,7 @@ export class SqliteAdapter extends BaseDbAdapter {
         this.resolveTableName(),
         andWhere(plan.predicate, buildWhere(query.filter)),
         query.controls,
-        searchRankOrder(sqliteDialect, { ...plan.exact, pkColumns: this._pkColumns() }),
+        searchRankOrder(sqliteDialect, { pkColumns: this._pkColumns() }),
         rowid ? `rowid AS "${SNIPPET_ROWID}"` : undefined,
       );
       this._log(sql, params);
@@ -1742,24 +1743,25 @@ export class SqliteAdapter extends BaseDbAdapter {
     let head: string;
     let params: unknown[];
     let textRank: TSqlFragment;
+    let arms: TSqlFragment[] = [];
     if (plan.join) {
       const base = this._buildFtsBase(text, query.filter, plan.index);
       head = base.fromWhere;
       params = [...base.params];
       textRank = { sql: `${this._bm25Expr(`fts."${esc(fts)}"`, plan.index)} ASC`, params: [] };
     } else {
-      // Text matches next to exact-number hits, ranked: the MATCH runs ONCE
+      // Text matches next to integer-arm hits, ranked: the MATCH runs ONCE
       // (materialized — a correlated per-row bm25 lookup re-ran it for every
       // hit, quadratic in the matches) and is joined back by rowid.
       const where = buildPrefixedWhere("t", query.filter);
-      const eqs = plan.exact.exactEqualities.map((eq) => `t.${eq}`);
+      arms = integerSearchArms(plan.integer, text, (name) => `t."${esc(name)}"`);
       head =
         `FROM "${esc(this.resolveTableName())}" AS t LEFT JOIN m ON m.__atscript_r = t.rowid` +
-        ` WHERE (m.__atscript_r IS NOT NULL OR ${eqs.join(" OR ")})` +
+        ` WHERE (m.__atscript_r IS NOT NULL OR ${arms.map((a) => a.sql).join(" OR ")})` +
         (where.sql === "1=1" ? "" : ` AND (${where.sql})`);
       params = [
         quoteFtsTerm(text, plan.index.match),
-        ...eqs.map(() => plan.exact.n),
+        ...arms.flatMap((a) => a.params),
         ...where.params,
       ];
       // A row matched by number only has no bm25 (NULL): after the text matches.
@@ -1768,8 +1770,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     const order = sorted
       ? { sql: sorted, params: [] as unknown[] }
       : searchRankOrder(sqliteDialect, {
-          exactEqualities: plan.join ? [] : plan.exact.exactEqualities.map((eq) => `t.${eq}`),
-          n: plan.exact.n,
+          integerArms: arms,
           textRank,
           pkColumns: this._pkColumns(),
           prefix: "t.",
@@ -1836,7 +1837,7 @@ export class SqliteAdapter extends BaseDbAdapter {
    * MATCH query on its own table, and the ranked read computes its result
    * columns for every match before the sort — so the page is read first and
    * only its rows are snippeted. A row the text MATCH did not find (an
-   * exact-number hit) gets none.
+   * integer-arm hit) gets none.
    */
   private async _withSnippets(
     rows: Array<Record<string, unknown>>,
@@ -1914,8 +1915,8 @@ export class SqliteAdapter extends BaseDbAdapter {
   /**
    * The search restated as a standalone WHERE fragment: the FTS5 match
    * `rowid IN (SELECT rowid FROM "<table>__fts__<idx>" WHERE "<table>__fts__<idx>" MATCH ?)`
-   * OR exact equality on each integer member when the whole term is a whole
-   * number.
+   * OR the integer arms (`integerSearchArms` — the exact number, or prefix
+   * ranges) the term gives the integer members.
    *
    * The external-content FTS5 tables this adapter creates carry
    * `content_rowid='rowid'`, so the virtual table's `rowid` IS the content
@@ -1934,14 +1935,13 @@ export class SqliteAdapter extends BaseDbAdapter {
 
   /**
    * How a search runs: the standalone predicate, and whether the leaf path
-   * may keep its FTS5 JOIN form (text members and no numeric branch — zero
+   * may keep its FTS5 JOIN form (text members and no integer arm — zero
    * behavior change for text-only searches).
    */
   private _searchPlan(text: string, indexName?: string): TSearchPlan {
     const index = this._resolveFtsIndex(indexName);
     const { text: textFields, integer: integerFields } = splitFulltextFields(index);
-    const n = integerFields.length > 0 ? searchTermInteger(text) : undefined;
-    const equalities = n === undefined ? [] : integerFields.map((f) => `"${esc(f.name)}" = ?`);
+    const arms = integerSearchArms(integerFields, text, (name) => `"${esc(name)}"`);
     const parts: string[] = [];
     const params: unknown[] = [];
     if (textFields.length > 0) {
@@ -1949,17 +1949,17 @@ export class SqliteAdapter extends BaseDbAdapter {
       parts.push(`rowid IN (SELECT rowid FROM ${quoted} WHERE ${quoted} MATCH ?)`);
       params.push(quoteFtsTerm(text, index.match));
     }
-    for (const eq of equalities) {
-      parts.push(eq);
-      params.push(n);
+    for (const arm of arms) {
+      parts.push(arm.sql);
+      params.push(...arm.params);
     }
-    // An integer-only index with a term that is not a whole number matches nothing.
+    // An integer-only index with a term that gives no integer arm matches nothing.
     return {
       index,
       predicate: orFragment(parts, params),
-      join: textFields.length > 0 && n === undefined,
+      join: textFields.length > 0 && arms.length === 0,
       textFields: textFields.length,
-      exact: { exactEqualities: equalities, n },
+      integer: integerFields,
     };
   }
 
@@ -2129,7 +2129,7 @@ export class SqliteAdapter extends BaseDbAdapter {
    */
   private _createFtsTable(tableName: string, ftsTable: string, index: TDbIndex): void {
     this._atomically(() => {
-      // Text members only — integer members are matched by exact number
+      // Text members only — integer members are matched by number
       const fields = splitFulltextFields(index).text;
       const fieldNames = fields.map((f) => `"${esc(f.name)}"`);
       const fieldList = fieldNames.join(", ");

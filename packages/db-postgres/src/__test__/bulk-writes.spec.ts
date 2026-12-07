@@ -57,7 +57,7 @@ describe("PostgresAdapter — bounded writes and @db.onUpdate.inc", () => {
     await tasks.touchMany([{ id: 1, version: 0 }] as any);
     const [stmt] = runs("UPDATE");
     expect(stmt!.sql).toBe(
-      'UPDATE "bw_tasks" SET "updatedAt" = $1, "rev" = "rev" + $2, "version" = "version" + 1 WHERE ("id" = $3 AND "version" = $4)',
+      'UPDATE "bw_tasks" SET "updatedAt" = $1, "rev" = "rev" + $2, "version" = "version" + 1 WHERE ("id" = CAST($3 AS BIGINT) AND "version" = CAST($4 AS BIGINT))',
     );
   });
 });

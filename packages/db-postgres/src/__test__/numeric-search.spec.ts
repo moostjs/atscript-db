@@ -46,7 +46,7 @@ describe("PostgresAdapter — integer fulltext members", () => {
     await table.search("2946", { filter: { id: { $gt: 0 } } } as any);
     const call = driver.calls.find((c) => c.sql.includes("plainto_tsquery"))!;
     expect(call.sql).toContain(
-      `"id" > $1 AND (${TS} @@ plainto_tsquery('english', $2) OR "ref_no" = CAST($3 AS BIGINT) OR "alt_no" = CAST($4 AS BIGINT))`,
+      `"id" > CAST($1 AS BIGINT) AND (${TS} @@ plainto_tsquery('english', $2) OR "ref_no" = CAST($3 AS BIGINT) OR "alt_no" = CAST($4 AS BIGINT))`,
     );
     // Then the relevance order (no $sort): exact-number hits, ts_rank, the key.
     expect(call.params).toEqual([0, "2946", 2946, 2946, 2946, 2946, "2946"]);
@@ -109,6 +109,75 @@ describe("PostgresAdapter — integer fulltext members", () => {
     const call = driver.calls.find((c) => c.sql.includes("~"))!;
     expect(call.sql).toContain(`CAST(CAST("ref_no" AS BIGINT) AS TEXT) ~ $1`);
     expect(call.params).toEqual(["^29"]);
+  });
+});
+
+describe("PostgresAdapter — prefix integer members (@db.column.searchable 'prefix')", () => {
+  // Why: the prefix member's arm is its range (BIGINT bounds), the exact member keeps `= n`,
+  // and the rank puts both first.
+  it("a digits-only term ORs the prefix range and the exact member, ranked first", async () => {
+    const { driver, table } = setup(fx.NsPrefix);
+    await table.search("180", {} as any);
+    const call = driver.calls.find((c) => c.sql.includes("plainto_tsquery"))!;
+    const arms = `"code" BETWEEN CAST($2 AS BIGINT) AND CAST($3 AS BIGINT) OR "ref_no" = CAST($4 AS BIGINT)`;
+    expect(call.sql).toContain(`WHERE (${TS} @@ plainto_tsquery('english', $1) OR ${arms})`);
+    expect(call.sql).toContain(
+      `ORDER BY CASE WHEN "code" BETWEEN CAST($5 AS BIGINT) AND CAST($6 AS BIGINT) OR "ref_no" = CAST($7 AS BIGINT) THEN 0 ELSE 1 END, ts_rank(`,
+    );
+    expect(call.params).toEqual(["180", 18000, 18099, 180, 18000, 18099, 180, "180"]);
+  });
+
+  // Why: an integer-only index has no text arm — a term with no range matches nothing.
+  it("an integer-only prefix index matches by ranges, and nothing for other terms", async () => {
+    const { driver, table } = setup(fx.NsPrefixId);
+    await table.search("4", {} as any);
+    const hit = driver.calls.find((c) => c.sql.includes("BETWEEN"))!;
+    expect(hit.sql).toContain(
+      `WHERE ("id" = CAST($1 AS BIGINT) OR "id" BETWEEN CAST($2 AS BIGINT) AND CAST($3 AS BIGINT)`,
+    );
+    expect(hit.params?.slice(0, 5)).toEqual([4, 40, 49, 400, 499]);
+
+    driver.calls.length = 0;
+    await table.search("abc", {} as any);
+    expect(driver.calls.find((c) => c.method === "all")!.sql).toContain("WHERE 0=1");
+  });
+});
+
+describe("PostgresAdapter — integer operands on INTEGER / SMALLINT columns", () => {
+  const whereOf = async (filter: Record<string, unknown>) => {
+    const { driver, table } = setup(fx.NsIntKind);
+    await table.findMany({ filter } as any);
+    const call = driver.calls.find((c) => c.method === "all")!;
+    return { sql: call.sql.slice(call.sql.indexOf(" WHERE ") + 7), params: call.params };
+  };
+
+  // Why: an untyped parameter takes an int4 / int2 column's type — a bound past its range
+  // (the fallback's prefix ranges reach MAX_SAFE_INTEGER) would raise 22003.
+  it("casts an integer operand on an INTEGER or SMALLINT column to BIGINT", async () => {
+    const { sql, params } = await whereOf({
+      id: { $gte: 0, $lte: Number.MAX_SAFE_INTEGER },
+      small: { $in: [1, 100000] },
+    });
+    expect(sql).toBe(
+      `"id" >= CAST($1 AS BIGINT) AND "id" <= CAST($2 AS BIGINT) AND "small" IN (CAST($3 AS BIGINT), CAST($4 AS BIGINT))`,
+    );
+    expect(params).toEqual([0, Number.MAX_SAFE_INTEGER, 1, 100000]);
+  });
+
+  // Why: only an integer operand on a narrow integer column changes; everything else binds as before
+  // (a fractional operand never reaches an integer column: the core refuses it).
+  it("keeps a BIGINT / float / text column and a null as they were", async () => {
+    expect((await whereOf({ big: 10000000000 })).sql).toBe(`"big" = $1`);
+    expect((await whereOf({ ratio: { $gte: 1 } })).sql).toBe(`"ratio" >= $1`);
+    expect((await whereOf({ code: 123 })).sql).toBe(`"code" = $1`);
+    expect((await whereOf({ small: null })).sql).toBe(`"small" IS NULL`);
+  });
+
+  // Why: the fallback's match-nothing fragment renders as a false predicate.
+  it("an empty $or renders 0=1", async () => {
+    expect((await whereOf({ $and: [{ id: { $gt: 0 } }, { $or: [] }] })).sql).toContain(
+      `"id" > CAST($1 AS BIGINT) AND 0=1`,
+    );
   });
 });
 

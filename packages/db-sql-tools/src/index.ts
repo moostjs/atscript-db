@@ -9,6 +9,7 @@ export {
   nullsOrderSql,
   nullsPlacementOf,
   quotedJsonPathSegments,
+  integerSearchArms,
   searchRankOrder,
 } from "./dialect";
 export {

@@ -18,6 +18,8 @@ let client: MongoClient;
 const t = (type: unknown): any => space.getTable(type as never);
 const ids = (rows: Array<Record<string, unknown>>) =>
   rows.map((r) => r.id as number).toSorted((a, b) => a - b);
+/** A column of the rows, in the order they came. */
+const column = (rows: Array<Record<string, unknown>>, key = "id") => rows.map((r) => r[key]);
 const byId = (rows: Array<Record<string, unknown>>) =>
   rows.toSorted((a, b) => (a.id as number) - (b.id as number));
 
@@ -32,7 +34,7 @@ beforeAll(async () => {
   const db = client.db("numsearch");
   space = new DbSpace(() => new MongoAdapter(db, client));
   const result = await new SchemaSync(space).run(
-    [fx.NsItem, fx.NsCode, fx.NsFallback, fx.NsTwoIdx],
+    [fx.NsItem, fx.NsCode, fx.NsFallback, fx.NsTwoIdx, fx.NsPrefix, fx.NsPrefixId],
     {
       force: true,
     },
@@ -147,6 +149,46 @@ describe("[mongo] integer fulltext members (real server)", () => {
     expect(await t(fx.NsCode).search("04", {})).toEqual([]);
     expect(await t(fx.NsCode).search("abc", {})).toEqual([]);
     expect((await t(fx.NsCode).searchWithCount("abc", {})).count).toBe(0);
+  });
+});
+
+describe("[mongo] prefix integer members (real server)", () => {
+  beforeAll(async () => {
+    await t(fx.NsPrefix).insertMany([
+      { id: 1, title: "code 180 notes", code: 21800, ref_no: 7 },
+      { id: 2, title: "alpha", code: 18000, ref_no: 1 },
+      { id: 3, title: "beta", code: 18099 },
+      { id: 4, title: "gamma", code: 18100, ref_no: 180 },
+      { id: 5, title: "delta", code: 18050 },
+      { id: 6, title: "eps", code: 11800 },
+      { id: 7, title: "no code" },
+    ]);
+    await t(fx.NsPrefixId).insertMany(
+      [4, 40, 45, 400, 5, 14].map((no, i) => ({ id: i + 1, no, label: `l${no}` })),
+    );
+  });
+
+  // Why: the range branches next to `$text` must be index-backed (else error 291) — an
+  // optional member's partial unique index serves the `$type`-guarded range — and the
+  // integer-arm rows rank first.
+  it("a digits-only term: prefix range OR exact member OR text, integer-arm rows first", async () => {
+    expect(column(await t(fx.NsPrefix).search("180", {}))).toEqual([2, 3, 4, 5, 1]);
+    expect((await t(fx.NsPrefix).searchWithCount("180", {})).count).toBe(5);
+    expect(ids(await t(fx.NsPrefix).search("18050", {}))).toEqual([5]);
+  });
+
+  it("an integer-only prefix index matches by prefix, and nothing for other terms", async () => {
+    expect(column(await t(fx.NsPrefixId).search("4", {}), "no")).toEqual([4, 40, 45, 400]);
+    expect(await t(fx.NsPrefixId).search("abc", {})).toEqual([]);
+  });
+
+  // Why: the fallback's ranges reach MAX_SAFE_INTEGER, and its match-nothing fragment is `$or: []`.
+  it("the fallback's filters: bounds past the 32-bit range compare; an empty $or matches nothing", async () => {
+    const filter = { ref_no: { $gte: 10, $lte: Number.MAX_SAFE_INTEGER } };
+    expect(ids(await t(fx.NsFallback).findMany({ filter }))).toEqual([1, 2]); // not 10^16
+    const none = { $and: [{ id: { $gt: 0 } }, { $or: [] }] };
+    expect(await t(fx.NsFallback).findMany({ filter: none })).toEqual([]);
+    expect(await t(fx.NsFallback).count({ filter: none })).toBe(0);
   });
 });
 

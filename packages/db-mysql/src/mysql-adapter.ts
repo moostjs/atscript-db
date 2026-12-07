@@ -15,7 +15,6 @@ import {
   forEachResolvedRelation,
   vectorIndexNotFoundMessage,
   fkKey,
-  searchTermInteger,
   describeFulltext,
   defaultFulltextIndex,
   resolveFulltextIndex,
@@ -92,6 +91,7 @@ import {
   mapQueryErrors,
   EMPTY_OR,
   orFragment,
+  integerSearchArms,
   searchRankOrder,
   fromSourceHint,
   fromSourceSql,
@@ -3149,7 +3149,7 @@ export class MysqlAdapter extends BaseDbAdapter {
         // FULLTEXT indexes accept TEXT columns; others take a key-length
         // prefix only where the mapped type requires one (see mysqlIndexPrefix)
         const isFulltext = index.type === "fulltext";
-        // Integer fulltext members are matched by exact number, never part of the FULLTEXT index
+        // Integer fulltext members are matched by number, never part of the FULLTEXT index
         const members = isFulltext ? splitFulltextFields(index).text : index.fields;
         if (members.length === 0) return;
         const cols = members
@@ -3350,9 +3350,9 @@ export class MysqlAdapter extends BaseDbAdapter {
   /**
    * The search predicate (AND the request filter) and its relevance order
    * (`rank`) — used as the ORDER BY when the read has no
-   * `$sort`: exact-number hits first, then `MATCH … AGAINST` relevance, then
-   * the primary key; the primary key alone under `$rank: false`. Grouped
-   * searches use only the predicate.
+   * `$sort`: rows an integer arm matched first, then `MATCH … AGAINST`
+   * relevance, then the primary key; the primary key alone under
+   * `$rank: false`. Grouped searches use only the predicate.
    */
   private _buildSearchWhere(
     text: string,
@@ -3365,7 +3365,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     }
     const { text: textFields, integer: integerFields } = splitFulltextFields(fulltextIndex);
     const where = buildWhere(query.filter);
-    const n = integerFields.length > 0 ? searchTermInteger(text) : undefined;
+    const arms = integerSearchArms(integerFields, text, qi);
     const matchCols = textFields.map((f) => qi(f.name)).join(", ");
     // `@db.index.fulltext.match "all"`: boolean mode, every word required
     const all = fulltextIndex.match === "all";
@@ -3374,8 +3374,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     // `$rank: false`: no MATCH relevance — primary-key order
     const ranked = textFields.length > 0 && query.controls?.$rank !== false;
     const rank = searchRankOrder(mysqlDialect, {
-      exactEqualities: n === undefined ? [] : integerFields.map((f) => `${qi(f.name)} = ?`),
-      n,
+      integerArms: arms,
       textRank: ranked ? { sql: `${matchClause} DESC`, params: [term] } : undefined,
       pkColumns: this._table.primaryKeys.map((key) => this._table.physicalPath(key)),
     });
@@ -3385,42 +3384,36 @@ export class MysqlAdapter extends BaseDbAdapter {
       rank,
     });
 
-    if (n === undefined) {
+    if (arms.length === 0) {
       // Text only — keeps the FULLTEXT access path (and its relevance order).
-      // An integer-only index with a term that is not a whole number matches nothing.
+      // An integer-only index with a term that gives no integer arm matches nothing.
       return textFields.length === 0 ? withWhere(EMPTY_OR.sql, []) : withWhere(matchClause, [term]);
     }
 
+    const branches = [
+      ...(textFields.length > 0 ? [{ sql: matchClause, params: [term] }] : []),
+      ...arms,
+    ];
+    const params = branches.flatMap((a) => a.params);
     const keys = this._table.primaryKeys.map((key) => qi(this._table.physicalPath(key)));
     if (keys.length === 0) {
       // No primary key to correlate on — a plain OR (scans next to MATCH).
-      const parts = [
-        ...(textFields.length > 0 ? [matchClause] : []),
-        ...integerFields.map((f) => `${qi(f.name)} = ?`),
-      ];
-      const params = [...(textFields.length > 0 ? [term] : []), ...integerFields.map(() => n)];
-      const or = orFragment(parts, params);
+      const or = orFragment(
+        branches.map((a) => a.sql),
+        params,
+      );
       return withWhere(or.sql, or.params);
     }
 
     // OR with MATCH defeats index merge (full scan), so each arm gets its own
-    // access path: MATCH → FULLTEXT index, `member = n` → the member's index,
-    // combined as a primary-key set.
+    // access path: MATCH → FULLTEXT index, an integer arm (`member = n`,
+    // `member BETWEEN …`) → the member's index, combined as a primary-key set.
     const table = quoteTableName(this.resolveTableName());
     const keyList = keys.join(", ");
-    const arms: string[] = [];
-    const params: unknown[] = [];
-    if (textFields.length > 0) {
-      arms.push(`SELECT ${keyList} FROM ${table} WHERE ${matchClause}`);
-      params.push(term);
-    }
-    for (const f of integerFields) {
-      arms.push(`SELECT ${keyList} FROM ${table} WHERE ${qi(f.name)} = ?`);
-      params.push(n);
-    }
+    const selects = branches.map((a) => `SELECT ${keyList} FROM ${table} WHERE ${a.sql}`);
     const lhs = keys.length === 1 ? keyList : `(${keyList})`;
     return withWhere(
-      `${lhs} IN (SELECT ${keyList} FROM (${arms.join(" UNION ")}) AS ${qi("_atscript_search")})`,
+      `${lhs} IN (SELECT ${keyList} FROM (${selects.join(" UNION ")}) AS ${qi("_atscript_search")})`,
       params,
     );
   }

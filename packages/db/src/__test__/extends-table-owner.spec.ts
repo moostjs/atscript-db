@@ -511,7 +511,7 @@ export interface EfTicket extends EfTicketBase {
     @db.index.fulltext
     title: string
 }`,
-      '@db.index.fulltext on the integer field "refNo" needs an index for its exact-number match — make it the primary key (first @meta.id) or the first field of a @db.index.plain / @db.index.unique',
+      '@db.index.fulltext on the integer field "refNo" needs an index for its number match — make it the primary key (first @meta.id) or the first field of a @db.index.plain / @db.index.unique',
     ],
     [
       "an integer full-text member behind an inherited field of its index group",
@@ -533,7 +533,7 @@ export interface EfTicket extends EfTicketBase {
     @db.index.fulltext
     title: string
 }`,
-      '@db.index.fulltext on the integer field "refNo" needs an index for its exact-number match — make it the primary key (first @meta.id) or the first field of a @db.index.plain / @db.index.unique',
+      '@db.index.fulltext on the integer field "refNo" needs an index for its number match — make it the primary key (first @meta.id) or the first field of a @db.index.plain / @db.index.unique',
     ],
     [
       "a foreign key to one column of a composite key formed with an inherited @meta.id",

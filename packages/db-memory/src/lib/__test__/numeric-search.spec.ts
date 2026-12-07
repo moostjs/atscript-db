@@ -44,3 +44,17 @@ describe("[memory] $regex on integer fields", () => {
     ).toEqual([2, 3]);
   });
 });
+
+describe("[memory] the fallback's prefix filters", () => {
+  // Why: a 'prefix' field's ranges reach MAX_SAFE_INTEGER — compared as numbers, no error.
+  it("range bounds past the 32-bit range compare", async () => {
+    expect(await ids({ ref_no: { $gte: 10, $lte: Number.MAX_SAFE_INTEGER } })).toEqual([1, 2]);
+  });
+
+  // Why: a term no field turns into an arm leaves `{ $or: [] }` — it matches nothing, never every row.
+  it("an empty $or matches no row", async () => {
+    const none = { $and: [{ id: { $gt: 0 } }, { $or: [] }] };
+    expect(await ids(none)).toEqual([]);
+    expect(await t(fx.NsFallback).count({ filter: none })).toBe(0);
+  });
+});

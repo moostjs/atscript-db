@@ -216,6 +216,108 @@ describe("integer @db.column.searchable fields (since 0.1.150)", () => {
   });
 });
 
+describe("'prefix' integer fields (@db.column.searchable 'prefix')", () => {
+  const band = { "expect.min": { minValue: 10000 }, "expect.max": { maxValue: 39999 } };
+  const FIELDS = {
+    id: {},
+    title: { "db.column.searchable": true },
+    code: { "db.column.searchable": "prefix", __type: "int", ...band },
+    refNo: { "db.column.searchable": true, __type: "int" },
+  };
+
+  // Why: a prefix field matches by decimal prefix through plain ranges; the other fields keep
+  // their substring `$regex`.
+  it("a prefix field's ranges replace its $regex arm; substring fields keep theirs", async () => {
+    const table = makeMockTable({ fields: FIELDS });
+    const controller = new AsDbController(makeApp(), table);
+    await controller.query("?$search=180");
+    expect(table.findMany.mock.calls[0][0].filter).toEqual({
+      $or: [
+        { title: { $regex: "/180/i" } },
+        { code: { $gte: 18000, $lte: 18099 } },
+        { refNo: { $regex: "/180/i" } },
+      ],
+    });
+  });
+
+  // Why: a term no field turns into an arm must match nothing — never drop the term and list every row.
+  it("a non-digit term over prefix fields only matches nothing", async () => {
+    const table = makeMockTable({ fields: { id: {}, status: {}, code: FIELDS.code } });
+    const controller = new AsDbController(makeApp(), table);
+    await controller.query("?$search=abc");
+    expect(table.findMany.mock.calls[0][0].filter).toEqual({ $or: [] });
+    await controller.query("?status=OPEN&$search=-180");
+    expect(table.findMany.mock.calls[1][0].filter).toEqual({
+      $and: [{ status: "OPEN" }, { $or: [] }],
+    });
+    await controller.query("?$search=180&$count=true");
+    expect(table.count.mock.calls[0][0].filter).toEqual({
+      $or: [{ code: { $gte: 18000, $lte: 18099 } }],
+    });
+  });
+
+  // Why: a hidden field never takes part — its ranges would be an oracle over its values.
+  it("a hidden prefix field never participates", async () => {
+    class Hiding extends AsDbController {
+      protected override hasField(path: string): boolean {
+        return super.hasField(path) && path !== "code";
+      }
+    }
+    const table = makeMockTable({ fields: FIELDS });
+    const controller = new Hiding(makeApp(), table);
+    await controller.query("?$search=180");
+    expect(table.findMany.mock.calls[0][0].filter.$or).toEqual([
+      { title: { $regex: "/180/i" } },
+      { refNo: { $regex: "/180/i" } },
+    ]);
+  });
+
+  // Why: a `T | null` column's descriptor type is T without T's own bounds; its flat entry keeps
+  // them, so a nullable sized integer is cut to its range like a plain one (as in native search).
+  it("a `T | null` prefix field takes the bounds of T (a sized integer's)", async () => {
+    const table = makeMockTable({ fields: { id: {}, small: {} } });
+    const metadata = new Map([["db.column.searchable", "prefix"]]);
+    const int16 = makeFieldEntry({
+      __type: "int",
+      "expect.min": { minValue: -32768 },
+      "expect.max": { maxValue: 32767 },
+    });
+    const nil = { type: { kind: "", designType: "null" }, metadata: new Map() };
+    table.flatMap.set("small", { type: { kind: "union", items: [int16, nil] }, metadata });
+    table.fieldDescriptors[1].type = { type: int16.type, metadata };
+    await new AsDbController(makeApp(), table).query("?$search=4");
+    expect(table.findMany.mock.calls[0][0].filter.$or).toEqual([
+      { small: { $gte: 4, $lte: 4 } },
+      { small: { $gte: 40, $lte: 49 } },
+      { small: { $gte: 400, $lte: 499 } },
+      { small: { $gte: 4000, $lte: 4999 } },
+    ]);
+  });
+
+  // Why: the gate checks the operators the field's arm uses — `$gte`/`$lte` for a prefix field,
+  // `$regex` for a substring one.
+  it("filterOps gating follows the operators each arm uses", async () => {
+    const table = makeMockTable({ fields: FIELDS });
+    table.filterOps = vi.fn((fd: { path: string }) =>
+      fd.path === "title" ? ["$eq", "$regex"] : ["$eq", "$gte", "$lte"],
+    );
+    const controller = new AsDbController(makeApp(), table);
+    await controller.query("?$search=180");
+    expect(table.findMany.mock.calls[0][0].filter.$or).toEqual([
+      { title: { $regex: "/180/i" } },
+      { code: { $gte: 18000, $lte: 18099 } },
+    ]);
+
+    const noLte = makeMockTable({ fields: FIELDS });
+    noLte.filterOps = vi.fn(() => ["$eq", "$gte", "$regex"]);
+    await new AsDbController(makeApp(), noLte).query("?$search=180");
+    expect(noLte.findMany.mock.calls[0][0].filter.$or).toEqual([
+      { title: { $regex: "/180/i" } },
+      { refNo: { $regex: "/180/i" } },
+    ]);
+  });
+});
+
 describe("$count honours a native $search / $vector term (since 0.1.150)", () => {
   it("counts through searchWithCount when the adapter searches natively", async () => {
     const table = makeMockTable({ fields: SEARCH_FIELDS, searchable: true });

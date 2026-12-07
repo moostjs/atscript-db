@@ -386,6 +386,21 @@ export function isNullableUnion(
   return group.unwrap!().some((member) => isNullableUnion(member, doc, depth + 1));
 }
 
+/** Whether a field type — references and parentheses unwound — is an array. */
+export function isArrayType(def: SemanticNode | undefined, doc: AtscriptDoc): boolean {
+  const node = unparenthesized(def);
+  return isRef(node) ? isArrayType(doc.unwindRef(node)?.def, doc) : isArray(node);
+}
+
+/** What parentheses hold: `(T)` is `T`. */
+export function unparenthesized(def: SemanticNode | undefined): SemanticNode | undefined {
+  let node = def;
+  while (isGroup(node) && node.entity === "group" && node.unwrap().length === 1) {
+    node = node.unwrap()[0];
+  }
+  return node;
+}
+
 /**
  * Resolves a field/prop's primitive base type, or `undefined` if it isn't a
  * ref-to-primitive. The ref resolves in the document it is written in — an
@@ -399,18 +414,28 @@ function getPrimitiveBaseType(node: SemanticNode, doc: AtscriptDoc): string | un
 
 /**
  * Whether a prop takes part in `$search` as text or as an integer, or why it
- * cannot (compile-time mirror of the runtime `searchMemberKind`). Anything
- * that is not a ref to a primitive (structures, arrays, unions, unresolved
- * refs) is left alone.
+ * cannot (compile-time mirror of the runtime `searchMemberKind`). A nullable
+ * `T` is a `T`: the one value member of a `T | null` (written, or behind a
+ * ref) is read in its place. Anything else that is not a primitive
+ * (structures, arrays, other unions, unresolved refs) is left alone.
  */
 export function searchFieldVerdict(
   field: SemanticNode,
   doc: AtscriptDoc,
 ): { kind: "string" | "integer" | "other" } | { problem: string } {
-  const def = field.getDefinition();
-  if (!def || !isRef(def)) return { kind: "other" };
-  // (resolved where it is written — an annotate block's field may be another file's)
-  const leaf = doc.unwindRef(def)?.def;
+  let leaf = field.getDefinition();
+  for (let depth = 0; depth < 8; depth++) {
+    leaf = unparenthesized(leaf);
+    if (isRef(leaf)) {
+      // (resolved where it is written — an annotate block's field may be another file's)
+      leaf = doc.unwindRef(leaf)?.def;
+    } else if (isGroup(leaf) && leaf.op === "|") {
+      const values = leaf.unwrap().filter((member) => !isNullMember(member));
+      leaf = values.length === 1 ? values[0] : undefined;
+    } else {
+      break;
+    }
+  }
   const base = primitiveBaseType(leaf);
   if (base === undefined) return { kind: "other" };
   // Effective annotations — what the runtime check reads off the field's
@@ -436,8 +461,9 @@ export function searchFieldVerdict(
 }
 
 /**
- * Why an integer fulltext member is not index-backed (its exact-number match
- * would scan — or fail on MongoDB next to `$text`), or `undefined`. Backed:
+ * Why an integer fulltext member is not index-backed (its number match — the
+ * exact number or prefix ranges — would scan, or fail on MongoDB next to
+ * `$text`), or `undefined`. Backed:
  * `_id` or the first `@meta.id` of an interface's fields (an inline nested
  * object's are no key of the row, like at runtime), or the first field (in
  * declaration order) of a `@db.index.plain` / `@db.index.unique` group. The
@@ -469,7 +495,7 @@ export function integerMemberIndexProblem(token: Token, doc: AtscriptDoc): strin
       if (first === field) return undefined;
     }
   }
-  return `@db.index.fulltext on the integer field "${field.id}" needs an index for its exact-number match — make it the primary key (first @meta.id) or the first field of a @db.index.plain / @db.index.unique`;
+  return `@db.index.fulltext on the integer field "${field.id}" needs an index for its number match — make it the primary key (first @meta.id) or the first field of a @db.index.plain / @db.index.unique`;
 }
 
 /**

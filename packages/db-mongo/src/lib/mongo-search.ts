@@ -7,7 +7,7 @@ import {
   geoIndexNotFoundMessage,
   isPlainObject,
   searchIndexNotFoundMessage,
-  searchTermInteger,
+  searchTermIntegerRanges,
   SNIPPET_HIT_END,
   SNIPPET_HIT_START,
   vectorIndexNotFoundMessage,
@@ -18,6 +18,8 @@ import type {
   FilterExpr,
   TDbCollation,
   TDbIndex,
+  TDbIndexField,
+  TDbIntegerRange,
   TResolvedSnippet,
   TSearchIndexInfo,
 } from "@atscript/db";
@@ -46,10 +48,10 @@ export interface TMongoSearchHost {
   getMongoSearchIndex(name?: string): TMongoIndex | undefined;
   getMongoSearchIndexes(): Map<string, TMongoIndex>;
   /**
-   * Stored paths of the integer members of the given search index —
-   * matched by exact number next to the text match.
+   * The integer members of the given search index (`name` is the stored
+   * path) — matched by number next to the text match.
    */
-  getNumericSearchKeys(index: TMongoIndex): readonly string[];
+  getIntegerSearchMembers(index: TMongoIndex): readonly TDbIndexField[];
   getVectorThreshold(indexKey?: string): number | undefined;
   fieldCollation(field: string): TDbCollation | undefined;
   _getSessionOpts(): Record<string, unknown>;
@@ -320,21 +322,38 @@ function atlasSnippet(highlights: unknown, text: unknown, size: number): string 
 const SCORE_FIELD = "__atscript_score";
 
 /**
- * Classic `$text` relevance order: the rows an integer member matched by
- * exact number first (`exact`: one `$eq` expression per member of a
- * whole-number search — as the SQL adapters order them), then
- * `textScore` descending, `_id` breaking ties. The score is
- * dropped after `$skip` / `$limit`, so a row carries no score field.
+ * The integer arms of a search: each range `searchTermIntegerRanges` gives an
+ * integer member for `text` (the exact number, or the decimal prefix of a
+ * member with `prefix`), with the member's stored path.
  */
-function relevanceOrder(exact: Document[]): TSortStages {
+function integerArms(
+  members: readonly TDbIndexField[],
+  text: string,
+): Array<TDbIntegerRange & { path: string }> {
+  const arms: Array<TDbIntegerRange & { path: string }> = [];
+  for (const member of members) {
+    for (const range of searchTermIntegerRanges(text, member.prefix)) {
+      arms.push({ path: member.name, ...range });
+    }
+  }
+  return arms;
+}
+
+/**
+ * Classic `$text` relevance order: the rows an integer arm matched first
+ * (`integer`: one expression per arm, as the SQL adapters order them), then
+ * `textScore` descending, `_id` breaking ties. The score is dropped after
+ * `$skip` / `$limit`, so a row carries no score field.
+ */
+function relevanceOrder(integer: Document[]): TSortStages {
   const text = { $meta: "textScore" };
   return {
     stages:
-      exact.length === 0
+      integer.length === 0
         ? [{ $addFields: { [SCORE_FIELD]: text } }, { $sort: { [SCORE_FIELD]: -1, _id: 1 } }]
         : [
-            { $addFields: { [SCORE_FIELD]: { exact: { $or: exact }, text } } },
-            { $sort: { [`${SCORE_FIELD}.exact`]: -1, [`${SCORE_FIELD}.text`]: -1, _id: 1 } },
+            { $addFields: { [SCORE_FIELD]: { integer: { $or: integer }, text } } },
+            { $sort: { [`${SCORE_FIELD}.integer`]: -1, [`${SCORE_FIELD}.text`]: -1, _id: 1 } },
           ],
     cleanup: { $project: { [SCORE_FIELD]: 0 } },
   };
@@ -611,29 +630,38 @@ function buildSearchStage(
   if (index.type === "text") {
     // Classic text index — relevance via { $meta: 'textScore' }. `$text` must be
     // the first pipeline stage, which the runners guarantee.
-    const n = searchTermInteger(text);
-    const keys = n === undefined ? [] : host.getNumericSearchKeys(index);
+    const arms = integerArms(host.getIntegerSearchMembers(index), text);
     const hasText = Object.keys(index.fields).length > 0;
-    // `$type` keeps the equality usable by the partial unique index of an
-    // optional member; every `$or` branch next to `$text` must be index-backed.
-    const equalities = keys.map((key) => ({ [key]: { $eq: n, $type: "number" } }));
+    // `$type` keeps each branch usable by the partial unique index of an
+    // optional member; every `$or` branch next to `$text` must be index-backed
+    // (an equality or a range on the member's index).
+    const branches = arms.map(({ path, min, max }) => ({
+      [path]:
+        min === max ? { $eq: min, $type: "number" } : { $gte: min, $lte: max, $type: "number" },
+    }));
     if (!hasText) {
       // Integer members only: no `$text` (so no textScore — rows come in `_id`
-      // order); a term that is not a whole number matches nothing.
+      // order); a term that gives no integer arm matches nothing.
       const match =
-        equalities.length === 0
+        branches.length === 0
           ? { _id: { $in: [] } }
-          : equalities.length === 1
-            ? equalities[0]!
-            : { $or: equalities };
+          : branches.length === 1
+            ? branches[0]!
+            : { $or: branches };
       return { stage: { $match: match }, relevance: UNRANKED_ORDER };
     }
     const textMatch = {
       $text: { $search: index.match === "all" ? mongoRequireEveryTerm(text) : text },
     };
     return {
-      stage: { $match: equalities.length > 0 ? { $or: [textMatch, ...equalities] } : textMatch },
-      relevance: relevanceOrder(keys.map((key) => ({ $eq: [`$${key}`, n] }))),
+      stage: { $match: branches.length > 0 ? { $or: [textMatch, ...branches] } : textMatch },
+      relevance: relevanceOrder(
+        arms.map(({ path, min, max }) =>
+          min === max
+            ? { $eq: [`$${path}`, min] }
+            : { $and: [{ $gte: [`$${path}`, min] }, { $lte: [`$${path}`, max] }] },
+        ),
+      ),
     };
   }
   // Atlas Search (search_text / dynamic_text). The index's declared `strategy`
@@ -695,12 +723,12 @@ function buildSearchStage(
     }
   }
 
-  // Exact whole-number equality on the integer members, next to the text match.
-  const n = searchTermInteger(text);
-  if (n !== undefined) {
-    for (const path of host.getNumericSearchKeys(index)) {
-      clauses.push({ equals: { path, value: n } });
-    }
+  // The integer arms next to the text match: `equals` for the exact number,
+  // `range` for a prefix range, on the number-mapped member path.
+  for (const { path, min, max } of integerArms(host.getIntegerSearchMembers(index), text)) {
+    clauses.push(
+      min === max ? { equals: { path, value: min } } : { range: { path, gte: min, lte: max } },
+    );
   }
   let body: Document;
   // Collapse a lone clause (e.g. a `text`-strategy index, or a `compound` index

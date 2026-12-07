@@ -39,6 +39,7 @@ import {
   type TMetadataOverrides,
   type TableMetadata,
   type TDbFieldMeta,
+  type TDbIndexField,
   type TFieldOps,
   computeInsights,
   defaultFulltextIndex,
@@ -1123,7 +1124,7 @@ export class MongoAdapter extends BaseDbAdapter {
     }
 
     // Integer fulltext members: every static Atlas text index maps them as
-    // numbers so the `equals` clause can reach them (and `paths` — the
+    // numbers so the `equals` / `range` clauses can reach them (and `paths` — the
     // visibility gate — lists them). `dynamic_text` indexes numbers already.
     for (const fulltext of this._table.indexes.values()) {
       if (fulltext.type !== "fulltext" || !fulltext.fields.some((f) => f.integer)) continue;
@@ -1181,11 +1182,11 @@ export class MongoAdapter extends BaseDbAdapter {
       // Generic fulltext indexes from table.indexes. The default is the first
       // one with a TEXT member (else the first); every other one is addressable
       // by its name through `$index` (an integer-only index has no physical text
-      // artifact and answers exact-number terms only).
+      // artifact and answers number terms only).
       const fulltexts = [...this._table.indexes.values()].filter((i) => i.type === "fulltext");
       const defaultFulltext = defaultFulltextIndex(fulltexts);
       for (const index of fulltexts) {
-        // Integer members are matched by exact number (getNumericSearchKeys),
+        // Integer members are matched by number (getIntegerSearchMembers),
         // never part of the text index.
         const converted: TMongoIndex = {
           key: index.key,
@@ -1242,29 +1243,29 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Stored paths of the integer members matched by exact number next to a
-   * text search on `index`. A classic text index contributes
-   * the integer members of its own `@db.index.fulltext` (per index, as on the
-   * SQL adapters); an Atlas index the integer members it maps (every fulltext
-   * integer member is mapped, so they are in its reported `paths`).
+   * The integer members matched by number next to a text search on `index`
+   * (`name` is the stored path; `prefix` marks a decimal-prefix member). A
+   * classic text index contributes the integer members of its own
+   * `@db.index.fulltext` (per index, as on the SQL adapters); an Atlas index
+   * the integer members it maps (every fulltext integer member is mapped, so
+   * they are in its reported `paths`), each path once.
    */
-  getNumericSearchKeys(index: TMongoIndex): readonly string[] {
+  getIntegerSearchMembers(index: TMongoIndex): readonly TDbIndexField[] {
     // Trigger flattening so the index list is built.
     // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- trigger lazy init
     this._table.flatMap;
-    const keys = new Set<string>();
     if (index.type === "text") {
       const source = this._table.indexes.get(index.key);
-      if (source?.type === "fulltext") {
-        for (const f of source.fields) if (f.integer) keys.add(f.name);
-      }
-    } else {
-      for (const fulltext of this._table.indexes.values()) {
-        if (fulltext.type !== "fulltext") continue;
-        for (const f of fulltext.fields) if (f.integer) keys.add(f.name);
+      return source?.type === "fulltext" ? source.fields.filter((f) => f.integer) : [];
+    }
+    const members = new Map<string, TDbIndexField>();
+    for (const fulltext of this._table.indexes.values()) {
+      if (fulltext.type !== "fulltext") continue;
+      for (const f of fulltext.fields) {
+        if (f.integer && !members.has(f.name)) members.set(f.name, f);
       }
     }
-    return [...keys];
+    return [...members.values()];
   }
 
   /** Returns a specific MongoDB search index by name. */

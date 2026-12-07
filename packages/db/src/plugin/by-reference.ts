@@ -1,4 +1,4 @@
-import { isArray, isGroup, isInterface, isProp, isRef, isStructure, isType } from "@atscript/core";
+import { isGroup, isInterface, isProp, isRef, isStructure, isType } from "@atscript/core";
 import type {
   AtscriptDoc,
   SemanticNode,
@@ -10,7 +10,9 @@ import type {
 import {
   effectiveAnnotationNames,
   effectiveAnnotations,
+  isArrayType,
   isNullMember,
+  unparenthesized,
 } from "../shared/annotation-utils";
 import { DB_ENTITY_ANNOTATIONS } from "../shared/derived-rules";
 
@@ -100,21 +102,6 @@ function fieldReference(
   const values = node.unwrap().filter((member) => !isNullMember(member));
   const only = values.length === 1 ? unparenthesized(values[0]) : undefined;
   return isRef(only) && only.hasChain ? { ref: only, nullable: true } : undefined;
-}
-
-/** Whether a field type — references and parentheses unwound — is an array. */
-function isArrayType(def: SemanticNode | undefined, doc: AtscriptDoc): boolean {
-  const node = unparenthesized(def);
-  return isRef(node) ? isArrayType(doc.unwindRef(node)?.def, doc) : isArray(node);
-}
-
-/** What parentheses hold: `(T)` is `T`. */
-function unparenthesized(def: SemanticNode | undefined): SemanticNode | undefined {
-  let node = def;
-  while (isGroup(node) && node.entity === "group" && node.unwrap().length === 1) {
-    node = node.unwrap()[0];
-  }
-  return node;
 }
 
 /** An annotation as written: `@db.patch.strategy "merge"`. */

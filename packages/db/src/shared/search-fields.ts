@@ -1,6 +1,8 @@
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 
+import type { TDbIntegerRange } from "../types";
 import { TIMESTAMP_TAGS } from "./numeric-operand";
+import { soleUnionMember } from "./union-shape";
 
 /** How a field takes part in `$search`: matched as text, or by whole-number equality / decimal text. */
 export type TSearchMemberKind = "text" | "integer";
@@ -19,6 +21,9 @@ export const SEARCH_PROBLEM = {
     "is a floating-point number — declare it number.int (or a sized integer) or add @expect.int",
   decimal: "is a decimal",
   long: "is a long (an exact 64-bit integer) — filter it by value instead",
+  prefix: "is not an integer — a string field matches the term as a substring (drop 'prefix')",
+  prefixArray:
+    "is an array or sits inside one — a prefix range is a $gte/$lte pair, which two different elements of the array can meet",
 } as const;
 
 /** Problem for a primitive of another base type (`boolean`, …). */
@@ -59,13 +64,16 @@ export function searchKindOf(d: TSearchFieldDescriptor): TSearchMemberKind | { p
 
 /**
  * Runtime mirror of the plugin's verdict: how the annotated type takes part
- * in `$search`. Structures, arrays, unions and unresolved types keep their
- * legacy `"text"` treatment.
+ * in `$search`. A nullable `T` is a `T`: the one value member of a `T | null`
+ * gives the type, the field's own metadata the annotations. Structures,
+ * arrays, other unions and unresolved types keep their legacy `"text"`
+ * treatment.
  */
 export function searchMemberKind(
   type: TAtscriptAnnotatedType | undefined,
 ): TSearchMemberKind | { problem: string } {
-  const def = type?.type as { kind?: string; designType?: string; tags?: ReadonlySet<string> };
+  const value = type && (soleUnionMember(type) ?? type);
+  const def = value?.type as { kind?: string; designType?: string; tags?: ReadonlySet<string> };
   if (!def || def.kind !== "") return "text";
   const metadata = type!.metadata as { has?(key: string): boolean };
   const has = (key: string) => metadata?.has?.(key) === true;
@@ -77,6 +85,25 @@ export function searchMemberKind(
     now: has("db.default.now"),
     precision: has("db.column.precision"),
   });
+}
+
+/**
+ * The value bounds of an `@db.column.searchable 'prefix'` field —
+ * `@expect.min` / `@expect.max` (a sized integer carries its own; a
+ * `T | null` field's own, else those of `T`), else 0 /
+ * `Number.MAX_SAFE_INTEGER` — or `undefined` when the field does not declare
+ * `'prefix'`. `searchTermIntegerRanges` cuts a term's ranges to them.
+ */
+export function searchPrefixBounds(
+  type: TAtscriptAnnotatedType | undefined,
+): TDbIntegerRange | undefined {
+  const metadata = type?.metadata as { get?(key: string): unknown } | undefined;
+  if (metadata?.get?.("db.column.searchable") !== "prefix") return undefined;
+  const member = soleUnionMember(type!)?.metadata;
+  const bound = (key: "expect.min" | "expect.max") => metadata.get!(key) ?? member?.get(key);
+  const min = (bound("expect.min") as { minValue?: number } | undefined)?.minValue;
+  const max = (bound("expect.max") as { maxValue?: number } | undefined)?.maxValue;
+  return { min: min ?? 0, max: max ?? Number.MAX_SAFE_INTEGER };
 }
 
 /**

@@ -24,7 +24,7 @@ import {
   orderKeySql,
 } from "./dialect";
 import { renderArith } from "./arith";
-import { buildWhere, createFilterVisitor } from "./filter-builder";
+import { buildWhere, createFilterVisitor, type TFilterVisitorOptions } from "./filter-builder";
 import {
   fromSourceHint,
   fromSourceParams,
@@ -304,18 +304,22 @@ interface THaving extends TSqlFragment {
  * or its quoted alias when the dialect sets `SqlDialect.bucketAliasInHaving`
  * (`havingGroupRef`). Other keys (grouped columns) render as plain columns.
  * `aliasSql` is the query's {@link aliasSqlMap} when the caller has built it.
+ * `filterOptions` are the table's filter options (its `placeholder` sees the
+ * `$having` key); the key rendering above stays this clause's own.
  */
 function havingClause(
   dialect: SqlDialect,
   controls: DbControls,
   conditions: TConditions | undefined,
   aliasSql?: ReadonlyMap<string, string>,
+  filterOptions?: TFilterVisitorOptions,
 ): THaving | undefined {
   const having = controls.$having;
   if (!having) return undefined;
   const exprByAlias = aliasSql ?? aliasSqlMap(dialect, controls, conditions);
   const refs = new Set<string>();
   const visitor = createFilterVisitor(dialect, {
+    ...filterOptions,
     columnRef: (field) => {
       refs.add(field);
       const aggExpr = exprByAlias.get(field);
@@ -410,6 +414,7 @@ function rowColumns(controls: DbControls): string[] {
  *
  * `params` are the source's bind parameters in text order: the conditions',
  * the FROM source's (the inner level of a two-level aggregate), the WHERE's.
+ * The conditions compile with `filterOptions`, the table's filter options.
  */
 function aggSource(
   dialect: SqlDialect,
@@ -418,6 +423,7 @@ function aggSource(
   controls: DbControls,
   withRows: boolean,
   conditions: TConditions | undefined,
+  filterOptions?: TFilterVisitorOptions,
 ): { hint: string; sql: string; params: unknown[] } {
   const quotedTable = fromSourceSql(dialect, table);
   const tableParams = fromSourceParams(table);
@@ -452,7 +458,7 @@ function aggSource(
   const columns = [
     ...rowColumns(controls).map((column) => dialect.quoteIdentifier(column)),
     ...flags.map(({ name, where: condition }) => {
-      const predicate = buildWhere(dialect, condition);
+      const predicate = buildWhere(dialect, condition, filterOptions);
       flagParams.push(...predicate.params);
       return `(${predicate.sql}) AS ${dialect.quoteIdentifier(name)}`;
     }),
@@ -482,9 +488,16 @@ function outerLevel(
   table: TSqlFromSource,
   where: TSqlFragment,
   controls: DbControls,
+  filterOptions?: TFilterVisitorOptions,
 ): [TSqlFromSource, TSqlFragment, DbControls] {
   const { $from: innerControls, ...outer } = controls;
-  const inner = aggregateSelectRaw(dialect, table, where, innerControls as DbControls);
+  const inner = aggregateSelectRaw(
+    dialect,
+    table,
+    where,
+    innerControls as DbControls,
+    filterOptions,
+  );
   const source: TSqlDerivedSource = {
     sql: `(${inner.sql}) AS ${dialect.quoteIdentifier(INNER_ALIAS)}`,
     hint: "",
@@ -507,14 +520,22 @@ function outerLevel(
  * A two-level aggregate (`controls.$from`) reads the inner
  * level's rows: `SELECT … FROM (<inner aggregate>) AS "__as_inner" …` — its
  * columns are the inner `$groupBy` keys and aliases.
+ *
+ * `filterOptions` are the options the caller compiled `where` with (the
+ * table's `placeholder`): the conditional aggregates' conditions and
+ * `$having` compile with them too, at every level.
  */
 export function buildAggregateSelect(
   dialect: SqlDialect,
   table: TSqlFromSource,
   where: TSqlFragment,
   controls: DbControls,
+  filterOptions?: TFilterVisitorOptions,
 ): TSqlFragment {
-  return finalizeParams(dialect, aggregateSelectRaw(dialect, table, where, controls));
+  return finalizeParams(
+    dialect,
+    aggregateSelectRaw(dialect, table, where, controls, filterOptions),
+  );
 }
 
 /** {@link buildAggregateSelect} with positional `?` placeholders (not yet numbered). */
@@ -523,9 +544,14 @@ function aggregateSelectRaw(
   table: TSqlFromSource,
   where: TSqlFragment,
   controls: DbControls,
+  filterOptions?: TFilterVisitorOptions,
 ): TSqlFragment {
   if (controls.$from) {
-    return aggregateSelectRaw(dialect, ...outerLevel(dialect, table, where, controls));
+    return aggregateSelectRaw(
+      dialect,
+      ...outerLevel(dialect, table, where, controls, filterOptions),
+      filterOptions,
+    );
   }
   const select = controls.$select;
   const conditions = conditionsOf(dialect, select);
@@ -559,12 +585,12 @@ function aggregateSelectRaw(
 
   const cols = selectParts.length > 0 ? selectParts.join(", ") : "*";
 
-  const source = aggSource(dialect, table, where, controls, true, conditions);
+  const source = aggSource(dialect, table, where, controls, true, conditions, filterOptions);
   let sql = `SELECT ${source.hint}${cols} ${source.sql}${groupByClause(dialect, controls)}`;
   const params = [...source.params];
 
   // HAVING
-  const having = havingClause(dialect, controls, conditions, aliasSql);
+  const having = havingClause(dialect, controls, conditions, aliasSql, filterOptions);
   if (having) {
     sql += having.sql;
     params.push(...having.params);
@@ -622,20 +648,26 @@ function aggregateSelectRaw(
  * executed. The rows come straight from the table, unless `$having` reads a
  * `first` / `last` value or a conditional aggregate (or an expression over
  * one): only then the derived row source is built. A two-level aggregate
- * counts its outer groups over the inner level's rows.
+ * counts its outer groups over the inner level's rows. `filterOptions` as in
+ * {@link buildAggregateSelect}.
  */
 export function buildAggregateCount(
   dialect: SqlDialect,
   table: TSqlFromSource,
   where: TSqlFragment,
   controls: DbControls,
+  filterOptions?: TFilterVisitorOptions,
 ): TSqlFragment {
   if (controls.$from) {
-    return buildAggregateCount(dialect, ...outerLevel(dialect, table, where, controls));
+    return buildAggregateCount(
+      dialect,
+      ...outerLevel(dialect, table, where, controls, filterOptions),
+      filterOptions,
+    );
   }
   const groupFields = controls.$groupBy as string[] | undefined;
   const conditions = conditionsOf(dialect, controls.$select);
-  const having = havingClause(dialect, controls, conditions);
+  const having = havingClause(dialect, controls, conditions, undefined, filterOptions);
   const countCol = `COUNT(*) AS ${dialect.quoteIdentifier("count")}`;
   if (!groupFields?.length && !having) {
     // Ungrouped aggregates are ONE result row whatever the input (even none): that is
@@ -660,6 +692,7 @@ export function buildAggregateCount(
     controls,
     !!having && readsRowSource(controls.$select, conditions, having.refs),
     conditions,
+    filterOptions,
   );
   const groupBy = groupByClause(dialect, controls);
 

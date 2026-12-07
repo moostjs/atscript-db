@@ -51,12 +51,12 @@ describe("[mongo] classic text index with integer members", () => {
     });
     // exact-number rows first (since 0.1.186, as on the SQL adapters), then textScore, then _id
     const score = {
-      exact: { $or: [{ $eq: ["$ref_no", 2946] }, { $eq: ["$alt_no", 2946] }] },
+      integer: { $or: [{ $eq: ["$ref_no", 2946] }, { $eq: ["$alt_no", 2946] }] },
       text: { $meta: "textScore" },
     };
     expect(pipeline().slice(2)).toEqual([
       { $addFields: { __atscript_score: score } },
-      { $sort: { "__atscript_score.exact": -1, "__atscript_score.text": -1, _id: 1 } },
+      { $sort: { "__atscript_score.integer": -1, "__atscript_score.text": -1, _id: 1 } },
       { $limit: 1000 },
       { $project: { __atscript_score: 0 } },
     ]);
@@ -92,7 +92,7 @@ describe("[mongo] classic text index with integer members", () => {
     const index = adapter.getMongoSearchIndex()!;
     expect(index.type).toBe("text");
     expect(Object.keys((index as any).fields)).toEqual(["title"]);
-    expect(adapter.getNumericSearchKeys(index)).toEqual(["ref_no", "alt_no"]);
+    expect(adapter.getIntegerSearchMembers(index).map((f) => f.name)).toEqual(["ref_no", "alt_no"]);
     // the logical field list (visibility gate) still names the integer members
     expect(adapter.getSearchIndexes()[0]!.fields).toEqual(["title", "ref_no", "alt_no"]);
   });
@@ -112,6 +112,79 @@ describe("[mongo] classic text index with integer members", () => {
     )!;
     expect(text[0]).toEqual({ title: "text" });
     expect(text[1].weights).toEqual({ title: 1 });
+  });
+});
+
+describe("[mongo] prefix integer members (@db.column.searchable 'prefix')", () => {
+  // Why: a prefix member's branch next to `$text` is an index-backed, `$type`-guarded range;
+  // the exact member keeps its equality; both lead the relevance order.
+  it("a digits-only term adds a range branch per prefix range next to $text, ranked first", async () => {
+    const adapter = await adapterOf("NsPrefix");
+    mockAggregate(adapter);
+    await adapter.search("180", EMPTY_QUERY);
+    expect(firstStage()).toEqual({
+      $match: {
+        $or: [
+          { $text: { $search: "180" } },
+          { code: { $gte: 18000, $lte: 18099, $type: "number" } },
+          { ref_no: { $eq: 180, $type: "number" } },
+        ],
+      },
+    });
+    expect(pipeline()[2]).toEqual({
+      $addFields: {
+        __atscript_score: {
+          integer: {
+            $or: [
+              { $and: [{ $gte: ["$code", 18000] }, { $lte: ["$code", 18099] }] },
+              { $eq: ["$ref_no", 180] },
+            ],
+          },
+          text: { $meta: "textScore" },
+        },
+      },
+    });
+  });
+
+  it("a term that gives the prefix member no range keeps the exact member's branch", async () => {
+    const adapter = await adapterOf("NsPrefix");
+    mockAggregate(adapter);
+    await adapter.search("-180", EMPTY_QUERY);
+    expect(firstStage()).toEqual({
+      $match: {
+        $or: [{ $text: { $search: "-180" } }, { ref_no: { $eq: -180, $type: "number" } }],
+      },
+    });
+  });
+
+  // Why: an integer-only index has no `$text` — a term with no range matches nothing.
+  it("an integer-only prefix index matches by ranges, and nothing for other terms", async () => {
+    const adapter = await adapterOf("NsPrefixId");
+    mockAggregate(adapter);
+    await adapter.search("4", EMPTY_QUERY);
+    const match = (firstStage() as { $match: { $or: unknown[] } }).$match;
+    expect(match.$or.slice(0, 2)).toEqual([
+      { no: { $eq: 4, $type: "number" } },
+      { no: { $gte: 40, $lte: 49, $type: "number" } },
+    ]);
+    expect(match.$or).toHaveLength(16);
+    expect(pipeline()).toContainEqual({ $sort: { _id: 1 } });
+    await adapter.search("abc", EMPTY_QUERY);
+    expect(firstStage()).toEqual({ $match: { _id: { $in: [] } } });
+  });
+
+  // Why: Atlas reaches the number-mapped member with a `range` clause instead of `equals`.
+  it("Atlas: a range clause on the number-mapped member next to the text clauses", async () => {
+    const adapter = await adapterOf("NsAtlasPrefix");
+    mockAggregate(adapter);
+    const index = adapter.getMongoSearchIndex("ns_atlas_prefix") as any;
+    expect(index.definition.mappings.fields.code).toEqual({ type: "number" });
+    await adapter.search("180", EMPTY_QUERY, "ns_atlas_prefix");
+    const should = (firstStage() as any).$search.compound.should as unknown[];
+    expect(should).toContainEqual({ range: { path: "code", gte: 18000, lte: 18099 } });
+    expect(JSON.stringify(should)).not.toContain("equals");
+    await adapter.search("40000", EMPTY_QUERY, "ns_atlas_prefix");
+    expect(JSON.stringify(firstStage())).not.toContain('"range"');
   });
 });
 

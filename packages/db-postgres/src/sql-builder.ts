@@ -7,7 +7,12 @@ import type {
   TViewPlan,
 } from "@atscript/db";
 import { bucketTimeZoneUnavailable, DbError } from "@atscript/db";
-import type { SqlDialect, TGeoCircle, TSqlFragment } from "@atscript/db-sql-tools";
+import type {
+  SqlDialect,
+  TFilterVisitorOptions,
+  TGeoCircle,
+  TSqlFragment,
+} from "@atscript/db-sql-tools";
 import {
   buildInsert as _buildInsert,
   buildInsertMany as _buildInsertMany,
@@ -462,16 +467,18 @@ export function buildAggregateSelect(
   table: string,
   where: TSqlFragment,
   controls: DbControls,
+  filterOptions?: TFilterVisitorOptions,
 ): TSqlFragment {
-  return _buildAggregateSelect(pgDialect, table, where, controls);
+  return _buildAggregateSelect(pgDialect, table, where, controls, filterOptions);
 }
 
 export function buildAggregateCount(
   table: string,
   where: TSqlFragment,
   controls: DbControls,
+  filterOptions?: TFilterVisitorOptions,
 ): TSqlFragment {
-  return _buildAggregateCount(pgDialect, table, where, controls);
+  return _buildAggregateCount(pgDialect, table, where, controls, filterOptions);
 }
 
 // ── PostgreSQL-specific ──────────────────────────────────────────────────────

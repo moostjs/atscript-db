@@ -818,12 +818,25 @@ export interface TDbIndexField {
    */
   designType?: string;
   /**
-   * Fulltext member matched by exact whole-number equality, never part of the
-   * physical text index (integer field). Adapters exclude it
-   * from text DDL and OR `member = n` into their search predicate when the
-   * search term is a whole number (see `searchTermInteger`).
+   * Fulltext member matched by number, never part of the physical text index
+   * (integer field). Adapters exclude it from text DDL and OR one arm per
+   * range the term gives it (`searchTermIntegerRanges` — the exact whole
+   * number, or with {@link prefix} the decimal prefix) into their search
+   * predicate; the rows those arms match rank first.
    */
   integer?: boolean;
+  /**
+   * Set next to {@link integer} when the field also carries
+   * `@db.column.searchable 'prefix'`: the member matches by decimal prefix,
+   * cut to these value bounds (`searchPrefixBounds`).
+   */
+  prefix?: TDbIntegerRange;
+}
+
+/** An inclusive range of integers: `min` ≤ value ≤ `max`. */
+export interface TDbIntegerRange {
+  min: number;
+  max: number;
 }
 
 /**

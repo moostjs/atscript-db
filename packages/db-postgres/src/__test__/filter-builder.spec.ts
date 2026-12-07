@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vite-plus/test";
-import { buildWhere } from "../filter-builder";
+import { buildWhere, integerOperandPlaceholder } from "../filter-builder";
 import { finalizeParams } from "@atscript/db-sql-tools";
 import { pgDialect } from "../sql-builder";
 
@@ -103,5 +103,20 @@ describe("buildWhere (PostgreSQL)", () => {
         buildWhere({ $or: [{ status: { $in: [] } }, { priority: "high" }] }),
       ).sql,
     ).toContain("0=1");
+  });
+});
+
+describe("integerOperandPlaceholder", () => {
+  const placeholder = integerOperandPlaceholder(new Set(["n"]));
+
+  // Why: an integer operand on an INTEGER / SMALLINT column binds as BIGINT (no 22003 past its
+  // range); a fractional one, or one on another column, keeps the untyped `?`.
+  it("casts integer operands on the listed columns only", () => {
+    expect(placeholder("n", 1)).toBe("CAST(? AS BIGINT)");
+    expect(placeholder("n", 9007199254740991)).toBe("CAST(? AS BIGINT)");
+    expect(placeholder("n", 10n)).toBe("CAST(? AS BIGINT)");
+    expect(placeholder("n", 2.5)).toBe("?");
+    expect(placeholder("n", "12")).toBe("?");
+    expect(placeholder("m", 3)).toBe("?");
   });
 });

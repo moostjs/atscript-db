@@ -1,4 +1,4 @@
-import type { TDbIndex, TDbIndexField } from "../types";
+import type { TDbIndex, TDbIndexField, TDbIntegerRange } from "../types";
 
 /**
  * Internal filter operator: a regular expression over the
@@ -25,8 +25,41 @@ export function searchTermInteger(term: string): number | undefined {
 }
 
 /**
+ * The inclusive ranges of integers a `$search` term matches on an integer
+ * member — the one source of the integer arms of the fulltext adapters and
+ * of the `@db.column.searchable` fallback. The term must be a whole number
+ * ({@link searchTermInteger}); empty when it matches no value of the member.
+ *
+ * - **Without `prefix`** (exact number): the one range `[n, n]`.
+ * - **With `prefix`** (`@db.column.searchable 'prefix'`, the field's value
+ *   bounds): the values whose decimal text starts with the term. A term `t`
+ *   covers `[t·10^k, (t+1)·10^k − 1]` for k = 0, 1, …, each cut to the
+ *   bounds (clamped to 0 … `Number.MAX_SAFE_INTEGER`; an empty range is
+ *   dropped), until `t·10^k` passes the upper bound — a fixed-width band
+ *   (`@expect.min 10000`, `@expect.max 39999`) leaves one range. `"0"` is
+ *   the value 0 only; a negative term matches nothing.
+ */
+export function searchTermIntegerRanges(term: string, prefix?: TDbIntegerRange): TDbIntegerRange[] {
+  const n = searchTermInteger(term);
+  if (n === undefined) return [];
+  if (!prefix) return [{ min: n, max: n }];
+  if (n < 0) return [];
+  const lo = Math.max(0, Math.ceil(prefix.min));
+  const hi = Math.min(Math.floor(prefix.max), Number.MAX_SAFE_INTEGER);
+  // `0·10^k` never passes the bound: "0" denotes the value 0 alone.
+  if (n === 0) return lo === 0 && hi >= 0 ? [{ min: 0, max: 0 }] : [];
+  const ranges: TDbIntegerRange[] = [];
+  for (let scale = 1; n * scale <= hi; scale *= 10) {
+    const min = Math.max(n * scale, lo);
+    const max = Math.min((n + 1) * scale - 1, hi);
+    if (min <= max) ranges.push({ min, max });
+  }
+  return ranges;
+}
+
+/**
  * Splits a fulltext index into the members that belong to the physical text
- * index and the integer members matched by exact number.
+ * index and the integer members matched by number ({@link searchTermIntegerRanges}).
  */
 export function splitFulltextFields(index: Pick<TDbIndex, "fields">): {
   text: TDbIndexField[];
@@ -40,7 +73,8 @@ export function splitFulltextFields(index: Pick<TDbIndex, "fields">): {
 
 /**
  * `/meta` description of a fulltext index: the adapter's text-index label over
- * the text members, then the exact-number members.
+ * the text members, then the integer members — `exact number on <name>`, or
+ * `number prefix on <name>` for a member with {@link TDbIndexField.prefix}.
  */
 export function describeFulltext(
   index: Pick<TDbIndex, "fields">,
@@ -48,14 +82,16 @@ export function describeFulltext(
 ): string {
   const { text, integer } = splitFulltextFields(index);
   const base = text.length > 0 ? textLabel(text.map((f) => f.name).join(", ")) : "";
-  const exact = integer.map((f) => `exact number on ${f.name}`).join(" + ");
-  return [base, exact].filter(Boolean).join(" + ");
+  const numbers = integer
+    .map((f) => `${f.prefix ? "number prefix" : "exact number"} on ${f.name}`)
+    .join(" + ");
+  return [base, numbers].filter(Boolean).join(" + ");
 }
 
 /**
  * The fulltext index that answers a search naming none: the
  * first one with at least one TEXT member, else the first one (an index of
- * integer members only answers exact-number terms).
+ * integer members only answers number terms).
  */
 export function defaultFulltextIndex<T extends Pick<TDbIndex, "fields">>(
   indexes: readonly T[],

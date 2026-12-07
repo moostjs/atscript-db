@@ -64,7 +64,7 @@ describe("PostgresAdapter — renamed version column", () => {
   it("touchMany keys carry the logical field; the predicate uses the physical column", async () => {
     await table.touchMany([{ id: 1, version: 4 }] as any);
     const count = driver.calls.find((c) => c.method === "get" && c.sql.includes("COUNT(*)"));
-    expect(count!.sql).toMatch(/"id" = \$1 AND "row_version" = \$2/);
+    expect(count!.sql).toMatch(/"id" = \$1 AND "row_version" = CAST\(\$2 AS BIGINT\)/);
     expect(count!.params).toEqual([1, 4]);
   });
 });

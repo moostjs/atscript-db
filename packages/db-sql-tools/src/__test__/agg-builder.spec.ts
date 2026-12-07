@@ -335,3 +335,54 @@ describe("buildAggregateSelect — mixed $having node", () => {
     expect(result.params).toEqual([100, "EUR", "USD"]);
   });
 });
+
+describe("aggregate builders — filterOptions", () => {
+  const filterDialect: SqlDialect = { ...mockDialect, conditionalAggregate: "filter" };
+  const filterOptions = {
+    placeholder: (field: string) => (field === "qty" ? "CAST(? AS BIGINT)" : "?"),
+  };
+  const select = new UniquSelect([
+    "qty",
+    { $fn: "count", $field: "*", $where: { qty: { $gt: 5 }, amount: 2 }, $as: "big" },
+    { $fn: "sum", $field: "amount", $as: "total" },
+  ] as any);
+
+  // Why: PostgreSQL's placeholder (an integer operand on a narrow integer column binds as BIGINT)
+  // must reach a conditional aggregate's condition and `$having`, not only the caller's WHERE;
+  // `$having` keeps its own key rendering (an alias renders its aggregate).
+  it("compiles the conditions and $having of the row query with the placeholder", () => {
+    const controls = {
+      $groupBy: ["qty"],
+      $select: select,
+      $having: { qty: { $lt: 100 }, total: { $gt: 1 } },
+    };
+    const result = buildAggregateSelect(
+      filterDialect,
+      "orders",
+      emptyWhere,
+      controls,
+      filterOptions,
+    );
+    expect(result.sql).toBe(
+      "SELECT [qty], COUNT(*) FILTER (WHERE [__as_w0]) AS [big], SUM([amount]) AS [total] FROM (SELECT [qty], [amount], ([qty] > CAST(? AS BIGINT) AND [amount] = ?) AS [__as_w0] FROM [orders] WHERE 1=1) AS [__as_rows] GROUP BY [qty] HAVING [qty] < CAST(? AS BIGINT) AND SUM([amount]) > ?",
+    );
+    expect(result.params).toEqual([5, 2, 100, 1]);
+    expect(buildAggregateSelect(filterDialect, "orders", emptyWhere, controls).sql).not.toContain(
+      "CAST",
+    );
+  });
+
+  it("compiles the conditions and $having of the group count with the placeholder", () => {
+    const result = buildAggregateCount(
+      filterDialect,
+      "orders",
+      emptyWhere,
+      { $groupBy: ["qty"], $select: select, $having: { qty: { $lt: 100 }, big: { $gt: 0 } } },
+      filterOptions,
+    );
+    expect(result.sql).toBe(
+      "SELECT COUNT(*) AS [count] FROM (SELECT 1 FROM (SELECT [qty], [amount], ([qty] > CAST(? AS BIGINT) AND [amount] = ?) AS [__as_w0] FROM [orders] WHERE 1=1) AS [__as_rows] GROUP BY [qty] HAVING [qty] < CAST(? AS BIGINT) AND COUNT(*) FILTER (WHERE [__as_w0]) > ?) AS [_groups]",
+    );
+    expect(result.params).toEqual([5, 2, 100, 0]);
+  });
+});

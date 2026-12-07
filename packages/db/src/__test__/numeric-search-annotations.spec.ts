@@ -1,11 +1,13 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { build } from "@atscript/core";
+import { build, isAnnotationSpec } from "@atscript/core";
+import type { TAnnotationsTree } from "@atscript/core";
 import { tsPlugin } from "@atscript/typescript";
 import { describe, expect, it } from "vite-plus/test";
 
 import dbPlugin from "../plugin";
+import { dbColumnAnnotations } from "../plugin/annotations/column";
 
 // Compile-time diagnostics of `@db.column.searchable` / `@db.index.fulltext`
 // on string and integer fields (since 0.1.150).
@@ -40,6 +42,12 @@ ${field}
 const searchable = (decl: string) => table(`    @db.column.searchable\n    ${decl}`);
 const fulltext = (decl: string, indexAnn = "    @db.index.plain") =>
   table(`    @db.index.fulltext 'ft'\n${indexAnn}\n    ${decl}`);
+
+const prefixed = (decl: string) => table(`    @db.column.searchable 'prefix'\n    ${decl}`);
+
+/** The refusal of `'prefix'` on a field that is not an integer. */
+const notInteger = (name: string) =>
+  `@db.column.searchable 'prefix' on "${name}" is not an integer — a string field matches the term as a substring (drop 'prefix')`;
 
 const errors = async (source: string) =>
   (await diagnosticsFor(source)).filter((m) => m.severity === 1).map((m) => m.message);
@@ -80,6 +88,117 @@ describe("@db.column.searchable — string and integer fields", () => {
     expect(found).toHaveLength(1);
     expect(found[0]).toMatch(/^@db\.column\.searchable needs a string or an integer field — /);
     expect(found[0]).toMatch(message);
+  });
+});
+
+describe("@db.column.searchable 'prefix' — integer fields only", () => {
+  // Why: a decimal prefix exists on every integer form the search rule accepts.
+  it.each([
+    "n: number.int",
+    "n: number.int.int16",
+    "n: number.int.uint32",
+    "@expect.int\n    n: number",
+    "@expect.min 10000\n    @expect.max 39999\n    n: number.int",
+    "@db.default.increment\n    n: number",
+  ])("accepts %s", async (decl) => {
+    expect(await errors(prefixed(decl))).toEqual([]);
+  });
+
+  // Why: a string is matched as a substring — 'prefix' there is a mistake, said at compile time.
+  it("refuses a string field", async () => {
+    expect(await errors(prefixed("title: string"))).toEqual([notInteger("title")]);
+  });
+
+  // Why: a prefix range is a $gte/$lte pair — over an array two different elements can meet it.
+  const inArray = `@db.column.searchable 'prefix' on "code" is an array or sits inside one — a prefix range is a $gte/$lte pair, which two different elements of the array can meet`;
+
+  it("refuses a field inside an array of objects", async () => {
+    const source = table(`    items: {
+        @db.column.searchable 'prefix'
+        code: number.int
+    }[]`);
+    expect(await errors(source)).toEqual([inArray]);
+  });
+
+  it("refuses a field inside an object nested in an array", async () => {
+    const source = table(`    items: {
+        detail: {
+            @db.column.searchable 'prefix'
+            code: number.int
+        }
+    }[]`);
+    expect(await errors(source)).toEqual([inArray]);
+  });
+
+  it.each(["code: number.int[]", "code: (number.int)[]"])(
+    "refuses an array of integers: %s",
+    async (decl) => {
+      expect(await errors(prefixed(decl))).toEqual([inArray]);
+    },
+  );
+
+  it("accepts an integer in a nested object outside arrays", async () => {
+    const source = table(`    detail: {
+        @db.column.searchable 'prefix'
+        code: number.int
+    }`);
+    expect(await errors(source)).toEqual([]);
+  });
+
+  // Why: a float is refused by the base rule, once — 'prefix' adds no second error.
+  it("refuses a float with the base rule's message", async () => {
+    const found = await errors(prefixed("price: number"));
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(
+      /^@db\.column\.searchable needs a string or an integer field — "price" is a floating-point number/,
+    );
+  });
+
+  // Why: a view column takes 'prefix' under the rules of its other @db.column.searchable columns.
+  it("applies to view columns by the column's type", async () => {
+    const source = `
+@db.table 'nsa_codes_src'
+export interface NsaCodeSrc {
+    @meta.id
+    id: number.int
+    code: number.int
+    title: string
+}
+
+@db.view 'nsa_codes_view'
+@db.view.for NsaCodeSrc
+export interface NsaCodeView {
+    @meta.id
+    id: NsaCodeSrc.id
+    @db.column.searchable 'prefix'
+    code: NsaCodeSrc.code
+    @db.column.searchable 'prefix'
+    title: NsaCodeSrc.title
+}
+`;
+    expect(await errors(source)).toEqual([notInteger("title")]);
+  });
+
+  // Why: the argument is a closed list — the generic `values` check refuses anything else.
+  it("refuses an unknown value", async () => {
+    const found = await errors(table("    @db.column.searchable 'exact'\n    n: number.int"));
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(/must be one of \[prefix\]/);
+  });
+
+  // Why: the hover / completion text is the user documentation of the argument.
+  it("documents 'prefix' in the hover of the annotation and of its argument", () => {
+    const spec = (dbColumnAnnotations.column as TAnnotationsTree).searchable;
+    expect(isAnnotationSpec(spec)).toBe(true);
+    if (!isAnnotationSpec(spec)) return;
+    expect(spec.arguments.map((a) => [a.name, a.optional, a.values])).toEqual([
+      ["match", true, ["prefix"]],
+    ]);
+    const hover = spec.renderDocs("@db.column.searchable");
+    expect(hover).toContain("`match?: string`");
+    expect(hover).toContain('**`"prefix"`** (integer columns only)');
+    expect(hover).toContain('@db.column.searchable "prefix"');
+    expect(spec.renderDocs(0)).toContain("Values:\nprefix");
   });
 });
 
@@ -129,7 +248,7 @@ export interface NsaUnderscore {
   it("refuses an integer member without an index", async () => {
     const found = await errors(table("    @db.index.fulltext 'ft'\n    n: number.int"));
     expect(found).toHaveLength(1);
-    expect(found[0]).toMatch(/"n" needs an index for its exact-number match/);
+    expect(found[0]).toMatch(/"n" needs an index for its number match/);
   });
 
   it("refuses an integer that is not the first member of its composite index", async () => {
@@ -177,6 +296,68 @@ export interface NsaComposite {
     expect(all.filter((m) => m.severity === 2).map((m) => m.message)).toEqual([
       expect.stringMatching(/weight is ignored on an integer member/),
     ]);
+  });
+});
+
+describe("`T | null` fields — a nullable T is a T", () => {
+  // Why: the runtime reads the one value member of `T | null` — written, in parentheses, or
+  // behind an alias.
+  it.each([
+    "n: number.int | null",
+    "n: number.int.int16 | null",
+    "n: (number.int | null)",
+    "@expect.int\n    n: number | null",
+    "n: NullableCode",
+  ])("'prefix' accepts %s", async (decl) => {
+    const alias = "type NullableCode = number.int | null\n";
+    expect(await errors(alias + prefixed(decl))).toEqual([]);
+  });
+
+  it("'prefix' accepts a view column over a `number.int | null` field", async () => {
+    const source = `
+@db.table 'nsa_nullable_src'
+export interface NsaNullableSrc {
+    @meta.id
+    id: number.int
+    code: number.int | null
+}
+
+@db.view 'nsa_nullable_view'
+@db.view.for NsaNullableSrc
+export interface NsaNullableView {
+    @meta.id
+    id: NsaNullableSrc.id
+    @db.column.searchable 'prefix'
+    code: NsaNullableSrc.code
+}
+`;
+    expect(await errors(source)).toEqual([]);
+  });
+
+  // Why: `number | null` is a float like `number` — refused with the same message.
+  it("refuses a float `number | null` like `number`", async () => {
+    const plain = await errors(searchable("price: number"));
+    expect(await errors(searchable("price: number | null"))).toEqual(plain);
+    expect(plain).toHaveLength(1);
+  });
+
+  it("`string | null` stays text: searchable, not 'prefix'", async () => {
+    expect(await errors(searchable("title: string | null"))).toEqual([]);
+    expect(await errors(prefixed("title: string | null"))).toEqual([notInteger("title")]);
+  });
+
+  // Why: only a sole value member unwraps — a union of two value types keeps today's treatment.
+  it("a union of two value types is left alone", async () => {
+    expect(await errors(searchable("n: number.int | string"))).toEqual([]);
+    expect(await errors(prefixed("n: number.int | string"))).toEqual([notInteger("n")]);
+  });
+
+  // Why: a nullable integer fulltext member is an integer member — the index-backing rule applies.
+  it("@db.index.fulltext: `number.int | null` is an integer member", async () => {
+    expect(await errors(fulltext("n: number.int | null"))).toEqual([]);
+    const found = await errors(table("    @db.index.fulltext 'ft'\n    n: number.int | null"));
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(/"n" needs an index for its number match/);
   });
 });
 

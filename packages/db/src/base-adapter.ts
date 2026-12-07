@@ -1375,7 +1375,7 @@ export abstract class BaseDbAdapter {
     // Create missing indexes, rebuild definition-drifted ones
     for (const index of this._table.indexes.values()) {
       // A fulltext index of integer members only has no physical artifact
-      // (they are matched by exact number) — never desired, a stale one drops.
+      // (they are matched by number) — never desired, a stale one drops.
       if (index.type === "fulltext" && !index.fields.some((f) => !f.integer)) {
         continue;
       }
@@ -1486,10 +1486,11 @@ export abstract class BaseDbAdapter {
    *
    * A fulltext index may carry integer members ({@link TDbIndexField.integer}):
    * list them in `fields`, keep them out of the physical text
-   * index, and OR `member = n` into the search predicate when
-   * `searchTermInteger(text)` is defined. An index of integer members only
-   * is still listed (it makes the table natively searchable); a term that is
-   * not a whole number then matches nothing.
+   * index, and OR one arm per range `searchTermIntegerRanges(text, member.prefix)`
+   * gives (the exact number, or prefix ranges) into the search predicate. An
+   * index of integer members only is still listed (it makes the table
+   * natively searchable); a term that gives no integer arm then matches
+   * nothing.
    */
   getSearchIndexes(): TSearchIndexInfo[] {
     return [];
@@ -1542,8 +1543,9 @@ export abstract class BaseDbAdapter {
 
   /**
    * Full-text search. Override in adapters that support search. The text
-   * match is OR'd with exact-number equality on the index's integer members
-   * when the whole term is a whole number (see `searchTermInteger`).
+   * match is OR'd with the index's integer arms — the exact number, or the
+   * decimal-prefix ranges of a `@db.column.searchable 'prefix'` member (see
+   * `searchTermIntegerRanges`) — and the rows they match rank first.
    *
    * @param text - Search text.
    * @param query - Filter, sort, limit, etc.

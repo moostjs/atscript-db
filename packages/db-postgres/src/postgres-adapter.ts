@@ -12,7 +12,6 @@ import {
   isColumnTypeChanged,
   vectorIndexNotFoundMessage,
   fkKey,
-  searchTermInteger,
   describeFulltext,
   defaultFulltextIndex,
   resolveFulltextIndex,
@@ -77,6 +76,7 @@ import {
   buildVectorSearchSelect,
   vectorDistanceSource,
   vectorMaxDistance,
+  type TFilterVisitorOptions,
   type TGeoSearchControls,
   type TSqlFragment,
   type TVectorMetric,
@@ -91,6 +91,7 @@ import {
   mapQueryErrors,
   numericOutOfRangeError,
   orFragment,
+  integerSearchArms,
   searchRankOrder,
   buildKeyViolationCount,
   InsertSqlCache,
@@ -101,7 +102,7 @@ import {
 } from "@atscript/db-sql-tools";
 
 import { mapIgnoredBatch } from "./insert-ignore";
-import { buildWhere } from "./filter-builder";
+import { buildWhere, integerOperandPlaceholder } from "./filter-builder";
 import {
   buildCreateTable,
   buildCreateView,
@@ -444,6 +445,11 @@ export class PostgresAdapter extends BaseDbAdapter {
   private _intRanges = new Map<unknown, readonly [bigint, bigint]>();
   /** The `flatMap` types of native `uuid` columns (`@db.pg.type 'uuid'`) — see {@link prepareId}. */
   private _uuidKeys = new Set<unknown>();
+  /**
+   * The filter options of {@link _where} and of an aggregate's conditions and `$having`
+   * (set with the metadata); none without INTEGER / SMALLINT columns.
+   */
+  private _whereOpts?: TFilterVisitorOptions;
   /** Whether citext extension has been provisioned (avoids redundant round-trips). */
   private _citextProvisioned = false;
 
@@ -780,6 +786,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     // Scan field descriptors for @db.collate 'nocase' — maps to CITEXT column type
     // (case-insensitive text). Extension is provisioned in ensureTable().
     const geo: string[] = [];
+    const narrowInt = new Set<string>();
     const flatMap = this._table.flatMap;
     // Key ranges for tables only: a view column has its source column's type, which the
     // view's field may not show (`id: Order.id` does not carry `@db.default.increment`)
@@ -791,14 +798,19 @@ export class PostgresAdapter extends BaseDbAdapter {
       if (fd.isGeoPoint === true && !fd.encrypted) {
         geo.push(fd.physicalName);
       }
+      const sqlType = this.typeMapper(fd).trim().toUpperCase();
+      const range = PG_INT_RANGE[sqlType];
+      // A view column is at least as wide as its field shows: widening its operand is harmless
+      if (range === INT2_RANGE || range === INT4_RANGE) narrowInt.add(fd.physicalName);
+      if (isView) continue;
       // Keyed by the flatMap entry: `fd.type` is the column type (the `T` of a `T | null`)
-      const sqlType = isView ? undefined : this.typeMapper(fd).trim().toUpperCase();
-      const range = sqlType && PG_INT_RANGE[sqlType];
       if (range) this._intRanges.set(flatMap.get(fd.path), range);
       if (sqlType === "UUID") this._uuidKeys.add(flatMap.get(fd.path));
     }
     this._geoColumnNames = geo;
     this._geoFields = geo.length > 0;
+    this._whereOpts =
+      narrowInt.size > 0 ? { placeholder: integerOperandPlaceholder(narrowInt) } : undefined;
   }
 
   override onFieldScanned(
@@ -1166,7 +1178,7 @@ export class PostgresAdapter extends BaseDbAdapter {
   // ── CRUD: Read ────────────────────────────────────────────────────────────
 
   async findOne(query: DbQuery): Promise<Record<string, unknown> | null> {
-    const where = buildWhere(query.filter);
+    const where = this._where(query.filter);
     const controls = { ...query.controls, $limit: 1 };
     const { sql, params } = buildSelect(this.resolveTableName(), where, controls, query.lock);
     this._log(sql, params);
@@ -1174,7 +1186,7 @@ export class PostgresAdapter extends BaseDbAdapter {
   }
 
   async findMany(query: DbQuery): Promise<Array<Record<string, unknown>>> {
-    const where = buildWhere(query.filter);
+    const where = this._where(query.filter);
     const { sql, params } = buildSelect(this.resolveTableName(), where, query.controls, query.lock);
     this._log(sql, params);
     return this._exec().all(sql, params).catch(rethrowPgError);
@@ -1188,7 +1200,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     query: DbQuery,
     partitionBy: readonly string[],
   ): Promise<Array<Record<string, unknown>>> {
-    const where = buildWhere(query.filter);
+    const where = this._where(query.filter);
     const { sql, params } = buildPartitionedSelect(
       pgDialect,
       this.resolveTableName(),
@@ -1201,7 +1213,7 @@ export class PostgresAdapter extends BaseDbAdapter {
   }
 
   async count(query: DbQuery): Promise<number> {
-    const where = buildWhere(query.filter);
+    const where = this._where(query.filter);
     const tableName = this.resolveTableName();
     const raw = {
       sql: `SELECT COUNT(*) as cnt FROM ${quoteTableName(tableName)} WHERE ${where.sql}`,
@@ -1220,11 +1232,16 @@ export class PostgresAdapter extends BaseDbAdapter {
     const search = resolveAggregateSearch(query.controls);
     const where = search
       ? this._buildSearchWhere(search.text, query, search.indexName)
-      : buildWhere(query.filter);
+      : this._where(query.filter);
     const tableName = this.resolveTableName();
 
     if (query.controls.$count) {
-      const { sql, params } = buildAggregateCount(tableName, where, query.controls);
+      const { sql, params } = buildAggregateCount(
+        tableName,
+        where,
+        query.controls,
+        this._whereOpts,
+      );
       this._log(sql, params);
       const row = await mapQueryErrors(
         pgDialect,
@@ -1235,7 +1252,7 @@ export class PostgresAdapter extends BaseDbAdapter {
       return [{ count }];
     }
 
-    const { sql, params } = buildAggregateSelect(tableName, where, query.controls);
+    const { sql, params } = buildAggregateSelect(tableName, where, query.controls, this._whereOpts);
     this._log(sql, params);
     return mapQueryErrors(pgDialect, () => this._exec().all(sql, params), query.controls);
   }
@@ -1290,7 +1307,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     // lets Postgres' EvalPlanQual recovery follow the updated tuple under READ
     // COMMITTED, so both UPDATEs serialize on the row lock and both take effect.
     // An exact primary-key filter already pins one row: no subquery.
-    const where = buildWhere(filter);
+    const where = this._where(filter);
     const tableName = this.resolveTableName();
     const limitedWhere = isExactKeyFilter(filter, this._pk().cols)
       ? where
@@ -1336,7 +1353,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     ops?: TFieldOps,
     opts?: TDbUpdateOptions,
   ): Promise<TDbUpdateResult> {
-    const where = this._boundedWhere(buildWhere(filter), opts?.limit);
+    const where = this._boundedWhere(this._where(filter), opts?.limit);
     const versionColumn = this._versionColumnFor(opts);
     const { sql, params } = buildUpdate(
       this.resolveTableName(),
@@ -1373,6 +1390,17 @@ export class PostgresAdapter extends BaseDbAdapter {
     return this.updateOne(filter, full, this._onUpdateIncOps(), expectedVersion);
   }
 
+  /**
+   * The WHERE of a filter on this table or view: {@link buildWhere} with
+   * {@link integerOperandPlaceholder} over its INTEGER / SMALLINT columns, so
+   * an integer operand past their range compares instead of raising 22003.
+   * `opts` (an aliased FROM's `qualifier`) apply as given.
+   */
+  private _where(filter: FilterExpr, opts?: TFilterVisitorOptions): TSqlFragment {
+    const own = this._whereOpts;
+    return buildWhere(filter, own && opts ? { ...opts, ...own } : (own ?? opts));
+  }
+
   /** The columns a full replace assigns (`replaceColumnsFor`), built once per table. */
   private _replaceColumns(): ReturnType<typeof replaceColumnsFor> {
     const src = this._table.fieldDescriptors;
@@ -1402,7 +1430,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     // updated out of the filter meanwhile is left alone, as a plain
     // `DELETE … WHERE <filter>` would. An exact primary-key filter already
     // pins one row: a plain `DELETE … WHERE <pk> = ?`.
-    const where = buildWhere(filter);
+    const where = this._where(filter);
     if (isExactKeyFilter(filter, this._pk().cols)) {
       return this._deleteWhere(where);
     }
@@ -1418,7 +1446,7 @@ export class PostgresAdapter extends BaseDbAdapter {
   }
 
   async deleteMany(filter: FilterExpr, opts?: TDbDeleteManyOptions): Promise<TDbDeleteResult> {
-    return this._deleteWhere(this._boundedWhere(buildWhere(filter), opts?.limit));
+    return this._deleteWhere(this._boundedWhere(this._where(filter), opts?.limit));
   }
 
   private async _deleteWhere(where: TSqlFragment): Promise<TDbDeleteResult> {
@@ -2364,7 +2392,7 @@ export class PostgresAdapter extends BaseDbAdapter {
       createIndex: async (index: TDbIndex) => {
         if (index.type === "fulltext") {
           // GIN index on tsvector expression (text members only — integer
-          // members are matched by exact number, never part of the index)
+          // members are matched by number, never part of the index)
           const textFields = splitFulltextFields(index).text;
           if (textFields.length === 0) return;
           const tsvectorExpr = this._buildTsvectorExpr(textFields);
@@ -2632,9 +2660,9 @@ export class PostgresAdapter extends BaseDbAdapter {
   /**
    * The search predicate (AND the request filter) and its relevance order
    * (`rank`) — used as the ORDER BY when the read has no
-   * `$sort`: exact-number hits first, then `ts_rank` over the text members
-   * (per-field weights through `setweight` buckets), then the primary key;
-   * the primary key alone under `$rank: false`. Grouped searches use only
+   * `$sort`: rows an integer arm matched first, then `ts_rank` over the text
+   * members (per-field weights through `setweight` buckets), then the primary
+   * key; the primary key alone under `$rank: false`. Grouped searches use only
    * the predicate.
    */
   private _buildSearchWhere(text: string, query: DbQuery, indexName?: string): TSearchWhere {
@@ -2643,16 +2671,13 @@ export class PostgresAdapter extends BaseDbAdapter {
       throw new Error(searchIndexNotFoundMessage(indexName));
     }
     const { text: textFields, integer: integerFields } = splitFulltextFields(fulltextIndex);
-    const where = buildWhere(query.filter);
-    const n = integerFields.length > 0 ? searchTermInteger(text) : undefined;
+    const where = this._where(query.filter);
 
-    // Text match OR exact number on each integer member (the term must be a
-    // whole number). BIGINT keeps a 10-digit term from overflowing an INTEGER
-    // column; int4 = int8 is a btree cross-type operator, so the index stays usable.
+    // Text match OR the integer arms (exact number or prefix ranges), their
+    // bounds bound as the table's filter operands are.
     const parts: string[] = [];
     const params: unknown[] = [];
-    const equalities =
-      n === undefined ? [] : integerFields.map((f) => `${qi(f.name)} = CAST(? AS BIGINT)`);
+    const arms = integerSearchArms(integerFields, text, qi, this._whereOpts?.placeholder);
     let textRank: TSqlFragment | undefined;
     let match: TSearchWhere["tsquery"];
     if (textFields.length > 0) {
@@ -2671,19 +2696,18 @@ export class PostgresAdapter extends BaseDbAdapter {
         };
       }
     }
-    for (const eq of equalities) {
-      parts.push(eq);
-      params.push(n);
+    for (const arm of arms) {
+      parts.push(arm.sql);
+      params.push(...arm.params);
     }
-    // An integer-only index with a term that is not a whole number matches nothing.
+    // An integer-only index with a term that gives no integer arm matches nothing.
     const clause = orFragment(parts, params);
     return {
       sql: where.sql === "1=1" ? clause.sql : `${where.sql} AND ${clause.sql}`,
       params: [...where.params, ...clause.params],
       tsquery: match,
       rank: searchRankOrder(pgDialect, {
-        exactEqualities: equalities,
-        n,
+        integerArms: arms,
         textRank,
         pkColumns: this._table.primaryKeys.map((key) => this._table.physicalPath(key)),
       }),
@@ -2851,7 +2875,7 @@ export class PostgresAdapter extends BaseDbAdapter {
       vec = first.value[1];
     }
     const distanceOp = similarityToPgOp(vec.similarity);
-    const where = buildWhere(query.filter, {
+    const where = this._where(query.filter, {
       // vectorDistanceSource aliases the table `t` — relational predicates correlate to it.
       qualifier: pgDialect.quoteTable(SEARCH_SOURCE_ALIAS),
     });
@@ -3097,7 +3121,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     return {
       tableName: this.resolveTableName(),
       // The geo builders alias the table `t` — relational predicates correlate to it.
-      where: buildWhere(query.filter, { qualifier: pgDialect.quoteTable(SEARCH_SOURCE_ALIAS) }),
+      where: this._where(query.filter, { qualifier: pgDialect.quoteTable(SEARCH_SOURCE_ALIAS) }),
       dist: pgGeoDistanceExpr(qi(column), point),
       window: geoWindowFromControls(controls),
       controls,

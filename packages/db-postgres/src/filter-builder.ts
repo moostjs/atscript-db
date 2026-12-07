@@ -23,3 +23,22 @@ export type { TSqlFragment };
 export function buildWhere(filter: FilterExpr, opts?: TFilterVisitorOptions): TSqlFragment {
   return _buildWhere(pgDialect, filter, opts);
 }
+
+/**
+ * The `placeholder` of a table's filters (`TFilterVisitorOptions`): an
+ * integer operand (a whole JS number or a bigint) on one of `narrowIntColumns`
+ * — its INTEGER / SMALLINT columns — binds as `CAST(? AS BIGINT)`, any other
+ * operand as `?`. An untyped parameter takes the column's type, so a value
+ * past an int4 / int2 range (`{ id: 10000000000 }`, a `$search` prefix bound
+ * up to `Number.MAX_SAFE_INTEGER`) would raise 22003 instead of comparing;
+ * int2 / int4 against int8 are btree cross-type operators, so the column's
+ * index still serves the comparison. A fractional operand keeps `?`.
+ */
+export function integerOperandPlaceholder(
+  narrowIntColumns: ReadonlySet<string>,
+): (field: string, value: unknown) => string {
+  return (field, value) =>
+    narrowIntColumns.has(field) && (Number.isInteger(value) || typeof value === "bigint")
+      ? "CAST(? AS BIGINT)"
+      : "?";
+}

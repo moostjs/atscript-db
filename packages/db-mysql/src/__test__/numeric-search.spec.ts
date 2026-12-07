@@ -137,6 +137,55 @@ describe("MysqlAdapter — integer fulltext members", () => {
   });
 });
 
+describe("MysqlAdapter — prefix integer members (@db.column.searchable 'prefix')", () => {
+  // Why: each range is its own index-backed UNION arm next to MATCH and the exact member,
+  // and the rank puts the integer-arm rows first.
+  it("a digits-only term unions a BETWEEN arm per prefix range, ranked first", async () => {
+    const { driver, table } = setup(fx.NsPrefix);
+    await table.search("180", {} as any);
+    const call = sqlOf(driver, "UNION");
+    expect(call.sql).toContain(
+      "`id` IN (SELECT `id` FROM (" +
+        `SELECT \`id\` FROM \`ns_prefix\` WHERE ${MATCH} UNION ` +
+        "SELECT `id` FROM `ns_prefix` WHERE `code` BETWEEN ? AND ? UNION " +
+        "SELECT `id` FROM `ns_prefix` WHERE `ref_no` = ?) AS `_atscript_search`)",
+    );
+    expect(call.sql).toContain(
+      "ORDER BY CASE WHEN `code` BETWEEN ? AND ? OR `ref_no` = ? THEN 0 ELSE 1 END, " + MATCH,
+    );
+    expect((call as any).params).toEqual(["180", 18000, 18099, 180, 18000, 18099, 180, "180"]);
+  });
+
+  // Why: an integer-only index has no text arm — a term with no range matches nothing.
+  it("an integer-only prefix index unions its ranges, and matches nothing for other terms", async () => {
+    const { driver, table } = setup(fx.NsPrefixId);
+    await table.search("4", {} as any);
+    const hit = sqlOf(driver, "_atscript_search");
+    expect(hit.sql).toContain(
+      "SELECT `id` FROM `ns_prefix_ids` WHERE `id` = ? UNION " +
+        "SELECT `id` FROM `ns_prefix_ids` WHERE `id` BETWEEN ? AND ? UNION",
+    );
+    expect(hit.sql).not.toContain("MATCH");
+
+    driver.calls.length = 0;
+    await table.search("abc", {} as any);
+    expect(driver.calls.find((c) => c.sql.includes("FROM"))!.sql).toContain("WHERE 0=1");
+  });
+
+  // Why: the fallback's ranges reach MAX_SAFE_INTEGER on an INT column; MySQL compares an
+  // out-of-range operand without raising, so the bounds bind as plain parameters; and its
+  // match-nothing fragment (`$or: []`) renders a false predicate.
+  it("the fallback's range bounds bind as plain parameters; an empty $or is 0=1", async () => {
+    const { driver, table } = setup(fx.NsPrefix);
+    await table.findMany({
+      filter: { $and: [{ code: { $gte: 1, $lte: Number.MAX_SAFE_INTEGER } }, { $or: [] }] },
+    } as any);
+    const call = driver.calls.find((c) => c.sql.startsWith("SELECT"))!;
+    expect(call.sql).toContain("WHERE `code` >= ? AND `code` <= ? AND 0=1");
+    expect((call as any).params).toEqual([1, Number.MAX_SAFE_INTEGER]);
+  });
+});
+
 describe("default text index", () => {
   it("is the first index with a text member, not an integer-only one declared first", () => {
     const { adapter } = setup(fx.NsIdsFirst);

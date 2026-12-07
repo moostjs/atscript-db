@@ -2,7 +2,7 @@ import { describe, it, expect } from "vite-plus/test";
 
 import { sqlStringLiteral } from "../common";
 import { createFilterVisitor, buildWhere } from "../filter-builder";
-import { EMPTY_AND, EMPTY_OR } from "../dialect";
+import { EMPTY_AND, EMPTY_OR, integerSearchArms, searchRankOrder } from "../dialect";
 import type { SqlDialect } from "../dialect";
 
 const mockDialect: SqlDialect = {
@@ -252,5 +252,89 @@ describe("buildWhere — mixed comparison + logical nodes", () => {
       "[nextRefreshAt] >= ? AND [nextRefreshAt] <= ? AND ([a] = ? OR [b] = ?)",
     );
     expect(result.params).toEqual([1, 5, 1, 2]);
+  });
+});
+
+/** A `placeholder` hook that casts integer operands on `n`. */
+function cast(field: string, value: unknown): string {
+  return field === "n" && Number.isInteger(value) ? "CAST(? AS BIGINT)" : "?";
+}
+
+describe("buildWhere — placeholder option", () => {
+  // Why: one hook renders every comparison operand of a field, the params stay one per operand.
+  it("renders each comparison operand's placeholder through the hook", () => {
+    const result = buildWhere(
+      mockDialect,
+      {
+        n: { $gte: 1, $lte: 9007199254740991, $ne: 2.5 },
+        m: { $in: [3, 4] },
+        $or: [{ n: { $in: [5, 6.5] } }, { n: { $nin: [7] } }],
+      } as any,
+      { placeholder: cast },
+    );
+    expect(result.sql).toBe(
+      "[n] >= CAST(? AS BIGINT) AND [n] <= CAST(? AS BIGINT) AND [n] != ? AND [m] IN (?, ?)" +
+        " AND ([n] IN (CAST(? AS BIGINT), ?) OR [n] NOT IN (CAST(? AS BIGINT)))",
+    );
+    expect(result.params).toEqual([1, 9007199254740991, 2.5, 3, 4, 5, 6.5, 7]);
+  });
+
+  it("keeps IS NULL for a null operand", () => {
+    expect(buildWhere(mockDialect, { n: null } as any, { placeholder: cast }).sql).toBe(
+      "[n] IS NULL",
+    );
+  });
+});
+
+/** A member column qualified by `t.`. */
+function col(name: string): string {
+  return `t.[${name}]`;
+}
+
+/** A `placeholder` hook that casts the `code` member's bounds. */
+function castCode(field: string): string {
+  return field === "code" ? "CAST(? AS BIGINT)" : "?";
+}
+
+describe("integerSearchArms / searchRankOrder", () => {
+  const members = [
+    { name: "code", sort: "asc" as const, integer: true, prefix: { min: 10000, max: 39999 } },
+    { name: "ref", sort: "asc" as const, integer: true },
+  ];
+
+  // Why: an exact member keeps its `= ?` arm; a prefix member gets one BETWEEN per range.
+  it("an exact member is one equality, a prefix member a BETWEEN per range", () => {
+    expect(integerSearchArms(members, "180", col)).toEqual([
+      { sql: "t.[code] BETWEEN ? AND ?", params: [18000, 18099] },
+      { sql: "t.[ref] = ?", params: [180] },
+    ]);
+    // the filter visitor's `placeholder` hook renders each bound, per member
+    expect(integerSearchArms(members, "180", col, castCode)).toEqual([
+      { sql: "t.[code] BETWEEN CAST(? AS BIGINT) AND CAST(? AS BIGINT)", params: [18000, 18099] },
+      { sql: "t.[ref] = ?", params: [180] },
+    ]);
+  });
+
+  it("a term that gives no range adds no arm", () => {
+    expect(integerSearchArms(members, "-180", col)).toEqual([
+      { sql: "t.[ref] = ?", params: [-180] },
+    ]);
+    expect(integerSearchArms(members, "abc", col)).toEqual([]);
+  });
+
+  // Why: rows any integer arm matched rank first, before the text rank — prefix ranges included.
+  it("the rank puts the integer arms first, next to a text rank only", () => {
+    const arms = integerSearchArms(members, "180", (name) => `[${name}]`);
+    const textRank = { sql: "score(?) DESC", params: ["180"] };
+    expect(
+      searchRankOrder(mockDialect, { integerArms: arms, textRank, pkColumns: ["id"] }),
+    ).toEqual({
+      sql: "CASE WHEN [code] BETWEEN ? AND ? OR [ref] = ? THEN 0 ELSE 1 END, score(?) DESC, [id] ASC",
+      params: [18000, 18099, 180, "180"],
+    });
+    expect(searchRankOrder(mockDialect, { integerArms: arms, pkColumns: ["id"] })).toEqual({
+      sql: "[id] ASC",
+      params: [],
+    });
   });
 });

@@ -35,14 +35,14 @@ describe("PostgresAdapter touchMany", () => {
     const count = driver.calls.find((c) => c.method === "get" && c.sql.includes("COUNT(*)"));
     expect(count).toBeDefined();
     expect(count!.sql).toContain(
-      'WHERE ("id" = $1 AND "version" = $2 OR "id" = $3 AND "version" = $4)',
+      'WHERE ("id" = $1 AND "version" = CAST($2 AS BIGINT) OR "id" = $3 AND "version" = CAST($4 AS BIGINT))',
     );
     expect(count!.params).toEqual([1, 4, 2, 0]);
 
     const [stmt] = updates();
     expect(updates()).toHaveLength(1);
     expect(stmt!.sql).toBe(
-      'UPDATE "versioned_items" SET "version" = "version" + 1 WHERE ("id" = $1 AND "version" = $2 OR "id" = $3 AND "version" = $4)',
+      'UPDATE "versioned_items" SET "version" = "version" + 1 WHERE ("id" = $1 AND "version" = CAST($2 AS BIGINT) OR "id" = $3 AND "version" = CAST($4 AS BIGINT))',
     );
     expect(stmt!.params).toEqual([1, 4, 2, 0]);
     expect(driver.calls.some((c) => c.method === "exec" && c.sql.startsWith("COMMIT"))).toBe(true);

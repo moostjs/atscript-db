@@ -104,6 +104,7 @@ export {
 export {
   INTEGER_REGEX_OP,
   searchTermInteger,
+  searchTermIntegerRanges,
   splitFulltextFields,
   describeFulltext,
   defaultFulltextIndex,
@@ -122,7 +123,7 @@ export { nestDottedWith } from "./shared/with-nesting";
 export { soleUnionMember } from "./shared/union-shape";
 // ── Stored object type, search member kind ───────────────────────────────────
 export { storedObjectType } from "./shared/union-shape";
-export { searchMemberKind } from "./shared/search-fields";
+export { searchMemberKind, searchPrefixBounds } from "./shared/search-fields";
 export type { TSearchMemberKind } from "./shared/search-fields";
 
 export type { DbResponse } from "./table/db-readable";
@@ -229,6 +230,7 @@ export type {
   TDbIndex,
   TValidateRowsError,
   TDbIndexField,
+  TDbIntegerRange,
   TDbDefaultValue,
   TIdDescriptor,
   TIdentification,

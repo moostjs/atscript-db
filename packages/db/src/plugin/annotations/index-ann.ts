@@ -69,7 +69,9 @@ export const dbIndexAnnotations: TAnnotationsTree = {
             "(`number.int` and its sizes, `@expect.int`, `@db.default.increment`) is never part of " +
             "the physical text index: when the whole search term is a whole number (`2946`, `-12`; " +
             "no leading zeros), rows whose member equals it exactly also match (OR'd with the text " +
-            "match). An integer member must be index-backed — the primary key (first `@meta.id`) or " +
+            'match); with `@db.column.searchable "prefix"` on the field, a digits-only term ' +
+            "matches the values whose decimal text starts with it instead (`180` finds " +
+            "`18000`–`18099`). An integer member must be index-backed — the primary key (first `@meta.id`) or " +
             "the first field of a `@db.index.plain` / `@db.index.unique`. " +
             "Floats, decimals and timestamps are refused.",
           '@db.index.fulltext "ft_content"',
@@ -116,7 +118,7 @@ export const dbIndexAnnotations: TAnnotationsTree = {
           if (args[1]) {
             errors.push({
               message:
-                "the weight is ignored on an integer member (it is matched by exact number, not by text)",
+                "the weight is ignored on an integer member (it is matched by number, not by text)",
               severity: 2,
               range: args[1].range,
             });

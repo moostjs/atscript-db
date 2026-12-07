@@ -28,7 +28,9 @@ import { findAncestorInSet, selfOrAncestor } from "../shared/object";
 import {
   ENCRYPTED_INCOMPATIBLE,
   ENCRYPTED_SEARCH_FEATURES,
+  SEARCH_PROBLEM,
   searchMemberKind,
+  searchPrefixBounds,
 } from "../shared/search-fields";
 import {
   columnUnionBase,
@@ -1117,6 +1119,15 @@ export class TableMetadata {
           `@db.column.searchable on "${fieldName}" ${searchKind.problem} — a searchable column must be a string or an integer`,
         );
       }
+    } else if (metadata.get("db.column.searchable") === "prefix") {
+      // (`presence` is undefined for a path that crosses an array)
+      const problem =
+        fieldType.type.kind === "array" || this.presence(fieldName) === undefined
+          ? SEARCH_PROBLEM.prefixArray
+          : searchKind === "text"
+            ? SEARCH_PROBLEM.prefix
+            : undefined;
+      if (problem) throw new Error(`@db.column.searchable 'prefix' on "${fieldName}" ${problem}`);
     }
 
     // @db.index.fulltext (args: name?, weight?)
@@ -1950,10 +1961,11 @@ export class TableMetadata {
   // ── Private: index finalization ──────────────────────────────────────────
 
   /**
-   * Flags the integer members of fulltext indexes (matched by exact number,
-   * never part of the physical text index) and enforces that each is
-   * index-backed — the equality branch must not scan. Runs while index field
-   * names are still logical.
+   * Flags the integer members of fulltext indexes (matched by number, never
+   * part of the physical text index) — with the value bounds of a field that
+   * also carries `@db.column.searchable 'prefix'` — and enforces that each is
+   * index-backed — the equality / range branch must not scan. Runs while
+   * index field names are still logical.
    */
   private _resolveIntegerFulltextMembers(): void {
     for (const index of this.indexes.values()) {
@@ -1976,10 +1988,12 @@ export class TableMetadata {
           );
         if (!backed) {
           throw new Error(
-            `${where} needs an index for its exact-number match — make it the primary key (first @meta.id) or the first field of a @db.index.plain / @db.index.unique`,
+            `${where} needs an index for its number match — make it the primary key (first @meta.id) or the first field of a @db.index.plain / @db.index.unique`,
           );
         }
         field.integer = true;
+        const prefix = searchPrefixBounds(ftype);
+        if (prefix) field.prefix = prefix;
       }
     }
   }

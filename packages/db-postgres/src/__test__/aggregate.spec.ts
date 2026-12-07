@@ -385,3 +385,59 @@ describe("PostgresAdapter aggregate + $search", () => {
     expect(blank.calls).toHaveLength(0);
   });
 });
+
+// An integer operand on an INTEGER / SMALLINT column binds as BIGINT in an aggregate's conditions
+// and `$having` as in its WHERE: an untyped parameter takes the column's type, so a value past its
+// range would raise 22003 instead of comparing.
+describe("PostgresAdapter aggregate — integer operands on INTEGER / SMALLINT columns", () => {
+  let NsIntKind: any;
+
+  beforeAll(async () => {
+    await prepareFixtures();
+    NsIntKind = (await import("./fixtures/numeric-search.as")).NsIntKind;
+  });
+
+  async function sqlOf(controls: object) {
+    const driver = createMockDriver({ allResult: [], getResult: { count: 0 } });
+    const table = new AtscriptDbTable(NsIntKind, new PostgresAdapter(driver));
+    await table.aggregate({ filter: {}, controls } as never);
+    const call = driver.calls.find((c) => c.method === "all" || c.method === "get")!;
+    return { sql: call.sql, params: call.params };
+  }
+
+  // A fractional operand never reaches an integer column (the core refuses it); on a DOUBLE
+  // PRECISION column it stays untyped.
+  it("casts an integer operand in a conditional aggregate's condition", async () => {
+    const { sql, params } = await sqlOf({
+      $select: [
+        { $fn: "count", $field: "*", $where: { id: 10000000000, ratio: { $gt: 0.5 } }, $as: "n" },
+      ],
+    });
+    expect(sql).toBe(
+      'SELECT COUNT(*) FILTER (WHERE "__as_w0") AS "n" FROM (SELECT ("id" = CAST($1 AS BIGINT) AND "ratio" > $2) AS "__as_w0" FROM "ns_int_kinds" WHERE 1=1) AS "__as_rows"',
+    );
+    expect(params).toEqual([10000000000, 0.5]);
+  });
+
+  const grouped = {
+    $groupBy: ["small"],
+    $select: ["small", { $fn: "count", $field: "*", $as: "cnt" }],
+    $having: { small: { $gte: 100000 }, cnt: { $gt: 1 } },
+  };
+
+  it("casts an integer operand on a grouped SMALLINT column in $having, not on an alias", async () => {
+    const { sql, params } = await sqlOf(grouped);
+    expect(sql).toBe(
+      'SELECT "small", COUNT(*) AS "cnt" FROM "ns_int_kinds" WHERE 1=1 GROUP BY "small" HAVING COUNT(*) > $1 AND "small" >= CAST($2 AS BIGINT)',
+    );
+    expect(params).toEqual([1, 100000]);
+  });
+
+  it("casts it in the $having of the group count too", async () => {
+    const { sql, params } = await sqlOf({ ...grouped, $count: true });
+    expect(sql).toBe(
+      'SELECT COUNT(*) AS "count" FROM (SELECT 1 FROM "ns_int_kinds" WHERE 1=1 GROUP BY "small" HAVING COUNT(*) > $1 AND "small" >= CAST($2 AS BIGINT)) AS "_groups"',
+    );
+    expect(params).toEqual([1, 100000]);
+  });
+});

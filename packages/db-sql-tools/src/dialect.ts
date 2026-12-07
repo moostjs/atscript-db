@@ -1,4 +1,11 @@
-import type { DbControls, TDbFieldMeta, TResolvedBucket, TViewJsonType } from "@atscript/db";
+import { searchTermIntegerRanges } from "@atscript/db";
+import type {
+  DbControls,
+  TDbFieldMeta,
+  TDbIndexField,
+  TResolvedBucket,
+  TViewJsonType,
+} from "@atscript/db";
 import type { NullsPlacement } from "@uniqu/core";
 
 export interface TSqlFragment {
@@ -498,20 +505,47 @@ export function orFragment(parts: string[], params: unknown[]): TSqlFragment {
 }
 
 /**
+ * The integer arms of a fulltext search: one predicate per range each
+ * integer member matches for `term` (`searchTermIntegerRanges` — the exact
+ * number, or the decimal prefix of a member with `prefix`), `<col> = ?` for a
+ * one-value range and `<col> BETWEEN ? AND ?` otherwise — each served by the
+ * member's index. `column` renders a member's column (`"ref_no"`,
+ * `t."ref_no"`), `placeholder` each bound's (the filter visitor's
+ * `placeholder` option). Empty when the term matches no member.
+ */
+export function integerSearchArms(
+  members: readonly TDbIndexField[],
+  term: string,
+  column: (name: string) => string,
+  placeholder: (field: string, value: unknown) => string = () => "?",
+): TSqlFragment[] {
+  const arms: TSqlFragment[] = [];
+  for (const member of members) {
+    const col = column(member.name);
+    const bind = (value: number) => placeholder(member.name, value);
+    for (const { min, max } of searchTermIntegerRanges(term, member.prefix)) {
+      arms.push(
+        min === max
+          ? { sql: `${col} = ${bind(min)}`, params: [min] }
+          : { sql: `${col} BETWEEN ${bind(min)} AND ${bind(max)}`, params: [min, max] },
+      );
+    }
+  }
+  return arms;
+}
+
+/**
  * The relevance ORDER BY of a fulltext search with no `$sort`:
- * rows an exact-number equality matched first (`CASE WHEN … THEN 0 ELSE 1 END`,
- * only next to a text rank — `n` binds each equality once), then `textRank`
- * (its direction included, e.g. `ts_rank(…) DESC`), then the primary-key
- * columns ascending (quoted, after `prefix`). Params: the CASE's, then the
- * text rank's.
+ * rows an integer arm matched first (`CASE WHEN <arm> OR … THEN 0 ELSE 1 END`,
+ * only next to a text rank), then `textRank` (its direction included, e.g.
+ * `ts_rank(…) DESC`), then the primary-key columns ascending (quoted, after
+ * `prefix`). Params: the CASE's, then the text rank's.
  */
 export function searchRankOrder(
   dialect: Pick<SqlDialect, "quoteIdentifier">,
   opts: {
-    /** One `?`-equality per integer member (`"ref_no" = ?`). */
-    exactEqualities: readonly string[];
-    /** The whole-number term, when the search term is one. */
-    n: number | undefined;
+    /** The search's integer arms ({@link integerSearchArms}). */
+    integerArms?: readonly TSqlFragment[];
     textRank?: TSqlFragment;
     pkColumns: readonly string[];
     /** Prepended to each quoted primary-key column (`t.`). */
@@ -520,10 +554,10 @@ export function searchRankOrder(
 ): TSqlFragment {
   const parts: string[] = [];
   const params: unknown[] = [];
-  const { exactEqualities: eqs, n, textRank } = opts;
-  if (textRank && n !== undefined && eqs.length > 0) {
-    parts.push(`CASE WHEN ${eqs.join(" OR ")} THEN 0 ELSE 1 END`);
-    for (let i = 0; i < eqs.length; i++) params.push(n);
+  const { integerArms: arms = [], textRank } = opts;
+  if (textRank && arms.length > 0) {
+    parts.push(`CASE WHEN ${arms.map((arm) => arm.sql).join(" OR ")} THEN 0 ELSE 1 END`);
+    for (const arm of arms) params.push(...arm.params);
   }
   if (textRank) {
     parts.push(textRank.sql);

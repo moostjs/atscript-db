@@ -119,3 +119,57 @@ export interface NsTextPlusInt {
     @db.index.plain
     ref_no: number.int
 }
+
+// `@db.column.searchable 'prefix'` members: a fixed band next to an exact member.
+@db.table 'ns_prefix'
+export interface NsPrefix {
+    @meta.id
+    id: number.int
+
+    @db.index.fulltext 'ns_prefix_ft'
+    title: string
+
+    @db.index.fulltext 'ns_prefix_ft'
+    @db.index.unique
+    @db.column.searchable 'prefix'
+    @expect.min 10000
+    @expect.max 39999
+    code?: number.int
+
+    @db.index.fulltext 'ns_prefix_ft'
+    @db.index.plain
+    ref_no?: number.int
+}
+
+// An integer-only index of an unbounded prefix member.
+@db.table 'ns_prefix_ids'
+export interface NsPrefixId {
+    @meta.id
+    id: number.int
+
+    @db.index.fulltext 'ns_prefix_ids_ft'
+    @db.index.unique
+    @db.column.searchable 'prefix'
+    no: number.int
+
+    label: string
+}
+
+// A static named Atlas index with a prefix member (mapped as a number).
+@db.table 'ns_atlas_prefix'
+@db.mongo.collection
+@db.mongo.search.static 'lucene.standard', 0, 'ns_atlas_prefix'
+export interface NsAtlasPrefix {
+    @meta.id
+    _id: string
+
+    @db.mongo.search.autocomplete 'ns_atlas_prefix', 'nGram'
+    name: string
+
+    @db.index.fulltext 'ns_atlas_prefix_ft'
+    @db.index.unique
+    @db.column.searchable 'prefix'
+    @expect.min 10000
+    @expect.max 39999
+    code: number.int
+}

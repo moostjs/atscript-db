@@ -4,7 +4,7 @@ import { AtscriptDbTable } from "@atscript/db";
 import { BetterSqlite3Driver } from "../better-sqlite3-driver";
 import { quoteFtsTerm } from "../fts-term";
 import { SqliteAdapter } from "../sqlite-adapter";
-import { prepareFixtures } from "./test-utils";
+import { prepareFixtures, RecordingDriver } from "./test-utils";
 
 // Integer members of a fulltext index (since 0.1.150): never part of the FTS5
 // table, matched by `= n` when the whole term is a whole number. Also the
@@ -33,6 +33,8 @@ async function open(Type: unknown) {
 
 const ids = (rows: unknown[]) =>
   (rows as Array<{ id: number }>).map((r) => r.id).toSorted((a, b) => a - b);
+/** The ids in the order the rows came. */
+const idsInOrder = (rows: unknown[]) => (rows as Array<{ id: number }>).map((r) => r.id);
 
 async function seedItems() {
   const { table, adapter } = await open(fx.NsItem);
@@ -160,6 +162,95 @@ describe("SqliteAdapter — integer fulltext members", () => {
     expect(adapter.getSearchIndexes()[0]!.description).toBe(
       "FTS5 index (title) + exact number on ref_no + exact number on alt_no",
     );
+  });
+
+  // Why: a nullable integer is an integer — a `number.int | null` member is matched by number,
+  // never a column of the FTS5 table.
+  it("a `number.int | null` member is matched by number, outside the FTS5 table", async () => {
+    const { table } = await open(fx.NsNullable);
+    await table.insertMany([
+      { id: 1, title: "quokka", ref_no: 2946 },
+      { id: 2, title: "payment 2946", ref_no: null },
+      { id: 3, title: "settings", ref_no: 29461 },
+    ] as any);
+    const cols = driver
+      .all<{ name: string }>(`PRAGMA table_info("ns_nullable__fts__ns_nullable_ft")`)
+      .map((c) => c.name);
+    expect(cols).toEqual(["title"]);
+    expect(ids(await table.search("2946", {} as any))).toEqual([1, 2]);
+    expect(ids(await table.search("29461", {} as any))).toEqual([3]);
+  });
+});
+
+describe("SqliteAdapter — prefix integer members (@db.column.searchable 'prefix')", () => {
+  async function seedPrefix() {
+    const recorder = new RecordingDriver(driver);
+    const adapter = new SqliteAdapter(recorder);
+    const table = new AtscriptDbTable(fx.NsPrefix, adapter);
+    await table.ensureTable();
+    await table.syncIndexes();
+    await table.insertMany([
+      { id: 1, title: "code 180 notes", code: 21800, ref_no: 7 },
+      { id: 2, title: "alpha", code: 18000, ref_no: 1 },
+      { id: 3, title: "beta", code: 18099 },
+      { id: 4, title: "gamma", code: 18100, ref_no: 180 },
+      { id: 5, title: "delta", code: 18050 },
+      { id: 6, title: "eps", code: 11800 },
+    ] as any);
+    recorder.statements.length = 0;
+    return { table, adapter, recorder };
+  }
+
+  // Why: a prefix member matches by decimal prefix (not substring), next to the text and an
+  // exact member, and its hits rank first like exact-number hits.
+  it("a digits-only term: prefix range OR exact member OR text, integer-arm rows first", async () => {
+    const { table, recorder } = await seedPrefix();
+    expect(idsInOrder(await table.search("180", {} as any))).toEqual([2, 3, 4, 5, 1]);
+    const sql = recorder.statements.find((q) => q.includes("MATCH"))!;
+    expect(sql).toContain(`t."code" BETWEEN ? AND ? OR t."ref_no" = ?`);
+    expect(sql).toContain(`CASE WHEN t."code" BETWEEN ? AND ? OR t."ref_no" = ? THEN 0 ELSE 1 END`);
+    const page = await table.searchWithCount("180", { controls: { $limit: 2 } } as any);
+    expect(idsInOrder(page.data)).toEqual([2, 3]);
+    expect(page.count).toBe(5);
+  });
+
+  it("a term past the band's width, a sign or a leading zero gives the prefix member no arm", async () => {
+    const { table } = await seedPrefix();
+    expect(ids(await table.search("18050", {} as any))).toEqual([5]);
+    expect(ids(await table.search("-180", {} as any))).toEqual([1]); // the text token only
+    expect(await table.search("0180", {} as any)).toEqual([]);
+    expect(await table.search("180500", {} as any)).toEqual([]);
+  });
+
+  // Why: an integer-only index has no text arm — a term with no range matches nothing.
+  it("an integer-only prefix index matches by prefix, and nothing for other terms", async () => {
+    const { table } = await open(fx.NsPrefixId);
+    await table.insertMany([4, 40, 45, 400, 5, 14].map((id) => ({ id, label: `l${id}` })) as any);
+    expect(idsInOrder(await table.search("4", {} as any))).toEqual([4, 40, 45, 400]);
+    expect(await table.search("abc", {} as any)).toEqual([]);
+    expect((await table.searchWithCount("abc", {} as any)).count).toBe(0);
+  });
+});
+
+describe("SqliteAdapter — the fallback's filters (prefix ranges, match nothing)", () => {
+  // Why: the fallback sends bounds up to MAX_SAFE_INTEGER on an INTEGER column — SQLite compares them.
+  it("compares range bounds past the 32-bit range on an INTEGER column", async () => {
+    const { table } = await open(fx.NsFallback);
+    await table.insertMany([
+      { id: 1, title: "a", ref_no: 1 },
+      { id: 2, title: "b", ref_no: 15 },
+    ] as any);
+    const filter = { ref_no: { $gte: 10, $lte: Number.MAX_SAFE_INTEGER } };
+    expect(ids(await table.findMany({ filter } as any))).toEqual([2]);
+  });
+
+  // Why: a term no field turns into an arm leaves `{ $or: [] }` — it must match nothing, never every row.
+  it("an empty $or matches no row", async () => {
+    const { table } = await open(fx.NsFallback);
+    await table.insertMany([{ id: 1, title: "a", ref_no: 1 }] as any);
+    const filter = { $and: [{ id: { $gt: 0 } }, { $or: [] }] };
+    expect(await table.findMany({ filter } as any)).toEqual([]);
+    expect(await table.count({ filter } as any)).toBe(0);
   });
 });
 
