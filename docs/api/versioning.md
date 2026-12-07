@@ -305,10 +305,11 @@ The second parameter is a **filter** (not just an id) so composite-key and non-i
 
 ### Options
 
-| Option        | Type                                 | Default | Effect                                                                                                                |
-| ------------- | ------------------------------------ | ------- | --------------------------------------------------------------------------------------------------------------------- |
-| `maxAttempts` | `number`                             | `5`     | How many times to re-read and retry before giving up.                                                                 |
-| `delay`       | `(attempt: number) => Promise<void>` | none    | Hook invoked between failed attempts. Receives the 1-based attempt number that just failed. Use for backoff + jitter. |
+| Option           | Type                                 | Default | Effect                                                                                                                                              |
+| ---------------- | ------------------------------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxAttempts`    | `number`                             | `5`     | How many times to re-read and retry before giving up.                                                                                               |
+| `delay`          | `(attempt: number) => Promise<void>` | none    | Hook invoked between failed attempts. Receives the 1-based attempt number that just failed. Use for backoff + jitter.                               |
+| any other option | `TWriteOptions`                      | none    | A write option of `updateOne` ([`guard`](/api/crud#write-guards), [`check`](/api/crud#write-check), …), passed to the `updateOne` of every attempt. |
 
 ```typescript
 await withOptimisticRetry(users, { id }, mutator, {
@@ -319,6 +320,8 @@ await withOptimisticRetry(users, { id }, mutator, {
   },
 });
 ```
+
+A [`check`](/api/crud#write-check) judges the row as stored after the write: on a `@db.patch.strategy 'merge'` block that is the merged block, children the patch did not send included, which a hand-merged `{ ...row, ...patch }` in the mutator misses. Write a cross-field rule as in the [rule across fields](/http/customization#cross-field-rule) recipe. A check that throws is not retried: its error propagates unchanged.
 
 This helper is optional sugar — the raw `$cas` API is fine for callers that want explicit control over retry policy.
 

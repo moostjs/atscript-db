@@ -2,9 +2,16 @@ import { CasExhaustedError, DbError, invalidQuery } from "./db-error";
 import { isEmptyObject } from "./shared/object";
 import type { TDbVersion } from "./ops";
 import type { AtscriptDbTable } from "./table/db-table";
-import type { FilterExpr, TDbUpdateResult } from "./types";
+import type { FilterExpr, TDbUpdateResult, TWriteOptions } from "./types";
 
-export interface WithOptimisticRetryOptions {
+/**
+ * Options of {@link withOptimisticRetry}. Every option other than
+ * `maxAttempts` / `delay` is a {@link TWriteOptions} option, passed to the
+ * `updateOne` of every attempt.
+ */
+export interface WithOptimisticRetryOptions<
+  Row = Record<string, unknown>,
+> extends TWriteOptions<Row> {
   /** Maximum number of attempts before giving up. Defaults to `5`. */
   maxAttempts?: number;
   /**
@@ -47,7 +54,7 @@ export async function withOptimisticRetry<TRow extends Record<string, unknown>>(
   mutator: (
     row: TRow,
   ) => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined,
-  opts?: WithOptimisticRetryOptions,
+  opts?: WithOptimisticRetryOptions<TRow>,
 ): Promise<TDbUpdateResult> {
   const versionColumn = table.versionColumn;
   if (versionColumn === undefined) {
@@ -58,7 +65,7 @@ export async function withOptimisticRetry<TRow extends Record<string, unknown>>(
     );
   }
 
-  const maxAttempts = opts?.maxAttempts ?? 5;
+  const { maxAttempts = 5, delay, ...write } = opts ?? {};
   let lastSeenVersion: TDbVersion | undefined;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -89,18 +96,17 @@ export async function withOptimisticRetry<TRow extends Record<string, unknown>>(
       return { matchedCount: 1, modifiedCount: 0 };
     }
 
-    const result = await table.updateOne({
-      ...filter,
-      ...patch,
-      $cas: { [versionColumn]: lastSeenVersion },
-    });
+    const result = await table.updateOne(
+      { ...filter, ...patch, $cas: { [versionColumn]: lastSeenVersion } },
+      write as TWriteOptions<unknown>,
+    );
 
     if (result.matchedCount > 0) {
       return result;
     }
 
-    if (attempt < maxAttempts && opts?.delay !== undefined) {
-      await opts.delay(attempt);
+    if (attempt < maxAttempts && delay !== undefined) {
+      await delay(attempt);
     }
   }
 

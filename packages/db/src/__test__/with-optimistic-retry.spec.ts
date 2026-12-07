@@ -91,6 +91,37 @@ describe("withOptimisticRetry", () => {
     });
   });
 
+  // WHY: the helper hides the updateOne it runs, so the table's write options
+  // (a post-write `check` judging the stored row, a `guard`) must reach it on
+  // EVERY attempt — a retry that dropped them would write unchecked. The
+  // helper's own options stay with the helper.
+  it("passes the write options to the updateOne of every attempt, not maxAttempts / delay", async () => {
+    const table = makeTable(VersionedUser);
+    vi.spyOn(table, "findOne")
+      .mockResolvedValueOnce({ id: 1, name: "a", version: 1 } as any)
+      .mockResolvedValueOnce({ id: 1, name: "a", version: 2 } as any);
+    const updateOne = vi
+      .spyOn(table, "updateOne")
+      .mockResolvedValueOnce({ matchedCount: 0, modifiedCount: 0 })
+      .mockResolvedValueOnce({ matchedCount: 1, modifiedCount: 1 });
+    const check = vi.fn();
+    const guard = vi.fn();
+    const delay = vi.fn(async () => {});
+
+    await withOptimisticRetry(table, { id: 1 }, () => ({ name: "b" }), {
+      maxAttempts: 3,
+      delay,
+      check,
+      guard,
+      maxDepth: 1,
+    });
+
+    expect(updateOne).toHaveBeenCalledTimes(2);
+    for (const call of updateOne.mock.calls) {
+      expect(call[1]).toEqual({ check, guard, maxDepth: 1 });
+    }
+  });
+
   // WHY: bounded retry is the safety contract. Without an upper bound, a
   // pathologically hot row would loop forever and hang the caller. The
   // thrown error must carry enough context (attempt count, last-seen
