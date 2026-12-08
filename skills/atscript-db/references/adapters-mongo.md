@@ -124,7 +124,7 @@ interface Article {
 }
 ```
 
-`search('quick brown', query, 'main')` emits an Atlas `$search` first stage. The operator shape depends on the index's fields + `strategy`: a plain `text` operator (word match), an `autocomplete` operator (prefix/typeahead), or a `compound.should` of both. Declared/`$fuzzy` typo tolerance is attached to the operator at query time. For `@db.mongo.search.autocomplete`, `strategy`, query-time `fuzzy`/`$fuzzy`, and the multi-index `$index` variant pattern, see [mongo-annotations.md](./mongo-annotations.md).
+`search('quick brown', query, 'main')` emits an Atlas `$search` first stage. The operator shape depends on the index's fields + `strategy`: a plain `text` operator (word match), an `autocomplete` operator (prefix/typeahead), or a `compound.should` of both. Declared/`$fuzzy` typo tolerance is attached to the operator at query time; a whole-number term on an index with integer members runs the text/autocomplete clauses without the declared fuzzy (a number search: `180` ≈ `10` is noise), while a request `$fuzzy` still applies. For `@db.mongo.search.autocomplete`, `strategy`, query-time `fuzzy`/`$fuzzy`, and the multi-index `$index` variant pattern, see [mongo-annotations.md](./mongo-annotations.md).
 
 The logical name `'main'` is provisioned as the physical index `atscript__search_text__main`; raw-driver `$search` must use that physical name — resolve it with `mongoIndexKey('search_text', 'main')`. See [Managed index prefix & physical index names](#managed-index-prefix--physical-index-names).
 

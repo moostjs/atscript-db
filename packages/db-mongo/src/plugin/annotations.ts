@@ -104,7 +104,8 @@ const fuzzyDescription =
   '- `1` → allows small typos (e.g., `"mongo"` ≈ `"mango"`).\n' +
   '- `2` → more typo tolerance (e.g., `"mongodb"` ≈ `"mangodb"`).\n\n' +
   "Atlas only accepts an edit distance of `1` or `2`; `0` simply disables fuzzy. " +
-  "Can be overridden per request via the `$fuzzy` query control.";
+  "Can be overridden per request via the `$fuzzy` query control. " +
+  "A whole-number term on an index with integer members (`@db.index.fulltext` integer fields) runs without it; a request `$fuzzy` still applies.";
 
 /**
  * What a declared type holds besides strings (`"a number"`, `"an object"`),

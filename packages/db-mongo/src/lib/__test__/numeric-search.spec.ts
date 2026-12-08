@@ -307,6 +307,83 @@ describe("[mongo] Atlas search with integer members", () => {
   });
 });
 
+/** The `text` / `autocomplete` operators of a `$search` body, the `embeddedDocument`-wrapped ones included. */
+function textOps(node: unknown): Record<string, unknown>[] {
+  if (Array.isArray(node)) return node.flatMap(textOps);
+  if (!node || typeof node !== "object") return [];
+  return Object.entries(node).flatMap(([k, v]) =>
+    k === "text" || k === "autocomplete" ? [v as Record<string, unknown>] : textOps(v),
+  );
+}
+
+describe("[mongo] Atlas index fuzzy on a whole-number term", () => {
+  // Why: one edit turns "180" into "10", so index-level fuzzy on a number term returns
+  // text noise next to the integer hits; a whole number on an index with integer members
+  // is a number search. A request `$fuzzy` still applies.
+  async function shouldOf(
+    name: string,
+    index: string,
+    term: string,
+    controls: Record<string, unknown> = {},
+  ): Promise<unknown[]> {
+    const adapter = await adapterOf(name);
+    mockAggregate(adapter);
+    await adapter.search(term, { filter: {}, controls } as unknown as DbQuery, index);
+    return (firstStage() as any).$search.compound.should;
+  }
+
+  const noFuzzy = (should: unknown[]) => {
+    const ops = textOps(should);
+    // wildcard text, `name` autocomplete, embedded `contacts.name` text + autocomplete
+    expect(ops.length).toBe(4);
+    for (const op of ops) expect(op).not.toHaveProperty("fuzzy");
+  };
+  const withFuzzy = (should: unknown[]) => {
+    const ops = textOps(should);
+    expect(ops.length).toBeGreaterThan(0);
+    for (const op of ops) expect(op.fuzzy).toEqual({ maxEdits: 1 });
+  };
+
+  it("a whole-number term runs the text clauses without the index's fuzzy, next to the range", async () => {
+    const should = await shouldOf("NsAtlasFuzzy", "ns_atlas_fuzzy", "180");
+    noFuzzy(should);
+    for (const op of [
+      { text: { query: "180", path: "contacts.name" } },
+      { autocomplete: { query: "180", path: "contacts.name" } },
+    ]) {
+      expect(should).toContainEqual({ embeddedDocument: { path: "contacts", operator: op } });
+    }
+    expect(should).toContainEqual({ range: { path: "code", gte: 18000, lte: 18099 } });
+    expect(should).toContainEqual({ equals: { path: "ref_no", value: 180 } });
+  });
+
+  it("a request $fuzzy still applies to a whole-number term", async () => {
+    const should = await shouldOf("NsAtlasFuzzy", "ns_atlas_fuzzy", "180", { $fuzzy: 1 });
+    withFuzzy(should);
+    expect(textOps(should)).toHaveLength(4);
+    expect(should).toContainEqual({ range: { path: "code", gte: 18000, lte: 18099 } });
+  });
+
+  it("a text term keeps the index's fuzzy", async () => {
+    const should = await shouldOf("NsAtlasFuzzy", "ns_atlas_fuzzy", "acme");
+    withFuzzy(should);
+    expect(JSON.stringify(should)).not.toMatch(/"range"|"equals"/);
+  });
+
+  it("an index without integer members keeps its fuzzy on a number term", async () => {
+    withFuzzy(await shouldOf("NsAtlasFuzzyText", "ns_atlas_fuzzy_text", "180"));
+  });
+
+  it("a negative whole number drops the fuzzy; a term with a leading zero is no whole number", async () => {
+    const negative = await shouldOf("NsAtlasFuzzy", "ns_atlas_fuzzy", "-12");
+    noFuzzy(negative);
+    expect(negative).toContainEqual({ equals: { path: "ref_no", value: -12 } });
+    const padded = await shouldOf("NsAtlasFuzzy", "ns_atlas_fuzzy", "007");
+    withFuzzy(padded);
+    expect(JSON.stringify(padded)).not.toMatch(/"range"|"equals"/);
+  });
+});
+
 describe("[mongo] $integerRegex filter", () => {
   it("renders a regex over the long-converted decimal text", () => {
     const f = buildMongoFilter({ ref_no: { $integerRegex: "^29" } } as never);

@@ -72,6 +72,7 @@ Rules:
 - A `weight` on an integer member is ignored (the editor warns).
 - An index of **integer members only** needs no engine artifact (no DDL) but still exists: it is listed by `getSearchIndexes()`, makes the table natively searchable, and a term no member can match (not a whole number, or no prefix range) matches nothing. Because the table is then natively searchable, `@db.column.searchable` fields are no longer consulted for the `$search` fallback (native search wins).
 - Without a `$sort`, the rows matched by number come first — among them by text relevance, then the primary key — and the text hits follow, on every adapter but Atlas Search (see [Ranking](#ranking)).
+- On an Atlas Search index with integer members, a whole-number term runs the text match without the index's declared [fuzzy](/adapters/mongodb#fuzzy-search) (one edit would turn `180` into `10`); a request `$fuzzy` still applies.
 - `getSearchIndexes()` (and `/meta` `searchIndexes`) describe each integer member after the text index: `… + exact number on ref_no`, or `… + number prefix on code` for a `'prefix'` member.
 - Every entry point — `search()`, `searchWithCount()`, `/query`, `/pages`, `$count`, grouped `$search` aggregates, query targets and `resolveQuery` — applies the same predicate, so counts and rows agree.
 

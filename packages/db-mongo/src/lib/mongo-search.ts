@@ -10,6 +10,7 @@ import {
   searchTermFlat,
   searchTermGroups,
   searchTermPhrase,
+  searchTermInteger,
   searchTermIntegerRanges,
   SNIPPET_HIT_END,
   SNIPPET_HIT_START,
@@ -673,7 +674,12 @@ function buildSearchStage(
   // Atlas Search (search_text / dynamic_text). The index's declared `strategy`
   // locks the query shape — there is no query-time mode switching.
   const searchIndex = index as TSearchIndex;
-  const fuzzy = resolveSearchFuzzy(searchIndex, controls);
+  const integerMembers = host.getIntegerSearchMembers(index);
+  const fuzzy = resolveSearchFuzzy(
+    searchIndex,
+    controls,
+    integerMembers.length > 0 && searchTermInteger(text) !== undefined,
+  );
   const strategy = searchIndex.strategy ?? "compound";
   const paths = collectSearchPathsCached(searchIndex);
 
@@ -732,7 +738,7 @@ function buildSearchStage(
 
   // The integer arms next to the text match: `equals` for the exact number,
   // `range` for a prefix range, on the number-mapped member path.
-  for (const { path, min, max } of integerArms(host.getIntegerSearchMembers(index), text)) {
+  for (const { path, min, max } of integerArms(integerMembers, text)) {
     clauses.push(
       min === max ? { equals: { path, value: min } } : { range: { path, gte: min, lte: max } },
     );
@@ -749,16 +755,22 @@ function buildSearchStage(
 }
 
 /**
- * Resolves query-time fuzzy (typo tolerance): the `$fuzzy` request control
- * overrides the schema-declared `@db.mongo.search.*` fuzzy. Only an edit distance
- * of 1 or 2 is emitted (Atlas rejects 0) — anything else means "no fuzzy".
+ * Resolves query-time fuzzy (typo tolerance) of the text and autocomplete
+ * clauses: the `$fuzzy` request control overrides the schema-declared
+ * `@db.mongo.search.*` fuzzy. A `numberTerm` (the whole term is a number and
+ * the index has integer members) runs without the declared fuzzy — a number
+ * term is a number search, and edit-distance matches on text are noise
+ * (`180` ≈ `10`); a request `$fuzzy` still applies. Only an edit distance of
+ * 1 or 2 is emitted (Atlas rejects 0) — anything else means "no fuzzy".
  */
 function resolveSearchFuzzy(
   index: TSearchIndex,
-  controls?: DbControls,
+  controls: DbControls | undefined,
+  numberTerm: boolean,
 ): { maxEdits: number } | undefined {
   const override = (controls as Record<string, unknown> | undefined)?.$fuzzy;
-  const maxEdits = override === undefined ? index.fuzzy?.maxEdits : Number(override);
+  const declared = numberTerm ? undefined : index.fuzzy?.maxEdits;
+  const maxEdits = override === undefined ? declared : Number(override);
   return maxEdits === 1 || maxEdits === 2 ? { maxEdits } : undefined;
 }
 

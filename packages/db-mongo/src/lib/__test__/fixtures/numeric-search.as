@@ -173,3 +173,44 @@ export interface NsAtlasPrefix {
     @expect.max 39999
     code: number.int
 }
+
+// A static Atlas index with index-level fuzzy: name typeahead (also inside an
+// array) next to a banded prefix member and an exact member.
+@db.table 'ns_atlas_fuzzy'
+@db.mongo.collection
+@db.mongo.search.static 'lucene.standard', 1, 'ns_atlas_fuzzy'
+export interface NsAtlasFuzzy {
+    @meta.id
+    _id: string
+
+    @db.mongo.search.autocomplete 'ns_atlas_fuzzy', 'nGram'
+    name: string
+
+    contacts: {
+        @db.mongo.search.autocomplete 'ns_atlas_fuzzy', 'nGram'
+        name: string
+    }[]
+
+    @db.index.fulltext 'ns_atlas_fuzzy_ft'
+    @db.index.unique
+    @db.column.searchable 'prefix'
+    @expect.min 10000
+    @expect.max 39999
+    code: number.int
+
+    @db.index.fulltext 'ns_atlas_fuzzy_ft'
+    @db.index.plain
+    ref_no: number.int
+}
+
+// The same fuzzy index without integer members.
+@db.table 'ns_atlas_fuzzy_text'
+@db.mongo.collection
+@db.mongo.search.static 'lucene.standard', 1, 'ns_atlas_fuzzy_text'
+export interface NsAtlasFuzzyText {
+    @meta.id
+    _id: string
+
+    @db.mongo.search.autocomplete 'ns_atlas_fuzzy_text', 'nGram'
+    name: string
+}

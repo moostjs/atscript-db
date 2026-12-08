@@ -29,7 +29,7 @@ plugins: [ts(), dbPlugin(), MongoPlugin()];
 
 The index's matching behavior is **locked in the annotation** — that is how Atlas itself works (the tokenization/analyzer/fuzzy are baked into the index at build time). A `$search` request just sends a term; the index runs the behavior you declared:
 
-- `fuzzy` (`0`/off · `1` · `2`) on `@db.mongo.search.static`/`.dynamic` is **query-time typo tolerance** applied to the emitted operator (not stored in the index definition). Override per request with the `$fuzzy` control.
+- `fuzzy` (`0`/off · `1` · `2`) on `@db.mongo.search.static`/`.dynamic` is **query-time typo tolerance** applied to the emitted operator (not stored in the index definition). Override per request with the `$fuzzy` control. A whole-number term (`180`, `-12`) on an index with integer members (`@db.index.fulltext` integer fields) runs without the declared fuzzy — one edit would also match text such as `10`; a request `$fuzzy` still applies.
 - `strategy` on `@db.mongo.search.static` fixes the query shape:
   - `compound` (default) → wildcard `text` clause **plus** one `autocomplete` clause per autocomplete field (exact ranks above prefix). Degrades to plain `text` when the index has no autocomplete field.
   - `autocomplete` → **prefix/typeahead only** (autocomplete fields, no word-match clause). A single autocomplete field emits one `autocomplete` operator; several emit a `compound.should` of them.

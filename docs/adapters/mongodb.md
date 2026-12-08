@@ -636,6 +636,8 @@ Atlas only honors an edit distance of `1` or `2`; `0` simply disables it. Higher
 
 Callers can override the declared value per request with the `$fuzzy` control: `?$search=mongo&$fuzzy=2` widens tolerance, `?$search=mongo&$fuzzy=0` disables it for that one request. See [HTTP — Relations & Search](/http/advanced#text-search).
 
+A term that is a [whole number](/search/#integer-fields) (`180`, `-12`) on an index with [integer members](#integer-members-in-atlas) runs its text and autocomplete clauses without the index's declared fuzzy: it is a number search, and one edit would also match text such as `10`. A request `$fuzzy` still applies.
+
 ### Searching at Runtime
 
 Both text indexes and Atlas Search use the same API:
