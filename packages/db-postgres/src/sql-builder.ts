@@ -773,7 +773,7 @@ export function buildCreateTable(
 
 /**
  * Offsets numbered placeholders ($1, $2, ...) in a SQL fragment by a given amount.
- * Used when WHERE params follow SET params in UPDATE statements.
+ * Used when a fragment's params follow earlier ones (a `$snippet` headline after its page).
  */
 export function offsetPlaceholders(fragment: TSqlFragment, offset: number): TSqlFragment {
   if (offset === 0) {

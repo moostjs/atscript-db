@@ -16,6 +16,8 @@ import {
   defaultFulltextIndex,
   resolveFulltextIndex,
   searchIndexNotFoundMessage,
+  searchTermFlat,
+  searchTermGroups,
   splitFulltextFields,
   clipSnippet,
   SNIPPET_HIT_END,
@@ -128,6 +130,7 @@ import {
   quoteTableName,
   pgDialect,
   finalizeParams,
+  offsetPlaceholders,
   invalidTextError,
 } from "./sql-builder";
 import type { TPgConnection, TPgDriver, TPostgresAdapterOptions } from "./types";
@@ -2610,17 +2613,22 @@ export class PostgresAdapter extends BaseDbAdapter {
       listed && !fields.includes(snippet.field) ? qi(snippet.field) : undefined,
     );
     // A `$snippet` field is a text member of the index: the match has a tsquery.
-    const { config, fn, term } = where.tsquery!;
-    const n = page.params.length;
+    const { config, query: tsquery } = where.tsquery!;
+    // The page's SQL is already numbered: the headline's placeholders continue after it.
+    const headline = offsetPlaceholders(
+      finalizeParams(pgDialect, {
+        sql: `ts_headline('${config}', p.${qi(snippet.field)}, ${tsquery.sql}, ?)`,
+        params: [...tsquery.params, SNIPPET_HEADLINE_OPTIONS],
+      }),
+      page.params.length,
+    );
     const columns = listed ? fields.map((f) => `p.${qi(f)}`).join(", ") : "p.*";
     // The row order is the inner query's ORDER BY: the outer query has none
     // and returns the ordered, limited subquery's rows as they come. Keep it a
     // plain projection over that one subquery — a join, an aggregate, DISTINCT
     // or a set operation here would let PostgreSQL reorder the page.
-    const sql =
-      `SELECT ${columns}, ts_headline('${config}', p.${qi(snippet.field)}, ${fn}('${config}', $${n + 1}), $${n + 2})` +
-      ` AS "$snippet" FROM (${page.sql}) AS p`;
-    const params = [...page.params, term, SNIPPET_HEADLINE_OPTIONS];
+    const sql = `SELECT ${columns}, ${headline.sql} AS "$snippet" FROM (${page.sql}) AS p`;
+    const params = [...page.params, ...headline.params];
     this._log(sql, params);
     const rows = await this._exec().all(sql, params);
     for (const row of rows) {
@@ -2683,16 +2691,15 @@ export class PostgresAdapter extends BaseDbAdapter {
     if (textFields.length > 0) {
       const config = this._textSearchConfig(fulltextIndex);
       const tsvector = `to_tsvector('${config}', ${this._buildTsvectorExpr(textFields)})`;
-      const { fn, term } = pgTsQuery(fulltextIndex, text);
-      match = { config, fn, term };
-      const tsquery = `${fn}('${config}', ?)`;
-      parts.push(`${tsvector} @@ ${tsquery}`);
-      params.push(term);
+      const tsquery = pgTsQuery(fulltextIndex, config, text);
+      match = { config, query: tsquery };
+      parts.push(`${tsvector} @@ ${tsquery.sql}`);
+      params.push(...tsquery.params);
       // `$rank: false`: no ts_rank — primary-key order
       if (query.controls?.$rank !== false) {
         textRank = {
-          sql: `${this._buildTsRankExpr(textFields, tsvector, config, tsquery)} DESC`,
-          params: [term],
+          sql: `${this._buildTsRankExpr(textFields, tsvector, config, tsquery.sql)} DESC`,
+          params: tsquery.params,
         };
       }
     }
@@ -2732,7 +2739,8 @@ export class PostgresAdapter extends BaseDbAdapter {
   }
 
   /**
-   * `ts_rank(…)` over the text members (one `?` — the search text). Without
+   * `ts_rank(…)` over the text members; `query` is the SQL of the search's
+   * tsquery fragment ({@link pgTsQuery}), its params bound once. Without
    * per-field weights it ranks `tsvector` — the indexed expression — itself; with them each
    * member's vector is put in a `setweight` bucket (the distinct weights,
    * highest first, map to A, B, C, then D for every lower one) and the bucket
@@ -3409,20 +3417,55 @@ function validateTextSearchConfigs(configs: TPostgresAdapterOptions["textSearchC
 }
 
 /**
- * The tsquery function and its text for a search: `plainto_tsquery` (every
- * word) by default; `websearch_to_tsquery` under `@db.index.fulltext.match`
- * — `"any"` OR-s the terms (quoted phrases kept whole, no
- * `-` exclusions).
+ * The tsquery of a search as one SQL fragment (`?` placeholders, the text
+ * bound as params) — the match, the `ts_rank` order and the `$snippet`
+ * headline all read it. `plainto_tsquery` (every word) by default;
+ * `websearch_to_tsquery` under `@db.index.fulltext.match`. The term's groups
+ * of alternatives ({@link searchTermGroups}):
+ *
+ * - default / `"all"`: the groups of one stay ONE text through the function
+ *   (websearch's own `or`, `-word` and phrases kept); each group of
+ *   alternatives becomes `(fn(…, a) || fn(…, b) …)`; the parts are AND-ed
+ *   with `&&`. A term with no group of alternatives is one call over the
+ *   term as typed, a `|` that joins nothing a space ({@link searchTermFlat}).
+ * - `"any"`: every token OR-ed (`|` separates like a space) — quoted
+ *   phrases kept whole, no `-` exclusions.
+ *
+ * @example
+ * // `cough|coughing dry`, english, no match mode:
+ * // (plainto_tsquery('english', ?) && (plainto_tsquery('english', ?) || plainto_tsquery('english', ?)))
+ * // params: ["dry", "cough", "coughing"]
  */
-function pgTsQuery(index: TDbIndex, text: string): { fn: string; term: string } {
-  if (index.match === undefined) return { fn: "plainto_tsquery", term: text };
-  if (index.match === "all") return { fn: "websearch_to_tsquery", term: text };
-  // A leading `-` is websearch's NOT: OR-ed with the other terms it would
-  // match nearly every row, so in `any` mode it is part of the word.
-  const terms = [...text.matchAll(/"[^"]*"|\S+/g)]
-    .map((m) => m[0].replace(/^-+/, ""))
-    .filter(Boolean);
-  return { fn: "websearch_to_tsquery", term: terms.join(" or ") };
+function pgTsQuery(index: TDbIndex, config: string, text: string): TSqlFragment {
+  const fn = index.match === undefined ? "plainto_tsquery" : "websearch_to_tsquery";
+  const call = (term: string): TSqlFragment => ({ sql: `${fn}('${config}', ?)`, params: [term] });
+  const groups = searchTermGroups(text);
+  if (index.match === "any") {
+    // A leading `-` is websearch's NOT: OR-ed with the other terms it would
+    // match nearly every row, so in `any` mode it is part of the word.
+    const terms = groups
+      .flat()
+      .map((t) => t.replace(/^-+/, ""))
+      .filter(Boolean);
+    return call(terms.join(" or "));
+  }
+  const alternatives = groups.filter((group) => group.length > 1);
+  if (alternatives.length === 0) return call(searchTermFlat(text));
+  const single = groups.filter((group) => group.length === 1).map(([token]) => token);
+  const parts = [
+    ...(single.length > 0 ? [call(single.join(" "))] : []),
+    ...alternatives.map((group) => tsQueryJoin(group.map(call), "||")),
+  ];
+  return tsQueryJoin(parts, "&&");
+}
+
+/** Tsquery fragments joined by `&&` / `||`, parenthesized (`@@`, `&&` and `||` share one precedence); a lone one as is. */
+function tsQueryJoin(parts: TSqlFragment[], op: "&&" | "||"): TSqlFragment {
+  if (parts.length === 1) return parts[0]!;
+  return {
+    sql: `(${parts.map((part) => part.sql).join(` ${op} `)})`,
+    params: parts.flatMap((part) => part.params),
+  };
 }
 
 /** `ts_headline` options of a `$snippet`: the whole text, its hits between the core's markers. */
@@ -3430,11 +3473,12 @@ const SNIPPET_HEADLINE_OPTIONS = `StartSel=${SNIPPET_HIT_START}, StopSel=${SNIPP
 
 /**
  * A search's predicate (AND the request filter), its relevance order and, when
- * the index has text members, the text match's configuration and tsquery.
+ * the index has text members, the text match's configuration and tsquery
+ * fragment ({@link pgTsQuery}).
  */
 type TSearchWhere = TSqlFragment & {
   rank: TSqlFragment;
-  tsquery?: { config: string; fn: string; term: string };
+  tsquery?: { config: string; query: TSqlFragment };
 };
 
 /** A fulltext member's weight (`@db.index.fulltext 'idx', w`), `1` when unset. */

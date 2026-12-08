@@ -1,4 +1,4 @@
-import { DB_FULLTEXT_LANGUAGES } from "@atscript/db";
+import { DB_FULLTEXT_LANGUAGES, searchTermGroups, searchTermPhrase } from "@atscript/db";
 
 import type { SqliteAdapterOptions } from "./tx-gate";
 
@@ -9,37 +9,77 @@ const KEYWORD = /^(?:AND|OR|NOT|NEAR)$/i;
  * Turns a user's `$search` text into a safe FTS5 MATCH expression. FTS5
  * reads the raw text as a query language — `-2946`, `a AND`,
  * `title:x`, `(`, a stray `"` — and throws a syntax error on most of it.
- * Every term is therefore quoted (plain words are already safe barewords)
- * so no user text can raise one:
+ * Every token of the term ({@link searchTermGroups}) is therefore quoted
+ * (plain words are already safe barewords) so no user text can raise one:
  *
  * - a `"quoted phrase"` stays a phrase (words in order);
  * - a bare word stays a word, and a trailing `*` keeps its prefix meaning
  *   (`quok*` finds `quokka`);
- * - words are AND-ed, as before — OR-ed when `match` is `"any"`
- *   (`@db.index.fulltext.match`);
+ * - a group of alternatives (`a|b`) becomes `(a OR b)`;
+ * - groups are AND-ed, as words are without `|` — OR-ed when `match` is
+ *   `"any"` (`@db.index.fulltext.match`). Under AND the words alone stay
+ *   one space-joined run (FTS5's implicit AND), AND-ed with each group
+ *   (`x w AND (y OR z)`), as FTS5 reads no implicit AND next to parentheses;
  * - everything else — `AND` / `OR` / `NOT`, `-`, `+`, `^`, `NEAR(…)`,
  *   `column:`, parentheses — is plain text (the tokenizer drops punctuation).
  *
+ * A token the index's `tokenizer` (its FTS5 `tokenize` option) reduces to
+ * nothing is an empty phrase: FTS5 drops it from an implicit-AND run, but
+ * under an explicit `AND` it matches no row. A term with `|` therefore
+ * leaves such tokens out ({@link tokenizes}): a run or a group of them
+ * disappears.
+ *
+ * `bm25()`, `snippet()` and `highlight()` read this same expression.
+ *
  * Quoted strings never contain a `"`: an inner `"` is doubled (FTS5 escape).
+ *
+ * @example quoteFtsTerm("кашел*|кашл* — сух*") // "сух* AND (кашел* OR кашл*)"
  */
-export function quoteFtsTerm(text: string, match?: "all" | "any"): string {
-  const parts: string[] = [];
-  for (const found of text.matchAll(/"([^"]*)"|(\S+)/g)) {
-    const phrase = found[1];
-    if (phrase !== undefined) {
-      if (phrase.trim()) parts.push(`"${phrase.replace(/"/g, '""')}"`);
-      continue;
-    }
-    const word = found[2]!;
-    const core = word.replace(/\*+$/, "");
-    if (!core) continue;
-    // A plain word is already a valid FTS5 bareword (unless it is an operator keyword).
-    const quoted =
-      BAREWORD.test(core) && !KEYWORD.test(core) ? core : `"${core.replace(/"/g, '""')}"`;
-    parts.push(core.length < word.length ? `${quoted}*` : quoted);
-  }
+export function quoteFtsTerm(text: string, match?: "all" | "any", tokenizer?: string): string {
+  const groups = searchTermGroups(text);
+  const trigram = tokenizer?.split(" ").includes("trigram") ?? false;
+  // A term without `|` keeps every token.
+  const grouped = groups.some((group) => group.length > 1);
+  const parts = groups.flatMap((group) => {
+    const alternatives = group
+      .filter((token) => !grouped || tokenizes(token, trigram))
+      .map(quoteFtsToken)
+      .filter((t) => t !== undefined);
+    return alternatives.length > 1 ? [`(${alternatives.join(" OR ")})`] : alternatives;
+  });
   // Nothing searchable (`*`, `""`): an empty phrase matches no row — never a syntax error.
-  return parts.length > 0 ? parts.join(match === "any" ? " OR " : " ") : '""';
+  if (parts.length === 0) return '""';
+  if (match === "any") return parts.join(" OR ");
+  // A token never starts with `(`: only a group does.
+  const run = parts.filter((part) => !part.startsWith("(")).join(" ");
+  return [run, ...parts.filter((part) => part.startsWith("("))].filter(Boolean).join(" AND ");
+}
+
+/**
+ * Whether the index's tokenizer reads anything in a token: a letter or digit
+ * for the word tokenizers (`unicode61`, `porter`, … drop punctuation, symbols
+ * and emoji), 3 characters for `trigram` (it reads every character, but has
+ * no trigram in fewer).
+ */
+function tokenizes(token: string, trigram: boolean): boolean {
+  const text = searchTermPhrase(token) ?? token.replace(/\*+$/, "");
+  return trigram ? [...text].length >= 3 : /[\p{L}\p{N}]/u.test(text);
+}
+
+/**
+ * One token of a `$search` term as an FTS5 phrase: a phrase quoted, a word
+ * bare when it is a plain bareword (quoted otherwise), its trailing `*` kept;
+ * `undefined` for a token with nothing to match (`""`, `*`).
+ */
+function quoteFtsToken(token: string): string | undefined {
+  const phrase = searchTermPhrase(token);
+  if (phrase !== undefined) return phrase.trim() ? `"${phrase.replace(/"/g, '""')}"` : undefined;
+  const core = token.replace(/\*+$/, "");
+  if (!core) return undefined;
+  // A plain word is already a valid FTS5 bareword (unless it is an operator keyword).
+  const quoted =
+    BAREWORD.test(core) && !KEYWORD.test(core) ? core : `"${core.replace(/"/g, '""')}"`;
+  return core.length < token.length ? `${quoted}*` : quoted;
 }
 
 /** A tokenizer spec — words of letters, digits and `_`, separated by spaces (no quotes: it is inlined into DDL). */

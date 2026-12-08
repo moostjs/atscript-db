@@ -7,6 +7,9 @@ import {
   geoIndexNotFoundMessage,
   isPlainObject,
   searchIndexNotFoundMessage,
+  searchTermFlat,
+  searchTermGroups,
+  searchTermPhrase,
   searchTermIntegerRanges,
   SNIPPET_HIT_END,
   SNIPPET_HIT_START,
@@ -651,7 +654,10 @@ function buildSearchStage(
       return { stage: { $match: match }, relevance: UNRANKED_ORDER };
     }
     const textMatch = {
-      $text: { $search: index.match === "all" ? mongoRequireEveryTerm(text) : text },
+      $text: {
+        $search:
+          index.match === "all" ? mongoRequireEveryTerm(text, index.name) : searchTermFlat(text),
+      },
     };
     return {
       stage: { $match: branches.length > 0 ? { $or: [textMatch, ...branches] } : textMatch },
@@ -672,14 +678,15 @@ function buildSearchStage(
   const paths = collectSearchPathsCached(searchIndex);
 
   const fuzzyOpt = fuzzy ? { fuzzy } : {};
+  const query = searchTermFlat(text);
   // Shared operator payloads so the flat and `embeddedDocument`-wrapped variants
   // can't drift if the payload shape changes. `text` accepts a single path, an
   // array of paths, or a wildcard; `autocomplete` takes one path.
   const textOp = (path: string | string[] | { wildcard: string }): Document => ({
-    text: { query: text, path, ...fuzzyOpt },
+    text: { query, path, ...fuzzyOpt },
   });
   const autocompleteOp = (path: string): Document => ({
-    autocomplete: { query: text, path, ...fuzzyOpt },
+    autocomplete: { query, path, ...fuzzyOpt },
   });
   // Wildcard word match — reaches top-level and `document`-nested string fields,
   // but NOT `embeddedDocuments` (array-of-object) fields.
@@ -1211,18 +1218,33 @@ async function runTwo(
  * "all"`): each word becomes a phrase — MongoDB AND-s phrases,
  * matching them as written (no stemming). A `"quoted phrase"` stays one phrase;
  * a word is split on non-letter, non-digit characters first.
+ *
+ * A group of alternatives (`a|b`, {@link searchTermGroups}) cannot be
+ * expressed — one `$text` has no OR among its required words — and is
+ * refused with `NOT_SUPPORTED` (path `$search`; moost-db: 400), naming the
+ * index `indexName`.
  */
-export function mongoRequireEveryTerm(text: string): string {
+export function mongoRequireEveryTerm(text: string, indexName: string): string {
   const parts: string[] = [];
-  for (const match of text.matchAll(/"([^"]*)"|(\S+)/g)) {
-    if (match[1] !== undefined) {
-      const phrase = match[1].replace(/["\\]/g, " ").trim();
-      if (phrase) parts.push(`"${phrase}"`);
+  for (const group of searchTermGroups(text)) {
+    if (group.length > 1) {
+      throw new DbError("NOT_SUPPORTED", [
+        {
+          path: "$search",
+          message: `Search index "${indexName}" requires every word (@db.index.fulltext.match "all"): MongoDB's $text cannot search the alternatives "${group.join("|")}"`,
+        },
+      ]);
+    }
+    const token = group[0]!;
+    const phrase = searchTermPhrase(token);
+    if (phrase !== undefined) {
+      const words = phrase.replace(/["\\]/g, " ").trim();
+      if (words) parts.push(`"${words}"`);
       continue;
     }
     // A word is split on everything but letters and digits (`e-mail`, `quok*`,
     // `-dog`): each piece becomes its own required phrase.
-    for (const piece of match[2]!.split(/[^\p{L}\p{N}]+/u)) {
+    for (const piece of token.split(/[^\p{L}\p{N}]+/u)) {
       if (piece) parts.push(`"${piece}"`);
     }
   }

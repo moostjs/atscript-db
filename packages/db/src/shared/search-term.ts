@@ -1,5 +1,64 @@
 import type { TDbIndex, TDbIndexField, TDbIntegerRange } from "../types";
 
+/** A token of a `$search` term — a `"quoted phrase"` or a run of other non-space characters — or a `|`. */
+const SEARCH_TOKEN = /"[^"]*"|\||[^\s|]+/g;
+
+/**
+ * The groups of a `$search` term: the raw tokens of each group, in order —
+ * the one parser of the term grammar; adapters render each token themselves.
+ *
+ * - A token is a `"quoted phrase"` or a run of non-space characters (a word,
+ *   with a trailing `*` where the engine reads prefixes). A phrase keeps its
+ *   quotes ({@link searchTermPhrase}); a `"` opens one only where a token
+ *   starts and only when a `"` closes it, else it is a character of its word.
+ * - `|` between two tokens joins them into one group of alternatives, with or
+ *   without spaces around it (`a|b` = `a | b`). A `|` inside a phrase is text.
+ * - A token not joined by `|` is a group of one, so a term without `|` gives
+ *   one group per token: the tokens the engines read without the grammar.
+ * - Empty alternatives (`a|`, `|a`, `a||b`, a lone `|`) are dropped; a term
+ *   with no token has no group.
+ *
+ * Groups combine by the index's match mode, as words do (AND under `"all"`,
+ * OR under `"any"`); the alternatives of a group are OR-ed.
+ *
+ * @example searchTermGroups("кашел*|кашл* сух*") // [["кашел*", "кашл*"], ["сух*"]]
+ */
+export function searchTermGroups(text: string): string[][] {
+  const groups: string[][] = [];
+  let joined = false;
+  for (const [token] of text.matchAll(SEARCH_TOKEN)) {
+    if (token === "|") {
+      joined = true;
+      continue;
+    }
+    const last = groups.at(-1);
+    if (joined && last) last.push(token);
+    else groups.push([token]);
+    joined = false;
+  }
+  return groups;
+}
+
+/**
+ * The text inside a phrase token of {@link searchTermGroups} (`"dry cough"`
+ * → `dry cough`); `undefined` for a word.
+ */
+export function searchTermPhrase(token: string): string | undefined {
+  return token.length > 1 && token.startsWith('"') && token.endsWith('"')
+    ? token.slice(1, -1)
+    : undefined;
+}
+
+/**
+ * The term for an engine that ORs its words and reads the term itself: every
+ * `|` of the grammar ({@link searchTermGroups}) becomes a space, so each
+ * alternative is a word of its own. A `|` inside a phrase stays; a term
+ * without `|` is returned unchanged.
+ */
+export function searchTermFlat(text: string): string {
+  return text.replace(SEARCH_TOKEN, (token) => (token === "|" ? " " : token));
+}
+
 /**
  * Internal filter operator: a regular expression over the
  * DECIMAL TEXT of an integer column. The core rewrites a caller's `$regex`

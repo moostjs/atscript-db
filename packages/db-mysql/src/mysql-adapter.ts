@@ -19,6 +19,9 @@ import {
   defaultFulltextIndex,
   resolveFulltextIndex,
   searchIndexNotFoundMessage,
+  searchTermFlat,
+  searchTermGroups,
+  searchTermPhrase,
   splitFulltextFields,
   numericToNumber,
 } from "@atscript/db";
@@ -3370,7 +3373,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     // `@db.index.fulltext.match "all"`: boolean mode, every word required
     const all = fulltextIndex.match === "all";
     const matchClause = `MATCH(${matchCols}) AGAINST(? IN ${all ? "BOOLEAN" : "NATURAL LANGUAGE"} MODE)`;
-    const term = all ? mysqlRequireEveryTerm(text) : text;
+    const term = all ? mysqlRequireEveryTerm(text) : searchTermFlat(text);
     // `$rank: false`: no MATCH relevance — primary-key order
     const ranked = textFields.length > 0 && query.controls?.$rank !== false;
     const rank = searchRankOrder(mysqlDialect, {
@@ -3868,33 +3871,62 @@ function innodbIndexes(word: string): boolean {
 
 /**
  * A search text as a boolean-mode `AGAINST` term with every word required
- * (`@db.index.fulltext.match "all"`). The text is split into
- * words the way InnoDB splits it ({@link INNODB_WORD}), so the user's own
- * boolean operators (`+ - < > ( ) ~ * " @`) and punctuation are text, never
- * syntax: `the, quick` is the words `the` and `quick`. Each word becomes `+word`; a
+ * (`@db.index.fulltext.match "all"`). Each token of the term
+ * ({@link searchTermGroups}) is split into words the way InnoDB splits it
+ * ({@link INNODB_WORD}), so the user's own boolean operators
+ * (`+ - < > ( ) ~ * " @`) and punctuation are text, never syntax: `the, quick`
+ * is the words `the` and `quick`. Each word becomes `+word`; a
  * `"quoted phrase"` stays one required phrase; a `*` right after a word keeps
  * its prefix meaning (`+dog*`). A word InnoDB does not index by default —
  * shorter than 3 characters (`innodb_ft_min_token_size`) or on its default
  * stop-word list — stays optional (requiring it would match no row), as does
  * a phrase made only of such words. A prefix is required whatever its length:
  * it matches the indexed words that start with it.
+ *
+ * A group of alternatives (`a|b`) becomes one required subexpression
+ * `+(a b)`: each alternative rendered as above but optional inside it — a
+ * one-part alternative loses its `+`, one of several parts (`e-mail`) is a
+ * nested `(e +mail)` that keeps them. The group is required only when an
+ * alternative can match (it has a required part — an indexed word, a prefix
+ * or such a phrase); otherwise it stays optional, as such a word does.
+ *
+ * @example mysqlRequireEveryTerm("cough*|coughing dry") // "+(cough* coughing) +dry"
  */
 export function mysqlRequireEveryTerm(text: string): string {
-  const parts: string[] = [];
-  for (const match of text.matchAll(/"([^"]*)"|(\S+)/g)) {
-    const phrase = match[1];
-    if (phrase !== undefined) {
-      const words = phrase.match(INNODB_WORD);
-      if (words) parts.push(`${words.some(innodbIndexes) ? "+" : ""}"${words.join(" ")}"`);
-      continue;
-    }
-    const chunk = match[2]!;
-    const words = chunk.match(INNODB_WORD) ?? [];
-    const prefix = chunk.endsWith("*") && INNODB_PREFIX.test(chunk);
-    words.forEach((word, i) => {
-      if (prefix && i === words.length - 1) parts.push(`+${word}*`);
-      else parts.push(`${innodbIndexes(word) ? "+" : ""}${word}`);
-    });
+  return searchTermGroups(text)
+    .flatMap((group) => {
+      const alternatives = group.map(innodbTokenParts).filter((alt) => alt.length > 0);
+      return alternatives.length > 1 ? [innodbAlternatives(alternatives)] : alternatives.flat();
+    })
+    .join(" ");
+}
+
+/**
+ * One token of a `$search` term as boolean-mode parts ({@link mysqlRequireEveryTerm}):
+ * a phrase as one `"…"` part, a word as one part per InnoDB word; each part
+ * `+`-required when InnoDB can match it. Empty when the token has no word.
+ */
+function innodbTokenParts(token: string): string[] {
+  const phrase = searchTermPhrase(token);
+  if (phrase !== undefined) {
+    const words = phrase.match(INNODB_WORD);
+    return words ? [`${words.some(innodbIndexes) ? "+" : ""}"${words.join(" ")}"`] : [];
   }
-  return parts.join(" ");
+  const words = token.match(INNODB_WORD) ?? [];
+  const prefix = token.endsWith("*") && INNODB_PREFIX.test(token);
+  return words.map((word, i) =>
+    prefix && i === words.length - 1 ? `+${word}*` : `${innodbIndexes(word) ? "+" : ""}${word}`,
+  );
+}
+
+/**
+ * A group of alternatives (each the parts of one token, {@link innodbTokenParts})
+ * as one boolean-mode subexpression `+(a b …)` — see {@link mysqlRequireEveryTerm}.
+ */
+function innodbAlternatives(alternatives: string[][]): string {
+  const required = alternatives.some((parts) => parts.some((part) => part.startsWith("+")));
+  const inner = alternatives.map((parts) =>
+    parts.length === 1 ? parts[0]!.replace(/^\+/, "") : `(${parts.join(" ")})`,
+  );
+  return `${required ? "+" : ""}(${inner.join(" ")})`;
 }

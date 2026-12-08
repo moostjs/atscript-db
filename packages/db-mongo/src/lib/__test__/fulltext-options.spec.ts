@@ -67,12 +67,12 @@ describe("[mongo] fulltext language and match", () => {
   });
 
   it("mongoRequireEveryTerm makes each word a phrase", () => {
-    expect(mongoRequireEveryTerm('red "big cat" -dog')).toBe('"red" "big cat" "dog"');
-    expect(mongoRequireEveryTerm('a\\" ""')).toBe('"a"');
+    expect(mongoRequireEveryTerm('red "big cat" -dog', "ft")).toBe('"red" "big cat" "dog"');
+    expect(mongoRequireEveryTerm('a\\" ""', "ft")).toBe('"a"');
   });
 
   it("mongoRequireEveryTerm splits a word on punctuation before quoting", () => {
-    expect(mongoRequireEveryTerm("e-mail quok* (кошка)")).toBe('"e" "mail" "quok" "кошка"');
-    expect(mongoRequireEveryTerm("*** --")).toBe("");
+    expect(mongoRequireEveryTerm("e-mail quok* (кошка)", "ft")).toBe('"e" "mail" "quok" "кошка"');
+    expect(mongoRequireEveryTerm("*** --", "ft")).toBe("");
   });
 });

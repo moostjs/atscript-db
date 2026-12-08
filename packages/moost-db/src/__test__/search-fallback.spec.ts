@@ -120,9 +120,10 @@ describe("AsDbReadableController — @db.column.searchable $search fallback", ()
   it("escapes regex metacharacters — the term is always literal", async () => {
     const table = makeMockTable({ fields: SEARCH_FIELDS });
     const controller = new AsDbController(makeApp(), table);
-    await controller.query("?$search=a.b*(c)");
+    // `|` too: the fallback reads no `$search` grammar
+    await controller.query("?$search=a.b*(c%7Cd)");
     const filter = table.findMany.mock.calls[0][0].filter;
-    expect(filter.$or[0].jobName.$regex).toBe(String.raw`/a\.b\*\(c\)/i`);
+    expect(filter.$or[0].jobName.$regex).toBe(String.raw`/a\.b\*\(c\|d\)/i`);
   });
 
   it("applies the fallback to $count so grid counts match grid rows", async () => {

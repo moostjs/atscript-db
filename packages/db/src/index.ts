@@ -103,6 +103,9 @@ export {
 // ── Search terms, fulltext indexes ───────────────────────────────────────────
 export {
   INTEGER_REGEX_OP,
+  searchTermGroups,
+  searchTermPhrase,
+  searchTermFlat,
   searchTermInteger,
   searchTermIntegerRanges,
   splitFulltextFields,

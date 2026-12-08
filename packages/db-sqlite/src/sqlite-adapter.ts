@@ -1760,7 +1760,7 @@ export class SqliteAdapter extends BaseDbAdapter {
         ` WHERE (m.__atscript_r IS NOT NULL OR ${arms.map((a) => a.sql).join(" OR ")})` +
         (where.sql === "1=1" ? "" : ` AND (${where.sql})`);
       params = [
-        quoteFtsTerm(text, plan.index.match),
+        this._ftsMatch(text, plan.index),
         ...arms.flatMap((a) => a.params),
         ...where.params,
       ];
@@ -1865,7 +1865,7 @@ export class SqliteAdapter extends BaseDbAdapter {
         SNIPPET_HIT_END,
         SNIPPET_CUT,
         snippet.size,
-        quoteFtsTerm(text, index.match),
+        this._ftsMatch(text, index),
         `[${ids.map((id) => String(id)).join(",")}]`,
       ];
       this._log(sql, params);
@@ -1947,7 +1947,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     if (textFields.length > 0) {
       const quoted = `"${esc(this._ftsTableName(index.name))}"`;
       parts.push(`rowid IN (SELECT rowid FROM ${quoted} WHERE ${quoted} MATCH ?)`);
-      params.push(quoteFtsTerm(text, index.match));
+      params.push(this._ftsMatch(text, index));
     }
     for (const arm of arms) {
       parts.push(arm.sql);
@@ -2004,7 +2004,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     let fromWhere = `FROM "${esc(tableName)}" AS t`;
     fromWhere += ` JOIN "${esc(ftsTable)}" AS fts ON t.rowid = fts.rowid`;
     fromWhere += ` WHERE fts."${esc(ftsTable)}" MATCH ?`;
-    const params: unknown[] = [quoteFtsTerm(text, ftsIndex.match)];
+    const params: unknown[] = [this._ftsMatch(text, ftsIndex)];
 
     if (where.sql !== "1=1") {
       fromWhere += ` AND (${where.sql})`;
@@ -2029,6 +2029,15 @@ export class SqliteAdapter extends BaseDbAdapter {
   /** The `ftsTokenizers` entry of the index's language. */
   private _configuredFtsTokenizer(index: TDbIndex): string | undefined {
     return index.language === undefined ? undefined : this._ftsTokenizers?.[index.language];
+  }
+
+  /** The FTS5 MATCH expression of a `$search` term on an index ({@link quoteFtsTerm}), for its match mode and tokenizer. */
+  private _ftsMatch(text: string, index: TDbIndex): string {
+    return quoteFtsTerm(
+      text,
+      index.match,
+      ftsTokenizer(index, this._configuredFtsTokenizer(index)),
+    );
   }
 
   /**

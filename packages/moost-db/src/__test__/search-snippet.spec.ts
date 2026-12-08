@@ -7,7 +7,7 @@ import {
   SqliteAdapter,
 } from "@atscript/db-sqlite";
 import { getMoostInfact, Inherit } from "moost";
-import { DbSpace, type UniqueryControls } from "@atscript/db";
+import { DbSpace, type DbQuery, type UniqueryControls } from "@atscript/db";
 
 import { AsDbReadableController } from "../as-db-readable.controller";
 import { TableController } from "../decorators";
@@ -273,5 +273,29 @@ describe("$snippet without a search index", () => {
     expect(meta.body.crud.query).toContain("search");
     expect(meta.body.crud.query).not.toContain("snippet");
     expect(meta.body.crud.pages).not.toContain("snippet");
+  });
+});
+
+describe("GET /query — $search with | alternatives", () => {
+  it("a raw or %7C-encoded | reaches the adapter as typed", async () => {
+    // protects: the URL parser treats | in a $search value as text; the adapter groups it
+    const terms: string[] = [];
+    class Recording extends SqliteAdapter {
+      override search(text: string, query: DbQuery, indexName?: string) {
+        terms.push(text);
+        return super.search(text, query, indexName);
+      }
+    }
+    const driver = new BetterSqlite3Driver(":memory:");
+    const { http, prefix } = await boot({ space: new DbSpace(() => new Recording(driver)) });
+    for (const pipe of ["|", "%7C"]) {
+      const res = await http(
+        "GET",
+        `/${prefix}/query?$search=persistent${pipe}honey%20cough&$select=id&$sort=id`,
+      );
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body).toEqual([{ id: 1 }, { id: 2 }]);
+    }
+    expect(new Set(terms)).toEqual(new Set(["persistent|honey cough"]));
   });
 });
