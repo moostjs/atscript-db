@@ -30,9 +30,9 @@ export interface Article {
 
 Fields sharing the same index name form a **composite** full-text index. The optional weight argument controls relevance ranking — here, matches in `title` score 3× higher (which adapters apply weights: [Ranking](#ranking)).
 
-### Integer fields: exact-number match
+### Integer fields {#integer-fields}
 
-A fulltext index may also list an **integer** field (`number.int` and its sizes, a `number` with `@expect.int`, or a `@db.default.increment` key). Integers are never part of the engine's text index — they are matched **by exact number**, OR'd with the text match, when the whole search term is a whole number:
+A fulltext index may also list an **integer** field (`number.int` and its sizes, a `number` with `@expect.int`, or a `@db.default.increment` key; a nullable `number.int | null` counts as its integer type). Integers are never part of the engine's text index — they are matched **by number**, OR'd with the text match. By default a member matches the **exact number** when the whole search term is a whole number; with `@db.column.searchable 'prefix'` it matches the numbers that **start with** the term instead (see [Prefix match](#integer-prefix)).
 
 ```atscript
 @db.table 'tickets'
@@ -50,7 +50,9 @@ export interface Ticket {
 }
 ```
 
-`search("2946")` returns rows whose `title` contains the word `2946`, plus the row whose `id` or `refNo` **equals** `2946`. It does **not** return `29461277` — a native index matches whole numbers only; for substring matching on numbers use [`@db.column.searchable`](/http/advanced#search-fallback) on the integer field (no native index).
+`search("2946")` returns rows whose `title` contains the word `2946`, plus the row whose `id` or `refNo` **equals** `2946`. It does **not** return `29461277`: an exact member matches the whole number only. For "starts with" matching declare [`'prefix'`](#integer-prefix) on the field; for substring matching use [`@db.column.searchable`](/http/advanced#search-fallback) on the integer field (no native index).
+
+Which terms an exact member reads as a number:
 
 | Term                                       | Numeric branch? | Notes                                         |
 | ------------------------------------------ | --------------- | --------------------------------------------- |
@@ -62,15 +64,66 @@ export interface Ticket {
 
 Rules:
 
-- The integer member must be **index-backed**, so the equality does not scan: the primary key (the first `@meta.id`), `_id`, or the first field of a `@db.index.plain` / `@db.index.unique`. A schema that breaks this is a compile error in the editor and a throw when the table metadata is built.
+- The integer member must be **index-backed**, so the equality (or a prefix range) does not scan: the primary key (the first `@meta.id`), `_id`, or the first field of a `@db.index.plain` / `@db.index.unique`. A schema that breaks this is a compile error in the editor and a throw when the table metadata is built.
 - Integer members belong to **one index each**: a search ORs only the integer members of the index it searches (on every adapter, MongoDB included). A search naming no index uses the first `@db.index.fulltext` that has at least one **text** member (the first index when none has), so an integer-only index declared first is not the default; name it with `$index` to search it alone.
-- An integer member **inside an array of objects** (`items.refNo`) works on MongoDB only. The SQL adapters store an array as a JSON value and refuse the schema when the table metadata is built (`… inside a JSON value is not supported`). On MongoDB's classic text index a whole-number term finds the rows that hold the number in any item of the array, but [does not move them first](/adapters/mongodb#integer-member-in-array).
+- An integer member **inside an array of objects** (`items.refNo`) works on MongoDB only, and matches by exact number only ([`'prefix'`](#integer-prefix) is refused inside an array). The SQL adapters store an array as a JSON value and refuse the schema when the table metadata is built (`… inside a JSON value is not supported`). On MongoDB's classic text index a whole-number term finds the rows that hold the number in any item of the array, but [does not move them first](/adapters/mongodb#integer-member-in-array).
 - `@db.writeOnly` cannot be combined with `@db.index.fulltext` or `@db.column.searchable` (compile error; a search hit would reveal the sealed value).
 - Floats (`number`, `number.double`), decimals, timestamps and `@db.column.precision` fields are refused with a diagnostic — filter those by range instead.
 - A `weight` on an integer member is ignored (the editor warns).
-- An index of **integer members only** needs no engine artifact (no DDL) but still exists: it is listed by `getSearchIndexes()`, makes the table natively searchable, and a term that is not a whole number matches nothing. Because the table is then natively searchable, `@db.column.searchable` fields are no longer consulted (native search wins).
-- Without a `$sort`, the rows matched by exact number come first — among them by text relevance, then the primary key — and the text hits follow, on every adapter (see [Ranking](#ranking)).
+- An index of **integer members only** needs no engine artifact (no DDL) but still exists: it is listed by `getSearchIndexes()`, makes the table natively searchable, and a term no member can match (not a whole number, or no prefix range) matches nothing. Because the table is then natively searchable, `@db.column.searchable` fields are no longer consulted for the `$search` fallback (native search wins).
+- Without a `$sort`, the rows matched by number come first — among them by text relevance, then the primary key — and the text hits follow, on every adapter but Atlas Search (see [Ranking](#ranking)).
+- `getSearchIndexes()` (and `/meta` `searchIndexes`) describe each integer member after the text index: `… + exact number on ref_no`, or `… + number prefix on code` for a `'prefix'` member.
 - Every entry point — `search()`, `searchWithCount()`, `/query`, `/pages`, `$count`, grouped `$search` aggregates, query targets and `resolveQuery` — applies the same predicate, so counts and rows agree.
+
+#### Prefix match {#integer-prefix}
+
+For typeahead over numeric codes (ticket numbers, five-digit ids), declare `@db.column.searchable 'prefix'` on the integer field: a term matches the values whose decimal text **starts with** it — `180` finds `18000`–`18099`, not `21800`.
+
+```atscript
+@db.table 'tickets'
+export interface Ticket {
+    @meta.id
+    id: number.int
+
+    @db.index.fulltext "ticket_idx"
+    title: string
+
+    @db.index.fulltext "ticket_idx"
+    @db.index.unique
+    @db.column.searchable 'prefix'
+    @expect.min 10000
+    @expect.max 39999
+    code: number.int
+}
+```
+
+`search("180")` returns the rows whose `title` contains the word `180`, plus those whose `code` is `18000`–`18099`. The same rule drives both paths:
+
+- **Native** — on an integer member of `@db.index.fulltext`, `'prefix'` replaces the exact-number match, on every native adapter: SQLite, PostgreSQL, MySQL, MongoDB's classic text index and Atlas Search.
+- **Fallback** — on a table without native search, the [`@db.column.searchable` fallback](/http/advanced#search-fallback) matches a `'prefix'` field by the same ranges instead of by substring. Where native search answers, the fallback does not run, so a `'prefix'` field that is no member of the searched index takes no part.
+
+| Term on `code` (`10000`–`39999`) | Matches                                            |
+| -------------------------------- | -------------------------------------------------- |
+| `180` (blanks around it trimmed) | `18000`–`18099`                                    |
+| `3`                              | `30000`–`39999`                                    |
+| `18000`                          | `18000`                                            |
+| `0`                              | the value `0` only, so nothing here                |
+| `007`                            | nothing: no integer's decimal text starts with `0` |
+| `-18`, `+18`, `18a`, `1 8`       | nothing: the term must be digits only              |
+| `180000`                         | nothing: longer than any value the field holds     |
+
+Rules:
+
+- **Ranges, cut to the field's bounds.** A term `t` covers `t`, `t0`–`t9`, `t00`–`t99`, …, each a value range that an index on the column serves, cut to the field's `@expect.min` / `@expect.max`. A sized integer (`number.int.int16`, `number.int.uint16`, …) carries its own bounds, and your `@expect.min` / `@expect.max` narrow them. A fixed-width code (`@expect.min 10000`, `@expect.max 39999`) therefore leaves **one** range per term. A field without bounds works too: a one-digit term then covers up to 16 ranges, up to `Number.MAX_SAFE_INTEGER`.
+- **Digits only.** The trimmed term must be ASCII digits. A term with a sign, a space inside or any other character gives the field no range: the field takes no part in that search, while the text match and the other members still do.
+- **No negative values.** A bound below `0` is raised to `0`; negative values never match by prefix.
+- **Integer fields only.** `'prefix'` on a string or floating-point field is a compile error (a string field already matches as a substring: drop `'prefix'`).
+- **No arrays.** `'prefix'` is refused on an array field and on a field inside an array (compile error, and a throw when the table metadata is built).
+- **Nullable fields.** A `number.int | null` field searches like `number.int`; its own `@expect.min` / `@expect.max` bound it, else those of its type.
+- **Views.** A view field declares its own `@db.column.searchable` — search annotations do not travel through a ref (`code: Ticket.code`) — while `@expect.min` / `@expect.max` do, so `@db.column.searchable 'prefix'` on the view field gets the same ranges as on the table.
+- **Ranking.** Without a `$sort`, rows a prefix range matched come first, as exact-number hits do; Atlas Search keeps its own score order (see [Ranking](#ranking)).
+- **A term nothing can take matches no row.** When the term gives no field a range and nothing else can match it (an integer-only index, or a fallback over `'prefix'` fields only), the search returns **no** row: the term is not ignored, so it never returns every row.
+- **Without `'prefix'`** a fulltext member matches the exact number, and the fallback matches a substring of the number.
 
 ### Language and term matching {#language-and-match}
 
@@ -167,9 +220,9 @@ The weights of `@db.index.fulltext` (`@db.index.fulltext "idx", 3`) multiply a f
 | **MySQL**                | Ignored: `FULLTEXT` has no per-column weight                                                                     |
 | **MongoDB Atlas Search** | Not used: Atlas indexes are declared with the [`@db.mongo.search.*`](/adapters/mongodb#atlas-search) annotations |
 
-A weight on an integer member is ignored on every adapter (it matches by exact number, not by relevance).
+A weight on an integer member is ignored on every adapter (it matches by number, not by relevance).
 
-When the whole term is a whole number, rows matched by an [integer member](#integer-fields-exact-number-match) come first. The primary key breaks ties (`_id` on MongoDB's classic text index), so offset pages are stable — except an Atlas `$search`, which keeps Atlas's own score order with no tie-breaker. An explicit `$sort` replaces relevance order. The rank only orders the rows: a row carries no score field on any adapter.
+When the term matches an [integer member](#integer-fields) — its exact number, or a [prefix range](#integer-prefix) — the rows it matched come first. The primary key breaks ties (`_id` on MongoDB's classic text index), so offset pages are stable — except an Atlas `$search`, which keeps Atlas's own score order, with no tie-breaker and integer hits not moved first. An explicit `$sort` replaces relevance order. The rank only orders the rows: a row carries no score field on any adapter.
 
 On PostgreSQL the rank recomputes `to_tsvector` for every matched row before `LIMIT` applies (the GIN index serves the match, not the rank), so a broad term over a large table costs a pass over all its matches. Narrow with a filter, or turn ranking off with `$rank: false` when relevance does not matter.
 
@@ -255,12 +308,12 @@ See [HTTP — Advanced](/http/advanced) for the full URL query syntax.
 
 Each adapter maps `@db.index.fulltext` to its native full-text search engine:
 
-| Adapter        | Index type                                    | Search mechanism                                                    | Per-field weights?                                     | Integer members                                             |
-| -------------- | --------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------- |
-| **PostgreSQL** | GIN index on `to_tsvector('<language>', ...)` | `plainto_tsquery()` (`websearch_to_tsquery()` under `match`)        | Yes — in the `ts_rank` order (`setweight` buckets A–D) | `OR "col" = CAST(? AS BIGINT)`                              |
-| **MongoDB**    | Classic text index (works on all deployments) | `$text`                                                             | Yes — field weights                                    | `$or` of `$text` and `{ col: { $eq: n, $type: "number" } }` |
-| **SQLite**     | FTS5 virtual table                            | `MATCH`                                                             | Yes — `bm25()` column weights                          | `OR "col" = ?` next to the FTS5 `rowid` lookup              |
-| **MySQL**      | `FULLTEXT` index                              | `MATCH ... AGAINST` (natural language; boolean under `match "all"`) | No                                                     | primary-key set of a `UNION` of the `MATCH` and `= n` arms  |
+| Adapter        | Index type                                    | Search mechanism                                                    | Per-field weights?                                     | Integer members                                                                                                                |
+| -------------- | --------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| **PostgreSQL** | GIN index on `to_tsvector('<language>', ...)` | `plainto_tsquery()` (`websearch_to_tsquery()` under `match`)        | Yes — in the `ts_rank` order (`setweight` buckets A–D) | `OR "col" = ?`, `OR "col" BETWEEN ? AND ?` for a prefix range (bounds `CAST(? AS BIGINT)` on an `INTEGER` / `SMALLINT` column) |
+| **MongoDB**    | Classic text index (works on all deployments) | `$text`                                                             | Yes — field weights                                    | `$or` of `$text` and `{ col: { $eq: n, $type: "number" } }` (a prefix range: `$gte` / `$lte`)                                  |
+| **SQLite**     | FTS5 virtual table                            | `MATCH`                                                             | Yes — `bm25()` column weights                          | `OR "col" = ?` (a prefix range: `BETWEEN ? AND ?`) next to the FTS5 `rowid` lookup                                             |
+| **MySQL**      | `FULLTEXT` index                              | `MATCH ... AGAINST` (natural language; boolean under `match "all"`) | No                                                     | primary-key set of a `UNION` of the `MATCH` and `= n` / `BETWEEN` arms                                                         |
 
 ::: info
 All adapters expose the same `search()` and `searchWithCount()` API — engine differences are handled internally. See individual adapter pages for engine-specific details and configuration options.
@@ -270,12 +323,43 @@ MongoDB Atlas goes beyond word matching with **autocomplete/typeahead**, query-t
 
 ### Term syntax per engine
 
-The `$search` text is passed to the engine, so each engine's own operator syntax applies:
+The `$search` text is passed to the engine, so each engine's own operator syntax applies — except `|`, which joins [alternatives](#alternatives) the same way on every engine:
 
 - **SQLite (FTS5)** — the term is quoted before it reaches `MATCH`, so no input can raise an FTS5 syntax error (`-2946`, `a AND`, `title:x`, `(` are plain text). Words are AND-ed (OR-ed under `match "any"`); a `"quoted phrase"` stays a phrase; a trailing `*` on a word is a prefix match (`quok*`). `AND` / `OR` / `NOT` / `NEAR` and column filters are **not** operators — they are searched as words.
-- **MongoDB (`$text`)** — operators apply natively: `-word` excludes a word, `"a phrase"` matches the phrase, and a plain list of words matches **any** of them (OR). A term made only of a negation (`-word`) matches nothing by itself; the integer equality branch is unaffected.
-- **PostgreSQL** — `plainto_tsquery`: words are AND-ed, punctuation is ignored. Under [`match`](#language-and-match), `websearch_to_tsquery`: `"phrase"`, `or`, `-word`.
-- **MySQL** — natural-language mode: relevance-ranked, words OR-ed, short and stop words ignored. Under `match "all"`, boolean mode with every word required except short and stop words; words are split at punctuation as InnoDB splits them, and the user's own `+ - < > ( ) ~ * " @` are text.
+- **MongoDB (`$text`)** — operators apply natively: `-word` excludes a word, `"a phrase"` matches the phrase, and a plain list of words matches **any** of them (OR). A term made only of a negation (`-word`) matches nothing by itself; the integer branch is unaffected.
+- **PostgreSQL** — `plainto_tsquery`: words are AND-ed, punctuation is ignored. Under [`match`](#language-and-match), `websearch_to_tsquery`: `"phrase"`, `or`, `-word`. PostgreSQL has no prefix search: a trailing `*` is ignored like punctuation, and the language's stemming joins a word's regular forms instead.
+- **MySQL** — natural-language mode: relevance-ranked, words OR-ed, short and stop words ignored. Under `match "all"`, boolean mode with every word required except short and stop words; words are split at punctuation as InnoDB splits them, the user's own `+ - < > ( ) ~ " @` are text, and a trailing `*` on a word is a prefix match.
+
+#### Alternatives with `|` {#alternatives}
+
+`|` between two tokens joins them into a **group of alternatives**: the group matches when any of its tokens does. A token is what the engine reads as one unit — a word (with a trailing `*` where the engine reads prefixes) or a `"quoted phrase"`. Groups combine by the index's [`match`](#language-and-match) mode exactly as single words do: AND-ed under `"all"` and on the engines whose default is all (SQLite, PostgreSQL), OR-ed under `"any"`. A term without `|` searches as described above.
+
+| Term                                 | Matches when every word is required (`match "all"`, or SQLite and PostgreSQL by default) |
+| ------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `cough\|coughing dry`                | (`cough` or `coughing`) and `dry`                                                        |
+| `cough \| coughing dry`              | the same: spaces around `\|` are optional                                                |
+| `"dry cough"\|wheeze night`          | (the phrase `dry cough` or `wheeze`) and `night`                                         |
+| `fox\|dog\|cat den\|lair`            | one of `fox`, `dog`, `cat`, and one of `den`, `lair`                                     |
+| `"a\|b" c`                           | the phrase `a\|b` and `c`: inside quotes `\|` is text                                    |
+| `cough\|`, `\|cough`, `cough\|\|dry` | `cough`, `cough`, `cough\|dry`: empty alternatives are dropped (a lone `\|` is no term)  |
+
+**Every word, any of its forms.** Where one word has several stem forms — an irregular plural, or a language where a vowel drops out of the stem in some cases — list each form as an alternative and keep one group per word. `tooth*|teeth sensitiv*` finds the rows that mention the word in either form together with `sensitive` / `sensitivity`, in one search ranked by relevance: a row found through the second form ranks by its own score, not after every row found through the first, as one search per form would. To fill a short result list with rows that hold _any_ of the words, search them all as one group: `tooth*|teeth|sensitiv*`. On PostgreSQL the `*` is ignored and stemming already joins a word's regular forms, so list only the forms its stemmer does not join.
+
+Per engine:
+
+| Engine                   | A group of alternatives                                                                                                                                                                                                                                                 |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **SQLite (FTS5)**        | `(a OR b)`, each alternative quoted like a single word or phrase; groups AND-ed, OR-ed under `match "any"`                                                                                                                                                              |
+| **PostgreSQL**           | Default and `match "all"`: the group is matched as `a` or `b`, AND-ed with the rest of the term. `match "any"` ORs every word anyway: `\|` separates like a space. No `*` prefix                                                                                        |
+| **MySQL**                | `match "all"` (boolean mode): one required group of optional alternatives, required only when one of them can match (a group of only short or stop words stays optional, as such a word does). Natural-language mode ORs every word anyway: `\|` separates like a space |
+| **MongoDB `$text`**      | Default and `match "any"`: `$text` ORs every word anyway, `\|` separates like a space. `match "all"`: a group of two or more is refused with `NOT_SUPPORTED` (HTTP 400) — `$text` cannot OR inside its required words                                                   |
+| **MongoDB Atlas Search** | Word queries OR their words anyway: `\|` separates like a space                                                                                                                                                                                                         |
+
+- **Ranking and snippets follow the grouped match.** The relevance order (`bm25()`, `ts_rank`, `MATCH … AGAINST`) and the [`$snippet`](./snippets) highlighter read the same grouped query as the match, so an excerpt marks whichever alternative the row matched.
+- **`|` is the one portable OR.** `OR` / `or` is a plain word on SQLite and MySQL; only PostgreSQL's `match "all"` syntax reads `or`. Don't mix `|` with PostgreSQL's `or` in one term: PostgreSQL applies `or` among the words outside the groups only, wherever the groups stand, so the mix is easy to misread. Use `|` alone.
+- **No integer match.** Integer members match only a term that is a whole number, so a term with `|` takes no integer branch (`180|181` matches no number, exact or [prefix](#integer-prefix)).
+- **The fallback reads `|` literally.** The [`@db.column.searchable` fallback](/http/advanced#search-fallback) matches the whole term as written — `a|b` looks for the text `a|b` — as it does `*` and quotes.
+- **In a URL**, send `|` as is or encoded (`%7C`): `?$search=cough|coughing%20dry`.
 
 ## Next Steps
 

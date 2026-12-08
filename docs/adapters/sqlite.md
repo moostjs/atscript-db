@@ -161,7 +161,7 @@ better-sqlite3 binds a JavaScript integer as `REAL`, and FTS5 silently ignores a
 :::
 
 ::: info Search term syntax
-The `$search` text is quoted before it reaches FTS5's `MATCH`, so no input can raise an FTS5 syntax error (`-2946`, `a AND`, `title:x`, `(` are searched as plain text). Words are AND-ed (OR-ed under `@db.index.fulltext.match "any"`); a `"quoted phrase"` stays a phrase; a trailing `*` is a prefix match (`quok*`). FTS5 operators (`AND`, `OR`, `NOT`, `NEAR`, column filters) are not available through `$search`.
+The `$search` text is quoted before it reaches FTS5's `MATCH`, so no input can raise an FTS5 syntax error (`-2946`, `a AND`, `title:x`, `(` are searched as plain text). Words are AND-ed (OR-ed under `@db.index.fulltext.match "any"`); a `"quoted phrase"` stays a phrase; a trailing `*` is a prefix match (`quok*`); `|` joins [alternatives](/search/#alternatives) into one group, `(a OR b)`. FTS5 operators (`AND`, `OR`, `NOT`, `NEAR`, column filters) are not available through `$search`.
 :::
 
 **Language**: `@db.index.fulltext.language "english"` builds the FTS5 table with `tokenize='porter unicode61'`, so `run` finds `running`. FTS5 ships no stemmer for other languages: with any other language words are indexed unstemmed (FTS5's default `unicode61`, which folds case for every script) and schema sync logs a warning — unless [`ftsTokenizers`](#fulltext-tokenizers) gives that language a tokenizer. Changing the language recreates the FTS5 table. See [Language and term matching](/search/#language-and-match).
@@ -228,7 +228,7 @@ const db = createAdapter("./data.db", { ftsPrefix: [2, 3] });
 - Each value is an integer from 1 to 999, with at most 31 values. Order and duplicates do not matter. Anything else is rejected when the adapter is created.
 - The setting is part of the schema: adding, changing or removing it recreates the FTS5 tables on the next schema sync. Without it (or with `[]`) the FTS5 tables have no prefix indexes.
 
-**Integer members** are left out of the FTS5 table (SQLite stores integers in `REAL` columns, so FTS5 would index `29461277.0` and a term `0` would match every row). They are matched by exact number instead: `(rowid IN (SELECT rowid FROM <fts> WHERE <fts> MATCH ?) OR "ref_no" = ?)`, which SQLite serves from the FTS5 lookup and the member's btree. A text-only search keeps the JOIN form. An index of integer members only creates no FTS5 table. Schema sync compares an existing FTS5 table's columns with the index's text members and recreates it on drift. See [Text Search — Integer fields](/search/#integer-fields-exact-number-match).
+**Integer members** are left out of the FTS5 table (SQLite stores integers in `REAL` columns, so FTS5 would index `29461277.0` and a term `0` would match every row). They are matched by number instead: `(rowid IN (SELECT rowid FROM <fts> WHERE <fts> MATCH ?) OR "ref_no" = ?)`, which SQLite serves from the FTS5 lookup and the member's btree; a [`'prefix'`](/search/#integer-prefix) member adds `"code" BETWEEN ? AND ?` per range instead of the equality. A text-only search keeps the JOIN form. An index of integer members only creates no FTS5 table. Schema sync compares an existing FTS5 table's columns with the index's text members and recreates it on drift. See [Text Search — Integer fields](/search/#integer-fields).
 
 `$regex` on an integer column compares the number's decimal text (`CAST(CAST(col AS INTEGER) AS TEXT) LIKE …`; the inner cast is needed because the column stores a `REAL`).
 

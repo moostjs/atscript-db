@@ -39,7 +39,7 @@ GET /articles/pages?$search=cough&$snippet=body:32&$page=1&$size=20
 | `"body:32"`   | the excerpt of `body`, 32 words (a whole number, 1–64) |
 | `"meta.lead"` | a nested field, by its dotted path                     |
 
-The field must be a **text member of the fulltext index the search uses**: the one `$index` names, or the default one (see [Targeting a Specific Index](./#target-an-index)). A field of another index, an [integer member](./#integer-fields-exact-number-match), an `@db.encrypted` field or a field of no index is refused. To get an excerpt of a field of another index, search that index with `$index`.
+The field must be a **text member of the fulltext index the search uses**: the one `$index` names, or the default one (see [Targeting a Specific Index](./#target-an-index)). A field of another index, an [integer member](./#integer-fields), an `@db.encrypted` field or a field of no index is refused. To get an excerpt of a field of another index, search that index with `$index`.
 
 `$snippet` applies to the rows of a text search: `search()`, `searchWithCount()`, and `/query` / `/pages` with `$search`.
 
@@ -47,15 +47,15 @@ The field must be a **text member of the fulltext index the search uses**: the o
 
 Each returned row carries `$snippet`, an array of parts (`TDbSnippetPart`, exported by `@atscript/db` and `@atscript/db-client`): `{ text }` for plain text, `{ text, hit: true }` for a matched word.
 
-| #   | Rule                                                                                                                                                                                                                                                                                 |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | The **database** decides what a hit is: its tokenizer, stemming and language. On a `russian` index on PostgreSQL, a search for `простуда` marks `простуды`.                                                                                                                          |
-| 2   | The excerpt is a stretch of `size` words around the hits: the one that holds the most of them, with some text on each side. SQLite prefers a stretch that starts at a sentence, so its choice can differ from the other engines'. A text of `size` words or fewer is returned whole. |
-| 3   | The parts hold the stored text as is, markup included, with nothing added but the `…` of rule 4. Render them as text.                                                                                                                                                                |
-| 4   | An excerpt cut from the text **begins** with a plain part starting with `…` (a part of its own, `{ text: "…" }`, when the excerpt starts at a hit) and **ends** with a plain part ending with `…`. Sentence punctuation at the cut gives way to the `…`.                             |
-| 5   | An excerpt that is the whole text has no `…`; whitespace at its ends is dropped.                                                                                                                                                                                                     |
-| 6   | `[]` when the field holds no match: it is empty or `null`, or the row matched through another field of the index, or by an integer member's exact number.                                                                                                                            |
-| 7   | Only the returned rows (after `$skip` / `$limit`) get an excerpt.                                                                                                                                                                                                                    |
+| #   | Rule                                                                                                                                                                                                                                                                                                            |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | The **database** decides what a hit is: its tokenizer, stemming and language. On a `russian` index on PostgreSQL, a search for `простуда` marks `простуды`. A term with [`\|` alternatives](./#alternatives) marks the alternatives the row matched: the highlighter reads the same grouped query as the match. |
+| 2   | The excerpt is a stretch of `size` words around the hits: the one that holds the most of them, with some text on each side. SQLite prefers a stretch that starts at a sentence, so its choice can differ from the other engines'. A text of `size` words or fewer is returned whole.                            |
+| 3   | The parts hold the stored text as is, markup included, with nothing added but the `…` of rule 4. Render them as text.                                                                                                                                                                                           |
+| 4   | An excerpt cut from the text **begins** with a plain part starting with `…` (a part of its own, `{ text: "…" }`, when the excerpt starts at a hit) and **ends** with a plain part ending with `…`. Sentence punctuation at the cut gives way to the `…`.                                                        |
+| 5   | An excerpt that is the whole text has no `…`; whitespace at its ends is dropped.                                                                                                                                                                                                                                |
+| 6   | `[]` when the field holds no match: it is empty or `null`, or the row matched through another field of the index, or by an integer member (its exact number or a prefix range).                                                                                                                                 |
+| 7   | Only the returned rows (after `$skip` / `$limit`) get an excerpt.                                                                                                                                                                                                                                               |
 
 ## Rendering the parts
 
@@ -118,7 +118,7 @@ An excerpt is text of the field, so the HTTP controllers serve one only for a fi
 - **Do** leave a long field out of `$select` and ask for its `$snippet`: the excerpt does not need the field in the response.
 - **Do** search the index that holds the field (`$index`) when the table has several.
 - **Don't** render the parts with `v-html` / `innerHTML` (a stored `<script>` would run); interpolate `text`.
-- **Don't** expect an excerpt on a row matched through another field or by an exact number: it is `[]`, so show your own fallback text there.
+- **Don't** expect an excerpt on a row matched through another field or by an integer member: it is `[]`, so show your own fallback text there.
 - **Don't** build excerpts in JavaScript on the engines without a highlighter: they would mark the words as typed, not the words the engine matched (stems, other forms).
 
 ## Next Steps

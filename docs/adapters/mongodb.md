@@ -440,9 +440,9 @@ const results = await articles.search("mongodb tutorial");
 
 MongoDB keeps **one** text index per collection, so a table may declare only one `@db.index.fulltext` name with text (string) members: a second one throws when the table metadata is built. Extra fulltext names that hold only integer members are fine and are addressable with `$index=<name>`.
 
-The term is handed to `$text`, so MongoDB's operators apply natively: a plain list of words matches **any** of them, `"a phrase"` matches the phrase, and `-word` excludes a word (a term made only of negations matches nothing). Results are ranked by `textScore`, which is not returned: a row carries no score field. With `$rank: false` no score is computed and rows come in `$sort`, else `_id`, order — see [Unranked search](/search/#unranked).
+The term is handed to `$text`, so MongoDB's operators apply natively: a plain list of words matches **any** of them, `"a phrase"` matches the phrase, and `-word` excludes a word (a term made only of negations matches nothing). The `|` of [alternatives](/search/#alternatives) separates words like a space, since `$text` ORs them anyway. Results are ranked by `textScore`, which is not returned: a row carries no score field. With `$rank: false` no score is computed and rows come in `$sort`, else `_id`, order — see [Unranked search](/search/#unranked).
 
-`@db.index.fulltext.language` sets the text index's `default_language` (`english` when unset; `none` turns stemming and stop words off); changing it rebuilds the index on the next schema sync. The adapter sets no `language_override`; for documents in several languages see [Several languages](/search/#several-languages). `@db.index.fulltext.match "all"` splits each word on punctuation (`e-mail` → `e`, `mail`) and turns every piece into a phrase, so every word is required — phrases match as written, without stemming. See [Language and term matching](/search/#language-and-match).
+`@db.index.fulltext.language` sets the text index's `default_language` (`english` when unset; `none` turns stemming and stop words off); changing it rebuilds the index on the next schema sync. The adapter sets no `language_override`; for documents in several languages see [Several languages](/search/#several-languages). `@db.index.fulltext.match "all"` splits each word on punctuation (`e-mail` → `e`, `mail`) and turns every piece into a phrase, so every word is required — phrases match as written, without stemming. A `|` group of two or more alternatives cannot be expressed there (`$text` has no OR among its required words): the search is refused with `NOT_SUPPORTED` (HTTP 400). See [Language and term matching](/search/#language-and-match).
 
 **Integer members** are not part of the text index (it ignores numbers); the text index and its weights cover the string members only. When the whole search term is a whole number the stage becomes
 
@@ -454,9 +454,9 @@ The term is handed to `$text`, so MongoDB's operators apply natively: a plain li
 }
 ```
 
-MongoDB requires **every** `$or` branch next to `$text` to be index-backed (otherwise error 291), so an integer member must be [index-backed](/search/#integer-fields-exact-number-match) — schema validation enforces it. The `$type` guard lets an **optional** unique member's partial index (`{ f: { $type: "number" } }`) serve the equality. Without a `$sort`, the rows matched by exact number come first, then the text hits by score, as on the SQL adapters. An index of integer members only has no text index; a term that is not a whole number then matches nothing.
+A [`'prefix'`](/search/#integer-prefix) member takes one range branch per prefix range instead of the equality (`{ code: { $gte: 18000, $lte: 18099, $type: "number" } }`). MongoDB requires **every** `$or` branch next to `$text` to be index-backed (otherwise error 291), so an integer member must be [index-backed](/search/#integer-fields) — schema validation enforces it. The `$type` guard lets an **optional** unique member's partial index (`{ f: { $type: "number" } }`) serve the equality or range. Without a `$sort`, the rows matched by number come first, then the text hits by score, as on the SQL adapters. An index of integer members only has no text index; a term that gives no member a match then matches nothing.
 
-<a id="integer-member-in-array"></a>An integer member **inside an array of objects** (`items.refNo`, backed by an index whose first field is `items.refNo`) is accepted on MongoDB; the SQL adapters refuse that schema. A whole-number term matches a document when any item of the array holds the number. Such a document is **not** part of the exact-number group: without a `$sort` it is ordered by its text score like any text hit, and a document matched only through the array comes after all text hits, in `_id` order. Keep the number in a top-level or nested-object field when exact matches must come first, or pass a `$sort`.
+<a id="integer-member-in-array"></a>An integer member **inside an array of objects** (`items.refNo`, backed by an index whose first field is `items.refNo`) is accepted on MongoDB (exact number only: `'prefix'` is refused inside an array); the SQL adapters refuse that schema. A whole-number term matches a document when any item of the array holds the number. Such a document is **not** part of the exact-number group: without a `$sort` it is ordered by its text score like any text hit, and a document matched only through the array comes after all text hits, in `_id` order. Keep the number in a top-level or nested-object field when exact matches must come first, or pass a `$sort`.
 
 `$regex` on an integer field renders `$expr` / `$regexMatch` over `$toString` of `$convert`ed long (so `10^16` prints as `10000000000000000`, not `1e+16`).
 
@@ -468,7 +468,7 @@ Atlas Search brings full-text search powered by **Apache Lucene** to your MongoD
 
 ### Integer members in Atlas
 
-An integer member of an `@db.index.fulltext` is searched with an Atlas `equals` clause OR'd (compound `should`, `minimumShouldMatch: 1`) with the text clause when the whole term is a whole number. A static `@db.mongo.search.static` index gets a `{ type: "number" }` mapping for every integer member automatically (schema sync updates the index once); a dynamic index already indexes numbers.
+An integer member of an `@db.index.fulltext` is searched with an Atlas `equals` clause — a [`'prefix'`](/search/#integer-prefix) member with one `range` clause (`gte` / `lte`) per range — OR'd (compound `should`, `minimumShouldMatch: 1`) with the text clause when the whole term is a whole number. Atlas keeps its own score order: integer hits are not moved first. A static `@db.mongo.search.static` index gets a `{ type: "number" }` mapping for every integer member automatically (schema sync updates the index once); a dynamic index already indexes numbers.
 
 ### Dynamic Atlas Search
 
@@ -653,6 +653,8 @@ const { data, count } = await table.searchWithCount("query", {
 // Target a specific named index
 const results = await table.search("query", {}, "product_search");
 ```
+
+Atlas word queries OR their words, so the `|` of [alternatives](/search/#alternatives) separates words there like a space.
 
 `searchWithCount` on an Atlas Search index with **no filter** reads the page directly and takes the total from the search metadata (`$searchMeta` with `count: { type: "total" }`), so only the page's documents are fetched. With a filter, a classic text index or a vector index, the rows and the total come from one `$facet` over every match. A plain `findManyWithCount` without relational predicates runs a `find` plus a `countDocuments` (concurrently; one after the other inside a transaction).
 

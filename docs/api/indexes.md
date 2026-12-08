@@ -49,7 +49,7 @@ body?: string
 
 The weight defaults to `1` when omitted; which adapters apply it: [Text Search — Ranking](/search/#ranking). SQLite uses FTS5 virtual tables with auto-managed sync triggers — schema sync creates and maintains them automatically.
 
-A member may also be an **integer** field, matched by exact number instead of by the text index. Rules (index-backing, accepted types, term syntax): [Text Search — Integer fields](/search/#integer-fields-exact-number-match).
+A member may also be an **integer** field, matched by number instead of by the text index — the exact number, or the numbers that start with the term when the field also carries `@db.column.searchable 'prefix'`. Rules (index-backing, accepted types, term syntax): [Text Search — Integer fields](/search/#integer-fields).
 
 ::: tip
 The text language and whether a search needs every term or any term are set on the interface with `@db.index.fulltext.language` and `@db.index.fulltext.match` — see [Language and term matching](/search/#language-and-match).

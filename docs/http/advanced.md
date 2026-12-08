@@ -157,7 +157,24 @@ export interface Ticket {
 }
 ```
 
-A field the request cannot see (`hasField`) never participates, integer or not. For exact whole-number matching use [`@db.index.fulltext`](/search/#integer-fields-exact-number-match) instead; numeric IDs need no `applySearchFallback` override.
+**Prefix match on integers.** `@db.column.searchable 'prefix'` makes an integer field match the values whose decimal text **starts with** the term instead of containing it — `180` finds `18000`–`18099`, not `21800`. The term must be digits only, and the field's `@expect.min` / `@expect.max` cut the ranges, so a fixed-width code is one range. Each range is a `$gte` / `$lte` filter that an index on the field serves — no scan, unlike the substring match. The full rule (sized integers, leading zeros, nullable fields, views): [Text Search — Prefix match](/search/#integer-prefix).
+
+```atscript
+export interface Ticket {
+    @db.column.searchable
+    title: string
+    @db.column.searchable 'prefix'
+    @expect.min 10000
+    @expect.max 39999
+    code: number.int
+}
+```
+
+`$search=180` matches the tickets whose title contains `180` or whose code is `18000`–`18099`; `$search=abc` matches by title only. A term that no field can take (`abc` or `-18` when every searchable field is a `'prefix'` integer) matches **no** row: the term is not ignored, so it never returns every row.
+
+A field the request cannot see (`hasField`) never participates, integer or not. For exact whole-number matching use [`@db.index.fulltext`](/search/#integer-fields) instead; numeric IDs need no `applySearchFallback` override.
+
+**The term is literal.** The fallback reads no search syntax: `*`, quotes and the `|` of [alternatives](/search/#alternatives) are matched as typed — `$search=a|b` looks for the text `a|b`.
 
 `$count` follows the same population as the rows: `GET /query?$search=x&$count=true` counts the native search matches (and a `$vector` search counts its nearest neighbours up to `$limit`), not the whole table.
 
@@ -177,6 +194,8 @@ curl "http://localhost:3000/articles/query?\$search=mongodb+tutorial"
   { "id": 7, "title": "Advanced MongoDB Patterns", "body": "..." }
 ]
 ```
+
+The term follows each engine's [term syntax](/search/#term-syntax-per-engine). `|` joins [alternatives](/search/#alternatives) on every engine — in `$search=cough|coughing+dry`, `cough` and `coughing` are one group of alternatives, combined with `dry` the way words are; send the `|` as is or as `%7C`.
 
 ### Named Search Index
 
