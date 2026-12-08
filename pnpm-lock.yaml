@@ -7,14 +7,14 @@ settings:
 catalogs:
   default:
     '@atscript/core':
-      specifier: ^0.2.43
-      version: 0.2.43
+      specifier: ^0.2.44
+      version: 0.2.44
     '@atscript/typescript':
-      specifier: ^0.2.43
-      version: 0.2.43
+      specifier: ^0.2.44
+      version: 0.2.44
     '@moostjs/event-http':
-      specifier: ^0.7.21
-      version: 0.7.21
+      specifier: ^0.7.22
+      version: 0.7.22
     '@types/node':
       specifier: ^24
       version: 24.12.0
@@ -34,8 +34,8 @@ catalogs:
       specifier: ^0.8.14
       version: 0.8.14
     moost:
-      specifier: ^0.7.21
-      version: 0.7.21
+      specifier: ^0.7.22
+      version: 0.7.22
     sqlite-vec:
       specifier: ^0.1.9
       version: 0.1.9
@@ -43,8 +43,8 @@ catalogs:
       specifier: ^5
       version: 5.9.3
     unplugin-atscript:
-      specifier: ^0.2.43
-      version: 0.2.43
+      specifier: ^0.2.44
+      version: 0.2.44
     vite-plus:
       specifier: latest
       version: 0.1.24
@@ -85,16 +85,16 @@ importers:
     devDependencies:
       '@atscript/core':
         specifier: 'catalog:'
-        version: 0.2.43
+        version: 0.2.44
       '@atscript/typescript':
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
       '@uniqu/core':
         specifier: 'catalog:'
         version: 0.4.2
       unplugin-atscript:
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/typescript@0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/typescript@0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
 
   packages/db-client:
     dependencies:
@@ -107,16 +107,16 @@ importers:
     devDependencies:
       '@atscript/core':
         specifier: 'catalog:'
-        version: 0.2.43
+        version: 0.2.44
       '@atscript/db':
         specifier: workspace:*
         version: link:../db
       '@atscript/typescript':
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
       unplugin-atscript:
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/typescript@0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/typescript@0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
 
   packages/db-memory:
     dependencies:
@@ -126,16 +126,16 @@ importers:
     devDependencies:
       '@atscript/core':
         specifier: 'catalog:'
-        version: 0.2.43
+        version: 0.2.44
       '@atscript/typescript':
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
       '@uniqu/core':
         specifier: 'catalog:'
         version: 0.4.2
       unplugin-atscript:
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/typescript@0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/typescript@0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
 
   packages/db-mongo:
     dependencies:
@@ -145,10 +145,10 @@ importers:
     devDependencies:
       '@atscript/core':
         specifier: 'catalog:'
-        version: 0.2.43
+        version: 0.2.44
       '@atscript/typescript':
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
       '@uniqu/core':
         specifier: 'catalog:'
         version: 0.4.2
@@ -160,7 +160,7 @@ importers:
         version: 10.4.3
       unplugin-atscript:
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/typescript@0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/typescript@0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
 
   packages/db-mysql:
     dependencies:
@@ -173,10 +173,10 @@ importers:
     devDependencies:
       '@atscript/core':
         specifier: 'catalog:'
-        version: 0.2.43
+        version: 0.2.44
       '@atscript/typescript':
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
       '@uniqu/core':
         specifier: 'catalog:'
         version: 0.4.2
@@ -185,7 +185,7 @@ importers:
         version: 3.20.0(@types/node@25.5.0)
       unplugin-atscript:
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/typescript@0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/typescript@0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
 
   packages/db-postgres:
     dependencies:
@@ -198,10 +198,10 @@ importers:
     devDependencies:
       '@atscript/core':
         specifier: 'catalog:'
-        version: 0.2.43
+        version: 0.2.44
       '@atscript/typescript':
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
       '@types/pg':
         specifier: ^8.11.0
         version: 8.20.0
@@ -213,7 +213,7 @@ importers:
         version: 8.20.0
       unplugin-atscript:
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/typescript@0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/typescript@0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
 
   packages/db-sql-tools:
     dependencies:
@@ -226,7 +226,7 @@ importers:
         version: 0.4.2
       unplugin-atscript:
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/typescript@0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/typescript@0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
 
   packages/db-sqlite:
     dependencies:
@@ -239,10 +239,10 @@ importers:
     devDependencies:
       '@atscript/core':
         specifier: 'catalog:'
-        version: 0.2.43
+        version: 0.2.44
       '@atscript/typescript':
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
       '@types/better-sqlite3':
         specifier: ^7.6.13
         version: 7.6.13
@@ -254,7 +254,7 @@ importers:
         version: 12.8.0
       unplugin-atscript:
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/typescript@0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/typescript@0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
     optionalDependencies:
       sqlite-vec:
         specifier: 'catalog:'
@@ -274,16 +274,16 @@ importers:
     devDependencies:
       '@atscript/core':
         specifier: 'catalog:'
-        version: 0.2.43
+        version: 0.2.44
       '@atscript/db-sqlite':
         specifier: workspace:^
         version: link:../db-sqlite
       '@atscript/typescript':
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
       '@moostjs/event-http':
         specifier: 'catalog:'
-        version: 0.7.21(@prostojs/infact@0.6.1)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(moost@0.7.21)(wooks@0.8.14)
+        version: 0.7.22(@prostojs/infact@0.6.1)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(moost@0.7.22)(wooks@0.8.14)
       '@uniqu/core':
         specifier: 'catalog:'
         version: 0.4.2
@@ -301,21 +301,21 @@ importers:
         version: 12.8.0
       moost:
         specifier: 'catalog:'
-        version: 0.7.21
+        version: 0.7.22
       unplugin-atscript:
         specifier: 'catalog:'
-        version: 0.2.43(@atscript/core@0.2.43)(@atscript/typescript@0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
+        version: 0.2.44(@atscript/core@0.2.44)(@atscript/typescript@0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
 
 packages:
 
-  '@atscript/core@0.2.43':
-    resolution: {integrity: sha512-H+oROcvVlI7LcyvqKga9jTxpWJSot2D2Y4KjZ3yWX+SHS5yk5pgNxUnKshEfwDYN4XVvcd3uu3VH9ieIqg+w7Q==}
+  '@atscript/core@0.2.44':
+    resolution: {integrity: sha512-mXpBHQ7LQWs36oCV/NQFIh2AuWmOfwHX5Swmjg13o1gFNVanAcbFuCQrQ6FnvXq/poB1wKEzr5wqMES9H1m3Lw==}
 
-  '@atscript/typescript@0.2.43':
-    resolution: {integrity: sha512-fKdCsFrnnsAOAhqULAQuUEcj07YmSHZKk1+bte/6fMIhOZoaLAAe79b5Gnexdnoah5adtewn9hx5KCpv7jGsEQ==}
+  '@atscript/typescript@0.2.44':
+    resolution: {integrity: sha512-umZ10gsAFlm7ceE9FkSNFIPDWAuMyJE1TJvb05WVND8eK7dCHomFlK3PSSW+AMy7zLMeVoElqQpLninLBS96Bg==}
     hasBin: true
     peerDependencies:
-      '@atscript/core': ^0.2.43
+      '@atscript/core': ^0.2.44
       '@atscript/db': workspace:*
     peerDependenciesMeta:
       '@atscript/db':
@@ -540,19 +540,19 @@ packages:
   '@mongodb-js/saslprep@1.4.6':
     resolution: {integrity: sha512-y+x3H1xBZd38n10NZF/rEBlvDOOMQ6LKUTHqr8R9VkJ+mmQOYtJFxIlkkK8fZrtOiL6VixbOBWMbZGBdal3Z1g==}
 
-  '@moostjs/event-cli@0.7.21':
-    resolution: {integrity: sha512-Vuk8oQPo/Ltg50EADIsV2yZxmAHm615it+gEbpJbwWzHEKgybAWdyLzYsmaZQjuT5qyIB83sSHuAl3/9OZWeEQ==}
+  '@moostjs/event-cli@0.7.22':
+    resolution: {integrity: sha512-u7eY/w7Lt0zyZsgjj/qRrfoYFrYeEhgj4VfHHJWranAOroVVMZHoWyNLPdBaj9tzMeKIII2YgVEyV5LXhtJ5Bg==}
     peerDependencies:
       '@wooksjs/event-core': ^0.8.14
-      moost: ^0.7.21
+      moost: ^0.7.22
       wooks: ^0.8.14
 
-  '@moostjs/event-http@0.7.21':
-    resolution: {integrity: sha512-iuSufUorA8oMfxhn5kJ5Xh/b70IlVwxnHei7ozTNH5S6oCpaCVVFIDFGfbJi8QDOXmweuRxAVfJ0LXTsMjEz9Q==}
+  '@moostjs/event-http@0.7.22':
+    resolution: {integrity: sha512-zJ1uwAhvd37HZ2TXsGTZmXAi5YQDLN8Gwut1FSOn2nOZz6C16BD7GJniYVZ/tRHk1CxJJZVqzav87HQLUQkwVQ==}
     peerDependencies:
       '@prostojs/infact': ^0.6.1
       '@wooksjs/event-core': ^0.8.14
-      moost: ^0.7.21
+      moost: ^0.7.22
 
   '@napi-rs/wasm-runtime@1.1.1':
     resolution: {integrity: sha512-p64ah1M1ld8xjWv3qbvFwHiFVWrq1yFvV4f7w+mzaqiR4IlSgkqhcRdHwsGgomwzBH51sRY4NEowLxnaBjcW/A==}
@@ -2031,8 +2031,8 @@ packages:
       socks:
         optional: true
 
-  moost@0.7.21:
-    resolution: {integrity: sha512-0+SIz24JBNb6Cqz60JoKTNIeqt3JWu1QvdoQdoO+ijs4KgQEYGedvj4+AAvIsCoNyuoLfhVI1btP59XNC700Cg==}
+  moost@0.7.22:
+    resolution: {integrity: sha512-qpKkNb65WrngbNbu+YCyqdz/mFpu9htwAxSvD3MPmSsxlY02TMLxPdoHUmd2mNEnaEwD3Iq0ls9mksmZ4J8o4A==}
 
   mrmime@2.0.1:
     resolution: {integrity: sha512-Y3wQdFg2Va6etvQ5I82yUhGdsKrcYox6p7FfL1LbK2J4V01F9TGlepTIhnK24t7koZibmg82KGglhA1XK5IsLQ==}
@@ -2422,11 +2422,11 @@ packages:
   unist-util-visit@5.1.0:
     resolution: {integrity: sha512-m+vIdyeCOpdr/QeQCu2EzxX/ohgS8KbnPDgFni4dQsfSCtpz8UqDyY5GjRru8PDKuYn7Fq19j1CQ+nJSsGKOzg==}
 
-  unplugin-atscript@0.2.43:
-    resolution: {integrity: sha512-EBPyoBU7DP8LlVFdZR89o3l2lxAOB1QCx/E8HUpqpDyaAfyWeq6cdSWwlhpY0BBcqQ9YBW/28VlFGLH8k+nCrA==}
+  unplugin-atscript@0.2.44:
+    resolution: {integrity: sha512-Q3OG5Vuy1YoghDdQz3RcO0S1lJ0qbMU11jHLVVcsnUPxJn6vVw9k6RL2l6fIoE0xGJSnkqPHh2W2xOmNJvoaFQ==}
     peerDependencies:
-      '@atscript/core': ^0.2.43
-      '@atscript/typescript': ^0.2.43
+      '@atscript/core': ^0.2.44
+      '@atscript/typescript': ^0.2.44
 
   unplugin@2.3.11:
     resolution: {integrity: sha512-5uKD0nqiYVzlmCRs01Fhs2BdkEgBS3SAVP6ndrBsuK42iC2+JHyxM05Rm9G8+5mkmRtzMZGY8Ct5+mliZxU/Ww==}
@@ -2557,7 +2557,7 @@ packages:
 
 snapshots:
 
-  '@atscript/core@0.2.43':
+  '@atscript/core@0.2.44':
     dependencies:
       '@prostojs/parser': 0.6.0
       defu: 6.1.7
@@ -2565,11 +2565,11 @@ snapshots:
       minimatch: 11.0.10
       rolldown: 1.0.0-rc.4
 
-  '@atscript/typescript@0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)':
+  '@atscript/typescript@0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)':
     dependencies:
-      '@atscript/core': 0.2.43
-      '@moostjs/event-cli': 0.7.21(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(moost@0.7.21)(wooks@0.8.14)
-      moost: 0.7.21
+      '@atscript/core': 0.2.44
+      '@moostjs/event-cli': 0.7.22(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(moost@0.7.22)(wooks@0.8.14)
+      moost: 0.7.22
     optionalDependencies:
       '@atscript/db': link:packages/db
     transitivePeerDependencies:
@@ -2722,23 +2722,23 @@ snapshots:
     dependencies:
       sparse-bitfield: 3.0.3
 
-  '@moostjs/event-cli@0.7.21(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(moost@0.7.21)(wooks@0.8.14)':
+  '@moostjs/event-cli@0.7.22(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(moost@0.7.22)(wooks@0.8.14)':
     dependencies:
       '@wooksjs/event-cli': 0.8.14(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
       '@wooksjs/event-core': 0.8.14
-      moost: 0.7.21
+      moost: 0.7.22
       wooks: 0.8.14
     transitivePeerDependencies:
       - '@prostojs/logger'
       - '@prostojs/router'
 
-  '@moostjs/event-http@0.7.21(@prostojs/infact@0.6.1)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(moost@0.7.21)(wooks@0.8.14)':
+  '@moostjs/event-http@0.7.22(@prostojs/infact@0.6.1)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(moost@0.7.22)(wooks@0.8.14)':
     dependencies:
       '@prostojs/infact': 0.6.1
       '@wooksjs/event-core': 0.8.14
       '@wooksjs/event-http': 0.8.14(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
       '@wooksjs/http-body': 0.8.14(@wooksjs/event-core@0.8.14)(@wooksjs/event-http@0.8.14(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14))
-      moost: 0.7.21
+      moost: 0.7.22
     transitivePeerDependencies:
       - '@prostojs/logger'
       - '@prostojs/router'
@@ -3798,7 +3798,7 @@ snapshots:
       bson: 6.10.4
       mongodb-connection-string-url: 3.0.2
 
-  moost@0.7.21:
+  moost@0.7.22:
     dependencies:
       '@prostojs/infact': 0.6.1
       '@prostojs/logger': 0.4.3
@@ -4305,10 +4305,10 @@ snapshots:
       unist-util-is: 6.0.1
       unist-util-visit-parents: 6.0.2
 
-  unplugin-atscript@0.2.43(@atscript/core@0.2.43)(@atscript/typescript@0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)):
+  unplugin-atscript@0.2.44(@atscript/core@0.2.44)(@atscript/typescript@0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)):
     dependencies:
-      '@atscript/core': 0.2.43
-      '@atscript/typescript': 0.2.43(@atscript/core@0.2.43)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
+      '@atscript/core': 0.2.44
+      '@atscript/typescript': 0.2.44(@atscript/core@0.2.44)(@atscript/db@packages+db)(@prostojs/logger@0.4.3)(@prostojs/router@0.3.7)(@wooksjs/event-core@0.8.14)(wooks@0.8.14)
       unplugin: 2.3.11
 
   unplugin@2.3.11:
