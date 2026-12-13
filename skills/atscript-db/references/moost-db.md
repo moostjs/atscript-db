@@ -144,6 +144,8 @@ No DB connection or import-order dance — see [testing.md](testing.md).
 
 `ViewController` is an alias for `ReadableController` — same behaviour, different label.
 
+**Serving only some operations:** override the handler methods to drop with `@Inherit(false)` and NO route decorator — moost binds no route (→ 404; the body never runs) — and drop their keys from `/meta.crud` by overriding `buildCrud()`. E.g. no hard delete / replace: `@Inherit(false) override async remove(): Promise<never> { throw new Error("not routed") }`, same for `removeComposite` and `replace`, plus `protected override buildCrud() { const { remove: _r, replace: _p, ...crud } = super.buildCrud(); return crud }`. Handler methods per op: `DB_CRUD_HANDLERS` (§ Meta endpoint shape). Class-level guards / interceptors still apply to the remaining routes; works the same on ARBAC subclasses.
+
 ## `@db.http.path` resolution
 
 - If an author writes `@db.http.path '/authors'`, `TableController` / `ReadableController` uses that as the controller prefix when no explicit `prefix` arg is passed.
@@ -452,7 +454,7 @@ Every `DbError` answered 5xx is logged (topic `moost-db`; 503 as warn, others er
 
 `AsReadableController`, `AsValueHelpController`, and `AsJsonValueHelpController` back non-DB `@db.rel.FK` sources (enums, static lists, JSON documents) so forms can resolve picker URLs from `@db.http.path` regardless of whether the target is a table.
 
-- Field-side binding: `@db.rel.FK` (constraint) OR `@ui.valueHelp Target, 'field', <static filter>` (atscript-ui — no FK, no DDL; `/meta` carries `{ target: { id, metadata: { "db.http.path" } }, field, filter }`; the app publishes the path for the dictionary's controller (`canonical` if mounted more than once), the dictionary `.as` need not declare it). `@ui.valueHelp.distinct` on a column = distinct stored values via `$groupBy=f&$select=f`, offered only when `fields[f].filterable ∧ groupable`.
+- Field-side binding: `@db.rel.FK` (constraint; on a `@db.table` its target must be a `@db.table` field) OR `@ui.valueHelp Target, 'field', <static filter>` (atscript-ui — no FK, no DDL; `/meta` carries `{ target: { id, metadata: { "db.http.path" } }, field, filter }`; the app publishes the path for the dictionary's controller (`canonical` if mounted more than once), the dictionary `.as` need not declare it). BOTH on one field = constraint to the TABLE + picker from a VIEW over it: `@db.rel.FK @db.rel.onDelete 'restrict' @ui.valueHelp CustomerDict, 'id' customerId: Customer.id` (the binding wins for picker / label / `/meta`; a blocked delete → 409 `FK_RESTRICT`). `@ui.valueHelp.distinct` on a column = distinct stored values via `$groupBy=f&$select=f`, offered only when `fields[f].filterable ∧ groupable`.
 - `AsValueHelpController` — **abstract**. `query()` and `getOne()` are abstract; subclass must implement them (`as-value-help.controller.ts:105,111`).
 - `AsJsonValueHelpController` — **the only concrete subclass shipped**. `new AsJsonValueHelpController(Type, rows, app)` — holds a static in-memory row set and serves `/query` `/pages` `/one` `/meta` over it. Filter/sort/projection delegate to the shared `@atscript/db-memory` engine (see § query engine below).
 

@@ -659,6 +659,40 @@ curl -X DELETE "http://localhost:3000/task-tags/?taskId=1&tagId=2"
 { "deletedCount": 1 }
 ```
 
+## Serving only some operations {#serving-some-operations}
+
+A table controller serves every CRUD route. To leave some out, for example on a table whose rows are never hard-deleted or replaced through the generic routes, override their handler methods with `@Inherit(false)` and no route decorator: moost binds no route for them. Override `buildCrud()` to drop their keys from the `/meta` `crud` map:
+
+```typescript
+import { Inherit } from "moost";
+import { AsDbController, TableController } from "@atscript/moost-db";
+
+@TableController(usersTable)
+export class UserController extends AsDbController<typeof User> {
+  // DELETE /:id, DELETE /?… and PUT / are not routed
+  @Inherit(false)
+  override async remove(): Promise<never> {
+    throw new Error("not routed");
+  }
+  @Inherit(false)
+  override async removeComposite(): Promise<never> {
+    throw new Error("not routed");
+  }
+  @Inherit(false)
+  override async replace(): Promise<never> {
+    throw new Error("not routed");
+  }
+
+  // /meta advertises query, pages, one, insert and update
+  protected override buildCrud() {
+    const { remove: _remove, replace: _replace, ...crud } = super.buildCrud();
+    return crud;
+  }
+}
+```
+
+A request to a dropped route answers `404`; the overriding bodies never run. `remove` has two handler methods, `remove` and `removeComposite`; see [Handler methods per op](./permissions#crud-handlers) for every operation. Class-level guards and interceptors still apply to the routes that remain.
+
 ## Error Handling
 
 The controller automatically transforms errors into appropriate HTTP responses:
