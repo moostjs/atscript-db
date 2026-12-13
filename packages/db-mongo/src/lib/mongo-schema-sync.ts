@@ -44,6 +44,7 @@ export interface TMongoSchemaSyncHost {
         type: string;
         fields: ReadonlyArray<{
           name: string;
+          sort: "asc" | "desc";
           weight?: number;
           optional?: boolean;
           designType?: string;
@@ -548,7 +549,7 @@ export async function syncIndexesImpl(
 
   // Convert generic table indexes to MongoDB format
   for (const [key, index] of host._table.indexes.entries()) {
-    const fields: Record<string, 1 | "text" | "2dsphere"> = {};
+    const fields: TPlainIndex["fields"] = {};
     const weights: Record<string, number> = {};
     let mongoType: TPlainIndex["type"];
     if (index.type === "fulltext") {
@@ -573,8 +574,10 @@ export async function syncIndexesImpl(
       }
     } else {
       mongoType = index.type as "plain" | "unique";
+      // The field's declared direction (`@db.index.plain 'name', 'desc'`): it
+      // decides which mixed-direction compound sorts the index serves.
       for (const f of index.fields) {
-        fields[f.name] = 1;
+        fields[f.name] = f.sort === "desc" ? -1 : 1;
       }
     }
     // A unique index on optional field(s) becomes a *partial* unique index so

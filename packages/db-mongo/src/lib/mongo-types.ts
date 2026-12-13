@@ -29,7 +29,7 @@ export interface TPlainIndex {
   key: string;
   name: string;
   type: "plain" | "unique" | "text" | "2dsphere";
-  fields: Record<string, 1 | "text" | "2dsphere">;
+  fields: Record<string, 1 | -1 | "text" | "2dsphere">;
   weights: Record<string, number>;
   /**
    * For "present-only" unique indexes on optional fields: a MongoDB
