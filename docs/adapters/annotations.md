@@ -385,7 +385,7 @@ interface Task {
 
 `@db.rel.FK` serves two purposes depending on the host interface:
 
-- On a `@db.table` interface it drives **DB-relation semantics** — the relation loader pairs it with `@db.rel.to` / `@db.rel.from`, it participates in `@db.rel.via` junction resolution, and the integrity layer validates it at write time.
+- On a `@db.table` interface it is a **constraint** and drives DB-relation semantics — the relation loader pairs it with `@db.rel.to` / `@db.rel.from`, it participates in `@db.rel.via` junction resolution, and the integrity layer validates it at write time. Its target must be a field of a `@db.table`: a view's or a plain interface's field is a compile error. To pick values from a view over the table, see [A constraint with a view's picker](./value-help#fk-with-view-picker).
 - On any other interface (value-help dictionaries, WF forms, plain interfaces) it acts purely as the **value-help indicator**: the client-side picker resolver reads `@db.rel.FK` to decide which fields render a value-help picker, and the URL for the picker comes from the target's `@db.http.path`.
 
 The same annotation covers both cases — authors don't need a separate marker for value-help. All other validation rules still apply (the target must be a chain reference to a `@meta.id` or `@db.index.unique` field).

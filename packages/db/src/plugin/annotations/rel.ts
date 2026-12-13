@@ -31,6 +31,7 @@ import {
   findFKFieldsPointingTo,
   fkChainRef,
   forEachFieldRef,
+  isAliasDecl,
   validateQueryScope,
   validateRefArgument,
 } from "../../shared/validation-utils";
@@ -75,6 +76,31 @@ function compositeFkMessage(target: string): string {
   return `@db.rel.FK target '${target}' is one column of a composite primary key — a foreign key must reference a unique column; for value help without a constraint use @ui.valueHelp`;
 }
 
+/** The message of a table's foreign key to a view's or plain interface's field (X3). */
+function nonTableFkMessage(target: string): string {
+  return `@db.rel.FK target '${target}' is not a field of a @db.table — a table's foreign key must reference a table; for value help from a view or dictionary use @ui.valueHelp`;
+}
+
+/** A foreign key's target: its type's document and fields, and the field named. */
+interface TFkTarget {
+  doc: AtscriptDoc;
+  fields: ReadonlyMap<string, SemanticNode>;
+  prop: SemanticNode;
+}
+
+/**
+ * X3: whether foreign key `ref` (`Customer.id`) names a table's field — its
+ * type carries `@db.table` as the runtime reads it: declared, written by a
+ * mutating `annotate` block, or from the table an `annotate … as` copy or a
+ * plain `type` stands for. A `@db.alias` names a source but is no table.
+ */
+function targetsTable(ref: SemanticRefNode, doc: AtscriptDoc): boolean {
+  const declared = doc.resolveRefOwner(ref)?.node;
+  if (declared && isAliasDecl(declared)) return false;
+  const unwound = doc.refOrigin(ref).unwindType(ref.id!);
+  return !!unwound?.doc.declarationAnnotations(unwound.def)?.some((a) => a.name === "db.table");
+}
+
 /**
  * The field a foreign key `ref` (`User.id`) names and the fields of its type
  * (inherited ones included), resolved where the reference is written — an
@@ -82,11 +108,7 @@ function compositeFkMessage(target: string): string {
  * (the `@db.rel.FK`), a key of the table its own block writes into is read
  * as the block lands it ({@link landedDeclaration}).
  */
-function fkTarget(
-  ref: SemanticRefNode,
-  doc: AtscriptDoc,
-  token?: Token,
-): { doc: AtscriptDoc; fields: ReadonlyMap<string, SemanticNode>; prop: SemanticNode } | undefined {
+function fkTarget(ref: SemanticRefNode, doc: AtscriptDoc, token?: Token): TFkTarget | undefined {
   const unwound = doc.refOrigin(ref).unwindType(ref.id!);
   const def = unwound && token ? landedDeclaration(token, doc, unwound.def) : unwound?.def;
   if (!unwound || !(isInterface(def) || isStructure(def)) || ref.chain.length === 0) {
@@ -98,11 +120,11 @@ function fkTarget(
 }
 
 /**
- * X2b for the foreign keys `@db.table` interface `owner` inherits: a column
- * its own `@db.rel.FK` checked over the fields of the type declaring it (a
- * base that is no table, or a table of its own) is a constraint of THIS
- * table too, so it is checked over this table's fields — reported on the
- * table's `@db.table`.
+ * X3 and X2b for the foreign keys `@db.table` interface `owner` inherits. Each
+ * one's own `@db.rel.FK` was checked on the type declaring it (a base that is
+ * no table, or a table of its own), but it is a constraint of THIS table too:
+ * its target must be a table, and the key it covers is checked over this
+ * table's fields. Reported on the table's `@db.table`.
  */
 export function inheritedForeignKeyProblems(
   owner: SemanticNode,
@@ -118,14 +140,13 @@ export function inheritedForeignKeyProblems(
     const target = ref && fkTarget(ref, doc);
     if (!ref || !target) continue;
     const alias = getAnnotationAlias(prop, "db.rel.FK");
-    if (!compositeFkCovered(fields!, alias, ref.id!, target.fields, target.prop)) {
-      const path = `${ref.id}.${ref.chain.map((c) => c.text).join(".")}`;
-      errors.push({
-        message: `Inherited field "${name}": ${compositeFkMessage(path)}`,
-        severity: 1,
-        range,
-      });
+    const toTable = targetsTable(ref, doc);
+    if (toTable && compositeFkCovered(fields!, alias, ref.id!, target.fields, target.prop)) {
+      continue;
     }
+    const path = `${ref.id}.${ref.chain.map((c) => c.text).join(".")}`;
+    const problem = toTable ? compositeFkMessage(path) : nonTableFkMessage(path);
+    errors.push({ message: `Inherited field "${name}": ${problem}`, severity: 1, range });
   }
   return errors;
 }
@@ -138,8 +159,10 @@ export const dbRelAnnotations: TAnnotationsTree = {
           "reference type (e.g., `User.id`) whose target is a primary key (`@meta.id`) " +
           "or unique (`@db.index.unique`) field.\n\n" +
           "**Dual role:**\n" +
-          "- On a `@db.table` interface, `@db.rel.FK` additionally drives DB-relation semantics — " +
-          "  relation loading with `@db.rel.to` / `@db.rel.from`, junction pairing with `@db.rel.via`, etc.\n" +
+          "- On a `@db.table` interface, `@db.rel.FK` is a real constraint and drives DB-relation semantics — " +
+          "  relation loading with `@db.rel.to` / `@db.rel.from`, junction pairing with `@db.rel.via`, etc. " +
+          "  Its target must be a field of a `@db.table`; to pick values from a view over that table, reference " +
+          "  the table's field and bind the picker with `@ui.valueHelp`.\n" +
           "- On any other interface (value-help sources, WF forms, plain interfaces), `@db.rel.FK` " +
           "  acts purely as the value-help indicator: the client-side picker resolver uses it to " +
           "  decide which fields render a value-help picker. The target's `@db.http.path` (published " +
@@ -201,11 +224,19 @@ export const dbRelAnnotations: TAnnotationsTree = {
         const refTypeName = ref.id!;
         const targetPath = `${refTypeName}.${ref.chain.map((c) => c.text).join(".")}`;
 
-        // X2: FK target field must be @meta.id or @db.index.unique
-        // F3: FK must resolve to a scalar type
+        const owner = getDbTableOwner(token, doc);
+        const onTable = owner !== undefined && isDbTable(owner);
+
         // (the target's fields include the ones it inherits)
         const target = fkTarget(ref, doc, token);
-        if (target) {
+        // X3: on a @db.table a foreign key is a constraint — its target is a table
+        if (target && onTable && !targetsTable(ref, doc)) {
+          errors.push({
+            message: nonTableFkMessage(targetPath),
+            severity: 1,
+            range: token.range,
+          });
+        } else if (target) {
           const { prop: targetProp, fields: targetFields } = target;
           // X2: Check that target field is @meta.id or @db.index.unique
           if (
@@ -220,11 +251,9 @@ export const dbRelAnnotations: TAnnotationsTree = {
           }
 
           // X2b: on a @db.table, a column of a composite primary key is not unique on its own
-          const owner = getDbTableOwner(token, doc);
           const hostFields = getTypeFields(getParentStruct(token, doc), doc);
           if (
-            owner !== undefined &&
-            isDbTable(owner) &&
+            onTable &&
             hostFields &&
             !compositeFkCovered(hostFields, alias, refTypeName, targetFields, targetProp)
           ) {

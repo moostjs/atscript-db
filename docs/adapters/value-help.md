@@ -120,6 +120,25 @@ export interface TicketOverview {
 
 Arguments: the dictionary interface, the field the picker commits, and an optional static filter (literal comparisons on the dictionary's own fields). The binding creates no foreign key and no DDL; it travels through chain refs and `extends` like a value-domain annotation. The dictionary must be served by a controller (a DB controller or any value-help controller): `/meta` carries the binding as `{ target: { id, metadata: { "db.http.path": … } }, field, filter }`, with the path published for the app. The binding wins over a `@db.rel.FK` on the same field. The server applies the usual row scope and field visibility of the dictionary controller to every picker query; the filter is applied by the client as a forced filter and is not a permission boundary.
 
+### A constraint with a view's picker {#fk-with-view-picker}
+
+A table's foreign key references a table, never a view. When the picker should list a dictionary view over that table (its label, fewer columns, its own row scope), reference the table's field for the constraint and bind the picker to the view on the same field:
+
+```atscript
+@db.table 'orders'
+export interface Order {
+    @meta.id
+    id: number
+
+    @db.rel.FK
+    @db.rel.onDelete 'restrict'
+    @ui.valueHelp CustomerDict, 'id'
+    customerId: Customer.id
+}
+```
+
+The foreign key is a real constraint: deleting a customer that an order still references answers `409` with an `FK_RESTRICT` entry. The picker, the code's label and the `/meta` binding come from `CustomerDict`, because `@ui.valueHelp` wins over the foreign key.
+
 ### Distinct values of a column {#distinct-values}
 
 To offer the values already stored in a column as picker options, mark it `@ui.valueHelp.distinct`. The client then queries the column's own controller with a plain aggregation (`$groupBy=city&$select=city&$sort=city&$limit=…`), so no dictionary is needed. It is offered only when `/meta.fields[path]` has both `filterable: true` and `groupable: true` (`groupable` is present exactly when `$groupBy` on that field passes the gate; on a table declaring `@db.column.dimension`, only dimensions are groupable). A permission overlay that strips the `$groupBy` control removes the offer too.

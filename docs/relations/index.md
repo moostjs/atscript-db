@@ -112,6 +112,8 @@ Both `orderId` and `productId` reference fields on `Order` under the alias `'ord
 
 On a `@db.table`, a `@db.rel.FK` that names only some columns of a composite primary key is a compile error (`@db.rel.FK target 'Order.productId' is one column of a composite primary key — a foreign key must reference a unique column; …`), because a database constraint must reference a unique key. Cover every key column under one alias, or reference a field that is `@db.index.unique` on its own. For value help without a constraint, use [`@ui.valueHelp`](/adapters/value-help#ui-value-help).
 
+For the same reason the target of a `@db.table`'s foreign key must be a field of a `@db.table`: a `@db.view`'s or a plain interface's field is a compile error (`@db.rel.FK target 'CustomerDict.id' is not a field of a @db.table — …`). To keep the constraint and pick from a view, reference the table's field and bind the picker to the view — see [A constraint with a view's picker](/adapters/value-help#fk-with-view-picker).
+
 ## Complete Example
 
 Here is a three-table schema that demonstrates different FK patterns:
