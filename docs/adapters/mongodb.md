@@ -55,7 +55,7 @@ The third argument takes adapter options; `createAdapter(uri, options)` accepts 
 | `viewJoinPruning` | `true`  | `false` reads managed views as stored — see [unused joins are skipped](/views/querying-views#performance-unused-joins-are-skipped) |
 
 ::: tip Optional `mongodb` peer deps
-The `mongodb` driver declares several optional peers (e.g. `aws4` for `MONGODB-AWS`, `kerberos`, `mongodb-client-encryption`) that pnpm won't install for you. If you hit `MongoMissingDependencyError` in production but not locally, see the [mongodb optional dependencies docs](https://www.mongodb.com/docs/drivers/node/current/get-started/installation/) — this is upstream, not an atscript-db concern.
+The `mongodb` driver declares several optional peers (e.g. `@aws-sdk/credential-providers` for `MONGODB-AWS`, `kerberos`, `mongodb-client-encryption`) that pnpm won't install for you. If you hit `MongoMissingDependencyError` in production but not locally, see the [mongodb optional dependencies docs](https://www.mongodb.com/docs/drivers/node/current/get-started/installation/) — this is upstream, not an atscript-db concern.
 :::
 
 Or use the convenience helper:

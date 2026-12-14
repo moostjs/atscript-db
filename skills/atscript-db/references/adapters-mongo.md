@@ -18,7 +18,7 @@ Second `MongoAdapter` arg (the client) is only required for transactions — `se
 
 Third arg = options (`createAdapter(uri, options)` takes the same): `estimatedCount: true | string[]` (collection names) — opt-in: an UNFILTERED `count()` / `findManyWithCount()` total uses `estimatedDocumentCount` (metadata; can drift after an unclean shutdown, includes sharded orphans). Filtered counts, views and counts inside a transaction stay exact. Default: exact.
 
-> The `mongodb` driver has optional peer deps (e.g. `aws4` for `MONGODB-AWS`, `kerberos`, `mongodb-client-encryption`) that pnpm won't install. If you hit `MongoMissingDependencyError` only in prod, see the [mongodb optional dependencies docs](https://www.mongodb.com/docs/drivers/node/current/get-started/installation/) — this is not an atscript-db concern.
+> The `mongodb` driver has optional peer deps (e.g. `@aws-sdk/credential-providers` for `MONGODB-AWS`, `kerberos`, `mongodb-client-encryption`) that pnpm won't install. If you hit `MongoMissingDependencyError` only in prod, see the [mongodb optional dependencies docs](https://www.mongodb.com/docs/drivers/node/current/get-started/installation/) — this is not an atscript-db concern.
 
 ## Register the plugin
 
