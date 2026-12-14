@@ -55,9 +55,6 @@ export class ApplicationIntegrity extends IntegrityStrategy {
       return;
     }
 
-    // Build all FK checks, then run in parallel
-    const checks: Array<() => Promise<void>> = [];
-
     for (const [, fk] of meta.foreignKeys) {
       // Skip FKs that reference the excluded table (e.g. FROM child → parent during pre-validation)
       if (
@@ -121,24 +118,19 @@ export class ApplicationIntegrity extends IntegrityStrategy {
         if (i === 0) firstValues = values;
         filter[fk.targetFields[i]] = values.length === 1 ? values[0] : { $in: values };
       }
-      const expectedCount = firstValues.length;
 
-      checks.push(async () => {
-        const count = await target.count(filter);
-        if (count < expectedCount) {
-          const sample = firstValues.slice(0, 3).join(", ");
-          const suffix = firstValues.length > 3 ? `, ... (${firstValues.length} total)` : "";
-          // One entry per FK field.
-          throw new DbError(
-            "FK_VIOLATION",
-            fkMissingEntries(fk.fields, fk.targetTable, `values: ${sample}${suffix}`),
-          );
-        }
-      });
-    }
-
-    if (checks.length > 0) {
-      await Promise.all(checks.map((fn) => fn()));
+      // One count at a time: on MongoDB the checks run in the write's
+      // transaction, and a session runs one operation at a time.
+      const count = await target.count(filter);
+      if (count < firstValues.length) {
+        const sample = firstValues.slice(0, 3).join(", ");
+        const suffix = firstValues.length > 3 ? `, ... (${firstValues.length} total)` : "";
+        // One entry per FK field.
+        throw new DbError(
+          "FK_VIOLATION",
+          fkMissingEntries(fk.fields, fk.targetTable, `values: ${sample}${suffix}`),
+        );
+      }
     }
   }
 
@@ -258,9 +250,8 @@ export class ApplicationIntegrity extends IntegrityStrategy {
 
     try {
       await cascadeStorage.run({ visited, depth }, async () => {
-        // Pass 1: RESTRICT pre-check — block the delete before any side effects
-        // All restrict checks are read-only counts, safe to run in parallel.
-        const restrictChecks: Array<Promise<void>> = [];
+        // Pass 1: RESTRICT pre-check — block the delete before any side effects.
+        // One count at a time, like the FK checks (see validateForeignKeys).
         for (const target of targets) {
           if (target.fk.onDelete !== "restrict") {
             continue;
@@ -269,22 +260,16 @@ export class ApplicationIntegrity extends IntegrityStrategy {
           if (!childFilter) {
             continue;
           }
-          restrictChecks.push(
-            target.count(childFilter).then((count) => {
-              if (count > 0) {
-                throw new DbError("CONFLICT", [
-                  fkRestrictEntry(tableName, {
-                    referencedBy: target.childTable,
-                    count,
-                    fields: target.fk.fields,
-                  }),
-                ]);
-              }
-            }),
-          );
-        }
-        if (restrictChecks.length > 0) {
-          await Promise.all(restrictChecks);
+          const count = await target.count(childFilter);
+          if (count > 0) {
+            throw new DbError("CONFLICT", [
+              fkRestrictEntry(tableName, {
+                referencedBy: target.childTable,
+                count,
+                fields: target.fk.fields,
+              }),
+            ]);
+          }
         }
 
         // Pass 2: CASCADE / SET NULL — safe to execute now that RESTRICT passed

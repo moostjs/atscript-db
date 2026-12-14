@@ -24,6 +24,8 @@ Includes `MongoPlugin` for `@db.mongo.*` annotations and the `mongo.objectId` pr
 pnpm add @atscript/db-mongo mongodb
 ```
 
+Requires `mongodb` `^7.9.0`.
+
 ## Quick Start
 
 ```typescript

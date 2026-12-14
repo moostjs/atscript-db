@@ -159,6 +159,30 @@ describe("FK Validation", () => {
     );
   });
 
+  it("checks a write's foreign keys one at a time", async () => {
+    let active = 0;
+    let peak = 0;
+    const space = new DbSpace(() => {
+      const adapter = new MockAdapter();
+      adapter.store = sharedStore;
+      const count = adapter.count.bind(adapter);
+      adapter.count = async (query: DbQuery) => {
+        peak = Math.max(peak, ++active);
+        await new Promise((resolve) => setTimeout(resolve));
+        active--;
+        return count(query);
+      };
+      return adapter;
+    });
+    space.getTable(AuthorType);
+    space.getTable(PostType);
+    const comments = space.getTable(CommentType);
+    seedData();
+
+    await comments.insertOne({ body: "Two keys", postId: 10, authorId: 1 });
+    expect(peak).toBe(1);
+  });
+
   // ── Deep insert FK validation (FROM children) ──────────────────────────
 
   it("should reject deep insert when FROM child has invalid FK to third table", async () => {

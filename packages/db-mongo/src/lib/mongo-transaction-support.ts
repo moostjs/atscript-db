@@ -28,7 +28,7 @@ async function probe(client: MongoClient): Promise<boolean> {
   try {
     reply = await admin.command({ hello: 1 });
   } catch (error) {
-    // The driver supports servers from 4.2; 4.2.0–4.2.9 have no `hello`.
+    // The driver supports servers from 4.4; 4.4.0–4.4.1 have no `hello`.
     if (serverErrorCode(error) !== COMMAND_NOT_FOUND) {
       throw error;
     }

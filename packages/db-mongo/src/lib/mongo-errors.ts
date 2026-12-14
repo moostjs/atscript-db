@@ -3,7 +3,7 @@ import { DbError, bucketTimeZoneUnavailable } from "@atscript/db";
 /** Server code for an unrecognized `timezone` in a date expression (verified on MongoDB 7.0 and 8.0). */
 const UNKNOWN_TIME_ZONE = 40485;
 
-/** `CommandNotFound`: e.g. `hello` on a server before 4.2.10. */
+/** `CommandNotFound`: e.g. `hello` on a server before 4.4.2. */
 export const COMMAND_NOT_FOUND = 59;
 
 /**

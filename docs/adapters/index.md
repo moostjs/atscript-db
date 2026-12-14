@@ -41,7 +41,7 @@ Atscript's DB layer is adapter-agnostic. The same `.as` definitions, queries, an
 | Grouped queries              | Yes               | Yes                 | Yes                   | Yes                                              | Yes                                                                                      |
 | Managed views                | Native            | Native              | Native                | Native                                           | [Projection views only](/views/view-types#read-through-on-backends-without-native-views) |
 | Materialized views           | Native            | Plain view          | Plain view            | Plain view                                       | Refused                                                                                  |
-| Calendar buckets             | Yes               | Driver hook         | 4.0+                  | tz tables                                        | Yes                                                                                      |
+| Calendar buckets             | Yes               | Driver hook         | Yes                   | tz tables                                        | Yes                                                                                      |
 | Adapter-specific annotations | `@db.pg.*`        | None                | `@db.mongo.*`         | `@db.mysql.*`                                    | None                                                                                     |
 
 ## Installation Quick Reference

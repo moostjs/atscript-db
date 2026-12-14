@@ -14,6 +14,8 @@ The MongoDB adapter (`@atscript/db-mongo`) connects your `.as` models to MongoDB
 pnpm add @atscript/db-mongo mongodb
 ```
 
+The adapter needs `mongodb` `^7.9.0`, which runs on Node.js 20.19+ and connects to MongoDB 4.4 or later.
+
 Register the MongoDB plugin in your `atscript.config.mts` to enable `@db.mongo.*` annotations and `mongo.*` primitives:
 
 ```typescript
@@ -317,11 +319,11 @@ A read whose `$sort` carries a [NULL placement](/api/queries#nulls) runs as an a
 
 [Grouped queries](/api/aggregation) compile to a `$group` pipeline. A `null` and a missing grouped value form one `null` group, as on the SQL adapters. `sum` over a group with no non-null value is `null` here too.
 
-[Calendar buckets](/api/calendar-buckets) use `$dateToString`, `$dateToParts` and `$dateFromParts`, so they need **MongoDB 4.0 or later**. Zones come from the server's bundled time zone database; a zone it does not know fails with `BUCKET_TZ_UNAVAILABLE` (HTTP 501) — upgrade the server to get newer zone data.
+[Calendar buckets](/api/calendar-buckets) use `$dateToString`, `$dateToParts` and `$dateFromParts`. Zones come from the server's bundled time zone database; a zone it does not know fails with `BUCKET_TZ_UNAVAILABLE` (HTTP 501) — upgrade the server to get newer zone data.
 
 ### Aggregate expressions {#aggregate-expressions}
 
-[Arithmetic and `first` / `last`](/api/aggregation#arithmetic-expressions) use `$toDouble` operands (MongoDB 4.0+). `first` / `last` put a `$sort` on `$rowOrder` plus the `_id` before `$group` and take `$first` / `$last` — the form that works from MongoDB 3.6. That `$sort` covers every matching document, so such a pipeline runs with `allowDiskUse`; index `(group key, $rowOrder fields…, _id)` to keep it cheap.
+[Arithmetic and `first` / `last`](/api/aggregation#arithmetic-expressions) use `$toDouble` operands. `first` / `last` put a `$sort` on `$rowOrder` plus the `_id` before `$group` and take `$first` / `$last`. That `$sort` covers every matching document, so such a pipeline runs with `allowDiskUse`; index `(group key, $rowOrder fields…, _id)` to keep it cheap.
 
 A `sum` over a group with no non-null value is `null`, as in SQL (MongoDB's own `$sum` gives `0`; the pipeline counts the values next to the sum). That holds for a plain `sum` too.
 
@@ -732,6 +734,8 @@ MongoDB transactions require a replica-set member, mongos or load balancer; this
 
 The driver's `session.withTransaction()` retries transient failures itself: it re-runs your callback on a `TransientTransactionError` (a write conflict, for example), so keep the callback idempotent, and repeats the commit on an `UnknownTransactionCommitResult`. When those retries run out, the adapter throws the retryable `DbError("SERIALIZATION_FAILURE")` with the driver error as `cause`. See [Retrying](/api/transactions#retrying).
 
+Run the operations inside a transaction one after another, not with `Promise.all`: a MongoDB session runs one operation at a time, and the server refuses operations that overlap at the start of a transaction (`Only servers in a sharded cluster can start a new transaction at the active transaction number`).
+
 Row-locking reads (`{ lock: 'update' }`) throw `DbError("LOCK_NOT_SUPPORTED")`. Use `$cas` / `withOptimisticRetry` instead; the transaction's write-conflict retry already makes "read X, then write X" safe. `withTransaction(fn, { isolation })` accepts `'read committed'` and `'repeatable read'`, which the transaction's snapshot satisfies. `'serializable'`, and any level where no transaction is opened (standalone server, or no `MongoClient`), throws `ISOLATION_NOT_SUPPORTED`. A nested `withTransaction` checks its level only with [`join: 'same'`](/api/transactions#join), which requires the outermost call to have asked for exactly that level. With the default it joins without a check. See [Locking reads](/api/transactions#locking-reads).
 
 ## Schema Sync Notes
@@ -812,7 +816,7 @@ Null semantics follow SQL:
 - **Divergence:** `not (…)` over a comparison with a null operand is **true** on MongoDB and UNKNOWN (row excluded) on SQL.
 - An inner join (the default) drops unmatched documents; a `'left'` join keeps them and its fields read back as `null`.
 - A view field whose source may be missing — a left-joined table, an optional field, a leaf inside a `@db.json` field — is projected as `{ $ifNull: [source, null] }`, so it reads back as `null`. Every other field stays a plain path, so a filter or sort on the view can still use the source collection's indexes.
-- `matches` is not supported in join conditions (`$regexMatch` needs MongoDB 4.2); it still works in `@db.view.filter`, which is a regular `$match`.
+- `matches` is not supported in join conditions; it still works in `@db.view.filter`, which is a regular `$match`.
 - `@db.view.filter` and `@db.view.having` use [query](../api/queries) semantics: `!=` also matches documents where the field is null or missing, `exists` means "holds a value" (a stored `null` counts as absent), `not exists` its negation, and `matches` accepts `/pattern/flags`.
 - A field-to-field comparison in `@db.view.filter` / `@db.view.having` (`` `Item.qty > Item.cap` ``, any of `=`, `!=`, `<`, `<=`, `>`, `>=`) is false when either field is null or missing, as on SQL and in join conditions.
 - Aggregates: `sum` over a group with no non-null value is `null`, as on SQL. A conditional `sum` over no matching row stays `0`, as SQL's `COALESCE(…, 0)`.
@@ -824,9 +828,9 @@ The pipeline `$lookup` form can't use an index on MongoDB before 5.0. Keep the j
 
 ### First-row joins and computed columns
 
-A [first-row join](/views/#first-row-joins) always uses the pipeline `$lookup` form, followed by `{ $sort: { <order keys>, <primary key>: 1 } }` and `{ $limit: 1 }` (MongoDB 3.6+). BSON order puts `null` and missing values first, so `NULL` is the smallest order key, as on the SQL adapters.
+A [first-row join](/views/#first-row-joins) always uses the pipeline `$lookup` form, followed by `{ $sort: { <order keys>, <primary key>: 1 } }` and `{ $limit: 1 }`. BSON order puts `null` and missing values first, so `NULL` is the smallest order key, as on the SQL adapters.
 
-[Computed columns](/views/computed-columns) render as `$add` / `$subtract` / `$multiply`; `/` is `{ $cond: [{ $eq: [divisor, 0] }, null, { $divide: [...] }] }` (a plain `$divide` by zero is an error), unary minus `$multiply` by `-1`, and `coalesce` nested two-argument `$ifNull` (the multi-argument form needs 5.0). Every field and literal leaf is cast with `$toDouble` (MongoDB 4.0+), so values are doubles as on the SQL adapters. Without the cast, int/long arithmetic would stay exact past 2^53 where SQL rounds. In a grouped view they are evaluated in an `$addFields` after `$group` (before `@db.view.having`).
+[Computed columns](/views/computed-columns) render as `$add` / `$subtract` / `$multiply`; `/` is `{ $cond: [{ $eq: [divisor, 0] }, null, { $divide: [...] }] }` (a plain `$divide` by zero is an error), unary minus `$multiply` by `-1`, and `coalesce` nested two-argument `$ifNull` (the multi-argument form needs 5.0). Every field and literal leaf is cast with `$toDouble`, so values are doubles as on the SQL adapters. Without the cast, int/long arithmetic would stay exact past 2^53 where SQL rounds. In a grouped view they are evaluated in an `$addFields` after `$group` (before `@db.view.having`).
 
 ## Conflict-ignoring inserts {#insert-ignore}
 

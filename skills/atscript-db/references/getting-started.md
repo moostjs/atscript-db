@@ -17,7 +17,7 @@ Adapters and their peer deps (the SQL adapters bring `@atscript/db-sql-tools` th
 | `@atscript/db-sqlite`   | `better-sqlite3`, optional `sqlite-vec` for vector search |
 | `@atscript/db-postgres` | `pg`, optional `pgvector` extension in DB                 |
 | `@atscript/db-mysql`    | `mysql2`                                                  |
-| `@atscript/db-mongo`    | `mongodb ^6`                                              |
+| `@atscript/db-mongo`    | `mongodb ^7.9.0`                                          |
 | `@atscript/db-memory`   | none beyond `@atscript/db` core — no driver, no plugin    |
 
 ## Configure Atscript

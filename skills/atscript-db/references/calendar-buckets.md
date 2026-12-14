@@ -60,7 +60,7 @@ URL: `bucket(field,unit[,tz][,weekStart])[:alias]`; quote a zone containing `/`;
 | PostgreSQL | none; `AT TIME ZONE`, session-zone independent. Unknown zone → 501.                                                                                                                                                                     |
 | MySQL      | non-UTC zones need tz tables (`mysql_tzinfo_to_sql /usr/share/zoneinfo \| mysql -u root mysql`) and 8.0.28+ 64-bit; lazy per-zone probe → 501 with the fix. Slim zoneinfo → no DST after 2037. → [adapters-mysql.md](adapters-mysql.md) |
 | SQLite     | driver needs `registerFunction` (`BetterSqlite3Driver` has it); without it → no units, `BUCKET_NOT_SUPPORTED`. → [adapters-sqlite.md](adapters-sqlite.md)                                                                               |
-| MongoDB    | ≥ 4.0 (`$dateToParts` / `$dateFromParts`). Unknown zone (code 40485) → 501.                                                                                                                                                             |
+| MongoDB    | none. Unknown zone (code 40485) → 501.                                                                                                                                                                                                  |
 | Memory     | in-process kernel.                                                                                                                                                                                                                      |
 
 ## Gap filling (client or server)

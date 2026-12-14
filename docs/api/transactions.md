@@ -267,13 +267,13 @@ async function assertTransactionLevel(level: TDbIsolationLevel) {
 
 ## Adapter Behavior
 
-| Adapter    | DML transactions | Transactional DDL | Notes                                                                                                                                                            |
-| ---------- | ---------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PostgreSQL | ✅               | ✅                | Best support; CREATE / ALTER TABLE roll back on failure. A dedicated pooled connection is held for the whole `withTransaction` span                              |
-| SQLite     | ✅ (serialised)  | ❌                | One connection per driver: transactions queue behind each other and plain statements wait for `COMMIT` — see [SQLite serialisation](#sqlite-serialisation)       |
-| MySQL      | ✅ (InnoDB)      | ❌                | DDL auto-commits. A dedicated pooled connection is held for the whole `withTransaction` span                                                                     |
-| MongoDB    | ✅               | n/a               | **Requires a replica set or mongos**; a no-op on a standalone (same code works dev → prod). The callback may **re-run** on transient errors — keep it idempotent |
-| Memory     | ❌               | n/a               | `withTransaction` runs the callback; nothing rolls back. Test rollback behaviour on SQLite `:memory:` or with adapter spies                                      |
+| Adapter    | DML transactions | Transactional DDL | Notes                                                                                                                                                                                                                                                                                    |
+| ---------- | ---------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL | ✅               | ✅                | Best support; CREATE / ALTER TABLE roll back on failure. A dedicated pooled connection is held for the whole `withTransaction` span                                                                                                                                                      |
+| SQLite     | ✅ (serialised)  | ❌                | One connection per driver: transactions queue behind each other and plain statements wait for `COMMIT` — see [SQLite serialisation](#sqlite-serialisation)                                                                                                                               |
+| MySQL      | ✅ (InnoDB)      | ❌                | DDL auto-commits. A dedicated pooled connection is held for the whole `withTransaction` span                                                                                                                                                                                             |
+| MongoDB    | ✅               | n/a               | **Requires a replica set or mongos**; a no-op on a standalone (same code works dev → prod). The callback may **re-run** on transient errors — keep it idempotent. Await operations one after another, never `Promise.all` — see [MongoDB → Transactions](/adapters/mongodb#transactions) |
+| Memory     | ❌               | n/a               | `withTransaction` runs the callback; nothing rolls back. Test rollback behaviour on SQLite `:memory:` or with adapter spies                                                                                                                                                              |
 
 ### SQLite serialisation {#sqlite-serialisation}
 

@@ -210,7 +210,7 @@ All five adapters support all six units.
 | PostgreSQL | None. Independent of the session time zone. See [PostgreSQL — Calendar buckets](/adapters/postgresql#calendar-buckets).                                                     |
 | MySQL      | Time zone tables loaded for any zone other than UTC; MySQL 8.0.28 or later (64-bit) for dates after 2038. See [MySQL — Calendar buckets](/adapters/mysql#calendar-buckets). |
 | SQLite     | A driver with the `registerFunction` hook — `BetterSqlite3Driver` has it. See [SQLite — Calendar buckets](/adapters/sqlite#calendar-buckets).                               |
-| MongoDB    | MongoDB 4.0 or later. See [MongoDB — Calendar buckets](/adapters/mongodb#calendar-buckets).                                                                                 |
+| MongoDB    | None. See [MongoDB — Calendar buckets](/adapters/mongodb#calendar-buckets).                                                                                                 |
 | Memory     | None — computed in process. See [Memory — Grouped queries](/adapters/memory#grouped-queries).                                                                               |
 
 Each engine uses its own time zone data: PostgreSQL its tzdata, MySQL its `mysql.time_zone*` tables, MongoDB its bundled database, SQLite and memory the Node.js runtime's ICU data. If they are at different tzdata releases, labels near midnight can differ for dates affected by the changes between those releases. Keep the database's time zone data current.

@@ -87,7 +87,7 @@ export function fieldCompareExpr(op: string, x: unknown, y: unknown): Document {
  *   a non-null literal); an empty `not in` is true;
  * - `and` / `or` / `not` map directly — so `not (x > 1)` is TRUE for a null
  *   `x` here while SQL yields UNKNOWN (documented divergence);
- * - `matches` is rejected (`$regexMatch` needs MongoDB 4.2).
+ * - `matches` is rejected.
  *
  * `literalOf` gives a literal compared with `ref` its
  * storage form — a `Decimal128` against a decimal or long source.
@@ -171,7 +171,7 @@ export function queryNodeToExpr(
  * divisor yields null (`$divide` by 0 is an error in MongoDB); unary minus →
  * `$multiply` by -1; `coalesce` → nested two-argument `$ifNull` (the
  * multi-argument form needs MongoDB 5.0). A null or missing operand yields
- * null, like SQL. Evaluated in double like the SQL adapters (MongoDB 4.0+):
+ * null, like SQL. Evaluated in double like the SQL adapters:
  * literals render `{ $toDouble: n }` and `operand` — which renders a field
  * leaf (a view path) — must return a double too (`$toDouble` over a plain
  * column; a computed operand is one already). Without the casts int/long
@@ -392,8 +392,7 @@ const condVisitor: FilterVisitor<TCond> = {
  *   missing values);
  * - `$gt` / `$gte` / `$lt` / `$lte` compare values of the operand's type class
  *   only (an array: any element); `$gt` / `$lt` against `null` match nothing;
- * - `$exists` is "holds a value"; `$regex` → `$regexMatch` over string values
- *   (MongoDB 4.2+);
+ * - `$exists` is "holds a value"; `$regex` → `$regexMatch` over string values;
  * - an empty `$or` / `$in` is false, an empty `$and` / `$nin` true.
  *
  * Collation: values compare byte-wise — like the filter of a grouped

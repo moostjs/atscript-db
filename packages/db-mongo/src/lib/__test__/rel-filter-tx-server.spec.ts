@@ -8,8 +8,8 @@ import { MongoAdapter } from "../mongo-adapter";
 import { prepareFixtures } from "./test-utils";
 
 // Mutation filters with relational predicates inside a transaction (single-node
-// replica set), since 0.1.147: the `_id` resolution and the writes share the
-// transaction's session, so a rollback undoes the whole write.
+// replica set): the `_id` resolution and the writes share the transaction's
+// session, so a rollback undoes the whole write.
 
 let replSet: any;
 let client: MongoClient;
@@ -86,5 +86,19 @@ describe("MongoDB relational predicates — writes in a transaction", () => {
       T("RfIssue").updateMany({ ticket: { $some: { status: "closed" } } }, { title: "changed" }),
     );
     expect(await titles()).toEqual(["a", "changed", "c"]);
+  });
+});
+
+describe("MongoDB foreign-key checks in a write's transaction", () => {
+  // The checks are the transaction's first operations: the driver counts a
+  // transaction as started only once its first command answers, so checks
+  // sent together would each start it, and the server refuses all but one.
+  it("a write with two foreign keys checks them one at a time", async () => {
+    await T("RfLabel").insertOne({ id: 1, name: "bug" });
+    await T("RfTicketLabel").insertOne({ id: 1, ticketKey: "K1", labelId: 1 });
+    await expect(
+      T("RfTicketLabel").insertOne({ id: 2, ticketKey: "K9", labelId: 1 }),
+    ).rejects.toMatchObject({ code: "FK_VIOLATION" });
+    expect(await T("RfTicketLabel").count({ filter: {} })).toBe(1);
   });
 });

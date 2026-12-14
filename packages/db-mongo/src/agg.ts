@@ -253,8 +253,8 @@ function buildGroupedStages(
     return pipeline;
   }
 
-  // `first` / `last`: order the rows BEFORE grouping (the portable `$sort` +
-  // `$first` / `$last`, MongoDB 3.6+); BSON order puts null / missing first,
+  // `first` / `last`: order the rows BEFORE grouping (`$sort`, then
+  // `$first` / `$last`); BSON order puts null / missing first,
   // like the SQL adapters, unless a key places NULL (`nulls` — `$last` reads
   // the same forward order). The key list ends with the primary key.
   const firstLast = controls.$select?.firstLast ?? [];

@@ -117,4 +117,4 @@ Note: The test fixtures' `atscript.d.ts` is also regenerated automatically by `p
 - **Index naming**: All managed indexes use the `atscript__` prefix. `syncIndexes()` only touches these. Physical name = `atscript__<type>__<cleanName>` via `mongoIndexKey()` (`lib/mongo-types.ts`), which — together with `INDEX_PREFIX` — is re-exported from the package root so raw-`mongodb`-driver consumers can resolve the physical Atlas Search index name instead of hardcoding the scheme.
 - **Aggregation pipelines over classic updates**: `CollectionPatcher` builds `$set` stages from `$reduce`, `$filter`, `$map`, `$concatArrays`, `$let`, `$cond`, `$anyElementTrue` and `$mergeObjects`, with every operator item wrapped in `$literal`. No set operators (`$setUnion` / `$setDifference`): they dropped stored duplicates and the array order (removed in 0.1.180).
 - **Fixtures compiled at test time**: `prepareFixtures()` calls `build()` + `generate()` before tests.
-- **Peer dependencies**: `@atscript/core`, `@atscript/typescript`, `mongodb ^6.17.0`.
+- **Peer dependencies**: `@atscript/core`, `@atscript/typescript`, `mongodb ^7.9.0`.
