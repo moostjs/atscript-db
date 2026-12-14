@@ -114,7 +114,7 @@ await orders.findMany({ filter: {}, controls: { $select: ["id", "customerName"],
 
 The result is always the same as reading the stored view. A join is skipped only when **both** hold:
 
-1. **Nothing in the read uses it.** The read's `$select` (no `$select` = every column), filter, `$sort`, `$groupBy`, aggregates and `$having` name none of its columns — nor of a [computed column](./computed-columns) built on them, nor the ON clause of another join the read keeps, nor the view's `@db.view.filter`.
+1. **Nothing in the read uses it.** The read's `$select` (no `$select` on a row read = every column; a grouped read without one selects its `$groupBy` fields, a `$count` reads none), filter, `$sort`, `$groupBy`, aggregates and `$having` name none of its columns — nor of a [computed column](./computed-columns) built on them, nor the ON clause of another join the read keeps, nor the view's `@db.view.filter`.
 2. **It can never add or remove rows.** It is a `left` join to a table — or to a grouped view, whose `GROUP BY` fields act as its unique key — that matches at most one row:
    - a [first-row join](./#first-row-joins), or
    - an ON clause that is a plain `and` of `=` comparisons covering **every** field of the target's primary key or of one of its unique indexes (`@db.index.unique`). Each such field must be compared with a field of the same type and collation, or with a literal of its type. Extra conditions are fine — they only narrow the match.

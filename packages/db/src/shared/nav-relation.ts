@@ -10,12 +10,23 @@ export function isNavRelation(type: TAtscriptAnnotatedType): boolean {
 }
 
 /**
- * The `stopAt` of a table's `flattenAnnotatedType`: a
- * navigation property is listed, nothing below it — the target's paths
- * belong to the target table.
+ * Returns true if the field has no column of its own: `@db.ignore`,
+ * `@db.compute.host` or a navigation relation. Its type, however deep, is
+ * one value — annotations inside it describe no column.
  */
-export function stopAtNav(_path: string, type: TAtscriptAnnotatedType): boolean {
-  return isNavRelation(type);
+export function isUnstored(type: TAtscriptAnnotatedType): boolean {
+  const m = type.metadata;
+  return !!m && (m.has("db.ignore") || m.has("db.compute.host") || isNavRelation(type));
+}
+
+/**
+ * The `stopAt` of a table's / view's `flattenAnnotatedType`: an unstored
+ * field ({@link isUnstored}) is listed, nothing below it — a navigation
+ * target's paths belong to the target table, and an ignored or
+ * host-computed field holds no columns.
+ */
+export function stopAtUnstored(_path: string, type: TAtscriptAnnotatedType): boolean {
+  return isUnstored(type);
 }
 
 /**

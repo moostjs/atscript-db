@@ -270,7 +270,7 @@ The rows are typed as they are returned: in an ungrouped query every aggregate b
 
 ## Result rows
 
-- **Each row carries what `$select` lists** — its plain fields, bucket aliases and aggregate aliases. Always pass a `$select`.
+- **Each row carries what `$select` lists** — its plain fields, bucket aliases and aggregate aliases. A grouped query without `$select` returns its `$groupBy` fields: one row per distinct combination.
 - **Grouped nested fields come back nested.** Grouping by a flattened nested-object leaf (`$groupBy: ['stats.views']`) returns `{ stats: { views: 1 }, cnt: 2 }` on every adapter, and grouped boolean, decimal and `@db.json` columns are coerced as in `findMany` (a grouped boolean is `true` / `false`, not `0` / `1`).
 - **`null` and missing form one group** on every adapter.
 - **`$count`** counts the groups that survive `$having`.

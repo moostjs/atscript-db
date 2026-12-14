@@ -10,6 +10,8 @@ A view field can be **host-computed**: `@db.compute.host` declares a field the d
 
 Use it for values the database cannot produce: an owner's display name from another service, an unread counter, a signed link, a label assembled from several columns.
 
+A host field may have any type — a scalar, an object, a `@db.table` interface, an array of one. It is one value: annotations inside its type are inert (no view column, index or relation comes from them), and it is selected whole.
+
 ```atscript
 @db.view 'ticket_rows'
 @db.view.for Ticket
@@ -89,6 +91,7 @@ A host-computed field exists only after the read, so it is **selectable and noth
 | `$select` naming it (`["title", "ownerName"]`, `{ ownerName: 1 }`) | Requested; its inputs are read too                                     |
 | `$select` excluding it (`{ ownerName: 0 }`)                        | Every other visible host field is requested                            |
 | Filter, `$sort`, `$groupBy`, aggregate field, `$having`            | `DbError` `INVALID_QUERY`, entry code `FIELD_HOST_COMPUTED` (HTTP 400) |
+| A path below it (`$select: ["ticket.code"]`, a filter on one)      | `DbError` `INVALID_QUERY` — an unknown field (HTTP 400)                |
 
 The database layer never sends a host field to the adapter: a `$select` naming one is planned first — the field removed, its inputs added. It **never fills or strips** the field either. Server code that reads the view with `findMany` gets rows without it (and with the inputs it selected); filling is the host's job.
 

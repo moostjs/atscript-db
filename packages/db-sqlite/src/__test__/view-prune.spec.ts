@@ -100,6 +100,25 @@ describe("SQLite view read pruning — SQL", () => {
     expect(sql).toBe('SELECT * FROM "vp_order_view" WHERE 1=1');
   });
 
+  it("a grouped $count or read without $select reads its group keys — through the pruned view", async () => {
+    const v = view(fx.VpOrderView);
+    let groups: Array<Record<string, unknown>> = [];
+    const [count] = await statementsOf(() =>
+      v.aggregate({ filter: {}, controls: { $groupBy: ["status"], $count: true } } as never),
+    );
+    const [rows] = await statementsOf(async () => {
+      groups = await v.aggregate({ filter: {}, controls: { $groupBy: ["status"] } } as never);
+    });
+    expect(count).toMatch(/^SELECT COUNT\(\*\) AS "count" FROM \(SELECT 1 FROM \(SELECT /);
+    expect(rows).toMatch(/^SELECT "status" FROM \(SELECT /);
+    for (const sql of [count, rows]) {
+      expect(sql).toContain('FROM "vp_orders" LEFT JOIN "vp_statuses"');
+      expect(sql).not.toContain("vp_customers");
+    }
+    expect(groups.length).toBeGreaterThan(0);
+    for (const group of groups) expect(Object.keys(group)).toEqual(["status"]);
+  });
+
   it("viewJoinPruning: false reads the stored view", async () => {
     const [sql] = await statementsOf(() => plain.getView(fx.VpOrderView as never).count());
     expect(sql).toBe('SELECT COUNT(*) as cnt FROM "vp_order_view" WHERE 1=1');

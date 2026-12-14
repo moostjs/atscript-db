@@ -1020,6 +1020,16 @@ export interface TDbFieldMeta {
    */
   fkTargetField?: TDbFieldMeta;
   /**
+   * For a view column that holds a table field's values — the column it
+   * reads, or the `min` / `max` over it, through views over views: that
+   * field's metadata. The column has its storage: adapters decide
+   * engine-specific value conversions (a native temporal column, a DECIMAL
+   * read as text) from it, never from the view field's own annotations.
+   * Undefined for table fields and for view columns with values of their own
+   * (`count`, `sum`, `avg`, `@db.compute`, an external view's columns).
+   */
+  viewSourceField?: TDbFieldMeta;
+  /**
    * `@db.encrypted` — the value is AES-256-GCM encrypted by the core layer
    * before reaching the adapter. Adapters must map the column to an unbounded
    * text type and veto filtering/sorting (`canFilterField`/`canSortField`).

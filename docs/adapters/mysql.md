@@ -423,6 +423,8 @@ seenAt?: number
 
 A `number` field whose `@db.mysql.type` is `TIMESTAMP(n)` / `DATETIME(n)` (with or without `@db.default.now`) is written as a UTC datetime string with `n` fractional digits (up to milliseconds) and read back as epoch ms with its milliseconds. `DEFAULT` and `ON UPDATE` render as `CURRENT_TIMESTAMP(n)`, which MySQL requires for such a column — `@db.mysql.onUpdate "CURRENT_TIMESTAMP"` included; `"CURRENT_TIMESTAMP(3)"` may also be written out. A `@db.mysql.type` that is not a date type (say `BIGINT`) keeps the number as is, `@db.default.now` included.
 
+A view column over such a column — or its `@db.agg.min` / `@db.agg.max` — is one too ([it has the source column's storage](/views/#what-a-field-reads)): filters bind the UTC datetime string at the source column's precision and calendar buckets use its native form.
+
 ## Foreign Key Sync
 
 MySQL InnoDB enforces foreign key constraints natively. The adapter manages FK lifecycle during schema sync:

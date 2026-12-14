@@ -477,22 +477,19 @@ export function computeTableHash(snapshot: TTableSnapshot | TViewSnapshot): stri
  * `physicalName` of one is its SOURCE path — reporting it as an existing
  * column would have the diff drop the source leaf.
  *
- * With `readable`, the subfields of its navigation properties are left out
- * too: an older snapshot of a document adapter may list them
- * although nothing is stored under a nav field — they are not columns to drop.
+ * With `readable`, the paths below its ignored fields (navigation properties,
+ * `@db.ignore` and `@db.compute.host` fields) are left out too: a stored
+ * snapshot of a document adapter may list them, but nothing below such a
+ * field is a column — they are not columns to drop.
  */
 export function snapshotToExistingColumns(
   snapshot: TTableSnapshot,
   readable?: AtscriptDbReadable,
 ): TExistingColumn[] {
-  const navPrefixes =
-    readable && readable.navFields.size > 0
-      ? readable.fieldDescriptors
-          .filter((fd) => readable.navFields.has(fd.path))
-          .map((fd) => `${fd.physicalName}.`)
-      : [];
+  const unstoredPrefixes =
+    readable?.fieldDescriptors.filter((fd) => fd.ignored).map((fd) => `${fd.physicalName}.`) ?? [];
   return snapshot.fields
-    .filter((f) => !f.derived && !navPrefixes.some((p) => f.physicalName.startsWith(p)))
+    .filter((f) => !f.derived && !unstoredPrefixes.some((p) => f.physicalName.startsWith(p)))
     .map((f) => ({
       name: f.physicalName,
       type: f.mappedType ?? f.designType,

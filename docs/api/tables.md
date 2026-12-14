@@ -221,6 +221,8 @@ export interface User {
 }
 ```
 
+An ignored field may have any type — an object, a `@db.table` interface, an array of one. It is one value with no column: annotations inside its type are inert (no column, index or relation comes from them), and no query control can address a path below it (`INVALID_QUERY`).
+
 An ignored field cannot also be a primary key — `@db.ignore` and `@meta.id` on the same field is an error.
 
 ## Preferred Identifier

@@ -157,6 +157,13 @@ describe("@db.sort.nulls over a sealed source", () => {
     ]);
   });
 
+  it("refuses a same-named view field typed with a semantic primitive over a @db.encrypted source", async () => {
+    const found = await errorsFor(view("    @db.sort.nulls 'first'\n    token?: string.email"));
+    expect(found).toEqual([
+      "@db.sort.nulls on a view field over a @db.encrypted source field — encrypted fields are not sortable",
+    ]);
+  });
+
   it("accepts a view field over a primitive @db.json source (the view reads its typed value)", async () => {
     expect(
       await errorsFor(view("    @db.sort.nulls 'first'\n    settings?: Account.settings")),

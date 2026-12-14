@@ -6,8 +6,6 @@ import {
   type TMetadataMap,
 } from "@atscript/typescript/utils";
 
-import { NAV_PROP_ANNOTATIONS } from "@atscript/core/nav";
-
 import type { BaseDbAdapter } from "../base-adapter";
 import type { TRelationFilterHost } from "../query/relation-filter";
 import type { TGenericLogger } from "../logger";
@@ -18,12 +16,12 @@ import { hostComputeInputs } from "../query/host-select";
 import { computedOperands } from "../query/query-tree";
 import { tableNameOf } from "../rel/relation-helpers";
 import { resolveDesignType, resolveDefaultFromMetadata } from "./db-readable";
-import { resolveViewSource } from "./view-source";
+import { resolveViewSource, viewColumnSource } from "./view-source";
 import { DERIVED_INCOMPATIBLE, isJsonLeafType } from "../shared/derived-rules";
 import { mergeStrategyPaths } from "../shared/merge-paths";
 import { CREATE_ONLY_KEY, UPDATE_ONLY_KEY } from "../shared/server-stamped";
-import { navTargetType, stopAtNav } from "../shared/nav-relation";
-import { inheritedFields } from "../shared/view-entry";
+import { isNavRelation, isUnstored, navTargetType, stopAtUnstored } from "../shared/nav-relation";
+import { inheritedFields, viewEntryType } from "../shared/view-entry";
 import { findAncestorInSet, selfOrAncestor } from "../shared/object";
 import {
   ENCRYPTED_INCOMPATIBLE,
@@ -125,9 +123,24 @@ export function relationalColumnName(
   return flattened ? path.replace(/\./g, "__") : path;
 }
 
-/** Returns true if `metadata` indicates a navigation relation field (`NAV_PROP_ANNOTATIONS`). */
-export function isNavRelation(metadata: TMetadataMap<AtscriptMetadata>): boolean {
-  return NAV_PROP_ANNOTATIONS.some((key) => metadata.has(key));
+/**
+ * The descriptor of another table's field (`fkTargetField`,
+ * `viewSourceField`) — one column, described by its own annotations.
+ */
+function fieldOfType(path: string, type: TAtscriptAnnotatedType): TDbFieldMeta {
+  const metadata = type.metadata;
+  return {
+    path,
+    type,
+    physicalName: path,
+    designType: resolveDesignType(type),
+    optional: false,
+    isPrimaryKey: metadata?.has("meta.id") ?? false,
+    ignored: false,
+    storage: "column",
+    defaultValue: metadata ? resolveDefaultFromMetadata(metadata, type) : undefined,
+    collate: metadata?.get("db.column.collate") as TDbCollation | undefined,
+  };
 }
 
 /**
@@ -634,8 +647,8 @@ export class TableMetadata {
    *
    * Pipeline steps:
    * 1. `adapter.onBeforeFlatten(type)` — adapter hook
-   * 2. `flattenAnnotatedType()` — collect field tuples; it stops at navigation
-   *    properties (listed, nothing below: the target's paths are the target's)
+   * 2. `flattenAnnotatedType()` — collect field tuples; it stops at unstored
+   *    fields (navigation, `@db.ignore`, `@db.compute.host`: listed, nothing below)
    * 3. Replay the tuples through annotation scanning + adapter.onFieldScanned
    * 4. Classify fields and build path maps (skipped for nested-objects adapters)
    * 5. `adapter.getMetadataOverrides()` → `_applyOverrides()` (PK/unique/inject adjustments)
@@ -660,14 +673,13 @@ export class TableMetadata {
 
     // Phase 1: Collect field tuples. flattenAnnotatedType fires onField
     // post-order — children before parent — so union / tuple members are
-    // known only afterwards. The flatten stops at navigation properties: the
-    // nav field is listed, the target's paths belong to the target table.
+    // known only afterwards. The flatten stops at unstored fields (step 2).
     const collected: TCollectedField[] = [];
 
     this.flatMap = flattenAnnotatedType(type, {
       topLevelArrayTag: adapter.getTopLevelArrayTag?.() ?? "db.__topLevelArray",
       excludePhantomTypes: true,
-      stopAt: stopAtNav,
+      stopAt: stopAtUnstored,
       onField: (path, fieldType, metadata) => {
         markComplexMembers(collected, path, fieldType);
         collected.push({ path, type: fieldType, metadata });
@@ -997,22 +1009,20 @@ export class TableMetadata {
       }
     }
 
-    // @db.ignore
-    if (metadata.has("db.ignore")) {
+    // @db.ignore, @db.compute.host, a navigation relation → no column
+    if (isUnstored(fieldType)) {
       this.ignoredFields.add(fieldName);
     }
 
-    // @db.compute.host — no column either; the host fills it after the read
+    // @db.compute.host — the host fills it after the read
     const host = metadata.get("db.compute.host");
     if (host !== undefined) {
-      this.ignoredFields.add(fieldName);
       this.hostComputed.set(fieldName, hostComputeInputs(host));
     }
 
-    // @db.rel.to / .from / .via / .store → navigational field, not a stored column
-    if (isNavRelation(metadata)) {
+    // @db.rel.to / .from / .via / .store → navigational field
+    if (isNavRelation(fieldType)) {
       this.navFields.add(fieldName);
-      this.ignoredFields.add(fieldName);
 
       const direction = metadata.has("db.rel.to")
         ? ("to" as const)
@@ -1476,6 +1486,12 @@ export class TableMetadata {
       if (this.encryptedFields.has(path) || findAncestorInSet(path, this.encryptedFields)) {
         continue;
       }
+      // An ignored / host-computed field is one value with no column (the
+      // flatten lists nothing below it): neither a flattened parent nor JSON.
+      // A navigation field stays classified (it counts for `requiresMappings`).
+      if (this.ignoredFields.has(path) && !this.navFields.has(path)) {
+        continue;
+      }
 
       const designType = resolveDesignType(type);
       const isJson = this.jsonFields.has(path);
@@ -1488,18 +1504,6 @@ export class TableMetadata {
         // Already in jsonFields from @db.json detection
       } else if (isObject && !isJson) {
         this.flattenedParents.add(path);
-      }
-    }
-
-    // Propagate @db.ignore from parent objects to their children
-    for (const ignoredField of this.ignoredFields) {
-      if (this.flattenedParents.has(ignoredField)) {
-        const prefix = `${ignoredField}.`;
-        for (const path of this.flatMap.keys()) {
-          if (path.startsWith(prefix)) {
-            this.ignoredFields.add(path);
-          }
-        }
       }
     }
 
@@ -1769,7 +1773,7 @@ export class TableMetadata {
       let flat = flatCache.get(type);
       if (!flat) {
         flat = flattenAnnotatedType(type as TAtscriptAnnotatedType<TAtscriptTypeObject>, {
-          stopAt: stopAtNav,
+          stopAt: stopAtUnstored,
         });
         flatCache.set(type, flat);
       }
@@ -1777,6 +1781,7 @@ export class TableMetadata {
     };
     this._resolveFkTargetFields(descriptors, flatOf);
     this._resolveFkPhysicalFields(flatOf);
+    this._resolveViewSourceFields(descriptors, rootType);
 
     Object.freeze(descriptors);
     this.fieldDescriptors = descriptors;
@@ -1935,26 +1940,30 @@ export class TableMetadata {
         continue;
       }
 
-      const targetMetadata = targetFieldType.metadata;
-      if (targetMetadata?.has("db.encrypted")) {
+      if (targetFieldType.metadata?.has("db.encrypted")) {
         throw new Error(
           `FK field "${descriptor.path}" references encrypted field "${target.targetField}" — joins are impossible over ciphertext`,
         );
       }
-      descriptor.fkTargetField = {
-        path: target.targetField,
-        type: targetFieldType,
-        physicalName: target.targetField,
-        designType: resolveDesignType(targetFieldType),
-        optional: false,
-        isPrimaryKey: targetMetadata?.has("meta.id") ?? false,
-        ignored: false,
-        storage: "column",
-        defaultValue: targetMetadata
-          ? resolveDefaultFromMetadata(targetMetadata, targetFieldType)
-          : undefined,
-        collate: targetMetadata?.get("db.column.collate") as TDbCollation | undefined,
-      };
+      descriptor.fkTargetField = fieldOfType(target.targetField, targetFieldType);
+    }
+  }
+
+  /**
+   * Sets `viewSourceField` on each column of a managed view that holds a
+   * table field's values ({@link viewColumnSource}).
+   */
+  private _resolveViewSourceFields(
+    descriptors: TDbFieldMeta[],
+    rootType: TAtscriptAnnotatedType<TAtscriptTypeObject>,
+  ): void {
+    if (!viewEntryType(rootType)) {
+      return;
+    }
+    for (const descriptor of descriptors) {
+      if (descriptor.ignored) continue;
+      const source = viewColumnSource(rootType, descriptor.path);
+      if (source) descriptor.viewSourceField = fieldOfType(source.path, source.node);
     }
   }
 

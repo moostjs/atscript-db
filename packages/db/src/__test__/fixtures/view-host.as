@@ -51,3 +51,60 @@ export interface VhTaskBadge {
     @db.compute.host
     badge?: string
 }
+
+// A host field typed with a table type, an array of one, or `{}`: one value,
+// annotations inside its type describe no column of the view
+@db.table 'vh_tickets'
+export interface VhTicket {
+    @meta.id
+    id: number
+
+    @db.json
+    payload: {
+        amount: number
+    }
+
+    @db.column.derived
+    @db.index.plain 'vh_ticket_amount'
+    amount?: VhTicket.payload.amount
+
+    @db.column.version
+    version: number
+
+    @db.rel.FK
+    ownerId?: VhUser.id
+
+    @db.rel.to
+    owner?: VhUser
+}
+
+@db.view 'vh_task_tickets'
+@db.view.for VhTask
+export interface VhTaskTicket {
+    id: VhTask.id
+    title: VhTask.title
+    ownerId?: VhTask.ownerId
+
+    @db.compute.host 'ownerId'
+    ticket?: VhTicket
+
+    @db.compute.host 'ownerId'
+    tickets?: VhTicket[]
+
+    @db.compute.host 'ownerId'
+    empty?: {}
+}
+
+// `@db.ignore` with a table type on a table: no columns below it either
+@db.table 'vh_notes'
+export interface VhNote {
+    @meta.id
+    id: number
+    text: string
+
+    @db.ignore
+    draft?: VhTicket
+
+    @db.ignore
+    drafts?: VhTicket[]
+}

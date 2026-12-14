@@ -137,6 +137,57 @@ export interface VcTaskList {
   });
 });
 
+describe("a semantic primitive (`number.timestamp`, `string.email`) is no chain ref", () => {
+  const semantic = `
+@db.table 'vc_events'
+export interface VcEvent {
+    @meta.id
+    id: number
+    kind: string
+    email: string.email
+    @db.default.now
+    createdAt: number.timestamp.created
+}
+`;
+
+  it("aggregates and same-named fields typed with one compile clean", async () => {
+    expect(
+      await diagnostics(`${semantic}
+@db.view 'vc_event_rows'
+@db.view.for VcEvent
+export interface VcEventRow {
+    id: VcEvent.id
+    createdAt: number.timestamp
+    email: string.email
+}
+
+@db.view 'vc_event_stats'
+@db.view.for VcEvent
+export interface VcEventStats {
+    kind: VcEvent.kind
+
+    @db.agg.max 'createdAt'
+    lastAt?: number.timestamp
+
+    @db.agg.count
+    n: number.int
+}`),
+    ).toEqual([]);
+  });
+
+  it("a same-named field of another base type still warns", async () => {
+    expect(
+      await diagnostics(`${semantic}
+@db.view 'vc_event_rows'
+@db.view.for VcEvent
+export interface VcEventRow {
+    id: VcEvent.id
+    email: number.int
+}`),
+    ).toEqual(['[2] Field "email" is a number, but "VcEvent.email" it reads is a string']);
+  });
+});
+
 describe("a conditional @db.agg.sum over a left join (VW7)", () => {
   const view = (field: string) => `${tables}
 @db.view 'vc_customer_totals'

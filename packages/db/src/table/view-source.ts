@@ -1,20 +1,23 @@
 import type {
+  AtscriptQueryNode,
   TAtscriptAnnotatedType,
   TAtscriptTypeObject,
   TMetadataMap,
 } from "@atscript/typescript/utils";
 import { flattenAnnotatedType } from "@atscript/typescript/utils";
 
-import { tableNameOf } from "../rel/relation-helpers";
+import { AGG_ANNOTATIONS, type TDbAggregateFn } from "../query/aggregate-fns";
+import { computeOf } from "../query/query-tree";
+import { isViewType, tableNameOf } from "../rel/relation-helpers";
 import { aliasTargetOf } from "../shared/alias-target";
-import { stopAtNav } from "../shared/nav-relation";
+import { isUnstored, stopAtUnstored } from "../shared/nav-relation";
+import { inheritedFields, viewEntryType } from "../shared/view-entry";
 import { pathPresence } from "../shared/union-shape";
 import { resolveDesignType } from "./db-readable";
 import {
   columnOverrideApplies,
   documentPath,
   findAncestorInSet,
-  isNavRelation,
   isStructuredMixedUnion,
   relationalColumnName,
   selfOrAncestor,
@@ -100,6 +103,76 @@ export function viewSourceOf(type: TAtscriptAnnotatedType): TViewSourceRef {
   return { name: type.id ?? "", table: tableNameOf(target), type: target, alias: true };
 }
 
+/** An aggregate column's function, source field and (conditional) row predicate. */
+interface TViewAgg {
+  aggFn: TDbAggregateFn;
+  aggField: string;
+  aggFilter?: AtscriptQueryNode;
+}
+
+/**
+ * Reads a view field's `@db.agg.*` annotation: `{ field?, condition? }`,
+ * `true` or the field name. A missing field or `true` is `'*'` (COUNT(*)).
+ */
+function readViewAgg(
+  metadata: TAtscriptAnnotatedType["metadata"] | undefined,
+): TViewAgg | undefined {
+  for (const key of AGG_ANNOTATIONS) {
+    const val = metadata?.get(key as any) as
+      | true
+      | string
+      | { field?: string; condition?: AtscriptQueryNode }
+      | undefined;
+    if (val === undefined) continue;
+    const aggFn = key.slice("db.agg.".length) as TDbAggregateFn;
+    if (typeof val === "string") return { aggFn, aggField: val };
+    if (val === null || typeof val !== "object") return { aggFn, aggField: "*" };
+    return {
+      aggFn,
+      aggField: val.field ?? "*",
+      ...(val.condition ? { aggFilter: val.condition } : {}),
+    };
+  }
+  return undefined;
+}
+
+/**
+ * Where a view field reads from: a field inherited from the entry
+ * ({@link inheritedFields}) its own column, else its chain ref, else — on
+ * the entry table — the aggregate's field, else the same-named field.
+ * `sourceType` is `undefined` for an external view's untyped field (no entry
+ * table).
+ */
+export function viewFieldSource(
+  viewType: TAtscriptAnnotatedType,
+  fieldName: string,
+  fieldType: TAtscriptAnnotatedType,
+  entry: TAtscriptAnnotatedType | undefined,
+): {
+  agg?: TViewAgg;
+  chained: boolean;
+  sourceType?: TAtscriptAnnotatedType;
+  sourcePath: string;
+} {
+  if (inheritedFields(viewType).has(fieldName)) {
+    return { chained: false, sourceType: entry, sourcePath: fieldName };
+  }
+  const agg = readViewAgg(fieldType.metadata);
+  // A plain ref (a field typed with a named type, `status: OrderStatus`) is no
+  // chain: it reads the entry table's same-named column like an untyped field.
+  const chainRef = fieldType.ref?.field ? fieldType.ref : undefined;
+  if (chainRef) {
+    return { agg, chained: true, sourceType: chainRef.type(), sourcePath: chainRef.field };
+  }
+  const aggField = agg?.aggField;
+  return {
+    agg,
+    chained: false,
+    sourceType: entry,
+    sourcePath: aggField && aggField !== "*" ? aggField : fieldName,
+  };
+}
+
 /** Per-type layout index, built once per annotated type (`TableMetadata`'s build rules). */
 interface TSourceIndex {
   flatMap: Map<string, TAtscriptAnnotatedType>;
@@ -141,22 +214,17 @@ function sourceIndex(type: TAtscriptAnnotatedType): TSourceIndex {
     // Storage candidates, outer-first (sorted below): an encrypted or
     // JSON-stored path inside another one is covered by the outer column.
     const storage: Array<[path: string, json: boolean]> = [];
-    // The flatten stops at navigation relations, as `TableMetadata.build`'s
-    // does: the target's paths (and annotations) belong to the target table.
+    // The flatten stops at unstored fields, as `TableMetadata.build`'s does.
     idx.flatMap = flattenAnnotatedType(type as TAtscriptAnnotatedType<TAtscriptTypeObject>, {
       excludePhantomTypes: true,
-      stopAt: stopAtNav,
+      stopAt: stopAtUnstored,
       onField: (path, fieldType, metadata) => {
         const column = metadata.get("db.column") as string | undefined;
         if (column) {
           idx.columnMap.set(path, column);
           if (columnOverrideApplies(path, true)) idx.documentColumnMap.set(path, column);
         }
-        if (
-          metadata.has("db.ignore") ||
-          metadata.has("db.compute.host") ||
-          isNavRelation(metadata)
-        ) {
+        if (isUnstored(fieldType)) {
           idx.unstored.add(path);
         }
         if (metadata.has("db.column.derived") && fieldType.ref?.field) {
@@ -233,6 +301,40 @@ export function sourceFieldMetadata(
 }
 
 /**
+ * The table field whose values view column `path` holds — the column it
+ * reads, or the `min` / `max` over it — followed through views over views
+ * ({@link viewFieldSource}'s rules at each hop): its path on the table and
+ * its flattened node there. `undefined` for a column with values of its own
+ * (`count`, `countDistinct`, `sum`, `avg`, `@db.compute`), an external view's
+ * column, and a path its source does not declare.
+ */
+export function viewColumnSource(
+  viewType: TAtscriptAnnotatedType,
+  path: string,
+): { path: string; node: TAtscriptAnnotatedType } | undefined {
+  let type = viewType;
+  let sourcePath = path;
+  const seen = new Set<TAtscriptAnnotatedType>();
+  while (isViewType(type)) {
+    const entry = viewEntryType(type);
+    if (!entry || seen.has(type) || type.type.kind !== "object") return undefined;
+    seen.add(type);
+    const [top, ...rest] = sourcePath.split(".");
+    const field = type.type.props.get(top);
+    if (!field || (!inheritedFields(type).has(top) && computeOf(field) !== undefined)) {
+      return undefined;
+    }
+    const source = viewFieldSource(type, top, field, entry);
+    const aggFn = source.agg?.aggFn;
+    if (!source.sourceType || (aggFn && aggFn !== "min" && aggFn !== "max")) return undefined;
+    type = viewSourceOf(source.sourceType).type;
+    sourcePath = [source.sourcePath, ...rest].join(".");
+  }
+  const node = sourceIndex(type).flatMap.get(sourcePath);
+  return node && { path: sourcePath, node };
+}
+
+/**
  * Resolves a LOGICAL path of a source table (a view field's chain ref, an
  * aggregate's field, a predicate operand) to where it is physically stored.
  * Internal — `AtscriptDbView.resolveRefSource` is the public entry.
@@ -272,8 +374,8 @@ export function resolveViewSource(
       optional: true,
     };
   }
-  // Before the unknown-path answer: the flatten lists a navigation relation
-  // but nothing below it, so a path inside one has no node of its own.
+  // Before the unknown-path answer: the flatten lists an unstored field but
+  // nothing below it, so a path inside one has no node of its own.
   const unstored = selfOrAncestor(logicalPath, idx.unstored);
   if (unstored !== undefined) {
     throw new Error(

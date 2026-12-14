@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from "vite-plus/test";
-import { AtscriptDbTable } from "@atscript/db";
+import { AtscriptDbTable, DbSpace } from "@atscript/db";
 
 import { MysqlAdapter } from "../mysql-adapter";
 
@@ -339,6 +339,17 @@ describe("MysqlAdapter aggregate", () => {
       ],
     });
     expect(driver.calls).toHaveLength(0);
+  });
+
+  it("a grouped $count without $select on a view reads the pruned view, not the stored one", async () => {
+    const fx = await import("./fixtures/view-prune.as");
+    const driver = createMockDriver({ getResult: { count: 0 } });
+    const view = new DbSpace(() => new MysqlAdapter(driver)).getView(fx.VpOrderView);
+    await view.aggregate({ filter: {}, controls: { $groupBy: ["status"], $count: true } } as never);
+    const sql = driver.calls.at(-1)!.sql;
+    expect(sql).toMatch(/^SELECT COUNT\(\*\) AS `count` FROM \(SELECT .*1 FROM \(SELECT /);
+    expect(sql).toContain("FROM `vp_orders` LEFT JOIN `vp_statuses`");
+    expect(sql).not.toContain("vp_customers");
   });
 });
 

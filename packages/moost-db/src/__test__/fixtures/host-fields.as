@@ -77,4 +77,9 @@ export interface HfNestedRow extends HfNested {
 
     @db.compute.host 'items'
     itemsDigest?: string
+
+    @db.compute.host 'title'
+    titleCard?: {
+        text: string
+    }
 }

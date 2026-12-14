@@ -152,6 +152,9 @@ export interface LsTotals {
 
     @db.agg.max 'name'
     topCustomer?: LsCustomer.name
+
+    @db.agg.max 'amount'
+    peak?: number.int
 }
 
 @db.alias LsOrder
@@ -463,7 +466,7 @@ describe("db plugin editor scopes", () => {
         getQueryCompletionScope(having, doc)!
           .getFields("LsTotals")
           .map((p) => p.id),
-      ).toEqual(["status", "total", "maxLevel", "topCustomer"]);
+      ).toEqual(["status", "total", "maxLevel", "topCustomer", "peak"]);
       const ref = resolveFieldRefAt(tokenAt("total > 100"), doc);
       expect(ref?.typeName).toBe("LsTotals");
       expect(ref?.prop.id).toBe("total");
@@ -508,6 +511,14 @@ describe("db plugin editor scopes", () => {
         getFieldPathCompletionScope(field, doc, field.range.start.character + 2)?.typeName,
       ).toBe("LsCustomer");
       expect(resolveFieldRefAt(field, doc)?.prop.id).toBe("name");
+    });
+
+    it("a field typed with a semantic primitive (`number.int`) reads the entry table", () => {
+      const [field] = argsOf("db.agg.max", 2);
+      expect(
+        getFieldPathCompletionScope(field, doc, field.range.start.character + 2)?.typeName,
+      ).toBe("LsOrder");
+      expect(resolveFieldRefAt(field, doc)?.prop.id).toBe("amount");
     });
   });
 

@@ -2,7 +2,7 @@ import type { TAtscriptAnnotatedType, TAtscriptDataType } from "@atscript/typesc
 
 import type { DbSpace } from "../table/db-space";
 import { getPath } from "../shared/object";
-import { isNavRelation } from "../validator";
+import { isNavRelation, isUnstored } from "../shared/nav-relation";
 import type { TDataStep, TDataStepOutcome } from "./schema-sync";
 
 /** Options shared by both forms of {@link rewriteRowsStep}. */
@@ -260,11 +260,6 @@ function rulesOf(node: TAtscriptAnnotatedType): unknown[] {
     .map((key) => [key, ruleValue(node.metadata.get(key as never))]);
 }
 
-/** A property that is not a stored column: a relation or an ignored field. */
-function isNotAColumn(prop: TAtscriptAnnotatedType): boolean {
-  return isNavRelation(prop) || prop.metadata.has("db.ignore");
-}
-
 /** UTF-16 code-unit order — the order the step id hashes are pinned to. */
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const byKey = ([a]: [string, unknown], [b]: [string, unknown]): number => cmp(a, b);
@@ -291,7 +286,7 @@ function validationProjection(
         return [...head, validationProjection(def.of, trail)];
       case "object": {
         const props = ([...def.props.entries()] as Array<[string, TAtscriptAnnotatedType]>)
-          .filter(([, prop]) => !isNotAColumn(prop))
+          .filter(([, prop]) => !isUnstored(prop))
           .toSorted(byKey)
           .map(([name, prop]) => [name, validationProjection(prop, trail)]);
         const patterns = (

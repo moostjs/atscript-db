@@ -114,7 +114,7 @@ When MySQL or PostgreSQL picks your transaction as a **deadlock** victim (MySQL 
 The same codes cover every statement and `COMMIT`, not only writes:
 
 - **PostgreSQL / MySQL:** a plain read (a `SERIALIZABLE` read that cannot be serialized, for example) and a `COMMIT` that fails on a deadlock or serialization failure throw the retryable `DbError` too. On MySQL, so do the schema-sync statements that run on a connection of their own (column changes, the primary-key rebuild, the `recreate` copy) and table drops.
-- **SQLite:** `SQLITE_BUSY` (another connection holds the database lock past `busy_timeout`, including extended codes such as `SQLITE_BUSY_SNAPSHOT`) throws `LOCK_TIMEOUT`. This applies at `BEGIN IMMEDIATE`, on every read and write inside or outside a transaction, in schema operations and at `COMMIT`. A busy `BEGIN IMMEDIATE` opens nothing and does not run the callback. See [SQLite concurrency](/adapters/sqlite#concurrency-and-transactions).
+- **SQLite:** `SQLITE_BUSY` (another connection holds the database lock past `busy_timeout`) throws `LOCK_TIMEOUT`. This applies at `BEGIN IMMEDIATE`, on every read and write inside or outside a transaction, in schema operations and at `COMMIT`. A busy `BEGIN IMMEDIATE` opens nothing and does not run the callback. See [SQLite concurrency](/adapters/sqlite#concurrency-and-transactions).
 - **MongoDB:** a transaction that still fails after the driver's own retries of a transient error (`TransientTransactionError`, `UnknownTransactionCommitResult`, a write conflict) throws `SERIALIZATION_FAILURE`.
 
 The driver's error is kept as the `DbError`'s `cause`. Branch on `retryable` or the `DbError` code, never on the driver's code (`40001`, `ER_LOCK_DEADLOCK`). The database has already rolled the transaction back (a MySQL lock wait timeout fails only the statement, but `withTransaction` rolls the rest back as the error propagates), so retry the **whole** callback, not the failed statement:
@@ -255,6 +255,15 @@ Because `'same'` compares requested levels, it fails the same way on every adapt
 - **A mismatch throws `DbError("INVALID_QUERY")`** with one entry `{ path: "isolation", code: "ISOLATION_MISMATCH", params: { requested, open, join } }`. `open` is the level the rule compared (`'same'`: what the outermost call asked for; `'atLeast'`: the level the transaction runs at), or `null` when there is none. The default `'atLeast'` failure carries the same entry code. Inside a `moost-db` request the answer is HTTP 500 with `code: "ISOLATION_MISMATCH"` and a server log line, because the fault is in the server's code, not in the request.
 - **`join` without `isolation`**, or a value other than `'atLeast'` / `'same'`, throws `INVALID_QUERY` before any transaction opens.
 - **MongoDB** checks a nested call's level only with `join: 'same'`. With the default it joins without a check, because the snapshot satisfies both levels MongoDB accepts.
+
+To assert the level of the open transaction, run an empty nested call with `join: 'same'` — it does no database work and throws `ISOLATION_MISMATCH` on a mismatch. Check `inTransactionScope()` first: outside a transaction the call would open (and commit) an empty one instead.
+
+```typescript
+async function assertTransactionLevel(level: TDbIsolationLevel) {
+  if (!adapter.inTransactionScope()) throw new Error("expected an open transaction");
+  await adapter.withTransaction(async () => {}, { isolation: level, join: "same" });
+}
+```
 
 ## Adapter Behavior
 

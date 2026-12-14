@@ -25,7 +25,7 @@ import {
 } from "./annotation-utils";
 import { JSON_LEAF_TYPES } from "./derived-rules";
 import { ENCRYPTED_SEARCH_FEATURES } from "./search-fields";
-import { isDbSourceDecl, viewJoins, viewScopeTypes } from "./validation-utils";
+import { fieldChainRef, isDbSourceDecl, viewJoins, viewScopeTypes } from "./validation-utils";
 
 /** `@db.agg.*` annotations that are never NULL (the counts: 0 over no value). */
 const NULL_SAFE_AGG_ANNOTATIONS = SUPPORTED_AGGREGATE_FNS.filter(
@@ -123,10 +123,10 @@ export function viewFieldSeals(field: SemanticNode, doc: AtscriptDoc, depth = 0)
   if (depth > 8 || !isViewField(field) || field.countAnnotations("db.compute") > 0) return seals;
   let typeName: string | undefined;
   let path: string[];
-  const def = field.getDefinition();
-  if (def && isRef(def) && (def as SemanticRefNode).hasChain) {
-    typeName = def.id;
-    path = (def as SemanticRefNode).chain.map((t) => t.text);
+  const ref = fieldChainRef(field.getDefinition(), doc);
+  if (ref) {
+    typeName = ref.id;
+    path = ref.chain.map((t) => t.text);
   } else {
     const view = field.ownerNode!.ownerNode!;
     typeName = getAnnotationAlias(view, "db.view.for");
@@ -521,7 +521,7 @@ export function validateViewInterface(
         ? (prop.token("identifier") ?? def?.token("identifier"))?.range
         : token.range;
     if (!range) continue;
-    const ref = def && isRef(def) && (def as SemanticRefNode).hasChain ? def : undefined;
+    const ref = fieldChainRef(def, doc);
 
     if (!ref) {
       errors.push(...sameNameProblems(owner, fieldName, prop, doc, entryName, entryFields, range));
@@ -540,7 +540,7 @@ export function validateViewInterface(
     }
 
     // H7: an upstream view's host field has no column to read
-    const chain = (ref as SemanticRefNode).chain.map((t) => t.text);
+    const chain = ref.chain.map((t) => t.text);
     const read = ref.id ? origin.unwindType(ref.id, chain)?.node : undefined;
     if (read && isProp(read) && read.countAnnotations("db.compute.host") > 0) {
       errors.push(hostReadProblem(fieldName, `${ref.id}.${chain.join(".")}`, range));
@@ -677,8 +677,8 @@ export function validateWritableView(
  */
 function ownFieldMustBeOptional(prop: SemanticNode, entryName: string, doc: AtscriptDoc): boolean {
   if (prop.has("optional") || isNavProp(prop)) return false;
-  const def = prop.getDefinition();
-  if (def && isRef(def) && (def as SemanticRefNode).hasChain && def.id !== entryName) return false;
+  const ref = fieldChainRef(prop.getDefinition(), doc);
+  if (ref && ref.id !== entryName) return false;
   const names = effectiveAnnotationNames(prop, doc);
   return !names.has("db.compute") && !names.has("db.compute.host");
 }

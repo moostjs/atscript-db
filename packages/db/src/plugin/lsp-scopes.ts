@@ -1,4 +1,3 @@
-import { isRef } from "@atscript/core";
 import type {
   AtscriptDoc,
   SemanticNode,
@@ -18,6 +17,7 @@ import {
 } from "../shared/annotation-utils";
 import {
   earlierJoinTargets,
+  fieldChainRef,
   isAliasDecl,
   isDbSourceDecl,
   viewJoins,
@@ -103,8 +103,7 @@ export function aggConditionScope(propToken: Token, doc: AtscriptDoc): TQuerySco
  * where the runtime reads the aggregate's source column from.
  */
 export function aggFieldScope(propToken: Token, doc: AtscriptDoc): TQueryScope | undefined {
-  const def = annotationTarget(propToken, doc)?.getDefinition();
-  const refType = def && isRef(def) && def.hasChain ? def.id : undefined;
+  const refType = fieldChainRef(annotationTarget(propToken, doc)?.getDefinition(), doc)?.id;
   const view = refType ? undefined : getDbTableOwner(propToken, doc);
   const target = refType ?? (view ? viewEntry(view) : undefined);
   return target ? { allowedTypes: [], unqualifiedTarget: target } : undefined;

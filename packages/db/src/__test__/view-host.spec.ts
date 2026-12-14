@@ -5,13 +5,14 @@ import { build } from "@atscript/core";
 import { tsPlugin } from "@atscript/typescript";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { DbSpace } from "../index";
+import { DbSpace, type AtscriptDbReadable } from "../index";
 import { hostComputeInputs, planHostSelect, serializeMetaType } from "../meta";
 import type { THostComputeFn, THostSelectSource } from "../meta";
 import dbPlugin from "../plugin";
 import { resolveViewSource } from "../table/view-source";
 import type { DbQuery } from "../types";
-import { MockAdapter, prepareFixtures } from "./test-utils";
+import { buildValidationContext } from "../validator";
+import { MockAdapter, NestedMockAdapter, prepareFixtures } from "./test-utils";
 
 // `@db.compute.host` (since 0.1.205): a view field the database has no column
 // for — the host serving the view (moost-db, a browser client, any runtime)
@@ -704,4 +705,102 @@ describe("@db.compute.host — /meta serialization", () => {
     expect(props.ownerName.metadata["meta.label"]).toBe("Owner");
     expect(props.quote.metadata["db.amount.currency"]).toBe("EUR");
   });
+});
+
+/** Descriptor paths of `readable` at or below `field`. */
+const under = (readable: AtscriptDbReadable, field: string) =>
+  readable.fieldDescriptors
+    .map((fd) => fd.path)
+    .filter((path) => path === field || path.startsWith(`${field}.`));
+
+/** The client validation context's flat-map paths of `type`. */
+const flatKeys = (type: any) => [...buildValidationContext(type).flatMap.keys()];
+
+describe("@db.compute.host / @db.ignore — a field of any type is one value, no columns", () => {
+  const spaces = [
+    ["relational", () => new DbSpace(() => new MockAdapter())],
+    ["document", () => new DbSpace(() => new NestedMockAdapter())],
+  ] as const;
+
+  it.each(spaces)(
+    "%s: a view with host fields typed by a @db.table interface, an array of one and {} loads — one descriptor each, nothing below",
+    (_kind, makeSpace) => {
+      const view = makeSpace().getView(fx.VhTaskTicket);
+      for (const field of ["ticket", "tickets", "empty"]) {
+        expect(under(view, field), field).toEqual([field]);
+        const fd = view.fieldDescriptors.find((d) => d.path === field)!;
+        expect(fd, field).toMatchObject({ ignored: true, hostComputed: { inputs: ["ownerId"] } });
+        expect(
+          [...view.flatMap.keys()].some((p) => p.startsWith(`${field}.`)),
+          field,
+        ).toBe(false);
+      }
+      // the table type's annotations stay the table's
+      expect([...view.indexes.keys()]).toEqual([]);
+      expect([...view.foreignKeys.keys()]).toEqual([]);
+      expect([...view.relations.keys()]).toEqual([]);
+      expect(view.derivedFields.size).toBe(0);
+      expect(view.versionColumn).toBeUndefined();
+      expect(view.getMetadata().columnDescriptors.map((d) => d.path)).toEqual([
+        "id",
+        "title",
+        "ownerId",
+      ]);
+    },
+  );
+
+  it.each(spaces)(
+    "%s: $select of the host field plans its inputs; a path below it → INVALID_QUERY",
+    async (_kind, makeSpace) => {
+      const view = makeSpace().getView(fx.VhTaskTicket);
+      await expect(
+        view.findMany({ filter: {}, controls: { $select: ["ticket"] } }),
+      ).resolves.toEqual([]);
+      for (const query of [
+        { filter: {}, controls: { $select: ["ticket.id"] } },
+        { filter: {}, controls: { $sort: { "tickets.id": 1 } } },
+        { filter: { "ticket.id": 1 }, controls: {} },
+      ]) {
+        const err = await rejection(view.findMany(query as never));
+        expect(err.code).toBe("INVALID_QUERY");
+      }
+    },
+  );
+
+  it("/meta keeps the host field's full nested type", () => {
+    const props = (serializeMetaType(fx.VhTaskTicket).type as any).props;
+    expect(Object.keys(props.ticket.type.props)).toEqual([
+      "id",
+      "payload",
+      "amount",
+      "version",
+      "ownerId",
+      "owner",
+    ]);
+    expect(props.tickets.type.kind).toBe("array");
+  });
+
+  it("the validation context of a compiled type stops at host and ignored fields too", () => {
+    expect(flatKeys(fx.VhTaskTicket).filter((p) => p.includes("."))).toEqual([]);
+    expect(flatKeys(fx.VhNote).filter((p) => p.includes("."))).toEqual([]);
+  });
+
+  it.each(spaces)(
+    "%s: a table's @db.ignore field typed by a @db.table interface (or an array of one) loads; nothing below it is a column",
+    async (_kind, makeSpace) => {
+      const notes = makeSpace().getTable(fx.VhNote);
+      expect(under(notes, "draft")).toEqual(["draft"]);
+      expect(under(notes, "drafts")).toEqual(["drafts"]);
+      expect([...notes.indexes.keys()]).toEqual([]);
+      expect(notes.versionColumn).toBeUndefined();
+      expect(notes.getMetadata().columnDescriptors.map((d) => d.path)).toEqual(["id", "text"]);
+      await notes.insertOne({
+        id: 1,
+        text: "a",
+        draft: { id: 2, payload: { amount: 1 }, version: 0 },
+      });
+      const adapter = notes.dbAdapter as MockAdapter;
+      expect(adapter.store.get(notes.tableName)).toEqual([{ id: 1, text: "a" }]);
+    },
+  );
 });

@@ -18,7 +18,7 @@ import { DB_VALIDATOR_MESSAGES, type TDbValidatorErrorCode } from "./db-validato
 import { getDbFieldOp } from "./ops";
 import { getKeyProps } from "./patch/patch-types";
 import { mergeStrategyPaths } from "./shared/merge-paths";
-import { isNavRelation, stopAtNav } from "./shared/nav-relation";
+import { isNavRelation, stopAtUnstored } from "./shared/nav-relation";
 import { findAncestorInSet, isPlainObject } from "./shared/object";
 import { isDefaultedOnInsert, writableIn } from "./shared/server-stamped";
 import { columnUnionBase, soleUnionMember } from "./shared/union-shape";
@@ -28,8 +28,9 @@ export interface DbValidationContext {
   mode: "insert" | "replace" | "patch";
   /**
    * Flat map from the table — used to check if an array is a top-level array.
-   * The table's own paths (the flatten stops at navigation properties): a
-   * path below a nav field is read in its target's own flat map.
+   * The table's own paths (the flatten stops at navigation and host-computed
+   * fields, and at `@db.ignore` where the type carries it): a path below a nav
+   * field is read in its target's own flat map.
    */
   flatMap?: Map<string, TAtscriptAnnotatedType>;
   /**
@@ -70,8 +71,9 @@ export interface ValidationContext {
  *
  * This is the client-side equivalent of the server's `TableMetadata.build()`,
  * without any adapter-specific processing (physical columns, index resolution, etc.).
- * Like it, the flatten stops at navigation properties: a nav
- * field is listed, its target's paths are not.
+ * Like it, the flatten stops at navigation and host-computed fields, and at
+ * `@db.ignore` where the type carries it (a `/meta` type does not): the field
+ * is listed, its paths are not.
  *
  * @param type - A deserialized annotated type (from `deserializeAnnotatedType(meta.type)`).
  * @returns `flatMap` and `navFields` suitable for passing to `createDbValidatorPlugin` via `DbValidationContext`.
@@ -82,7 +84,7 @@ export function buildValidationContext(
   const navFields = new Set<string>();
   const flatMap = flattenAnnotatedType(type, {
     topLevelArrayTag: "db.__topLevelArray",
-    stopAt: stopAtNav,
+    stopAt: stopAtUnstored,
     onField: (path, fieldType) => {
       if (isNavRelation(fieldType)) navFields.add(path);
     },

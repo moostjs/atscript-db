@@ -586,9 +586,11 @@ export function currentTimestampFor(sqlType: string): string {
  * Fractional-seconds precision (0–6) of a `number` field stored as a native
  * MySQL `TIMESTAMP` / `DATETIME`, else `undefined`: a `@db.mysql.type`
  * `TIMESTAMP[(n)]` / `DATETIME[(n)]` override, or `@db.default.now` without
- * an override (`TIMESTAMP`, whole seconds).
+ * an override (`TIMESTAMP`, whole seconds). A view column holding a table
+ * field's values has that field's storage (`viewSourceField`).
  */
-export function mysqlTemporalFsp(fd: TDbFieldMeta): number | undefined {
+export function mysqlTemporalFsp(field: TDbFieldMeta): number | undefined {
+  const fd = field.viewSourceField ?? field;
   if (fd.designType !== "number") {
     return undefined;
   }
@@ -652,7 +654,8 @@ export function mysqlCalendarBucket(quotedCol: string, b: TResolvedBucket): stri
     utc = `CAST(${quotedCol} AS DATETIME)`;
     // TIMESTAMP storage ends in 2038, far below BUCKET_MAX_INSTANT; a
     // DATETIME override reaches year 9999 and needs the upper bound too.
-    inRange = /^\s*datetime/i.test(String(b.fd.type?.metadata?.get("db.mysql.type") ?? ""))
+    const storage = b.fd.viewSourceField ?? b.fd;
+    inRange = /^\s*datetime/i.test(storage.type?.metadata?.get("db.mysql.type") ?? "")
       ? `${utc} >= '1970-01-02 00:00:00' AND ${utc} < '${MYSQL_BUCKET_MAX}'`
       : `${utc} >= '1970-01-02 00:00:00'`;
   } else {

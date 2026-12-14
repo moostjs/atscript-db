@@ -798,6 +798,8 @@ formatValue(field: TDbFieldMeta): TValueFormatterPair | undefined {
 
 This avoids per-value method dispatch — only fields that need formatting get a formatter function, and the generic layer skips fields without one.
 
+**View columns.** On a view column that holds a table field's values — the column it reads, or the `min` / `max` over it, through views over views — `field.viewSourceField` is that table field's descriptor (its `type` carries the table field's annotations, `defaultValue` its default). Decide storage-dependent conversions (a native temporal column, a DECIMAL read as text) from `field.viewSourceField ?? field`, never from the view field's own annotations. Other view columns (`count`, `sum`, `avg`, `@db.compute`, an external view's) have none.
+
 **Exact kinds.** On a `decimal` / `long` column (scalar storage, not encrypted, not inside a JSON value) the core composes its own step around yours:
 
 | Path                                     | Order                     | What your formatter sees / returns                                                                                                                                                                                        |

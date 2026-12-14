@@ -1,5 +1,5 @@
 import type { TDbFieldMeta, TDbForeignKey, TDbReferentialAction } from "@atscript/db";
-import { DbError, canonicalLong, fkColumns, isFieldRef, resolveProp } from "@atscript/db";
+import { DbError, canonicalLong, fkColumns, isFieldRef } from "@atscript/db";
 import { TIME_ZONE_NAME_RE } from "@uniqu/core";
 import type { AtscriptQueryNode, AtscriptQueryFieldRef } from "@atscript/db";
 
@@ -85,43 +85,20 @@ export function longParam(value: unknown): unknown {
   return typeof value === "string" && canonicalLong(value) === value ? BigInt(value) : value;
 }
 
-/** View field annotations whose column type the engine picks (an aggregate, a computed column). */
-const VIEW_VALUE_KEYS = [
-  "db.agg.sum",
-  "db.agg.avg",
-  "db.agg.min",
-  "db.agg.max",
-  "db.agg.count",
-  "db.agg.countDistinct",
-  "db.compute",
-] as const;
-
 /**
  * Whether a `number` column of a VIEW may read as engine text, so it needs
- * the `numericToNumber` read step. The view field's ref chain
- * is followed to its source column: an aggregate or computed column on the
- * way (the engine picks its type — an exact sum or average is NUMERIC /
- * DECIMAL) reads as text, so does a field whose source is not reached (an
- * untyped same-named field, a join alias); otherwise `readsText` decides by
- * the source column — the adapter's test of its mapped type, given the view
- * field with the source's annotations. A plain column over a DOUBLE / INTEGER
- * gets no per-cell step.
+ * the `numericToNumber` read step. A column holding a table field's values
+ * (`viewSourceField`: the column it reads, or the `min` / `max` over it)
+ * reads as that field's column does — `readsText`, the adapter's test of
+ * its mapped type; any other column (`count`, `sum`, `avg`, `@db.compute`:
+ * the engine picks its type, an exact sum or average is NUMERIC / DECIMAL)
+ * reads as text. A plain column over a DOUBLE / INTEGER gets no per-cell step.
  */
 export function viewNumberReadsText(
   field: TDbFieldMeta,
   readsText: (source: TDbFieldMeta) => boolean,
 ): boolean {
-  let type = field.type;
-  for (let hop = 0; hop < 16; hop++) {
-    if (VIEW_VALUE_KEYS.some((key) => type.metadata.has(key))) return true;
-    const ref = type.ref;
-    if (!ref?.field) break;
-    const target = ref.type();
-    const prop = target ? resolveProp(target, ref.field) : undefined;
-    if (!prop) return true;
-    type = prop;
-  }
-  return type === field.type || readsText({ ...field, type });
+  return !field.viewSourceField || readsText(field.viewSourceField);
 }
 
 /**

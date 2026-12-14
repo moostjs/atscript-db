@@ -188,4 +188,19 @@ describe.each([
     expect(meta.fields.secretDigest).toBeUndefined();
     expect(meta.fields.contactDigest?.hostComputed).toBe(true);
   });
+
+  it("an object-typed host field is one /meta field; a hidden input drops it", async () => {
+    const { controller } = await nested();
+    const meta = await controller.meta();
+    expect(meta.fields.titleCard).toMatchObject({ hostComputed: true, readOnly: true });
+    expect(meta.fields["titleCard.text"]).toBeUndefined();
+    class HidesTitle extends AsDbReadableController {
+      protected override hasField(path: string): boolean {
+        return path !== "title" && super.hasField(path);
+      }
+    }
+    const hidden = await (await nested(HidesTitle)).controller.meta();
+    expect(hidden.fields.titleCard).toBeUndefined();
+    expect(hidden.fields.secretDigest?.hostComputed).toBe(true);
+  });
 });

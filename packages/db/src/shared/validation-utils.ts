@@ -15,6 +15,7 @@ import type {
 import {
   isGroup,
   isInterface,
+  isPrimitive,
   isQueryComparison,
   isQueryLogical,
   isRef,
@@ -161,6 +162,20 @@ export interface TFKFieldMatch {
   name: string;
   prop: SemanticPropNode;
   chainRef: { type: string; field: string };
+}
+
+/**
+ * The chain reference (`Order.amount`) a field's type names, else
+ * `undefined`. A semantic primitive (`number.timestamp`, `string.email`) is a
+ * primitive with tags, not a chain ref: only the ref's root is checked.
+ */
+export function fieldChainRef(
+  def: SemanticNode | undefined,
+  doc: AtscriptDoc,
+): SemanticRefNode | undefined {
+  return isRef(def) && def.hasChain && !isPrimitive(doc.refOrigin(def).unwindType(def.id!)?.def)
+    ? def
+    : undefined;
 }
 
 /**

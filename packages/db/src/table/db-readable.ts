@@ -355,17 +355,20 @@ function isRowRead(controls: UniqueryControls | undefined): boolean {
 
 /**
  * `query` with `$groupBy` defaulted to `[]` — an aggregate without one is the
- * ungrouped query (one group), as `$groupBy: []` documents it. A two-level
- * query's outer `$groupBy` defaults the same way.
+ * ungrouped query (one group), as `$groupBy: []` documents it — and a grouped
+ * query without `$select` selecting its group keys (one row per distinct key
+ * combination). A two-level query's outer level defaults the same way.
  * @throws DbError `INVALID_QUERY` when `$groupBy` is present but not an array.
  */
 function withGroupBy<Q extends AggregateQuery | NestedAggregateQuery>(query: Q): Q {
-  const controls = (query.controls ?? {}) as { $groupBy?: unknown };
-  if (Array.isArray(controls.$groupBy)) return query;
-  if (controls.$groupBy !== undefined && controls.$groupBy !== null) {
+  const controls = (query.controls ?? {}) as { $groupBy?: unknown; $select?: unknown };
+  const groupBy = controls.$groupBy;
+  if (groupBy == null) return { ...query, controls: { ...controls, $groupBy: [] } } as Q;
+  if (!Array.isArray(groupBy)) {
     throw invalidQuery("$groupBy", "$groupBy must be an array of field names");
   }
-  return { ...query, controls: { ...controls, $groupBy: [] } } as Q;
+  if (groupBy.length === 0 || controls.$select != null) return query;
+  return { ...query, controls: { ...controls, $select: [...groupBy] } } as Q;
 }
 
 /** Whether `query` is a two-level aggregate (`controls.$from`). */

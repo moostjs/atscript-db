@@ -1263,8 +1263,8 @@ export abstract class BaseDbAdapter {
 
   /**
    * Called for each field of the table during the build pipeline. The
-   * flatten stops at navigation relations (`@db.rel.to/from/via/store`): the
-   * nav field is delivered, the target's fields never are.
+   * flatten stops at unstored fields (navigation relations, `@db.ignore`,
+   * `@db.compute.host`): the field is delivered, nothing below it is.
    *
    * Use to extract field-level adapter-specific annotations.
    * Example: MongoDB adapter extracts `@db.mongo.search.vector`, `@db.mongo.search.text`.

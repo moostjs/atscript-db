@@ -272,6 +272,20 @@ describe("MemoryAdapter aggregate (grouping engine)", () => {
     ]);
   });
 
+  // WHY: a grouped query without `$select` is its distinct key combinations — on every adapter.
+  it("without $select returns the group keys", async () => {
+    const rows = await agg({ $groupBy: ["region", "status"] });
+    expect(bySet(rows)).toEqual(
+      bySet([
+        { region: "eu", status: "open" },
+        { region: "eu", status: "closed" },
+        { region: "us", status: "closed" },
+        { region: "us", status: null },
+      ]),
+    );
+    expect(await agg({ $groupBy: ["region"], $count: true })).toEqual([{ count: 2 }]);
+  });
+
   it("applies the row filter before grouping", async () => {
     const rows = await agg(
       { $groupBy: ["region"], $select: ["region", n] },

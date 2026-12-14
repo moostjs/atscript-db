@@ -116,6 +116,22 @@ describe("MongoDB view read pruning — pipelines", () => {
     expect(lookups(pipeline)).toEqual(["vp_statuses"]);
   });
 
+  it("a grouped $count or read without $select runs pruned and yields its group keys", async () => {
+    let groups: Array<Record<string, unknown>> = [];
+    const count = await pipelineOf(() =>
+      view().aggregate({ filter: {}, controls: { $groupBy: ["status"], $count: true } } as never),
+    );
+    const rows = await pipelineOf(async () => {
+      groups = await view().aggregate({ filter: {}, controls: { $groupBy: ["status"] } } as never);
+    });
+    expect(count.label).toBe("aggregate (count) (pruned view)");
+    expect(rows.label).toBe("aggregate (pruned view)");
+    expect(lookups(count.pipeline)).toEqual(["vp_statuses"]);
+    expect(lookups(rows.pipeline)).toEqual(["vp_statuses"]);
+    expect(groups.length).toBeGreaterThan(0);
+    for (const group of groups) expect(Object.keys(group)).toEqual(["status"]);
+  });
+
   it("two-level and conditional aggregates run pruned, keeping the lookups their columns read", async () => {
     // the inner condition reads a joined column (customers → regions); the outer level reads inner columns only
     const query = {

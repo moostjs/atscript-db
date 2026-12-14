@@ -330,6 +330,17 @@ describe("aggregate() loose mode (no annotations)", () => {
     }
   });
 
+  it("a grouped query without $select selects its group keys — rows and $count", async () => {
+    for (const $count of [undefined, true]) {
+      await table.aggregate({
+        filter: {},
+        controls: { $groupBy: ["category"], $count },
+      } as unknown as AggregateQuery);
+      const call = adapter.calls.findLast((c) => c.method === "aggregate")!;
+      expect(call.args[0].controls.$select.asArray).toEqual(["category"]);
+    }
+  });
+
   it("a $groupBy that is not an array is rejected", async () => {
     await expect(
       table.aggregate({

@@ -23,12 +23,12 @@ import {
   type TViewPlan,
   type TViewJoin,
 } from "../query/query-tree";
-import { AGG_ANNOTATIONS, type TDbAggregateFn } from "../query/aggregate-fns";
 import { exactKindOf, type TExactKind } from "../shared/exact";
 import {
   resolveViewSource,
   sourceFieldMetadata,
   sourceFieldSeals,
+  viewFieldSource,
   viewSourceOf,
   type TViewSource,
 } from "./view-source";
@@ -125,81 +125,9 @@ function firstJoinKey(view: string, type: TAtscriptAnnotatedType, scope: string)
   return ids[0][0];
 }
 
-/** An aggregate column's function, source field and (conditional) row predicate. */
-interface TViewAgg {
-  aggFn: TDbAggregateFn;
-  aggField: string;
-  aggFilter?: AtscriptQueryNode;
-}
-
-/**
- * Reads a view field's `@db.agg.*` annotation. The compiled value is
- * `{ field?, condition? }`; models compiled by older versions carry `true`
- * (bare `@db.agg.count`) or a string (the field), which are read the same way.
- * A missing field or `true` is `'*'` (COUNT(*)).
- */
-function readViewAgg(
-  metadata: TAtscriptAnnotatedType["metadata"] | undefined,
-): TViewAgg | undefined {
-  for (const key of AGG_ANNOTATIONS) {
-    const val = metadata?.get(key as any) as
-      | true
-      | string
-      | { field?: string; condition?: AtscriptQueryNode }
-      | undefined;
-    if (val === undefined) continue;
-    const aggFn = key.slice("db.agg.".length) as TDbAggregateFn;
-    if (typeof val === "string") return { aggFn, aggField: val };
-    if (val === null || typeof val !== "object") return { aggFn, aggField: "*" };
-    return {
-      aggFn,
-      aggField: val.field ?? "*",
-      ...(val.condition ? { aggFilter: val.condition } : {}),
-    };
-  }
-  return undefined;
-}
-
 /** The type getter of a `@db.view.for` / join / chain ref (a bare getter or `{ type }`). */
 function refType(ref: AtscriptRef): () => TAtscriptAnnotatedType {
   return typeof ref === "function" ? ref : ref.type;
-}
-
-/**
- * Where a view field reads from: a field inherited from the entry
- * ({@link inheritedFields}) its own column, else its chain ref, else — on
- * the entry table — the aggregate's field, else the same-named field.
- * `sourceType` is `undefined` for an external view's untyped field (no entry
- * table).
- */
-function viewFieldSource(
-  viewType: TAtscriptAnnotatedType,
-  fieldName: string,
-  fieldType: TAtscriptAnnotatedType,
-  entry: TAtscriptAnnotatedType | undefined,
-): {
-  agg?: TViewAgg;
-  chained: boolean;
-  sourceType?: TAtscriptAnnotatedType;
-  sourcePath: string;
-} {
-  if (inheritedFields(viewType).has(fieldName)) {
-    return { chained: false, sourceType: entry, sourcePath: fieldName };
-  }
-  const agg = readViewAgg(fieldType.metadata);
-  // A plain ref (a field typed with a named type, `status: OrderStatus`) is no
-  // chain: it reads the entry table's same-named column like an untyped field.
-  const chainRef = fieldType.ref?.field ? fieldType.ref : undefined;
-  if (chainRef) {
-    return { agg, chained: true, sourceType: chainRef.type(), sourcePath: chainRef.field };
-  }
-  const aggField = agg?.aggField;
-  return {
-    agg,
-    chained: false,
-    sourceType: entry,
-    sourcePath: aggField && aggField !== "*" ? aggField : fieldName,
-  };
 }
 
 /**
