@@ -57,6 +57,7 @@ import type {
   TDbInsertIgnoreOptions,
   TDbUpdateResult,
   TDbUpdateOptions,
+  TDbNativePatchItem,
   TDbDeleteManyOptions,
   TDbDeleteResult,
 } from "./types";
@@ -1250,6 +1251,27 @@ export abstract class BaseDbAdapter {
     ops?: TFieldOps,
     opts?: TDbUpdateOptions,
   ): Promise<TDbUpdateResult>;
+
+  /**
+   * Applies several row patches together — for example in one round trip.
+   * Called by `bulkUpdate` with the patches of its rows when it
+   * needs no per-row match result (no nested relation data, no `check`) and
+   * {@link supportsNativePatch} returns `true`; a row with nothing to write
+   * and no `$cas` is counted instead, between two calls. Each item carries
+   * what {@link nativePatch} receives for its row.
+   *
+   * Applies the items in input order, each as {@link nativePatch} would and
+   * each CAS-checked on its own (a stale `expectedVersion` matches nothing),
+   * so a later item sees what an earlier one wrote. Stops at the first error:
+   * the items before it stay written unless the caller's transaction rolls
+   * back.
+   *
+   * Optional. Without it, `bulkUpdate` calls {@link nativePatch} once per row.
+   *
+   * @param items - The row patches, in input order.
+   * @returns Update result summed over all items.
+   */
+  nativePatchBatch?(items: readonly TDbNativePatchItem[]): Promise<TDbUpdateResult>;
 
   // ── Adapter-specific annotation processing (overridable) ──────────────────
 

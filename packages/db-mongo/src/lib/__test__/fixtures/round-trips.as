@@ -1,5 +1,6 @@
 // Round trips per call (round-trips-server.spec.ts): deleteOne by an id that
-// fits the primary key AND a unique index, the one-row ignore-insert. Since 0.1.216.
+// fits the primary key AND a unique index, the one-row ignore-insert, the row
+// patches of bulkUpdate.
 
 // A text `_id` beside a text unique key: "abc" can name two documents.
 @db.table 'rt_users'
@@ -40,6 +41,8 @@ export interface RtMember {
 
     @db.rel.to
     org?: RtOrg
+
+    role?: string
 }
 
 // A unique value compared case-insensitively (a collated unique index).
@@ -52,4 +55,20 @@ export interface RtHandle {
     @db.column.collate 'nocase'
     @db.index.unique 'rt_handles_handle'
     handle: string
+}
+
+// Versioned rows with a unique value, patched in bulk.
+@db.table 'rt_counters'
+@db.mongo.collection
+export interface RtCounter {
+    @meta.id
+    _id: string
+
+    @db.index.unique 'rt_counters_code'
+    code: string
+
+    n: number
+
+    @db.column.version
+    version: number.int
 }

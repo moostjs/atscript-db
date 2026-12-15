@@ -20,6 +20,7 @@ import {
   type TDbInsertIgnoreSlot,
   type TDbUpdateResult,
   type TDbUpdateOptions,
+  type TDbNativePatchItem,
   type TDbIsolationLevel,
   type TTransactionOptions,
   type TDbDeleteResult,
@@ -54,6 +55,7 @@ import {
 import type {
   AggregateOptions,
   AggregationCursor,
+  AnyBulkWriteOperation,
   ClientSession,
   CollationOptions,
   Collection,
@@ -808,15 +810,11 @@ export class MongoAdapter extends BaseDbAdapter {
     expectedVersion?: number,
     opts?: TDbUpdateOptions,
   ): Promise<TDbUpdateResult> {
-    const mongoFilter = await this._buildCasFilter(filter, expectedVersion, "nativePatch");
-    if (!mongoFilter) {
+    const write = await this._nativePatchWrite({ filter, patch, ops, expectedVersion, opts });
+    if (!write) {
       return { matchedCount: 0, modifiedCount: 0 };
     }
-    const { updateFilter, updateOptions } = this._patchPipeline(
-      patch,
-      ops,
-      this._versionColumnFor(opts, expectedVersion),
-    );
+    const { mongoFilter, updateFilter, updateOptions } = write;
     if (updateFilter.length === 0) {
       // Nothing to set (an empty operator list, `$update` on an array without
       // key props): the row is only looked up
@@ -829,6 +827,68 @@ export class MongoAdapter extends BaseDbAdapter {
         ...this._getSessionOpts(),
       }),
     );
+  }
+
+  /**
+   * The row patches of a `bulkUpdate`: each item's {@link nativePatch}
+   * filter and pipeline as an `updateOne` of one ORDERED `bulkWrite` — the
+   * items apply in input order and the first error stops the rest, as one
+   * `nativePatch` after another would. An item with nothing to set is only
+   * counted, after the items before it were written.
+   */
+  override async nativePatchBatch(items: readonly TDbNativePatchItem[]): Promise<TDbUpdateResult> {
+    const total: TDbUpdateResult = { matchedCount: 0, modifiedCount: 0 };
+    const add = (result: TDbUpdateResult) => {
+      total.matchedCount += result.matchedCount;
+      total.modifiedCount += result.modifiedCount;
+    };
+    const pending: AnyBulkWriteOperation[] = [];
+    const flush = async () => {
+      if (pending.length === 0) return;
+      const writes = pending.splice(0);
+      this._log("bulkWrite (patch)", `${writes.length} updates`);
+      add(
+        await this._wrapUpdate(() =>
+          this.collection.bulkWrite(writes, { ordered: true, ...this._getSessionOpts() }),
+        ),
+      );
+    };
+    for (const item of items) {
+      const write = await this._nativePatchWrite(item);
+      if (!write) continue;
+      const { mongoFilter, updateFilter, updateOptions } = write;
+      if (updateFilter.length === 0) {
+        await flush();
+        add(await this._countUnpatched(mongoFilter, { limit: 1 }));
+        continue;
+      }
+      pending.push({ updateOne: { filter: mongoFilter, update: updateFilter, ...updateOptions } });
+    }
+    await flush();
+    return total;
+  }
+
+  /**
+   * The filter (with the CAS predicate) and update pipeline of one
+   * {@link nativePatch}; `undefined` when the filter resolves to no document.
+   */
+  private async _nativePatchWrite({
+    filter,
+    patch,
+    ops,
+    expectedVersion,
+    opts,
+  }: TDbNativePatchItem) {
+    const mongoFilter = await this._buildCasFilter(
+      filter,
+      expectedVersion as number | undefined,
+      "nativePatch",
+    );
+    if (!mongoFilter) return undefined;
+    return {
+      mongoFilter,
+      ...this._patchPipeline(patch, ops, this._versionColumnFor(opts, expectedVersion)),
+    };
   }
 
   /**
@@ -1529,14 +1589,17 @@ export class MongoAdapter extends BaseDbAdapter {
   private _mapConstraintError(error: unknown): never {
     const duplicate = duplicateKeyViolation(error);
     if (duplicate) {
+      const name = duplicate.message.match(/index: (\S+) dup key/)?.[1];
+      // A bulk error (`insertMany` / `bulkWrite`) carries no `keyPattern`: the
+      // adapter's own index of that name (the `__pk` index included) has the keys.
+      const index = name ? this._mongoIndexes.get(name) : undefined;
+      const keyPattern =
+        duplicate.keyPattern ?? (index?.type === "unique" ? index.fields : undefined);
       // Every key of the violated index;
       // the table layer resolves them into logical paths.
       throw constraintViolation(
         "CONFLICT",
-        {
-          columns: duplicate.keyPattern ? Object.keys(duplicate.keyPattern) : undefined,
-          name: duplicate.message.match(/index: (\S+) dup key/)?.[1],
-        },
+        { columns: keyPattern ? Object.keys(keyPattern) : undefined, name },
         duplicate.message,
       );
     }

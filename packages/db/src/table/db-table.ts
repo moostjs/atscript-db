@@ -82,6 +82,7 @@ import type {
   TDbRemoveGuardContext,
   TBulkWriteOptions,
   TDbReadLock,
+  TDbNativePatchItem,
   TDbUpdateOptions,
   TDbUpdateResult,
   TDbWriteLimit,
@@ -1506,6 +1507,24 @@ export class AtscriptDbTable<
         // here so the version column never reaches the SET path.
         let modifiedCount = 0;
         const matched: boolean[] = [];
+        // Several rows and no per-row match result needed (nested phases,
+        // `check`, strict ownership): a native-patch adapter with a batch hook
+        // gets the row patches together, in input order.
+        const batch: TDbNativePatchItem[] | undefined =
+          cloned.length > 1 &&
+          !nested &&
+          !check &&
+          !_ownedBy?.strict?.includes(true) &&
+          this.adapter.nativePatchBatch
+            ? []
+            : undefined;
+        let batchMatched = 0;
+        const flushBatch = async () => {
+          if (!batch?.length) return;
+          const result = await this.adapter.nativePatchBatch!(batch.splice(0));
+          batchMatched += result.matchedCount;
+          modifiedCount += result.modifiedCount;
+        };
         for (let i = 0; i < cloned.length; i++) {
           const payload = cloned[i]!;
           const expectedVersion = expectedVersions[i];
@@ -1530,6 +1549,7 @@ export class AtscriptDbTable<
           //  3. non-empty          → unchanged below.
           // (A version-token table refused case 1 before any write, above.)
           if (isEmptyObject(data) && expectedVersion === undefined) {
+            await flushBatch(); // the lookup sees the patches before it
             matched[i] = (await this.adapter.count({ filter: translatedFilter, controls: {} })) > 0;
             if (!matched[i] && _ownedBy?.strict?.[i]) throw concurrentChange();
             continue;
@@ -1551,6 +1571,16 @@ export class AtscriptDbTable<
           if (this.adapter.supportsNativePatch()) {
             // Native patch path: separate top-level ops; patcher handles nested ops internally
             const native = this._physicalPatch(data);
+            if (batch) {
+              batch.push({
+                filter: translatedFilter,
+                patch: native.update,
+                ops: native.ops,
+                expectedVersion,
+                opts: updateOpts[0],
+              });
+              continue;
+            }
             result = await this.adapter.nativePatch(
               translatedFilter,
               native.update,
@@ -1601,6 +1631,7 @@ export class AtscriptDbTable<
           matched[i] = result.matchedCount > 0;
           if (!matched[i] && _ownedBy?.strict?.[i]) throw concurrentChange();
         }
+        await flushBatch();
 
         // Nested phases only for the rows the main patch matched.
         if (toPlans.length > 0) {
@@ -1626,7 +1657,7 @@ export class AtscriptDbTable<
           );
         }
 
-        return { matchedCount: countTrue(matched), modifiedCount };
+        return { matchedCount: countTrue(matched) + batchMatched, modifiedCount };
       }),
     );
   }

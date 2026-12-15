@@ -175,6 +175,12 @@ For an adapter whose `supportsNativePatch()` is `true`, an `updateMany` whose pa
 
 Without `nativePatchMany`, the table reads the primary keys of the matched rows and calls your `nativePatch` once per row, by primary key, inside one `withTransaction` — correct, but one statement per row.
 
+#### `nativePatchBatch()` {#native-patch-batch}
+
+For an adapter whose `supportsNativePatch()` is `true`, a `bulkUpdate` of several rows passes the patches of its rows, in input order, to the optional `nativePatchBatch(items)` when the call needs no per-row result: no row carries nested relation data and there is no `check`. A row whose patch writes nothing and carries no `$cas` is not patched: the table counts it with your `count`, so the rows before it go in one call and the rows after it in the next. Each item (`TDbNativePatchItem`) holds what `nativePatch` receives for its row: `filter`, `patch`, `ops?`, `expectedVersion?` and `opts?`. Apply the items in input order, each as `nativePatch` would and each with its own CAS check (a stale `expectedVersion` matches nothing), so a later item sees what an earlier one wrote — in one round trip where your engine allows (MongoDB: one ordered `bulkWrite` of `updateOne`s with the update pipeline of `nativePatch`; an item whose pipeline sets nothing is counted between two of them). Stop at the first error and throw it as `nativePatch` would (a unique-index violation is `CONFLICT`): the items before it stay written unless the caller's transaction rolls back. Return `{ matchedCount, modifiedCount }` summed over the items.
+
+Without `nativePatchBatch`, `bulkUpdate` calls your `nativePatch` once per row.
+
 ### `supportsNestedObjects()`
 
 Return `true` if your database stores nested objects natively (e.g., MongoDB embedded documents). When `true`, the table layer skips flattening and passes nested objects as-is. When `false`, nested objects are flattened to `__`-separated column names (e.g., `address__city`).

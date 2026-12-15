@@ -226,6 +226,7 @@ export type {
   TInsertOneOptions,
   TDbUpdateResult,
   TDbUpdateOptions,
+  TDbNativePatchItem,
   TDbWriteLimit,
   TDbDeleteManyOptions,
   TBulkWriteOptions,

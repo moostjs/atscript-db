@@ -13,7 +13,7 @@ import type {
   UniqueryInsights,
   WithRelation,
 } from "@uniqu/core";
-import type { TDbCas, TDbFieldOp, TDbVersion } from "./ops";
+import type { TDbCas, TDbFieldOp, TDbVersion, TFieldOps } from "./ops";
 import type { TArrayPatch } from "./patch/patch-types";
 import type { DB_FULLTEXT_LANGUAGES, DB_FULLTEXT_MATCH_MODES } from "./shared/fulltext-options";
 import type { TRelationFilterTable } from "./query/relation-filter";
@@ -750,6 +750,22 @@ export interface TDbUpdateOptions {
    * is `true`; the core emulates it for the others.
    */
   limit?: TDbWriteLimit;
+}
+
+/**
+ * One row patch of `BaseDbAdapter.nativePatchBatch`: what `nativePatch`
+ * receives for that row.
+ */
+export interface TDbNativePatchItem {
+  /** Filter identifying the record to patch (physical names). */
+  filter: _FilterExpr;
+  /** The patch payload with array operations. */
+  patch: unknown;
+  ops?: TFieldOps;
+  /** The row's `$cas` version: the patch applies only while the stored version equals it. */
+  expectedVersion?: TDbVersion;
+  /** `keepVersion`: skip the version bump (see {@link TDbUpdateOptions}). */
+  opts?: TDbUpdateOptions;
 }
 
 /**

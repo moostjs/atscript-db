@@ -341,6 +341,8 @@ Operator items are passed to the pipeline as literals, so a string that starts w
 
 [`updateMany` with `$insert`, `$upsert`, `$update` or `$remove`](/api/update-patch#array-ops-update-many), or one that writes a field inside an embedded object — a `$replace` inside a nested object, a [merge-strategy object](/api/update-patch#merge-strategy) or a field operator in one, sends that pipeline in one `updateMany` statement, so every matching document is patched from its own stored values — per batch of matching `_id`s when the filter holds [relational predicates](#relational-predicates). A patch that sets nothing (an operator with an empty item list on a collection without a version column) returns the match count with `modifiedCount: 0`. Any other `updateMany` — a top-level `$replace` included, a plain set of the array — runs as a plain `updateMany` with `$set` / `$inc` / `$mul`.
 
+`bulkUpdate` of several rows sends the patches of consecutive rows that write something as one ordered `bulkWrite` — one round trip; a row that writes nothing is counted in between. Each row's `updateOne` keeps its own `$cas`, the rows apply in input order, and the first error stops the rest (inside the call's transaction, nothing of it is kept). A call with nested relation data or a `check` patches row by row.
+
 A patched `db.geoPoint`, top-level or nested, replaces the stored point whole, a stored coordinate pair included.
 
 See [Patch Operations](/api/update-patch) for the full API.

@@ -7,7 +7,7 @@ import { MongoAdapter } from "../mongo-adapter";
 import { prepareFixtures } from "./test-utils";
 
 // Round trips per call against a single-node replica set (transactions run),
-// counted as the data commands the client sends (since 0.1.216).
+// counted as the data commands the client sends.
 
 let replSet: any;
 let client: MongoClient;
@@ -49,7 +49,7 @@ beforeEach(async () => {
   const db = client.db("round_trips");
   await db.dropDatabase();
   space = new DbSpace(() => new MongoAdapter(db, client));
-  const types = [fx.RtUser, fx.RtOrg, fx.RtMember, fx.RtHandle];
+  const types = [fx.RtUser, fx.RtOrg, fx.RtMember, fx.RtHandle, fx.RtCounter];
   expect((await new SchemaSync(space).run(types, { force: true })).status).toBe("synced");
   // "abc" / "o1" is the `_id` of one document AND the unique value of another
   await t(fx.RtUser).insertMany([
@@ -131,5 +131,132 @@ describe("[mongo] insertOne with onConflict: ignore", () => {
       { conflict: true },
     );
     expect(await ids(fx.RtHandle)).toEqual(["h1"]);
+  });
+});
+
+describe("[mongo] bulkUpdate sends its row patches as one ordered bulkWrite", () => {
+  const counters = () => t(fx.RtCounter);
+  const rows = async () =>
+    ((await counters().findMany({ filter: {}, controls: { $sort: { _id: 1 } } })) as any[]).map(
+      (r) => [r._id, r.code, r.n, r.version],
+    );
+
+  beforeEach(async () => {
+    await counters().insertMany([
+      { _id: "c1", code: "k1", n: 1 },
+      { _id: "c2", code: "k2", n: 2 },
+      { _id: "c3", code: "k3", n: 3 },
+    ]);
+    sent();
+  });
+
+  it("several rows: one update command, the totals of patching row by row", async () => {
+    // WHY: one round trip for the rows instead of one per row
+    expect(
+      await counters().bulkUpdate([
+        { _id: "c1", n: 10 },
+        { _id: "c2", n: { $inc: 5 } },
+        { _id: "missing", n: 0 },
+        { _id: "c3", code: "k9" },
+      ]),
+    ).toEqual({ matchedCount: 3, modifiedCount: 3 });
+    expect(sent()).toEqual(["update", "commitTransaction"]);
+    expect(await rows()).toEqual([
+      ["c1", "k1", 10, 1],
+      ["c2", "k2", 7, 1],
+      ["c3", "k9", 3, 1],
+    ]);
+  });
+
+  it("$cas per row: a stale version leaves its row unmatched, the others apply", async () => {
+    expect(
+      await counters().bulkUpdate([
+        { _id: "c1", n: 11, $cas: { version: 0 } },
+        { _id: "c2", n: 12, $cas: { version: 7 } },
+        { _id: "c3", n: 13, $cas: { version: 0 } },
+      ]),
+    ).toEqual({ matchedCount: 2, modifiedCount: 2 });
+    expect(sent()).toEqual(["update", "commitTransaction"]);
+    expect(await rows()).toEqual([
+      ["c1", "k1", 11, 1],
+      ["c2", "k2", 2, 0],
+      ["c3", "k3", 13, 1],
+    ]);
+  });
+
+  it("two patches of one row apply in input order", async () => {
+    // WHY: the second sees the first's value and version: (1 + 1) × 10, not 1 × 10 + 1
+    expect(
+      await counters().bulkUpdate([
+        { _id: "c1", n: { $inc: 1 }, $cas: { version: 0 } },
+        { _id: "c1", n: { $mul: 10 }, $cas: { version: 1 } },
+      ]),
+    ).toEqual({ matchedCount: 2, modifiedCount: 2 });
+    expect(sent()).toEqual(["update", "commitTransaction"]);
+    expect((await rows())[0]).toEqual(["c1", "k1", 20, 2]);
+  });
+
+  it("a row with nothing to write is looked up after the patches before it", async () => {
+    // `{ code: "k7" }` names a row by the unique value the patch before it sets
+    expect(
+      await counters().bulkUpdate([
+        { _id: "c1", code: "k7" },
+        { code: "k7" },
+        { _id: "missing" },
+        { _id: "c2", n: 5 },
+      ]),
+    ).toEqual({ matchedCount: 3, modifiedCount: 2 });
+    expect(sent()).toEqual(["update", "aggregate", "aggregate", "update", "commitTransaction"]);
+  });
+
+  it("a unique-index violation is CONFLICT and no row of the call stays written", async () => {
+    await expect(
+      counters().bulkUpdate([
+        { _id: "c1", n: 100 },
+        { _id: "c2", code: "k3" },
+        { _id: "c3", n: 300 },
+      ]),
+    ).rejects.toMatchObject({ code: "CONFLICT", errors: [{ path: "code" }] });
+    expect(await rows()).toEqual([
+      ["c1", "k1", 1, 0],
+      ["c2", "k2", 2, 0],
+      ["c3", "k3", 3, 0],
+    ]);
+  });
+
+  it("with a check or nested relation data: row by row", async () => {
+    let written: unknown;
+    expect(
+      await counters().bulkUpdate(
+        [
+          { _id: "c1", n: 10 },
+          { _id: "missing", n: 0 },
+          { _id: "c3", n: 30 },
+        ],
+        {
+          check: (ctx: { filters: unknown }) => {
+            written = ctx.filters;
+          },
+        },
+      ),
+    ).toEqual({ matchedCount: 2, modifiedCount: 2 });
+    expect(sent().filter((c) => c === "update")).toHaveLength(3);
+    expect(written).toEqual([{ _id: "c1" }, { _id: "c3" }]);
+
+    await t(fx.RtMember).bulkUpdate([
+      { _id: 1, role: "lead", org: { code: "acme2" } },
+      { _id: 2, role: "dev" },
+    ]);
+    // the two members, then the org the first one references
+    expect(sent().filter((c) => c === "update")).toHaveLength(3);
+    expect((await t(fx.RtOrg).findById("o1")).code).toBe("acme2");
+  });
+
+  it("a single row: one update, no transaction", async () => {
+    expect(await counters().bulkUpdate([{ _id: "c1", n: 5 }])).toEqual({
+      matchedCount: 1,
+      modifiedCount: 1,
+    });
+    expect(sent()).toEqual(["update"]);
   });
 });

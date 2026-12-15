@@ -24,3 +24,17 @@ export interface DkUser {
     @db.index.unique 'dk_credit'
     credit?: decimal
 }
+
+// An explicit `_id` beside a `@meta.id` field: the field is unique through the
+// adapter's own `__pk` index, which the model does not declare.
+@db.table 'dk_accounts'
+@db.mongo.collection
+export interface DkAccount {
+    @meta.id
+    _id: string
+
+    @meta.id
+    email: string
+
+    n?: number
+}

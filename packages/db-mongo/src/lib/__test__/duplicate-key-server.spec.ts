@@ -84,13 +84,19 @@ describe("MongoDB: duplicate keys are CONFLICT on every write path", () => {
     await rowsUnchanged();
   });
 
-  it("bulkUpdate", async () => {
-    await conflictOf(() =>
+  it("bulkUpdate — in input order, stopping at the duplicate", async () => {
+    // A standalone server runs no transaction: the row before the duplicate
+    // stays written, the row after it is never applied.
+    const error = await conflictOf(() =>
       table().bulkUpdate([
         { id: 1, handle: "a1" },
         { id: 2, handle: "c" },
+        { id: 3, handle: "z" },
       ] as never),
     );
+    expect(error.errors[0]?.path).toBe("handle");
+    const rows = await table().findMany({ filter: {}, controls: { $sort: { id: 1 } } });
+    expect(rows.map((r: any) => r.handle)).toEqual(["a1", "b", "c"]);
   });
 
   it("replaceOne / bulkReplace", async () => {
@@ -153,5 +159,40 @@ describe("MongoDB: duplicate keys are CONFLICT on every write path", () => {
     expect(await table().updateMany({ id: 3 } as never, { handle: "c3" } as never)).toMatchObject({
       matchedCount: 1,
     });
+  });
+});
+
+describe("MongoDB: a duplicate on the adapter's own unique index names its field", () => {
+  // `email` is unique through the `__pk` index the adapter creates for a
+  // `@meta.id` beside an explicit `_id`. A bulk error carries no `keyPattern`,
+  // so the field comes from the adapter's index of that name.
+  const accounts = () => space.getTable(fx.DkAccount);
+
+  beforeEach(async () => {
+    await db.collection("dk_accounts").deleteMany({});
+    await accounts().ensureTable();
+    await accounts().syncIndexes();
+    await accounts().insertMany([
+      { _id: "a", email: "a@x.io" },
+      { _id: "b", email: "taken" },
+    ] as never);
+  });
+
+  it("bulkUpdate, updateOne and insertMany", async () => {
+    const batched = await conflictOf(() =>
+      accounts().bulkUpdate([
+        { _id: "a", email: "taken" },
+        { _id: "b", n: 1 },
+      ] as never),
+    );
+    expect(batched.errors.map((e) => e.path)).toEqual(["email"]);
+    const single = await conflictOf(() =>
+      accounts().updateOne({ _id: "a", email: "taken" } as never),
+    );
+    expect(single.errors.map((e) => e.path)).toEqual(["email"]);
+    const inserted = await conflictOf(() =>
+      accounts().insertMany([{ _id: "c", email: "taken" }] as never),
+    );
+    expect(inserted.errors.map((e) => e.path)).toEqual(["email"]);
   });
 });
