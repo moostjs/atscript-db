@@ -2,6 +2,7 @@ import {
   flattenAnnotatedType,
   type AtscriptQueryNode,
   type TAtscriptAnnotatedType,
+  type TAtscriptTypeArray,
   type TAtscriptTypeObject,
   type TMetadataMap,
 } from "@atscript/typescript/utils";
@@ -177,6 +178,18 @@ function columnType(type: TAtscriptAnnotatedType): TAtscriptAnnotatedType {
     validator: (...args: Parameters<TAtscriptAnnotatedType["validator"]>) =>
       type.validator(...args),
   } as TAtscriptAnnotatedType;
+}
+
+/**
+ * A stored array of numbers (`number[]`, not a `db.geoPoint` or `@db.json`):
+ * it compares by element, so its comparands are numbers like a `number`
+ * field's ({@link TableMetadata.filterFormatters}).
+ */
+function isNumberArray(fd: TDbFieldMeta): boolean {
+  const def = fd.type.type;
+  if (def.kind !== "array" || fd.isGeoPoint || fd.type.metadata.has("db.json")) return false;
+  const element = resolveDesignType((def as TAtscriptTypeArray).of);
+  return element === "number" || element === "integer";
 }
 
 /** Returns true if the annotated type IS the `db.geoPoint` primitive (tag-based). */
@@ -422,8 +435,8 @@ export class TableMetadata {
   /**
    * Per-column filter comparand formatters (physical name → fn):
    * {@link toStorageFormatters}, and for a plain `number` column
-   * (scalar storage, not encrypted) a numeric-string comparand made a JS
-   * number first (then its `toStorage`, if any).
+   * (scalar storage, not encrypted) or an array of numbers a numeric-string
+   * comparand made a JS number first (then its `toStorage`, if any).
    */
   filterFormatters?: Map<string, (value: unknown) => unknown>;
   /**
@@ -1805,8 +1818,9 @@ export class TableMetadata {
    *   `toStorage`; reads through the core step ({@link readDecimal} /
    *   {@link readLong}) AFTER the adapter's `fromStorage` — so every read
    *   path (rows, inserted ids) gets the kind's text;
-   * - `number` (same conditions): a numeric-string filter comparand becomes a
-   *   number ({@link filterFormatters}).
+   * - `number` (same conditions) and an array of numbers (not `@db.json`,
+   *   not encrypted, not inside a JSON value): a numeric-string filter
+   *   comparand becomes a number ({@link filterFormatters}).
    *
    * On document adapters, the formatters of nested document paths are also
    * listed in {@link nestedFormatters} (outside arrays and JSON values).
@@ -1835,7 +1849,9 @@ export class TableMetadata {
       if (toStorage) {
         (this.toStorageFormatters ??= new Map()).set(fd.physicalName, toStorage);
       }
-      const numeric = scalar && (fd.designType === "number" || fd.designType === "integer");
+      const numeric =
+        (scalar && (fd.designType === "number" || fd.designType === "integer")) ||
+        (!fd.encrypted && !inJsonValue && isNumberArray(fd));
       const stored = toStorage;
       const filterFormat = numeric
         ? stored

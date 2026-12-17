@@ -275,6 +275,8 @@ Autocomplete works on every filter path, sort key, and `$select` element. The qu
 
 A literal `$select` array narrows the row to the listed fields + `$with` relations: `query({ controls: { $select: ["id", "name"] } })` → `rows[0].email` = type error. Dotted path keeps its top-level field; object form / `[]` / `string[]` → full row. No PK added — select it if you read it.
 
+An array field is typed by its element (`tags: "a"`, `$in: ["a"]`; `tags: ["a"]` = type error). `$size` type-checks on array fields but has NO URL form — the client throws building the URL; filter by length server-side ([queries.md § Array fields](queries.md#array-fields--containment--size)).
+
 Relational predicates type-check on NAV keys only — `query` / `count` / `pages` / geo methods:
 
 ```ts

@@ -56,6 +56,13 @@ describe("SQLite — $exists on @db.json / array columns", () => {
       (r) => r.label,
     );
 
+  /** `INVALID_QUERY` on `path`, its message containing `message`. */
+  const refused = (filter: object, path: string, message: string) =>
+    expect(table.findMany({ filter } as any)).rejects.toMatchObject({
+      code: "INVALID_QUERY",
+      errors: [{ path, message: expect.stringContaining(message) }],
+    });
+
   it("explicit null and absent are both stored as SQL NULL; {} / [] as JSON text", () => {
     const raw = driver.all<Row>(
       "SELECT label, metrics, tags, wrap__blob FROM json_exists_docs ORDER BY id",
@@ -107,6 +114,32 @@ describe("SQLite — $exists on @db.json / array columns", () => {
         code: "INVALID_QUERY",
       });
     }
+    expect(driver.statements).toEqual([]);
+  });
+
+  it("$size on an array column gets the same refusal — SQL adapters compare no array content", async () => {
+    await refused({ tags: { $size: 0 } }, "tags", "(accepted operators: $exists)");
+    await refused(
+      { $or: [{ tags: { $exists: false } }, { tags: { $size: 0 } }] },
+      "tags",
+      "(accepted operators: $exists)",
+    );
+    // a scalar column is no array: the core's own $size rule answers
+    await refused({ label: { $size: 1 } }, "label", "($size): needs an array field");
+    expect(driver.statements).toEqual([]);
+  });
+
+  it("an unknown operator or a bare list is refused by the core before any SQL", async () => {
+    // the field operators are a closed set
+    await refused({ label: { $all: ["object"] } }, "label", 'Unknown filter operator "$all"');
+    await refused({ label: { $not: { $eq: "x" } } }, "label", 'Unknown filter operator "$not"');
+    // an array column keeps its own refusal: only $exists passes
+    await refused({ tags: { $all: ["a"] } }, "tags", "(accepted operators: $exists)");
+    // a list is no bare value
+    await refused({ label: ["object", "empty"] }, "label", "use $in");
+    // nor a list comparand (SQLite would bind an array parameter), nor a plain key
+    await refused({ label: { $eq: ["object"] } }, "label", "use $in");
+    await refused({ label: { city: "x" } }, "label", 'dot path ("label.city")');
     expect(driver.statements).toEqual([]);
   });
 

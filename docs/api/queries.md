@@ -23,6 +23,13 @@ const results = await table.findMany({
 
 Filters use a MongoDB-inspired expression language. At its simplest, you pass an object whose keys are field names and whose values are the conditions to match.
 
+A field's condition is one value or an operator object. The operators are a closed set: `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$regex`, `$exists`, `$size` and `$geoWithin`, plus [`$some` / `$none`](#relational-filters) on navigation fields. The following are rejected with `DbError("INVALID_QUERY")` whose `path` is the field, on every adapter, before the query reaches the database:
+
+- any other operator (`$all`, `$elemMatch`, `$type`, a `$not` inside a field's condition), also in `$having` and on the outer level of a [two-level aggregate](/api/aggregation);
+- a key without `$` in an operator object (`{ address: { city: "Oslo" } }`): filter inside an object by its [dot path](#nested-field-filters), `{ "address.city": "Oslo" }`;
+- a list as a comparand: `{ status: ["open", "done"] }`, `{ score: { $eq: [1, 2] } }` or a list inside `$in` (write `$in: ["open", "done"]` instead). A field whose own value is a list compared whole (a `db.geoPoint`, a tuple, a `@db.json` value) still takes a list after `$eq`, `$ne` or inside `$in` / `$nin`; an [array field](#array-fields) takes elements.
+- a `$in` / `$nin` operand that is not a list (`{ status: { $in: "open" } }`).
+
 ### Equality
 
 The most common filter is a direct equality check:
@@ -192,6 +199,42 @@ You can also filter for null directly:
 
 The filter types admit this: the readable's flat and own-props shapes are wrapped in `NullableOptional`, so every optional property accepts `null` in bare, `$eq`, `$ne` and `$in` positions (`{ note: null }`, `{ note: { $ne: null } }` type-check; `null` on a required property does not). `$in: [null]` never matches on SQL adapters (`IN (NULL)`), use the bare form. Optional columns read back as `null` (SQL) or are absent (MongoDB) — compare with `== null`.
 
+### Array Fields {#array-fields}
+
+An array field (`tags: string[]`) is filtered by its **elements**: an operator matches the row when **some** element satisfies it. This works on MongoDB and memory. The SQL adapters store an array as one JSON column and accept only [`$exists`](#existence) on it; any other filter on it is rejected with `INVALID_QUERY`.
+
+```typescript
+await tasks.findMany({ filter: { tags: "urgent" } }); // some element is "urgent"
+await tasks.findMany({ filter: { tags: { $in: ["urgent", "blocked"] } } }); // one of them
+await tasks.findMany({ filter: { tags: { $ne: "archived" } } }); // no element is "archived"
+await tasks.findMany({ filter: { scores: { $gte: 90 } } }); // some element is 90 or more
+await tasks.findMany({ filter: { tags: { $regex: "^ui-" } } }); // some element matches
+```
+
+- **Compare an element, not the array.** The comparand of a bare value, `$eq`, `$ne`, the ranges and `$regex` is one element, and `$in` / `$nin` take a list of elements. A whole array in their place (`{ tags: { $eq: ["urgent"] } }`, `{ tags: { $in: [[]] } }`) is rejected with `INVALID_QUERY`. To find an empty array, use `$size: 0`. Typed filters reject these at compile time.
+- **Each operator is tested on its own.** `{ scores: { $gt: 10, $lt: 20 } }` matches `[5, 25]`: 25 is above 10 and 5 is below 20. No single element has to satisfy both, and there is no `$elemMatch`.
+- **`$ne` and `$nin` are the negation**: no element equals the value, so they also match an empty array and a missing field.
+
+`$size` compares the array's **length**:
+
+```typescript
+await tasks.findMany({ filter: { tags: { $size: 0 } } }); // an empty array
+await tasks.findMany({ filter: { tags: { $size: 2 } } }); // exactly two elements
+```
+
+`$size` matches only a field that holds an array. A missing or `null` field never matches, so `$size: 0` alone does not find rows without the field. For "empty or missing", combine it with `$exists`:
+
+```typescript
+await tasks.findMany({
+  filter: { $or: [{ tags: { $exists: false } }, { tags: { $size: 0 } }] },
+});
+```
+
+- **Array fields only.** `$size` is accepted on an array field, optional or nullable, including arrays of objects and `@db.json` arrays. On any other field it is rejected with `INVALID_QUERY`. A `db.geoPoint` is rejected too: MongoDB stores it as a GeoJSON object, not an array. So is an array inside an array of objects (`lines.marks` of `lines: { marks: string[] }[]`): there `$size` would count the outer elements' arrays.
+- **The operand is a whole number from 0 to 2147483647.** A string, a fraction, a negative number or a larger one is rejected with `INVALID_QUERY`.
+- **No URL syntax.** An HTTP query string cannot express `$size`, and `@atscript/db-client` throws when a filter holds it. Filter by length in server code: table and view calls, `updateMany` / `deleteMany`, and moost-db hooks that build filters on the server.
+- **Conditional aggregates** read array fields the same way: a [`$where`](/api/aggregation#conditional-aggregates) condition with `$size` or an element comparison counts the rows the same filter returns.
+
 ### Value Types {#value-types}
 
 Every comparison value — a bare value, `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, each `$in` / `$nin` element — must be able to stand for the field's declared type. A value that cannot is rejected before the query reaches the database, with `DbError("INVALID_QUERY")` (HTTP 400 through moost-db) whose `path` is the field:
@@ -211,16 +254,16 @@ await tasks.findMany({ filter: { priority: { $gte: "high" } } });
 | `boolean`                                   | `true` / `false`, `0` / `1`                                                                                           |
 | `string`, every `string.*`, string literals | a string, number or boolean                                                                                           |
 | a union (`number \| boolean`)               | what any member accepts                                                                                               |
-| an array (`string[]`, MongoDB and memory)   | its element type — for an array operand, every element                                                                |
+| an array (`string[]`, MongoDB and memory)   | its element type ([Array Fields](#array-fields))                                                                      |
 
 - **Integer fields** are `number.int` and its sizes, `number.timestamp`, a `number` with `@expect.int`, `@db.default.increment` or `@db.default.now`, and a view's `@db.agg.count` / `@db.agg.countDistinct` column.
 - **Typed filters take a `decimal` or `long` as text** — its JS type: both are `string` in TypeScript, so the types cannot single out a long or decimal field to widen it. The number and bigint forms in the table are what the runtime accepts from untyped callers (URL queries, JSON bodies).
 - **Non-finite numbers are rejected**: `NaN`, `Infinity` and `-Infinity` — bare or inside `$in` / `$nin` — fail with `expected a number, got NaN` on `number` and `decimal` fields. A numeric string such as `"Infinity"` is rejected too, and so is numeric text no JS number holds (`"1e400"`) on a `number` field.
 - **Always accepted:** `null` (`{ f: null }`, `{ f: { $ne: null } }`) and class instances such as `Date` or a MongoDB `ObjectId`.
-- **Never checked:** `@db.json` fields and their contents, nested-object parents, `db.geoPoint` and `$exists` (a boolean, see [Existence](#existence)).
+- **Never checked:** `@db.json` fields and their contents, nested-object parents, `db.geoPoint` and `$exists` (a boolean, see [Existence](#existence)). A `@db.json` array, and an array inside a `@db.json` object, still follow the [array-field rules](#array-fields).
 - **Literal unions are checked by their primitive type**, not by membership: `{ status: "unknown" }` on `'open' | 'closed'` is valid and matches nothing.
 - **`$regex`** (and a bare `RegExp` value) needs a field that holds strings — or an integer field, which matches the number's decimal text — and a string or `RegExp` pattern. A float, decimal, long or timestamp field is refused.
-- **A numeric string on a `number` field is a number**: `{ score: "5" }` and `{ score: { $in: ["1", "2.5"] } }` compare as numbers on every adapter. An unquoted URL literal a double cannot hold (`score=12345678901234567`) arrives as text and is converted the same way.
+- **A numeric string on a `number` field is a number**: `{ score: "5" }` and `{ score: { $in: ["1", "2.5"] } }` compare as numbers on every adapter. The same holds for the elements of a `number[]` field (`{ scores: { $gt: "5" } }`), except in a `@db.json` array. An unquoted URL literal a double cannot hold (`score=12345678901234567`) arrives as text and is converted the same way.
 - **`decimal` and `long` comparands are text**: a number is written out (`1.5` → `"1.5"`), a `long` is made canonical (`5`, `5n` and `" +05"` all become `"5"`), a decimal string is passed as written. Every adapter compares them **by value**, never as text: `"10" > "9"`, and `"1.0"` equals `"1.00"`. See [Exact numbers](/api/tables#exact-numbers).
 - **`long` refuses** a fractional or out-of-range value, a number beyond 2^53 (already rounded) and `$regex`.
 - **PostgreSQL compares whole numbers as `BIGINT`.** On a `SMALLINT` or `INTEGER` column a whole number past the column's range compares like any other value (`{ id: 10000000000 }` matches no row), and the column's index still serves the comparison. A whole number past the `BIGINT` range passes this check, and PostgreSQL refuses it with `INVALID_QUERY` (`Numeric value out of range`).

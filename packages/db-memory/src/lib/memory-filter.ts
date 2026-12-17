@@ -63,7 +63,7 @@ export function pathReader(path: string): (row: Record<string, unknown>) => unkn
  *
  * NOTE: this stays STRICT on purpose — it backs `$in`/`$nin` and unique-index
  * tuple equality. The Mongo-like `$eq: null` ⇒ "null OR missing" match is a
- * separate, loose-`==` null branch handled in {@link evalEq} BEFORE it reaches
+ * separate, loose-`==` null branch handled in {@link eqTest} BEFORE it reaches
  * `valuesEqual`, so this function never has to conflate `undefined` with `null`.
  *
  * No structural/object comparison: filter leaves are primitives, so reference
@@ -105,8 +105,24 @@ function stringifyLeaf(v: unknown): string {
   return String(v);
 }
 
-/** `$eq` semantics over the field's value, factored out so `$ne` can be its exact negation. */
-function evalEq(fieldValue: unknown, value: unknown): boolean {
+/**
+ * `test` over a field's value — for an array, true when SOME element passes
+ * (Mongo containment: `{ scores: { $gt: 5 } }` matches `[1, 9]`).
+ */
+function someValue(fieldValue: unknown, test: (value: unknown) => boolean): boolean {
+  return Array.isArray(fieldValue) ? fieldValue.some(test) : test(fieldValue);
+}
+
+/** A pattern test of one value: present, and its text matches `regex`. */
+function regexTest(regex: RegExp): (value: unknown) => boolean {
+  return (v) => v != null && regex.test(stringifyLeaf(v));
+}
+
+/**
+ * The `$eq` test of a field's value, built once per filter leaf — factored
+ * out so `$ne` can be its exact negation.
+ */
+function eqTest(value: unknown): (fieldValue: unknown) => boolean {
   // Mongo-like null model: `{field: null}` / `{field: {$eq: null}}` matches a
   // row whose field is `null` OR absent/undefined (missing). Loose `==` catches
   // both null and undefined in one test. This is handled BEFORE the strict
@@ -114,16 +130,15 @@ function evalEq(fieldValue: unknown, value: unknown): boolean {
   // `$eq: null`. Consequently `$ne: null` (the strict negation of this) matches
   // ONLY rows whose field holds a concrete, present, non-null value.
   if (value === null) {
-    return matchesScalar(fieldValue, null);
+    return (fieldValue) => matchesScalar(fieldValue, null);
   }
   // A bare `RegExp` value is treated as a match test (matches Mongo, where a
   // bare RegExp field value becomes a regex match rather than a literal eq).
-  // A missing/`null` field never matches — the same null-guard the `$regex`
-  // branch uses, so the two RegExp paths agree.
   if (value instanceof RegExp) {
-    return fieldValue != null && value.test(stringifyLeaf(fieldValue));
+    const test = regexTest(value);
+    return (fieldValue) => someValue(fieldValue, test);
   }
-  return matchesScalar(fieldValue, value);
+  return (fieldValue) => matchesScalar(fieldValue, value);
 }
 
 /**
@@ -205,7 +220,8 @@ function toOrdinal(v: unknown): number {
 }
 
 /**
- * `$gt`/`$gte`/`$lt`/`$lte`. A missing or `null` field never matches an
+ * `$gt`/`$gte`/`$lt`/`$lte` over one value (the visitor applies it to each
+ * element of an array field). A missing or `null` value never matches an
  * ordering comparison, and neither does a `null` operand — the visitor
  * compiles that to "no match" before reaching here (SQL's UNKNOWN, MongoDB's
  * type bracketing — JS would read it as `0`). `Date` operands are
@@ -363,23 +379,30 @@ const baseVisitor: FilterVisitor<Predicate> = {
       // Equality. Mongo-like null model: `$eq: null` matches a field that is
       // `null` OR absent/undefined (missing). For a concrete (non-null) value a
       // missing field reads as `undefined` and never matches.
-      case "$eq":
-        return (row) => evalEq(read(row), value);
+      case "$eq": {
+        const eq = eqTest(value);
+        return (row) => eq(read(row));
+      }
 
       // Strict negation of `$eq`. For a concrete value, a MISSING field is "not
       // equal" so `$ne` matches it (→ true). For `$ne: null` the null model
       // flips this: since `$eq: null` matches null AND missing, `$ne: null`
       // matches ONLY a field with a concrete, present, non-null value.
-      case "$ne":
-        return (row) => !evalEq(read(row), value);
+      case "$ne": {
+        const eq = eqTest(value);
+        return (row) => !eq(read(row));
+      }
 
       case "$gt":
       case "$gte":
       case "$lt":
-      case "$lte":
-        // A `null` operand never matches (see {@link evalRelational}).
+      case "$lte": {
+        // A `null` operand never matches (see {@link evalRelational}); an
+        // array field matches when an element does.
         if (value == null) return () => false;
-        return (row) => evalRelational(read(row), op, value);
+        const test = (v: unknown) => evalRelational(v, op, value);
+        return (row) => someValue(read(row), test);
+      }
 
       // Membership: true iff the field equals some array element.
       case "$in": {
@@ -393,21 +416,28 @@ const baseVisitor: FilterVisitor<Predicate> = {
         return (row) => !isIn(read(row));
       }
 
-      // Regex match. Built once; a missing/`null` field never matches, exactly
-      // like the `$eq`-with-RegExp shorthand above.
+      // Regex match. Built once; a missing/`null` field never matches, an
+      // array field matches when an element does.
       case "$regex": {
         const { pattern, flags } = parseRegexString(value);
-        const regex = new RegExp(pattern, flags);
-        return (row) => {
-          const fieldValue = read(row);
-          return fieldValue != null && regex.test(stringifyLeaf(fieldValue));
-        };
+        const test = regexTest(new RegExp(pattern, flags));
+        return (row) => someValue(read(row), test);
       }
 
       // `$exists` = "holds a value" (a stored null counts as absent, as in SQL):
       // `true` ⇔ `$ne: null`, `false` ⇔ `$eq: null`. See docs/api/queries.md.
-      case "$exists":
-        return (row) => value === !evalEq(read(row), null);
+      case "$exists": {
+        const isNull = eqTest(null);
+        return (row) => value === !isNull(read(row));
+      }
+
+      // An array of exactly that length; a missing, `null` or non-array value
+      // never matches (as in Mongo — `$size: 0` is no "empty or missing" test).
+      case "$size":
+        return (row) => {
+          const fieldValue = read(row);
+          return Array.isArray(fieldValue) && fieldValue.length === value;
+        };
 
       // Any operator outside the ComparisonOp union (e.g. `$geoWithin`) is not
       // representable by an in-memory scan — surface it as an invalid query

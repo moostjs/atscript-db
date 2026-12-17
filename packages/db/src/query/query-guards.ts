@@ -23,7 +23,7 @@ import type { TDbFieldMeta } from "../types";
 import { NOT_DIMENSION_REASON } from "../shared/consts";
 import { isPlainObject } from "../shared/object";
 import { hasRelationOp, relGuardState, type TRelGuardState } from "./relation-filter";
-import { guardFilterValues, guardHavingValues } from "./filter-values";
+import { guardFilterShape, guardFilterValues, guardHavingValues } from "./filter-values";
 import { isNullTest } from "./object-null";
 
 /**
@@ -321,7 +321,8 @@ export function sortFieldNames(sort: unknown): string[] {
 
 /**
  * The operator class a filter entry needs from its field:
- * - `compare` — value comparison (bare values, `$eq`, `$gt`, `$in`, `$regex`, any mix);
+ * - `compare` — value comparison (bare values, `$eq`, `$gt`, `$in`, `$regex`, an
+ *   array's `$size`, any mix);
  * - `geo` — a `$geoWithin` entry;
  * - `exists` — an entry whose sole operator is `$exists`;
  * - `relation` — a relational predicate (`$some` / `$none` only) on a
@@ -1333,7 +1334,8 @@ export function guardAggregateEntries(adapter: BaseDbAdapter, select: unknown): 
  * columns: conditions and field lists ({@link guardAggregateEntries}), the
  * adapter's aggregate functions and arithmetic, its calendar-bucket units,
  * and a `$having` without relational predicates or `$geoWithin` (it names
- * result columns).
+ * result columns). The conditions take the filter's shape rules
+ * ({@link guardFilterShape}).
  *
  * @internal
  */
@@ -1342,11 +1344,13 @@ export function guardNestedOuter(
   controls: { $select?: unknown; $having?: unknown },
   resolution: { outer: { buckets: readonly ResolvedBucket[] } },
 ): void {
-  guardAggregateEntries(adapter, controls.$select);
+  const wheres = guardAggregateEntries(adapter, controls.$select);
   guardAggregateFns(adapter, controls.$select as AggregateQuery["controls"]["$select"]);
   guardAggregateExpressions(adapter, controls.$select as AggregateQuery["controls"]["$select"]);
   const having = whereOperatorProblem(controls.$having);
   if (having) throw new DbError("INVALID_QUERY", [{ path: "$having", message: having }]);
+  for (const where of wheres) guardFilterShape(where);
+  guardFilterShape(controls.$having);
   const buckets = resolution.outer.buckets;
   if (buckets.length > 0 && adapter.calendarBucketUnits().size === 0) {
     throw new DbError("BUCKET_NOT_SUPPORTED", [

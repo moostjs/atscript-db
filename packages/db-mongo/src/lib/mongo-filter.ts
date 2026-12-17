@@ -176,7 +176,7 @@ function exactNocase(value: string): BSONRegExp {
 }
 
 /** Operators whose result never depends on a string collation. */
-const COLLATION_FREE_OPS = new Set(["$regex", INTEGER_REGEX_OP, "$exists", "$geoWithin"]);
+const COLLATION_FREE_OPS = new Set(["$regex", INTEGER_REGEX_OP, "$exists", "$geoWithin", "$size"]);
 
 const isStringOrHasString = (value: unknown): boolean =>
   typeof value === "string" || (Array.isArray(value) && value.some((v) => typeof v === "string"));

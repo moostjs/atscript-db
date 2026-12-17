@@ -51,6 +51,26 @@ export interface FvItem {
         v: number
     }
 
+    labels?: string[] | null
+
+    amounts?: decimal[]
+
+    bigs?: long[]
+
+    lines?: {
+        v: number
+        marks?: string[]
+    }[]
+
+    @db.json
+    docs?: {
+        v: number
+    }[]
+
+    loc?: db.geoPoint
+
+    pair?: [number, string]
+
     @db.rel.FK
     ownerId?: FvOwner.id
 

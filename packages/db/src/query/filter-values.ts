@@ -1,5 +1,5 @@
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
-import type { FilterExpr } from "@uniqu/core";
+import type { ComparisonOp, FilterExpr } from "@uniqu/core";
 import { isAggregateExpr, isAggregateOfExpr, isBucketExpr, isSelectArithExpr } from "@uniqu/core";
 
 import { DbError } from "../db-error";
@@ -13,6 +13,7 @@ import { canonicalLong } from "../shared/exact";
 import { jsonValueAncestor } from "./buckets";
 import { INTEGER_REGEX_OP } from "../shared/search-term";
 import { searchMemberKind } from "../shared/search-fields";
+import { unionValueMembers } from "../shared/union-shape";
 
 /**
  * Filter VALUE guard: every comparison operand must be able
@@ -40,14 +41,21 @@ import { searchMemberKind } from "../shared/search-fields";
  * - `string` (every `string.*`, string literals) — a string, number, boolean
  *   or bigint: the URL grammar reads an unquoted `?code=123` as a number.
  *
- * A union accepts what any member accepts; an array field checks its
- * element type (containment) and each element of an array operand. JSON
- * (`@db.json`), object, tuple (`db.geoPoint`) and other non-scalar types are
- * opaque — never checked. `$regex` (and a bare `RegExp`) needs a field that
- * holds strings — or an integer search member (`number.int` and its sizes,
- * `@expect.int`, `@db.default.increment`), which matches the number's decimal
- * text — and a string / `RegExp` pattern. `$exists` / `$geoWithin`
- * are checked by `guardFilter`; relational predicates by the related table.
+ * A union accepts what any member accepts. An array field compares by
+ * element — a comparand is one element of its element type (`$in` / `$nin`
+ * take a list of elements) — and `$size` compares its length
+ * ({@link checkSize}). JSON (`@db.json`), object, tuple (`db.geoPoint`) and
+ * other non-scalar types are opaque — their values are never checked, though
+ * an array among them keeps the array rules. `$regex` (and a bare `RegExp`)
+ * needs a field that holds strings — or an integer search member
+ * (`number.int` and its sizes, `@expect.int`, `@db.default.increment`),
+ * which matches the number's decimal text — and a string / `RegExp` pattern.
+ * A comparand is never a list ({@link comparesList}) but on a field whose
+ * own value is one compared whole (a `db.geoPoint`, a tuple, an opaque
+ * value); a list is never a field's bare value, an operator map holds
+ * operators only, and the field operators are a closed set
+ * ({@link FIELD_OPS}). `$exists` / `$geoWithin` are checked by
+ * `guardFilter`; relational predicates by the related table.
  */
 
 /** A scalar kind a field's values belong to; `any` = opaque, never checked. */
@@ -60,6 +68,11 @@ interface TValueType {
   timestamp: boolean;
   /** An integer search member — `$regex` matches its decimal text. */
   integerText?: boolean;
+  /**
+   * An array field — not a `db.geoPoint`, not inside an array: `$size`
+   * compares its length, every other operator its elements.
+   */
+  array?: boolean;
 }
 
 const OPAQUE: TValueType = { kinds: new Set<TScalarKind>(["any"]), timestamp: false };
@@ -192,8 +205,22 @@ function valueTypeOf(meta: TableMetadata, fd: TDbFieldMeta): TValueType {
             integerText: searchMemberKind(fd.type) === "integer",
           };
   }
+  // `$size` compares an array's length, whatever its elements hold. Inside an
+  // array of objects (`presence` is undefined for a path that crosses an
+  // array) it would read the arrays of every element (MongoDB's `$where` sees
+  // an array of arrays): no array field there.
+  if (!fd.isGeoPoint && holdsArrays(fd.type) && meta.presence(fd.path) !== undefined) {
+    vt = { ...vt, array: true };
+  }
   typeCache.set(fd, vt);
   return vt;
+}
+
+/** Whether every value member of `type` is an array (`T[]`, `T[] | null`). */
+function holdsArrays(type: TAtscriptAnnotatedType | undefined): boolean {
+  if (!type) return false;
+  const { members } = unionValueMembers(type);
+  return members.length > 0 && members.every((member) => member.type.kind === "array");
 }
 
 /** Whether `$regex` on `fd` matches the decimal text of an integer. */
@@ -317,10 +344,11 @@ function valueError(path: string, op: string | undefined, message: string): DbEr
 }
 
 function holdsStrings(vt: TValueType): boolean {
-  return vt.kinds.has("string") || vt.kinds.has("any") || vt.integerText === true;
+  return vt.kinds.has("string") || vt.integerText === true;
 }
 
 function checkRegex(path: string, vt: TValueType, op: string, pattern: unknown): void {
+  if (vt.kinds.has("any")) return;
   if (!holdsStrings(vt)) {
     throw valueError(
       path,
@@ -388,15 +416,69 @@ export function mapComparands(value: unknown, one: (comparand: unknown) => unkno
   return out;
 }
 
-/** Checks one filter entry's value (a bare value or an operator map) against `vt`. */
+/** The largest `$size` — MongoDB takes the length as a 32-bit integer. */
+const MAX_SIZE = 2_147_483_647;
+
+/** `$size`: an array field's length, an integer from 0 to {@link MAX_SIZE}. */
+function checkSize(path: string, vt: TValueType, operand: unknown): void {
+  if (!vt.array) {
+    throw valueError(
+      path,
+      "$size",
+      "needs an array field (not a db.geoPoint, not inside an array)",
+    );
+  }
+  if (
+    typeof operand !== "number" ||
+    !Number.isInteger(operand) ||
+    operand < 0 ||
+    operand > MAX_SIZE
+  ) {
+    throw valueError(
+      path,
+      "$size",
+      `expected an array length (an integer from 0 to ${MAX_SIZE}), got ${describeValue(operand)}`,
+    );
+  }
+}
+
+/**
+ * Whether `op` compares with a list: its operand is one — or, for `$in` /
+ * `$nin` (whose operand IS the list of comparands), holds one.
+ */
+function comparesList(op: string, operand: unknown): boolean {
+  if (!Array.isArray(operand)) return false;
+  if (op === "$in" || op === "$nin") return operand.some(Array.isArray);
+  return op === "$regex" || COMPARE_OPS.has(op);
+}
+
+/** The refusal of a list comparand — {@link checkEntryShape}'s for a bare list too. */
+const LIST_COMPARAND = "a list is no filter value — use $in to match one of several";
+
+/**
+ * Checks one filter entry's value (a bare value or an operator map) against
+ * `vt`. The array rules (`$size`, element comparands) hold even when the
+ * element kinds are opaque.
+ */
 function checkEntry(path: string, vt: TValueType, value: unknown): void {
-  if (vt.kinds.has("any")) return;
   if (!isPlainObject(value)) {
     checkValue(path, vt, undefined, value);
     return;
   }
   for (const [op, operand] of Object.entries(value)) {
-    if (op === "$regex") {
+    if (op === "$size") {
+      checkSize(path, vt, operand);
+    } else if ((vt.array || !vt.kinds.has("any")) && comparesList(op, operand)) {
+      // one rule: only a value compared whole (`db.geoPoint`, tuple, opaque)
+      // takes a list; an array field compares its elements
+      throw valueError(
+        path,
+        op,
+        vt.array
+          ? "compare an element, not the whole array (an empty array is $size: 0)"
+          : LIST_COMPARAND,
+      );
+    } else if (op === "$regex") {
       checkRegex(path, vt, op, operand);
     } else if (COMPARE_OPS.has(op)) {
       checkValue(path, vt, op, operand);
@@ -405,8 +487,64 @@ function checkEntry(path: string, vt: TValueType, value: unknown): void {
 }
 
 /**
+ * The field operators of a filter — a closed set: uniqu's `ComparisonOp`s and
+ * `$geoWithin` (`$some` / `$none` are a navigation field's, checked by the
+ * related table). Keyed by the type, so an operator uniqu adds fails to
+ * compile here.
+ */
+const FIELD_OP_KEYS: Record<ComparisonOp | "$geoWithin", true> = {
+  $eq: true,
+  $ne: true,
+  $gt: true,
+  $gte: true,
+  $lt: true,
+  $lte: true,
+  $in: true,
+  $nin: true,
+  $regex: true,
+  $exists: true,
+  $size: true,
+  $geoWithin: true,
+};
+const FIELD_OPS: ReadonlySet<string> = new Set(Object.keys(FIELD_OP_KEYS));
+
+/**
+ * The shape rules of one entry, whatever its field: a list is no bare value
+ * (it reads as an operator map), an operator map holds operators only (a
+ * plain key would read as one), and every operator is a known one.
+ */
+function checkEntryShape(path: string, value: unknown): void {
+  if (Array.isArray(value)) throw valueError(path, undefined, LIST_COMPARAND);
+  if (!isPlainObject(value)) return;
+  if (INTEGER_REGEX_OP in value) {
+    throw valueError(path, INTEGER_REGEX_OP, "is internal — use $regex");
+  }
+  for (const op in value) {
+    if (!op.startsWith("$")) {
+      throw valueError(
+        path,
+        undefined,
+        `"${op}" is no operator — filter inside an object by its dot path ("${path}.${op}")`,
+      );
+    }
+    if (!FIELD_OPS.has(op)) {
+      throw new DbError("INVALID_QUERY", [
+        {
+          path,
+          message: `Unknown filter operator "${op}" on "${path}" — the field operators are a closed set: ${[...FIELD_OPS].join(", ")}`,
+        },
+      ]);
+    }
+    if ((op === "$in" || op === "$nin") && value[op] !== undefined && !Array.isArray(value[op])) {
+      throw valueError(path, op, "expected a list of values");
+    }
+  }
+}
+
+/**
  * Walks `filter` (through `$and` / `$or` / `$not`; relational predicates are
- * the related table's) and checks every entry whose key `typeOf` knows.
+ * the related table's): checks the shape of every field entry, and the value
+ * of every entry whose key `typeOf` knows.
  */
 function walkFilterValues(filter: unknown, typeOf: (key: string) => TValueType | undefined): void {
   if (!isPlainObject(filter)) return;
@@ -422,12 +560,19 @@ function walkFilterValues(filter: unknown, typeOf: (key: string) => TValueType |
       continue;
     }
     if (key.startsWith("$") || hasRelationOp(value)) continue;
-    if (isPlainObject(value) && INTEGER_REGEX_OP in value) {
-      throw valueError(key, INTEGER_REGEX_OP, "is internal — use $regex");
-    }
+    checkEntryShape(key, value);
     const vt = typeOf(key);
     if (vt) checkEntry(key, vt, value);
   }
+}
+
+/**
+ * Rejects (`INVALID_QUERY`, `path` = the key) an entry of `filter` whose
+ * shape no adapter reads ({@link checkEntryShape}) — for a condition over
+ * keys without a descriptor (the outer level of a two-level aggregate).
+ */
+export function guardFilterShape(filter: unknown): void {
+  walkFilterValues(filter, () => undefined);
 }
 
 /**

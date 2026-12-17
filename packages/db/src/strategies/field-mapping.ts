@@ -972,8 +972,8 @@ export abstract class FieldMappingStrategy {
     const ops = value as Record<string, unknown>;
     const formatted: Record<string, unknown> = {};
     for (const [op, opVal] of Object.entries(ops)) {
-      if (op === INTEGER_REGEX_OP) {
-        formatted[op] = opVal; // a pattern over the decimal text, not a stored value
+      if (op === INTEGER_REGEX_OP || op === "$size") {
+        formatted[op] = opVal; // not a stored value: a pattern over the decimal text / a length
       } else if ((op === "$in" || op === "$nin") && Array.isArray(opVal)) {
         formatted[op] = opVal.map((v) => (v === null || v === undefined ? v : fmt(v)));
       } else if (op.startsWith("$") && opVal !== null && opVal !== undefined) {

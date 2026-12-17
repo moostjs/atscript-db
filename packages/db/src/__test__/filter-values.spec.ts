@@ -78,6 +78,10 @@ async function expectAccepted(table: AtscriptDbTable, filter: Record<string, unk
   await expect(table.findMany({ filter } as any)).resolves.toBeDefined();
 }
 
+/** The refusal of a plain `key` in an operator map, pointing to its dot `path`. */
+const plain = (key: string, path: string) =>
+  new RegExp(`"${key}" is no operator — filter inside an object by its dot path \\("${path}"\\)`);
+
 describe("filter values — non-finite numbers", () => {
   it("rejects NaN and ±Infinity on number and decimal fields, top-level and in lists", async () => {
     const { items, calls } = tables();
@@ -263,9 +267,9 @@ describe("filter values — structure", () => {
     await expectAccepted(items, { tags: "a" });
     await expectAccepted(items, { tags: { $in: ["a", "b"] } });
     await expectAccepted(items, { scores: 5 });
-    await expectAccepted(items, { scores: [1, 2] });
+    await expectAccepted(items, { scores: { $in: [1, 2] } });
     await expectRejected(items, { scores: "x" }, "scores", /expected a number/);
-    await expectRejected(items, { scores: [1, "x"] }, "scores");
+    await expectRejected(items, { scores: { $in: [1, "x"] } }, "scores");
     await expectAccepted(items, { "blob.v": "anything" });
   });
 
@@ -351,5 +355,241 @@ describe("filter values — aggregates", () => {
       } as any),
     );
     expect(err.errors[0]!.path).toBe("n");
+  });
+});
+
+describe("filter values — $size (array length)", () => {
+  /**
+   * `$size` compares an array field's length — the one comparison that is not
+   * about an element, so it is checked even where the element kinds are opaque.
+   */
+  it("is accepted on an array field — nullable, object elements and @db.json arrays included", async () => {
+    const { items } = tables(() => new DocAdapter());
+    await expectAccepted(items, { tags: { $size: 0 } });
+    await expectAccepted(items, { labels: { $size: 2 } });
+    await expectAccepted(items, { lines: { $size: 1 } });
+    await expectAccepted(items, { docs: { $size: 3 } });
+    await expectAccepted(items, { tags: { $size: 2, $eq: "a" } });
+    // "empty or missing": `$size: 0` alone does not match a missing field
+    await expectAccepted(items, {
+      $or: [{ tags: { $exists: false } }, { tags: { $size: 0 } }],
+    });
+  });
+
+  it("is refused on a scalar, an object and a db.geoPoint (stored as GeoJSON by MongoDB) before any adapter call", async () => {
+    const { items, calls } = tables(() => new DocAdapter());
+    const notArray = /\(\$size\): needs an array field \(not a db\.geoPoint, not inside an array\)/;
+    await expectRejected(items, { n: { $size: 1 } }, "n", notArray);
+    await expectRejected(items, { label: { $size: 0 } }, "label", notArray);
+    await expectRejected(items, { blob: { $size: 1 } }, "blob", notArray);
+    await expectRejected(items, { loc: { $size: 2 } }, "loc", notArray);
+    // inside an array of objects `$size` would count the outer elements' arrays
+    await expectRejected(items, { "lines.marks": { $size: 1 } }, "lines.marks", notArray);
+    await expectRejected(items, { $not: { $or: [{ tags: "a" }, { n: { $size: 1 } }] } }, "n");
+    expect(calls().filter((c) => c.method === "findMany")).toHaveLength(0);
+  });
+
+  it("takes an integer from 0 to 2^31 - 1 — never text, a fraction or a negative length", async () => {
+    const { items } = tables(() => new DocAdapter());
+    // MongoDB reads a length as a 32-bit integer: 2^31 is no length there
+    for (const operand of [-1, 1.5, "2", null, true, Number.NaN, 2 ** 31]) {
+      await expectRejected(
+        items,
+        { tags: { $size: operand } },
+        "tags",
+        /expected an array length \(an integer from 0 to 2147483647\)/,
+      );
+    }
+  });
+
+  it("relational adapters: an array field keeps its JSON-column refusal; a scalar gets the $size refusal", async () => {
+    const { items } = tables();
+    const json = await rejection(items.findMany({ filter: { tags: { $size: 0 } } } as any));
+    expect(json.code).toBe("INVALID_QUERY");
+    expect(json.errors[0]!.path).toBe("tags");
+    expect(json.errors[0]!.message).toContain("cannot filter");
+    expect(json.errors[0]!.message).toContain("(accepted operators: $exists)");
+    await expectRejected(items, { n: { $size: 1 } }, "n", /\(\$size\): needs an array field/);
+  });
+
+  it("an aggregate alias is no array: $size in $having is refused", async () => {
+    const { items } = tables(() => new DocAdapter());
+    const err = await rejection(
+      items.aggregate({
+        filter: {},
+        controls: {
+          $groupBy: ["label"],
+          $select: ["label", { $fn: "count", $field: "*", $as: "cnt" }],
+          $having: { cnt: { $size: 1 } },
+        },
+      } as any),
+    );
+    expect(err.errors[0]).toMatchObject({
+      path: "cnt",
+      message: expect.stringContaining("($size): needs an array field"),
+    });
+  });
+
+  it("the operand reaches the adapter as the length, never formatted as a stored value", async () => {
+    /** An adapter formatting an array's stored values (like MongoDB's ObjectId arrays). */
+    class FormattingAdapter extends DocAdapter {
+      override formatValue(fd: TDbFieldMeta) {
+        return fd.path === "bigs" || fd.path === "scores"
+          ? (value: unknown) => ({ stored: value })
+          : undefined;
+      }
+    }
+    const { items, calls } = tables(() => new FormattingAdapter());
+    await items.findMany({ filter: { amounts: { $size: 2 } } } as any);
+    await items.findMany({ filter: { bigs: { $size: 2, $eq: "5" } } } as any);
+    await items.findMany({ filter: { scores: { $size: 2, $in: ["4"], $gt: "1.5" } } } as any);
+    const filters = calls()
+      .filter((c) => c.method === "findMany")
+      .map((c) => c.args[0].filter);
+    // a decimal[] / long[] length is no decimal / long: no exact-kind text
+    expect(filters[0]).toEqual({ amounts: { $size: 2 } });
+    expect(filters[1]).toEqual({ bigs: { $size: 2, $eq: { stored: "5" } } });
+    // a number[] comparand is a number first, then the array's storage form
+    expect(filters[2]).toEqual({
+      scores: { $size: 2, $in: [{ stored: 4 }], $gt: { stored: 1.5 } },
+    });
+  });
+
+  it("an array field compares by element: a whole array is refused, $in / $nin take elements", async () => {
+    const { items, calls } = tables(() => new DocAdapter());
+    const element = /compare an element, not the whole array \(an empty array is \$size: 0\)/;
+    for (const op of ["$eq", "$ne", "$gt", "$lte", "$regex"]) {
+      await expectRejected(items, { tags: { [op]: ["a"] } }, "tags", element);
+    }
+    await expectRejected(items, { tags: { $in: ["a", ["b"]] } }, "tags", element);
+    await expectRejected(items, { scores: { $nin: [[]] } }, "scores", element);
+    // object elements (opaque kinds) and @db.json arrays too
+    await expectRejected(items, { lines: { $eq: [{ v: 1 }] } }, "lines", element);
+    await expectRejected(items, { docs: { $ne: [] } }, "docs", element);
+    expect(calls().filter((c) => c.method === "findMany")).toHaveLength(0);
+    await expectAccepted(items, { tags: { $in: ["a", "b"] } });
+    // a db.geoPoint is a value, not an array field: it is compared whole
+    await expectAccepted(items, { loc: { $eq: [1, 2] } });
+  });
+
+  it("a comparand is never a list but on a value compared whole (db.geoPoint, tuple, opaque)", async () => {
+    // adapters disagree on a list comparand: SQL binds an array parameter,
+    // MongoDB compares the whole value with it
+    const list = /a list is no filter value — use \$in to match one of several/;
+    for (const factory of [() => new DocAdapter(), () => new RelAdapter()]) {
+      const { items, calls } = tables(factory);
+      await expectRejected(items, { n: { $eq: [1, 2] } }, "n", list);
+      await expectRejected(items, { n: { $gt: ["5"] } }, "n", list);
+      await expectRejected(items, { n: { $in: [[1]] } }, "n", list);
+      await expectRejected(items, { label: { $nin: ["a", ["b"]] } }, "label", list);
+      await expectRejected(items, { label: { $regex: ["a"] } }, "label", list);
+      expect(calls().filter((c) => c.method === "findMany")).toHaveLength(0);
+    }
+    const { items } = tables(() => new DocAdapter());
+    await expectAccepted(items, { loc: { $in: [[1, 2]] } });
+    await expectAccepted(items, { pair: { $eq: [1, "a"] } });
+    await expectAccepted(items, { pair: { $nin: [[1, "a"]] } });
+    await expectAccepted(items, { blob: { $eq: [1] } });
+    await expectAccepted(items, { n: { $in: [1, 2] } });
+  });
+
+  it("an operator map holds operators only: a plain key points to the object's dot path", async () => {
+    for (const factory of [() => new DocAdapter(), () => new RelAdapter()]) {
+      const { items, calls } = tables(factory);
+      await expectRejected(items, { label: { city: "X" } }, "label", plain("city", "label.city"));
+      await expectRejected(items, { n: { $gt: 1, max: 5 } }, "n", plain("max", "n.max"));
+      expect(calls().filter((c) => c.method === "findMany")).toHaveLength(0);
+    }
+    const { items } = tables(() => new DocAdapter());
+    await expectRejected(items, { blob: { v: 1 } }, "blob", plain("v", "blob.v"));
+    await expectAccepted(items, { "blob.v": 1 });
+    // an operand object is no key of the map: it stays the operator's business
+    await expectAccepted(items, { blob: { $eq: { v: 1 } } });
+    await expectAccepted(items, { owner: { $some: { name: "x" } } });
+  });
+
+  it("a list is no bare value on any field (the walker would read it as an operator map)", async () => {
+    const { items, calls } = tables(() => new DocAdapter());
+    const list = /a list is no filter value — use \$in to match one of several/;
+    await expectRejected(items, { label: ["a", "b"] }, "label", list);
+    await expectRejected(items, { tags: ["a"] }, "tags", list);
+    await expectRejected(items, { loc: [1, 2] }, "loc", list);
+    await expectRejected(tables().items, { n: [1, 2] }, "n", list);
+    expect(calls().filter((c) => c.method === "findMany")).toHaveLength(0);
+  });
+
+  it("$in / $nin take a list, on every adapter kind (a SQL builder would crash mapping a scalar)", async () => {
+    for (const factory of [() => new DocAdapter(), () => new RelAdapter()]) {
+      const { items, calls } = tables(factory);
+      const notList = /\(\$n?in\): expected a list of values/;
+      await expectRejected(items, { label: { $in: "a" } }, "label", notList);
+      await expectRejected(items, { n: { $nin: 1 } }, "n", notList);
+      expect(calls().filter((c) => c.method === "findMany")).toHaveLength(0);
+      await expectAccepted(items, { label: { $in: ["a"] } });
+    }
+  });
+});
+
+/** The closed-set refusal of `op`. */
+const unknown = (op: string) => new RegExp(`Unknown filter operator "\\${op}" on .* closed set`);
+
+describe("filter values — the field operators are a closed set", () => {
+  it("refuses an operator outside the set on every adapter kind, before any adapter call", async () => {
+    for (const [factory, nested] of [
+      [() => new DocAdapter(), true],
+      [() => new RelAdapter(), false],
+    ] as const) {
+      const { items, calls } = tables(factory);
+      for (const [filter, op] of [
+        [{ tags: { $all: ["a"] } }, "$all"],
+        [{ tags: { $elemMatch: { $eq: "a" } } }, "$elemMatch"],
+        [{ n: { $not: { $eq: 1 } } }, "$not"],
+        [{ label: { $regex: "a", $options: "i" } }, "$options"],
+        [{ n: { $type: "number" } }, "$type"],
+      ] as const) {
+        const field = Object.keys(filter)[0]!;
+        const err = await rejection(items.findMany({ filter } as any));
+        expect(err.code).toBe("INVALID_QUERY");
+        expect(err.errors[0]!.path).toBe(field);
+        // relational adapters refuse a JSON column's operators first (accepted: $exists)
+        if (field !== "tags" || nested) {
+          expect(err.errors[0]!.message).toMatch(unknown(op));
+        }
+      }
+      expect(calls().filter((c) => c.method === "findMany")).toHaveLength(0);
+    }
+  });
+
+  it("covers $where, $having and mutation filters; the internal integer pattern keeps its message", async () => {
+    class WhereAdapter extends DocAdapter {
+      override supportsConditionalAggregates(): boolean {
+        return true;
+      }
+    }
+    const { items, calls } = tables(() => new WhereAdapter());
+    const aggregate = (controls: object) =>
+      rejection(items.aggregate({ filter: {}, controls } as any));
+    const cnt = { $fn: "count", $field: "*", $as: "cnt" };
+    const where = await aggregate({
+      $groupBy: ["label"],
+      $select: ["label", { ...cnt, $where: { n: { $mod: [2, 0] } } }],
+    });
+    expect(where.errors[0]!.message).toMatch(unknown("$mod"));
+    const having = await aggregate({
+      $groupBy: ["label"],
+      $select: ["label", cnt],
+      $having: { cnt: { $mod: [2, 0] } },
+    });
+    expect(having.errors[0]).toMatchObject({
+      path: "cnt",
+      message: expect.stringMatching(unknown("$mod")),
+    });
+    const del = await rejection(items.deleteMany({ n: { $all: [1] } } as any));
+    expect(del.errors[0]!.message).toMatch(unknown("$all"));
+    const internal = await rejection(
+      items.findMany({ filter: { qty: { $integerRegex: "1" } } } as any),
+    );
+    expect(internal.errors[0]!.message).toContain("is internal — use $regex");
+    expect(calls().filter((c) => c.method !== "ensureTable")).toHaveLength(0);
   });
 });

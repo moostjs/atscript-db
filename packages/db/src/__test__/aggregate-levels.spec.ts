@@ -192,6 +192,35 @@ describe("the rules a condition and each listed field meet", () => {
     );
   });
 
+  it("the outer level of $from takes the filter's shape rules", async () => {
+    // an unknown operator would run natively on MongoDB and throw raw in the SQL builder
+    const { table, adapter } = levels();
+    const outer = (extra: object) =>
+      agg(table, {
+        $from: { $groupBy: ["status"], $select: [{ $fn: "count", $field: "*", $as: "c" }] },
+        $groupBy: ["status"],
+        $select: ["status", { $fn: "sum", $field: "c", $as: "total" }],
+        ...extra,
+      });
+    await rejects(
+      outer({ $having: { total: { $mod: [2, 0] } } }),
+      "INVALID_QUERY",
+      /"path":"total","message":"Unknown filter operator \\"\$mod\\" on \\"total\\"/,
+    );
+    await rejects(outer({ $having: { status: { open: 1 } } }), "INVALID_QUERY", /dot path/);
+    await rejects(
+      outer({
+        $select: [
+          "status",
+          { $fn: "sum", $field: "c", $where: { c: { $type: "number" } }, $as: "total" },
+        ],
+      }),
+      "INVALID_QUERY",
+      /Unknown filter operator/,
+    );
+    expect(adapter.calls.filter((c) => c.method === "aggregate")).toHaveLength(0);
+  });
+
   it("an outer level over a strict table's inner level may group by an inner alias", async () => {
     const { table, adapter } = levels("ExprStrict");
     await agg(table, {

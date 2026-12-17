@@ -10,6 +10,11 @@ function match(filter: FilterExpr, row: Record<string, unknown>): boolean {
   return buildMemoryPredicate(filter)(row);
 }
 
+/** The ids of the `docs` a filter matches. */
+function idsOf(docs: Array<[number, Record<string, unknown>]>) {
+  return (filter: FilterExpr) => docs.filter(([, row]) => match(filter, row)).map(([id]) => id);
+}
+
 describe("getPath", () => {
   it("getPath reads nested plain-object values and returns undefined for gaps (why: dot-path traversal)", () => {
     const row = { profile: { age: 30, city: "NYC" } };
@@ -213,13 +218,67 @@ describe("scalar vs array field (Mongo containment)", () => {
     expect(match({ labels: { $eq: "bug" } }, { labels: [] })).toBe(false);
     expect(match({ labels: { $ne: "bug" } }, { labels: [] })).toBe(true);
   });
+
+  it("$gt / $gte / $lt / $lte match when SOME element compares (why: not the whole array)", () => {
+    const scores = { scores: [1, 9] };
+    expect(match({ scores: { $gt: 5 } }, scores)).toBe(true);
+    expect(match({ scores: { $lt: 5 } }, scores)).toBe(true);
+    expect(match({ scores: { $gt: 9 } }, scores)).toBe(false);
+    expect(match({ scores: { $gte: 9 } }, scores)).toBe(true);
+    // each operator may match a different element, as in Mongo (no $elemMatch): 9 > 2, 1 < 8
+    expect(match({ scores: { $gt: 2, $lt: 8 } }, scores)).toBe(true);
+    expect(match({ scores: { $lte: 0 } }, scores)).toBe(false);
+    expect(match({ scores: { $gt: 0 } }, { scores: [] })).toBe(false);
+    expect(match({ scores: { $gt: 0 } }, { scores: [null, 3] })).toBe(true);
+  });
+
+  it("an anchored $regex matches one element — not the array's joined text", () => {
+    expect(match({ labels: { $regex: /^ui$/ } }, row)).toBe(true);
+    expect(match({ labels: { $regex: "^bug$" } }, row)).toBe(true);
+    expect(match({ labels: { $regex: /^bug,/ } }, row)).toBe(false);
+    expect(match({ labels: { $regex: /x/ } }, { labels: [] })).toBe(false);
+  });
+
+  it("a bare RegExp and $eq / $ne with a RegExp read the elements the same way", () => {
+    expect(match({ labels: /^ui$/ } as FilterExpr, row)).toBe(true);
+    expect(match({ labels: { $eq: /^ui$/ } } as FilterExpr, row)).toBe(true);
+    expect(match({ labels: { $ne: /^ui$/ } } as FilterExpr, row)).toBe(false);
+    expect(match({ labels: { $ne: /^ops$/ } } as FilterExpr, row)).toBe(true);
+  });
+});
+
+describe("$size (array length, as on a real mongod)", () => {
+  const ids = idsOf([
+    [1, { tags: [] }],
+    [2, { tags: ["a"] }],
+    [3, { tags: ["a", "b"] }],
+    [4, {}],
+    [5, { tags: null }],
+    [6, { tags: "ab" }],
+  ]);
+
+  it("matches an array of exactly that length; a missing, null or non-array value never matches", () => {
+    expect(ids({ tags: { $size: 0 } })).toEqual([1]);
+    expect(ids({ tags: { $size: 1 } })).toEqual([2]);
+    expect(ids({ tags: { $size: 2 } })).toEqual([3]);
+    expect(ids({ tags: { $size: 3 } })).toEqual([]);
+  });
+
+  it("empty or missing is $exists: false OR $size: 0 ($size: 0 alone skips a missing field)", () => {
+    expect(ids({ $or: [{ tags: { $exists: false } }, { tags: { $size: 0 } }] })).toEqual([1, 4, 5]);
+  });
+
+  it("composes with the element operators and $not", () => {
+    expect(ids({ tags: { $size: 2, $eq: "b" } })).toEqual([3]);
+    expect(ids({ $not: { tags: { $size: 0 } } })).toEqual([2, 3, 4, 5, 6]);
+  });
 });
 
 describe("null against array fields (as on a real mongod)", () => {
   // The documented Mongo results over these docs (ids 1..7):
   //   { labels: null } / $in:[null]   → 2 (null element), 4 (missing), 5 (null)
   //   $ne:null / $nin:[null]          → 1, 3, 6, 7
-  const docs: Array<[number, Record<string, unknown>]> = [
+  const ids = idsOf([
     [1, { labels: ["bug", "ui"] }],
     [2, { labels: [null, "a"] }],
     [3, { labels: [] }],
@@ -227,9 +286,7 @@ describe("null against array fields (as on a real mongod)", () => {
     [5, { labels: null }],
     [6, { labels: [["x"]] }],
     [7, { labels: ["bug"] }],
-  ];
-  const ids = (filter: FilterExpr) =>
-    docs.filter(([, row]) => match(filter, row)).map(([id]) => id);
+  ]);
 
   it("{ labels: null } and $in: [null] match a null element, a null and a missing field", () => {
     expect(ids({ labels: null } as FilterExpr)).toEqual([2, 4, 5]);

@@ -100,7 +100,14 @@ export const ARRAY_WHERES: readonly object[] = [
   { tags: { $in: ["a", "c"] } },
   { tags: { $nin: ["a"] } },
   { tags: { $regex: "^b" } },
+  { tags: { $regex: "^b$" } },
+  { tags: { $gt: "a" } },
   { $not: { tags: "b" } },
+  { tags: { $size: 0 } },
+  { tags: { $size: 1 } },
+  { tags: { $size: 2 } },
+  { $not: { tags: { $size: 1 } } },
+  { $or: [{ tags: { $exists: false } }, { tags: { $size: 0 } }] },
 ];
 
 /**

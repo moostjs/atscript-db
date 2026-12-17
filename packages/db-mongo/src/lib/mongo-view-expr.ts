@@ -358,6 +358,10 @@ function comparisonCond(x: unknown, op: string, value: unknown): TCond {
     case "$lte": {
       return rangeCond(x, op, value);
     }
+    case "$size": {
+      // an array of that length; a missing / non-array value never matches (`$size` errors on one)
+      return { $cond: [{ $isArray: x }, { $eq: [{ $size: x }, value] }, false] };
+    }
     default: {
       throw new DbError("INVALID_QUERY", [
         { path: "$select", message: `Operator "${op}" is not supported in a $where condition` },
@@ -393,6 +397,7 @@ const condVisitor: FilterVisitor<TCond> = {
  * - `$gt` / `$gte` / `$lt` / `$lte` compare values of the operand's type class
  *   only (an array: any element); `$gt` / `$lt` against `null` match nothing;
  * - `$exists` is "holds a value"; `$regex` → `$regexMatch` over string values;
+ * - `$size` matches an array of that length (a missing / non-array value: no);
  * - an empty `$or` / `$in` is false, an empty `$and` / `$nin` true.
  *
  * Collation: values compare byte-wise — like the filter of a grouped
