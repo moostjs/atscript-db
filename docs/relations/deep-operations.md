@@ -244,10 +244,18 @@ await taskTable.insertOne({ title: "Ship", tags: [{ name: "urgent" }] }); // cre
 | `$remove`                           | every entry — the link is removed                                                    | —                                                                      |
 
 - **Levels add up along the payload.** A comment that creates a tag (`comments → tags`) is two levels deep, and so is a created tag carrying its own `notes`: the rows below a created or changed M:N row are counted like the rows below a 1:N child. On insert and replace such an M:N row is validated with the rest of the payload, before anything is written. The error names the relation where the limit is crossed (`comments[0].tags`).
-- **The count stops at a `@db.rel.to` relation** and at a `@db.rel.via` relation whose entries only link: what lies below them is not counted.
+- **A `@db.rel.to` object is a level in a request body, not in a table call** — see [below](#to-objects). In a table call the count stops there: what lies below the object is not counted either.
+- **The count stops at a `@db.rel.via` relation whose entries only link**: what lies below them is not counted.
 
-::: info Why FROM/VIA and not TO?
-Forward references (`@db.rel.to`) point to a single record and don't fan out — they aren't subject to the `@db.depth.limit` gate. The gate exists to prevent unbounded child-tree writes from a single payload (e.g. a deeply nested `posts → comments → replies` chain). Linking an existing M:N row by key writes only the junction row, so it is not gated either.
+#### `@db.rel.to` objects from a client {#to-objects}
+
+A nested `@db.rel.to` object creates or changes the row the relation points to: `PATCH /comments { "id": 7, "author": { "roles": ["admin"] } }` would write the `users` table. The write endpoints of `@atscript/moost-db` therefore count it as a level: on a table without `@db.depth.limit` such a `POST`, `PUT` or `PATCH` is refused with `DEPTH_EXCEEDED` (HTTP 400) at the relation's path, before anything is written, and the levels below the object add up.
+
+- To **link** a row, send its key in the foreign key (`"authorId": 3`), which needs no annotation.
+- A table call in your own code (`comments.insertOne({ body, author: { name } })`) is not limited. When a route of yours passes a client's body to a table, pass `{ countToLevels: true }` to get the same rule.
+
+::: warning The annotation opens the related table to the caller
+With `@db.depth.limit 1` a client that may write the row may also write the rows its relations reach, of all three kinds. No hook, guard or field rule of the related table's controller runs. Refuse the relations you do not want in [`onWrite`](/http/customization#onwrite), or use a permission layer: `@aooth/arbac-moost` refuses nested writes unless a role lists the relation.
 :::
 
 ### `maxDepth` — Runtime Per-Call Cap

@@ -199,6 +199,10 @@ Clears all existing junction entries for this parent, then creates new ones. An 
 
 ## TO Relation Patches
 
+::: tip Over HTTP this needs `@db.depth.limit`
+A client may send a nested `@db.rel.to` object only on a table that declares [`@db.depth.limit`](./deep-operations#to-objects) 1 or more.
+:::
+
 TO relations don't need operators — send a partial object and the parent is updated directly:
 
 ```typescript
@@ -215,7 +219,7 @@ The nested object always patches the record the **stored** foreign key reference
 - a nested object whose own key (`project: { id: 3 }`) names a record other than the referenced one.
 
 ::: info Relations of a TO object
-A TO object's own relations are written by the related table, with its rules: `project: { tasks: { $insert: [...] } }` inserts a task under the project the stored foreign key references. Its `@db.rel.from` / `@db.rel.via` data takes patch operators, as on the root — a plain array answers `NAV_PATCH_PLAIN_VALUE` (HTTP 400). `@db.depth.limit` counts no level below a `@db.rel.to` object; the call's [`maxDepth`](./deep-operations#depth-control) caps them.
+A TO object's own relations are written by the related table, with its rules: `project: { tasks: { $insert: [...] } }` inserts a task under the project the stored foreign key references. Its `@db.rel.from` / `@db.rel.via` data takes patch operators, as on the root — a plain array answers `NAV_PATCH_PLAIN_VALUE` (HTTP 400). In a table call `@db.depth.limit` counts no level below a `@db.rel.to` object, over HTTP [it does](./deep-operations#to-objects); the call's [`maxDepth`](./deep-operations#depth-control) caps them.
 
 ```typescript
 await tasks.updateOne({
@@ -234,7 +238,7 @@ These rules apply to every nested write, whether PATCH, PUT, or insert:
 - **A `@db.rel.from` / `@db.rel.via` value is an array on insert and replace, an operator object on patch.** Anything else is a validation error: `TYPE_ARRAY` on insert / replace, `NAV_PATCH_PLAIN_VALUE` on patch. Relation data inside a row that a patch's operator creates (a `$insert`, unkeyed `$upsert` or `$replace` item of a `@db.rel.from` relation) cannot be written in either form: the row's own insert refuses it, after the root row's patch — use a separate write for those related rows.
 - **Nested phases run only for rows the main write matched.** A patch or replace that matches nothing writes no related rows: a missing record, or a stale `$cas` version. This covers TO, FROM and VIA alike.
 - **A nested write only touches rows related to the record being written.** FROM operators only reach this record's children. VIA `$update` / `$upsert` only reach linked targets. A TO patch only reaches the currently referenced record. Violations are rejected (see the sections above) and roll the whole call back on transactional adapters.
-- **Nested re-entries get no guard, check or field-visibility predicate.** The `guard`, `check` and `isFieldVisible` [write options](/api/crud#write-guards) apply to the root call only. The related tables' rows are written with the table's own integrity rules. A permission layer that must authorize related tables should reject nested payloads up front.
+- **Nested re-entries get no guard, check or field-visibility predicate.** The `guard`, `check` and `isFieldVisible` [write options](/api/crud#write-guards) apply to the root call only. The related tables' rows are written with the table's own integrity rules. Over HTTP they are refused unless the table declares [`@db.depth.limit`](./deep-operations#depth-limit). A permission layer that must authorize related tables should reject nested payloads up front.
 - **TO replace and VIA `$insert` / plain-array replace by PK are not restricted this way:** they may reference (and, for TO / VIA replace, overwrite) any row by its key. Authorizing that is the permission layer's job.
 - **An existing VIA target is linked by its stored value**. An entry carrying the target's whole primary key names an existing target; the junction gets the value stored in the field it references, read before anything is written. A different value in the entry answers `INVALID_QUERY`, a missing target `FK_VIOLATION`.
 - **Replace and patch link FROM / VIA children by the parent's primary key only**. `@db.rel.from` / `@db.rel.via` children are written through a single-field foreign key to the parent's primary key; any other link (a unique field, a composite parent or target) answers `INVALID_QUERY` before anything is written. A patch addressed by a unique field links them under the stored row's primary key. A replaced `@db.rel.to` object must carry the field its foreign key references.

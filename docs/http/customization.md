@@ -492,17 +492,17 @@ With that, `/one`, `DELETE`, `/meta/actions` and a `'row'` action answer an unre
 
 No single hook limits every request to the caller's rows. A tenant, owner or department rule needs one for each kind of request the controller serves:
 
-| Request                                                    | Rows limited by                                                                            |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `/query`, `/pages`, `/geo`                                 | [`transformFilter`](#transformfilter)                                                      |
-| `/one`, `DELETE`, the ids and rows of `@DbAction` handlers | [`transformOne`](#transformone), by default `transformFilter`                              |
-| "All matching rows" of a [query target](./query-targets)   | `transformOne` and [`queryTargetScope`](./query-targets#which-rows)                        |
-| **`PATCH`, `PUT`**, with an object or an array             | **Nothing by default.** Compare the stored rows in [`guardWrite`](#guardwrite)             |
-| `POST`                                                     | There is no stored row: set the scope field in [`onWrite`](#onwrite)                       |
-| Related rows read through `$with`                          | [`validateControls`](#validatecontrols), or hide the relation with [`hasField`](#hasfield) |
-| Related rows a client filter tests with `$some` / `$none`  | [`transformRelationFilter`](#transformrelationfilter)                                      |
-| Related rows written inside a parent's payload             | `guardWrite` of the parent's controller: the related table's controller does not run       |
-| Your own routes and direct table calls                     | Your own filter                                                                            |
+| Request                                                    | Rows limited by                                                                                                                                                                                                |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/query`, `/pages`, `/geo`                                 | [`transformFilter`](#transformfilter)                                                                                                                                                                          |
+| `/one`, `DELETE`, the ids and rows of `@DbAction` handlers | [`transformOne`](#transformone), by default `transformFilter`                                                                                                                                                  |
+| "All matching rows" of a [query target](./query-targets)   | `transformOne` and [`queryTargetScope`](./query-targets#which-rows)                                                                                                                                            |
+| **`PATCH`, `PUT`**, with an object or an array             | **Nothing by default.** Compare the stored rows in [`guardWrite`](#guardwrite)                                                                                                                                 |
+| `POST`                                                     | There is no stored row: set the scope field in [`onWrite`](#onwrite)                                                                                                                                           |
+| Related rows read through `$with`                          | [`validateControls`](#validatecontrols), or hide the relation with [`hasField`](#hasfield)                                                                                                                     |
+| Related rows a client filter tests with `$some` / `$none`  | [`transformRelationFilter`](#transformrelationfilter)                                                                                                                                                          |
+| Related rows written inside a parent's payload             | Refused unless the table declares [`@db.depth.limit`](/relations/deep-operations#depth-limit). Then: `onWrite` or `guardWrite` of the parent's controller, because the related table's controller does not run |
+| Your own routes and direct table calls                     | Your own filter                                                                                                                                                                                                |
 
 **Setting the scope field in `onWrite` is not enough for updates.** A `PATCH` of another tenant's row would succeed and, because of the stamp, move the row into the caller's tenant. The [multi-tenant recipe](#multi-tenant) shows the complete set. With `@aooth/arbac-moost` the permission scopes cover reads and writes.
 

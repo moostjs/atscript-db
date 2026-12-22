@@ -1192,7 +1192,7 @@ export class AtscriptDbTable<
         // already had their full tree validated upstream.
         const validator = this.getValidator("insert");
         const ctx: DbValidationContext = { mode: "insert", navFields: this._meta.navFields };
-        this._applyDepthCtx(ctx, depth);
+        this._applyDepthCtx(ctx, depth, opts?.countToLevels);
         validateBatch(validator, items, ctx);
 
         // Validated-stage guard: sees the plaintext rows (defaults applied, nav
@@ -1378,7 +1378,7 @@ export class AtscriptDbTable<
 
         const validator = this.getValidator("bulkReplace");
         const ctx: DbValidationContext = { mode: "replace", navFields: this._meta.navFields };
-        this._applyDepthCtx(ctx, depth);
+        this._applyDepthCtx(ctx, depth, opts?.countToLevels);
         validateBatch(validator, items, ctx);
 
         let guardCtx: WriteGuardContext<DataType> | undefined;
@@ -1591,7 +1591,7 @@ export class AtscriptDbTable<
           flatMap: this.flatMap,
           navFields: this._meta.navFields,
         };
-        this._applyDepthCtx(ctx, depth);
+        this._applyDepthCtx(ctx, depth, opts?.countToLevels);
         validateBatch(validator, cloned, ctx);
 
         let guardCtx: WriteGuardContext<DataType> | undefined;
@@ -3554,8 +3554,9 @@ export class AtscriptDbTable<
    * call (`depth === 0`) enforces — nested re-entries leave `depthLimit`
    * unset so the full tree is validated once at the root.
    */
-  private _applyDepthCtx(ctx: DbValidationContext, depth: number): void {
+  private _applyDepthCtx(ctx: DbValidationContext, depth: number, countToLevels?: boolean): void {
     if (depth !== 0 || this._meta.navFields.size === 0) return;
+    if (countToLevels) ctx.countToLevels = true;
     ctx.depthLimit = (this.type.metadata.get("db.depth.limit") as number | undefined) ?? 0;
     ctx.viaTargetKeys = this._viaTargetKeys;
   }

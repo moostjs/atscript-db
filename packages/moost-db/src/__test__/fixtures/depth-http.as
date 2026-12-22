@@ -56,3 +56,36 @@ export interface DhTaskTag {
     @db.rel.FK
     tagId: DhTag.id
 }
+
+// A forward reference: without @db.depth.limit no client may write the task.
+@db.table 'dh_notes'
+export interface DhNote {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    text: string
+
+    @db.rel.FK
+    taskId?: DhTask.id
+
+    @db.rel.to
+    task?: DhTask
+}
+
+// Opted in: one level.
+@db.table 'dh_open_notes'
+@db.depth.limit 1
+export interface DhOpenNote {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    text: string
+
+    @db.rel.FK
+    taskId?: DhTask.id
+
+    @db.rel.to
+    task?: DhTask
+}

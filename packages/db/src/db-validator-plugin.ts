@@ -51,6 +51,8 @@ export interface DbValidationContext {
    * nested re-entries leave it unset so the root's check isn't repeated.
    */
   depthLimit?: number;
+  /** A `@db.rel.to` object is a level as well (`TWriteOptions.countToLevels`). Set with {@link depthLimit}. */
+  countToLevels?: boolean;
   /**
    * The primary key of the table a `@db.rel.via` nav field leads to — what
    * the depth gate tells a link-by-key entry by. Set with
@@ -605,16 +607,18 @@ function handleNavField(
     return true;
   }
 
-  // Enforce @db.depth.limit on FROM / VIA nav chains uniformly across
+  // Enforce @db.depth.limit on nav chains uniformly across
   // insert/replace/patch: a FROM nav is a level, a VIA nav when one of its
   // entries creates or changes a target row (entries linking existing rows by
-  // key only are not). Throws DepthLimitExceededError (a DbError → HTTP 400 via moost-db).
+  // key only are not), a TO nav for a client's payload (`countToLevels`).
+  // Throws DepthLimitExceededError (a DbError → HTTP 400 via moost-db).
   const limit = dbCtx.depthLimit;
   let depth: number | undefined;
   let viaRows: Array<[number, unknown]> = [];
   if (limit !== undefined) {
     if (isVia) viaRows = viaRowEntries(value, dbCtx.mode, dbCtx.viaTargetKeys?.(def) ?? []);
-    depth = navDepth(dbCtx, ctx.path, isFrom || viaRows.length > 0);
+    const level = isFrom || viaRows.length > 0 || (isTo && dbCtx.countToLevels === true);
+    depth = navDepth(dbCtx, ctx.path, level);
     if (depth !== undefined && depth > limit) {
       throw new DepthLimitExceededError(dotPathToBracket(ctx.path), limit, depth);
     }

@@ -252,12 +252,14 @@ export const dbTableAnnotations: TAnnotationsTree = {
     limit: new AnnotationSpec({
       description: annotationExample(
         "Security guard on nested-write payloads. `N` is a non-negative integer declaring " +
-          "the maximum depth a client may nest `@db.rel.from` children in insert, replace, " +
-          "or patch payloads. Writes deeper than `N` are rejected at the server boundary with " +
+          "the maximum depth a client may nest related rows (`@db.rel.from`, `@db.rel.via`, " +
+          "`@db.rel.to`) in insert, replace, or patch payloads. Writes deeper than `N` are rejected at the server boundary with " +
           "HTTP 400 before any DB access.\n\n" +
           "**Default when absent:** `0` — any nested-write payload is rejected. Authors opt in " +
           "explicitly to `N >= 1` when they want the server to accept deep writes. This is a " +
-          "security / blast-radius control, not a performance knob.\n\n" +
+          "security / blast-radius control, not a performance knob. Linking a row by its key " +
+          "needs no opt-in, and a table call in your own code may nest `@db.rel.to` objects " +
+          "without it.\n\n" +
           "**Scope:** affects only write acceptance. Has no effect on `/meta` serialization, " +
           "read/query paths, or wire shape — the meta endpoint always ships FK refs as the " +
           "shallow `{ id, metadata }` shape regardless of this annotation.",

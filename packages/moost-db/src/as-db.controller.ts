@@ -149,7 +149,7 @@ export class AsDbController<
       : NO_FIELDS;
     const proto = AsDbController.prototype as AsDbController;
     this._baseOnWrite = this.onWrite === proto.onWrite;
-    this._writeArgs = this._hookArgs<TWriteOptions<any>>(
+    const writeArgs = this._hookArgs<TWriteOptions<any>>(
       this.guardWrite !== proto.guardWrite
         ? (ctx: TDbWriteGuardContext<DataType>) => this.guardWrite(ctx)
         : undefined,
@@ -157,6 +157,11 @@ export class AsDbController<
         ? (ctx: TDbWriteCheckContext) => this.checkWrite(ctx)
         : undefined,
     );
+    // A client's payload may not reach related rows unless the table opts in
+    // (`@db.depth.limit`), a `@db.rel.to` object's row included.
+    this._writeArgs = this.readable.relations?.size
+      ? [{ ...writeArgs[0], countToLevels: true }]
+      : writeArgs;
     this._removeArgs = this._hookArgs<TDeleteOptions<any>>(
       this.guardRemove !== proto.guardRemove
         ? (ctx: TDbRemoveGuardContext<DataType>) => this.guardRemove(ctx)
@@ -292,7 +297,7 @@ export class AsDbController<
   private readonly _readOnlyFields: ReadonlySet<string>;
   /** `onWrite` is not overridden: the body passes through it as is. */
   private readonly _baseOnWrite: boolean;
-  /** The table write call's trailing options — see {@link _hookArgs}. */
+  /** The table write call's trailing options — see {@link _hookArgs}; `countToLevels` on a table with relations. */
   private readonly _writeArgs: [] | [TWriteOptions<any>];
   /** `deleteOne`'s trailing options — see {@link _hookArgs}. */
   private readonly _removeArgs: [] | [TDeleteOptions<any>];

@@ -1819,6 +1819,14 @@ export interface TWriteOptions<Row = Record<string, unknown>> extends TIdResolve
   /** Nested-relation write recursion limit (default 3). */
   maxDepth?: number;
   /**
+   * Count a `@db.rel.to` object as a level of `@db.depth.limit` too: without
+   * the annotation the payload may not create or change the row the relation
+   * points to. For a payload an untrusted client sends — the `@atscript/moost-db`
+   * write endpoints set it. Default `false`: only `@db.rel.from` / `@db.rel.via`
+   * data counts.
+   */
+  countToLevels?: boolean;
+  /**
    * Validated-stage guard: invoked exactly once inside the
    * table's transaction, after defaults + validation and before encryption
    * and nested-relation phases, with the rows the table is about to write.
