@@ -74,18 +74,18 @@ The fields a writable view inherits from its table **are** the table's fields: w
 
 The compiler checks the view's structure. Each problem is reported on the annotation that causes it, prefixed `@db.view.writable:`:
 
-| Rule                                                        | Why                                                                                                                           |
-| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `@db.view.for` names a `@db.table`, not a view              | The writes go to it                                                                                                           |
-| The view `extends` that table                               | The inherited fields are the writable ones, the primary key included                                                          |
-| No `@db.view.materialized`                                  | A materialized view lags behind the writes                                                                                    |
-| No `@db.agg.*` field, no `@db.view.having`                  | Groups are not table rows                                                                                                     |
-| No `@db.view.filter`                                        | Writes go to the table past the filter, so it would hide rows that writes still reach — scope rows with a row overlay instead |
-| Every `@db.view.joins` is `'left'`                          | An inner join drops table rows from the view                                                                                  |
-| No field the view declares is `@meta.id`                    | The view's primary key is its table's                                                                                         |
-| Every field the view declares is optional (`ownerName?: …`) | A write is the table's row and never carries it. A `@db.compute` field is exempt: the server manages it                       |
+| Rule                                                        | Why                                                                                                                                                       |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@db.view.for` names a `@db.table`, not a view              | The writes go to it                                                                                                                                       |
+| The view `extends` that table                               | The inherited fields are the writable ones, the primary key included                                                                                      |
+| No `@db.view.materialized`                                  | A materialized view lags behind the writes                                                                                                                |
+| No `@db.agg.*` field, no `@db.view.having`                  | Groups are not table rows                                                                                                                                 |
+| No `@db.view.filter`                                        | Writes go to the table past the filter, so it would hide rows that writes still reach — scope rows with a row overlay for reads and a write guard instead |
+| Every `@db.view.joins` is `'left'`                          | An inner join drops table rows from the view                                                                                                              |
+| No field the view declares is `@meta.id`                    | The view's primary key is its table's                                                                                                                     |
+| Every field the view declares is optional (`ownerName?: …`) | A write is the table's row and never carries it. A `@db.compute` field is exempt: the server manages it                                                   |
 
-To show a subset of the rows, filter them per request with a row overlay ([`transformFilter`](/http/customization#transformfilter)) or a permission scope, not with `@db.view.filter`.
+To show a subset of the rows, filter them per request with a row overlay ([`transformFilter`](/http/customization#transformfilter)) or a permission scope, not with `@db.view.filter`. Updates need a check of their own: [Which hook scopes which request](/http/customization#row-scope).
 
 ## The row rule
 

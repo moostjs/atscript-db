@@ -33,14 +33,14 @@ const tickets = new Client<typeof TicketRow>("/api/tickets"); // reads by view, 
 
 ## Compile rules (errors prefixed `@db.view.writable:`)
 
-| #   | Rule                                                                                                         |
-| --- | ------------------------------------------------------------------------------------------------------------ |
-| 1   | `@db.view.for` names a `@db.table` (not a view); the view `extends` it (every table field is a view field)   |
-| 2   | No `@db.view.materialized`, no `@db.agg.*`, no `@db.view.having`                                             |
-| 3   | No `@db.view.filter` — writes reach rows past it. Scope rows with `transformFilter` / an ARBAC scope instead |
-| 4   | Every `@db.view.joins` is `'left'`                                                                           |
-| 5   | No own `@meta.id` (the key is the table's)                                                                   |
-| 6   | Every OWN field optional (`x?: …`) — a write never carries it; `@db.compute` exempt (server-managed)         |
+| #   | Rule                                                                                                                                                                 |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `@db.view.for` names a `@db.table` (not a view); the view `extends` it (every table field is a view field)                                                           |
+| 2   | No `@db.view.materialized`, no `@db.agg.*`, no `@db.view.having`                                                                                                     |
+| 3   | No `@db.view.filter` — writes reach rows past it. Scope reads with `transformFilter` AND updates in `guardWrite` ([moost-db.md](moost-db.md)), or use an ARBAC scope |
+| 4   | Every `@db.view.joins` is `'left'`                                                                                                                                   |
+| 5   | No own `@meta.id` (the key is the table's)                                                                                                                           |
+| 6   | Every OWN field optional (`x?: …`) — a write never carries it; `@db.compute` exempt (server-managed)                                                                 |
 
 ## Row rule R1–R6 (exact check at first use: `getView`, sync pre-flight, controller boot)
 

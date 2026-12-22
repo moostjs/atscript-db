@@ -57,7 +57,7 @@ With [`Prefer: return=representation`](./crud#post-insert-representation) (opted
 
 ## Row overlays
 
-A row overlay — [`transformFilter`](./customization#transformfilter) / [`transformOne`](./customization#transformone) — is written in the view's terms: it may name a join column or a computed field the table does not have. Reads apply it to the view.
+A row overlay — [`transformFilter`](./customization#transformfilter) / [`transformOne`](./customization#transformone) — is written in the view's terms: it may name a join column or a computed field the table does not have. Reads apply it to the view. It does not limit which rows a `PATCH` or `PUT` reaches: see [Which hook scopes which request](./customization#row-scope).
 
 A `DELETE` under an overlay resolves the id **through the view** inside the overlay first: a row the view does not show there is a 404, before [`guardRemove`](./customization#guardwrite) runs. The table then deletes the row with that row's primary key. Without an overlay, the delete goes to the table directly.
 

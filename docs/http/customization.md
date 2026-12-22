@@ -122,6 +122,10 @@ export class TodoController extends AsDbController<typeof Todo> {
 
 The returned filter replaces the original for all read endpoints (`/query`, `/pages`, `/one/:id`).
 
+::: danger `PATCH` and `PUT` are not scoped by this hook
+An update or a replace reaches any row whose key the client knows. Check the stored row in [`guardWrite`](#guardwrite) — see [Which hook scopes which request](#row-scope).
+:::
+
 ::: warning Rows loaded through `$with` are scoped by the controller that loads them
 `transformFilter` scopes this controller's own reads. When another controller's table has a relation to this table, rows that controller loads through `$with` never pass through this hook. A table can be served by several controllers with different scopes, so there is no single scope to apply. Scope them in the loading controller: conjoin the related table's row scope into each `$with` entry in [`validateControls`](#validatecontrols), or hide the relation with [`hasField`](#hasfield). With `@aooth/arbac-moost`, the `$with` relation policy does this for you.
 :::
@@ -484,6 +488,24 @@ It runs once per request, after [`prepareRequest`](#preparerequest) and the requ
 
 With that, `/one`, `DELETE`, `/meta/actions` and a `'row'` action answer an unreachable alias, a missing id and an unknown alias identically (`404`, or `{ actions: [] }`), and a `'rows'` refusal lists every id you sent, in the order you sent them, each with its own `reasons` entry, and `matched` counts the ids you sent (two aliases of one row look exactly like two distinct rows; the handler still receives the row once). A `@DbActionsFrom` source id is built from the resolved id, never from a raw alias. **Cost:** one hook call per request when overridden — check the id's current holder first (one indexed read, or an in-memory alias map) and consult the alias table only on a miss.
 
+## Which hook scopes which request {#row-scope}
+
+No single hook limits every request to the caller's rows. A tenant, owner or department rule needs one for each kind of request the controller serves:
+
+| Request                                                    | Rows limited by                                                                            |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `/query`, `/pages`, `/geo`                                 | [`transformFilter`](#transformfilter)                                                      |
+| `/one`, `DELETE`, the ids and rows of `@DbAction` handlers | [`transformOne`](#transformone), by default `transformFilter`                              |
+| "All matching rows" of a [query target](./query-targets)   | `transformOne` and [`queryTargetScope`](./query-targets#which-rows)                        |
+| **`PATCH`, `PUT`**, with an object or an array             | **Nothing by default.** Compare the stored rows in [`guardWrite`](#guardwrite)             |
+| `POST`                                                     | There is no stored row: set the scope field in [`onWrite`](#onwrite)                       |
+| Related rows read through `$with`                          | [`validateControls`](#validatecontrols), or hide the relation with [`hasField`](#hasfield) |
+| Related rows a client filter tests with `$some` / `$none`  | [`transformRelationFilter`](#transformrelationfilter)                                      |
+| Related rows written inside a parent's payload             | `guardWrite` of the parent's controller: the related table's controller does not run       |
+| Your own routes and direct table calls                     | Your own filter                                                                            |
+
+**Setting the scope field in `onWrite` is not enough for updates.** A `PATCH` of another tenant's row would succeed and, because of the stamp, move the row into the caller's tenant. The [multi-tenant recipe](#multi-tenant) shows the complete set. With `@aooth/arbac-moost` the permission scopes cover reads and writes.
+
 ## Write Hooks
 
 Every built-in write endpoint runs the same pipeline:
@@ -592,6 +614,9 @@ export class TodoController extends AsDbController<typeof Todo> {
 
   @Delete(":id/soft")
   async softDelete(@Param("id") id: string) {
+    // A route of your own applies the row overlay itself.
+    const scope = await this.transformOne({ id });
+    if (!(await this.table.count({ filter: scope }))) throw notFoundError();
     await this.table.updateOne({ id, deletedAt: Date.now() } as any);
     return { deletedCount: 1 };
   }
@@ -1133,19 +1158,14 @@ export class ProductController extends AsDbController<typeof Product> {
   }
 
   protected onWrite(action: string, data: unknown) {
-    const record = data as Record<string, unknown>;
-    if (action === "insert") {
-      return {
-        ...record,
-        tenantId: this.getTenantId(),
-        createdBy: this.getUserId(),
-      };
-    }
-    return {
-      ...record,
+    const by = action.startsWith("insert") ? "createdBy" : "updatedBy";
+    const stamp = (row: object) => ({
+      ...row,
       tenantId: this.getTenantId(),
-      updatedBy: this.getUserId(),
-    };
+      [by]: this.getUserId(),
+    });
+    // The *Many actions get an array of rows.
+    return Array.isArray(data) ? data.map(stamp) : stamp(data as object);
   }
 
   // Block the built-in DELETE — soft delete is exposed via a custom route
@@ -1155,8 +1175,17 @@ export class ProductController extends AsDbController<typeof Product> {
     return undefined;
   }
 
+  // PATCH / PUT reach any row by its key: refuse one outside the read scope.
+  protected async guardWrite(ctx: TDbWriteGuardContext<Product>) {
+    if (ctx.action === "insert" || ctx.action === "insertMany") return;
+    const stored = await ctx.currentAll();
+    if (stored.some((row) => row?.tenantId !== this.getTenantId())) throw notFoundError();
+  }
+
   @Delete(":id/soft")
   async softDelete(@Param("id") id: string) {
+    const scope = await this.transformOne({ id });
+    if (!(await this.table.count({ filter: scope }))) throw notFoundError();
     await this.table.updateOne({ id, deletedAt: Date.now() } as any);
     return { deletedCount: 1 };
   }
@@ -1177,14 +1206,20 @@ export class ProductController extends AsDbController<typeof Product> {
 
 ## Multi-Tenant Route Recipe {#multi-tenant}
 
-A common pattern: mount the same controller under a `/tenant/:tenantId/...` prefix and scope every read/write to the URL-supplied tenant. The route prefix is supplied at registration time; the tenant scope is enforced in `transformFilter` / `transformOne` / `onWrite`.
+A common pattern: mount the same controller under a `/tenant/:tenantId/...` prefix and scope every read/write to the URL-supplied tenant. The route prefix is supplied at registration time; the tenant scope is enforced in `transformFilter` (reads, deletes, actions), `onWrite` (the tenant of every written row) and `guardWrite` (the rows an update or a replace may touch).
 
 **Read the tenant from the route param via Moost composables** — the table API knows nothing about routing, so the hooks bridge them:
 
 ```typescript
 import { useRouteParams } from "@wooksjs/event-core";
 import { HttpError } from "@moostjs/event-http";
-import { AsDbController, TableController, type FilterExpr } from "@atscript/moost-db";
+import type { FilterExpr } from "@atscript/db";
+import {
+  AsDbController,
+  notFoundError,
+  TableController,
+  type TDbWriteGuardContext,
+} from "@atscript/moost-db";
 import { Todo } from "./schema/todo.as";
 import { todosTable } from "./db";
 
@@ -1202,9 +1237,18 @@ export class TenantTodoController extends AsDbController<typeof Todo> {
 
   // No override needed for `/one` — `transformOne` falls through to `transformFilter`.
 
+  // Every written row belongs to the tenant of the URL.
   protected onWrite(_action: string, data: unknown) {
-    const record = data as Record<string, unknown>;
-    return { ...record, tenantId: this.getTenantId() };
+    const stamp = (row: object) => ({ ...row, tenantId: this.getTenantId() });
+    return Array.isArray(data) ? data.map(stamp) : stamp(data as object);
+  }
+
+  // PATCH and PUT reach any row by its key: refuse one of another tenant.
+  protected async guardWrite(ctx: TDbWriteGuardContext<Todo>) {
+    if (ctx.action === "insert" || ctx.action === "insertMany") return;
+    const tenantId = this.getTenantId();
+    const stored = await ctx.currentAll();
+    if (stored.some((row) => row?.tenantId !== tenantId)) throw notFoundError();
   }
 }
 ```
@@ -1224,7 +1268,9 @@ The generated endpoints become:
 - `PATCH  /tenant/acme/todos/`
 - ...
 
-Every operation is automatically scoped to `tenantId = "acme"`. Cross-tenant access through the API is not possible because the filter overlay is applied unconditionally — even direct PK lookups like `GET /tenant/acme/todos/one/42` are rejected with 404 if record `42` belongs to a different tenant.
+Every one of these is scoped to `tenantId = "acme"`: `GET /tenant/acme/todos/one/42`, and a `DELETE`, `PATCH` or `PUT` of record `42`, answer 404 when it belongs to a different tenant, like a record that does not exist. An array `PATCH` / `PUT` with one such record writes nothing.
+
+The recipe does not cover related tables. If `Todo` has relations, scope the rows read through `$with` and written inside the payload too — see [Which hook scopes which request](#row-scope).
 
 ::: warning Resolved from another route, the hooks see no route params
 Read through [`resolveQuery`](./query-targets#resolve-query) from another controller's command, `getTenantId()` above throws 400 — pass the tenant as `scope`.
