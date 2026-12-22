@@ -6,7 +6,7 @@ import type {
   TViewJsonType,
   TViewPlan,
 } from "@atscript/db";
-import { fkColumns } from "@atscript/db";
+import { DbError, fkColumns } from "@atscript/db";
 import type { SqlDialect, TGeoCircle, TSqlFragment, TSqlFromSource } from "@atscript/db-sql-tools";
 
 import { sqliteCalendarBucket } from "./calendar-bucket";
@@ -71,11 +71,16 @@ const REGEX_LITERAL_ESCAPES = new Set(".^$()[]{}|/+*?-\\");
 const REGEX_UNSUPPORTED = new Set("()[]{}|*+?");
 
 /**
- * Re-escape a literal char for SQL LIKE under `ESCAPE '\'`. `%`, `_`, and `\`
+ * Escapes literal text for SQL LIKE under `ESCAPE '\'`. `%`, `_`, and `\`
  * are LIKE metachars and need a backslash prefix; everything else passes through.
  */
-function likeEscape(ch: string): string {
-  return ch === "%" || ch === "_" || ch === "\\" ? `\\${ch}` : ch;
+export function likeEscape(text: string): string {
+  return text.replace(/[%_\\]/g, "\\$&");
+}
+
+/** The `INVALID_QUERY` of a pattern SQLite cannot match. */
+function patternError(message: string): DbError {
+  return new DbError("INVALID_QUERY", [{ path: "", message }]);
 }
 
 /**
@@ -89,7 +94,7 @@ function likeEscape(ch: string): string {
  * - escaped literals: `\.`, `\^`, `\$`, `\(`, `\)`, `\[`, `\]`, `\{`, `\}`,
  *   `\|`, `\/`, `\+`, `\*`, `\?`, `\-`, `\\`
  *
- * Throws on character classes, alternation, groups, quantifiers other than `.*`,
+ * Throws `INVALID_QUERY` on character classes, alternation, groups, quantifiers other than `.*`,
  * and shorthand classes (`\d`, `\w`, `\s`, `\b`, …) — these would silently match
  * the wrong rows under a naive translation, and a Node-side fallback would break
  * pagination, ordering, and aggregation pushdown.
@@ -110,10 +115,10 @@ function regexToLike(pattern: string): string {
     if (c === "\\") {
       const next = pattern[i + 1];
       if (next === undefined) {
-        throw new Error(`Trailing backslash in regex pattern: ${pattern}`);
+        throw patternError(`Trailing backslash in regex pattern: ${pattern}`);
       }
       if (!REGEX_LITERAL_ESCAPES.has(next)) {
-        throw new Error(
+        throw patternError(
           `Unsupported regex escape '\\${next}' in pattern '${pattern}' — only literal-meaning escapes are supported by the SQLite LIKE translation`,
         );
       }
@@ -133,7 +138,7 @@ function regexToLike(pattern: string): string {
     }
 
     if (REGEX_UNSUPPORTED.has(c)) {
-      throw new Error(
+      throw patternError(
         `Unsupported regex feature '${c}' in pattern '${pattern}' — only anchors, '.', '.*', and escaped literals are supported by the SQLite LIKE translation`,
       );
     }
@@ -429,6 +434,22 @@ export function isIntegerKeyType(designType: string): boolean {
 }
 
 /**
+ * The `AUTOINCREMENT` column of a table: its `@db.default.increment` field
+ * when that is the whole, integer primary key. Only such a table has a row in
+ * `sqlite_sequence`, and that table exists only once one was created.
+ */
+export function autoIncrementKey(fields: readonly TDbFieldMeta[]): TDbFieldMeta | undefined {
+  const keys = fields.filter((f) => f.isPrimaryKey);
+  const [key] = keys;
+  return keys.length === 1 &&
+    key!.defaultValue?.kind === "fn" &&
+    key!.defaultValue.fn === "increment" &&
+    isIntegerKeyType(key!.designType)
+    ? key
+    : undefined;
+}
+
+/**
  * Builds a CREATE TABLE IF NOT EXISTS statement from field descriptors.
  * Uses pre-computed {@link TDbFieldMeta} — no raw type introspection needed.
  */
@@ -440,6 +461,7 @@ export function buildCreateTable(
 ): string {
   const colDefs: string[] = [];
   const primaryKeys = fields.filter((f) => f.isPrimaryKey);
+  const autoIncrement = autoIncrementKey(fields);
 
   for (const field of fields) {
     if (field.ignored) {
@@ -460,15 +482,8 @@ export function buildCreateTable(
     }
     if (field.isPrimaryKey && primaryKeys.length === 1) {
       def += " PRIMARY KEY";
-      // Add AUTOINCREMENT for integer PKs with @db.default.increment
       // (enables sqlite_sequence seeding for start values)
-      if (
-        field.defaultValue?.kind === "fn" &&
-        field.defaultValue.fn === "increment" &&
-        isIntegerKeyType(field.designType)
-      ) {
-        def += " AUTOINCREMENT";
-      }
+      if (field === autoIncrement) def += " AUTOINCREMENT";
     }
     if (!field.optional && !field.isPrimaryKey) {
       def += " NOT NULL";

@@ -53,9 +53,9 @@ describe("SQLite: dropping indexed columns", () => {
     expect(r1.status).toBe("synced");
     expect(indexNames()).toEqual(
       expect.arrayContaining([
-        "atscript__unique__didx_email",
-        "atscript__plain__didx_code",
-        "atscript__plain__didx_region_status",
+        "atscript__unique__drop_idx_gadgets__didx_email",
+        "atscript__plain__drop_idx_gadgets__didx_code",
+        "atscript__plain__drop_idx_gadgets__didx_region_status",
       ]),
     );
 
@@ -79,13 +79,15 @@ describe("SQLite: dropping indexed columns", () => {
     expect(cols).not.toContain("status");
 
     const indexes = indexNames();
-    expect(indexes).not.toContain("atscript__unique__didx_email");
-    expect(indexes).not.toContain("atscript__plain__didx_code");
-    expect(indexes).toContain("atscript__plain__didx_region_status");
+    expect(indexes).not.toContain("atscript__unique__drop_idx_gadgets__didx_email");
+    expect(indexes).not.toContain("atscript__plain__drop_idx_gadgets__didx_code");
+    expect(indexes).toContain("atscript__plain__drop_idx_gadgets__didx_region_status");
 
     // Composite index recreated narrowed to the surviving column
     const compositeCols = driver
-      .all<{ name: string | null }>(`PRAGMA index_info("atscript__plain__didx_region_status")`)
+      .all<{ name: string | null }>(
+        `PRAGMA index_info("atscript__plain__drop_idx_gadgets__didx_region_status")`,
+      )
       .map((c) => c.name);
     expect(compositeCols).toEqual(["region"]);
 
@@ -112,9 +114,9 @@ describe("SQLite: dropping indexed columns", () => {
     const all = driver
       .all<{ name: string }>(`PRAGMA index_list("drop_idx_gadgets")`)
       .map((i) => i.name);
-    expect(all).not.toContain("atscript__unique__didx_email");
+    expect(all).not.toContain("atscript__unique__drop_idx_gadgets__didx_email");
     expect(all).toContain("user_made_idx");
-    expect(all).toContain("atscript__plain__didx_code");
-    expect(all).toContain("atscript__plain__didx_region_status");
+    expect(all).toContain("atscript__plain__drop_idx_gadgets__didx_code");
+    expect(all).toContain("atscript__plain__drop_idx_gadgets__didx_region_status");
   });
 });

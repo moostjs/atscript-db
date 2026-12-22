@@ -75,3 +75,46 @@ describe("$or of one field's equalities → IN", () => {
     );
   });
 });
+
+// SQLite refuses an expression deeper than 1000: a flat OR chain is as deep
+// as it is long.
+describe("a long $or is a tree of groups", () => {
+  const pairs = (n: number) => Array.from({ length: n }, (_, i) => ({ a: i, b: -i }));
+  const depth = (sql: string) => {
+    let open = 0;
+    let max = 0;
+    for (const c of sql) max = Math.max(max, (open += c === "(" ? 1 : c === ")" ? -1 : 0));
+    return max;
+  };
+
+  it("stays flat up to 100 branches", () => {
+    const { sql } = buildWhere(d, { $or: pairs(100) });
+    expect(sql).toBe(
+      `(${pairs(100)
+        .map(() => `"a" = ? AND "b" = ?`)
+        .join(" OR ")})`,
+    );
+  });
+
+  it("groups by 100 beyond, keeping the branches and params in order", () => {
+    const { sql, params } = buildWhere(d, { $or: pairs(250) });
+    expect(params).toEqual(pairs(250).flatMap((p) => [p.a, p.b]));
+    expect(depth(sql)).toBe(2);
+    expect(sql.split(") OR (").map((group) => group.split(" OR ").length)).toEqual([100, 100, 50]);
+    expect(depth(buildWhere(d, { $or: pairs(10_001) }).sql)).toBe(3);
+  });
+
+  it("$and alike: flat up to 100 conditions, groups beyond", () => {
+    const flat = buildWhere(d, { $and: pairs(100) }).sql;
+    expect(flat).toBe(
+      pairs(100)
+        .map(() => `"a" = ? AND "b" = ?`)
+        .join(" AND "),
+    );
+    const { sql, params } = buildWhere(d, { $and: pairs(250).map((p) => ({ a: p.a })) });
+    expect(params).toEqual(pairs(250).map((p) => p.a));
+    expect(sql.split(") AND (").map((group) => group.split(" AND ").length)).toEqual([
+      100, 100, 50,
+    ]);
+  });
+});

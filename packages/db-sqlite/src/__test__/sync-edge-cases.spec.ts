@@ -45,11 +45,11 @@ describe("SQLite: schema-sync edge cases", () => {
   it("rebuilds an index whose definition changed (membership grew)", async () => {
     const r1 = await syncFor().run([fixtures.UcImcV1], { force: true });
     expect(r1.status).toBe("synced");
-    expect(indexColumns("atscript__plain__uc_imc_idx")).toEqual(["region"]);
+    expect(indexColumns("atscript__plain__uc_imc__uc_imc_idx")).toEqual(["region"]);
 
     const r2 = await syncFor().run([fixtures.UcImcV2], { force: true });
     expect(r2.status).toBe("synced");
-    expect(indexColumns("atscript__plain__uc_imc_idx")).toEqual(["region", "status"]);
+    expect(indexColumns("atscript__plain__uc_imc__uc_imc_idx")).toEqual(["region", "status"]);
 
     // Idempotent — matching definition must not churn
     const r3 = await syncFor().run([fixtures.UcImcV2]);

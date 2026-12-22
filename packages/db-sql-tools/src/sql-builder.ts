@@ -424,18 +424,18 @@ export function buildUpdate(
     params.push(dialect.toValue(value));
   }
 
-  // Append pre-separated field operations
+  // Append pre-separated field operations; a NULL counts as 0, as on every adapter
   if (ops?.inc) {
     for (const key in ops.inc) {
       const col = dialect.quoteIdentifier(key);
-      setClauses.push(`${col} = ${col} + ?`);
+      setClauses.push(`${col} = COALESCE(${col}, 0) + ?`);
       params.push(ops.inc[key]!);
     }
   }
   if (ops?.mul) {
     for (const key in ops.mul) {
       const col = dialect.quoteIdentifier(key);
-      setClauses.push(`${col} = ${col} * ?`);
+      setClauses.push(`${col} = COALESCE(${col}, 0) * ?`);
       params.push(ops.mul[key]!);
     }
   }

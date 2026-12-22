@@ -91,9 +91,9 @@ describe("SqliteAdapter + AtscriptDbTable", () => {
       const indexNames = indexes.map((i) => i.name);
 
       // Index names use the full key format: atscript__<type>__<name>
-      expect(indexNames).toContain("atscript__unique__email_idx");
-      expect(indexNames).toContain("atscript__plain__name_idx");
-      expect(indexNames).toContain("atscript__plain__created_idx");
+      expect(indexNames).toContain("atscript__unique__users__email_idx");
+      expect(indexNames).toContain("atscript__plain__users__name_idx");
+      expect(indexNames).toContain("atscript__plain__users__created_idx");
       // fulltext indexes are skipped for basic SQLite
     });
 
@@ -102,7 +102,7 @@ describe("SqliteAdapter + AtscriptDbTable", () => {
       await table.syncIndexes();
 
       const indexes = driver.all<{ name: string; unique: number }>(`PRAGMA index_list("users")`);
-      const emailIdx = indexes.find((i) => i.name === "atscript__unique__email_idx");
+      const emailIdx = indexes.find((i) => i.name === "atscript__unique__users__email_idx");
       expect(emailIdx?.unique).toBe(1);
     });
 

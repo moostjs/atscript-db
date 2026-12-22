@@ -13,6 +13,7 @@ import {
   describeFulltext,
   splitFulltextFields,
   defaultFulltextIndex,
+  tableIndexName,
   resolveDesignType,
   SNIPPET_CUT,
   SNIPPET_HIT_END,
@@ -107,9 +108,11 @@ import {
   buildDelete,
   buildSelect,
   buildUpdate,
+  autoIncrementKey,
   defaultValueForType,
   defaultValueToSqlLiteral,
   esc,
+  likeEscape,
   haversineDistanceExpr,
   isIntegerKeyType,
   similarityToVecMetric,
@@ -189,6 +192,27 @@ function mapStatementError(error: unknown): unknown {
 
 /** The {@link TSqliteStatementOptions} of a row read / insert of a table with a `long` column. */
 const BIG_INTS: TSqliteStatementOptions = Object.freeze({ bigInts: true });
+
+/** The most neighbours one vec0 query returns. */
+const VEC0_MAX_K = 4096;
+
+/**
+ * An equality comparand as vec0 takes it for a partition column of `sqlType`,
+ * `undefined` when it cannot be pushed down (no such column, an operator, a
+ * value of another type).
+ */
+function vecPartitionValue(sqlType: string | undefined, value: unknown): unknown {
+  if (sqlType === "TEXT") return typeof value === "string" ? value : undefined;
+  if (sqlType !== "INTEGER") return undefined;
+  if (typeof value === "bigint") return value;
+  if (typeof value === "boolean") return value ? 1n : 0n;
+  return typeof value === "number" && Number.isSafeInteger(value) ? BigInt(value) : undefined;
+}
+
+/** One key part of an index, as the drift comparison reads it. */
+function indexPart(column: string, desc: boolean): string {
+  return desc ? `${column} DESC` : column;
+}
 
 /** Runs the synchronous `fn`, rethrowing an `SQLITE_BUSY` as {@link mapBusy}'s `LOCK_TIMEOUT`. */
 function busyMapped<R>(fn: () => R): R {
@@ -1188,8 +1212,8 @@ export class SqliteAdapter extends BaseDbAdapter {
   private _incrementSeeded = false;
 
   /**
-   * Seeds the sqlite_sequence table for auto-increment fields that have a start value.
-   * Only applies once per adapter instance (idempotent via INSERT OR IGNORE + flag).
+   * Seeds the sqlite_sequence table for auto-increment fields that have a start value,
+   * when the table has no entry yet. Runs once per adapter instance and recreate.
    * The flag is set once the seed ran: a failed (busy) seed is retried by the
    * next `ensureTable`.
    */
@@ -1198,16 +1222,31 @@ export class SqliteAdapter extends BaseDbAdapter {
       return;
     }
     const tableName = this.resolveTableName();
-    for (const def of this._table.defaults.values()) {
-      if (def.kind === "fn" && def.fn === "increment" && typeof def.start === "number") {
-        const seedSql = `INSERT OR IGNORE INTO sqlite_sequence(name, seq) VALUES(?, ?)`;
-        const params = [tableName, def.start - 1];
-        this._log(seedSql, params);
-        this.driver.run(seedSql, params);
-        break; // Only one auto-increment PK per table
-      }
+    const def = autoIncrementKey(this._table.fieldDescriptors)?.defaultValue;
+    if (def?.kind === "fn" && typeof def.start === "number") {
+      // (sqlite_sequence has no unique key: OR IGNORE alone would add a second row)
+      const seedSql = `INSERT OR IGNORE INTO sqlite_sequence(name, seq) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = ?)`;
+      const params = [tableName, def.start - 1, tableName];
+      this._log(seedSql, params);
+      this.driver.run(seedSql, params);
     }
     this._incrementSeeded = true;
+  }
+
+  /**
+   * Gives `newTable`, which takes the place of `table`, its auto-increment
+   * position: the copied rows alone would give the start value (no rows) or
+   * the ids of deleted newest rows again.
+   */
+  private _keepSequence(table: string, newTable: string): void {
+    if (!autoIncrementKey(this._table.fieldDescriptors)) return;
+    const last = this.driver.get<{ seq: number | null }>(
+      "SELECT MAX(seq) AS seq FROM sqlite_sequence WHERE name = ?",
+      [table],
+    )?.seq;
+    if (last === null || last === undefined) return;
+    this.driver.run("DELETE FROM sqlite_sequence WHERE name = ?", [newTable]);
+    this.driver.run("INSERT INTO sqlite_sequence(name, seq) VALUES(?, ?)", [newTable, last]);
   }
 
   async ensureView(): Promise<void> {
@@ -1330,9 +1369,13 @@ export class SqliteAdapter extends BaseDbAdapter {
             this.driver.exec(copySql);
           }
 
+          this._keepSequence(tableName, tempName);
+
           // 4. Drop old, rename new into place
           this.driver.exec(`DROP TABLE IF EXISTS "${esc(tableName)}"`);
           this.driver.exec(`ALTER TABLE "${esc(tempName)}" RENAME TO "${esc(tableName)}"`);
+          this._incrementSeeded = false;
+          this._seedIncrementStart();
         });
       } finally {
         this.driver.exec("PRAGMA legacy_alter_table = OFF");
@@ -1615,24 +1658,30 @@ export class SqliteAdapter extends BaseDbAdapter {
 
     const changes = await this.syncIndexesWithDiff({
       dryRun,
+      // Index names are unique per database
+      indexName: (index) => tableIndexName(tableName, index.key),
       listExisting: async () =>
         this.driver
           .all<{ name: string }>(`PRAGMA index_list("${esc(tableName)}")`)
           .filter((i) => !i.name.startsWith("sqlite_"))
           .map((i) => ({
             name: i.name,
+            // (`key` 0: the rowid SQLite appends; no name: an expression)
             columns: this.driver
-              .all<{ name: string | null }>(`PRAGMA index_info("${esc(i.name)}")`)
-              .map((c) => c.name)
-              .filter((n): n is string => n !== null),
+              .all<{ name: string | null; desc: number; key: number }>(
+                `PRAGMA index_xinfo("${esc(i.name)}")`,
+              )
+              .filter((c) => c.key === 1 && c.name !== null)
+              .map((c) => indexPart(c.name!, c.desc === 1)),
           })),
-      createIndex: async (index: TDbIndex) => {
+      renderDesiredColumn: (_index, f) => indexPart(f.name, f.sort === "desc"),
+      createIndex: async (index: TDbIndex, name: string) => {
         const unique = index.type === "unique" ? "UNIQUE " : "";
         // Field names are already resolved to physical names by the generic layer
         const cols = index.fields
           .map((f) => `"${esc(f.name)}" ${f.sort === "desc" ? "DESC" : "ASC"}`)
           .join(", ");
-        const sql = `CREATE ${unique}INDEX IF NOT EXISTS "${esc(index.key)}" ON "${esc(tableName)}" (${cols})`;
+        const sql = `CREATE ${unique}INDEX "${esc(name)}" ON "${esc(tableName)}" (${cols})`;
         this._log(sql);
         // Mapped here: the diff's collector rethrows only a retryable DbError
         busyMapped(() => this.driver.exec(sql));
@@ -2260,8 +2309,8 @@ export class SqliteAdapter extends BaseDbAdapter {
     return new Map(
       this.driver
         .all<{ name: string; sql: string }>(
-          `SELECT name, sql FROM sqlite_master WHERE type='table' AND name LIKE ?`,
-          [`${tableName}__${kind}__%`],
+          `SELECT name, sql FROM sqlite_master WHERE type='table' AND name LIKE ? ESCAPE '\\'`,
+          [`${likeEscape(`${tableName}__${kind}__`)}%`],
         )
         .filter((r) => r.sql.startsWith("CREATE VIRTUAL TABLE"))
         .map((r) => [r.name, r.sql]),
@@ -2327,11 +2376,11 @@ export class SqliteAdapter extends BaseDbAdapter {
       .map((row) => addVectorScore(row, base.metric));
   }
 
-  /** Resolves a vector index (by name or first available) and its partition fields. */
+  /** Resolves a vector index (by name or first available) and its partition columns (name → SQL type). */
   private _resolveVectorIndex(indexName?: string): {
     field: string;
     vec: { dimensions: number; similarity: string; indexName: string };
-    partitionPhysicalNames: Set<string>;
+    partition: ReadonlyMap<string, string>;
   } {
     let entry: [string, { dimensions: number; similarity: string; indexName: string }] | undefined;
     if (indexName) {
@@ -2352,12 +2401,35 @@ export class SqliteAdapter extends BaseDbAdapter {
       entry = first.value;
     }
     const [field, vec] = entry;
-    const partitionPhysicalNames = new Set<string>();
-    for (const logicalPath of this._vectorPartitionFields.get(vec.indexName) ?? []) {
+    const partition = new Map(
+      this._vecPartitionColumns(vec.indexName).map((c) => [c.physicalName, c.sqlType]),
+    );
+    return { field, vec, partition };
+  }
+
+  /**
+   * The partition columns of an index's vec0 table: its `@db.search.filter`
+   * fields stored as TEXT or INTEGER, the only types vec0 partitions by. A
+   * `number` is a REAL: a condition on one filters the search's results.
+   */
+  private _vecPartitionColumns(
+    indexName: string,
+  ): Array<{ physicalName: string; sqlType: string }> {
+    const columns: Array<{ physicalName: string; sqlType: string }> = [];
+    for (const logicalPath of this._vectorPartitionFields.get(indexName) ?? []) {
       const descriptor = this._table.fieldDescriptors.find((f) => f.path === logicalPath);
-      partitionPhysicalNames.add(descriptor?.physicalName ?? logicalPath);
+      if (!descriptor) {
+        this._log(
+          `[atscript-db-sqlite] vec0 partition field "${logicalPath}" not found for index "${indexName}", defaulting to TEXT`,
+        );
+        columns.push({ physicalName: logicalPath, sqlType: "TEXT" });
+        continue;
+      }
+      const sqlType = this.typeMapper(descriptor);
+      if (sqlType !== "TEXT" && sqlType !== "INTEGER") continue;
+      columns.push({ physicalName: descriptor.physicalName, sqlType });
     }
-    return { field, vec, partitionPhysicalNames };
+    return columns;
   }
 
   /** Query-time `$threshold` overrides the schema-level threshold (mirrors postgres precedence). */
@@ -2378,7 +2450,7 @@ export class SqliteAdapter extends BaseDbAdapter {
    */
   private _splitVectorFilter(
     filter: FilterExpr,
-    partitionPhysicalNames: Set<string>,
+    columns: ReadonlyMap<string, string>,
   ): { partition: Array<{ name: string; value: unknown }>; residual: FilterExpr } {
     const partition: Array<{ name: string; value: unknown }> = [];
     const residual: Record<string, unknown> = {};
@@ -2386,18 +2458,9 @@ export class SqliteAdapter extends BaseDbAdapter {
       return { partition, residual: filter };
     }
     for (const [key, value] of Object.entries(filter as Record<string, unknown>)) {
-      const isPushable =
-        partitionPhysicalNames.has(key) &&
-        value !== null &&
-        (typeof value === "string" ||
-          typeof value === "number" ||
-          typeof value === "boolean" ||
-          typeof value === "bigint");
-      if (isPushable) {
-        partition.push({ name: key, value });
-      } else {
-        residual[key] = value;
-      }
+      const bound = vecPartitionValue(columns.get(key), value);
+      if (bound === undefined) residual[key] = value;
+      else partition.push({ name: key, value: bound });
     }
     return { partition, residual: residual as FilterExpr };
   }
@@ -2421,7 +2484,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     select?: UniquSelect;
     metric: TVectorMetric;
   } {
-    const { vec, partitionPhysicalNames } = this._resolveVectorIndex(indexName);
+    const { vec, partition } = this._resolveVectorIndex(indexName);
     if (vector.length !== vec.dimensions) {
       throw new Error(
         `Vector dimension mismatch: index "${vec.indexName}" expects ${vec.dimensions}, got ${vector.length}`,
@@ -2434,13 +2497,21 @@ export class SqliteAdapter extends BaseDbAdapter {
     const skip = (controls.$skip as number | undefined) ?? 0;
     const threshold = this._resolveVectorThreshold(controls, vec.indexName);
 
-    const split = this._splitVectorFilter(query.filter, partitionPhysicalNames);
+    const split = this._splitVectorFilter(query.filter, partition);
     const residual = buildPrefixedWhere("_v", split.residual);
     const hasResidual = residual.sql !== "1=1";
     const hasThreshold = threshold !== undefined;
 
-    const k =
-      (limit + skip) * (hasResidual || hasThreshold ? SqliteAdapter._RESIDUAL_OVERFETCH : 1);
+    if (limit + skip > VEC0_MAX_K) {
+      throw new DbError("INVALID_QUERY", [
+        {
+          path: "$limit",
+          message: `A vector search on SQLite reads at most ${VEC0_MAX_K} rows ($skip + $limit), got ${limit + skip}`,
+        },
+      ]);
+    }
+    const overfetch = hasResidual || hasThreshold ? SqliteAdapter._RESIDUAL_OVERFETCH : 1;
+    const k = Math.min((limit + skip) * overfetch, VEC0_MAX_K);
 
     const tableName = this.resolveTableName();
     const vecTable = this._vecTableName(vec.indexName);
@@ -2600,23 +2671,47 @@ export class SqliteAdapter extends BaseDbAdapter {
       desiredVecTables.set(this._vecTableName(meta.indexName), { field: fieldPath, meta });
     }
 
-    const existingVec = this._listShadowTables(tableName, "vec");
+    const existingVec = this._shadowTableSql(tableName, "vec");
 
-    for (const name of existingVec) {
+    for (const name of existingVec.keys()) {
       if (!desiredVecTables.has(name)) {
         await apply({ name, action: "drop" }, name, () => this._dropVecTable(name));
       }
     }
 
-    const existingSet = new Set(existingVec);
     for (const [vecTable, { field, meta }] of desiredVecTables.entries()) {
-      if (!existingSet.has(vecTable)) {
+      const liveSql = existingVec.get(vecTable);
+      if (liveSql === undefined) {
         await apply({ name: vecTable, action: "add" }, vecTable, () =>
           this._createVecTable(tableName, vecTable, field, meta),
+        );
+      } else if (!liveSql.endsWith(this._vecTableUsing(meta))) {
+        // Other dimensions, another metric or other partition fields
+        await apply({ name: vecTable, action: "rebuild" }, vecTable, () =>
+          // one unit: a failed create keeps the old index
+          this._atomically(() => {
+            this._dropVecTable(vecTable);
+            this._createVecTable(tableName, vecTable, field, meta);
+          }),
         );
       }
     }
     return changes;
+  }
+
+  /** The definition of an index's vec0 table (its `CREATE` after the name); {@link _createVecTable} checks the names in it. */
+  private _vecTableUsing(vec: {
+    dimensions: number;
+    similarity: string;
+    indexName: string;
+  }): string {
+    const columns = this._vecPartitionColumns(vec.indexName).map(
+      (c) => `${c.physicalName} ${c.sqlType} partition key`,
+    );
+    columns.push(
+      `embedding float[${vec.dimensions}] distance_metric=${similarityToVecMetric(vec.similarity)}`,
+    );
+    return `USING vec0(${columns.join(", ")})`;
   }
 
   /** Creates a vec0 virtual shadow table with sync triggers and seeds it from existing rows. */
@@ -2626,28 +2721,10 @@ export class SqliteAdapter extends BaseDbAdapter {
     field: string,
     vec: { dimensions: number; similarity: string; indexName: string },
   ): void {
-    const metric = similarityToVecMetric(vec.similarity);
-
     const embeddingDescriptor = this._table.fieldDescriptors.find((f) => f.path === field);
     const embeddingCol = embeddingDescriptor?.physicalName ?? field;
 
-    const partitionFieldPaths = this._vectorPartitionFields.get(vec.indexName) ?? [];
-    const partitionCols: Array<{ physicalName: string; sqlType: string }> = [];
-    for (const logicalPath of partitionFieldPaths) {
-      const descriptor = this._table.fieldDescriptors.find((f) => f.path === logicalPath);
-      if (!descriptor) {
-        this._log(
-          `[atscript-db-sqlite] vec0 partition field "${logicalPath}" not found for index "${vec.indexName}", defaulting to TEXT`,
-        );
-        partitionCols.push({ physicalName: logicalPath, sqlType: "TEXT" });
-      } else {
-        partitionCols.push({
-          physicalName: descriptor.physicalName,
-          sqlType: this.typeMapper(descriptor),
-        });
-      }
-    }
-
+    const partitionCols = this._vecPartitionColumns(vec.indexName);
     // vec0's DDL parser rejects double-quoted partition column names, so they
     // must be emitted bare. Validate as a safe identifier here — `@db.column`
     // accepts arbitrary strings upstream, and bare interpolation would otherwise
@@ -2659,16 +2736,11 @@ export class SqliteAdapter extends BaseDbAdapter {
         );
       }
     }
-    const partitionDefs = partitionCols
-      .map((c) => `${c.physicalName} ${c.sqlType} partition key`)
-      .join(", ");
-    const ddlCols = [partitionDefs, `embedding float[${vec.dimensions}] distance_metric=${metric}`]
-      .filter(Boolean)
-      .join(", ");
+    const using = this._vecTableUsing(vec);
 
     // All or nothing (see `_atomically`)
     this._atomically(() => {
-      const createSql = `CREATE VIRTUAL TABLE IF NOT EXISTS "${esc(vecTable)}" USING vec0(${ddlCols})`;
+      const createSql = `CREATE VIRTUAL TABLE IF NOT EXISTS "${esc(vecTable)}" ${using}`;
       this._log(createSql);
       this.driver.exec(createSql);
 
@@ -2693,12 +2765,25 @@ export class SqliteAdapter extends BaseDbAdapter {
       this._log(adSql);
       this.driver.exec(adSql);
 
-      // vec0 lacks upsert, so AFTER UPDATE does delete-then-insert
-      const auSql = `CREATE TRIGGER IF NOT EXISTS "${esc(vecTable + "__au")}" AFTER UPDATE ON "${et}" BEGIN DELETE FROM "${ev}" WHERE rowid = old.rowid; INSERT INTO "${ev}"(${insertCols}) SELECT ${insertNewVals} WHERE new.${embCol} IS NOT NULL; END`;
+      // A vector stored before the dimensions changed does not fit the index:
+      // its row is searchable once the vector is written again
+      const fits = `vec_length(${embCol}) = ${vec.dimensions}`;
+      const unfit = this.driver.get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM "${et}" WHERE ${embCol} IS NOT NULL AND NOT ${fits}`,
+      );
+      if (unfit?.n) {
+        this.logger.warn(
+          `[atscript-db-sqlite] vector index "${vec.indexName}": ${unfit.n} rows of "${tableName}" hold a vector without ${vec.dimensions} dimensions and are left out until it is written again`,
+        );
+      }
+
+      // vec0 lacks upsert, so AFTER UPDATE does delete-then-insert (a vector
+      // that does not fit fails only when the update is what sets it)
+      const auSql = `CREATE TRIGGER IF NOT EXISTS "${esc(vecTable + "__au")}" AFTER UPDATE ON "${et}" BEGIN DELETE FROM "${ev}" WHERE rowid = old.rowid; INSERT INTO "${ev}"(${insertCols}) SELECT ${insertNewVals} WHERE new.${embCol} IS NOT NULL AND (new.${embCol} IS NOT old.${embCol} OR vec_length(new.${embCol}) = ${vec.dimensions}); END`;
       this._log(auSql);
       this.driver.exec(auSql);
 
-      const seedSql = `INSERT INTO "${ev}"(${insertCols}) SELECT ${seedColList} FROM "${et}" WHERE ${embCol} IS NOT NULL`;
+      const seedSql = `INSERT INTO "${ev}"(${insertCols}) SELECT ${seedColList} FROM "${et}" WHERE ${embCol} IS NOT NULL AND ${fits}`;
       this._log(seedSql);
       this.driver.exec(seedSql);
     });

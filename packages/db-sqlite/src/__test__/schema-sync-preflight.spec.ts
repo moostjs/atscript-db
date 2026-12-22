@@ -79,8 +79,8 @@ describe("SQLite: schema-sync pre-flight, ordering and primitives", () => {
       .all<{ name: string }>(`PRAGMA index_list("pf_tokens")`)
       .map((i) => i.name)
       .filter((n) => n.startsWith("atscript__"));
-    expect(idx).toContain("atscript__unique__pf_id_idx");
-    expect(idx).not.toContain("atscript__unique__pf_code_idx");
+    expect(idx).toContain("atscript__unique__pf_tokens__pf_id_idx");
+    expect(idx).not.toContain("atscript__unique__pf_tokens__pf_code_idx");
 
     expect((await sync.run([fx.PfTokenV2])).status).toBe("up-to-date");
   });

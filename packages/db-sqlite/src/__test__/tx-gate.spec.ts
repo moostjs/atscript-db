@@ -319,6 +319,25 @@ describe("SQLite transaction gate (per-driver FIFO serialisation, since 0.1.128)
     expect(gate.held).toBe(false);
   });
 
+  it("work an exclusive hold started and did not await waits like any other", async () => {
+    const probe = adapter as unknown as {
+      _withExclusiveConnection<T>(fn: () => Promise<T>): Promise<T>;
+    };
+    const start = deferred();
+    const release = deferred();
+    let late!: Promise<unknown>;
+    await probe._withExclusiveConnection(async () => {
+      late = start.promise.then(() => adapter.withTransaction(async () => "late"));
+    });
+    const holder = adapter.withTransaction(() => release.promise);
+    await new Promise((resolve) => setImmediate(resolve));
+    start.resolve();
+    expect(await settledWithin(late, 20)).toBe("pending");
+    release.resolve();
+    await holder;
+    expect(await late).toBe("late");
+  });
+
   it("_withExclusiveConnection holds the connection without a transaction and lets nested transactions BEGIN", async () => {
     const probe = adapter as unknown as {
       _withExclusiveConnection<T>(fn: () => Promise<T>): Promise<T>;

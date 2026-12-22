@@ -207,6 +207,14 @@ describe("buildWhere", () => {
     expect(() => buildWhere({ name: { $regex: "^\\d+$" } })).toThrow(/unsupported regex escape/i);
   });
 
+  it("a pattern it cannot match is INVALID_QUERY", () => {
+    for (const $regex of ["(", "Ali|Bob", "[AB]", "\\d", "a\\"]) {
+      expect(() => buildWhere({ name: { $regex } })).toThrow(
+        expect.objectContaining({ code: "INVALID_QUERY" }),
+      );
+    }
+  });
+
   it("should throw on character class", () => {
     expect(() => buildWhere({ name: { $regex: "^[abc]$" } })).toThrow(/unsupported regex feature/i);
   });

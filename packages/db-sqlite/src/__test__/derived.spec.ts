@@ -77,8 +77,8 @@ describe("SQLite: derived columns — DDL, introspection, reads and writes", () 
     ]);
     expect(cols.find((c) => c.name === "payload")!.hidden).toBe(0);
     expect(managedIndexes("dv_orders")).toEqual([
-      "atscript__plain__customerId",
-      "atscript__unique__region",
+      "atscript__plain__dv_orders__customerId",
+      "atscript__unique__dv_orders__region",
     ]);
     const existing = await space.getAdapter(fx.DvOrder).getExistingColumns!();
     expect(existing.filter((c) => c.generated).map((c) => c.name)).toEqual([
@@ -227,7 +227,7 @@ describe("SQLite: derived columns — schema sync on a populated table", () => {
     });
     expect(values("customerId")).toEqual(["a", "b"]);
     expect(xinfo("dv_sync").find((c) => c.name === "customerId")!.hidden).toBe(2);
-    expect(managedIndexes("dv_sync")).toEqual(["atscript__plain__customerId"]);
+    expect(managedIndexes("dv_sync")).toEqual(["atscript__plain__dv_sync__customerId"]);
     expect((await sync([fx.DvSyncV1])).status).toBe("up-to-date");
     expect(entry(await sync([fx.DvSyncV1], { force: true })).status).toBe("in-sync");
   });
@@ -243,7 +243,7 @@ describe("SQLite: derived columns — schema sync on a populated table", () => {
       errors: [],
     });
     expect(values("customerId")).toEqual(["A", null]);
-    expect(managedIndexes("dv_sync")).toEqual(["atscript__plain__customerId"]);
+    expect(managedIndexes("dv_sync")).toEqual(["atscript__plain__dv_sync__customerId"]);
     expect((await sync([fx.DvSyncV2])).status).toBe("up-to-date");
 
     const typeChange = await sync([fx.DvSyncV3]);
@@ -265,7 +265,7 @@ describe("SQLite: derived columns — schema sync on a populated table", () => {
     expect(values("custId")).toEqual(["a", "b"]);
     expect((await sync([fx.DvSyncV4])).status).toBe("up-to-date");
     expect(xinfo("dv_sync").find((c) => c.name === "custId")!.hidden).toBe(2);
-    expect(managedIndexes("dv_sync")).toEqual(["atscript__plain__custId"]);
+    expect(managedIndexes("dv_sync")).toEqual(["atscript__plain__dv_sync__custId"]);
 
     const removal = await sync([fx.DvSyncV0]);
     expect(entry(removal)).toMatchObject({

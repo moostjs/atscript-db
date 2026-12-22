@@ -62,8 +62,18 @@ export type SqliteAdapterOptions = Pick<
 
 const DEFAULT_WARN_MS = 5000;
 
-/** Async context that holds a gate exclusively via {@link SqliteTxGate.runExclusive}. */
-const exclusiveHolds = new AsyncLocalStorage<SqliteTxGate>();
+/**
+ * One {@link SqliteTxGate.runExclusive} call. `ended` once it returned: work
+ * it started and did not await still runs in its async context, but holds
+ * nothing any more.
+ */
+interface ExclusiveHold {
+  gate: SqliteTxGate;
+  ended?: boolean;
+}
+
+/** The hold the current async context runs in. */
+const exclusiveHolds = new AsyncLocalStorage<ExclusiveHold>();
 
 /**
  * One waiter for the gate, created once per `_stmt` / `acquire` call and kept
@@ -177,7 +187,8 @@ export class SqliteTxGate {
 
   /** True when the current async context holds this gate via {@link runExclusive}. */
   get heldByCurrentContext(): boolean {
-    return exclusiveHolds.getStore() === this;
+    const hold = exclusiveHolds.getStore();
+    return hold?.gate === this && !hold.ended;
   }
 
   /**
@@ -240,9 +251,11 @@ export class SqliteTxGate {
       return fn();
     }
     await this.acquire(opts);
+    const hold: ExclusiveHold = { gate: this };
     try {
-      return await exclusiveHolds.run(this, fn);
+      return await exclusiveHolds.run(hold, fn);
     } finally {
+      hold.ended = true;
       this.release();
     }
   }

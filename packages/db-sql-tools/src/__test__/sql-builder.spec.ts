@@ -297,7 +297,7 @@ describe("buildUpdate", () => {
       inc: { hits: 5 },
     });
     expect(result.sql).toBe(
-      "UPDATE [users] SET [name] = ?, [hits] = [hits] + ? WHERE [id] = ? LIMIT 1",
+      "UPDATE [users] SET [name] = ?, [hits] = COALESCE([hits], 0) + ? WHERE [id] = ? LIMIT 1",
     );
     expect(result.params).toEqual(["Bob", 5, 1]);
   });
@@ -317,7 +317,7 @@ describe("buildUpdate", () => {
       7,
     );
     expect(result.sql).toBe(
-      "UPDATE [users] SET [status] = ?, [hits] = [hits] + ?, [score] = [score] * ?, [version] = [version] + 1 WHERE [id] = ? AND [version] = ?",
+      "UPDATE [users] SET [status] = ?, [hits] = COALESCE([hits], 0) + ?, [score] = COALESCE([score], 0) * ?, [version] = [version] + 1 WHERE [id] = ? AND [version] = ?",
     );
     expect(result.params).toEqual(["active", 5, 2, 1, 7]);
   });

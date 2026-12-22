@@ -57,6 +57,21 @@ describe("SQLite — null semantics on optional columns", () => {
     expect(await table.count({ filter: { note: null } } as any)).toBe(1);
   });
 
+  it.each([
+    [{ $inc: 2 }, 2],
+    [{ $dec: 2 }, -2],
+    [{ $mul: 3 }, 0],
+  ])("%j counts a null as 0, in updateOne and updateMany", async (op, stored) => {
+    for (const write of [
+      () => table.updateOne({ id: 1, score: op } as any),
+      () => table.updateMany({ id: 1 }, { score: op } as any),
+    ]) {
+      await table.updateOne({ id: 1, score: null } as any);
+      await write();
+      expect((await table.findById(1))!.score).toBe(stored);
+    }
+  });
+
   it("optional number and boolean columns behave the same", async () => {
     await table.updateOne({ id: 2, score: null, archived: null } as any);
     const row = (await table.findById(2))!;

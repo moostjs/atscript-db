@@ -148,7 +148,10 @@ export function createFilterVisitor(
         return EMPTY_AND;
       }
       return {
-        sql: children.map((c) => c.sql).join(" AND "),
+        sql: joinWide(
+          children.map((c) => c.sql),
+          " AND ",
+        ),
         params: children.flatMap((c) => c.params),
       };
     },
@@ -158,7 +161,10 @@ export function createFilterVisitor(
         return EMPTY_OR;
       }
       return {
-        sql: `(${children.map((c) => c.sql).join(" OR ")})`,
+        sql: `(${joinWide(
+          children.map((c) => c.sql),
+          " OR ",
+        )})`,
         params: children.flatMap((c) => c.params),
       };
     },
@@ -183,6 +189,25 @@ export function createFilterVisitor(
       return renderRelation(dialect, op, operand, outer, aliasSeq);
     },
   };
+}
+
+/** The most operands one flat `a OR b OR …` / `a AND b AND …` holds. */
+const FLAT_WIDTH = 100;
+
+/**
+ * `a OR b OR …` / `a AND b AND …`. A longer list is a tree of parenthesized
+ * groups: a flat chain is as deep as it is long, and SQLite refuses an
+ * expression deeper than 1000.
+ */
+function joinWide(operands: string[], separator: " AND " | " OR "): string {
+  while (operands.length > FLAT_WIDTH) {
+    const groups: string[] = [];
+    for (let i = 0; i < operands.length; i += FLAT_WIDTH) {
+      groups.push(`(${operands.slice(i, i + FLAT_WIDTH).join(separator)})`);
+    }
+    operands = groups;
+  }
+  return operands.join(separator);
 }
 
 /**

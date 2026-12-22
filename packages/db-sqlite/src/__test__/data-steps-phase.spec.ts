@@ -66,7 +66,7 @@ describe("[sqlite] data step phase", () => {
     await expect(items(space).insertOne({ id: 4, code: "a" })).rejects.toThrow();
     await expect(items(space).insertOne({ id: 5, code: "c", ownerId: 42 })).rejects.toThrow();
     const indexes = driver.all<{ name: string }>(`PRAGMA index_list("dsp_items")`);
-    expect(indexes.map((i) => i.name)).toContain("atscript__unique__dsp_code_idx");
+    expect(indexes.map((i) => i.name)).toContain("atscript__unique__dsp_items__dsp_code_idx");
   });
 
   it("the same step with the default phase runs too late: the unique index fails first", async () => {
@@ -107,7 +107,7 @@ describe("[sqlite] data step phase", () => {
       syncSchema(newSpace(), [fx.DspOwner, fx.DspItemV2], { dataSteps: [failing] }),
     ).rejects.toThrow("not yet");
     const indexes = driver.all<{ name: string }>(`PRAGMA index_list("dsp_items")`);
-    expect(indexes.map((i) => i.name)).not.toContain("atscript__unique__dsp_code_idx");
+    expect(indexes.map((i) => i.name)).not.toContain("atscript__unique__dsp_items__dsp_code_idx");
 
     const space = newSpace();
     const retry = await syncSchema(space, [fx.DspOwner, fx.DspItemV2], { dataSteps: [fixRows] });
