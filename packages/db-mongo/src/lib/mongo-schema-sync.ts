@@ -1,4 +1,10 @@
-import type { Collection, CreateIndexesOptions, Db, Document } from "mongodb";
+import {
+  ObjectId,
+  type Collection,
+  type CreateIndexesOptions,
+  type Db,
+  type Document,
+} from "mongodb";
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import {
   isAtscriptDbView,
@@ -922,47 +928,52 @@ async function findUniqueViolation(
   return hit?._id;
 }
 
+/** The smallest `ObjectId`. */
+const MIN_OBJECT_ID = new ObjectId("0".repeat(24));
+
 /**
- * Maps an engine-agnostic design type to the MongoDB BSON `$type` alias(es)
- * meaning "a present value of this type". Using `$type` (rather than a bare
- * `sparse: true` or `$exists: true`) excludes BOTH absent and explicit-null
- * values, so a row whose optional field was written as `null` — e.g. by a
- * replace-strategy patch — is still tolerated by the unique constraint.
+ * The condition "holds a present value" of an index field, by its design
+ * type. It excludes BOTH absent and explicit-null values, so a row whose
+ * optional field was written as `null` — e.g. by a replace-strategy patch —
+ * is still tolerated by the unique constraint.
+ *
+ * A range from the type's smallest value (a range matches its operand's type
+ * only): the server serves `$eq` / `$in` from a partial index only when it can
+ * tell that every match is inside the filter, which it cannot for `$type`.
  */
-function bsonPresentTypes(designType?: string): string | string[] {
+function presentValue({ name, designType }: { name: string; designType?: string }): Document {
   switch (designType) {
     case "string":
-      return "string";
-    case "objectId":
-      // mongo.objectId is declared as a string primitive, but a value may be
-      // persisted as a 24-hex string (the typed contract) OR a native BSON
-      // ObjectId. Match both so neither representation escapes the constraint.
-      return ["objectId", "string"];
+      return { $gte: "" };
     case "number":
     case "decimal":
     case "long":
-      // The "number" alias matches int, long, double, and decimal: a decimal
-      // is a Decimal128, a long an Int64.
-      return "number";
+      // Every number: a decimal is a Decimal128, a long an Int64
+      return { $gte: -Infinity };
     case "boolean":
-      return "bool";
+      return { $gte: false };
+    case "objectId":
+      // The adapter stores a top-level one as an ObjectId, a nested one as its hex text
+      return name.includes(".") ? { $type: ["objectId", "string"] } : { $gte: MIN_OBJECT_ID };
     default:
       // Unknown / union / object / array: match any present non-null BSON type.
-      return [
-        "double",
-        "string",
-        "object",
-        "array",
-        "binData",
-        "objectId",
-        "bool",
-        "date",
-        "regex",
-        "int",
-        "timestamp",
-        "long",
-        "decimal",
-      ];
+      return {
+        $type: [
+          "double",
+          "string",
+          "object",
+          "array",
+          "binData",
+          "objectId",
+          "bool",
+          "date",
+          "regex",
+          "int",
+          "timestamp",
+          "long",
+          "decimal",
+        ],
+      };
   }
 }
 
@@ -985,10 +996,15 @@ function buildPresentOnlyFilter(
   // Sort clauses by field name so a pure field-order change in the model does
   // not alter the stored filter and trigger a needless drop+recreate on sync.
   const clauses = optional
-    .map((f) => ({ name: f.name, clause: { [f.name]: { $type: bsonPresentTypes(f.designType) } } }))
+    .map((f) => ({ name: f.name, clause: { [f.name]: presentValue(f) } }))
     .toSorted((a, b) => a.name.localeCompare(b.name))
     .map((c) => c.clause);
   return clauses.length === 1 ? clauses[0]! : { $and: clauses };
+}
+
+/** By shape: the server's reply is parsed by the driver of the app's client. */
+function isObjectId(value: object): value is { toHexString(): string } {
+  return (value as { _bsontype?: unknown })._bsontype === "ObjectId";
 }
 
 /**
@@ -1012,6 +1028,9 @@ function partialFilterEqual(a: unknown, b: unknown): boolean {
     return a.every((item, i) => partialFilterEqual(item, b[i]));
   }
   if (typeof a === "object" && typeof b === "object") {
+    if (isObjectId(a) || isObjectId(b)) {
+      return isObjectId(a) && isObjectId(b) && a.toHexString() === b.toHexString();
+    }
     const ka = Object.keys(a as object);
     const kb = Object.keys(b as object);
     if (ka.length !== kb.length) {

@@ -1,13 +1,15 @@
 // oxlint-disable max-lines
 // oxlint-disable max-depth
-import type {
-  TAtscriptAnnotatedType,
-  TAtscriptTypeArray,
-  TValidatorOptions,
-  Validator,
+import {
+  isPhantomType,
+  type TAtscriptAnnotatedType,
+  type TAtscriptTypeArray,
+  type TValidatorOptions,
+  type Validator,
 } from "@atscript/typescript/utils";
 import { getKeyProps, getDbFieldOp, isPlainObject, storedObjectType } from "@atscript/db";
 import type { TFieldOps } from "@atscript/db";
+import { writeOnlyPaths } from "@atscript/db/validator";
 import { type Document, type Filter, type UpdateFilter, type UpdateOptions } from "mongodb";
 import { joinPath } from "./path-utils";
 
@@ -87,6 +89,10 @@ const allOf = (checks: Document[]): Document =>
 
 const anyOf = (checks: Document[]): Document =>
   checks.length === 1 ? checks[0]! : { $or: checks };
+
+/** Whether a nested field is no part of the stored object. */
+const isUnstored = ({ metadata }: TAtscriptAnnotatedType): boolean =>
+  metadata?.has("db.ignore") || metadata?.has("db.compute.host");
 
 /** Whether a property name can follow a variable in a field path (`$$el.<name>`). */
 const isPathSegment = (name: string): boolean =>
@@ -168,6 +174,45 @@ function holdsItem(arr: string, item: unknown): Document {
 }
 
 /**
+ * The fields of the stored object `el` that `item`, which takes its place,
+ * leaves out and a client never reads back — the write-only `paths` below
+ * `prefix` ({@link writeOnlyPaths}) — as an object to merge over `item`.
+ * An explicit `null` in the item stays.
+ */
+function omittedWriteOnly(
+  el: string,
+  item: string,
+  paths: ReadonlySet<string>,
+  prefix = "",
+): Document {
+  const fields: Document = {};
+  for (const path of paths) {
+    if (!path.startsWith(prefix) || path.includes(".", prefix.length)) continue;
+    const key = path.slice(prefix.length);
+    const stored = `${el}.${key}`;
+    const sent = `${item}.${key}`;
+    const isObject = (value: string): Document => ({ $eq: [{ $type: value }, "object"] });
+    const holds = [...paths].some((p) => p.startsWith(`${path}.`));
+    fields[key] = {
+      $cond: [
+        { $eq: [{ $type: sent }, "missing"] },
+        stored,
+        holds
+          ? {
+              $cond: [
+                { $and: [isObject(stored), isObject(sent)] },
+                { $mergeObjects: [sent, omittedWriteOnly(stored, sent, paths, `${path}.`)] },
+                "$$REMOVE",
+              ],
+            }
+          : "$$REMOVE",
+      ],
+    };
+  }
+  return fields;
+}
+
+/**
  * Context interface for CollectionPatcher.
  * Decouples the patcher from AsCollection, allowing MongoAdapter to provide this.
  */
@@ -175,6 +220,8 @@ export interface TCollectionPatcherContext {
   flatMap: Map<string, TAtscriptAnnotatedType>;
   /** The document paths whose merge strategy applies (`TableMetadata.mergePaths`). */
   mergePaths: ReadonlySet<string>;
+  /** The write-only document paths (`writeOnlyPaths`): a patch that omits one keeps its stored value. */
+  writeOnly: ReadonlySet<string>;
   prepareId(id: any): any;
   createValidator(opts?: Partial<TValidatorOptions>): Validator<any>;
 }
@@ -192,6 +239,11 @@ function fieldOpCurrent(field: string): Document {
 /** Aggregation expression adding `by` to `field` (an `$inc` in a pipeline update). */
 export function incExpr(field: string, by: number): Document {
   return { $add: [fieldOpCurrent(field), by] };
+}
+
+/** Aggregation expression multiplying `field` by `by` (a `$mul` in a pipeline update). */
+export function mulExpr(field: string, by: number): Document {
+  return { $multiply: [fieldOpCurrent(field), by] };
 }
 
 /**
@@ -292,7 +344,7 @@ export class CollectionPatcher {
 
   /** Aggregation expression of an `$inc` / `$mul` field op (see {@link fieldOpCurrent}). */
   private _fieldOpExpr(key: string, op: "inc" | "mul", value: number): Document {
-    return op === "inc" ? incExpr(key, value) : { $multiply: [fieldOpCurrent(key), value] };
+    return op === "inc" ? incExpr(key, value) : mulExpr(key, value);
   }
 
   /**
@@ -370,8 +422,9 @@ export class CollectionPatcher {
   /**
    * Walk the schema's props for a replace-strategy nested object (a `T | null`
    * one included, `storedObjectType`) so omitted optional children become
-   * explicit nulls (parity with SQL `column = NULL`). Required-missing leaves
-   * are caught earlier by the strict validator.
+   * explicit nulls (parity with SQL `column = NULL`) — a write-only one keeps
+   * its stored value. Required-missing leaves are caught earlier by the
+   * strict validator. An unstored child ({@link isUnstored}) is not written.
    */
   private _flattenReplaceObject(
     value: Record<string, unknown>,
@@ -379,10 +432,13 @@ export class CollectionPatcher {
     flatType: TAtscriptAnnotatedType,
   ): void {
     for (const [propKey, propType] of storedObjectType(flatType)!.type.props) {
+      if (isPhantomType(propType) || isUnstored(propType)) continue;
       const childKey = `${prefix}.${propKey}`;
       const childValue = value[propKey];
       if (childValue === undefined) {
-        if (propType.optional === true) this._set(childKey, null);
+        if (propType.optional === true && !this.collection.writeOnly.has(childKey)) {
+          this._set(childKey, null);
+        }
         continue;
       }
       const childIsObject =
@@ -442,9 +498,29 @@ export class CollectionPatcher {
     // The documented order, as the read-modify-write of the other adapters
     // applies them: remove → update → upsert → insert
     this._remove(key, toRemove, keys, flatType);
-    this._update(key, toUpdate, keys);
-    this._upsert(key, toUpsert, keys);
+    const changed = this._changedElement(key, flatType);
+    this._update(key, toUpdate, keys, changed);
+    this._upsert(key, toUpsert, keys, changed);
     this._insert(key, toInsert, keys, flatType);
+  }
+
+  /**
+   * The element that takes the place of the stored `$$el` when the item
+   * `$$this` names it by key: the item, or the element with the item merged
+   * into it (one level deep). A write-only field the item leaves out keeps
+   * its stored value either way.
+   */
+  private _changedElement(key: string, flatType: TAtscriptAnnotatedType): string | Document {
+    const next = this.collection.mergePaths.has(key)
+      ? { $mergeObjects: ["$$el", "$$this"] }
+      : "$$this";
+    const paths =
+      flatType.type.kind === "array"
+        ? writeOnlyPaths((flatType as TAtscriptAnnotatedType<TAtscriptTypeArray>).type.of)
+        : undefined;
+    return paths?.size
+      ? { $mergeObjects: [next, omittedWriteOnly("$$el", "$$this", paths)] }
+      : next;
   }
 
   /**
@@ -574,7 +650,12 @@ export class CollectionPatcher {
    *              or append when none has it
    * - key-less → append unless an equal element is stored
    */
-  private _upsert(key: string, input: any[] | undefined, keys: string[]) {
+  private _upsert(
+    key: string,
+    input: any[] | undefined,
+    keys: string[],
+    changed: string | Document,
+  ) {
     if (!input?.length) {
       return;
     }
@@ -584,18 +665,11 @@ export class CollectionPatcher {
       return;
     }
 
-    const mergeStrategy = this.collection.mergePaths.has(key);
     this._appendUnless(key, input, this._keyStored(keys), {
       $map: {
         input: "$$value",
         as: "el",
-        in: {
-          $cond: [
-            this._keysEqual(keys, "$$el", "$$this"),
-            mergeStrategy ? { $mergeObjects: ["$$el", "$$this"] } : "$$this",
-            "$$el",
-          ],
-        },
+        in: { $cond: [this._keysEqual(keys, "$$el", "$$this"), changed, "$$el"] },
       },
     });
   }
@@ -606,12 +680,15 @@ export class CollectionPatcher {
    * - non-keyed   → nothing: there is no key to find an element by (as on
    *   every other adapter)
    */
-  private _update(key: string, input: any[] | undefined, keys: string[]) {
+  private _update(
+    key: string,
+    input: any[] | undefined,
+    keys: string[],
+    changed: string | Document,
+  ) {
     if (!input?.length || keys.length === 0) {
       return;
     }
-
-    const mergeStrategy = this.collection.mergePaths.has(key);
 
     // sequentially apply each patch item
     this._set(key, {
@@ -622,15 +699,7 @@ export class CollectionPatcher {
           $map: {
             input: "$$value",
             as: "el",
-            in: {
-              $cond: [
-                this._keysEqual(keys, "$$el", "$$this"),
-                mergeStrategy
-                  ? { $mergeObjects: ["$$el", "$$this"] } // merge
-                  : "$$this", // replace
-                "$$el",
-              ],
-            },
+            in: { $cond: [this._keysEqual(keys, "$$el", "$$this"), changed, "$$el"] },
           },
         },
       },

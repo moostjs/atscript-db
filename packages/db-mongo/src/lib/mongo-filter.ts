@@ -25,10 +25,25 @@ import { fieldCompareExpr, integerRegexExpr, parseRegexString } from "./mongo-vi
  */
 const EARTH_RADIUS_M = 6_378_100;
 
+/** A filter no document matches; the server answers it without a scan. */
+const NO_ROWS: Filter<any> = { _id: { $in: [] } };
+
+/** The stage cutting a pipeline to `limit` rows (MongoDB refuses `{ $limit: 0 }`). */
+export function limitStage(limit: number): Document {
+  return limit === 0 ? { $match: NO_ROWS } : { $limit: limit };
+}
+
+/** Operators that order the field against their operand. */
+const RANGE_OPS = new Set(["$gt", "$gte", "$lt", "$lte"]);
+
 const mongoVisitor: FilterVisitor<Filter<any>> = {
   comparison(field: string, op: string, value: unknown): Filter<any> {
     if (op === "$eq") {
       return { [field]: value };
+    }
+    if (RANGE_OPS.has(op) && (value === null || value === undefined)) {
+      // Nothing orders against null, as in SQL — natively `$gte` / `$lte: null` match null / missing
+      return NO_ROWS;
     }
     if (op === "$exists") {
       // `$exists` = "holds a value" (a stored null counts as absent, as in SQL) —

@@ -1,3 +1,4 @@
+import { ObjectId } from "mongodb";
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vite-plus/test";
 
 import { MongoAdapter } from "../mongo-adapter";
@@ -78,7 +79,7 @@ describe("[mongo] present-only unique indexes (derived from field optionality)",
     const opts = createdOpts(col, NAME.email);
     expect(opts).toBeDefined();
     expect(opts!.unique).toBe(true);
-    expect(opts!.partialFilterExpression).toEqual({ email: { $type: "string" } });
+    expect(opts!.partialFilterExpression).toEqual({ email: { $gte: "" } });
   });
 
   it("emits a plain unique index (no partial filter) for a required field", async () => {
@@ -91,24 +92,24 @@ describe("[mongo] present-only unique indexes (derived from field optionality)",
     expect(opts!.partialFilterExpression).toBeUndefined();
   });
 
-  it("derives $type from the design type for a non-string optional field", async () => {
+  it("derives the range from the design type for a non-string optional field", async () => {
     const col = mockCol([]);
     await adapter.syncIndexes();
 
-    // Regression: hardcoding $type:'string' would index zero numeric values
-    // and silently drop the uniqueness guarantee. Must be the 'number' alias.
+    // Regression: a string range would index zero numeric values and silently
+    // drop the uniqueness guarantee.
     const opts = createdOpts(col, NAME.extid);
-    expect(opts!.partialFilterExpression).toEqual({ externalId: { $type: "number" } });
+    expect(opts!.partialFilterExpression).toEqual({ externalId: { $gte: -Infinity } });
   });
 
-  it("matches both objectId and string for an optional mongo.objectId field", async () => {
+  it("ranges over ObjectIds for an optional mongo.objectId field", async () => {
     const col = mockCol([]);
     await adapter.syncIndexes();
 
-    // mongo.objectId is a string primitive but may be stored as a native BSON
-    // ObjectId — a hardcoded $type:'string' would silently exempt those rows.
+    // mongo.objectId is a string primitive but stored as a native BSON
+    // ObjectId — a string range would silently exempt those rows.
     expect(createdOpts(col, NAME.extref)!.partialFilterExpression).toEqual({
-      externalRef: { $type: ["objectId", "string"] },
+      externalRef: { $gte: new ObjectId("0".repeat(24)) },
     });
   });
 
@@ -119,7 +120,7 @@ describe("[mongo] present-only unique indexes (derived from field optionality)",
     // Declared zeta-then-alpha; the filter clauses are sorted (alpha, zeta) so a
     // field-order change in the model does not churn the index on the next sync.
     expect(createdOpts(col, NAME.pair)!.partialFilterExpression).toEqual({
-      $and: [{ alpha: { $type: "string" } }, { zeta: { $type: "string" } }],
+      $and: [{ alpha: { $gte: "" } }, { zeta: { $gte: "" } }],
     });
   });
 
@@ -130,7 +131,7 @@ describe("[mongo] present-only unique indexes (derived from field optionality)",
     expect(createdFields(col, NAME.tenantHandle)).toEqual({ tenantId: 1, handle: 1 });
     // tenantId is required → not in the filter; handle is optional → present-only.
     expect(createdOpts(col, NAME.tenantHandle)!.partialFilterExpression).toEqual({
-      handle: { $type: "string" },
+      handle: { $gte: "" },
     });
   });
 
@@ -146,7 +147,7 @@ describe("[mongo] present-only unique indexes (derived from field optionality)",
 
     expect(col.dropIndex).toHaveBeenCalledWith(NAME.email);
     const opts = createdOpts(col, NAME.email);
-    expect(opts!.partialFilterExpression).toEqual({ email: { $type: "string" } });
+    expect(opts!.partialFilterExpression).toEqual({ email: { $gte: "" } });
   });
 
   it("is idempotent — leaves an already-correct partial unique index untouched", async () => {
@@ -157,7 +158,7 @@ describe("[mongo] present-only unique indexes (derived from field optionality)",
         name: NAME.email,
         key: { email: 1 },
         unique: true,
-        partialFilterExpression: { email: { $type: "string" } },
+        partialFilterExpression: { email: { $gte: "" } },
       },
     ]);
     await adapter.syncIndexes();

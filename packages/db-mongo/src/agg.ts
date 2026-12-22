@@ -30,7 +30,12 @@ import {
   distinctCountExpr,
   nullWhenEmpty,
 } from "./lib/mongo-accumulator";
-import { buildMongoFilter, mongoFilterStages, type TMongoFilterOptions } from "./lib/mongo-filter";
+import {
+  buildMongoFilter,
+  limitStage,
+  mongoFilterStages,
+  type TMongoFilterOptions,
+} from "./lib/mongo-filter";
 import { rowOrderStages, sortStages } from "./lib/mongo-sort";
 import { exprToMongo, orNull, whereToExpr } from "./lib/mongo-view-expr";
 
@@ -344,8 +349,8 @@ export function buildAggregatePipeline(
   if (controls.$skip) {
     pipeline.push({ $skip: controls.$skip });
   }
-  if (controls.$limit) {
-    pipeline.push({ $limit: controls.$limit });
+  if (typeof controls.$limit === "number") {
+    pipeline.push(limitStage(controls.$limit));
   }
   if (cleanup) pipeline.push(cleanup);
 

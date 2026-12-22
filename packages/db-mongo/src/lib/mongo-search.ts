@@ -34,6 +34,7 @@ import {
   buildMongoFilter,
   buildMongoQuery,
   collationOfAdapter,
+  limitStage,
   mongoFilterStages,
   planStages,
   type TMongoFilterOptions,
@@ -444,7 +445,8 @@ export async function geoSearchImpl(
   if (controls.$skip) {
     pipeline.push({ $skip: controls.$skip });
   }
-  const limit = (controls.$limit as number) || 1000;
+  const limit = (controls.$limit as number | undefined) ?? 1000;
+  if (limit === 0) return [];
   pipeline.push({ $limit: limit });
   pushProjection(pipeline, query.controls, [DISTANCE_FIELD]);
 
@@ -469,8 +471,8 @@ export async function geoSearchWithCountImpl(
   if (controls.$skip) {
     dataStages.push({ $skip: controls.$skip });
   }
-  if (controls.$limit) {
-    dataStages.push({ $limit: controls.$limit });
+  if (typeof controls.$limit === "number") {
+    dataStages.push(limitStage(controls.$limit));
   }
   pushProjection(dataStages, query.controls, [DISTANCE_FIELD]);
 
@@ -1099,7 +1101,8 @@ async function runSearchPipeline(
   if (controls.$skip) {
     pipeline.push({ $skip: controls.$skip });
   }
-  const limit = controls.$limit || 1000;
+  const limit = controls.$limit ?? 1000;
+  if (limit === 0) return [];
   pipeline.push({ $limit: limit });
   if (cleanup) pipeline.push(cleanup);
   if (snippet) pipeline.push(snippetStage(snippet));
@@ -1142,8 +1145,8 @@ async function runSearchWithCountPipeline(
   if (controls.$skip) {
     dataStages.push({ $skip: controls.$skip });
   }
-  if (controls.$limit) {
-    dataStages.push({ $limit: controls.$limit });
+  if (typeof controls.$limit === "number") {
+    dataStages.push(limitStage(controls.$limit));
   }
   if (cleanup) dataStages.push(cleanup);
   if (snippet) dataStages.push(snippetStage(snippet));
@@ -1151,11 +1154,11 @@ async function runSearchWithCountPipeline(
 
   const stages = filterStages ?? mongoFilterStages(query.filter, filterOptionsOf(host));
   const head = snippet ? withHighlight(stage, snippet) : stage;
+  const page = controls.$limit === 0 ? undefined : [head, ...stages, ...dataStages];
   if ("$search" in stage && preStages.length === 0 && stages.every(isNoopMatch)) {
-    return runSearchWithMeta(host, stage, [head, ...dataStages], label);
+    return runSearchWithMeta(host, stage, page && [head, ...dataStages], label);
   }
   if (snippet) {
-    const page = [head, ...stages, ...dataStages];
     const { data, counted } = await runTwo(host, label, page, [
       stage,
       ...stages,
@@ -1196,7 +1199,7 @@ function isNoopMatch(stage: Document): boolean {
 async function runSearchWithMeta(
   host: TMongoSearchHost,
   stage: Document,
-  pipeline: Document[],
+  pipeline: Document[] | undefined,
   label: string,
 ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
   const meta: Document[] = [
@@ -1207,16 +1210,21 @@ async function runSearchWithMeta(
   return { data, count: Number(total ?? 0) };
 }
 
-/** Two aggregations of one read — concurrently, or one after the other in a transaction (a session runs one operation at a time). */
+/**
+ * Two aggregations of one read — concurrently, or one after the other in a
+ * transaction (a session runs one operation at a time). No `pipeline`
+ * (`$limit: 0`): only the count runs.
+ */
 async function runTwo(
   host: TMongoSearchHost,
   label: string,
-  pipeline: Document[],
+  pipeline: Document[] | undefined,
   counting: Document[],
 ): Promise<{ data: Document[]; counted: Document[] }> {
   host._log(`aggregate (${label})`, pipeline, counting);
   const run = (p: Document[]) =>
     wrapInvalidQuery(() => host.collection.aggregate(p, host._getSessionOpts()).toArray());
+  if (!pipeline) return { data: [], counted: await run(counting) };
   if (inSession(host)) {
     const data = await run(pipeline);
     return { data, counted: await run(counting) };

@@ -47,12 +47,10 @@ describe("MongoDB: ignored object fields are not columns", () => {
   it("a stored snapshot listing paths below them plans no drop and changes no row", async () => {
     const sync = new SchemaSync(space);
     expect((await sync.run([fx.IoNote])).status).toBe("synced");
-    await space
-      .getTable(fx.IoNote)
-      .insertOne({ id: 1, extra: { code: "x" }, meta: { label: "a", cache: { hits: 3 } } });
-
     const control = db.collection("__atscript_control");
     const raw = db.collection("io_notes");
+    // (no table write stores an ignored value)
+    await raw.insertOne({ id: 1, meta: { label: "a", cache: { hits: 3 } } });
     const current = (await control.findOne({ _id: "table_snapshot:io_notes" } as never)) as any;
     const snapshot = JSON.parse(current.value);
     expect(snapshot.fields.map((f: any) => f.physicalName)).toEqual([

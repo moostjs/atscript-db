@@ -3,6 +3,16 @@ import { DbError, bucketTimeZoneUnavailable } from "@atscript/db";
 /** Server code for an unrecognized `timezone` in a date expression (verified on MongoDB 7.0 and 8.0). */
 const UNKNOWN_TIME_ZONE = 40485;
 
+/**
+ * A pattern the server cannot compile (51091 in a filter, 51111 in
+ * `$regexMatch`), a flag it does not know (51108), a NUL character in a
+ * `$regexMatch` pattern (51109; `BadValue` in a filter).
+ */
+const BAD_REGEX = new Set([51091, 51108, 51109, 51111]);
+
+/** `BadValue`: many causes, so the message tells which. */
+const BAD_VALUE = 2;
+
 /** `CommandNotFound`: e.g. `hello` on a server before 4.4.2. */
 export const COMMAND_NOT_FOUND = 59;
 
@@ -10,6 +20,7 @@ export const COMMAND_NOT_FOUND = 59;
  * Maps MongoDB server errors that describe the query, not a server fault:
  * - projection validation (31249, 31254) → `DbError("INVALID_QUERY")` (moost-db:
  *   400) — these codes always indicate a malformed client `$select`;
+ * - a `$regex` the server refuses ({@link BAD_REGEX}) → `INVALID_QUERY`;
  * - an unrecognized time zone identifier (40485) → `BUCKET_TZ_UNAVAILABLE`
  *   (moost-db: 501). Only calendar buckets put a zone into a pipeline, and the
  *   core already accepted it as a canonical IANA name — so the server's
@@ -20,21 +31,34 @@ export async function wrapInvalidQuery<R>(fn: () => Promise<R>): Promise<R> {
   try {
     return await fn();
   } catch (error: unknown) {
-    const code = serverErrorCode(error);
-    if (code === 31249 || code === 31254) {
-      throw new DbError("INVALID_QUERY", [{ path: "$select", message: (error as Error).message }]);
-    }
-    if (code === UNKNOWN_TIME_ZONE) {
-      const message = (error as Error).message;
-      const zone = /time zone identifier:\s*"([^"]*)"/.exec(message)?.[1];
-      throw bucketTimeZoneUnavailable(
-        zone
-          ? `MongoDB does not recognize time zone "${zone}" — its time zone database may be outdated`
-          : `MongoDB does not recognize a bucket time zone: ${message}`,
-      );
-    }
-    throw error;
+    throw mapInvalidQuery(error);
   }
+}
+
+/** {@link wrapInvalidQuery}'s mapping: the `DbError` of a query error, else `error` as is. */
+export function mapInvalidQuery(error: unknown): unknown {
+  const code = serverErrorCode(error);
+  if (code === undefined) return error;
+  const { message } = error as Error;
+  if (code === 31249 || code === 31254) {
+    return new DbError("INVALID_QUERY", [{ path: "$select", message }]);
+  }
+  if (BAD_REGEX.has(code) || (code === BAD_VALUE && message.startsWith("Regular expression"))) {
+    // (a pipeline error is prefixed with where the server met it)
+    const reason = message.split(" :: caused by :: ").at(-1)!.trim();
+    return new DbError("INVALID_QUERY", [
+      { path: "", message: `Invalid pattern ($regex): ${reason}` },
+    ]);
+  }
+  if (code === UNKNOWN_TIME_ZONE) {
+    const zone = /time zone identifier:\s*"([^"]*)"/.exec(message)?.[1];
+    return bucketTimeZoneUnavailable(
+      zone
+        ? `MongoDB does not recognize time zone "${zone}" — its time zone database may be outdated`
+        : `MongoDB does not recognize a bucket time zone: ${message}`,
+    );
+  }
+  return error;
 }
 
 // ── Driver errors, recognised by shape ──────────────────────────────────────

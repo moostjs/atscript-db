@@ -125,7 +125,7 @@ describe("MongoDB: duplicate keys are CONFLICT on every write path", () => {
     const index = (await db.collection("dk_users").indexes()).find((i) =>
       i.name?.endsWith("dk_credit"),
     );
-    expect(index?.partialFilterExpression).toEqual({ credit: { $type: "number" } });
+    expect(index?.partialFilterExpression).toEqual({ credit: { $gte: -Infinity } });
     await table().insertOne({ id: 9, email: "n@x.io", credit: "1.5" } as never);
     const error = await conflictOf(() =>
       table().insertOne({ id: 10, email: "m@x.io", credit: "1.50" } as never),
@@ -148,7 +148,7 @@ describe("MongoDB: duplicate keys are CONFLICT on every write path", () => {
     const result = await new SchemaSync(space).run([fx.DkUser], { force: true });
     expect(result.entries[0]?.indexChanges).toEqual([{ name, action: "rebuild" }]);
     const rebuilt = (await indexes.indexes()).find((i) => i.name === name);
-    expect(rebuilt?.partialFilterExpression).toEqual({ credit: { $type: "number" } });
+    expect(rebuilt?.partialFilterExpression).toEqual({ credit: { $gte: -Infinity } });
   });
 
   it("a non-conflicting write still goes through", async () => {

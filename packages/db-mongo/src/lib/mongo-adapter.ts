@@ -52,6 +52,7 @@ import {
   type AtscriptDbView,
   type TReadColumnsKind,
 } from "@atscript/db";
+import { writeOnlyPaths } from "@atscript/db/validator";
 import type {
   AggregateOptions,
   AggregationCursor,
@@ -75,15 +76,22 @@ import { isArrayPath, joinPath } from "./path-utils";
 import {
   bulkWriteErrors,
   duplicateKeyViolation,
+  mapInvalidQuery,
   mapTransientTransactionError,
   wrapInvalidQuery,
 } from "./mongo-errors";
 import { dynamicSearchEncryptedMessage } from "./search-messages";
-import { CollectionPatcher, incExpr, type TCollectionPatcherContext } from "./collection-patcher";
+import {
+  CollectionPatcher,
+  incExpr,
+  mulExpr,
+  type TCollectionPatcherContext,
+} from "./collection-patcher";
 import {
   buildMongoFilter,
   buildMongoQuery,
   collationOfAdapter,
+  limitStage,
   mongoFilterStages,
   planStages,
   type TMongoFilterOptions,
@@ -194,6 +202,9 @@ function objectIdFromStorage(value: unknown): unknown {
  */
 const REL_WRITE_BATCH = 1000;
 
+/** What a table's patches need of its metadata, keyed by document path. */
+type TPatcherMaps = Pick<TCollectionPatcherContext, "flatMap" | "mergePaths" | "writeOnly">;
+
 /** The aggregate builders (`../agg`), loaded on the first aggregate — kept once loaded. */
 let aggModule: typeof import("../agg") | undefined;
 
@@ -274,7 +285,7 @@ export class MongoAdapter extends BaseDbAdapter {
   /** {@link _patcherMaps}' memo. */
   private _patcherMapsMemo?: {
     src: Map<string, TAtscriptAnnotatedType>;
-    maps: Pick<TCollectionPatcherContext, "flatMap" | "mergePaths">;
+    maps: TPatcherMaps;
   };
 
   constructor(
@@ -469,6 +480,7 @@ export class MongoAdapter extends BaseDbAdapter {
       // An ungrouped aggregate over no rows is still one group (the row query's rule).
       return result.length > 0 ? result : [{ count: (await emptyGroup(true)) ? 1 : 0 }];
     }
+    if (query.controls?.$limit === 0) return [];
 
     const pipeline = buildAggregatePipeline(query, searchStage, this._predicateFilterOpts);
     const rows = await run(pipeline, "aggregate");
@@ -782,10 +794,10 @@ export class MongoAdapter extends BaseDbAdapter {
    * with `@db.column` names already applied (`translatePatchKeys`), so a
    * renamed union / `@db.json` field is found — and replaced, not merged —
    * under its stored name. Derived fields are left out (they map to their
-   * source's path). The merge-strategy paths are keyed the same way. Built
-   * once per flat map.
+   * source's path). The merge-strategy and the write-only paths are keyed
+   * the same way. Built once per flat map.
    */
-  private _patcherMaps(): Pick<TCollectionPatcherContext, "flatMap" | "mergePaths"> {
+  private _patcherMaps(): TPatcherMaps {
     const src = this._table.flatMap;
     let memo = this._patcherMapsMemo;
     if (memo?.src !== src) {
@@ -794,8 +806,14 @@ export class MongoAdapter extends BaseDbAdapter {
       for (const [path, type] of src) {
         if (!meta.derivedFields.has(path)) map.set(meta.documentPath(path), type);
       }
-      const mergePaths = new Set([...meta.mergePaths].map((path) => meta.documentPath(path)));
-      memo = this._patcherMapsMemo = { src, maps: { flatMap: map, mergePaths } };
+      const stored = (paths: ReadonlySet<string>) =>
+        new Set([...paths].map((path) => meta.documentPath(path)));
+      const maps = {
+        flatMap: map,
+        mergePaths: stored(meta.mergePaths),
+        writeOnly: stored(writeOnlyPaths(this._table.type)),
+      };
+      memo = this._patcherMapsMemo = { src, maps };
     }
     return memo.maps;
   }
@@ -929,10 +947,9 @@ export class MongoAdapter extends BaseDbAdapter {
     opts?: CountDocumentsOptions,
   ): Promise<TDbUpdateResult> {
     this._log("countDocuments (empty patch)", mongoFilter);
-    const matchedCount = await this.collection.countDocuments(mongoFilter, {
-      ...opts,
-      ...this._getSessionOpts(),
-    });
+    const matchedCount = await wrapInvalidQuery(() =>
+      this.collection.countDocuments(mongoFilter, { ...opts, ...this._getSessionOpts() }),
+    );
     return { matchedCount, modifiedCount: 0 };
   }
 
@@ -1392,12 +1409,11 @@ export class MongoAdapter extends BaseDbAdapter {
     query: DbQuery,
   ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
     if (!containsRelationFilter(query.filter)) {
-      const counted = () => wrapInvalidQuery(() => this.count(query));
       if (this.isInTransaction()) {
         const data = await this.findMany(query);
-        return { data, count: await counted() };
+        return { data, count: await this.count(query) };
       }
-      const [data, count] = await Promise.all([this.findMany(query), counted()]);
+      const [data, count] = await Promise.all([this.findMany(query), this.count(query)]);
       return { data, count };
     }
     const pipeline: Document[] = [
@@ -1584,12 +1600,14 @@ export class MongoAdapter extends BaseDbAdapter {
 
   /**
    * Rethrows a duplicate-key error as `CONFLICT` — whatever driver error class
-   * carries it (see {@link duplicateKeyViolation}) — anything else as is.
+   * carries it (see {@link duplicateKeyViolation}) — a refused filter as
+   * `INVALID_QUERY` ({@link mapInvalidQuery}), anything else as is.
    */
   private _mapConstraintError(error: unknown): never {
     const duplicate = duplicateKeyViolation(error);
     if (duplicate) {
-      const name = duplicate.message.match(/index: (\S+) dup key/)?.[1];
+      // (a collated index: `index: <name> collation: { … } dup key`)
+      const name = duplicate.message.match(/index: (\S+)(?: collation: .*)? dup key/s)?.[1];
       // A bulk error (`insertMany` / `bulkWrite`) carries no `keyPattern`: the
       // adapter's own index of that name (the `__pk` index included) has the keys.
       const index = name ? this._mongoIndexes.get(name) : undefined;
@@ -1603,7 +1621,7 @@ export class MongoAdapter extends BaseDbAdapter {
         duplicate.message,
       );
     }
-    throw error;
+    throw mapInvalidQuery(error);
   }
 
   /** An update-shaped write under {@link _wrapDuplicateKeyError}, reduced to `TDbUpdateResult`. */
@@ -1810,6 +1828,8 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   async findMany(query: DbQuery): Promise<Array<Record<string, unknown>>> {
+    // (`limit(0)` would mean "no limit")
+    if (query.controls?.$limit === 0) return [];
     const pruned = this._prunedFind(query, "findMany");
     if (pruned) return pruned;
     if (containsRelationFilter(query.filter) || hasNullsPlacement(query.controls)) {
@@ -1845,10 +1865,12 @@ export class MongoAdapter extends BaseDbAdapter {
       return this.collection.estimatedDocumentCount();
     }
     this._log("countDocuments", filter);
-    return this.collection.countDocuments(filter, {
-      ...this._getCollationOpts(query),
-      ...this._getSessionOpts(),
-    });
+    return wrapInvalidQuery(() =>
+      this.collection.countDocuments(filter, {
+        ...this._getCollationOpts(query),
+        ...this._getSessionOpts(),
+      }),
+    );
   }
 
   // oxlint-disable-next-line max-params
@@ -1864,7 +1886,7 @@ export class MongoAdapter extends BaseDbAdapter {
       return { matchedCount: 0, modifiedCount: 0 };
     }
     // A keepVersion patch is never empty (exempt-only has >= 1 key), so no `{}` update doc.
-    const updateDoc = buildMongoUpdateDoc(data, ops, this._versionColumnFor(opts, expectedVersion));
+    const updateDoc = this._updateDoc(data, ops, this._versionColumnFor(opts, expectedVersion));
     this._log("updateOne", mongoFilter, updateDoc);
     return this._wrapUpdate(() =>
       this.collection.updateOne(mongoFilter, updateDoc, this._getSessionOpts()),
@@ -1913,13 +1935,40 @@ export class MongoAdapter extends BaseDbAdapter {
     );
   }
 
+  private _nullableMemo?: ReadonlySet<string>;
+
+  /**
+   * The update of a plain write. The `$inc` / `$mul` update operators refuse a
+   * stored `null`; it counts as `0` here as on every adapter, so an operator
+   * on a field that may hold one makes the write a pipeline.
+   */
+  private _updateDoc(
+    data: Record<string, unknown>,
+    ops: TFieldOps | undefined,
+    versionColumn: string | undefined,
+  ): Document | Document[] {
+    if (ops) {
+      const nullable = (this._nullableMemo ??= new Set(
+        this._table.fieldDescriptors.filter((fd) => fd.optional).map((fd) => fd.physicalName),
+      ));
+      const onNullable = (map: Record<string, number> | undefined) =>
+        map !== undefined && Object.keys(map).some((field) => nullable.has(field));
+      if (onNullable(ops.inc) || onNullable(ops.mul)) {
+        return buildMongoUpdatePipeline(data, ops, versionColumn);
+      }
+    }
+    return buildMongoUpdateDoc(data, ops, versionColumn);
+  }
+
   async deleteOne(filter: FilterExpr): Promise<TDbDeleteResult> {
     const mongoFilter = await this._writeFilterOne(filter);
     if (!mongoFilter) {
       return { deletedCount: 0 };
     }
     this._log("deleteOne", mongoFilter);
-    const result = await this.collection.deleteOne(mongoFilter, this._getSessionOpts());
+    const result = await wrapInvalidQuery(() =>
+      this.collection.deleteOne(mongoFilter, this._getSessionOpts()),
+    );
     return { deletedCount: result.deletedCount };
   }
 
@@ -1932,7 +1981,7 @@ export class MongoAdapter extends BaseDbAdapter {
     // Locked decision row 2 — updateMany never CAS-checks. Still auto-bumps,
     // unless `opts.keepVersion` (a version-exempt patch).
     const versionColumn = this._versionColumnFor(opts);
-    const updateDoc = buildMongoUpdateDoc(data, ops, versionColumn);
+    const updateDoc = this._updateDoc(data, ops, versionColumn);
     return this._updateMatching(filter, (mongoFilter) => {
       this._log("updateMany", mongoFilter, updateDoc);
       return this._wrapUpdate(() =>
@@ -1944,7 +1993,7 @@ export class MongoAdapter extends BaseDbAdapter {
   async replaceMany(filter: FilterExpr, data: Record<string, unknown>): Promise<TDbUpdateResult> {
     // MongoDB has no native replaceMany; use updateMany with $set (+ auto-bump
     // version when this table is versioned — sibling of updateMany, no CAS).
-    const updateDoc = buildMongoUpdateDoc(
+    const updateDoc = this._updateDoc(
       data,
       this._onUpdateIncOps(),
       this._table.versionColumnPhysical,
@@ -1961,7 +2010,9 @@ export class MongoAdapter extends BaseDbAdapter {
     let deletedCount = 0;
     await this._forEachMatching(filter, async (mongoFilter) => {
       this._log("deleteMany", mongoFilter);
-      const result = await this.collection.deleteMany(mongoFilter, this._getSessionOpts());
+      const result = await wrapInvalidQuery(() =>
+        this.collection.deleteMany(mongoFilter, this._getSessionOpts()),
+      );
       deletedCount += result.deletedCount;
     });
     return { deletedCount };
@@ -2089,27 +2140,22 @@ export class MongoAdapter extends BaseDbAdapter {
       // into the table would write-conflict on the counter document. A
       // rollback leaves a gap. Only the max read below joins the session, so
       // a fresh counter sees the transaction's own rows.
-      const doc = await counters.findOneAndUpdate(
-        { _id: counterId },
-        { $inc: { seq: count } },
-        { upsert: true, returnDocument: "after" },
-      );
-      const seq = doc?.seq ?? count;
-      // If this was a fresh counter (upserted), check if collection already has data
-      // with higher values and re-seed if needed, or apply the start value
-      if (seq === count) {
-        const currentMax = await this._getCurrentFieldMax(field);
-        // Determine the minimum starting point: use start value or existing max + 1
-        const minStart = typeof startValue === "number" ? startValue : 1;
-        const effectiveBase = Math.max(minStart, currentMax + 1);
-        if (effectiveBase > seq) {
-          const adjusted = effectiveBase + count - 1;
-          await counters.updateOne({ _id: counterId }, { $max: { seq: adjusted } });
-          result.set(field, effectiveBase);
-          continue;
-        }
+      const advance = () =>
+        counters.findOneAndUpdate(
+          { _id: counterId },
+          { $inc: { seq: count } },
+          { returnDocument: "after" },
+        );
+      let doc = await advance();
+      if (!doc) {
+        // No counter yet: it is created holding the last value taken — the
+        // stored maximum, or the one before the start value — and only then
+        // advanced, so concurrent first inserts get distinct values too.
+        const last = Math.max((startValue ?? 1) - 1, await this._getCurrentFieldMax(field));
+        await counters.updateOne({ _id: counterId }, { $max: { seq: last } }, { upsert: true });
+        doc = await advance();
       }
-      result.set(field, seq - count + 1);
+      result.set(field, doc!.seq - count + 1);
     }
 
     return result;
@@ -2491,8 +2537,8 @@ function pageStages(controls: DbQuery["controls"]): Document[] {
   if (controls.$skip) {
     stages.push({ $skip: controls.$skip });
   }
-  if (controls.$limit) {
-    stages.push({ $limit: controls.$limit });
+  if (typeof controls.$limit === "number") {
+    stages.push(limitStage(controls.$limit));
   }
   if (cleanup) stages.push(cleanup);
   if (controls.$select) {
@@ -2572,4 +2618,19 @@ function buildMongoUpdateDoc(
   }
   if (ops?.mul) updateDoc.$mul = ops.mul;
   return updateDoc;
+}
+
+/** {@link buildMongoUpdateDoc} as a pipeline: a field op reads `null` as `0`. */
+function buildMongoUpdatePipeline(
+  data: Record<string, unknown>,
+  ops: TFieldOps,
+  versionColumn?: string,
+): Document[] {
+  const set: Record<string, unknown> = {};
+  // `$literal`: a stored value is data, never an expression
+  for (const field in data) set[field] = { $literal: data[field] };
+  for (const field in ops.inc) set[field] = incExpr(field, ops.inc[field]!);
+  for (const field in ops.mul) set[field] = mulExpr(field, ops.mul[field]!);
+  if (versionColumn !== undefined) set[versionColumn] = incExpr(versionColumn, 1);
+  return [{ $set: set }];
 }

@@ -17,7 +17,12 @@ import {
   type WithRelation,
 } from "@atscript/db";
 import { correlate } from "./lookup-join";
-import { buildMongoFilter, collationOfAdapter, mongoFilterStages } from "./mongo-filter";
+import {
+  buildMongoFilter,
+  collationOfAdapter,
+  limitStage,
+  mongoFilterStages,
+} from "./mongo-filter";
 import { dedupeProjection } from "./projection-dedupe";
 import { sortStages } from "./mongo-sort";
 import { boundedBatch } from "./mongo-types";
@@ -493,7 +498,7 @@ function buildLookupInnerPipeline(
     page.push({ $skip: skip });
   }
   if (limit !== null && limit !== undefined) {
-    page.push({ $limit: limit });
+    page.push(limitStage(limit));
   }
   if (cleanup) page.push(cleanup);
 

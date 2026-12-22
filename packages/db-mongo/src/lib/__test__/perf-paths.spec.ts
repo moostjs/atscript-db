@@ -60,8 +60,9 @@ function fakeCollection(
       return 9;
     },
     findOneAndUpdate: async (...args: unknown[]) => {
+      const first = !calls.some((c) => c.method === "findOneAndUpdate");
       record("findOneAndUpdate", args);
-      return { seq: 1 };
+      return first ? null : { seq: 1 }; // no counter yet
     },
     updateOne: async (...args: unknown[]) => {
       record("updateOne", args);
@@ -170,8 +171,11 @@ describe("@db.default.increment allocation inside a transaction", () => {
     const adapter = space.getAdapter(fx.PfTicket) as MongoAdapter;
     space.getTable(fx.PfTicket).getMetadata();
     await inTx(adapter, () => adapter.insertOne({ subject: "s" }));
-    const counter = calls.find((c) => c.method === "findOneAndUpdate")!;
-    expect(counter.args[2]).toEqual({ upsert: true, returnDocument: "after" });
+    // no session on the counter's statements
+    for (const { args } of calls.filter((c) => c.method === "findOneAndUpdate")) {
+      expect(args[2]).toEqual({ returnDocument: "after" });
+    }
+    expect(calls.find((c) => c.method === "updateOne")!.args[2]).toEqual({ upsert: true });
     const max = calls.find((c) => c.method === "aggregate")!;
     expect(max.args[1]).toEqual({ session: SESSION });
     expect(calls.find((c) => c.method === "insertOne")!.args[1]).toEqual({ session: SESSION });

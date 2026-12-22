@@ -9,8 +9,8 @@ export interface Creds {
     @db.index.unique 'email_idx'
     email?: string.email
 
-    // Optional unique NON-string → $type must be derived from the design type,
-    // not hardcoded to 'string' (regression guard for the number case).
+    // Optional unique NON-string → the filter's range must be derived from the
+    // design type (regression guard for the number case).
     @db.index.unique 'extid_idx'
     externalId?: number
 
@@ -22,8 +22,7 @@ export interface Creds {
     @db.index.unique 'tenant_handle_idx'
     handle?: string
 
-    // Optional unique mongo.objectId → must match BOTH 'objectId' and 'string',
-    // since the value may be persisted either way.
+    // Optional unique mongo.objectId → stored as a native ObjectId.
     @db.index.unique 'extref_idx'
     externalRef?: mongo.objectId
 
@@ -34,4 +33,38 @@ export interface Creds {
 
     @db.index.unique 'pair_idx'
     alpha?: string
+}
+
+// One optional unique field per scalar kind (present-only-unique-server.spec.ts)
+@db.table 'pu_people'
+export interface PuPerson {
+    @meta.id
+    id: number
+
+    @db.index.unique 'pu_email'
+    @db.column.collate 'nocase'
+    email?: string
+
+    @db.index.unique 'pu_code'
+    code?: string
+
+    @db.index.unique 'pu_num'
+    num?: number
+
+    @db.index.unique 'pu_price'
+    price?: decimal
+
+    @db.index.unique 'pu_big'
+    big?: long
+
+    @db.index.unique 'pu_flag'
+    flag?: boolean
+
+    @db.index.unique 'pu_ref'
+    ref?: mongo.objectId
+
+    profile?: {
+        @db.index.unique 'pu_nested'
+        ref?: mongo.objectId
+    }
 }

@@ -668,8 +668,8 @@ describe("MongoDB schema sync of decimals and longs", () => {
     const indexes = await raw("xk_items").indexes();
     const filterOf = (suffix: string) =>
       indexes.find((i) => i.name?.endsWith(suffix))?.partialFilterExpression;
-    expect(filterOf("xk_code")).toEqual({ code: { $type: "number" } });
-    expect(filterOf("xk_ref")).toEqual({ ref: { $type: "number" } });
+    expect(filterOf("xk_code")).toEqual({ code: { $gte: -Infinity } });
+    expect(filterOf("xk_ref")).toEqual({ ref: { $gte: -Infinity } });
   });
 });
 

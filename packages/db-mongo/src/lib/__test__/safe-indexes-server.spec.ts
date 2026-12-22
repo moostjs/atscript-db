@@ -53,7 +53,7 @@ describe("[mongo] safe mode and dependent indexes", () => {
       { id: 2, code: "b" },
     ]);
     const index = "atscript__unique__code_uq";
-    expect(await filterOf(raw, index)).toEqual({ code: { $type: "string" } });
+    expect(await filterOf(raw, index)).toEqual({ code: { $gte: "" } });
 
     const plan = await new SchemaSync(space).plan([fx.CodeNumber], { safe: true });
     const safe = await new SchemaSync(space).run([fx.CodeNumber], { force: true, safe: true });
@@ -64,13 +64,13 @@ describe("[mongo] safe mode and dependent indexes", () => {
       expect(e.indexChanges).toEqual([]);
     }
     // The stored strings stay unique
-    expect(await filterOf(raw, index)).toEqual({ code: { $type: "string" } });
+    expect(await filterOf(raw, index)).toEqual({ code: { $gte: "" } });
     await expect(raw.insertOne({ id: 3, code: "a" })).rejects.toThrow(/E11000/);
 
     // The next run without safe drops and recreates the collection (`'drop'`)
     const run = await new SchemaSync(space).run([fx.CodeNumber]);
     expect(run.entries[0]!.recreated).toBe(true);
-    expect(await filterOf(raw, index)).toEqual({ code: { $type: "number" } });
+    expect(await filterOf(raw, index)).toEqual({ code: { $gte: -Infinity } });
   });
 
   it("applies a nullability change as an index change, without a recreate — in safe mode too", async () => {
@@ -89,7 +89,7 @@ describe("[mongo] safe mode and dependent indexes", () => {
       expect(e.pending).toBe(false);
       expect(e.indexChanges).toEqual([{ name: index, action: "rebuild" }]);
     }
-    expect(await filterOf(raw, index)).toEqual({ title: { $type: "string" } });
+    expect(await filterOf(raw, index)).toEqual({ title: { $gte: "" } });
     expect((await new SchemaSync(space).run([fx.TitleOptional])).status).toBe("up-to-date");
 
     // Back to required, without safe: still no recreate

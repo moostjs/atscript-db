@@ -7,6 +7,7 @@ import {
   type AtscriptQueryNode,
   type TViewColumnMapping,
   type TViewJoin,
+  type TViewPick,
   type TViewReadPlan,
 } from "@atscript/db";
 import type { Document } from "mongodb";
@@ -54,8 +55,9 @@ function joinedAs(table: string): string {
  * `variant` renders a pruned read variant of the view
  * (`AtscriptDbView.readPlan`) instead of its full definition.
  * The entry collection and a `$lookup.from` may be views. A column whose source may be missing
- * (`nullable` mapping) reads as null; every other column is a plain path, so
- * a `$match` / `$sort` on the view can still push down to an index.
+ * (`nullable` mapping) reads as null, an object the view declares a part of
+ * is rebuilt from that part; every other column is a plain path, so a
+ * `$match` / `$sort` on the view can still push down to an index.
  */
 export function buildViewPipeline(
   view: AtscriptDbView,
@@ -107,8 +109,11 @@ export function buildViewPipeline(
   // A source that may be missing (a left join, an optional field, a JSON
   // leaf) projects as null — like SQL, where every view column exists; as a
   // `$group` key it merges missing with null into ONE group.
-  const colValue = (col: TViewColumnMapping): unknown =>
-    col.nullable ? orNull(colSourceField(col)) : colSourceField(col);
+  const colValue = (col: TViewColumnMapping): unknown => {
+    const source = colSourceField(col);
+    const value = col.pick ? pickExpr(source, col.pick) : source;
+    return col.nullable ? orNull(value) : value;
+  };
   // A `number` view column over a decimal / long source (`exact`) projects a double
   const numberPaths = new Set<string>();
   for (const fd of view.fieldDescriptors) if (fd.designType === "number") numberPaths.add(fd.path);
@@ -200,6 +205,20 @@ export function buildViewPipeline(
   }
 
   return pipeline;
+}
+
+/**
+ * The declared part of the object at `path`: the fields of `pick`, at every
+ * level. Any other stored value (null, missing) as it is.
+ */
+function pickExpr(path: string, pick: TViewPick): Document {
+  const fields = Object.fromEntries(
+    Object.entries(pick).map(([key, inner]) => {
+      const child = `${path}.${key}`;
+      return [key, inner === true ? child : pickExpr(child, inner)];
+    }),
+  );
+  return { $cond: [{ $eq: [{ $type: path }, "object"] }, fields, path] };
 }
 
 /**
