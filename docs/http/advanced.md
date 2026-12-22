@@ -104,6 +104,8 @@ curl "http://localhost:3000/todos/query?\$with=comments(\$with=author)"
 ]
 ```
 
+A request nests `$with` at most **4 levels** deep: `$with=a.b.c.d` and `$with=a($with=b($with=c($with=d)))` are both at the limit, one more level is a `400` (`$with nests at most 4 levels deep`). The limit holds on every read endpoint; it keeps a pair of relations that point at each other (`author.posts.author…`) from multiplying the response. It is exported as `WITH_CLIENT_MAX_DEPTH` from `@atscript/moost-db`. [Server-side reads](/relations/loading#nested-deep-loading) have no limit.
+
 ### Filtered Relations
 
 Combine filters, controls, and nesting inside parentheses:
@@ -122,7 +124,7 @@ The controller validates relation names against your schema:
 - **FK field used as relation** — `$with=projectId` returns `400` (use the navigation property name instead, e.g., `$with=project`)
 
 ::: tip FK fields auto-included
-When using `$select` alongside `$with`, foreign key fields needed for joining are automatically included — even if not explicitly listed or explicitly excluded. This ensures relations resolve correctly.
+When using `$select` alongside `$with`, foreign key fields needed for joining are automatically included — even if not explicitly listed or explicitly excluded. This ensures relations resolve correctly. Inside the parentheses, the field the relation is joined by cannot be excluded: `$with=author($select=-id)` is a `400` naming `author.id`.
 :::
 
 For the programmatic equivalent, see [Relations — Loading](/relations/loading).

@@ -161,7 +161,7 @@ Schema sync provisions an in-memory `__atscript_control` table, takes the distri
 
 Leaf-comparison semantics are **JS-native and documented — deliberately not claimed identical to the SQL engines**. Call these out when moving a model between adapters:
 
-- **Regex** — a JS `RegExp`, honoring `/pat/flags`. Not translated to SQL `LIKE`.
+- **Regex** — a JS `RegExp`, honoring `/pat/flags`. Not translated to SQL `LIKE`. The match runs in your process, so a pattern that could block it is refused with `INVALID_QUERY`: one that repeats, more than 5 times (`*`, `+`, `{n,}`, `{25}`), a group that itself holds a repeat or an alternation, such as `(a+)+`, `(ab|cd)*` or `(a+){25}`. The repeats of nested groups multiply; a fixed count inside (`(\d{3}-)+`) is fine. A pattern that does not compile is `INVALID_QUERY` too.
 - **Null model** — Mongo-like. `{ f: null }` / `$eq: null` matches both an explicit `null` **and** a missing field; `$ne` matches only concrete, present values. A `$gt` / `$gte` / `$lt` / `$lte` against `null` matches no row, as on SQL and MongoDB.
 - **`$exists`** — "holds a value", the same on every adapter: `$exists: true` ⇔ `$ne: null`, `$exists: false` ⇔ `$eq: null`, so a key holding `null` counts as absent. See [Existence](/api/queries#existence).
 - **Ordering** — JS-native (`<` / `>`); strings compare by code point. There is **no collation** or locale awareness.

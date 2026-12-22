@@ -625,9 +625,11 @@ credentials?: string
 The controller enforces the seal, not just hides the value:
 
 - Every read projection force-excludes the field (`$select`ing it explicitly is silently stripped — even when it's the only selected field). Selecting a parent object (`$select=secret` over `secret: { @db.writeOnly hash, salt }`) returns the parent's other leaves only.
-- Filtering, sorting, and aggregate `$groupBy`/`$select` on it are rejected — an equality probe or sort order would leak the sealed value.
+- A write-only field inside an array, or on SQL adapters inside a `@db.json` column, takes the whole column out of every read, `$with` rows included: such a value cannot be read without one of its fields. Keep a secret outside the array when clients need the rest of it.
+- Filtering, sorting, and aggregate `$groupBy`/`$select` on it are rejected — an equality probe or sort order would leak the sealed value. So is grouping by, aggregating or selecting in a grouped query an object, array or JSON value that holds one: `max(settings)` returns the value whole.
 - `/meta` still serves the field's **type**, flagged `writeOnly: true`, so generated forms render a set-only input and client preflight validation accepts the field in write payloads.
 - Server-side code reading through `AtscriptDbTable` still sees the value — the seal is an HTTP-layer contract.
+- A `PATCH` that replaces a nested object and leaves out a write-only field inside it keeps the stored value; `null` clears it. See [Write-Only Fields in a Replaced Object](/api/update-patch#write-only-fields).
 
 The seal reaches **joined rows** too: every `$with` entry, at any depth, has its target table's `@db.writeOnly` fields stripped from its `$select` (the default projection included), and a `$with` sub-filter or sub-sort on one — `$with=owner(password='x')`, `$with=owner($sort=password)` — is rejected with the same 400 as the top-level form, naming the full path (`owner.password`). This applies to every controller, not only permission-aware ones. Permission overlays (e.g. `@aooth/arbac-moost`) can additionally stamp `writeOnly` per-caller for fields the caller may write but not read.
 

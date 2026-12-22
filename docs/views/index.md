@@ -344,10 +344,12 @@ A view column over a plain source column — or the `min` / `max` of one — has
 
 A view column inherits the read seals of the source field it reads, so a view never exposes a value differently from its table:
 
+- **Undeclared fields stay out.** A view field that declares part of a nested object (`profile: { city: string }` over a stored `profile` of `city`, `pin` and `note`) returns that part only, on every adapter: in plain reads, `$select: ["profile"]` and through further views. An object that is `null` in the table stays `null`. Type the field `profile: Account.profile` to read the whole object. A `@db.json` value or an array is one value and is read whole.
+- **A sealed field inside an array or a `@db.json` value must be declared.** Such a value cannot be read without one of its fields, so a view that takes it and leaves the sealed field out is refused when it is built: `"items" is read whole, with the sealed field "items.key" the view does not declare`. Declare the field (`items: { name: string, key?: string }[]`; it stays sealed, no annotation needed), type the field as the source's (`items: Account.items`), or leave the array out of the view. `@db.agg.min` / `@db.agg.max` over such a value is refused too.
 - **`@db.writeOnly`** — a view column over a write-only field, over a leaf of a write-only object, or aggregating one (`@db.agg.max "pin"`) is write-only on the view too. The HTTP view controller seals it out of every read and rejects filters / sorts on it, exactly as on the table.
 - **`@db.encrypted`** — a view column over an encrypted field reads the ciphertext column and is encrypted on the view: rows come back **decrypted** (the view needs the `DbSpace` `encryption` config, like the table), and filters / sorts on it are rejected with `ENC_FIELD_FILTER` / `ENC_FIELD_SORT`. An aggregate over an encrypted field fails at first use of the view (`ciphertext cannot be aggregated`) — the table refuses the same aggregate.
 
-The seals travel through [views over views](#views-over-views). No annotation is needed on the view field; `@db.writeOnly` stays an HTTP-layer contract (server code reading the view still sees the value).
+A sealed field that an object, array or `@db.json` view field declares again (`profile: { pin: string }`) keeps its seal. The seals travel through [views over views](#views-over-views). No annotation is needed on the view field; `@db.writeOnly` stays an HTTP-layer contract (server code reading the view still sees the value).
 
 The compiler applies the same seals: `@db.column.searchable` / `@db.index.fulltext` on a view field over a write-only source, and `@db.sort.nulls` on one over an encrypted source, are compile errors.
 

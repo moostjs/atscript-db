@@ -223,7 +223,7 @@ await syncSchema(db, types, {
 - **Not a key, not a relation.** `field` cannot be a primary-key column (the patch would address the wrong row) or a relation; the step refuses it when you create it.
 - **`field` form:** `map(value, row)` returns the field's new value; `undefined` leaves the row as it is. A dotted `field` reaches into a nested object.
 - **Whole-row form:** without `field`, `map(row)` returns the row with your changes and the hash covers every column of the table, so adding or removing a column (or changing a column's validation) runs the step again. Top-level fields left out of the result are not changed; the primary key never is.
-- It reads the rows in primary-key order, `batchSize` (default 500) at a time, and writes only the rows `map` changed, as a patch validated against the current type. A row `map` leaves invalid fails the step: it is rolled back (on adapters with transactions) and runs again on the next sync.
+- It reads the rows in primary-key order, `batchSize` (default 500) at a time, and writes only the rows `map` changed, as a patch validated against the current type. Fields only the insert writes (`@db.writable.create`, `number.timestamp.created`) are rewritten like any other. A row `map` leaves invalid fails the step: it is rolled back (on adapters with transactions) and runs again on the next sync.
 - The note it stores says how many rows it rewrote.
 - `phase` and `onError` are passed through to the step.
 
@@ -276,7 +276,7 @@ interface SyncEntry {
   cascadeFrom: string[]; // what the run rebuilds under this unchanged view, recreating it: upstream views, and tables it drops / recreates / retypes a read column of
 
   definitionChanged: boolean; // a managed view whose own definition changed (the reason it is recreated)
-  indexChanges: Array<{ name: string; action: "add" | "drop" | "rebuild" }>; // managed index work on an existing table: planned (plan) or done (run); empty for a created or recreated table
+  indexChanges: Array<{ name: string; action: "add" | "drop" | "rebuild" | "rename" }>; // managed index work on an existing table: planned (plan) or done (run); empty for a created or recreated table
 
   // Computed properties
   destructive: boolean; // involves drops, type changes, recreation, or a primary-key rebuild

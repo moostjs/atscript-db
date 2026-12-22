@@ -475,7 +475,7 @@ const { insertedId, row } = await users.insert({ name: "Alice" }, { returning: t
 row?.createdAt; // typed like a one() row
 ```
 
-Payloads are typed as `InsertOf<T>` — every key optional, optional columns also accept `null` (explicit NULL). A value of an interface type fits, the generated model type or your own (`users.insert(user)` with `user: User`); on an untyped `Client` any object does. On a versioned table the `version` column is server-managed: leave it out (preflight accepts its absence) — a value passes through and is stored as sent. `$cas` is rejected on insert with a `ClientValidationError` at path `$cas`.
+Payloads are typed as `InsertOf<T>` — every key optional, optional columns also accept `null` (explicit NULL). Rows given through a [navigation property](/relations/deep-operations) take the insert payload of their own table: `orders.insert({ title: "A", items: [{ sku: "x" }] })`. A value of an interface type fits, the generated model type or your own (`users.insert(user)` with `user: User`); on an untyped `Client` any object does. On a versioned table the `version` column is server-managed: leave it out (preflight accepts its absence) — a value passes through and is stored as sent. `$cas` is rejected on insert with a `ClientValidationError` at path `$cas`.
 
 ### update {#update}
 
@@ -492,7 +492,7 @@ await users.update([
 ]);
 ```
 
-Supports [field operations](/api/update-patch#field-ops) like `$inc`, `$dec`, `$mul`. Payloads are typed as `PatchOf<T>`: every key optional, the [operators are typed](/api/update-patch#typed-operators) (`{ id, attempts: { $inc: 1 } }`, `{ id, tags: { $insert: ["x"] } }`, `$cas`) and an interface-typed value fits.
+Supports [field operations](/api/update-patch#field-ops) like `$inc`, `$dec`, `$mul`. Payloads are typed as `PatchOf<T>`: every key optional, the [operators are typed](/api/update-patch#typed-operators) (`{ id, attempts: { $inc: 1 } }`, `{ id, tags: { $insert: ["x"] } }`, `$cas`), rows inserted through a relation (`{ id, posts: { $insert: [...] } }`) take the insert payload of their own table, and an interface-typed value fits.
 
 For tables with `@db.column.version`, round-trip the `version` field — the server auto-lifts it to `$cas` and returns `409` on conflict. See [OCC over HTTP](./crud#occ-over-http) and the [versioning guide](/api/versioning).
 
@@ -544,7 +544,7 @@ await users.replace({
 await users.replace([...]);
 ```
 
-`replace` accepts the same `version` round-trip as `update` — same 409 behavior, same `$cas` semantics (and the same `$cas` lift). Catch conflicts with `instanceof VersionMismatchError` exactly as shown above. Payloads are typed as `RowOf<T>`: required columns stay required, optional ones also accept `null`; the version column itself is optional in replace preflight.
+`replace` accepts the same `version` round-trip as `update` — same 409 behavior, same `$cas` semantics (and the same `$cas` lift). Catch conflicts with `instanceof VersionMismatchError` exactly as shown above. Payloads are typed as `RowOf<T>`: required columns stay required, optional ones also accept `null`; the version column itself may be left out.
 
 ### remove {#remove}
 
@@ -1007,11 +1007,13 @@ await users.insert({ email: " Ann@Example.COM ", name: "Ann" });
 
 ```typescript
 // The order refers to a new address: check the order first, so an invalid
-// order leaves no address behind (a missing @db.rel.FK field passes the insert checks)
+// order leaves no address behind (a missing @db.rel.FK field passes the client's insert checks)
 await orders.preflight(orderDraft, "insert");
 const { insertedId } = await addresses.insert(addressDraft);
 await orders.insert({ ...orderDraft, addressId: insertedId });
 ```
+
+The client accepts an insert or a replace without a required foreign key, because a nested object or a parent may supply it on the server. The server refuses the row with a validation error at the field when nothing did.
 
 It takes one record or an array, typed like the write of the same mode. The result is the payload as the write would send it: a `$cas` lifted into the version field (`{ id, $cas: { version: 4 } }` → `{ id, version: 4 }`) and the normalized values. It is a new object only where something changed; when nothing did, it is the object you passed in, so copy it before you change it. The write methods call `preflight` themselves: there is no need to call it right before `insert()`, `update()` or `replace()`.
 

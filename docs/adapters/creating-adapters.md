@@ -478,7 +478,7 @@ Throw when `id` cannot be a value of the column — MongoDB does for text that i
 
 If `supportsNativePatch()` returns `true`, implement `nativePatch(filter, patch)`. Convert patch operators (e.g., `{ $push: { tags: 'new' } }`) to your database's native update operations and return `TDbUpdateResult` with `{ matchedCount, modifiedCount }`. When `supportsNativePatch()` returns `false` (the default), the table layer decomposes patch operations into read-modify-write cycles.
 
-Nested objects in `patch` follow the [patch strategy](/api/update-patch#embedded-object-patches): merge an object only at the paths `mergeStrategyPaths(type)` from `@atscript/db/validator` returns — the merge-strategy objects a patch reaches by their own path. Any other object a patch reaches by its own path is replaced: its omitted optional children become `null`. `storedObjectType(type)` from `@atscript/db` returns the object type stored behind a field — the object itself, or the `T` of a field typed `T | null` — and `undefined` for anything else, so a walker treats a nullable object like the object.
+Nested objects in `patch` follow the [patch strategy](/api/update-patch#embedded-object-patches): merge an object only at the paths `mergeStrategyPaths(type)` from `@atscript/db/validator` returns — the merge-strategy objects a patch reaches by their own path. Any other object a patch reaches by its own path is replaced: its omitted optional children become `null`, except the paths `writeOnlyPaths(type)` from `@atscript/db/validator` returns, which stay as stored when the patch omits them ([write-only fields](/api/update-patch#write-only-fields)); a `$update` or `$upsert` item keeps the same paths of the element it matches (`writeOnlyPaths` of the element type). `storedObjectType(type)` from `@atscript/db` returns the object type stored behind a field — the object itself, or the `T` of a field typed `T | null` — and `undefined` for anything else, so a walker treats a nullable object like the object.
 
 ### Native Relation Loading
 
@@ -677,6 +677,8 @@ Drop managed (`atscript__`-prefixed) indexes that reference any of the given col
 
 Create or update a database view. Called when the adapter's readable is a view — detect that structurally with `this._table.isView` / `isAtscriptDbView(this._table)`, never with `instanceof AtscriptDbView` (see [Schema](#schema)). The `view` parameter contains the view definition, including the source table, joins, and filter expressions; `view.getViewColumnMappings()` already excludes `@db.ignore` fields.
 
+On an adapter that stores nested objects, a mapping carries `pick` when the view field declares only part of the object it reads: `{ city: true, address: { zip: true } }` names the keys to return, at every level. Project those keys, never the object whole (the rest, `@db.writeOnly` fields included, is no part of the view), and keep a `null` or missing object `null`.
+
 An entry or join source may be another view (render it like a table), and a join is addressed by its `scope`: the physical `targetTable`, or the alias name of a [`@db.alias` join](/views/#join-aliases-and-self-joins). When the two differ, alias the physical source under the scope name (`LEFT JOIN "employees" AS "Manager"`) — conditions, filters and `resolveRefSource(ref).table` use the scope name. The `@atscript/db-sql-tools` view builder does this for you.
 
 `viewPlan.entrySchema` and each join's `targetSchema` carry the source's `@db.schema`. An engine with schemas renders such a source qualified and keeps column references bare: `"schema"."table" AS "table"`. The view builder does this when the dialect sets `schemaQualified: true` (the PostgreSQL and MySQL dialects do). A materialized view (`viewPlan.materialized`) is yours to render natively or as a plain view — see [`refreshView()`](#refresh-view).
@@ -847,11 +849,13 @@ protected override async _syncIndexes(dryRun: boolean): Promise<TIndexChange[]> 
         [this._table.tableName]
       )
     },
-    createIndex: async (index) => {
-      // Create a single index — index has key, fields, type ('plain'|'unique')
+    // Only where index names are shared by a whole schema or database
+    indexName: (index) => tableIndexName(this._table.tableName, index.key),
+    createIndex: async (index, name) => {
+      // Create a single index under `name` — index has fields, type ('plain'|'unique')
       const cols = index.fields.map(f => `"${f.name}" ${f.sort}`).join(', ')
       await this.pool.query(
-        `CREATE ${index.type === 'unique' ? 'UNIQUE ' : ''}INDEX "${index.key}"
+        `CREATE ${index.type === 'unique' ? 'UNIQUE ' : ''}INDEX "${name}"
          ON ${this.resolveTableName()} (${cols})`
       )
     },
@@ -876,7 +880,9 @@ You can override the prefix via the `prefix` option (defaults to `'atscript__'`)
 
 A failing `createIndex` / `dropIndex`, such as a unique index over duplicate rows, does not stop the rest. The helper collects the failures and throws them together after the pass, and schema sync reports them on the table's entry. A retryable `DbError` (`DEADLOCK`, `LOCK_TIMEOUT`, `SERIALIZATION_FAILURE`) is the exception: the helper rethrows it at once, because the remaining indexes would meet the same lock. With no failure collected before it, the error is rethrown as it is. After collected failures the helper throws a new `DbError` with the same code, message and `cause`, whose `errors` are the original entries followed by one `{ path: "", message: "<label> failed", details: "<the failure's message>" }` per collected failure, so schema sync can report them too. Branch on `code` or `retryable`, not on the error's identity. Map your engine's contention errors inside `createIndex` / `dropIndex` like any statement ([Transaction Support](#transaction-support)), or the helper collects them as ordinary failures. `createFailureCollector(what)` from `@atscript/db` is the same collector for batches of your own: run each operation through `attempt(label, op)`, then call `throwIfAny()`.
 
-The helper returns the changes it made as `TIndexChange[]` (`{ name, action: 'add' | 'drop' | 'rebuild' }`). With `dryRun: true` it computes the changes and issues no DDL. `syncIndexes()` reports the work on the run entry and `planIndexes()` on the plan entry, both marked `alter`. An adapter that overrides `syncIndexes()` itself instead plans no index work, and a `syncIndexes()` that returns `void` reports none.
+The helper returns the changes it made as `TIndexChange[]` (`{ name, action: 'add' | 'drop' | 'rebuild' | 'rename' }`). With `dryRun: true` it computes the changes and issues no DDL. `syncIndexes()` reports the work on the run entry and `planIndexes()` on the plan entry, both marked `alter`. An adapter that overrides `syncIndexes()` itself instead plans no index work, and a `syncIndexes()` that returns `void` reports none.
+
+**Physical names.** An index is created, compared and dropped by its physical name: `index.key` (`atscript__<type>__<name>`, unique within the table), or what `indexName(index)` returns. When your engine's index names are unique per database or schema instead of per table (SQLite, PostgreSQL), return `tableIndexName(tableName, index.key)` from `@atscript/db`: it adds the table and stays within 63 bytes. Without it, two tables that index a field of the same name clash. Do not create indexes with `IF NOT EXISTS`: the helper only creates what is missing, and a name that is taken must fail instead of being skipped. An index missing under its name is looked up under `formerIndexNames(index)` (default: its `key`; add the name under the table's `renamedFrom`). When one exists, `renameIndex(from, to)` renames it in place. Implement it where a foreign key depends on the unique index it references, because such an index cannot be dropped. Without `renameIndex` the index is rebuilt under the new name, created before the old one is dropped.
 
 Two more options keep a converged schema free of false index work:
 
@@ -1115,7 +1121,7 @@ Word "index not found" errors with the exported builders — `searchIndexNotFoun
 
 ### `findManyWithCount(query)`
 
-Fetches records and total count in one call. The default implementation issues two parallel calls (`findMany` + `count`). Override for single-query optimization if your database supports it (e.g., `COUNT(*) OVER()` window function in PostgreSQL). Returns `{ data, count }`.
+Fetches records and total count in one call. The default implementation issues two calls (`findMany` + `count`): in parallel, or one after another inside a transaction, which is one connection. Override for single-query optimization if your database supports it (e.g., `COUNT(*) OVER()` window function in PostgreSQL). Returns `{ data, count }`.
 
 ## Validation Plugins
 

@@ -12,6 +12,17 @@ outline: deep
 pnpm add @atscript/moost-db @moostjs/event-http moost
 ```
 
+Controllers are declared with decorators, so the server's `tsconfig.json` needs both decorator flags. Without them the controllers start without routes:
+
+```json
+{
+  "compilerOptions": {
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true
+  }
+}
+```
+
 You also need a database adapter:
 
 ```bash

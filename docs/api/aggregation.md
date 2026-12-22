@@ -272,6 +272,7 @@ The rows are typed as they are returned: in an ungrouped query every aggregate b
 
 - **Each row carries what `$select` lists** — its plain fields, bucket aliases and aggregate aliases. A grouped query without `$select` returns its `$groupBy` fields: one row per distinct combination.
 - **Grouped nested fields come back nested.** Grouping by a flattened nested-object leaf (`$groupBy: ['stats.views']`) returns `{ stats: { views: 1 }, cnt: 2 }` on every adapter, and grouped boolean, decimal and `@db.json` columns are coerced as in `findMany` (a grouped boolean is `true` / `false`, not `0` / `1`).
+- **A value with a sealed field inside is no key and no operand.** Grouping by, or aggregating, an array or `@db.json` value that holds a `@db.writeOnly` / `@db.encrypted` field is refused with `INVALID_QUERY` on every adapter: the result would carry the sealed field.
 - **`null` and missing form one group** on every adapter.
 - **`$count`** counts the groups that survive `$having`.
 - **Order** is whatever `$sort` asks for. Without `$sort`, no order is guaranteed.

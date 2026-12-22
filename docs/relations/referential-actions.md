@@ -16,7 +16,7 @@ Referential actions control what happens to child records when a parent record i
 | -------------- | ---------------------------------------------------------- |
 | `'cascade'`    | Delete child records when the parent is deleted            |
 | `'restrict'`   | Prevent parent deletion if child records exist             |
-| `'setNull'`    | Set FK field to `null` (field must be optional)            |
+| `'setNull'`    | Set FK field to `null` (field must accept `null`)          |
 | `'setDefault'` | Set FK field to its default value (requires `@db.default`) |
 | `'noAction'`   | Database default behavior (adapter-dependent)              |
 
@@ -144,7 +144,7 @@ You must delete or reassign all employees before deleting the department. Via th
 
 ## Set Null
 
-`'setNull'` keeps the child record but clears the FK reference. The FK field **must** be optional (`?`):
+`'setNull'` keeps the child record but clears the FK reference. The FK field **must** accept `null` — optional (`?`) or `Target.id | null`:
 
 ```atscript
 @db.rel.FK
@@ -159,7 +159,7 @@ await users.deleteOne(5);
 ```
 
 ::: warning
-Using `'setNull'` on a non-optional FK field causes a validation error. The field must be declared with `?` to allow the null state.
+`'setNull'` on a foreign key that cannot hold `null` is a build error. The action clears every field of a [composite key](#composite-foreign-keys), so each of them must accept `null`: declare it with `?` or as `Target.id | null`.
 :::
 
 ## Set Default
@@ -167,13 +167,15 @@ Using `'setNull'` on a non-optional FK field causes a validation error. The fiel
 `'setDefault'` sets the FK to its default value when the parent is deleted. The FK field must have a `@db.default.*` annotation:
 
 ```atscript
-@db.default.value 0
+@db.default '0'
 @db.rel.FK
 @db.rel.onDelete 'setDefault'
 categoryId: Category.id
 ```
 
-If the field has no `@db.default.*` annotation, Atscript reports a warning at schema validation time — the field will have no fallback value when the parent is deleted.
+If the field has no `@db.default.*` annotation, Atscript reports a warning at schema validation time — the field will have no fallback value when the parent is deleted, and is set to `null`.
+
+The default must name an existing parent. A delete that would leave children on a default that does not exist, or that deletes the default itself while children reference it, is refused with `CONFLICT`.
 
 ::: info
 `'setDefault'` is rarely used in practice. Most schemas use `'cascade'` for dependent data, `'restrict'` for protected references, or `'setNull'` for optional associations.
@@ -207,9 +209,11 @@ Placing `@db.rel.onDelete` on multiple fields within the same composite FK group
 Referential actions are enforced differently depending on the adapter:
 
 - **SQL adapters** (SQLite, MySQL, PostgreSQL) — actions are defined as native SQL `ON DELETE` / `ON UPDATE` clauses on the foreign key constraint. The database engine enforces them atomically.
-- **MongoDB adapter** (and the memory adapter) — there are no native FK constraints. The generic DB layer emulates referential actions at the application level: before deleting, it reads the matching records, applies the configured action to their children (cascade delete, restrict with error, or set null), then deletes the matching records. When the delete filter (or row scope) holds a relational predicate, those records are deleted by primary key instead of evaluating the filter a second time, so a filter that depends on the children (`{ issues: { $some: … } }`) still removes the parent.
+- **MongoDB adapter** (and the memory adapter) — there are no native FK constraints. The generic DB layer emulates referential actions at the application level: before deleting, it reads the matching records, applies the configured action to their children (cascade delete, restrict with error, set null or set default), then deletes the matching records. When the delete filter (or row scope) holds a relational predicate, those records are deleted by primary key instead of evaluating the filter a second time, so a filter that depends on the children (`{ issues: { $some: … } }`) still removes the parent.
 
-The behavior is identical from the application's perspective — the same `@db.rel.onDelete 'cascade'` annotation works the same way regardless of adapter.
+Every `@db.rel.onDelete` action behaves the same on every adapter from the application's perspective.
+
+`@db.rel.onUpdate` is enforced by the SQL databases only. MongoDB and the memory adapter do not follow a change of a referenced key: when a foreign key references a unique field that is not the primary key and you change that field, update the children yourself, in the same transaction.
 
 ## Next Steps
 

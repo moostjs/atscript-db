@@ -114,6 +114,20 @@ On a `@db.table`, a `@db.rel.FK` that names only some columns of a composite pri
 
 For the same reason the target of a `@db.table`'s foreign key must be a field of a `@db.table`: a `@db.view`'s or a plain interface's field is a compile error (`@db.rel.FK target 'CustomerDict.id' is not a field of a @db.table — …`). To keep the constraint and pick from a view, reference the table's field and bind the picker to the view — see [A constraint with a view's picker](/adapters/value-help#fk-with-view-picker).
 
+### Inside a nested object
+
+A foreign key may also sit inside a plain nested object, at any depth. It is checked and cascaded like a top-level one: `setNull` and `setDefault` write that one field and leave the rest of the object as it is. A required one must be present whenever its object is.
+
+```atscript
+address?: {
+    zip?: string
+    @db.rel.FK
+    cityId: City.id
+}
+```
+
+Inside an array item or a [`@db.json`](/api/storage) field of a `@db.table` it is a compile error (`@db.rel.FK cannot sit inside an array — …`): such a value has no column of its own and no key in it would be checked. Relate the rows through a table of their own, or use [`@ui.valueHelp`](/adapters/value-help#ui-value-help) for a picker without a constraint. When the foreign key gets there through a separately declared interface or a nested `annotate` entry, the annotation is no constraint: nothing checks or cascades the key, and it only marks the field for a value-help picker.
+
 ## Complete Example
 
 Here is a three-table schema that demonstrates different FK patterns:

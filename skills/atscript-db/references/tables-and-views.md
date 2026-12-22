@@ -285,6 +285,8 @@ A view column inherits the read seals of the source field it reads — no annota
 | `@db.writeOnly` | Write-only on the view too (over the field, a leaf of a write-only object, or an `@db.agg.*` over it): the HTTP view controller seals it out of every read and 400s filter / sort on it.                                                                                     |
 | `@db.encrypted` | Reads the ciphertext column and is encrypted on the view: rows come back DECRYPTED (the view's `DbSpace` needs the `encryption` config), filter / sort → `ENC_FIELD_FILTER` / `ENC_FIELD_SORT`. An aggregate over it fails at first use (`ciphertext cannot be aggregated`). |
 
+Sealed field INSIDE an array / `@db.json` value: the view must declare it (`items: { name: string, key?: string }[]`, stays sealed), take the source's type (`items: Account.items`) or leave the column out — else refused at build (`"items" is read whole, with the sealed field "items.key" …`). `@db.agg.min` / `max` over such a value: refused.
+
 `@db.writeOnly` stays an HTTP-layer contract — server code reading the view still sees the value.
 
 Compile errors: `@db.column.searchable` / `@db.index.fulltext` on a view field over a write-only source; `@db.sort.nulls` on one over an encrypted source. Compile checks also read a ref field's INHERITED annotations (what its runtime metadata carries): `@expect.int` on the source makes a ref field searchable (no need to repeat it); `@db.amount.currency.ref` / `@db.unit.ref` on a field inheriting `@db.amount.currency` / `@db.unit` is an error.

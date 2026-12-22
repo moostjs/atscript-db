@@ -21,6 +21,8 @@ Operands must be finite numbers: `$inc(NaN)`, `$dec(Infinity)`, `$mul(-Infinity)
 | `$dec(n=1)` | `SET col = col - ?` | `$inc` (negated) |
 | `$mul(n)`   | `SET col = col * ?` | `$mul`           |
 
+A stored `null` counts as `0` (`$inc(1)` → `1`, `$mul(n)` → `0`).
+
 The `separateFieldOps()` helper strips these from the data payload before regular value handling. Mix with scalar assignments freely.
 
 `undefined` props: pruned at every plain-object depth before decomposition — never `SET col = NULL`; `null` is the explicit NULL (optional columns; the readable's filter types admit `null` for them as well — `queries.md § Null values`). `{ $inc: undefined }` prunes to `{}` and fails validation like `{}` would. Empty patch → no statement (see `crud.md`).
@@ -75,14 +77,15 @@ Operator items are `@normalize.*`-normalized before validation, `$update`/`$remo
 
 Per-field control of nested-object patch semantics. See [validation.md § Validator modes](validation.md#validator-modes-at-a-glance) for the validator-side detail.
 
-| Branch                                       | Strategy | Validator behaviour                                     | Storage behaviour                                    |
-| -------------------------------------------- | -------- | ------------------------------------------------------- | ---------------------------------------------------- |
-| Default (no annotation)                      | replace  | Strict — every required child must be present, else 400 | Optional children user omits → explicit `null`       |
-| `@db.patch.strategy 'merge'` (one level)     | merge    | Partial — omitted siblings allowed                      | Omitted siblings preserved                           |
-| Descendant of a merge branch (no annotation) | replace  | Strict again — merge does NOT propagate                 | Same as default                                      |
-| Merge branch inside a replace branch         | merge    | Partial — but sent if required (the parent is strict)   | Omitted children kept; parent's own omitted → `null` |
-| `@db.json` field                             | replace  | Always strict — opaque blob, no partial decomposition   | Whole JSON value rewritten                           |
-| `'merge'` object NOT reached by its own path | inert    | Strict — a partial object is rejected, as on insert     | Written as part of the whole value                   |
+| Branch                                       | Strategy | Validator behaviour                                                | Storage behaviour                                    |
+| -------------------------------------------- | -------- | ------------------------------------------------------------------ | ---------------------------------------------------- |
+| Default (no annotation)                      | replace  | Strict — every required child must be present, else 400            | Optional children user omits → explicit `null`       |
+| `@db.patch.strategy 'merge'` (one level)     | merge    | Partial — omitted siblings allowed                                 | Omitted siblings preserved                           |
+| Descendant of a merge branch (no annotation) | replace  | Strict again — merge does NOT propagate                            | Same as default                                      |
+| `@db.writeOnly` child of a replace branch    | kept     | May be left out, required too (server refuses if the row has none) | Omitted → stored value kept; `null` clears           |
+| Merge branch inside a replace branch         | merge    | Partial — but sent if required (the parent is strict)              | Omitted children kept; parent's own omitted → `null` |
+| `@db.json` field                             | replace  | Always strict — opaque blob, no partial decomposition              | Whole JSON value rewritten                           |
+| `'merge'` object NOT reached by its own path | inert    | Strict — a partial object is rejected, as on insert                | Written as part of the whole value                   |
 
 ```atscript
 interface User {
@@ -94,6 +97,8 @@ interface User {
     address: Address      // default replace — required required, optional nulled
 }
 ```
+
+**Write-only children** (docs: `/api/update-patch#write-only-fields`): a client never reads them, so a patch replacing the object around one keeps what it omits — the `@db.writeOnly` field, every field of an object sealed as a whole, and an omitted object that HOLDS one (its readable fields too). `null` for the field or the object clears. Same for `$update` / `$upsert` items of a keyed array — but a REQUIRED write-only field may be left out of `$update` items only (a `$upsert` item may be new). NOT for whole arrays, `@db.json` objects or `replaceOne` / `PUT`. `writeOnlyPaths(type)` (`@atscript/db/validator`) lists the paths.
 
 Examples (PATCH semantics):
 

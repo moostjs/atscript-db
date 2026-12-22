@@ -204,7 +204,7 @@ A [`decimal`](/api/tables#exact-numbers) is stored as a `Decimal128` and a [`lon
 - **Nested objects** follow the same rule at any depth: writes, patches, filters and reads. **Inside an array or a `@db.json` value**, a decimal or long is part of that value: it is stored and compared as the text you wrote.
 - **Aggregates.** `sum` and `avg` of a decimal or long run in `Decimal128`, so they are exact: a long `sum` never overflows to a double, and an `avg` of a long is a decimal. `min`, `max`, `first` and `last` read the stored value and order it by value. A `$having` comparand of such an alias is a `Decimal128`.
 - **Views** keep the `Decimal128` / Int64 values. A view field declared `number` over a decimal or long source reads a double.
-- **Indexes.** A unique index over an optional decimal or long field is partial on `$type: "number"`.
+- **Indexes.** A unique index over an optional decimal or long field covers the numbers only — see [Schema Sync Notes](#schema-sync-notes).
 - **`_id` cannot be a `long` or a `decimal`.** It must be a string, a number or `mongo.objectId`. Declare such a key as another `@meta.id` field next to `_id`; it gets a unique index, and `findById` resolves it.
 
 ## Primary Keys & \_id
@@ -243,11 +243,8 @@ The adapter uses an `__atscript_counters` collection for atomic sequence allocat
 - On `insertOne`, the counter is atomically incremented by 1 and the value is assigned.
 - On `insertMany`, the counter is incremented by the batch size to pre-allocate a range. Values are assigned in order.
 - The counter advances outside any transaction, like a SQL sequence: concurrent transactions inserting into the table never conflict on it, and a rollback leaves a gap. Inside a transaction, the first allocation for a table finds the highest existing value including the rows the transaction itself inserted.
+- When a counter does not exist yet, it starts from the highest value in the collection, also when several processes allocate at the same moment: no value is given twice.
 - If a document already has an explicit value for the field, that value is used as-is and no counter allocation occurs. Note: this does **not** advance the counter, so subsequent auto-incremented values may collide with manually provided ones. Pair with `@db.index.unique` to catch duplicates.
-
-::: warning
-Concurrent inserts under high contention could produce duplicate values in rare cases. For guaranteed uniqueness, combine `@db.default.increment` with `@db.index.unique`.
-:::
 
 ## Nested Objects
 
@@ -750,7 +747,7 @@ MongoDB uses **snapshot-based** schema sync (Path B — no column introspection)
 - **Indexes follow the fields' collation**. A plain or unique index over a `@db.column.collate 'nocase'` field is built with collation `{ locale: "en", strength: 2 }`, over a `'unicode'` field with `strength: 1` (`'unicode'` wins in a compound index) — the collation a read filtering on that field passes, so the read uses the index. A collated **unique** index enforces uniqueness under that collation: with `'nocase'`, `"Ann@x"` and `"ann@x"` conflict. In a compound index the one collation applies to every string field in it, so a byte-wise field in a unique index with a `'nocase'` field is compared case-insensitively too. Sync compares the existing index's collation and drops and recreates the index when it differs; an index that inherited the collection's default collation counts as byte-wise. Before replacing a unique index, sync checks the data against the new one: if existing documents would conflict, it keeps the current index and reports the duplicate key. Text and `2dsphere` indexes stay byte-wise.
 - Standard indexes use the `atscript__` prefix so sync only touches managed indexes
 - Atlas Search indexes are managed separately from standard MongoDB indexes
-- **Unique indexes over optional fields are partial.** A `@db.index.unique` that includes a field that can be absent or `null` — optional, `T | null`, or inside an optional or `| null` object — gets a `partialFilterExpression` restricting it to documents where the optional field is present — so many documents may lack the field while present values stay unique, matching SQL's `NULLS DISTINCT` behavior. Changing a field's optionality changes the filter, which drops and recreates the index on the next sync.
+- **Unique indexes over optional fields are partial.** A `@db.index.unique` that includes a field that can be absent or `null` — optional, `T | null`, or inside an optional or `| null` object — gets a `partialFilterExpression` restricting it to documents where the optional field is present — so many documents may lack the field while present values stay unique, matching SQL's `NULLS DISTINCT` behavior. The filter is a range every value of the field's type is in (`{ email: { $gte: "" } }`, `{ no: { $gte: -Infinity } }`), so a lookup by the field (`{ email: "a@b.c" }`, `$in`) reads the index. A field of a union type and a `mongo.objectId` inside an object use a `$type` list instead, which MongoDB does not match to a lookup; add a `@db.index.plain` on such a field when you filter by it. Changing a field's optionality changes the filter, which drops and recreates the index on the next sync.
 - **Derived columns store nothing.** A [`@db.column.derived`](/api/storage#derived-columns) field has no document key of its own: filters, sorts, projections, `$groupBy` and indexes address its source path (`payload.customer.id`, `@db.column` renames applied), reads copy the value as stored (no type guard — a value of another type written outside atscript-db passes through, a missing leaf reads as `null`), and sync never `$unset`s or backfills the source leaf; only the index over the source path is managed.
 
 See [Schema Sync](../sync/) for the full sync workflow.

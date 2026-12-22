@@ -42,7 +42,7 @@ The body is `{ query, input? }` instead of `{ ids, input? }` (see [Body envelope
 | `query` key   | Meaning                                                                                                                                           |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `q`           | The `GET /query` string — the filter plus `$search` / `$index` only. Parsed and gated as `/query`, but see [`$search` follows the read](#search). |
-| `exclude`     | Identifiers to leave out (any identification of the table), at most `maxIds`.                                                                     |
+| `exclude`     | Identifiers to leave out (any identification of the table), at most `maxIds`. A row without a value in the identifying field stays in.            |
 | `expectCount` | Fail with 409 `TARGET_CHANGED` when the query no longer matches exactly this many rows.                                                           |
 | `maxRows`     | A client-side cap. It never raises the action's `maxRows`.                                                                                        |
 | `dryRun`      | Count only: the answer is `{ matched }` and the handler does not run.                                                                             |

@@ -295,7 +295,7 @@ What it does, in order:
 
 1. `findOne(filter)` — read the current row (throws `DbError("NOT_FOUND")` if missing).
 2. Call `mutator(row)` to compute the patch.
-3. `updateOne({ ...filter, ...patch, $cas: { [versionColumn]: row[versionColumn] } })`.
+3. `updateOne({ ...primaryKeyOfRow, ...patch, $cas: { [versionColumn]: row[versionColumn] } })`. The row is addressed by its primary key, so the patch may change a unique field the filter names. On a table without a primary key the filter's own fields are sent instead, and the patch must not change them.
 4. On `matchedCount === 0`, retry from step 1 up to `maxAttempts` times.
 5. After `maxAttempts` consecutive conflicts, throw [`CasExhaustedError`](#casexhaustederror).
 

@@ -28,7 +28,8 @@ A field's condition is one value or an operator object. The operators are a clos
 - any other operator (`$all`, `$elemMatch`, `$type`, a `$not` inside a field's condition), also in `$having` and on the outer level of a [two-level aggregate](/api/aggregation);
 - a key without `$` in an operator object (`{ address: { city: "Oslo" } }`): filter inside an object by its [dot path](#nested-field-filters), `{ "address.city": "Oslo" }`;
 - a list as a comparand: `{ status: ["open", "done"] }`, `{ score: { $eq: [1, 2] } }` or a list inside `$in` (write `$in: ["open", "done"]` instead). A field whose own value is a list compared whole (a `db.geoPoint`, a tuple, a `@db.json` value) still takes a list after `$eq`, `$ne` or inside `$in` / `$nin`; an [array field](#array-fields) takes elements.
-- a `$in` / `$nin` operand that is not a list (`{ status: { $in: "open" } }`).
+- a `$in` / `$nin` operand that is not a list (`{ status: { $in: "open" } }`);
+- an `$and` / `$or` that is not a list of filter objects, or a `$not` that is not one. The `path` is the operator.
 
 ### Equality
 
@@ -145,7 +146,7 @@ Check whether a value belongs (or does not belong) to a set:
 // MongoDB: WHERE name matches /^Al/
 ```
 
-`$regex` is available on `string` fields and accepts a `RegExp` or `string`. On an **integer** field (`number.int` and its sizes, `number` + `@expect.int`, `@db.default.increment`) it matches the number's decimal text — `{ refNo: { $regex: "^29" } }` finds `29461277` — identically on every adapter (a full scan). Floats, decimals and timestamps are refused with `INVALID_QUERY`; filter them by range.
+`$regex` is available on `string` fields and accepts a `RegExp` or `string`. A `RegExp` may also stand as the bare value or under `$eq` (`{ name: /^Al/ }`), and under `$ne` for the negation; inside `$in` / `$nin` or as a range bound it is refused with `INVALID_QUERY`. The `g` and `y` flags are dropped. On an **integer** field (`number.int` and its sizes, `number` + `@expect.int`, `@db.default.increment`) it matches the number's decimal text — `{ refNo: { $regex: "^29" } }` finds `29461277` — identically on every adapter (a full scan). Floats, decimals and timestamps are refused with `INVALID_QUERY`; filter them by range.
 
 ### Existence
 
@@ -197,7 +198,7 @@ You can also filter for null directly:
 // WHERE assigneeId IS NULL
 ```
 
-The filter types admit this: the readable's flat and own-props shapes are wrapped in `NullableOptional`, so every optional property accepts `null` in bare, `$eq`, `$ne` and `$in` positions (`{ note: null }`, `{ note: { $ne: null } }` type-check; `null` on a required property does not). `$in: [null]` never matches on SQL adapters (`IN (NULL)`), use the bare form. Optional columns read back as `null` (SQL) or are absent (MongoDB) — compare with `== null`.
+The filter types admit this: the readable's flat and own-props shapes are wrapped in `NullableOptional`, so every optional property accepts `null` in bare, `$eq`, `$ne` and `$in` positions (`{ note: null }`, `{ note: { $ne: null } }` type-check; `null` on a required property does not). A `null` inside `$in` / `$nin` differs per engine, so do not put one there: on SQL adapters `$in: [null]` never matches (`IN (NULL)`) and a `$nin` list holding `null` matches no row at all (`NOT IN (1, NULL)`), while MongoDB and memory compare the `null`. Use the bare form, and `{ $nin: [1], $ne: null }` for "neither 1 nor null". Optional columns read back as `null` (SQL) or are absent (MongoDB) — compare with `== null`.
 
 ### Array Fields {#array-fields}
 
@@ -251,15 +252,17 @@ await tasks.findMany({ filter: { priority: { $gte: "high" } } });
 | an integer field (below)                    | a whole number or an integer string (`5`, `"5"`) — not `5.5`. Timestamps are epoch milliseconds, not ISO date strings |
 | `decimal`                                   | a number or a numeric string (`"12.50"`)                                                                              |
 | `long`                                      | a safe-integer number, a bigint, or integer text within the signed 64-bit range (`5`, `"9223372036854775807"`)        |
-| `boolean`                                   | `true` / `false`, `0` / `1`                                                                                           |
-| `string`, every `string.*`, string literals | a string, number or boolean                                                                                           |
+| `boolean`                                   | `true` / `false`, or `0` / `1`, compared as `false` / `true`                                                          |
+| `string`, every `string.*`, string literals | a string, or a number, bigint or boolean, compared as its text                                                        |
 | a union (`number \| boolean`)               | what any member accepts                                                                                               |
 | an array (`string[]`, MongoDB and memory)   | its element type ([Array Fields](#array-fields))                                                                      |
 
 - **Integer fields** are `number.int` and its sizes, `number.timestamp`, a `number` with `@expect.int`, `@db.default.increment` or `@db.default.now`, and a view's `@db.agg.count` / `@db.agg.countDistinct` column.
 - **Typed filters take a `decimal` or `long` as text** — its JS type: both are `string` in TypeScript, so the types cannot single out a long or decimal field to widen it. The number and bigint forms in the table are what the runtime accepts from untyped callers (URL queries, JSON bodies).
 - **Non-finite numbers are rejected**: `NaN`, `Infinity` and `-Infinity` — bare or inside `$in` / `$nin` — fail with `expected a number, got NaN` on `number` and `decimal` fields. A numeric string such as `"Infinity"` is rejected too, and so is numeric text no JS number holds (`"1e400"`) on a `number` field.
-- **Always accepted:** `null` (`{ f: null }`, `{ f: { $ne: null } }`) and class instances such as `Date` or a MongoDB `ObjectId`.
+- **Always accepted:** `null` (`{ f: null }`, `{ f: { $ne: null } }`) and a class instance such as a MongoDB `ObjectId`.
+- **A `Date` stands for its epoch milliseconds** on a field that holds numbers (`{ createdAt: { $gte: new Date("2026-01-01") } }`). Any other field refuses it, and so is an invalid `Date` refused.
+- **A number on a `string` field is its text**: `{ code: 123 }` matches `"123"`, on every adapter. The number has no memory of how it was written: `1.0` is `"1"`, so give such a code as a string.
 - **Never checked:** `@db.json` fields and their contents, nested-object parents, `db.geoPoint` and `$exists` (a boolean, see [Existence](#existence)). A `@db.json` array, and an array inside a `@db.json` object, still follow the [array-field rules](#array-fields).
 - **Literal unions are checked by their primitive type**, not by membership: `{ status: "unknown" }` on `'open' | 'closed'` is valid and matches nothing.
 - **`$regex`** (and a bare `RegExp` value) needs a field that holds strings — or an integer field, which matches the number's decimal text — and a string or `RegExp` pattern. A float, decimal, long or timestamp field is refused.
@@ -302,7 +305,7 @@ Use `$and` when you need multiple conditions on the same field, or just prefer b
 }
 ```
 
-On the SQL adapters an `$or` whose branches include several equalities on one field (`{ id: 1 }`, `{ id: { $eq: 2 } }`, `{ id: { $in: [3, 4] } }`) is rendered as one `IN (…)` — same rows, but a per-row key filter over a large batch stays within SQLite's expression-depth limit. Composite branches (`{ a: 1, b: 2 }`) keep their `OR`: for a large batch of composite keys, chunk the filter yourself.
+On the SQL adapters an `$or` whose branches include several equalities on one field (`{ id: 1 }`, `{ id: { $eq: 2 } }`, `{ id: { $in: [3, 4] } }`) is rendered as one `IN (…)` — same rows, but a per-row key filter over a large batch stays within SQLite's expression-depth limit. Composite branches (`{ a: 1, b: 2 }`) keep their `OR`, grouped so that any number of them stays within that limit; the number of values in one statement is still limited by the database (32,766 on SQLite, 65,535 on PostgreSQL and MySQL).
 
 ### NOT
 
@@ -608,6 +611,8 @@ controls: {
 }
 ```
 
+Both are integers from 0; anything else is refused with `INVALID_QUERY`. `$limit: 0` returns no rows.
+
 ### Field Selection
 
 Include specific fields using array form:
@@ -623,6 +628,8 @@ Or exclude fields with an object where `0` means exclude:
 ```typescript
 controls: { $select: { password: 0, internalNotes: 0 } }
 ```
+
+A field inside an array, or on a relational adapter inside a `@db.json` column, cannot be left out on its own. When the value holds a sealed field (`@db.writeOnly`, `@db.encrypted`), excluding a field inside it (`{ "items.key": 0 }`) leaves out the whole column, on every adapter and in `$with` too.
 
 When selecting a nested object parent, all its child fields are included:
 

@@ -14,7 +14,7 @@ The MySQL adapter (`@atscript/db-mysql`) connects your `.as` models to MySQL and
 pnpm add @atscript/db-mysql mysql2
 ```
 
-`mysql2` is an optional peer dependency. The adapter dynamically imports it when the driver is first used.
+`mysql2` 3.25 or later is an optional peer dependency. The adapter dynamically imports it when the driver is first used.
 
 ## Setup
 
@@ -516,6 +516,10 @@ UPDATE `tickets` SET … WHERE `key` IN (SELECT * FROM (SELECT DISTINCT `key` FR
 which MySQL materializes first. The rewrite needs a primary key; a table without one fails with `REL_FILTER_NOT_SUPPORTED` — `MySQL cannot update or delete "<table>" by a relational predicate that reads the table itself without a primary key`. Reads are never rewritten.
 
 **Indexes.** InnoDB creates an index for every foreign-key constraint, so the foreign-key columns that schema sync constrains — on the `@db.rel.from` side and in `@db.rel.via` junctions — are already indexed. Index them yourself only when the constraint is not managed by schema sync.
+
+## Refused values {#refused-values}
+
+A value of the request that MySQL refuses is `DbError("INVALID_QUERY")` (HTTP 400) with MySQL's message, on reads and writes alike: a number outside its column's range (errno 1264, 1690), text longer than its column (1406) and a `$regex` pattern MySQL cannot compile.
 
 ## Conflict-ignoring inserts {#insert-ignore}
 

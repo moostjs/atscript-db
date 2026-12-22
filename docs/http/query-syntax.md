@@ -59,7 +59,7 @@ curl "http://localhost:3000/todos/query?role{Admin,Editor}"      # IN
 curl "http://localhost:3000/todos/query?status!{Draft,Deleted}"  # NOT IN
 ```
 
-The IN operator matches records where the field equals any value in the comma-separated list.
+The IN operator matches records where the field equals any value in the comma-separated list. An item may hold spaces (`city{New York,Rome}`); quote one that holds a comma (`city{'Washington, D.C.',Rome}`).
 
 An **empty** set follows the usual semantics: `f{}` matches nothing, `f!{}` excludes nothing (matches every row), and `!(f{})` matches every row. The same holds on every adapter.
 
@@ -244,6 +244,8 @@ For `GET /query` — use `$limit` and `$skip`:
 curl "http://localhost:3000/todos/query?\$limit=20&\$skip=40"
 ```
 
+`$limit=0` returns no rows; without `$limit` at most 1000 come back. An empty `$limit=` or `$skip=` counts as absent, inside `$with` too. A count past 2<sup>53</sup> − 1 is a `400`.
+
 ### Page Pagination ($page, $size)
 
 For `GET /pages` — use `$page` and `$size`:
@@ -377,11 +379,11 @@ The server then checks every value against the field's type (see [Value Types](/
 }
 ```
 
-- A quoted number on a number field (`priority='3'`) is a number filter on every adapter, and an unquoted one on a string field (`code=123`) is accepted.
+- A quoted number on a number field (`priority='3'`) is a number filter on every adapter, and an unquoted one on a string field (`code=123`) is its text. Quote a code whose digits a number does not keep (`version='1.0'`, which unquoted is the number 1).
 - `decimal` and `long` fields take numbers bare or quoted (`price>'12.50'`, `big=9223372036854775807`) and compare them by value — see [Exact numbers](/api/tables#exact-numbers). A long takes whole numbers within the 64-bit range only: `big=1.5` is a 400.
 - Timestamps (`number.timestamp`) take epoch milliseconds: `createdAt>=1767225600000`. An ISO date (`createdAt>='2026-01-01'`) is a 400.
 - Integer fields (`number.int`, timestamps, auto-increment ids, a view's count column) take whole numbers: `qty>5.5` is a 400.
-- Boolean fields take `true`, `false`, `0` or `1`.
+- Boolean fields take `true`, `false`, `0` (false) or `1` (true).
 
 ## Comprehensive Examples
 

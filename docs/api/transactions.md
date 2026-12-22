@@ -76,6 +76,21 @@ await adapter.withTransaction(async () => {
 
 This means library code can safely call `withTransaction()` without worrying about whether the caller has already started one. If a transaction is active, the inner call joins it; otherwise, a new one begins. A nested call that passes `isolation` checks the level of the transaction it joins; `join: 'same'` makes that check exact. See [Isolation level](#isolation).
 
+## Await Everything Inside the Callback {#await}
+
+The transaction commits or rolls back when the callback settles. Work the callback started without awaiting it (a fire-and-forget insert, a timer or a poller) is not part of the transaction from then on: its later statements run on their own, outside any transaction, and a rollback does not undo them.
+
+```typescript
+await adapter.withTransaction(async () => {
+  await orders.insertOne(order);
+  setTimeout(() => void audit.insertOne(entry), 1000); // written on its own, later
+});
+```
+
+`await` every write that must commit or roll back with the rest. A statement that is still running at the end of the callback may or may not be covered. A nested `withTransaction` that is not awaited and outlives the outer one goes on without a transaction: each of its statements commits on its own, and its error rolls nothing back.
+
+Do not await such leftover work inside another transaction either. It is not part of that transaction, so on SQLite, which has one connection, it waits for the transaction that is waiting for it, until [`transactionWaitTimeoutMs`](/adapters/sqlite#concurrency-and-transactions) ends it (no limit by default).
+
 ## Deep Operations Are Transactional
 
 All deep operations automatically wrap themselves in a transaction. You don't need explicit `withTransaction()` for:

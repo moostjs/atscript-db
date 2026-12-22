@@ -917,7 +917,7 @@ export class AdminController {
 
 1. **Type narrowing** — `disabled`'s row argument is `Pick<FlatOf<TRow>, R[number]>[]`. Reading a field not listed in `requiredFields` is a TS error.
 2. **`@DbActionRow*` projection widening** — the row(s) injected into the handler include `requiredFields` (in addition to identifier-shape + `preferredId` fields). Other columns are absent.
-3. **`$actions=true` augmentation** — when a read endpoint is asked to compute `$actions`, the server widens `$select` to include all `requiredFields` across the controller's row/rows-level actions, runs the predicates, then strips fields the caller didn't request. See [`$actions=true`](#actions-augmentation).
+3. **`$actions=true` augmentation** — when a read endpoint is asked to compute `$actions`, the server widens `$select` to include all `requiredFields` across the controller's row/rows-level actions, runs the predicates, then strips fields the caller didn't request — a nested one (`address.city`) by its path. See [`$actions=true`](#actions-augmentation).
 
 ```typescript
 @DbAction<typeof Order, ["status", "tenantId"]>("ship", {

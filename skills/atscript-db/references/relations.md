@@ -17,7 +17,7 @@ interface Task {
 }
 ```
 
-Target must be a chain ref to a `@meta.id` field or a field marked `@db.index.unique`. Optional FKs use `?` — or `ownerId: User.id | null` (same optional FK, always present in the row type). Only `<chain ref> | null` is accepted: `User.id | string` is the "requires a chain reference" error.
+Target must be a chain ref to a `@meta.id` field or a field marked `@db.index.unique`. Optional FKs use `?` — or `ownerId: User.id | null` (same optional FK, always present in the row type). Only `<chain ref> | null` is accepted: `User.id | string` is the "requires a chain reference" error. Placement on a `@db.table`: top level or inside a plain nested object at any depth (checked, required and cascaded by path; `setNull` / `setDefault` write that field only); inside an array item or a `@db.json` field = compile error. An FK that gets there through a named interface (`lines?: Line[]`) or a nested `annotate` entry is not registered as a constraint (no check, cascade or DDL) — a picker marker in `/meta` only.
 
 ## Navigation annotations
 
@@ -70,16 +70,18 @@ reporter: User
 
 `@db.rel.onDelete` / `@db.rel.onUpdate` accept:
 
-| Action         | Effect                                   |
-| -------------- | ---------------------------------------- |
-| `'cascade'`    | Propagate delete/update to children.     |
-| `'restrict'`   | Reject if children exist.                |
-| `'noAction'`   | DB default.                              |
-| `'setNull'`    | Set FK to NULL (field must be optional). |
-| `'setDefault'` | Set FK to its `@db.default` value.       |
+| Action         | Effect                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------- |
+| `'cascade'`    | Propagate delete/update to children.                                                        |
+| `'restrict'`   | Reject if children exist.                                                                   |
+| `'noAction'`   | DB default.                                                                                 |
+| `'setNull'`    | Set FK to NULL (every field of the key must accept it: `?` or `\| null`, else build error). |
+| `'setDefault'` | Set FK to its `@db.default` value.                                                          |
 
 - Adapters with `supportsNativeForeignKeys(): true` push this to the DB.
-- Others emulate via `ApplicationIntegrity`: reads the matching parents, counts children (restrict) / cascades / nulls inside the same transaction, then deletes them — by the filter again, or, when the filter / row scope holds a `$some` / `$none`, EXACTLY those parents by primary key (a `$some` over a cascaded child relation still deletes the parent; no PK → `REL_FILTER_NOT_SUPPORTED`).
+- Others emulate via `ApplicationIntegrity`: reads the matching parents, counts children (restrict) / cascades / nulls / sets the literal `@db.default` (refused with `CONFLICT` when that default is missing or being deleted) inside the same transaction, then deletes them — by the filter again, or, when the filter / row scope holds a `$some` / `$none`, EXACTLY those parents by primary key (a `$some` over a cascaded child relation still deletes the parent; no PK → `REL_FILTER_NOT_SUPPORTED`). `onUpdate` is NOT emulated: changing a referenced unique non-PK field leaves the children — update them yourself.
+- These writes ignore `@db.writable.create`: a create-only FK is cleared too.
+- A required FK missing from an insert / replace (no nested object, default, guard or parent supplied it) → the ordinary required-field `ValidatorError` at the FK, before any write; `validateRows` reports it. The client's insert check still accepts it.
 
 ### `@db.rel.store` — navigation without FKs
 
@@ -106,7 +108,7 @@ await tasks.findMany({
 });
 ```
 
-Dotted names nest: `$with: ["tasks.assignee"]` = `tasks` with `$with: [{ name: "assignee" }]`; the entry's own `filter` / `controls` apply at the LAST level; entries for the same relation merge (first entry's filter/controls win, nested lists concatenate); string shorthand works (`$with: ["tasks"]`). moost-db rewrites `?$with=a.b` into the nested form right after parsing, so checks, seals and row scopes run per level and an unknown segment answers `Unknown relation "b"`.
+Dotted names nest: `$with: ["tasks.assignee"]` = `tasks` with `$with: [{ name: "assignee" }]`; the entry's own `filter` / `controls` apply at the LAST level; entries for the same relation merge (first entry's filter/controls win, nested lists concatenate); string shorthand works (`$with: ["tasks"]`). moost-db rewrites `?$with=a.b` into the nested form right after parsing, so checks, seals and row scopes run per level and an unknown segment answers `Unknown relation "b"`. HTTP requests nest at most 4 levels (dotted = nested; `WITH_CLIENT_MAX_DEPTH` from `@atscript/moost-db`, 400 `INVALID_QUERY`); server-side reads have no limit.
 
 Adapters with `supportsNativeRelations(): true` can implement JOIN/`$lookup`-based loading; the default is an application-level batch-loader that fires one query per relation, independent of result-set size. Adapters with `supportsWithInRead(): true` get the whole `$with` tree in the root read and return the related rows in it → [creating-adapters.md](creating-adapters.md). On them: `$skip` / `$limit` inside `$with` (any depth) → `NOT_SUPPORTED` 400; a related table on another store → `NOT_SUPPORTED`; `@db.rel.via` / a nav named like a stored column → table unusable; `table.loadRelations()` → `NOT_SUPPORTED`.
 

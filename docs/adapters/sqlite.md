@@ -278,6 +278,8 @@ export interface Document {
 
 Reads accept both forms, a Float32 `BLOB` and JSON text, through the table, a view over the vector and the HTTP API alike, and rows of either form are searched and indexed. A write of the whole vector stores it as Float32. An [array patch operator](/api/update-patch#read-modify-write) on the vector stores the result as JSON text.
 
+Schema sync rebuilds the `vec0` table from the stored vectors when the index's dimensions, similarity or [pre-filter fields](/search/vector-search#pre-filtering) change. A stored vector of another length than the new `dimensions` cannot be indexed: sync logs a warning with their number, and searches leave those rows out until you write them again.
+
 **DO / DON'T**
 
 - **Do expect float32 precision.** A Float32 vector reads back as the nearest float32 number, so a stored `0.1` reads as `0.10000000149011612`. Compare a read vector with the written one using a tolerance, not exact equality.
@@ -300,6 +302,8 @@ const results = await documents.vectorSearch(queryEmbedding, {
 
 Each row carries `$score` (higher = closer). See [Result fields](/search/vector-search#result-fields).
 
+A `@db.search.filter` field that is a string, a `long` or a boolean is a partition key of the `vec0` table: an equality on it narrows the search itself. Every other condition, one on a `number` filter field (`number.int` too) included, applies to the rows the search found. One search reads at most 4096 rows: a larger `$skip + $limit` is refused with `INVALID_QUERY`.
+
 ::: tip
 `sqlite-vec` is a native module — make sure your build target matches the platform you deploy to.
 :::
@@ -316,7 +320,7 @@ Registration goes through the driver's optional `registerFunction(name, fn, opts
 
 ### Filters
 
-All standard filter operators are supported (`$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$and`, `$or`, `$not`). Regex patterns are converted to SQL `LIKE` expressions:
+All standard filter operators are supported (`$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$and`, `$or`, `$not`). SQLite has no regex engine, so `$regex` patterns are converted to SQL `LIKE` expressions, which **ignore the case of ASCII letters** whatever the flags:
 
 | Regex Pattern | SQL LIKE | Matches           |
 | ------------- | -------- | ----------------- |
@@ -333,6 +337,8 @@ await users.findMany({
 });
 // -> WHERE name LIKE 'Ali%'
 ```
+
+Anchors, `.`, `.*` and escaped literals convert. Anything else (a character class, an alternation, `\d`, another quantifier) is refused with `INVALID_QUERY` (HTTP 400): the filter never matches something other than what the pattern says.
 
 ### Relational predicates {#relational-predicates}
 

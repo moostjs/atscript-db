@@ -223,6 +223,8 @@ export interface User {
 
 An ignored field may have any type — an object, a `@db.table` interface, an array of one. It is one value with no column: annotations inside its type are inert (no column, index or relation comes from them), and no query control can address a path below it (`INVALID_QUERY`).
 
+A write may name an ignored field, at any depth — inside a nested object, a `@db.json` value or an array item too. It is validated, then dropped before anything reaches the database, field operators (`$inc`, …) included. A patch that names nothing else is an empty patch.
+
 An ignored field cannot also be a primary key — `@db.ignore` and `@meta.id` on the same field is an error.
 
 ## Preferred Identifier

@@ -149,7 +149,7 @@ await projectTable.findMany({
 // = owner, and tasks (done = false) with their assignee
 ```
 
-There is no hard limit on nesting depth for reads. Each level of nesting adds one or more batched queries, so keep depth reasonable for performance. (Nested **writes** are a separate concern — see [Deep Operations § Depth Control](./deep-operations#depth-control).)
+There is no hard limit on nesting depth for server-side reads; an HTTP request nests `$with` [at most 4 levels](/http/advanced#nested-relations). Each level of nesting adds one or more batched queries, so keep depth reasonable for performance. (Nested **writes** are a separate concern — see [Deep Operations § Depth Control](./deep-operations#depth-control).)
 
 ## Per-Relation Controls
 
@@ -209,7 +209,7 @@ const tasks = await taskTable.findMany({
 Primary key and foreign key fields used for joining are always included in the query, even if not listed in `$select`. They are needed internally to match related records to their parents. In the example above, `id` appears in the result even though only `name` was selected.
 :::
 
-The relation's `$select` takes every projection form — an array, an inclusion map (`{ name: 1 }`) or an exclusion map (`{ secret: 0 }`); an exclusion never drops a join key.
+The relation's `$select` takes every projection form — an array, an inclusion map (`{ name: 1 }`) or an exclusion map (`{ secret: 0 }`); the field a relation is joined by cannot be excluded (`INVALID_QUERY`, HTTP 400, with the path `author.id`).
 
 The parent's own `$select` does not have to list the key a relation joins on either: the key — a TO relation's foreign key, the primary key a FROM / VIA relation is looked up by — is read for the join and removed from the returned rows again.
 

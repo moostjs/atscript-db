@@ -42,6 +42,8 @@ Field operations let you atomically increment, decrement, or multiply numeric fi
 | `$dec`   | Subtract a number from the field | `SET col = col - ?` | `$inc` (negative) |
 | `$mul`   | Multiply the field by a number   | `SET col = col * ?` | `$mul`            |
 
+A `null` counts as `0`: `$inc(1)` on a field that holds `null` stores `1`, `$mul` stores `0`.
+
 All operations are **atomic** — they execute as a single database operation, safe for concurrent use.
 
 ### Usage
@@ -180,6 +182,7 @@ Nested objects stored on a record (not navigation properties) use a strategy-bas
 - **Default = replace = strict.** Every branch is treated as replace unless explicitly annotated otherwise. The validator requires every **required** child to be present on a replace branch — partial sub-shapes that omit required fields are rejected with a 400 to keep the database constraint and the API contract aligned.
 - **`@db.patch.strategy 'merge'` is a one-level opt-in.** It applies only to the level it's annotated on; descendants revert to default replace unless they too carry the annotation. Merge does not propagate.
 - **Optional children of a replace branch are null-filled when omitted.** That's what distinguishes replace from merge — replace clears unspecified optional sub-fields, merge preserves them.
+- **Write-only children are kept when omitted.** A patch that leaves out a `@db.writeOnly` child does not clear it — see [Write-Only Fields in a Replaced Object](#write-only-fields).
 - **Merge stays merge.** A merge-strategy object inside a replaced one still keeps the children the patch leaves out — see [Merge Inside a Replaced Object](#merge-inside-a-replaced-object).
 - **`@db.json` is always strict** — the column is an opaque blob; partial sub-shapes can't be decomposed.
 - **Merge applies only where a patch reaches the object by its own path** — not inside an array element, a JSON or encrypted field, a union member or a tuple element. See [Where Merge Applies](#where-merge-applies).
@@ -225,6 +228,34 @@ address: { ... }
 ```
 
 [Field operations](#field-ops) (`$inc`, `$dec`, `$mul`) are **not allowed** inside replace-strategy objects — the validator will reject them. Use `@db.patch.strategy 'merge'` if you need atomic operations on nested fields, or to preserve omitted siblings.
+
+### Write-Only Fields in a Replaced Object {#write-only-fields}
+
+A client never reads a [`@db.writeOnly`](/http/crud#write-only) field back, so it cannot send it along with the rest of the object. A patch that replaces the object and leaves the field out keeps the stored value:
+
+```atscript
+smtp?: {
+    host: string
+    port?: number
+    @db.writeOnly
+    @db.encrypted
+    password: string
+}
+```
+
+```typescript
+// Current: { smtp: { host: 'a.example', port: 25, password: '…' } }
+
+await table.updateOne({ id: 1, smtp: { host: "b.example" } });
+// Result: { smtp: { host: 'b.example', port: null, password: '…' } }
+// port is cleared (smtp is replaced), password is kept
+```
+
+- **Send `null` to clear it**: `smtp: { host: "b.example", password: null }` for an optional field, or `smtp: null` for the whole object.
+- **The rule covers what a write-only field is part of.** Inside an object that is write-only as a whole, every omitted field is kept. An omitted object that holds a write-only field is kept too, with its other fields: send `null` to clear it.
+- **A required write-only field may be left out** when the row has a value for it. When it has none (the object is being set for the first time), the patch is refused like any patch that misses a required field. The client's own check accepts the omission, because the client cannot know.
+- **Items of a keyed array** follow the same rule: `$update` and `$upsert` keep the write-only fields an item leaves out of the element it matches. A **required** one may be left out of a `$update` item only: a `$upsert` item may be a new element, so it must carry it. An array sent whole (`$replace`, or a plain array) is written as sent, and so is a `@db.json` object.
+- It holds in `updateOne`, `bulkUpdate`, `updateMany` and the HTTP `PATCH` endpoints. A replace (`replaceOne`, HTTP `PUT`) writes the row as sent.
 
 ### Merge Strategy
 
@@ -463,7 +494,7 @@ await table.updateOne({
 
 `$insert` skips an item whose key is already stored — it never adds a second element with the same key. `$upsert` changes the stored element in place and appends an item with a new key.
 
-Under replace strategy, `$update` and `$upsert` replace the **entire** matched element — every required field must be present, and an optional field the item leaves out is removed from the element. A `$update` item whose key matches no element changes nothing, and items that name the same key apply in order.
+Under replace strategy, `$update` and `$upsert` replace the **entire** matched element — every required field must be present, and an optional field the item leaves out is removed from the element ([write-only fields](#write-only-fields) are kept). A `$update` item whose key matches no element changes nothing, and items that name the same key apply in order.
 
 ### Operations with Merge Strategy
 

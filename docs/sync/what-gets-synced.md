@@ -46,6 +46,8 @@ Sync will execute `ALTER TABLE old_users RENAME TO app_users` rather than destro
 
 ::: tip
 Keep `@db.table.renamed` in your `.as` file until the rename has been deployed to all environments (dev, staging, production). Once every environment has the new name, you can safely remove the annotation.
+
+A new table may take the old name only in a later sync: declared together with the rename, the run is refused.
 :::
 
 ### Drop
@@ -204,21 +206,31 @@ member, or the column order changed — the index is dropped and recreated to
 match the model. Renaming the index (changing the annotation argument) also
 drops the old index and creates the new one.
 
+### Physical Names {#index-names}
+
+The physical name of a managed index is `atscript__<type>__<name>` on MySQL and
+MongoDB, where index names belong to a table. On SQLite and PostgreSQL they are
+shared by the whole database or schema, so the name holds the table too:
+`atscript__<type>__<table>__<name>`, at most 63 bytes. A longer name is cut and
+ends in a short hash of the whole name. When a table is
+renamed, PostgreSQL renames its indexes in place, without a rebuild, so foreign
+keys that rely on a unique index stay valid. SQLite rebuilds them.
+
 ### Reported Index Work
 
 Index work on a table that already exists is part of the
 entry. It sets the status to `alter`, lists `entry.indexChanges`
-(`{ name, action: 'add' | 'drop' | 'rebuild' }`) and prints one line per index:
+(`{ name, action: 'add' | 'drop' | 'rebuild' | 'rename' }`) and prints one line per index:
 
 ```
   ~ articles — alter
-      + index atscript__plain__by_rank — add
-      - index atscript__plain__by_title — drop
-      ~ index atscript__plain__by_team_rank — rebuild
+      + index atscript__plain__articles__by_rank — add
+      - index atscript__plain__articles__by_title — drop
+      ~ index atscript__plain__articles__by_team_rank — rebuild
 ```
 
 The run prints the same lines in applied wording (`added` / `dropped` /
-`rebuilt`). The plan reads the live table as it is before the run's column
+`rebuilt` / `renamed`). The plan reads the live table as it is before the run's column
 changes. The plan predicts no index work for a table the run creates,
 recreates (the recreate rebuilds every index) or renames, and the run does
 not list the indexes of such a table either.

@@ -120,13 +120,14 @@ const hits = await docs.vectorSearch(queryVec, {
 - Each `@db.search.vector` field gets a vec0 shadow virtual table named `<table>__vec__<indexName>` (where `indexName` defaults to the field name).
 - Three AFTER triggers on the main table keep the shadow in lockstep: `__ai` (insert), `__au` (update — delete-then-insert; vec0 has no upsert), `__ad` (delete). Sync is transactional with the parent write.
 - Shadow-table DDL is atomic, FTS5 and vec0 alike: create (table + 3 triggers + rebuild/seed), rebuild (drop + create — failure keeps the old index) and drop (triggers + table) run as ONE unit — own `BEGIN IMMEDIATE` (waits `busy_timeout` for the write lock) when no tx is open, a `SAVEPOINT` when nested (`recreateTable`, caller's tx). Failure → nothing left half-built, the table's sync `error` entry, next run retries; `SQLITE_BUSY` → retryable `LOCK_TIMEOUT`.
+- Changed dimensions / similarity / `@db.search.filter` fields → sync rebuilds the vec0 table from the stored vectors; stored vectors of another length are left out (warning with the count) until rewritten.
 - `similarity` maps to vec0 `distance_metric`: `cosine → cosine`, `euclidean → l2`, `dotProduct → cosine` (sqlite-vec has no native dot product — normalize vectors and use cosine).
 
 ### Search semantics
 
 - `vectorSearch(vec, query?, indexName?)` and `vectorSearchWithCount(...)` implement KNN against the vec0 shadow, joined back to the main table on `rowid`.
-- vec0 KNN always needs a `k`. The adapter computes `k = (limit + skip) × overfetch` where `overfetch = 4` when residual filters or a threshold are present (otherwise `1`). The trailing `LIMIT $limit OFFSET $skip` is applied after post-filtering.
-- **Partition push-down**: top-level equality filters on fields declared `@db.search.filter '<indexName>'` are emitted inside the vec0 `WHERE` (`partition key` columns in the vec0 DDL). Non-partition filters and operator nodes (`$or`, `$gt`, …) become outer residual filters on the joined main row.
+- vec0 KNN always needs a `k`. The adapter computes `k = (limit + skip) × overfetch` where `overfetch = 4` when residual filters or a threshold are present (otherwise `1`), at most 4096 (`$skip + $limit` > 4096 → `DbError("INVALID_QUERY")`). `$limit: 0` → no rows, the count is still computed. The trailing `LIMIT $limit OFFSET $skip` is applied after post-filtering.
+- **Partition push-down**: top-level equality filters on fields declared `@db.search.filter '<indexName>'` are emitted inside the vec0 `WHERE` (`partition key` columns in the vec0 DDL: string, `long` and boolean fields; a `number` field, `number.int` included, is a residual filter). Non-partition filters and operator nodes (`$or`, `$gt`, …) become outer residual filters on the joined main row.
 - **Threshold**: `controls.$threshold` overrides `@db.search.vector.threshold`; it is a minimum `$score`: cosine (and dotProduct, which runs as cosine) `distance <= 2*(1 − s)`; l2 `distance <= 1/s − 1`, `s <= 0` = no cap.
 - Without `{ vector: true }`: `typeMapper` falls back to JSON `TEXT`, no vec0 table is created, and `vectorSearch` throws `Vector search requires the sqlite-vec extension`.
 - Result rows carry `$score` (`1 − d/2` cosine / `1/(1+d)` l2), kept under any `$select` → [crud.md § Search](crud.md#search). `count` returned by `vectorSearchWithCount` is approximate when residual filters or threshold trim heavily — same caveat as pgvector.
@@ -138,14 +139,14 @@ Partition-key columns are emitted unquoted in the `vec0` DDL (the extension's pa
 
 ## `$regex` translation
 
-SQLite has no native regex operator. The dialect translates a restricted regex subset to `LIKE … ESCAPE '\'` and **throws** on anything outside that subset (silent fallbacks would corrupt pagination / sort / aggregation pushdown).
+SQLite has no native regex operator. The dialect translates a restricted regex subset to `LIKE … ESCAPE '\'` and throws `DbError("INVALID_QUERY")` (400) on anything outside that subset (silent fallbacks would corrupt pagination / sort / aggregation pushdown).
 
 Supported:
 
 - anchors `^` (start) and `$` (end) — only at the very ends of the pattern
 - `.` (any single char) and `.*` (any run)
 - escaped literals: `\.`, `\^`, `\$`, `\(`, `\)`, `\[`, `\]`, `\{`, `\}`, `\|`, `\/`, `\+`, `\*`, `\?`, `\-`, `\\`
-- the `i` flag → `COLLATE NOCASE` (ASCII-only case-insensitivity)
+- the `i` flag — accepted; `LIKE` ignores the case of ASCII letters with or without it
 
 Throws (`Unsupported regex …`):
 

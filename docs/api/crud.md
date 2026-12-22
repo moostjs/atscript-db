@@ -34,7 +34,7 @@ const result = await users.insertOne({
 
 Fields with `@db.default.*` annotations (`@db.default.increment`, `@db.default.uuid`, `@db.default.now`, or `@db.default 'value'`) are applied automatically — you can omit them from the input. An `undefined` value counts as omitted; `null` is an explicit NULL — see [Defaults](/api/defaults#how-defaults-interact-with-inserts).
 
-Write payloads are typed as `DbInsert<Row>` (insert: every key optional), `DbPatch<Row>` (update: every key optional, plus [field operators](/api/update-patch#typed-operators) and `$cas`) and `DbRow<Row>` (replace: required keys stay required, plus `$cas`); all accept `null` on optional columns. A value of an interface type fits them — the generated model type or your own `interface Product`. An untyped table takes any object. `DbInsert` makes every field optional, so it does not catch a missing required field or a field the server sets (a `@db.default.increment` key, a timestamp stamp) — validation at insert does. Defaults are applied before validation: static `@db.default 'x'` values are filled on every adapter, function defaults (`now` / `uuid` / `increment`) only when the adapter does not generate them natively. To see or enrich the defaulted, validated rows before they are written, pass a [write guard](#write-guards).
+Write payloads are typed as `DbInsert<Row>` (insert: every key optional), `DbPatch<Row>` (update: every key optional, plus [field operators](/api/update-patch#typed-operators) and `$cas`) and `DbRow<Row>` (replace: required keys stay required, plus `$cas`); all accept `null` on optional columns. A value of an interface type fits them — the generated model type or your own `interface Product`. An untyped table takes any object. On a table, rows given through a [navigation property](/relations/deep-operations) — on an insert, a replace or in a patch's relation operators (`$insert`, `$upsert`, …), at every depth — take the insert payload of their own table, so the key, foreign key and version the server fills can be left out; a replace may also leave out the table's own [version column](/api/versioning). When you name such a payload yourself, pass the type's navigation map: `DbInsert<Order, NavPropsOf<typeof Order>>`, for a patch `DbPatch<Order, NavPropsOf<typeof Order>>`, and for a replace `DbRow<Order, NavPropsOf<typeof Order>, VersionKeyOf<typeof Order>>` (all exported from `@atscript/db`). `DbInsert` makes every field optional, so it does not catch a missing required field or a field the server sets (a `@db.default.increment` key, a timestamp stamp) — validation at insert does. Defaults are applied before validation: static `@db.default 'x'` values are filled on every adapter, function defaults (`now` / `uuid` / `increment`) only when the adapter does not generate them natively. To see or enrich the defaulted, validated rows before they are written, pass a [write guard](#write-guards).
 
 ::: info `insertedId` typing
 `insertedId` is typed as `unknown` (the PK type isn't always inferable — UUID, ObjectId, composite, etc.). Cast it to your PK type when you need a typed value: `result.insertedId as number`, or `as { orderId: number; productId: number }` for a [composite key](#insert-composite-id).
@@ -552,7 +552,7 @@ Tables automatically validate data on every write operation using constraints fr
 
 | Purpose         | Used by                                    | Behavior                                                                                          |
 | --------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| `'insert'`      | `insertOne`, `insertMany`                  | PK, defaulted, and FK fields become optional                                                      |
+| `'insert'`      | `insertOne`, `insertMany`                  | PK, defaulted, and FK fields become optional (a required FK is checked on the final row)          |
 | `'bulkUpdate'`  | `updateOne`, `bulkUpdate`, `updateMany`    | Top level is partial; merge-strategy objects partial, replace-strategy objects require all fields |
 | `'bulkReplace'` | `replaceOne`, `bulkReplace`, `replaceMany` | All non-optional fields required (`replaceMany`: except the primary key)                          |
 | `'patch'`       | Available for manual checks                | Fully partial; useful when you need to validate a partial payload yourself                        |
@@ -580,6 +580,8 @@ if (problems.length > 0) {
   );
 }
 ```
+
+A required `@db.rel.FK` field may be supplied by a nested object, a default, a [write guard](#write-guards) or the parent of a nested insert, so the insert and replace validators accept a row without it. The write itself, and `validateRows`, then refuse a row that still lacks it with the same error as any missing required field, before anything is written.
 
 `fk: true` looks every non-null foreign key up — on every adapter, also those that leave foreign keys to the engine at write time. Rows that already failed type validation are not looked up. The lookup reads the existing target keys in chunks of 500 distinct keys, so its cost grows with the number of distinct keys, not with missing ones, and large batches stay under every bind-parameter limit. The caller's rows are not modified.
 
