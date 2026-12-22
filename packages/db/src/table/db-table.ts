@@ -26,7 +26,13 @@ import {
   type TDbErrorEntry,
 } from "../db-error";
 import type { TGenericLogger } from "../logger";
-import { separateCas, separateFieldOps, type TDbVersion, type TFieldOps } from "../ops";
+import {
+  getDbFieldOp,
+  separateCas,
+  separateFieldOps,
+  type TDbVersion,
+  type TFieldOps,
+} from "../ops";
 import { resolveArrayOps, getArrayOpsFields } from "../patch/array-ops-resolver";
 import {
   assertNoVersionWrites,
@@ -3488,6 +3494,9 @@ export class AtscriptDbTable<
    * 2. Single-field unique index — first `@db.index.unique` field found.
    * 3. Compound unique index — first compound unique index whose fields are all present.
    *
+   * Only a value names a row: `null` in a unique field is stored by any number
+   * of rows, and a field operator (`{ $inc: 1 }`) is a change.
+   *
    * Throws when no identifying fields can be found. With `isFieldVisible`,
    * a unique index over a hidden field is skipped, as if it
    * did not exist — see {@link identificationsVisibleTo}.
@@ -3498,11 +3507,18 @@ export class AtscriptDbTable<
   ): FilterExpr {
     const pkFields = this.primaryKeys;
 
+    const missingKey = () =>
+      new DbError("NOT_FOUND", [
+        { path: pkFields[0], message: `Missing primary key field "${pkFields[0]}" in payload` },
+      ]);
+
     // 1. Try primary key
+    if (pkFields.some((field) => getDbFieldOp(payload[field]))) throw missingKey();
     const pkFilter = this._pkFilterFrom(payload);
     if (pkFilter) {
       return pkFilter;
     }
+    const names = (field: string) => payload[field] != null && !getDbFieldOp(payload[field]);
 
     const identifications = this.identificationsVisibleTo(opts?.isFieldVisible);
 
@@ -3514,7 +3530,7 @@ export class AtscriptDbTable<
       }
     }
     for (const prop of this.uniqueProps) {
-      if (singleFields.has(prop) && payload[prop] !== undefined) {
+      if (singleFields.has(prop) && names(prop)) {
         return { [prop]: this._prepareFilterValue(prop, payload[prop]) };
       }
     }
@@ -3524,7 +3540,7 @@ export class AtscriptDbTable<
       if (ident.source === "primaryKey" || ident.fields.length < 2) {
         continue;
       }
-      if (ident.fields.every((field) => payload[field] !== undefined)) {
+      if (ident.fields.every(names)) {
         const filter: FilterExpr = {};
         for (const field of ident.fields) {
           filter[field] = this._prepareFilterValue(field, payload[field]);
@@ -3539,9 +3555,7 @@ export class AtscriptDbTable<
         { path: "", message: "No primary key defined — cannot extract filter" },
       ]);
     }
-    throw new DbError("NOT_FOUND", [
-      { path: pkFields[0], message: `Missing primary key field "${pkFields[0]}" in payload` },
-    ]);
+    throw missingKey();
   }
 
   private _prepareFilterValue(field: string, value: unknown): unknown {

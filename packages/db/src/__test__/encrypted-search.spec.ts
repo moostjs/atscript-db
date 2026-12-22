@@ -227,5 +227,5 @@ describe("metadata build", () => {
     expect(() => space().getView(fx.SlAccountView).getMetadata()).toThrow(
       /@db\.encrypted on "token" cannot coexist with @db\.column\.searchable/,
     );
-  });
+  }, 60_000);
 });

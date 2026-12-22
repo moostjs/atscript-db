@@ -168,6 +168,8 @@ const user = await users.findById(1);
 - A scalar — tried against the primary key and every single-field unique index
 - An object with primary-key fields, or with all fields of a compound unique index
 
+`null` never identifies a row: any number of rows may hold no value in an optional unique field. An update whose only key is `null`, or a field operator such as `$inc()`, fails with `NOT_FOUND` (`Missing primary key field "id" in payload`).
+
 Add [`@db.table.preferredId.uniqueIndex`](/api/tables#preferred-identifier) to a table to make a non-PK unique index the canonical id (e.g., `slug`). Scalar ids then resolve **only** against that index — no PK fallback — which keeps URLs and external references deterministic.
 
 #### Which row an id addresses {#id-resolution}

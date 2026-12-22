@@ -472,6 +472,9 @@ export const mysqlDialect: SqlDialect = {
   quoteTable(name: string) {
     return quoteTableName(name);
   },
+  insertDefaults(rows: number) {
+    return `() VALUES ${Array.from({ length: rows }, () => "()").join(", ")}`;
+  },
   unlimitedLimit: "18446744073709551615",
   stringLiteral: mysqlStringLiteral,
   derivedMergeHint(alias: string) {

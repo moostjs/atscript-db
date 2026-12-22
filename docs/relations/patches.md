@@ -78,6 +78,8 @@ await tasks.updateOne({
 // DELETE FROM comments WHERE id = 5 AND taskId = 1
 ```
 
+Every entry must carry the child's primary key, otherwise the patch is refused (`NOT_FOUND`) and nothing is written. A child table without a primary key takes no `$remove` (`NOT_SUPPORTED`): send the remaining entries with `$replace` instead.
+
 ### `$update` — Patch Children by PK
 
 ```typescript
@@ -163,7 +165,7 @@ When a PK is provided, the target record is assumed to exist — only the juncti
 await tasks.updateOne({ id: 1, tags: { $remove: [{ id: 5 }] } });
 ```
 
-Removes the **junction entry** only — the target record (`Tag`) is preserved. To delete the target record itself, delete it from its own table.
+Removes the **junction entry** only — the target record (`Tag`) is preserved. Every entry must carry the target's primary key. To delete the target record itself, delete it from its own table.
 
 ### `$update` — Update Target Records
 

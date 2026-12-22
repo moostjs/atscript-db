@@ -164,6 +164,16 @@ function fail(
   return false;
 }
 
+/** Whether `path` is a `@db.json` field or lies inside one. */
+function isInsideJson(flatMap: TPathTable["flatMap"], path: string): boolean {
+  let end = path.length;
+  while (end !== -1) {
+    if (flatMap.get(path.slice(0, end))?.metadata?.has("db.json")) return true;
+    end = path.lastIndexOf(".", end - 1);
+  }
+  return false;
+}
+
 /** Set of recognised array‑patch operator keys. */
 const PATCH_OPS = new Set(["$replace", "$insert", "$upsert", "$update", "$remove"]);
 
@@ -455,8 +465,8 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
       if (def.type.kind === "array" && dbCtx.flatMap) {
         const at = pathTable(dbCtx, ctx.root, ctx.path);
         const flatEntry = at.flatMap.get(at.path);
-        if (flatEntry?.metadata?.has("db.json")) {
-          // A JSON field is stored (and written) whole: array operators have
+        if (isInsideJson(at.flatMap, at.path)) {
+          // A JSON field, an array inside it included, is stored (and written) whole: array operators have
           // nothing to apply to — its own code, not a bare "Expected array".
           if (hasPatchOperator(value)) return fail(ctx, "ARRAY_OP_ON_JSON");
         } else if (flatEntry?.metadata?.has("db.__topLevelArray")) {

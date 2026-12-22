@@ -5,6 +5,12 @@ import type { SqlDialect, TSqlFragment } from "./dialect";
 import { finalizeParams, nullsOrderSql, nullsPlacementOf } from "./dialect";
 import { fromSourceHint, fromSourceSql, type TSqlFromSource } from "./from-source";
 
+/** An INSERT of `rows` rows that name no column: see {@link SqlDialect.insertDefaults}. */
+function insertDefaults(dialect: SqlDialect, table: string, rows: number): TSqlFragment {
+  const values = dialect.insertDefaults?.(rows) ?? "DEFAULT VALUES";
+  return { sql: `INSERT INTO ${dialect.quoteTable(table)} ${values}`, params: [] };
+}
+
 /**
  * Builds an INSERT statement.
  */
@@ -14,6 +20,7 @@ export function buildInsert(
   data: Record<string, unknown>,
 ): TSqlFragment {
   const keys = Object.keys(data);
+  if (keys.length === 0) return insertDefaults(dialect, table, 1);
   const cols = keys.map((k) => dialect.quoteIdentifier(k)).join(", ");
   const placeholders = keys.map(() => "?").join(", ");
   return finalizeParams(dialect, {
@@ -142,6 +149,7 @@ export function buildInsertMany(
   rows: readonly Record<string, unknown>[],
   columns: readonly string[] = insertManyColumns(rows),
 ): TSqlFragment {
+  if (columns.length === 0) return insertDefaults(dialect, table, rows.length);
   const cols = columns.map((k) => dialect.quoteIdentifier(k)).join(", ");
   const fullRow = `(${columns.map(() => "?").join(", ")})`;
   const params: unknown[] = [];

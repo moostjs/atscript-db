@@ -24,6 +24,12 @@ export interface SqlDialect {
   quoteIdentifier(name: string): string;
   /** Quotes a possibly schema-qualified table name */
   quoteTable(name: string): string;
+  /**
+   * What follows `INSERT INTO <table>` for `rows` rows that name no column at
+   * all, so that every column gets its default. Omitted: `DEFAULT VALUES`
+   * (one row).
+   */
+  insertDefaults?(rows: number): string;
   /** SQL literal for unlimited LIMIT (SQLite: '-1', MySQL: '18446744073709551615') */
   unlimitedLimit: string;
   /**

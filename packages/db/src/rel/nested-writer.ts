@@ -1,7 +1,7 @@
 import { type Validator, ValidatorError } from "@atscript/typescript/utils";
 import type { FilterExpr } from "@uniqu/core";
 
-import { DbError, DepthLimitExceededError, invalidQuery } from "../db-error";
+import { notSupported, DbError, DepthLimitExceededError, invalidQuery } from "../db-error";
 import type { DbValidationContext } from "../db-validator-plugin";
 import type {
   AtscriptDbTableLike,
@@ -1512,15 +1512,10 @@ export async function batchPatchNestedFrom(
 
       // $remove
       if (ops.remove && ops.remove.length > 0) {
-        const removeFilters = ops.remove.map((child) => {
-          const rec = child as Record<string, unknown>;
-          const f: Record<string, unknown> = {};
-          for (const pk of childPKs) {
-            f[pk] = rec[pk];
-          }
-          f[fkField] = parentPK;
-          return f;
-        });
+        const removeFilters = ops.remove.map((child) => ({
+          ...keyFilter(child as Record<string, unknown>, childPKs),
+          [fkField]: parentPK,
+        }));
         await targetTable.deleteMany(orFilter(removeFilters));
       }
 
@@ -1599,15 +1594,11 @@ export async function batchPatchNestedVia(
 
       // $remove
       if (ops.remove && ops.remove.length > 0) {
-        const targetPKs = ops.remove
-          .map((t) => (t as Record<string, unknown>)[targetPKField])
-          .filter((pk) => pk !== undefined && pk !== null);
-        if (targetPKs.length > 0) {
-          await junctionTable.deleteMany({
-            [fkToThis]: parentPK,
-            [fkToTarget]: targetPKs.length === 1 ? targetPKs[0] : { $in: targetPKs },
-          });
-        }
+        const targetPKs = ops.remove.map((t) => (t as Record<string, unknown>)[targetPKField]);
+        await junctionTable.deleteMany({
+          [fkToThis]: parentPK,
+          [fkToTarget]: targetPKs.length === 1 ? targetPKs[0] : { $in: targetPKs },
+        });
       }
 
       // $update — targets linked to this parent (checked by the plan)
@@ -1715,8 +1706,9 @@ function keyFilter(
 }
 
 /**
- * Nested `$update` entries are identified by the related table's primary key
- * only — a unique key could name a row outside the relation.
+ * Nested `$update` and `$remove` entries are identified by the related table's
+ * primary key only — a unique key could name a row outside the relation. A
+ * `$remove` entry without one would match every row of the relation.
  */
 function requireKeys(
   entries: unknown[],
@@ -1777,6 +1769,15 @@ async function checkFromOwnership(
       claim(ops.update, parentPK, "$update");
     }
     if (ops.upsert) claim(ops.upsert, parentPK, "$upsert");
+    if (ops.remove && ops.remove.length > 0) {
+      if (childPKs.length === 0) {
+        throw notSupported(
+          `Cannot $remove '${navField}' entries — the related table has no primary key; send the remaining entries with $replace instead`,
+          `${navField}.$remove`,
+        );
+      }
+      requireKeys(ops.remove, childPKs, navField, "$remove");
+    }
   }
 
   const owned = new Set<string>();
@@ -1845,6 +1846,7 @@ async function checkViaLinks(
         });
       }
     }
+    requireKeys(ops.remove ?? [], [targetPKField], navField, "$remove");
     for (const t of ops.upsert ?? []) {
       const rec = t as Record<string, unknown>;
       if (viaEntryWrite("upsert", rec, targetPK) === "patch") {

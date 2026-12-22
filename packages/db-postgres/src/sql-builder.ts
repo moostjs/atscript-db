@@ -184,6 +184,10 @@ export const pgDialect: SqlDialect = {
   quoteTable(name: string) {
     return quoteTableName(name);
   },
+  // (a SELECT without columns: DEFAULT VALUES inserts one row only)
+  insertDefaults(rows: number) {
+    return `SELECT FROM generate_series(1, ${rows})`;
+  },
   unlimitedLimit: "ALL",
   stringLiteral: sqlStringLiteral,
   toValue: toPgValue,

@@ -169,6 +169,10 @@ export const sqliteDialect: SqlDialect = {
   quoteTable(name: string) {
     return `"${esc(name)}"`;
   },
+  // (DEFAULT VALUES takes no ON CONFLICT; a NULL rowid is generated)
+  insertDefaults() {
+    return "(rowid) VALUES (NULL)";
+  },
   unlimitedLimit: "-1",
   stringLiteral: sqlStringLiteral,
   toValue: toSqlValue,
