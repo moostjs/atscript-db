@@ -241,9 +241,9 @@ indexes and SQLite's `sqlite_autoindex_*`. On MySQL, the key-length prefix of
 a text column compares as the model renders it. An index the database cannot
 build is not counted as missing, such as a geo index without PostGIS or a
 MySQL `SPATIAL` index over an optional field. PostgreSQL's pgvector `HNSW`
-indexes are created once rather than rebuilt on every sync. Sort direction is
-not compared. An adapter without index reporting, such as the memory adapter, plans
-none.
+indexes are rebuilt when the similarity metric changes. Sort direction is
+compared too, except on MySQL. An adapter without index reporting, such as the
+memory adapter, plans none.
 
 ### Dropping Indexed Columns
 
