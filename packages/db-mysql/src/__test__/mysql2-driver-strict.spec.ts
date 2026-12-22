@@ -229,9 +229,9 @@ function jsonColumn(characterSet: number) {
   };
 }
 
-/** The JSON read before 0.1.177 — what mysql2's own warning text recommends. */
-function stringUtf8Read(field: any, next: () => unknown): unknown {
-  return field.type === "JSON" ? field.string("utf8") : next();
+/** A JSON read in the column's own encoding — what mysql2 warns about on a charset 63 column. */
+function defaultStringRead(field: any, next: () => unknown): unknown {
+  return field.type === "JSON" ? field.string() : next();
 }
 
 type TRow = { next(packet: unknown, fields: unknown[], options: unknown): any };
@@ -250,7 +250,7 @@ const PARSERS: TParserCase[] = [
   {
     name: "binary",
     protocol: "binary",
-    make: (f, o, c) => new (mysql2Lib("parsers/binary_parser.js")(f, o, c))(),
+    make: (f, o, c) => new (mysql2Lib("parsers/binary_parser.js")(f, o, c))(f),
   },
   {
     name: "static text (disableEval)",
@@ -260,7 +260,7 @@ const PARSERS: TParserCase[] = [
   {
     name: "static binary (disableEval)",
     protocol: "binary",
-    make: (f, o, c) => new (mysql2Lib("parsers/static_binary_parser.js")(f, o, c))(),
+    make: (f, o, c) => new (mysql2Lib("parsers/static_binary_parser.js")(f, o, c))(f),
   },
 ];
 
@@ -294,10 +294,9 @@ describe.each(PARSERS)("Mysql2Driver JSON typeCast in mysql2's $name row parser"
     },
   );
 
-  it("the read before 0.1.177, string('utf8'), warns on the utf8mb4 column: the fixture reproduces the case", async () => {
-    expect(await readRows(parser, 63, stringUtf8Read)).toEqual([ROW_TEXT, null]);
-    expect(warn).not.toHaveBeenCalled();
-    expect(await readRows(parser, 224, stringUtf8Read)).toEqual([ROW_TEXT, null]);
+  // The control: the fixture does make mysql2 warn, so its silence above means something.
+  it("a read in the column's own encoding warns on the charset 63 column", async () => {
+    await readRows(parser, 63, defaultStringRead);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("interpreted as BINARY"));
   });
 });
