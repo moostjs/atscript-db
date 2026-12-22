@@ -171,6 +171,8 @@ interface TEntry {
 const REASON_ADAPTER_FILTER = `${ADAPTER_FILTER_REASON}.`;
 const REASON_ADAPTER_SORT = "adapter cannot sort on this storage type.";
 const REASON_WRITE_ONLY = "field is @db.writeOnly.";
+/** Names no field: `hasField` may hide the sealed one from the caller. */
+const REASON_HOLDS_SEALED = "it holds a sealed field.";
 const REASON_ENCRYPTED = `${ENCRYPTED_REASON}.`;
 const REASON_ANNOTATION_FILTER = "add @db.column.filterable to enable.";
 const REASON_ANNOTATION_SORT = "add @db.column.sortable to enable.";
@@ -524,7 +526,13 @@ export class FieldCapabilityIndex implements TQueryPathSource {
     // `$groupBy`: the HTTP-only writeOnly veto, then the core's verdict (physical
     // rule, then the strict-table dimension rule).
     const group = isWriteOnly ? undefined : groupSourceVerdict(fd, this._bucketTable, source);
-    const groupReason = !group ? REASON_WRITE_ONLY : group.ok ? undefined : `${group.reason}.`;
+    const groupReason = !group
+      ? REASON_WRITE_ONLY
+      : group.ok
+        ? undefined
+        : group.code === "holdsSealed"
+          ? REASON_HOLDS_SEALED
+          : `${group.reason}.`;
     const cap: TFieldCapability = {
       filterable: filterBy.compare === undefined && !noCompareListed,
       sortable: sortReason === undefined,

@@ -1,6 +1,7 @@
 import { describe, it, expect, expectTypeOf } from "vite-plus/test";
 
 import { ClientError } from "../client-error";
+import { Client } from "../client";
 import type { ServerError } from "../types";
 
 // Since 0.1.165 the error body is extensible: `ClientError<B>` types a body
@@ -46,5 +47,24 @@ describe("ClientError body typing", () => {
     expectTypeOf(error.errors[0]!.params).toEqualTypeOf<Record<string, unknown> | undefined>();
     expect(error.body.tier).toBe("basic");
     expect(error.errors[0]!.code).toBe("UNIQUE");
+  });
+});
+
+describe("an error response whose body is no error envelope", () => {
+  it.each([
+    ["null", null],
+    ["a string", "down"],
+    ["an array", [1]],
+  ])("%s: a ClientError with the status", async (_name, body) => {
+    const client = new Client("/api/users", {
+      metaStore: false,
+      fetch: async () => Response.json(body, { status: 502, statusText: "Bad Gateway" }),
+    });
+    const error = await client.query().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ClientError);
+    expect(error).toMatchObject({
+      status: 502,
+      body: { message: "Bad Gateway", statusCode: 502 },
+    });
   });
 });

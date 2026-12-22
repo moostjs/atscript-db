@@ -853,9 +853,9 @@ export class Client<
    */
   private _idUrl(base: string, id: unknown, query = ""): string {
     if (id !== null && typeof id === "object") {
-      const params = this._idToParams(id as Record<string, unknown>);
-      for (const [k, v] of new URLSearchParams(query)) params.set(k, v);
-      const qs = params.toString();
+      // `query` goes out as built: only the server's grammar can split it (`$with=a(b=1&c=2)`)
+      const params = this._idToParams(id as Record<string, unknown>).toString();
+      const qs = params && query ? `${params}&${query}` : params || query;
       return qs ? `${base}?${qs}` : base;
     }
     const path = `${base ? `${base}/` : ""}${encodeURIComponent(String(id))}`;
@@ -1043,12 +1043,18 @@ export class Client<
     allowEmpty: boolean,
   ): Promise<unknown> {
     if (!res.ok) {
-      let errorBody: Record<string, unknown>;
+      let errorBody: Record<string, unknown> | undefined;
       try {
-        errorBody = (await res.json()) as Record<string, unknown>;
+        const parsed = (await res.json()) as unknown;
+        if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+          errorBody = parsed as Record<string, unknown>;
+        }
       } catch {
-        // Non-JSON error page (proxy / gateway): keep `body.message` non-empty
-        // even when the response carries no statusText (HTTP/2 has none).
+        // not JSON: see below
+      }
+      if (!errorBody) {
+        // Not an error envelope (a proxy / gateway page, a bare JSON value): keep
+        // `body.message` non-empty even without a statusText (HTTP/2 has none).
         errorBody = { message: res.statusText || `HTTP ${res.status}`, statusCode: res.status };
       }
       if (errorBody.name === "ActionDisabledError") {

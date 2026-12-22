@@ -28,6 +28,7 @@ import {
 import { parseUrl } from "@uniqu/url";
 
 import { defaultCacheControl, readHttpResponse, type THttpResponse } from "./http-response";
+import { splitOneQuery } from "./one-query";
 import { UseValidationErrorTransform } from "./validation-interceptor";
 import {
   controlsRefusal,
@@ -576,7 +577,8 @@ export abstract class AsReadableController<
   protected parseUrlOr400(queryString: string): ReturnType<typeof parseUrl> {
     let parsed: ReturnType<typeof parseUrl>;
     try {
-      parsed = parseUrl(queryString);
+      // An empty `$limit=` / `$skip=` is not given, at any level (the grammar reads it as 0)
+      parsed = parseUrl(queryString.replace(EMPTY_COUNT, "$1"));
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       throw invalidQuery("", `Malformed query string: ${detail}`);
@@ -585,40 +587,19 @@ export abstract class AsReadableController<
   }
 
   /**
-   * Parse a URL keeping only `$*` control keywords; report whether any
-   * non-control parts were present. Used by `/one` routes where the
-   * uniquery lexer cannot tokenise PK values containing `-` and other
-   * reserved chars, so non-control parts must be stripped before lexing.
+   * Parse a URL keeping only `$*` control keywords ({@link splitOneQuery});
+   * report whether any non-control parts were present. Used by `/one` routes
+   * where the uniquery lexer cannot tokenise PK values containing `-` and
+   * other reserved chars, so non-control parts must be stripped before lexing.
    * `/one/:id` rejects stray filter params with 400 via `hasNonControl`;
-   * `/one` (composite) ignores it because the composite-key params have
-   * already been extracted via `@Query()`.
+   * `/one` (composite) reads its key from them (`@OneIdQuery()`).
    */
   protected parseControlsOnlyFromUrl(url: string): {
     parsed: ReturnType<typeof parseUrl>;
     hasNonControl: boolean;
   } {
-    const idx = url.indexOf("?");
-    const qs = idx >= 0 ? url.slice(idx + 1) : "";
-    if (!qs) return { parsed: this.parseUrlOr400(""), hasNonControl: false };
-    const kept: string[] = [];
-    let hasNonControl = false;
-    for (const part of qs.split("&")) {
-      if (!part) continue;
-      const eq = part.indexOf("=");
-      const rawKey = eq === -1 ? part : part.slice(0, eq);
-      let key: string;
-      try {
-        key = decodeURIComponent(rawKey);
-      } catch {
-        key = rawKey;
-      }
-      if (key.startsWith("$")) {
-        kept.push(part);
-      } else {
-        hasNonControl = true;
-      }
-    }
-    return { parsed: this.parseUrlOr400(kept.join("&")), hasNonControl };
+    const { controls, fields } = splitOneQuery(url);
+    return { parsed: this.parseUrlOr400(controls), hasNonControl: fields !== "" };
   }
 
   protected async returnOne(result: Promise<DataType | null>): Promise<DataType | HttpError> {
@@ -959,6 +940,8 @@ function applyMetaHeaders(response: THttpResponse, caching: TDbMetaHttpCaching):
   }
   response.setHeader("vary", tokens.join(", "));
 }
+
+const EMPTY_COUNT = /(^|[&(])(?:\$|%24)(?:limit|skip)=(?=[&)]|$)/g;
 
 /**
  * A dotted `$with` (`$with=a.b(…)`) rewritten into its nested form

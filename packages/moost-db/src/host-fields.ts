@@ -1,7 +1,7 @@
-import { isEmptyObject, isPlainObject, planHostSelect, selfOrAncestor } from "@atscript/db";
+import { planHostSelect, selfOrAncestor } from "@atscript/db";
 import type { THostSelectSource, UniqueryControls } from "@atscript/db";
 
-import { omitKeys } from "./actions/rows-by-id";
+import { planStrip, type TRowShape, type TRowStrip } from "./row-strip";
 import { selectShape } from "./select-shape";
 
 type TSelect = UniqueryControls["$select"] | undefined;
@@ -24,24 +24,12 @@ export interface THostPlan {
   readonly selected?: readonly string[];
 }
 
-/** What a finished read does about host fields: the ones it serves and what it strips. */
-export interface THostRead {
+/**
+ * What a finished read does about host fields: the ones it serves, and what
+ * it strips after the hooks — the ones not served and the inputs-only paths.
+ */
+export interface THostRead extends TRowStrip {
   readonly served: ReadonlySet<string>;
-  /** Top-level keys removed after the hooks: the host fields not served, top-level inputs-only paths. */
-  readonly dropKeys: readonly string[];
-  /** Nested inputs-only paths. */
-  readonly dropPaths: readonly THostDropPath[];
-}
-
-/** A nested inputs-only path (dot-split) — see {@link stripHostRead}. */
-interface THostDropPath {
-  readonly parts: readonly string[];
-  /**
-   * For an inclusion read: per depth, whether the parent there goes when the
-   * strip empties it (or finds it `null`) — not when the client selected
-   * something at or below it.
-   */
-  readonly prune?: readonly boolean[];
 }
 
 const NONE_VISIBLE = (): boolean => false;
@@ -98,88 +86,25 @@ export function withoutHostFields(
  * `null` = every field): a requested host field is served only if every
  * input survived `transformProjection`, the seal and the widening — an
  * input object a policy narrowed to some of its leaves drops the field, as
- * a hidden input does. `leavesBelow(path)` lists an object input's own leaves.
+ * a hidden input does.
  */
 export function serveHost(
   source: THostSelectSource,
   plan: THostPlan,
   kept: readonly string[] | null,
-  leavesBelow: (path: string) => readonly string[],
+  shape: TRowShape,
 ): THostRead {
   const hosts = source.hostComputedFields;
   const keptSet = kept === null ? undefined : new Set(kept);
   const carried = (path: string): boolean => {
     if (keptSet === undefined || selfOrAncestor(path, keptSet) !== undefined) return true;
-    const leaves = leavesBelow(path);
+    const leaves = shape.columnsBelow(path);
     return leaves.length > 0 && leaves.every((leaf) => selfOrAncestor(leaf, keptSet) !== undefined);
   };
   const served = new Set(plan.requested.filter((key) => hosts.get(key)!.every(carried)));
-  const dropKeys = [...hosts.keys()].filter((key) => !served.has(key));
-  const dropPaths: THostDropPath[] = [];
-  for (const path of plan.inputsOnly) {
-    if (source.preferredId.includes(path)) continue;
-    if (path.includes(".")) dropPaths.push(dropPath(path, plan.selected));
-    else dropKeys.push(path);
-  }
-  return { served, dropKeys, dropPaths };
-}
-
-/** `path` as a {@link THostDropPath}, for an inclusion read `selected` (the client's own paths). */
-function dropPath(path: string, selected: readonly string[] | undefined): THostDropPath {
-  const parts = path.split(".");
-  if (selected === undefined) return { parts };
-  const prune = parts.slice(0, -1).map((_, depth) => {
-    // a parent the client selected something at or below is its own data
-    const parent = parts.slice(0, depth + 1).join(".");
-    return !selected.some((sel) => sel === parent || sel.startsWith(`${parent}.`));
-  });
-  return { parts, prune };
-}
-
-/**
- * Removes what a read must not carry — host fields not served and paths read
- * only for `computeHost` — from `rows`, in place in the array: a row losing a
- * top-level key is replaced by a rebuilt copy (`omitKeys`), nested paths are
- * deleted inside it. The caller skips a read with nothing to drop.
- */
-export function stripHostRead(rows: Record<string, unknown>[], read: THostRead): void {
-  const { dropKeys, dropPaths } = read;
-  const top = new Set(dropKeys);
-  for (let r = 0; r < rows.length; r++) {
-    let row = rows[r]!;
-    if (isPlainObject(row)) row = rows[r] = omitKeys(row, top);
-    else for (const key of dropKeys) delete row[key];
-    for (const { parts, prune } of dropPaths) stripPath(row, parts, 0, prune);
-  }
-}
-
-/**
- * Deletes the path `parts` below `value`, through arrays of objects (an
- * excluded `items.qty` under a JSON-array input leaves every element); a
- * parent the strip emptied — or a `null` one — goes too where `prune` says so.
- */
-function stripPath(
-  value: unknown,
-  parts: readonly string[],
-  depth: number,
-  prune: readonly boolean[] | undefined,
-): void {
-  if (Array.isArray(value)) {
-    for (const element of value) stripPath(element, parts, depth, prune);
-    return;
-  }
-  if (!isPlainObject(value)) return;
-  const key = parts[depth]!;
-  if (depth === parts.length - 1) {
-    delete value[key];
-    return;
-  }
-  const child = value[key];
-  const prunes = prune?.[depth] === true;
-  if (child === null && prunes) {
-    delete value[key];
-    return;
-  }
-  stripPath(child, parts, depth + 1, prune);
-  if (prunes && isPlainObject(child) && isEmptyObject(child)) delete value[key];
+  const drop = [
+    ...[...hosts.keys()].filter((key) => !served.has(key)),
+    ...plan.inputsOnly.filter((path) => !source.preferredId.includes(path)),
+  ];
+  return { served, ...planStrip(drop, plan.selected, shape) };
 }

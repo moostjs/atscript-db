@@ -258,6 +258,23 @@ describe("Client", () => {
     expect(url).toContain("userId=u1");
   });
 
+  it("one with an object id sends the controls exactly as the scalar form does", async () => {
+    fetchFn = mockFetch({ id: 1 });
+    const client = new Client("/api/users", { fetch: fetchFn });
+    const query = {
+      controls: {
+        $select: ["name"],
+        $with: [{ name: "posts", filter: { title: "a&b", open: true }, controls: { $limit: 2 } }],
+      },
+    } as any;
+    await client.one(1 as any, query);
+    await client.one({ tenant: "t (1", id: 1 } as any, query);
+    const [scalar, object] = fetchFn.mock.calls.map((c) => c[0] as string);
+    const controls = scalar!.slice("/api/users/one/1?".length);
+    expect(controls).toMatch(/&\$with=posts\(.*&.*&\$limit=2\)$/);
+    expect(object).toBe(`/api/users/one?tenant=t+%281&id=1&${controls}`);
+  });
+
   it("one returns null on 404", async () => {
     fetchFn = mockFetch({ message: "Not found", statusCode: 404 }, 404);
     const client = new Client("/api/users", { fetch: fetchFn });

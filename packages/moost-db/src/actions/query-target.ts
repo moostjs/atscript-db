@@ -1,3 +1,4 @@
+import type { FilterExpr } from "@atscript/db";
 import { cached, key, type EventContext } from "@wooksjs/event-core";
 
 import { targetInvalid } from "./action-target-error";
@@ -109,6 +110,35 @@ export interface TResolvedTarget {
     ids: readonly Record<string, unknown>[],
     select: Iterable<string>,
   ): Promise<Array<Record<string, unknown> | undefined>>;
+}
+
+/**
+ * Everything but the rows `exclude` names. A row without a value in one of an
+ * entry's fields is never that entry, but SQL answers NULL (no match) for
+ * `NOT (code = 'c1')` on it — so it is let in by name. Primary keys always
+ * hold a value.
+ */
+export function excludeFilter(
+  exclude: readonly Record<string, unknown>[],
+  primaryKeys: readonly string[],
+): FilterExpr | undefined {
+  const groups = new Map<string, { open: string[]; ids: Record<string, unknown>[] }>();
+  for (const id of exclude) {
+    const open = Object.keys(id)
+      .filter((field) => id[field] !== null && !primaryKeys.includes(field))
+      .toSorted();
+    const key = open.join("\x1f");
+    const group = groups.get(key);
+    if (group) group.ids.push(id);
+    else groups.set(key, { open, ids: [id] });
+  }
+  const parts = [...groups.values()].map(({ open, ids }) => {
+    const others = { $not: { $or: ids } };
+    return open.length > 0
+      ? { $or: [...open.map((field) => ({ [field]: null })), others] }
+      : others;
+  });
+  return (parts.length > 1 ? { $and: parts } : parts[0]) as FilterExpr | undefined;
 }
 
 interface TTargetResolver {

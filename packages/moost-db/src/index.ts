@@ -58,8 +58,12 @@ export {
   unknownRelationError,
   versionMismatchError,
 } from "./http-errors";
-// HTTP client budget for relational predicates.
-export { REL_FILTER_CLIENT_MAX_DEPTH, REL_FILTER_CLIENT_MAX_NODES } from "./relation-predicates";
+// HTTP client budget for relational predicates and `$with` nesting.
+export {
+  REL_FILTER_CLIENT_MAX_DEPTH,
+  REL_FILTER_CLIENT_MAX_NODES,
+  WITH_CLIENT_MAX_DEPTH,
+} from "./relation-predicates";
 export type { TBadRequestOptions, THttpErrorEntry, TMoostDbErrorCode } from "./http-errors";
 
 // Validated-stage guard contexts for `AsDbController.guardWrite` / `guardRemove`

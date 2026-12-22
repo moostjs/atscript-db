@@ -31,6 +31,7 @@ import type {
   TMetaResponse,
   TRelationInfo,
   TSearchIndexInfo,
+  VersionKeyOf,
 } from "@atscript/db";
 
 // ── Re-export uniqu types for consumer convenience ──────────────────────────
@@ -83,26 +84,30 @@ export type { DbInsert, DbPatch, DbRow };
 
 /**
  * Write payload for `insert()`: every key optional, optional
- * columns additionally accept `null` (explicit NULL). A value of the model's
- * interface type fits; on an untyped client any object does.
+ * columns additionally accept `null` (explicit NULL). Rows given through a
+ * navigation property take the insert payload of their own table. A value of
+ * the model's interface type fits; on an untyped client any object does.
  */
-export type InsertOf<T> = DbInsert<ResponseDataOf<T>>;
+export type InsertOf<T> = DbInsert<ResponseDataOf<T>, NavOf<T>>;
 
 /**
  * Write payload for `update()`: every key optional, optional columns
  * additionally accept `null` (explicit NULL). Number fields also take
  * `{ $inc | $dec | $mul: n }`, top-level arrays the array operators
- * (`$insert`, `$remove`, …) and the payload a `$cas` version check. A value
- * of the model's interface type fits; on an untyped client
- * any object does.
+ * (`$insert`, `$remove`, …) and the payload a `$cas` version check. Rows
+ * given through a navigation property's operators take the insert payload of
+ * their own table. A value of the model's interface type fits; on an untyped
+ * client any object does.
  */
-export type PatchOf<T> = DbPatch<ResponseDataOf<T>>;
+export type PatchOf<T> = DbPatch<ResponseDataOf<T>, NavOf<T>>;
 
 /**
  * Write payload for `replace()`: full row; optional columns additionally
- * accept `null`, `$cas` checks the version. On an untyped client any object fits.
+ * accept `null`, `$cas` checks the version, and the version column itself may
+ * be left out. Rows given through a navigation property take the insert payload
+ * of their own table. On an untyped client any object fits.
  */
-export type RowOf<T> = DbRow<ResponseDataOf<T>>;
+export type RowOf<T> = DbRow<ResponseDataOf<T>, NavOf<T>, VersionKeyOf<T>>;
 
 // ── Client Options ──────────────────────────────────────────────────────────
 

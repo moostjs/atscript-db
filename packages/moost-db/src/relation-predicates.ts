@@ -44,16 +44,22 @@ export const REL_FILTER_CLIENT_MAX_DEPTH = 3;
  */
 export const REL_FILTER_CLIENT_MAX_NODES = 8;
 
+/**
+ * Nesting limit of a CLIENT's `$with`: levels below the read's own rows, the
+ * dotted form (`$with=a.b`) counted like the nested one (`$with=a($with=b)`).
+ * A related row is serialized once under every row it belongs to, so each
+ * level multiplies the response. Server-side reads have no limit.
+ */
+export const WITH_CLIENT_MAX_DEPTH = 4;
+
 /** What the gate reads of its controller. */
 export interface TRelationGateHost {
   /** The controller's bound readable. */
   readonly readable: AtscriptDbReadable<any>;
   /** The controller's `hasField` (request-scoped visibility). */
   hasField(path: string): boolean;
-  /** `hasField` is overridden — the `@db.column.derived` source rule applies. */
-  readonly scoped: boolean;
-  /** `@db.column.derived` path → source path of a readable. */
-  derivedSourcesOf(readable: AtscriptDbReadable<any>): ReadonlyMap<string, readonly string[]>;
+  /** The controller's field-visibility rule for `path` of `readable`, reached at `prefix`. */
+  visibleAt(readable: AtscriptDbReadable<any>, prefix: string, path: string): boolean;
   /** `@db.writeOnly` own paths of a related readable. */
   writeOnlyOf(readable: AtscriptDbReadable<any>): ReadonlySet<string>;
   /** The bound readable's capability index. */
@@ -89,6 +95,24 @@ export function relTarget(
 /** The nested `$with` of an entry, wherever the parser put it. */
 export function childrenOf(rel: TWithEntry): unknown {
   return rel.controls?.$with ?? rel.$with;
+}
+
+/** Refuses a client `$with` tree deeper than {@link WITH_CLIENT_MAX_DEPTH}. */
+export function checkWithDepth(withRels: unknown, depth = 0): HttpError | undefined {
+  if (!Array.isArray(withRels)) return undefined;
+  for (const rel of withRels as TWithEntry[]) {
+    if (typeof rel?.name !== "string") continue;
+    const level = depth + rel.name.split(".").length;
+    if (level > WITH_CLIENT_MAX_DEPTH) {
+      return invalidQuery(
+        "$with",
+        `$with nests at most ${WITH_CLIENT_MAX_DEPTH} levels deep ("${rel.name}" is level ${level})`,
+      );
+    }
+    const nested = checkWithDepth(childrenOf(rel), level);
+    if (nested) return nested;
+  }
+  return undefined;
 }
 
 /**
@@ -220,7 +244,7 @@ export class RelationPredicateGate {
       );
     }
     const index = this._indexOf(target);
-    const visible = (p: string) => this._visibleAt(target, prefix, p);
+    const visible = (p: string) => this.host.visibleAt(target, prefix, p);
     for (const ref of refs.filter) {
       if (ref.predicate === "relation") {
         const error = this.checkRef(ref, state, target, prefix, depth);
@@ -239,20 +263,6 @@ export class RelationPredicateGate {
       if (verdict) return verdictError(verdict);
     }
     return undefined;
-  }
-
-  /**
-   * `p` of `target` is visible at `prefix + p` — `hasField`, and (when it is
-   * overridden) a derived field only while its source is visible too (a
-   * computed view column while every operand is): the
-   * rule the controller applies to its own fields and `$with` targets.
-   */
-  private _visibleAt(target: AtscriptDbReadable<any>, prefix: string, p: string): boolean {
-    const host = this.host;
-    if (!host.hasField(prefix + p)) return false;
-    if (!host.scoped) return true;
-    const sources = host.derivedSourcesOf(target).get(p);
-    return sources === undefined || sources.every((source) => host.hasField(prefix + source));
   }
 
   /** The capability index of a related readable — the bound one's own for a self relation. */

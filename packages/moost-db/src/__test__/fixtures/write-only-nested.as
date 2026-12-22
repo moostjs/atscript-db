@@ -40,3 +40,32 @@ export interface WoNestedGrandchild {
     @db.rel.to
     child?: WoNestedChild
 }
+
+// A replaced object whose write-only fields a client cannot send back.
+@db.table 'wo_mail_settings'
+export interface WoMailSettings {
+    @meta.id
+    id: number
+
+    smtp?: {
+        host: string
+
+        port?: number
+
+        @db.writeOnly
+        password?: string
+
+        @db.writeOnly
+        token: string
+    }
+
+    servers?: {
+        @expect.array.key
+        name: string
+
+        url: string
+
+        @db.writeOnly
+        key?: string
+    }[]
+}

@@ -1,6 +1,7 @@
-import { isPlainObject } from "@atscript/db";
+import { selfOrAncestor } from "@atscript/db";
+import { planStrip, stripRows, type TRowShape } from "../row-strip";
 import type { TDbActionEnvelope } from "./discover";
-import { exceedsFields, omitKeys, projectRow, requiredFieldsOf, splitPaths } from "./rows-by-id";
+import { exceedsFields, projectRow, requiredFieldsOf, splitPaths } from "./rows-by-id";
 import { judgeRowsWhere, useVerdictReason, type TDisabledFn } from "./verdict";
 
 export type AugmentedRow<TRow extends Record<string, unknown>> = TRow & {
@@ -26,6 +27,8 @@ export interface AugmentArgs<TRow extends Record<string, unknown> = Record<strin
    * them are passed as-is). Omitted: judged on the rows as read.
    */
   gateFields?: (envelope: TDbActionEnvelope) => ReadonlySet<string>;
+  /** The shape of the rows' nested objects. Omitted: no required field is an object the caller asked a part of. */
+  shape?: TRowShape;
 }
 
 /** A row-level action envelope with its server-internal `disabled` / `requiredFields`. */
@@ -61,34 +64,53 @@ function collectCandidates(envelopes: readonly TDbActionEnvelope[]): TActionCand
   return out;
 }
 
-function computeStripFields(
+/**
+ * What a read of `projected` lacks of `field`: nothing when it or an ancestor
+ * is projected, its other columns when some of it is, else the field itself.
+ */
+export function unprojectedOf(
+  field: string,
+  projected: ReadonlySet<string>,
+  shape: TRowShape | undefined,
+): readonly string[] {
+  if (selfOrAncestor(field, projected) !== undefined) return [];
+  if (!shape) return [field];
+  const prefix = `${field}.`;
+  for (const path of projected) {
+    if (!path.startsWith(prefix)) continue;
+    const columns = shape.columnsBelow(field);
+    const parts = columns.length > 0 ? columns : shape.leavesBelow(field);
+    return parts.flatMap((part) => unprojectedOf(part, projected, shape));
+  }
+  return [field];
+}
+
+/** The columns read only for the candidates' `requiredFields`. */
+function stripFieldsOf(
   candidates: readonly TActionCandidate[],
   resolvedProjection: readonly string[],
-): Set<string> | null {
-  let userSet: Set<string> | null = null;
-  let strip: Set<string> | null = null;
+  shape: TRowShape | undefined,
+): string[] {
+  const projected = new Set(resolvedProjection);
+  const strip = new Set<string>();
   for (const c of candidates) {
     for (const f of c.requiredFields) {
-      if (userSet === null) userSet = new Set(resolvedProjection);
-      if (userSet.has(f)) continue;
-      if (strip === null) strip = new Set();
-      strip.add(f);
+      for (const path of unprojectedOf(f, projected, shape)) strip.add(path);
     }
   }
-  return strip;
+  return [...strip];
 }
 
 /**
  * Sets `$actions` on every row (plus `$disabledReasons` on rows where a
  * predicate returned a reason string) and strips the columns fetched only for an
- * action's `requiredFields` — IN PLACE in `rows` (a stripped row is replaced
- * by a rebuilt copy, see `omitKeys`); returns the same array, typed as
- * augmented.
+ * action's `requiredFields`, nested ones by path — IN PLACE in `rows` (see
+ * `stripRows`); returns the same array, typed as augmented.
  */
 export function augmentRowsWithActions<
   TRow extends Record<string, unknown> = Record<string, unknown>,
 >(args: AugmentArgs<TRow>): AugmentedRow<TRow>[] {
-  const { envelopes, rows, resolvedProjection, outOfScope, gateFields } = args;
+  const { envelopes, rows, resolvedProjection, outOfScope, gateFields, shape } = args;
 
   const candidates = collectCandidates(envelopes);
   if (candidates.length === 0 || rows.length === 0) {
@@ -136,16 +158,8 @@ export function augmentRowsWithActions<
   }
 
   if (resolvedProjection !== null) {
-    const stripFields = computeStripFields(candidates, resolvedProjection);
-    if (stripFields !== null) {
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i] as Record<string, unknown>;
-        // A plain row is copied without the keys (keeps it in fast mode); any
-        // other object keeps its prototype and loses the keys in place.
-        if (isPlainObject(row)) rows[i] = omitKeys(row, stripFields) as TRow;
-        else for (const key of stripFields) delete row[key];
-      }
-    }
+    const strip = stripFieldsOf(candidates, resolvedProjection, shape);
+    stripRows(rows, planStrip(strip, resolvedProjection, shape));
   }
 
   return rows as AugmentedRow<TRow>[];

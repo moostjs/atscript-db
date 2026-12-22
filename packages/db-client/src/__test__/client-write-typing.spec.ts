@@ -9,6 +9,7 @@
 import { describe, it, expectTypeOf } from "vite-plus/test";
 
 import { Client } from "../client";
+import type { CsAuthor, CsPost } from "./fixtures/client-shape.as";
 import type { InsertOf, PatchOf, RowOf } from "../types";
 import type { TDbInsertManyResult, TDbInsertResult } from "@atscript/db";
 
@@ -101,6 +102,70 @@ describe("insert({ returning: true }) is single-row only", () => {
       void typed.insert(product, { returning: true });
       // @ts-expect-error unknown field on a typed client
       void typed.insert({ name: "A", nope: 1 }, { returning: true });
+    }
+  });
+});
+
+// The type-only `__version` of a model with a `@db.column.version` field.
+declare class Shelf {
+  id: number;
+  label: string;
+  version: number;
+  static __is_atscript_annotated_type: true;
+  static type: { __dataType?: Shelf };
+  static __ownProps: { id: number; label: string; version: number };
+  static __pk: number;
+  static __version: "version";
+}
+
+describe("related rows and the version column in write payloads", () => {
+  it("rows given through a navigation property take their own table's insert payload", () => {
+    if (never()) {
+      const authors = new Client<typeof CsAuthor>("/api/authors");
+      const posts = new Client<typeof CsPost>("/api/posts");
+      void authors.insert({ name: "A", posts: [{ title: "t" }] });
+      void authors.insert([{ name: "A", posts: [{ title: "t" }, { title: "u" }] }]);
+      void posts.insert({ title: "t", author: { name: "A" } }, { onConflict: "ignore" });
+      void authors.preflight({ name: "A", posts: [{ title: "t" }] }, "insert");
+      // @ts-expect-error unknown field of the related row
+      void authors.insert({ name: "A", posts: [{ title: "t", nope: 1 }] });
+      // @ts-expect-error a field of another type in the related row
+      void posts.insert({ title: "t", author: { name: 1 } });
+      void posts.replace({
+        id: 1,
+        title: "t",
+        tags: [],
+        views: 0,
+        authorId: 1,
+        author: { name: "A" },
+      });
+      // @ts-expect-error the row's own required fields stay required
+      void posts.replace({ id: 1, title: "t", author: { name: "A" } });
+    }
+  });
+
+  it("rows a patch inserts through a relation take their own table's insert payload", () => {
+    if (never()) {
+      const authors = new Client<typeof CsAuthor>("/api/authors");
+      void authors.update({ id: 1, posts: { $insert: [{ title: "t" }] } });
+      // @ts-expect-error unknown field of the related row
+      void authors.update({ id: 1, posts: { $insert: [{ title: "t", nope: 1 }] } });
+      // @ts-expect-error a field of another type in the related row
+      void authors.update({ id: 1, posts: { $insert: [{ title: 1 }] } });
+      expectTypeOf<{ id: number; posts: { $insert: { title: string }[] } }>().toMatchTypeOf<
+        PatchOf<typeof CsAuthor>
+      >();
+    }
+  });
+
+  it("replace() may leave out the version column, and only that column", () => {
+    if (never()) {
+      const shelves = new Client<typeof Shelf>("/api/shelves");
+      void shelves.replace({ id: 1, label: "A" });
+      void shelves.replace([{ id: 1, label: "A", version: 3 }]);
+      void shelves.replace({ id: 1, label: "A", $cas: { version: 3 } });
+      // @ts-expect-error `label` is required
+      void shelves.replace({ id: 1 });
     }
   });
 });

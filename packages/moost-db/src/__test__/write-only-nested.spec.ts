@@ -6,7 +6,7 @@ import type { DbSpace } from "@atscript/db";
 import { HttpError } from "@moostjs/event-http";
 
 import { AsDbController } from "../as-db.controller";
-import { createMockApp, prepareFixtures } from "./test-utils";
+import { createMockApp, errorsOf, prepareFixtures, transformed } from "./test-utils";
 
 /**
  * A `@db.writeOnly` leaf of a nested object stays sealed when the client
@@ -18,10 +18,11 @@ import { createMockApp, prepareFixtures } from "./test-utils";
 let WoNestedOwner: any;
 let WoNestedChild: any;
 let WoNestedGrandchild: any;
+let WoMailSettings: any;
 
 beforeAll(async () => {
   await prepareFixtures();
-  ({ WoNestedOwner, WoNestedChild, WoNestedGrandchild } =
+  ({ WoNestedOwner, WoNestedChild, WoNestedGrandchild, WoMailSettings } =
     await import("./fixtures/write-only-nested.as"));
 });
 
@@ -122,5 +123,54 @@ describe.each([
         },
       },
     ]);
+  });
+
+  describe("PATCH of an object read without its write-only fields", () => {
+    const STORED = { host: "a", port: 25, password: "P", token: "T" };
+
+    async function mail() {
+      const space = create();
+      spaces.push(space);
+      const table = space.getTable(WoMailSettings);
+      if (sql) await space.getAdapter(WoMailSettings).ensureTable();
+      await table.insertMany([
+        { id: 1, smtp: { ...STORED }, servers: [{ name: "s", url: "u", key: "K" }] },
+        { id: 2 },
+      ] as never);
+      const ctrl = new AsDbController(createMockApp(), table as any);
+      const stored = async () => (await table.findById(1 as never)) as any;
+      return { ctrl, stored };
+    }
+
+    it("keeps the write-only fields it leaves out; an omitted plain one is cleared", async () => {
+      const { ctrl, stored } = await mail();
+      const read = rowsOf(await ctrl.query("?id=1"))[0];
+      expect(read.smtp).toEqual({ host: "a", port: 25 });
+      await ctrl.update({ id: 1, smtp: { host: "b" } } as never);
+      expect((await stored()).smtp).toEqual({ ...STORED, host: "b", port: null });
+      await ctrl.update([{ id: 1, smtp: { host: "c", port: 1 } }] as never);
+      expect((await stored()).smtp).toEqual({ ...STORED, host: "c", port: 1 });
+    });
+
+    it("an explicit null clears the field, a new value replaces it", async () => {
+      const { ctrl, stored } = await mail();
+      await ctrl.update({ id: 1, smtp: { host: "a", port: 25, password: null } } as never);
+      expect((await stored()).smtp).toEqual({ ...STORED, password: null });
+      await ctrl.update({ id: 1, smtp: { host: "a", port: 25, password: "N" } } as never);
+      expect((await stored()).smtp).toEqual({ ...STORED, password: "N" });
+    });
+
+    it("a required one left out is refused when nothing is stored", async () => {
+      const { ctrl } = await mail();
+      const reply = await transformed(ctrl.update({ id: 2, smtp: { host: "b" } } as never));
+      expect(reply.body.statusCode).toBe(400);
+      expect(errorsOf(reply)[0]!.path).toBe("smtp.token");
+    });
+
+    it("an item of a keyed array keeps the field it leaves out", async () => {
+      const { ctrl, stored } = await mail();
+      await ctrl.update({ id: 1, servers: { $update: [{ name: "s", url: "v" }] } } as never);
+      expect((await stored()).servers).toEqual([{ name: "s", url: "v", key: "K" }]);
+    });
   });
 });

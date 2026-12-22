@@ -184,10 +184,13 @@ function idsFilter(ids: readonly Record<string, unknown>[], shapes: IdShapes): F
   return { $or: ids } as FilterExpr;
 }
 
+/** Ids per read of {@link findRowsByIds}: every engine limits a statement's bound values (SQLite: 32766). */
+const MAX_IDS_PER_READ = 5000;
+
 /**
  * The rows `ids` address that also match `scope` (none = every row),
  * aligned with `ids` — `undefined` where nothing matched. One `findMany`
- * over the deduped ids (`{ field: { $in } }` for single-field ids, else
+ * (one per {@link MAX_IDS_PER_READ} ids) over the deduped ids (`{ field: { $in } }` for single-field ids, else
  * `{ $or: ids }`; AND `scope`) selecting `select` plus every id field; ids of
  * different identification shapes may be mixed. The action row loader and
  * `$actions` scope check share it.
@@ -218,11 +221,18 @@ export async function findRowsByIds(
     for (const f of sortedFields) fields.add(f);
   }
 
-  const match = idsFilter(dedupedIds, shapes);
-  const rows = await source.findMany({
-    filter: scope ? { $and: [match, scope] } : match,
-    controls: { $select: [...fields] },
-  });
+  const controls = { $select: [...fields] };
+  const read = (part: readonly Record<string, unknown>[]) => {
+    const match = idsFilter(part, shapes);
+    return source.findMany({ filter: scope ? { $and: [match, scope] } : match, controls });
+  };
+  if (dedupedIds.length <= MAX_IDS_PER_READ) {
+    return alignByKeys(await read(dedupedIds), idKeys, shapes);
+  }
+  const rows: Record<string, unknown>[] = [];
+  for (let i = 0; i < dedupedIds.length; i += MAX_IDS_PER_READ) {
+    for (const row of await read(dedupedIds.slice(i, i + MAX_IDS_PER_READ))) rows.push(row);
+  }
   return alignByKeys(rows, idKeys, shapes);
 }
 

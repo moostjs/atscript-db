@@ -1,5 +1,7 @@
 export interface QueryControlsDto {
+    @expect.max 9007199254740991
     $skip?: number.int.positive
+    @expect.max 9007199254740991
     $limit?: number.int.positive
     $count?: boolean
     $sort?: SortControlDto
@@ -50,7 +52,9 @@ export interface GeoControlsDto {
     $minDistance?: number
     $index?: string
     $select?: SelectControlDto | string[]
+    @expect.max 9007199254740991
     $skip?: number.int.positive
+    @expect.max 9007199254740991
     $limit?: number.int.positive
     @expect.pattern "^\d+$", "u", "Expected positive number"
     $page?: string
@@ -68,7 +72,9 @@ interface WithRelationDto {
 }
 
 interface WithRelationControlsDto {
+    @expect.max 9007199254740991
     $skip?: number.int.positive
+    @expect.max 9007199254740991
     $limit?: number.int.positive
     $sort?: SortControlDto
     $nulls?: NullsControlDto

@@ -63,7 +63,7 @@ import {
 import { registerAsDbReadableController } from "./actions/controller-registry";
 import type { IdValidationSource } from "./actions/id-validation";
 import { discoverRowLevelActions, type TDbActionEnvelope } from "./actions/discover";
-import { augmentRowsWithActions, getCandidate } from "./actions/list-augmenter";
+import { augmentRowsWithActions, getCandidate, unprojectedOf } from "./actions/list-augmenter";
 import { targetInvalid, ActionTargetError, errorEntry } from "./actions/action-target-error";
 import {
   ACTION_VERDICTS,
@@ -81,6 +81,7 @@ import {
 import { validateMultiId, validateSingleId } from "./actions/id-validation";
 import { DEFAULT_MAX_ACTION_IDS, readCurrentActionMeta } from "./actions/current-action";
 import {
+  excludeFilter,
   parseQueryTargetBody,
   RESOLVE_TARGET,
   type TDbActionQueryTarget,
@@ -123,13 +124,7 @@ import { defaultCacheControl, readHttpResponse } from "./http-response";
 import { rowSourceOf } from "./writable-view";
 import { AsReadableController, type TDbControlsType } from "./as-readable.controller";
 import { DbEndpoint } from "./db-endpoint";
-import {
-  planHostRead,
-  serveHost,
-  stripHostRead,
-  withoutHostFields,
-  type THostRead,
-} from "./host-fields";
+import { planHostRead, serveHost, withoutHostFields, type THostRead } from "./host-fields";
 import { mapShape, selectShape } from "./select-shape";
 import { READABLE_DEF, resolveBoundReadable } from "./decorators";
 import { FieldCapabilityIndex, writeOnlyVerdict, type TGateOp } from "./meta/field-capabilities";
@@ -144,6 +139,7 @@ import {
 } from "./http-errors";
 import {
   RelationPredicateGate,
+  checkWithDepth,
   childrenOf,
   readRequestContext,
   relTarget,
@@ -162,6 +158,8 @@ import {
   validatorErrorToHttp,
   verdictError,
 } from "./http-errors";
+import { OneIdQuery } from "./one-query";
+import { stripRows, type TRowShape } from "./row-strip";
 import { logServerFault } from "./server-fault";
 import { dbErrorToHttp } from "./validation-interceptor";
 import { controllerOf } from "./actions/controller-access";
@@ -347,6 +345,15 @@ function nestedNotSupported(): HttpError {
 /** The 400 of a filter / sort on a `@db.writeOnly` field. */
 function writeOnlyError(path: string, op: "filter" | "sort"): HttpError {
   return verdictError(writeOnlyVerdict(path, op));
+}
+
+/**
+ * Every path whose value a grouped query returns or orders by: grouping,
+ * aggregate / expression operands, `first` / `last` sources, `$rowOrder` and
+ * `$sort` keys, calendar-bucket sources, plain `$select` fields.
+ */
+function returnedPaths(refs: TQueryPathRefs): string[] {
+  return [...refs.groupBy, ...refs.aggregate, ...refs.bucket, ...refs.select, ...refs.sort];
 }
 
 /** One `@db.column.searchable` field of the `$search` fallback; `prefix` = a `'prefix'` integer's value bounds. */
@@ -542,6 +549,10 @@ export class AsDbReadableController<
   >();
   /** Own leaf paths per readable (bound + `$with` targets), see {@link _leavesOf}. */
   private readonly _targetLeaves = new WeakMap<object, readonly string[]>();
+  /** Own columns per readable, see {@link _columnsOf}. */
+  private readonly _targetColumns = new WeakMap<object, ReadonlySet<string>>();
+  /** {@link _storedSeals} per sealed set. */
+  private readonly _sealedColumns = new WeakMap<ReadonlySet<string>, ReadonlySet<string>>();
   private _indexFieldPathsCache?: readonly TDbIndexFieldPaths[];
   /** {@link _nativeSearch} per request, keyed by the request's parsed controls. */
   private readonly _nativeSearchByRequest = new WeakMap<object, boolean>();
@@ -592,6 +603,9 @@ export class AsDbReadableController<
    */
   private readonly _invertibleFields: readonly string[];
 
+  /** What the strips of server-only paths know of this readable's rows. */
+  private readonly _rowShape: TRowShape;
+
   constructor(
     app: Moost,
     @Inject(READABLE_DEF)
@@ -636,15 +650,16 @@ export class AsDbReadableController<
     this._hasDelegations = hasActionDelegations(new.target);
     const scoped = this.hasField !== proto.hasField;
     this._hasFieldOverridden = scoped;
-    const isVisible = (path: string): boolean => {
-      if (!this.hasField(path)) return false;
-      const sources = scoped ? this._derivedSource.get(path) : undefined;
-      return sources === undefined || sources.every((source) => this.hasField(source));
-    };
+    const isVisible = (path: string): boolean => this._visibleAt(resolved, "", path);
     this.fieldVisibility = {
       scoped,
       isVisible,
       sealedFor: (readable, prefix = "") => this._sealedFor(readable, prefix),
+    };
+    this._rowShape = {
+      columnsBelow: (path) => this._columnsBelow(resolved, path),
+      leavesBelow: (path) => this._leavesBelow(resolved, path),
+      bareParent: (path) => this._bareParent(path),
     };
     this._idOpts = scoped ? { isFieldVisible: isVisible } : undefined;
     const invertible = this._invertibleFields;
@@ -751,11 +766,9 @@ export class AsDbReadableController<
    * An override also gates the engine's indexes: a native
    * text-search index (`$index`, or the default one), a vector index
    * (`$vector`) or a geo index (`/geo`, `$index`) reading a hidden path
-   * answers exactly like a nonexistent index (400); a hidden DEFAULT text
-   * index falls back to the `@db.column.searchable` substring search over
-   * visible fields (or ignores the term when there are none — on list
-   * endpoints; query targets, delegated targets and {@link resolveQuery}
-   * answer 400 `TARGET_INVALID` instead). A
+   * answers exactly like a nonexistent index (400) — the default one, used
+   * by a request naming none, included. The `@db.column.searchable` substring
+   * search (sources without a native one) reads visible fields only. A
    * `@db.column.derived` field is visible only while its source path is,
    * and one whose source is hidden is sealed out of every read projection
    * for the request, like a `@db.writeOnly` field. The same holds for a
@@ -1168,11 +1181,38 @@ export class AsDbReadableController<
       const dot = key.indexOf(".");
       if (dot === -1) continue;
       if (!nav.has(key.slice(0, dot))) continue;
-      if (!this.hasField(key)) {
+      if (!this._visibleThroughRelations(key)) {
         return unknownInsight(insights, key);
       }
     }
     return undefined;
+  }
+
+  /**
+   * THE field-visibility rule, for `path` of `readable` reached at `prefix`
+   * (`""` for the bound readable, `"author."` for `$with=author(…)`):
+   * {@link hasField} accepts the full path and — when it is overridden — that
+   * of every source the field is computed from ({@link _derivedSourcesOf}).
+   */
+  private _visibleAt(readable: AtscriptDbReadable<any>, prefix: string, path: string): boolean {
+    if (!this.hasField(prefix + path)) return false;
+    if (!this._hasFieldOverridden) return true;
+    const sources = this._derivedSourcesOf(readable).get(path);
+    return sources === undefined || sources.every((source) => this.hasField(prefix + source));
+  }
+
+  /** {@link _visibleAt} for a dotted path crossing relations (`author.posts.title`). */
+  private _visibleThroughRelations(path: string): boolean {
+    if (!this._hasFieldOverridden) return this.hasField(path);
+    let readable: AtscriptDbReadable<any> = this.readable;
+    let start = 0;
+    for (let dot = path.indexOf("."); dot !== -1; dot = path.indexOf(".", start)) {
+      const target = relTarget(readable, path.slice(start, dot));
+      if (!target) break;
+      readable = target;
+      start = dot + 1;
+    }
+    return this._visibleAt(readable, path.slice(0, start), path.slice(start));
   }
 
   /**
@@ -1202,9 +1242,11 @@ export class AsDbReadableController<
         "Aggregate queries are only valid on /query",
       );
     }
-    // Record the client's `$with` tree before `validateControls` may conjoin
-    // server row scopes into it (see `snapshotClientWith`).
+    // The client's `$with` tree, before `validateControls` may add to it: its
+    // depth is judged, and it is recorded (see `snapshotClientWith`).
     if (controls && typeof controls === "object") {
+      const depthError = checkWithDepth(controls.$with);
+      if (depthError) return depthError;
       this._clientWith.set(controls, snapshotClientWith(controls.$with) ?? null);
     }
     const controlsError = this.validateControls(controls, type);
@@ -1487,10 +1529,11 @@ export class AsDbReadableController<
   }
 
   /**
-   * The index visibility gate applies: {@link hasField} is overridden, or the
-   * model has `@db.writeOnly` fields (never readable through a search hit).
+   * A read may meet a sealed field: {@link hasField} is overridden, or the
+   * model has `@db.writeOnly` fields (never readable through a search hit or a
+   * grouped value).
    */
-  private get _indexGateActive(): boolean {
+  private get _sealsActive(): boolean {
     return this._hasFieldOverridden || this._writeOnlySet.size > 0;
   }
 
@@ -1501,6 +1544,48 @@ export class AsDbReadableController<
         this.fieldVisibility.isVisible(path) &&
         selfOrAncestor(path, this._writeOnlySet) === undefined,
     );
+  }
+
+  /**
+   * The 400 of a grouped query reading a `@db.writeOnly` field through any path
+   * it returns or orders by ({@link returnedPaths}). A field {@link hasField}
+   * hides falls through to the capability gate's `Unknown field`.
+   */
+  private _checkAggregateSealed(refs: TQueryPathRefs): HttpError | undefined {
+    const sealed = returnedPaths(refs).find(
+      (path) =>
+        selfOrAncestor(path, this._writeOnlySet) !== undefined &&
+        this.fieldVisibility.isVisible(path),
+    );
+    if (sealed === undefined) return undefined;
+    return badRequest(
+      sealed,
+      `Field "${sealed}" is @db.writeOnly and cannot be aggregated`,
+      "FIELD_WRITE_ONLY",
+      { params: { field: sealed, op: "aggregate" } },
+    );
+  }
+
+  /**
+   * The 400 of a grouped query over a value that HOLDS a field the caller may
+   * not read (`max(cfg)` over a write-only `cfg.token`, or over a leaf
+   * {@link hasField} hides): it would be returned whole. After the capability
+   * gate, which answers for an unknown path and for an object parent; the
+   * reply names no inner field.
+   */
+  private _checkAggregateHolds(refs: TQueryPathRefs): HttpError | undefined {
+    const { isVisible, sealedFor } = this.fieldVisibility;
+    const sealed = [...sealedFor(this.readable)];
+    if (this._hasFieldOverridden) {
+      sealed.push(...this._leavesOf(this.readable).filter((leaf) => !isVisible(leaf)));
+    }
+    const field = returnedPaths(refs).find((path) =>
+      sealed.some((inner) => inner.startsWith(`${path}.`)),
+    );
+    if (field === undefined) return undefined;
+    return badRequest(field, `Field "${field}" cannot be aggregated`, "FIELD_NOT_PERMITTED", {
+      params: { field, op: "aggregate" },
+    });
   }
 
   /**
@@ -1521,7 +1606,7 @@ export class AsDbReadableController<
 
   private _resolveNativeSearch(controls: Record<string, unknown>): boolean {
     if (!this.readable.isSearchable()) return false;
-    if (!this._indexGateActive) return true;
+    if (!this._sealsActive) return true;
     if (typeof controls.$index === "string" && controls.$index) return true;
     const def = this.indexFieldPaths().find((e) => e.type === "text" && e.isDefault);
     return def === undefined || this._indexVisible(def);
@@ -1536,7 +1621,7 @@ export class AsDbReadableController<
    * nonexistent index (the core's wording).
    */
   private _checkIndexGate(controls: Record<string, unknown>): HttpError | undefined {
-    if (!this._indexGateActive) return undefined;
+    if (!this._sealsActive) return undefined;
     const name = typeof controls.$index === "string" ? controls.$index : undefined;
     // `$center` marks a geo search (`/geo` requires it; the other endpoints'
     // controls DTOs reject it). The text / vector gate below still runs.
@@ -1596,7 +1681,7 @@ export class AsDbReadableController<
    * `@db.column.searchable` fallback when any of its fields is visible).
    */
   private _applyIndexVisibility(meta: TMetaResponse): TMetaResponse {
-    if (!this._indexGateActive) return meta;
+    if (!this._sealsActive) return meta;
     // Every request-dependent answer the narrowing reads: per index whether it
     // is visible, per fallback field whether it is, and native searchability.
     const entries = this.indexFieldPaths();
@@ -1730,8 +1815,7 @@ export class AsDbReadableController<
     return (this._relGate ??= new RelationPredicateGate({
       readable: this.readable,
       hasField: (path) => this.hasField(path),
-      scoped: this._hasFieldOverridden,
-      derivedSourcesOf: (readable) => this._derivedSourcesOf(readable),
+      visibleAt: (readable, prefix, path) => this._visibleAt(readable, prefix, path),
       writeOnlyOf: (readable) => this._writeOnlyOf(readable),
       capabilities: () => this.capabilities,
     }));
@@ -1934,11 +2018,7 @@ export class AsDbReadableController<
       return {
         select,
         kept: keptPaths,
-        host:
-          plan &&
-          serveHost(this._hostSource, plan, keptPaths(), (path) =>
-            this._leavesBelow(this.readable, path),
-          ),
+        host: plan && serveHost(this._hostSource, plan, keptPaths(), this._rowShape),
       };
     };
     return { sealed, finish };
@@ -2200,7 +2280,8 @@ export class AsDbReadableController<
 
   /**
    * Returns a widened `$select` only when at least one `requiredFields` entry
-   * is missing; `null` means "no widening needed". A field the request may
+   * is missing; `null` means "no widening needed". Of an object the select
+   * reads in part only the other leaves are added. A field the request may
    * not see (`hasField`, derived source) is never added, nor
    * a host field (no column) — the action predicate sees it as
    * `undefined`.
@@ -2209,21 +2290,14 @@ export class AsDbReadableController<
     envelopes: readonly TDbActionEnvelope[],
     baseSelect: readonly string[],
   ): string[] | null {
-    let resultSet: Set<string> | null = null;
-    let result: string[] | null = null;
+    const result = new Set(baseSelect);
     for (const e of envelopes) {
       for (const f of requiredFieldsOf(e.raw)) {
-        const present = resultSet ? resultSet.has(f) : baseSelect.includes(f);
-        if (present || this._hostFields.has(f) || !this.fieldVisibility.isVisible(f)) continue;
-        if (resultSet === null) {
-          resultSet = new Set(baseSelect);
-          result = [...baseSelect];
-        }
-        resultSet.add(f);
-        result!.push(f);
+        if (this._hostFields.has(f) || !this.fieldVisibility.isVisible(f)) continue;
+        for (const path of unprojectedOf(f, result, this._rowShape)) result.add(path);
       }
     }
-    return result;
+    return result.size > baseSelect.length ? [...result] : null;
   }
 
   /** `rowOverlay`: the request's row overlay, when the caller resolves it anyway (`/one`). */
@@ -2247,22 +2321,14 @@ export class AsDbReadableController<
       scopeOverlay.catch(() => {});
     }
     let resolvedProjection = projected.kept();
-    let widenedSelect =
-      resolvedProjection === null
-        ? null
-        : this._widenSelectForActions(envelopes, resolvedProjection);
-    if (resolvedProjection !== null && delegations.length > 0) {
+    let widenedSelect: string[] | null = null;
+    if (resolvedProjection !== null) {
       // A delegation's id paths are selected and KEPT: the client addresses
       // the source through them.
-      const base = widenedSelect ?? resolvedProjection;
-      const present = new Set(base);
-      const extra = [...new Set(delegations.flatMap((d) => d.paths))].filter(
-        (p) => !present.has(p),
-      );
-      if (extra.length > 0) {
-        widenedSelect = [...base, ...extra];
-        resolvedProjection = [...resolvedProjection, ...extra];
-      }
+      const kept = new Set(resolvedProjection);
+      for (const { paths } of delegations) for (const path of paths) kept.add(path);
+      if (kept.size > resolvedProjection.length) widenedSelect = resolvedProjection = [...kept];
+      widenedSelect = this._widenSelectForActions(envelopes, resolvedProjection) ?? widenedSelect;
     }
     return { envelopes, resolvedProjection, widenedSelect, scopeOverlay, delegations };
   }
@@ -2564,8 +2630,7 @@ export class AsDbReadableController<
         ...this._leavesOf(this.readable).filter((leaf) => !this.fieldVisibility.isVisible(leaf)),
       ]);
     const check = (): void => {
-      let sealed: Set<string> | undefined;
-      const readableLeaf = (leaf: string): boolean => !(sealed ??= sealedSet()).has(leaf);
+      const sealed = spec.selectGate?.length ? sealedSet() : undefined;
       const controlsError = this.validateControls(controls, "query");
       if (controlsError) throw controlsRefusal(controlsError);
       const gateError = this.checkCapabilities({ filter: parsed.filter, controls });
@@ -2601,9 +2666,8 @@ export class AsDbReadableController<
             params: { field: path, op: "select" },
           });
         }
-        // An object parent stands for its leaves: it needs one a caller may read.
-        const leaves = this._leavesBelow(this.readable, path);
-        if (leaves.length > 0 && !leaves.some((leaf) => readableLeaf(leaf))) {
+        // An object parent stands for its columns: it needs one a caller may read.
+        if (this._unsealedOf(path, sealed!, this.readable).length === 0) {
           throw unknownFieldError(path);
         }
       }
@@ -2669,7 +2733,7 @@ export class AsDbReadableController<
       overlay,
       read.readScope,
       spec.scope,
-      exclude.length > 0 ? ({ $not: { $or: exclude } } as FilterExpr) : undefined,
+      excludeFilter(exclude, this.readable.primaryKeys),
     );
     const findMany = (q: unknown): Promise<Record<string, unknown>[]> =>
       (strategy.kind === "search"
@@ -2838,11 +2902,12 @@ export class AsDbReadableController<
   }
 
   /**
-   * `select` without the `sealed` paths (see {@link _sealControls}); an
-   * exclusion of them is forced when there is no projection, or when every
-   * requested path was sealed. An inclusion naming a PARENT of a sealed path
-   * (`secret` over a write-only `secret.hash`) is replaced by the parent's
-   * unsealed leaves, so a sealed descendant never rides along with it.
+   * `select` without the `sealed` paths (see {@link _sealControls}), each as
+   * the column that stores it ({@link _storedSeals}); an exclusion of them is
+   * forced when there is no projection, or when every requested path was
+   * sealed. An inclusion naming a PARENT of a sealed path (`secret` over a
+   * write-only `secret.hash`) is replaced by the parent's unsealed columns, so
+   * a sealed descendant never rides along with it.
    */
   private _sealSelect(
     select: UniqueryControls["$select"] | undefined,
@@ -2858,7 +2923,7 @@ export class AsDbReadableController<
       let out = shared ? this._exclusionBySealed.get(writeOnly) : undefined;
       if (out === undefined) {
         const built: Record<string, 0> = {};
-        for (const f of writeOnly) built[f] = 0;
+        for (const f of this._storedSeals(readable, writeOnly)) built[f] = 0;
         out = built as UniqueryControls["$select"];
         if (shared) {
           freezeShared(out as object);
@@ -2869,22 +2934,7 @@ export class AsDbReadableController<
       return out;
     };
     if (select === undefined) return exclusion();
-    // An inclusion path stays when unsealed; a parent of a sealed path becomes its unsealed leaves.
-    const expand = (path: string): string[] => {
-      if (writeOnly.has(path)) return [];
-      const prefix = `${path}.`;
-      let parent = false;
-      for (const sealed of writeOnly) {
-        if (sealed.startsWith(prefix)) {
-          parent = true;
-          break;
-        }
-      }
-      if (!parent) return [path];
-      return this._leavesBelow(readable, path).filter(
-        (leaf) => selfOrAncestor(leaf, writeOnly) === undefined,
-      );
-    };
+    const expand = (path: string): readonly string[] => this._unsealedOf(path, writeOnly, readable);
     if (Array.isArray(select)) {
       const kept: unknown[] = [];
       for (const item of select as unknown[]) {
@@ -2902,14 +2952,97 @@ export class AsDbReadableController<
       return Object.keys(out).length > 0 ? (out as UniqueryControls["$select"]) : exclusion();
     }
     const out: Record<string, 0 | 1> = { ...(select as Record<string, 0 | 1>) };
-    for (const f of writeOnly) out[f] = 0;
+    for (const f of this._storedSeals(readable, writeOnly)) out[f] = 0;
     return out as UniqueryControls["$select"];
+  }
+
+  /** What an inclusion of `path` reads: itself, or — it holds a sealed path — its unsealed columns; nothing when sealed. */
+  private _unsealedOf(
+    path: string,
+    sealed: ReadonlySet<string>,
+    readable: AtscriptDbReadable<any>,
+  ): readonly string[] {
+    if (selfOrAncestor(path, sealed) !== undefined) return [];
+    const stored = this._storedSeals(readable, sealed);
+    if (stored.has(path)) return [];
+    const prefix = `${path}.`;
+    for (const seal of stored) {
+      if (!seal.startsWith(prefix)) continue;
+      return this._columnsBelow(readable, path).filter(
+        (column) => selfOrAncestor(column, stored) === undefined,
+      );
+    }
+    return [path];
+  }
+
+  /**
+   * The `sealed` paths of `readable` as a read leaves them out: an array — and
+   * on a relational adapter a JSON column — is one value, so a sealed field
+   * inside it seals the whole of it.
+   */
+  private _storedSeals(
+    readable: AtscriptDbReadable<any>,
+    sealed: ReadonlySet<string>,
+  ): ReadonlySet<string> {
+    let stored = this._sealedColumns.get(sealed);
+    if (!stored) {
+      const columns = this._columnsOf(readable);
+      stored = new Set([...sealed].map((path) => selfOrAncestor(path, columns) ?? path));
+      this._sealedColumns.set(sealed, stored);
+    }
+    return stored;
+  }
+
+  /** The columns (see {@link _columnsOf}) strictly below `path`. */
+  private _columnsBelow(readable: AtscriptDbReadable<any>, path: string): string[] {
+    const prefix = `${path}.`;
+    return [...this._columnsOf(readable)].filter((column) => column.startsWith(prefix));
+  }
+
+  /**
+   * The own fields of `readable` a read takes one by one, once per readable:
+   * its columns, or on a document adapter the leaves outside arrays (an array
+   * counts as one).
+   */
+  private _columnsOf(readable: AtscriptDbReadable<any>): ReadonlySet<string> {
+    let columns = this._targetColumns.get(readable);
+    if (!columns) {
+      const nav = FieldCapabilityIndex.navPathsOf(readable);
+      const arrays = new Set<string>();
+      const parents = new Set<string>();
+      const paths: string[] = [];
+      for (const { path, ignored, designType } of readable.fieldDescriptors) {
+        if (ignored || selfOrAncestor(path, nav) !== undefined) continue;
+        if (selfOrAncestor(path, arrays) !== undefined) continue;
+        if (designType === "array") arrays.add(path);
+        paths.push(path);
+        for (let at = path.indexOf("."); at >= 0; at = path.indexOf(".", at + 1)) {
+          parents.add(path.slice(0, at));
+        }
+      }
+      columns = new Set(paths.filter((path) => !parents.has(path)));
+      this._targetColumns.set(readable, columns);
+    }
+    return columns;
   }
 
   /** The own leaves (see {@link _leavesOf}) strictly below `path` — empty for a leaf. */
   private _leavesBelow(readable: AtscriptDbReadable<any>, path: string): string[] {
     const prefix = `${path}.`;
     return this._leavesOf(readable).filter((leaf) => leaf.startsWith(prefix));
+  }
+
+  /** {@link TRowShape.bareParent} of the bound readable. */
+  private _bareParent(path: string): "absent" | "null" | "empty" | undefined {
+    const { readable } = this;
+    if (readable.dbAdapter.supportsNestedObjects()) return "absent";
+    // A column of its own (JSON) is returned as stored; a flattened object
+    // whose columns are all NULL is not told from a NULL one.
+    const stored = readable.fieldDescriptors.some(
+      (fd) => fd.path === path || path.startsWith(`${fd.path}.`),
+    );
+    if (stored) return undefined;
+    return readable.flatMap?.get(path)?.optional ? "null" : "empty";
   }
 
   /** Own leaf field paths (no navigation, no ignored field) of `readable`, once per readable. */
@@ -3041,6 +3174,7 @@ export class AsDbReadableController<
     controls: Record<string, unknown>,
     sealedControls: TSealedControls,
   ): Promise<number> {
+    if (strategy.kind === "vector" && controls.$limit === 0) return 0;
     // A count query carries no `$count` of its own (that would turn the read into an aggregate).
     const { $count: _count, ...sealed } = sealedControls;
     if (strategy.kind === "search") {
@@ -3058,7 +3192,7 @@ export class AsDbReadableController<
       filter,
       controls: this._searchReadControls(controls, sealed, sealed.$select, {
         $skip: undefined,
-        $limit: (controls.$limit as number | undefined) || 1000,
+        $limit: (controls.$limit as number | undefined) ?? 1000,
       }),
     } as DbReadQuery<any, any>;
     const { count } = await (strategy.vectorField
@@ -3219,6 +3353,7 @@ export class AsDbReadableController<
         resolvedProjection: prep.resolvedProjection,
         gateFields: (e) => this._gateFields(e),
         outOfScope,
+        shape: this._rowShape,
       });
       if (prep.delegations.length > 0) mergeDelegatedActions(rows, delegated ?? []);
     }
@@ -3228,7 +3363,7 @@ export class AsDbReadableController<
         : undefined;
     if (this._decorates) pending = afterPending(pending, () => this.decorateRows!(rows, ctx));
     if (host && (host.dropKeys.length > 0 || host.dropPaths.length > 0)) {
-      pending = afterPending(pending, () => stripHostRead(rows, host));
+      pending = afterPending(pending, () => stripRows(rows, host));
     }
     return pending;
   }
@@ -3771,30 +3906,14 @@ export class AsDbReadableController<
     }
 
     let gateRefs: TQueryPathRefs | undefined;
-    if (aggregate && this._writeOnlySet.size > 0) {
-      // Every path the grouped query reads a sealed value through — grouping,
-      // aggregate / expression operands, `first` / `last` sources, `$rowOrder`
-      // and `$sort` keys, calendar-bucket sources, plain `$select` fields. A
-      // field hidden by `hasField` falls through to the gate's `Unknown field`.
+    let aggregateRefs: TQueryPathRefs | undefined;
+    if (aggregate && this._sealsActive) {
       // The walk `checkCapabilities` makes (shared with it below) — unless its
       // mode is not aggregate (a `$groupBy` of no field name).
       gateRefs = collectQueryPaths(parsed, computedMode(parsed));
-      const refs = gateRefs.aggregateMode ? gateRefs : collectQueryPaths(parsed, true);
-      const sealed = [
-        ...refs.groupBy,
-        ...refs.aggregate,
-        ...refs.bucket,
-        ...refs.select,
-        ...refs.sort,
-      ].find((path) => this._writeOnlySet.has(path) && this.fieldVisibility.isVisible(path));
-      if (sealed) {
-        return badRequest(
-          sealed,
-          `Field "${sealed}" is @db.writeOnly and cannot be aggregated`,
-          "FIELD_WRITE_ONLY",
-          { params: { field: sealed, op: "aggregate" } },
-        );
-      }
+      aggregateRefs = gateRefs.aggregateMode ? gateRefs : collectQueryPaths(parsed, true);
+      const sealedError = this._checkAggregateSealed(aggregateRefs);
+      if (sealedError) return sealedError;
     }
 
     const gateError = gateRefs
@@ -3802,6 +3921,10 @@ export class AsDbReadableController<
       : this.checkCapabilities(parsed);
     if (gateError) {
       return gateError;
+    }
+    if (aggregateRefs) {
+      const holdsError = this._checkAggregateHolds(aggregateRefs);
+      if (holdsError) return holdsError;
     }
     // Both levels of a two-level aggregate, AFTER the inner level passed the
     // capability gate: a numeric answer describes visible fields only.
@@ -3849,11 +3972,12 @@ export class AsDbReadableController<
     if (projected instanceof HttpError) {
       return projected;
     }
+    if (controls.$limit === 0) return [];
 
     const queryObj = {
       filter,
       controls: this._searchReadControls(controls, sealed, projected.select, {
-        $limit: (controls.$limit as number | undefined) || 1000,
+        $limit: (controls.$limit as number | undefined) ?? 1000,
       }),
     } as DbReadQuery<any, any>;
 
@@ -4048,6 +4172,7 @@ export class AsDbReadableController<
     const paginated = controls.$page !== undefined || controls.$size !== undefined;
     const page = Math.max(Number(controls.$page || 1), 1);
     const size = Math.max(Number(controls.$size || 10), 1);
+    if (!paginated && controls.$limit === 0) return [];
 
     const queryObj = {
       filter,
@@ -4058,7 +4183,7 @@ export class AsDbReadableController<
         $select: projected.select,
         ...(paginated
           ? { $skip: (page - 1) * size, $limit: size }
-          : { $limit: (controls.$limit as number | undefined) || 1000 }),
+          : { $limit: (controls.$limit as number | undefined) ?? 1000 }),
       },
     } as DbReadQuery<any, any>;
 
@@ -4140,7 +4265,7 @@ export class AsDbReadableController<
    */
   @Get("one")
   async getOneComposite(
-    @Query() query: Record<string, string>,
+    @OneIdQuery() query: Record<string, string>,
     @Url() url: string,
   ): Promise<DataType | HttpError> {
     const { parsed, controls } = await this.parseRequest("one", url);
