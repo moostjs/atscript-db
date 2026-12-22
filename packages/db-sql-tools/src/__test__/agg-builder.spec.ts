@@ -39,6 +39,15 @@ function makeSelect(
 }
 
 describe("buildAggregateSelect", () => {
+  // WHY: it rendered `SELECT *`: every column of the table, whatever was asked.
+  it("refuses a query that selects nothing", () => {
+    for (const $select of [undefined, makeSelect([])]) {
+      expect(() =>
+        buildAggregateSelect(mockDialect, "orders", emptyWhere, { $groupBy: ["status"], $select }),
+      ).toThrow("An aggregate selects at least one field or function");
+    }
+  });
+
   it("builds a simple groupBy with one SUM", () => {
     const result = buildAggregateSelect(mockDialect, "orders", emptyWhere, {
       $groupBy: ["currency"],

@@ -355,19 +355,33 @@ function isRowRead(controls: UniqueryControls | undefined): boolean {
 /**
  * `query` with `$groupBy` defaulted to `[]` — an aggregate without one is the
  * ungrouped query (one group), as `$groupBy: []` documents it — and a grouped
- * query without `$select` selecting its group keys (one row per distinct key
- * combination). A two-level query's outer level defaults the same way.
- * @throws DbError `INVALID_QUERY` when `$groupBy` is present but not an array.
+ * query without `$select` (absent or `[]`) selecting its group keys (one row
+ * per distinct key combination). A two-level query's outer level defaults the
+ * same way.
+ * @throws DbError `INVALID_QUERY` when `$groupBy` or `$select` is present but not an array.
  */
 function withGroupBy<Q extends AggregateQuery | NestedAggregateQuery>(query: Q): Q {
   const controls = (query.controls ?? {}) as { $groupBy?: unknown; $select?: unknown };
-  const groupBy = controls.$groupBy;
+  const { $groupBy: groupBy, $select: select } = controls;
+  if (select != null && !Array.isArray(select)) {
+    throw invalidQuery(
+      "$select",
+      "An aggregate lists what it selects — a field map is not supported",
+    );
+  }
   if (groupBy == null) return { ...query, controls: { ...controls, $groupBy: [] } } as Q;
   if (!Array.isArray(groupBy)) {
     throw invalidQuery("$groupBy", "$groupBy must be an array of field names");
   }
-  if (groupBy.length === 0 || controls.$select != null) return query;
+  if (groupBy.length === 0 || (select && select.length > 0)) return query;
   return { ...query, controls: { ...controls, $select: [...groupBy] } } as Q;
+}
+
+/** Refuses an aggregate that selects nothing (`$count` answers a number, not rows). */
+function requireSelection(controls: object): void {
+  const { $select, $count } = controls as { $select?: readonly unknown[]; $count?: unknown };
+  if ($select?.length || $count) return;
+  throw invalidQuery("$select", "An aggregate selects at least one field or function");
 }
 
 /** Whether `query` is a two-level aggregate (`controls.$from`). */
@@ -1906,6 +1920,8 @@ export class AtscriptDbReadable<
     const computed = resolveComputedSelect(query.controls, this._meta, true);
     const { buckets } = computed;
 
+    requireSelection(query.controls);
+
     // Validate: plain fields in $select must be in $groupBy
     if ($select) {
       const groupBySet = new Set($groupBy);
@@ -2022,6 +2038,7 @@ export class AtscriptDbReadable<
     }
     const controls = query.controls as unknown as Record<string, unknown>;
     resolveNestedOrThrow(controls, this._meta);
+    requireSelection(controls);
 
     const inner = withGroupBy(innerAggregateQuery(query));
     const checked = this._checkAggregate(inner);

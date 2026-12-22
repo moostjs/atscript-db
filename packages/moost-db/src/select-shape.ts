@@ -27,6 +27,13 @@ export function mapShape(map: Readonly<Record<string, unknown>>): {
   return { included, excluded };
 }
 
+/** Whether `select` is a map that both includes and excludes fields. */
+export function isMixedMap(select: unknown): boolean {
+  if (select === null || typeof select !== "object" || Array.isArray(select)) return false;
+  const { included, excluded } = mapShape(select as Record<string, unknown>);
+  return included.length > 0 && excluded.length > 0;
+}
+
 /** The one splitter every `$select` consumer in the controller reads. */
 export function selectShape(raw: unknown): TSelectShape {
   if (raw === undefined || raw === null) return { kind: "all" };

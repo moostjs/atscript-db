@@ -267,6 +267,9 @@ describe("projectRow (compiled) ≡ per-row projection", () => {
     const cloned = projectRow(row, { a: 1 }, { clone: true });
     expect(cloned.a).toEqual(row.a);
     expect(cloned.a).not.toBe(row.a);
+    const flags = (map: Record<string, boolean>) => projectRow(row, map as never);
+    expect(flags({ id: true, d: true })).toEqual({ id: 1, d: null });
+    expect(flags({ "a.c": false, at: false })).toEqual({ id: 1, a: { b: 2 }, d: null });
     expect(projectRow(row, { "a.c": 0, at: 0 })).toEqual({ id: 1, a: { b: 2 }, d: null });
     expect(row.a.c).toEqual([1, 2]);
     expect(projectRow(row)).toBe(row);

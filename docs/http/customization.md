@@ -20,7 +20,7 @@ All hooks are protected methods with sensible defaults (pass-through or no-op). 
 | `transformFilter(filter)`               | Both                                  | Before `/query` / `/pages` reads                | Modify filters (add tenant, soft-delete)                          |
 | `transformOne(filter)`                  | Both                                  | Before `/one` / `/one/:id` reads                | Filter overlay for id-based reads (defaults to `transformFilter`) |
 | `transformRelationFilter(path, filter)` | Both                                  | Each client `$some` / `$none`                   | Row overlay of the related table                                  |
-| `transformProjection(projection)`       | Both                                  | Before every read                               | Restrict visible fields                                           |
+| `transformProjection(projection)`       | Both                                  | Before every row read                           | Restrict visible fields                                           |
 | `hasField(path)`                        | Both                                  | Every field a request references                | Hide fields per request — answered as `Unknown field`             |
 | `validateInsights(insights)`            | Both                                  | After query parsing                             | Field-level access control                                        |
 | `computeEmbedding(search, fieldName?)`  | Both                                  | When `$vector` is present                       | Convert text to embedding vector                                  |
@@ -193,12 +193,23 @@ export class IssuesController extends AsDbReadableController<typeof IssueTable> 
 Intercepts the projection before every read. If the client sends `$select`, `projection` contains it; otherwise it is `undefined`. Use this to enforce field exclusions:
 
 ```typescript
+const HIDDEN = ['password', 'apiKey', 'secret']
+
 protected transformProjection(projection?: UniqueryControls['$select']) {
-  return projection ?? { password: 0, apiKey: 0, secret: 0 }
+  if (Array.isArray(projection)) {
+    const kept = projection.filter((field) => !HIDDEN.includes(field as string))
+    // never an empty list: it reads every column
+    if (kept.length > 0) return kept
+  }
+  const excluded: Record<string, 0> = Array.isArray(projection) ? {} : { ...(projection as Record<string, 0>) }
+  for (const field of HIDDEN) excluded[field] = 0
+  return excluded
 }
 ```
 
-When `projection` is `undefined` (no `$select` from the client), the hook supplies a default exclusion list. When the client does send `$select`, you can merge or override as needed. This hook may also return a `Promise` for async decisions (e.g. per-user field visibility).
+Handle the client's own `$select` too: `projection ?? { password: 0 }` would hide the password only from clients that do not ask for it. For a field no client may ever read, prefer [`@db.writeOnly`](./crud#write-only), which needs no code. This hook may also return a `Promise` for async decisions (e.g. per-user field visibility).
+
+The hook covers row reads. Grouped queries (`$groupBy`, aggregates) and `$count` do not call it, and a client can still filter and sort by the field: hide it with [`hasField`](#hasfield) as well.
 
 A request with [`$snippet`](/search/snippets#visibility) calls the hook once more, with `$select=<the snippet field>` (`['body']`): the excerpt is served only when the result keeps that field, so a field the hook strips is never excerpted either.
 
@@ -1154,7 +1165,12 @@ export class ProductController extends AsDbController<typeof Product> {
   }
 
   protected transformProjection(projection?: UniqueryControls["$select"]) {
-    return projection ?? { costPrice: 0 };
+    if (Array.isArray(projection)) {
+      const kept = projection.filter((field) => field !== "costPrice");
+      if (kept.length > 0) return kept;
+      return { costPrice: 0 };
+    }
+    return { ...(projection as Record<string, 0>), costPrice: 0 };
   }
 
   protected onWrite(action: string, data: unknown) {

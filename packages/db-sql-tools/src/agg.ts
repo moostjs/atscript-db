@@ -583,7 +583,12 @@ function aggregateSelectRaw(
     }
   }
 
-  const cols = selectParts.length > 0 ? selectParts.join(", ") : "*";
+  if (selectParts.length === 0) {
+    throw new DbError("INVALID_QUERY", [
+      { path: "$select", message: "An aggregate selects at least one field or function" },
+    ]);
+  }
+  const cols = selectParts.join(", ");
 
   const source = aggSource(dialect, table, where, controls, true, conditions, filterOptions);
   let sql = `SELECT ${source.hint}${cols} ${source.sql}${groupByClause(dialect, controls)}`;

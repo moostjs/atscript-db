@@ -267,24 +267,23 @@ curl "http://localhost:3000/todos/query?\$select=-password,-secret"       # excl
 
 **Include mode** returns only the listed fields. **Exclude mode** (prefix with `-`) returns all fields except the listed ones.
 
-::: warning Avoid mixed mode
-Mixing includes and excludes (e.g., `$select=name,-password`) produces unpredictable results depending on the adapter. Use either include-only or exclude-only.
-:::
+- The row's [identity fields](./actions#preferred-id) always come along, so excluding every field leaves them. On a table or view without any, an exclusion of every field is a 400.
+- Mixing the two (`$select=name,-age`) is a 400.
 
 A view's [host-computed fields](/views/host-computed) (`@db.compute.host`) are selectable like any field (`$select=title,ownerName`) and served without a `$select`; selecting one reads its inputs for the host and strips them again. They cannot be used in a filter, `$sort`, `$groupBy`, `$having` or an aggregate (400 `FIELD_HOST_COMPUTED`). `/meta.fields[key].hostComputed` is `true` for each.
 
 Every `$select` entry is validated before the read (on `/query`, `/pages`, `/geo`, `/one/:id` and `/one?…`):
 
-| `$select` entry                               | Result                                                                    |
-| --------------------------------------------- | ------------------------------------------------------------------------- |
-| listed field (`title`, `contact.email`)       | ok                                                                        |
-| flattened object parent (`contact`)           | ok — expands to its leaf columns                                          |
-| JSON parent (`prefs`)                         | ok — the whole value                                                      |
-| JSON descendant (`prefs.theme`)               | MongoDB / memory: ok; SQL adapters: 400                                   |
-| `@db.writeOnly` field                         | accepted, then silently stripped — sealed values never leave the database |
-| encrypted descendant (`credentials.user`)     | 400 — select `credentials`                                                |
-| navigation path at the root (`assignee.name`) | 400 — use `$with=assignee($select=name)`                                  |
-| unknown field                                 | 400 `Unknown field "…"`                                                   |
+| `$select` entry                               | Result                                                                                                                                     |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| listed field (`title`, `contact.email`)       | ok                                                                                                                                         |
+| flattened object parent (`contact`)           | ok — expands to its leaf columns                                                                                                           |
+| JSON parent (`prefs`)                         | ok — the whole value                                                                                                                       |
+| JSON descendant (`prefs.theme`)               | MongoDB / memory: ok; SQL adapters: 400                                                                                                    |
+| `@db.writeOnly` field                         | accepted, then silently stripped — sealed values never leave the database. Asked for alone: only the identity fields, or a 400 without any |
+| encrypted descendant (`credentials.user`)     | 400 — select `credentials`                                                                                                                 |
+| navigation path at the root (`assignee.name`) | 400 — use `$with=assignee($select=name)`                                                                                                   |
+| unknown field                                 | 400 `Unknown field "…"`                                                                                                                    |
 
 #### Computed entries (grouped queries)
 

@@ -125,7 +125,7 @@ import { rowSourceOf } from "./writable-view";
 import { AsReadableController, type TDbControlsType } from "./as-readable.controller";
 import { DbEndpoint } from "./db-endpoint";
 import { planHostRead, serveHost, withoutHostFields, type THostRead } from "./host-fields";
-import { mapShape, selectShape } from "./select-shape";
+import { isMixedMap, mapShape, selectShape } from "./select-shape";
 import { READABLE_DEF, resolveBoundReadable } from "./decorators";
 import { FieldCapabilityIndex, writeOnlyVerdict, type TGateOp } from "./meta/field-capabilities";
 import { bits, freezeShared, identityId, metaVariant } from "./meta/meta-cache";
@@ -331,6 +331,11 @@ function computedAliasNames(select: unknown): Set<string> {
     }
   }
   return out;
+}
+
+/** The 400 of a `$select` map that both includes and excludes fields. */
+function mixedSelect(): HttpError {
+  return invalidQuery("$select", "Mixed inclusion/exclusion $select maps are not supported");
 }
 
 /** The 400 of a `$from` the adapter (or the endpoint's switch) does not take. */
@@ -635,6 +640,14 @@ export class AsDbReadableController<
     }
     this._searchFallbackFields = this._collectSearchFallbackFields();
     this._preferredIdSet = new Set(resolved.preferredId ?? []);
+    for (const field of this._preferredIdSet) {
+      // Every row carries its identity, whatever `$select` asks for
+      if (selfOrAncestor(field, this._writeOnlySet) !== undefined) {
+        throw new Error(
+          `"${field}" identifies the rows of "${resolved.tableName}", so it cannot be @db.writeOnly — every response would reveal it`,
+        );
+      }
+    }
     this._quantityRefByPath = this._collectQuantityRefs();
     const defaultOverlay = (
       AsReadableController.prototype as unknown as { applyMetaOverlay: unknown }
@@ -1003,6 +1016,8 @@ export class AsDbReadableController<
       relState,
     );
     if (withRelError) return withRelError;
+    const mixedError = this._checkMixedSelect(parsed.controls);
+    if (mixedError) return mixedError;
     for (const op of PATH_OPS) {
       // A plain `$select` field of an aggregate query must be a `$groupBy` key.
       const gateOp: TGateOp = op === "select" && refs.aggregateMode ? "groupedSelect" : op;
@@ -1021,6 +1036,16 @@ export class AsDbReadableController<
       this.checkGates(parsed) ??
       this._checkIndexGate((parsed.controls ?? {}) as Record<string, unknown>)
     );
+  }
+
+  /** The 400 of a `$select` map, at the root or a `$with` level, that both includes and excludes fields. */
+  private _checkMixedSelect(controls: object | undefined): HttpError | undefined {
+    const { $select, $with } = (controls ?? {}) as Record<string, unknown>;
+    if (isMixedMap($select)) return mixedSelect();
+    const walked = this._walkWith($with, this.readable, "", (rel, _target, _path, nested) =>
+      isMixedMap(nested.$select ?? rel.$select) ? mixedSelect() : undefined,
+    );
+    return walked instanceof HttpError ? walked : undefined;
   }
 
   /**
@@ -1072,9 +1097,7 @@ export class AsDbReadableController<
     }
     const field = parseSnippet(controls.$snippet).field;
     const { finish } = await this._projectRead({ $select: [field] });
-    const probe = finish();
-    if (probe instanceof HttpError) return probe;
-    const kept = probe.kept();
+    const kept = finish().kept();
     if (kept !== null && selfOrAncestor(field, new Set(kept)) === undefined) {
       return unknownFieldError(field);
     }
@@ -1444,9 +1467,10 @@ export class AsDbReadableController<
   ): TSealedControls {
     const vis = this.fieldVisibility;
     const $with = this._walkWith(controls.$with, this.readable, "", (rel, target, path, nested) => {
+      const sub = (nested.$select ?? rel.$select) as UniqueryControls["$select"] | undefined;
+      if (isMixedMap(sub)) throw mixedSelect();
       const sealed = vis.sealedFor(target, `${path}.`);
       if (sealed.size === 0) return undefined;
-      const sub = (nested.$select ?? rel.$select) as UniqueryControls["$select"] | undefined;
       return { ...nested, $select: this._sealSelect(sub, sealed, target) };
     });
     const out: TSealedControls = {
@@ -1993,13 +2017,14 @@ export class AsDbReadableController<
    * requested ones' inputs added), runs {@link transformProjection} on the
    * result (host fields never reach it, nor the db: a host field it names is
    * dropped again), then seals every projection level. `finish` completes it
-   * once the endpoint is past its own checks: the preferred-id widening (an
-   * `HttpError` for a mixed `$select`) and the host step — what every read
-   * endpoint then passes to {@link _runReadWithActions}.
+   * once the endpoint is past its own checks: the preferred-id widening and
+   * the host step — what every read endpoint then passes to
+   * {@link _runReadWithActions}.
+   * @throws HttpError 400 for a `$select` that mixes inclusion and exclusion.
    */
   private async _projectRead(controls: Record<string, unknown>): Promise<{
     sealed: TSealedControls;
-    finish: () => TProjectedRead | HttpError;
+    finish: () => TProjectedRead;
   }> {
     const raw = controls.$select as UniqueryControls["$select"];
     let plan =
@@ -2009,9 +2034,8 @@ export class AsDbReadableController<
     const transformed = await this.transformProjection(plan ? plan.select : raw);
     if (plan) plan = withoutHostFields(this._hostSource, plan, transformed);
     const sealed = this._sealControls(controls, plan ? plan.select : transformed);
-    const finish = (): TProjectedRead | HttpError => {
+    const finish = (): TProjectedRead => {
       const select = this._widenSealed(sealed.$select);
-      if (select instanceof HttpError) return select;
       let kept: string[] | null | undefined;
       const keptPaths = (): string[] | null =>
         kept === undefined ? (kept = this._resolveProjectionForAugmenter(select)) : kept;
@@ -2031,14 +2055,13 @@ export class AsDbReadableController<
    */
   private _widenSealed(
     select: UniqueryControls["$select"] | undefined,
-  ): UniqueryControls["$select"] | undefined | HttpError {
+  ): UniqueryControls["$select"] | undefined {
     if (select === undefined || !this._forcedExclusions.has(select)) {
       return this.widenPreferredIdProjection(select);
     }
     let widened = this._widenedExclusions.get(select);
     if (widened === undefined) {
       const out = this.widenPreferredIdProjection(select);
-      if (out instanceof HttpError) return out;
       if (out !== undefined && out !== select) freezeShared(out);
       this._widenedExclusions.set(select, out);
       widened = out;
@@ -2048,16 +2071,12 @@ export class AsDbReadableController<
 
   private widenPreferredIdProjection(
     projection?: UniqueryControls["$select"],
-  ): UniqueryControls["$select"] | undefined | HttpError {
+  ): UniqueryControls["$select"] | undefined {
     // Quantity-ref widening runs first so the preferred-id pass sees the already-widened projection.
     const widened = this.widenQuantityRefProjection(projection);
-    if (widened instanceof HttpError) return widened;
-    const preferredIdSet = this._preferredIdSet;
-    if (preferredIdSet.size === 0 || widened === undefined) {
-      return widened;
-    }
+    if (widened === undefined) return widened;
     if (Array.isArray(widened)) {
-      return this._widenArrayProjection(widened);
+      return this._preferredIdSet.size === 0 ? widened : this._widenArrayProjection(widened);
     }
     return this._widenMapProjection(widened as Record<string, unknown>);
   }
@@ -2086,14 +2105,12 @@ export class AsDbReadableController<
 
   private _widenMapProjection(
     projection: Record<string, unknown>,
-  ): UniqueryControls["$select"] | undefined | HttpError {
+  ): UniqueryControls["$select"] | undefined {
     if (Object.keys(projection).length === 0) return projection as UniqueryControls["$select"];
     const shape = mapShape(projection);
     const included = new Set(shape.included);
     const excluded = new Set(shape.excluded);
-    if (included.size > 0 && excluded.size > 0) {
-      return invalidQuery("$select", "Mixed inclusion/exclusion $select maps are not supported");
-    }
+    if (this._preferredIdSet.size === 0) return projection as UniqueryControls["$select"];
 
     if (excluded.size === 0) {
       let allPresent = true;
@@ -2141,7 +2158,7 @@ export class AsDbReadableController<
    */
   private widenQuantityRefProjection(
     projection?: UniqueryControls["$select"],
-  ): UniqueryControls["$select"] | undefined | HttpError {
+  ): UniqueryControls["$select"] | undefined {
     if (this._quantityRefByPath.size === 0 || projection === undefined) {
       return projection;
     }
@@ -2171,14 +2188,11 @@ export class AsDbReadableController<
 
   private _widenQuantityMapProjection(
     projection: Record<string, unknown>,
-  ): UniqueryControls["$select"] | undefined | HttpError {
+  ): UniqueryControls["$select"] | undefined {
     if (Object.keys(projection).length === 0) return projection as UniqueryControls["$select"];
     const shape = mapShape(projection);
     const included = new Set(shape.included);
     const excluded = new Set(shape.excluded);
-    if (included.size > 0 && excluded.size > 0) {
-      return invalidQuery("$select", "Mixed inclusion/exclusion $select maps are not supported");
-    }
 
     if (excluded.size === 0) {
       const toAdd: string[] = [];
@@ -2208,14 +2222,8 @@ export class AsDbReadableController<
       return [...new Set(shape.items.filter((item): item is string => typeof item === "string"))];
     }
     const { included, excluded } = shape;
-    if (included.length > 0 && excluded.length === 0) return [...included];
-    if (excluded.length > 0 && included.length === 0) {
-      return this._invertExclusion(new Set(excluded));
-    }
-    throw new HttpError(
-      500,
-      "[moost-db] mixed inclusion/exclusion projection reached augmenter; widenPreferredIdProjection should have rejected it",
-    );
+    if (excluded.length > 0) return this._invertExclusion(new Set(excluded));
+    return included.length > 0 ? [...included] : null;
   }
 
   /**
@@ -2904,8 +2912,8 @@ export class AsDbReadableController<
   /**
    * `select` without the `sealed` paths (see {@link _sealControls}), each as
    * the column that stores it ({@link _storedSeals}); an exclusion of them is
-   * forced when there is no projection, or when every requested path was
-   * sealed. An inclusion naming a PARENT of a sealed path (`secret` over a
+   * forced when there is no projection. When every requested path was sealed
+   * only the row's identity is read ({@link _idsOnly}). An inclusion naming a PARENT of a sealed path (`secret` over a
    * write-only `secret.hash`) is replaced by the parent's unsealed columns, so
    * a sealed descendant never rides along with it.
    */
@@ -2914,6 +2922,9 @@ export class AsDbReadableController<
     writeOnly: ReadonlySet<string>,
     readable: AtscriptDbReadable<any>,
   ): UniqueryControls["$select"] | undefined {
+    // Refused here as well: a projection hook may return one. Its first flag would
+    // make an inclusion of it, and stripping the sealed ones leaves only exclusions.
+    if (isMixedMap(select)) throw mixedSelect();
     if (writeOnly.size === 0) return select;
     const exclusion = (): UniqueryControls["$select"] => {
       // One object per sealed set the controller keeps (the bound readable's,
@@ -2941,19 +2952,30 @@ export class AsDbReadableController<
         if (typeof item === "string") kept.push(...expand(item));
         else if (!writeOnly.has((item as { $field?: string }).$field ?? "")) kept.push(item);
       }
-      // Everything requested was sealed — an empty inclusion means "all
-      // fields", so fall back to the exclusion form instead.
-      return kept.length > 0 ? (kept as UniqueryControls["$select"]) : exclusion();
+      return kept.length > 0 ? (kept as UniqueryControls["$select"]) : this._idsOnly(readable);
     }
     const entries = Object.entries(select as Record<string, 0 | 1>);
     if (entries.length > 0 && (entries[0][1] === 1 || (entries[0][1] as unknown) === true)) {
       const out: Record<string, 0 | 1> = {};
       for (const [k, v] of entries) for (const path of expand(k)) out[path] = v;
-      return Object.keys(out).length > 0 ? (out as UniqueryControls["$select"]) : exclusion();
+      if (Object.keys(out).length > 0) return out as UniqueryControls["$select"];
+      return this._idsOnly(readable);
     }
     const out: Record<string, 0 | 1> = { ...(select as Record<string, 0 | 1>) };
     for (const f of this._storedSeals(readable, writeOnly)) out[f] = 0;
     return out as UniqueryControls["$select"];
+  }
+
+  /**
+   * The `$select` of an inclusion that lost every path to the seal: the
+   * readable's identity fields, or a 400 without any. Never more than was
+   * asked for: an empty inclusion reads every column, and an exclusion of the
+   * sealed ones the columns a `transformProjection` overlay had left out.
+   */
+  private _idsOnly(readable: AtscriptDbReadable<any>): UniqueryControls["$select"] {
+    const ids = readable === this.readable ? [...this._preferredIdSet] : [...readable.primaryKeys];
+    if (ids.length === 0) throw invalidQuery("$select", "it names no readable field");
+    return ids as UniqueryControls["$select"];
   }
 
   /** What an inclusion of `path` reads: itself, or — it holds a sealed path — its unsealed columns; nothing when sealed. */
@@ -3969,9 +3991,6 @@ export class AsDbReadableController<
     }
 
     const projected = finish();
-    if (projected instanceof HttpError) {
-      return projected;
-    }
     if (controls.$limit === 0) return [];
 
     const queryObj = {
@@ -4063,9 +4082,6 @@ export class AsDbReadableController<
     ]);
     const filter = this.applySearchFallback(transformedFilter, controls);
     const projected = finish();
-    if (projected instanceof HttpError) {
-      return projected;
-    }
 
     const query = {
       filter,
@@ -4165,9 +4181,6 @@ export class AsDbReadableController<
       this._projectRead(controls),
     ]);
     const projected = finish();
-    if (projected instanceof HttpError) {
-      return projected;
-    }
 
     const paginated = controls.$page !== undefined || controls.$size !== undefined;
     const page = Math.max(Number(controls.$page || 1), 1);
@@ -4321,9 +4334,6 @@ export class AsDbReadableController<
     await this._relationOverlay(parsed);
     const { sealed, finish } = await this._projectRead(controls);
     const projected = finish();
-    if (projected instanceof HttpError) {
-      return projected;
-    }
 
     // One row overlay for the read and the action scopes: `transformOne` runs
     // once, when the read starts it (the scopes wait for the envelopes first)

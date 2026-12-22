@@ -153,7 +153,7 @@ To offer the values already stored in a column as picker options, mark it `@ui.v
 | `transformProjection(select)` | identity            | Receives the request `$select` (`undefined` when absent; `/one` always passes `undefined`). Returns the projection to apply: an inclusion list or `{ path: 1 }` map, or an exclusion `{ path: 0 }` map.           |
 | `hasField(path)`              | every declared prop | A path it rejects in the filter, `$sort` or `$select` gets the same `Unknown field "x"` 400 as a nonexistent one. A hidden field never matches `$search`.                                                         |
 
-`hasField` gates the request only. To also remove a hidden column from responses, return an exclusion from `transformProjection`:
+`hasField` gates the request only. To also remove a hidden column from responses, drop it in `transformProjection`. Handle the client's own `$select` too: `select ?? { internalCode: 0 }` would hide the column only from clients that send no `$select`.
 
 ```ts
 @Controller("/api/dicts/accounts")
@@ -167,7 +167,13 @@ export class AccountDictController extends AsJsonValueHelpController<typeof Acco
   }
 
   protected override transformProjection(select?: ValueHelpSelect<Account>) {
-    return select ?? { internalCode: 0 };
+    if (Array.isArray(select)) {
+      const kept = select.filter((field) => field !== "internalCode");
+      // never an empty list: it reads every column
+      if (kept.length > 0) return kept;
+      return { internalCode: 0 };
+    }
+    return { ...select, internalCode: 0 };
   }
 
   protected override hasField(path: string): boolean {

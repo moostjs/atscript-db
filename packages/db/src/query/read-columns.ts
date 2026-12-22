@@ -101,7 +101,7 @@ export function queryReadColumns(
   const groupBy = (controls.$groupBy as string[] | undefined) ?? [];
   const computed = select?.computedAliases.length ?? 0;
   if (!fields?.length && !select?.buckets?.length && computed === 0) {
-    // Nothing selected — the aggregate renders `SELECT *`
+    // Nothing selected — the aggregate is refused when it renders
     return undefined;
   }
   for (const field of fields ?? []) out.add(field);

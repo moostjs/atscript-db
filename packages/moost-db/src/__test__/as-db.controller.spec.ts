@@ -372,8 +372,10 @@ describe("AsDbController", () => {
     it("rejects mixed inclusion/exclusion projection maps before reading", async () => {
       const ctx = createController();
       vi.spyOn(ctx.controller as any, "transformProjection").mockReturnValue({ name: 1, id: 0 });
-      const result = await ctx.controller.query("/query?");
-      expect(result).toBeInstanceOf(HttpError);
+      await expect(ctx.controller.query("/query?")).rejects.toMatchObject({
+        message: "Mixed inclusion/exclusion $select maps are not supported",
+        body: { statusCode: 400 },
+      });
       expect(ctx.table.findMany).not.toHaveBeenCalled();
     });
 

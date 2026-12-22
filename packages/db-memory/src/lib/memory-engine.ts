@@ -347,8 +347,9 @@ export function compileProjection(
   }
 
   // Inclusion vs exclusion is decided by the first entry (matches UniquSelect).
-  if (entries[0]![1] === 1) {
-    const paths = new Set(entries.filter(([, v]) => v === 1).map(([k]) => k));
+  const isOn = (flag: unknown) => flag === 1 || flag === true;
+  if (isOn(entries[0]![1])) {
+    const paths = new Set(entries.filter(([, v]) => isOn(v)).map(([k]) => k));
     for (const pk of opts?.pkFields ?? []) {
       paths.add(pk);
     }
@@ -370,7 +371,7 @@ export function compileProjection(
 
   // Exclusion: clone the row (that IS the output copy), then drop paths. Always
   // clones — dropping paths in place would mutate the caller's input.
-  const dropped = entries.filter(([, v]) => v === 0).map(([path]) => path.split("."));
+  const dropped = entries.filter(([, v]) => !isOn(v)).map(([path]) => path.split("."));
   return (row) => {
     const out = cloneValue(row);
     for (const segments of dropped) {

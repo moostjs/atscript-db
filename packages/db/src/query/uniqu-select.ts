@@ -3,6 +3,7 @@ import { isAggregateExpr, resolveAlias } from "@uniqu/core";
 import type { AtscriptExprNode } from "@atscript/typescript/utils";
 
 import { isFirstLast } from "./aggregate-fns";
+import { invalidQuery, type DbError } from "../db-error";
 import type { TDbFieldMeta } from "../types";
 import type { TResolvedBucket } from "./buckets";
 
@@ -66,6 +67,11 @@ export function isExclusionProjection(select: unknown): select is Record<string,
   if (!isObjectForm(select)) return false;
   for (const flag of Object.values(select)) return flag !== 1 && flag !== true;
   return false;
+}
+
+/** The refusal of a `$select` that leaves nothing to read. */
+export function excludesEveryField(): DbError {
+  return invalidQuery("$select", "it excludes every field");
 }
 
 /**
@@ -151,7 +157,8 @@ export class UniquSelect {
 
   /**
    * @param raw - the `$select` value (field paths already physical).
-   * @param allFields - physical field names, for exclusion-form inversion.
+   * @param allFields - physical field names, for exclusion-form inversion. An
+   *   exclusion of all of them is refused (`INVALID_QUERY`) when it is read.
    * @param buckets - the resolved calendar buckets of the raw `$select`'s
    *   `{ $bucket }` entries (the field mappers supply them — physical `field`,
    *   source `fd`).
@@ -222,13 +229,16 @@ export class UniquSelect {
       return undefined;
     }
 
-    if (entries[0][1] === 1) {
-      // Inclusion form — extract keys with value 1
-      this._array = entries.filter((e) => e[1] === 1).map((e) => e[0]);
-    } else if (this._allFields) {
+    const isOn = (e: [string, unknown]) => e[1] === 1 || e[1] === true;
+    if (!isExclusionProjection(raw)) {
+      this._array = entries.filter(isOn).map((e) => e[0]);
+    } else if (this._allFields?.length) {
       // Exclusion form — invert using allFields
-      const excluded = new Set(entries.filter((e) => e[1] === 0).map((e) => e[0]));
+      const excluded = new Set(entries.filter((e) => !isOn(e)).map((e) => e[0]));
       this._array = this._allFields.filter((f) => !excluded.has(f));
+      // An empty list reads every column: the opposite of what was asked, and
+      // the way back for a column the caller may not see.
+      if (this._array.length === 0) throw excludesEveryField();
     } else {
       this._array = undefined;
     }
@@ -249,6 +259,8 @@ export class UniquSelect {
 
     if (!Array.isArray(this._raw)) {
       const raw = this._raw as Record<string, 0 | 1>;
+      // (the list form refuses an exclusion of every field — alike on every adapter)
+      if (this._allFields?.length && isExclusionProjection(raw)) void this.asArray;
       this._projection = Object.keys(raw).length === 0 ? undefined : raw;
       return this._projection;
     }

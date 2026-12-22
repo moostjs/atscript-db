@@ -644,7 +644,7 @@ rows[0].name; // string
 rows[0].email; // ✗ type error — not selected
 ```
 
-The exclusion form, an empty array and an array typed `string[]` keep the full row type. Primary keys are not added: a field you did not list is not in the row type, even where a backend returns it.
+An exclusion of every field is refused (`INVALID_QUERY`), and an empty array reads all of them. The exclusion form, an empty array and an array typed `string[]` keep the full row type. Primary keys are not added: a field you did not list is not in the row type, even where a backend returns it.
 
 ::: info Computed entries
 An include array can also carry aggregate entries (`{ $fn: 'sum', $field: 'amount' }`) and [calendar buckets](/api/calendar-buckets) (`{ $bucket: 'week', $field: 'createdAt' }`). Both belong to grouped queries — see [Grouped Queries](/api/aggregation). Any other non-string entry is rejected with `INVALID_QUERY` (`Unsupported $select entry at index i`).
