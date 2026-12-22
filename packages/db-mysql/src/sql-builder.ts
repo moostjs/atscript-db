@@ -42,7 +42,7 @@ import {
   orderByList,
   writeLimitCount,
 } from "@atscript/db-sql-tools";
-import { exactKey } from "@atscript/db";
+import { DbError, exactKey } from "@atscript/db";
 import { BUCKET_MAX_INSTANT, BUCKET_MIN_INSTANT } from "@uniqu/core";
 
 import { mysqlName, mysqlOnUpdateExpr } from "./annotation-values";
@@ -493,10 +493,30 @@ export const mysqlDialect: SqlDialect = {
   integerText: (expr: string) => `CAST(CAST(${expr} AS SIGNED) AS CHAR)`,
   // No `anyValue`: MySQL's ANY_VALUE() is rejected by HAVING (`Unknown column` for the derived
   // column), and MIN works over every MySQL column type a first / last can read.
-  // errno 1690 (`DOUBLE value is out of range`): an overflow in aggregate arithmetic
+  // A value of the request the server refuses: 1690 (`DOUBLE value is out of
+  // range`, an overflow in aggregate arithmetic), 1264 (outside its column's
+  // range), 1406 (longer than its column), a `$regex` pattern it cannot
+  // compile — each fault of one has an errno of its own under one code prefix.
   mapQueryError(error: unknown, arithmetic: boolean) {
-    if ((error as { errno?: unknown } | null)?.errno !== 1690) return undefined;
-    return arithmetic ? arithOverflowError() : numericOutOfRangeError();
+    const err = error as {
+      errno?: unknown;
+      code?: unknown;
+      message?: string;
+      sqlMessage?: string;
+    } | null;
+    if (err?.errno === 1690 && arithmetic) return arithOverflowError();
+    if (err?.errno === 1690 || err?.errno === 1264) return numericOutOfRangeError();
+    const invalid =
+      err?.errno === 1406
+        ? "Value too long"
+        : typeof err?.code === "string" && err.code.startsWith("ER_REGEXP")
+          ? "Invalid pattern ($regex)"
+          : undefined;
+    return invalid === undefined
+      ? undefined
+      : new DbError("INVALID_QUERY", [
+          { path: "", message: `${invalid}: ${err!.sqlMessage ?? err!.message}` },
+        ]);
   },
   // Spherical circle search on a POINT SRID 4326 column. POINT(x, y) builds
   // the query point in MySQL's internal axis order (x=lng, y=lat — the SRS

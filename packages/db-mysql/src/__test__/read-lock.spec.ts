@@ -88,9 +88,11 @@ describe("MysqlAdapter — withTransaction isolation", () => {
     ]);
   });
 
+  const serverError = (message: string) => Object.assign(new Error(message), { errno: 1105 });
+
   it("releases the connection when the isolation statement fails", async () => {
     const driver = createMockDriver({
-      execError: (sql) => (sql.startsWith("SET TRANSACTION") ? new Error("boom") : undefined),
+      execError: (sql) => (sql.startsWith("SET TRANSACTION") ? serverError("boom") : undefined),
     });
     const adapter = new MysqlAdapter(driver);
     new AtscriptDbTable(VersionedItemTable, adapter);
@@ -103,7 +105,7 @@ describe("MysqlAdapter — withTransaction isolation", () => {
   it("destroys (never releases) the connection when START TRANSACTION fails after SET TRANSACTION", async () => {
     let destroyed = 0;
     const driver = createMockDriver({
-      execError: (sql) => (sql === "START TRANSACTION" ? new Error("gone") : undefined),
+      execError: (sql) => (sql === "START TRANSACTION" ? serverError("gone") : undefined),
     });
     const getConnection = driver.getConnection.bind(driver);
     driver.getConnection = async () => ({

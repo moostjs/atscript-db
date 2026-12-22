@@ -41,17 +41,17 @@ describe("MysqlAdapter — bounded writes and @db.onUpdate.inc", () => {
     await tasks.updateMany({ status: "old" }, { note: "n" }, { limit: 3 });
     const [stmt] = runs("UPDATE");
     expect(stmt!.sql).toMatch(
-      /^UPDATE `bw_tasks` SET `note` = \?, `updatedAt` = \?, `rev` = `rev` \+ \?, `version` = `version` \+ 1 WHERE `status` = \? ORDER BY `id` ASC LIMIT 3$/,
+      /^UPDATE `bw_tasks` SET `note` = \?, `updatedAt` = \?, `rev` = COALESCE\(`rev`, 0\) \+ \?, `version` = `version` \+ 1 WHERE `status` = \? ORDER BY `id` ASC LIMIT 3$/,
     );
   });
 
   it("a replace increments the counter instead of assigning it", async () => {
     await tasks.replaceOne({ id: 1, status: "s", priority: 0, title: "r", rev: 9 } as any);
     const [stmt] = runs("UPDATE");
-    expect(stmt!.sql).toContain("`rev` = `rev` + ?");
+    expect(stmt!.sql).toContain("`rev` = COALESCE(`rev`, 0) + ?");
     expect(stmt!.sql).not.toMatch(/`rev` = \?/);
     await tasks.replaceMany({ id: 1 }, { status: "s", priority: 0, title: "r" } as any);
-    expect(runs("UPDATE")[1]!.sql).toContain("`rev` = `rev` + ?");
+    expect(runs("UPDATE")[1]!.sql).toContain("`rev` = COALESCE(`rev`, 0) + ?");
   });
 
   it("touchMany stamps @db.onUpdate.now and increments the counter with the version bump", async () => {
@@ -63,7 +63,7 @@ describe("MysqlAdapter — bounded writes and @db.onUpdate.inc", () => {
     await tasks.touchMany([{ id: 1, version: 0 }] as any);
     const [stmt] = runs("UPDATE");
     expect(stmt!.sql).toBe(
-      "UPDATE `bw_tasks` SET `updatedAt` = ?, `rev` = `rev` + ?, `version` = `version` + 1 WHERE (`id` = ? AND `version` = ?)",
+      "UPDATE `bw_tasks` SET `updatedAt` = ?, `rev` = COALESCE(`rev`, 0) + ?, `version` = `version` + 1 WHERE (`id` = ? AND `version` = ?)",
     );
   });
 });

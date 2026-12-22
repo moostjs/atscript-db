@@ -402,4 +402,31 @@ describe("[mysql] contention errors", () => {
       expect(driver.calls.map((c) => c.sql)).toEqual(["START TRANSACTION", "COMMIT", "ROLLBACK"]);
     });
   });
+
+  // A statement that timed out on the client may still run, with the ROLLBACK
+  // queued behind it: back in the pool, the next caller's writes would join
+  // the open transaction.
+  describe("a START TRANSACTION or ROLLBACK that fails on the client", () => {
+    it.each(["ROLLBACK", "START TRANSACTION"])("%s: closes the connection", async (failing) => {
+      const { driver, adapter } = setup({ execError: failOn({ [failing]: timeout() }) });
+      await rejection(
+        adapter.withTransaction(async () => {
+          throw timeout();
+        }),
+      );
+      expect(driver.destroyCount()).toBe(1);
+      expect(driver.releaseCount()).toBe(0);
+    });
+
+    it("a ROLLBACK the server refuses releases it", async () => {
+      const { driver, adapter } = setup({ execError: failOn({ ROLLBACK: mysqlError(1105) }) });
+      await rejection(
+        adapter.withTransaction(async () => {
+          throw new Error("boom");
+        }),
+      );
+      expect(driver.destroyCount()).toBe(0);
+      expect(driver.releaseCount()).toBe(1);
+    });
+  });
 });

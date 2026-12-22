@@ -380,6 +380,17 @@ function releaseConnection(conn: TMysqlConnection): void {
   else conn.release();
 }
 
+/**
+ * Hands back `conn` after its BEGIN, COMMIT or ROLLBACK failed with `error`:
+ * {@link releaseConnection} when the server reported the failure, else closed
+ * — after a client-side one (a timeout) the transaction may still be open on
+ * it, and the next borrower's writes would join it.
+ */
+async function releaseFailed(conn: TMysqlConnection, error: unknown): Promise<void> {
+  if (isServerError(error)) releaseConnection(conn);
+  else await discardConnection(conn);
+}
+
 /** `exec` whose statements reject with the retryable `DbError` on contention (any statement can be the deadlock victim). */
 function contentionExec(exec: TMysqlExecutor): TMysqlExecutor {
   const contention = (error: unknown): never => {
@@ -640,7 +651,7 @@ export class MysqlAdapter extends BaseDbAdapter {
       // A pending one-shot `SET TRANSACTION` level must not reach the next
       // borrower of this pooled connection: close it instead of releasing it.
       if (levelPending) dirtySession.add(conn);
-      releaseConnection(conn);
+      await releaseFailed(conn, err);
       throw err;
     }
   }
@@ -652,11 +663,9 @@ export class MysqlAdapter extends BaseDbAdapter {
       await conn.exec("COMMIT");
     } catch (error) {
       // A server-reported COMMIT failure ended the transaction (the server rolled
-      // it back): the released connection must not see the caller's ROLLBACK. A
-      // client-side one (a timeout) leaves the transaction in an unknown state.
+      // it back): the released connection must not see the caller's ROLLBACK.
       endedTx.add(conn);
-      if (isServerError(error)) releaseConnection(conn);
-      else await discardConnection(conn);
+      await releaseFailed(conn, error);
       // A deadlock victim / lock wait timeout can surface at COMMIT itself
       throw mapContention(error);
     }
@@ -669,9 +678,11 @@ export class MysqlAdapter extends BaseDbAdapter {
     try {
       this._log("ROLLBACK");
       await conn.exec("ROLLBACK");
-    } finally {
-      releaseConnection(conn);
+    } catch (error) {
+      await releaseFailed(conn, error);
+      throw error;
     }
+    releaseConnection(conn);
   }
 
   /**
@@ -1027,14 +1038,15 @@ export class MysqlAdapter extends BaseDbAdapter {
   // ── Error mapping ─────────────────────────────────────────────────────────
 
   /**
-   * Wraps an async write operation to catch MySQL constraint errors
-   * and rethrow as structured `DbError`.
+   * Runs a data statement (all but `aggregate()`'s), rethrowing a driver
+   * error as the structured `DbError` it means.
    *
    * MySQL uses numeric error codes:
    * - 1062 = ER_DUP_ENTRY (unique constraint violation)
    * - 1586 = ER_DUP_ENTRY_WITH_KEY_NAME (same, for a multi-row INSERT)
    * - 1451 = ER_ROW_IS_REFERENCED_2 (FK violation on delete)
    * - 1452 = ER_NO_REFERENCED_ROW_2 (FK violation on insert/update)
+   * - a value it refuses: see `mysqlDialect.mapQueryError`
    */
   private async _wrapConstraintError<R>(fn: () => Promise<R>): Promise<R> {
     try {
@@ -1044,7 +1056,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     }
   }
 
-  /** Rethrows `error` as a structured `DbError` when it is a unique / FK violation or a deadlock / lock wait timeout, else as is. */
+  /** Rethrows `error` as a structured `DbError` when it is a unique / FK violation, a refused value or a deadlock / lock wait timeout, else as is. */
   private _mapConstraintError(error: unknown): never {
     if (error && typeof error === "object" && "errno" in error) {
       const err = error as { errno: number; message: string; sqlMessage?: string };
@@ -1077,8 +1089,8 @@ export class MysqlAdapter extends BaseDbAdapter {
         );
       }
 
-      // Row-lock contention: retryable
-      throw mapContention(error);
+      // Row-lock contention: retryable; a value the server refuses: INVALID_QUERY
+      throw mysqlDialect.mapQueryError!(error, false) ?? mapContention(error);
     }
     throw error;
   }
@@ -1715,7 +1727,9 @@ export class MysqlAdapter extends BaseDbAdapter {
       partitionBy,
     );
     this._log(sql, params);
-    return stripPartitionRowNumber(await this._exec().all(sql, params));
+    return stripPartitionRowNumber(
+      await this._wrapConstraintError(() => this._exec().all(sql, params)),
+    );
   }
 
   async count(query: DbQuery): Promise<number> {
@@ -1723,7 +1737,9 @@ export class MysqlAdapter extends BaseDbAdapter {
     const source = this._readSource(query, "count");
     const sql = `SELECT ${fromSourceHint(source)}COUNT(*) as cnt FROM ${fromSourceSql(mysqlDialect, source)} WHERE ${where.sql}`;
     this._log(sql, where.params);
-    const row = await this._exec().get<{ cnt: number }>(sql, where.params);
+    const row = await this._wrapConstraintError(() =>
+      this._exec().get<{ cnt: number }>(sql, where.params),
+    );
     return row?.cnt ?? 0;
   }
 
@@ -3316,7 +3332,7 @@ export class MysqlAdapter extends BaseDbAdapter {
       combinedWhere.rank,
     );
     this._log(sql, params);
-    return this._exec().all(sql, params);
+    return this._wrapConstraintError(() => this._exec().all(sql, params));
   }
 
   override async searchWithCount(
@@ -3346,7 +3362,9 @@ export class MysqlAdapter extends BaseDbAdapter {
       return row?.cnt ?? 0;
     })();
 
-    const [data, count] = await Promise.all([selectPromise, countPromise]);
+    const [data, count] = await this._wrapConstraintError(() =>
+      Promise.all([selectPromise, countPromise]),
+    );
     return { data, count };
   }
 
@@ -3463,8 +3481,9 @@ export class MysqlAdapter extends BaseDbAdapter {
     return this._supportsVector;
   }
 
+  /** (True until the server's support is known: a process that only reads asks at its first search.) */
   override isVectorSearchable(): boolean {
-    return this._supportsVector === true && this._vectorFields.size > 0;
+    return this._supportsVector !== false && this._vectorFields.size > 0;
   }
 
   override async vectorSearch(
@@ -3479,7 +3498,8 @@ export class MysqlAdapter extends BaseDbAdapter {
     const ctx = this._prepareVectorSearch(vector, query, indexName);
     const { sql, params } = this._buildVectorSearchQuery(ctx);
     this._log(sql, params);
-    return (await this._exec().all(sql, params)).map((row) => addVectorScore(row, ctx.metric));
+    const rows = await this._wrapConstraintError(() => this._exec().all(sql, params));
+    return rows.map((row) => addVectorScore(row, ctx.metric));
   }
 
   override async vectorSearchWithCount(
@@ -3497,10 +3517,12 @@ export class MysqlAdapter extends BaseDbAdapter {
     const { sql: countSql, params: countParams } = this._buildVectorSearchCountQuery(ctx);
     this._log(sql, params);
     this._log(countSql, countParams);
-    const [data, countRow] = await Promise.all([
-      this._exec().all(sql, params),
-      this._exec().get<{ cnt: number }>(countSql, countParams),
-    ]);
+    const [data, countRow] = await this._wrapConstraintError(() =>
+      Promise.all([
+        this._exec().all(sql, params),
+        this._exec().get<{ cnt: number }>(countSql, countParams),
+      ]),
+    );
     return {
       data: data.map((row) => addVectorScore(row, ctx.metric)),
       count: countRow?.cnt ?? 0,
@@ -3592,7 +3614,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     const skip = Number(ctx.controls.$skip) || 0;
     return buildVectorSearchSelect(mysqlDialect, source, {
       select: ctx.controls.$select,
-      limit: Number(ctx.controls.$limit) || (skip ? 1000 : 20),
+      limit: (ctx.controls.$limit as number | undefined) ?? (skip ? 1000 : 20),
       skip,
       maxDistance,
     });
@@ -3634,7 +3656,7 @@ export class MysqlAdapter extends BaseDbAdapter {
       this._prepareGeoSearch(point, query, indexName),
     );
     this._log(sql, params);
-    const rows = await this._exec().all(sql, params);
+    const rows = await this._wrapConstraintError(() => this._exec().all(sql, params));
     return rows.map((row) => renameGeoDistance(row));
   }
 
@@ -3654,10 +3676,12 @@ export class MysqlAdapter extends BaseDbAdapter {
     );
     this._log(sql, params);
     this._log(countFrag.sql, countFrag.params);
-    const [rows, countRow] = await Promise.all([
-      this._exec().all(sql, params),
-      this._exec().get<{ cnt: number }>(countFrag.sql, countFrag.params),
-    ]);
+    const [rows, countRow] = await this._wrapConstraintError(() =>
+      Promise.all([
+        this._exec().all(sql, params),
+        this._exec().get<{ cnt: number }>(countFrag.sql, countFrag.params),
+      ]),
+    );
     return {
       data: rows.map((row) => renameGeoDistance(row)),
       count: Number(countRow?.cnt ?? 0),
