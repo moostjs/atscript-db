@@ -466,6 +466,8 @@ Each label is the `YYYY-MM-DD` local date the period starts on — for `hour` th
 
 `POST`, `PUT`, and `PATCH` request bodies can contain nested relation data. The controller processes nested objects through the [deep operations](/relations/deep-operations) pipeline.
 
+The table must opt in with [`@db.depth.limit`](/relations/deep-operations#depth-limit): without it, a body that creates or changes related rows through any relation kind is refused with `DEPTH_EXCEEDED` (HTTP 400). Linking by key needs no annotation. The rule applies to the body as written, so an object your own `onWrite` adds counts too.
+
 **Example — insert a project with tasks:**
 
 ```bash

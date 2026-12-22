@@ -1175,11 +1175,13 @@ export class ProductController extends AsDbController<typeof Product> {
     return undefined;
   }
 
-  // PATCH / PUT reach any row by its key: refuse one outside the read scope.
+  // PATCH / PUT reach any row by its key: refuse one of another tenant, or a deleted one.
   protected async guardWrite(ctx: TDbWriteGuardContext<Product>) {
     if (ctx.action === "insert" || ctx.action === "insertMany") return;
     const stored = await ctx.currentAll();
-    if (stored.some((row) => row?.tenantId !== this.getTenantId())) throw notFoundError();
+    const own = (row: Product | null) =>
+      row?.tenantId === this.getTenantId() && row.deletedAt == null;
+    if (!stored.every((row) => own(row as Product | null))) throw notFoundError();
   }
 
   @Delete(":id/soft")
