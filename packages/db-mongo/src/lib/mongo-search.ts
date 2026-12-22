@@ -6,7 +6,7 @@ import {
   DbError,
   geoIndexNotFoundMessage,
   isPlainObject,
-  searchIndexNotFoundMessage,
+  searchIndexNotFound,
   searchTermFlat,
   searchTermGroups,
   searchTermPhrase,
@@ -14,7 +14,7 @@ import {
   searchTermIntegerRanges,
   SNIPPET_HIT_END,
   SNIPPET_HIT_START,
-  vectorIndexNotFoundMessage,
+  vectorIndexNotFound,
 } from "@atscript/db";
 import type {
   DbControls,
@@ -154,7 +154,7 @@ function requireSearchStage(
 ): TSearchPlan {
   const plan = buildSearchStage(host, text, indexName, controls);
   if (!plan) {
-    throw new Error(searchIndexNotFoundMessage(indexName));
+    throw searchIndexNotFound(indexName);
   }
   return plan;
 }
@@ -1003,7 +1003,7 @@ function buildVectorSearchStage(
   if (indexName) {
     const found = host.getMongoSearchIndex(indexName);
     if (!found || found.type !== "vector") {
-      throw new Error(vectorIndexNotFoundMessage(indexName));
+      throw vectorIndexNotFound(indexName);
     }
     index = found as TSearchIndex;
   } else {
@@ -1015,7 +1015,7 @@ function buildVectorSearchStage(
     }
   }
   if (!index) {
-    throw new Error(vectorIndexNotFoundMessage());
+    throw vectorIndexNotFound();
   }
 
   let vectorField: { path: string } | undefined;

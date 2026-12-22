@@ -160,7 +160,10 @@ describe("SqliteAdapter FTS5 Search", () => {
     it("should throw for nonexistent index name", async () => {
       await expect(
         table.search("test", { filter: {}, controls: {} } as any, "nonexistent"),
-      ).rejects.toThrow('Search index "nonexistent" not found');
+      ).rejects.toMatchObject({
+        code: "INVALID_QUERY",
+        errors: [{ path: "$index", message: 'Search index "nonexistent" not found' }],
+      });
     });
   });
 

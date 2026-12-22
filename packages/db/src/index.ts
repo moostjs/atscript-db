@@ -98,7 +98,9 @@ export { tableIndexName } from "./shared/index-name";
 export { selfOrAncestor } from "./shared/object";
 export {
   searchIndexNotFoundMessage,
+  searchIndexNotFound,
   vectorIndexNotFoundMessage,
+  vectorIndexNotFound,
   geoIndexNotFoundMessage,
 } from "./shared/index-messages";
 

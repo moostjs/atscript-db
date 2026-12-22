@@ -53,9 +53,10 @@ describe("MysqlAdapter — fulltext index names", () => {
 
   it("an unknown name answers the shared not-found message", async () => {
     const { table } = setup(fx.FtDoc);
-    await expect(table.search("cat", {} as any, "nope")).rejects.toThrow(
-      'Search index "nope" not found',
-    );
+    await expect(table.search("cat", {} as any, "nope")).rejects.toMatchObject({
+      code: "INVALID_QUERY",
+      errors: [{ path: "$index", message: 'Search index "nope" not found' }],
+    });
   });
 });
 

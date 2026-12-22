@@ -48,9 +48,10 @@ describe("[mongo] fulltext index names", () => {
   });
 
   it("an unknown name answers the shared not-found message", async () => {
-    await expect(adapter.search("cat", EMPTY_QUERY, "nope")).rejects.toThrow(
-      'Search index "nope" not found',
-    );
+    await expect(adapter.search("cat", EMPTY_QUERY, "nope")).rejects.toMatchObject({
+      code: "INVALID_QUERY",
+      errors: [{ path: "$index", message: 'Search index "nope" not found' }],
+    });
   });
 });
 

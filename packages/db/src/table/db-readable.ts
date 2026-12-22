@@ -127,7 +127,7 @@ import {
 import { aggregateColumns, isExclusionProjection } from "../query/uniqu-select";
 import { computedAliases } from "../query/aggregate-expr";
 import { NullsSource } from "../query/nulls";
-import { geoIndexNotFoundMessage, searchIndexNotFoundMessage } from "../shared/index-messages";
+import { geoIndexNotFoundMessage, searchIndexNotFound } from "../shared/index-messages";
 import { canonicalLong } from "../shared/exact";
 import { deletePath, isEmptyObject, selfOrAncestor } from "../shared/object";
 import { rowMatchesKey } from "../shared/keys";
@@ -2308,7 +2308,7 @@ export class AtscriptDbReadable<
       indexName,
     );
     if (!index) {
-      throw invalidQuery(indexName ? "$index" : "$search", searchIndexNotFoundMessage(indexName));
+      throw searchIndexNotFound(indexName);
     }
     if (!this.adapter.supportsSearchSnippets(index.name)) {
       throw notSupported(

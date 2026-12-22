@@ -8,8 +8,8 @@ import {
   DbError,
   constraintViolation,
   createChangeRecorder,
-  searchIndexNotFoundMessage,
-  vectorIndexNotFoundMessage,
+  searchIndexNotFound,
+  vectorIndexNotFound,
   describeFulltext,
   splitFulltextFields,
   defaultFulltextIndex,
@@ -1949,12 +1949,12 @@ export class SqliteAdapter extends BaseDbAdapter {
   private _resolveFtsIndex(indexName?: string): TDbIndex {
     const ftIndexes = this._getFulltextIndexes();
     if (ftIndexes.length === 0) {
-      throw new Error(searchIndexNotFoundMessage());
+      throw searchIndexNotFound();
     }
     if (indexName) {
       const found = ftIndexes.find((idx) => idx.name === indexName);
       if (!found) {
-        throw new Error(searchIndexNotFoundMessage(indexName));
+        throw searchIndexNotFound(indexName);
       }
       return found;
     }
@@ -2391,7 +2391,7 @@ export class SqliteAdapter extends BaseDbAdapter {
         }
       }
       if (!entry) {
-        throw new Error(vectorIndexNotFoundMessage(indexName));
+        throw vectorIndexNotFound(indexName);
       }
     } else {
       const first = this._vectorFields.entries().next();

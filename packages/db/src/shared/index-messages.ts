@@ -1,3 +1,5 @@
+import { invalidQuery, type DbError } from "../db-error";
+
 /**
  * Wording of the "index not found" errors — one source for the core, every
  * adapter and the HTTP layer, so a request naming a hidden index reads
@@ -12,12 +14,22 @@ export function searchIndexNotFoundMessage(indexName?: string): string {
   return indexName ? `Search index "${indexName}" not found` : "No search index available";
 }
 
+/** The `INVALID_QUERY` a text search answers without the index it names (`$index`), or without any (`$search`). */
+export function searchIndexNotFound(indexName?: string): DbError {
+  return invalidQuery(indexName ? "$index" : "$search", searchIndexNotFoundMessage(indexName));
+}
+
 /**
  * `Vector index "<name>" not found`, or — without a name — the "no vector
  * index" message.
  */
 export function vectorIndexNotFoundMessage(indexName?: string): string {
   return indexName ? `Vector index "${indexName}" not found` : "No vector index available";
+}
+
+/** The `INVALID_QUERY` a vector search answers without the index it names, or without any (`$vector`). */
+export function vectorIndexNotFound(indexName?: string): DbError {
+  return invalidQuery("$vector", vectorIndexNotFoundMessage(indexName));
 }
 
 /**

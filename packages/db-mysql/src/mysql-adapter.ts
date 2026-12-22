@@ -13,12 +13,12 @@ import {
   bucketTimeZoneUnavailable,
   containsRelationFilter,
   forEachResolvedRelation,
-  vectorIndexNotFoundMessage,
+  vectorIndexNotFound,
   fkKey,
   describeFulltext,
   defaultFulltextIndex,
   resolveFulltextIndex,
-  searchIndexNotFoundMessage,
+  searchIndexNotFound,
   searchTermFlat,
   searchTermGroups,
   searchTermPhrase,
@@ -3382,7 +3382,7 @@ export class MysqlAdapter extends BaseDbAdapter {
   ): { sql: string; params: unknown[]; rank: TSqlFragment } {
     const fulltextIndex = this._getFulltextIndex(indexName);
     if (!fulltextIndex) {
-      throw new Error(searchIndexNotFoundMessage(indexName));
+      throw searchIndexNotFound(indexName);
     }
     const { text: textFields, integer: integerFields } = splitFulltextFields(fulltextIndex);
     const where = buildWhere(query.filter);
@@ -3545,7 +3545,7 @@ export class MysqlAdapter extends BaseDbAdapter {
         }
       }
       if (!found) {
-        throw new Error(vectorIndexNotFoundMessage(indexName));
+        throw vectorIndexNotFound(indexName);
       }
     } else {
       const first = this._vectorFields.entries().next();

@@ -10,13 +10,13 @@ import {
   constraintViolation,
   createChangeRecorder,
   isColumnTypeChanged,
-  vectorIndexNotFoundMessage,
+  vectorIndexNotFound,
   fkKey,
   describeFulltext,
   defaultFulltextIndex,
   tableIndexName,
   resolveFulltextIndex,
-  searchIndexNotFoundMessage,
+  searchIndexNotFound,
   searchTermFlat,
   searchTermGroups,
   splitFulltextFields,
@@ -2784,7 +2784,7 @@ export class PostgresAdapter extends BaseDbAdapter {
   private _buildSearchWhere(text: string, query: DbQuery, indexName?: string): TSearchWhere {
     const fulltextIndex = this._getFulltextIndex(indexName);
     if (!fulltextIndex) {
-      throw new Error(searchIndexNotFoundMessage(indexName));
+      throw searchIndexNotFound(indexName);
     }
     const { text: textFields, integer: integerFields } = splitFulltextFields(fulltextIndex);
     const where = this._where(query.filter);
@@ -2981,7 +2981,7 @@ export class PostgresAdapter extends BaseDbAdapter {
         }
       }
       if (!found) {
-        throw new Error(vectorIndexNotFoundMessage(indexName));
+        throw vectorIndexNotFound(indexName);
       }
     } else {
       const first = this._vectorFields.entries().next();
