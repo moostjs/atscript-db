@@ -4,6 +4,7 @@ import type { AtscriptExprNode } from "@atscript/typescript/utils";
 
 import { isFirstLast } from "./aggregate-fns";
 import { invalidQuery, type DbError } from "../db-error";
+import { selfOrAncestor } from "../shared/object";
 import type { TDbFieldMeta } from "../types";
 import type { TResolvedBucket } from "./buckets";
 
@@ -233,9 +234,9 @@ export class UniquSelect {
     if (!isExclusionProjection(raw)) {
       this._array = entries.filter(isOn).map((e) => e[0]);
     } else if (this._allFields?.length) {
-      // Exclusion form — invert using allFields
+      // Exclusion form — invert using allFields; an excluded object takes its leaves along
       const excluded = new Set(entries.filter((e) => !isOn(e)).map((e) => e[0]));
-      this._array = this._allFields.filter((f) => !excluded.has(f));
+      this._array = this._allFields.filter((f) => selfOrAncestor(f, excluded) === undefined);
       // An empty list reads every column: the opposite of what was asked, and
       // the way back for a column the caller may not see.
       if (this._array.length === 0) throw excludesEveryField();

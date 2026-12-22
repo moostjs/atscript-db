@@ -176,6 +176,18 @@ for (const space of ["sqlite", "memory"] as const) {
       expect(JSON.stringify(joined.body)).not.toContain("SECRETNOTE");
     });
 
+    it("the table's own read: an excluded object takes its leaves along", async () => {
+      const table = spaces[space]().getTable(fx.SnSecret) as any;
+      await table.ensureTable();
+      const address = { city: "Rome", zip: "1" };
+      await table.insertOne({ id: 1, name: "a", pin: PIN, address, extra: { open: "yes" } });
+      const read = ($select: object) => table.findMany({ filter: {}, controls: { $select } });
+      expect(await read({ name: 0, pin: 0, address: 0, extra: 0 })).toEqual([{ id: 1 }]);
+      await expect(read({ id: 0, name: 0, pin: 0, address: 0, extra: 0 })).rejects.toThrow(
+        "it excludes every field",
+      );
+    });
+
     it("the table's own aggregate: an empty list is the keys, a map is refused", async () => {
       const table = spaces[space]().getTable(fx.SnSecret) as any;
       await table.ensureTable();
