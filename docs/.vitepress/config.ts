@@ -292,6 +292,16 @@ const httpSidebar = [
 ];
 
 export default defineConfig({
+  // Shared snippets, included by the pages: not pages of their own.
+  srcExclude: ["**/_*.md"],
+  sitemap: { hostname: "https://db.atscript.dev" },
+  // One address per page for search engines: the same as in the sitemap.
+  transformHead: ({ pageData }) => {
+    if (pageData.isNotFound) return [];
+    const path = pageData.relativePath.replace(/(^|\/)index\.md$/, "$1").replace(/\.md$/, "");
+    return [["link", { rel: "canonical", href: `https://db.atscript.dev/${path}` }]];
+  },
+
   title: "Atscript DB",
   description:
     "Database adapters and query layer for Atscript — define your models once, get type-safe CRUD for any database",
