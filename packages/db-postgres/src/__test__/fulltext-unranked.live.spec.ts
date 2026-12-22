@@ -76,7 +76,7 @@ describe.skipIf(!reachable)("[postgres live] $rank: false and textSearchConfigs"
     const custom = { textSearchConfigs: { russian: "atscript_ru" } } as const;
     const first = await new SchemaSync(spaceWith(custom)).run([opts.FtoDoc], { force: true });
     expect(first.status).toBe("synced");
-    expect(await liveConfig("atscript__fulltext__ft_body")).toBe("atscript_ru");
+    expect(await liveConfig("atscript__fulltext__fto_docs__ft_body")).toBe("atscript_ru");
     const table = spaceWith(custom).getTable(opts.FtoDoc);
     await table.insertOne({ id: 1, body: "кошки спят", title: "x" } as never);
     expect(ids(await table.search("кошка", { filter: {}, controls: {} }, "ft_body"))).toEqual([1]);
@@ -87,9 +87,11 @@ describe.skipIf(!reachable)("[postgres live] $rank: false and textSearchConfigs"
     const sync = new SchemaSync(spaceWith());
     const plan = await sync.plan([opts.FtoDoc]);
     expect(plan.entries.find((e) => e.name === "fto_docs")?.indexChanges).toEqual(
-      expect.arrayContaining([{ name: "atscript__fulltext__ft_body", action: "rebuild" }]),
+      expect.arrayContaining([
+        { name: "atscript__fulltext__fto_docs__ft_body", action: "rebuild" },
+      ]),
     );
     expect((await sync.run([opts.FtoDoc])).status).toBe("synced");
-    expect(await liveConfig("atscript__fulltext__ft_body")).toBe("russian");
+    expect(await liveConfig("atscript__fulltext__fto_docs__ft_body")).toBe("russian");
   });
 });

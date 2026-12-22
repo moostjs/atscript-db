@@ -521,7 +521,7 @@ describe("PostgresAdapter", () => {
 
       const sql = driver.calls.find((c) => c.sql.includes("UPDATE"))!.sql;
       // Atomic SET clause is preserved (correctness of the increment itself).
-      expect(sql).toContain(`"createdAt" = "createdAt" +`);
+      expect(sql).toContain(`"createdAt" = COALESCE("createdAt", 0) +`);
       // Row selection uses the stable PK, not ctid.
       expect(sql).toContain(`"id" = (SELECT "id" FROM`);
       expect(sql).not.toContain("ctid");
@@ -603,10 +603,25 @@ describe("PostgresAdapter", () => {
 
       const setvalCall = driver.calls.find((c) => c.sql.includes("setval"));
       expect(setvalCall).toBeDefined();
-      expect(setvalCall!.sql).toContain("pg_get_serial_sequence");
-      expect(setvalCall!.sql).toContain("'id'");
-      // Uses is_called=false when table is empty (MAX is NULL)
-      expect(setvalCall!.sql).toContain("IS NOT NULL");
+      // the table as a quoted identifier in the text (else it folds to lower case)
+      expect(setvalCall!.sql).toContain(`pg_get_serial_sequence('"profiles"', 'id')`);
+      // is_called = false (the value itself comes next) unless a row holds the start value
+      expect(setvalCall!.sql).toContain(
+        "setval(c.oid::regclass, GREATEST(t.max, 1), COALESCE(t.max >= 1, false))",
+      );
+      // forward only
+      expect(setvalCall!.sql).toContain("WHERE s.last_value IS NULL OR t.max > s.last_value");
+    });
+
+    it("names a schema-qualified, mixed-case table and column, quotes escaped", async () => {
+      const { InOrderItem } = await import("./fixtures/index-names.as");
+      const driver = createMockDriver();
+      const table = new DbSpace(() => new PostgresAdapter(driver)).getTable(InOrderItem as any);
+      await table.ensureTable();
+      await (table as any).adapter.afterSyncTable();
+      const { sql } = driver.calls.find((c) => c.sql.includes("setval"))!;
+      expect(sql).toContain(`pg_get_serial_sequence('"Shop"."Order''Items"', 'itemId')`);
+      expect(sql).toContain(`SELECT MAX("itemId") AS max FROM "Shop"."Order'Items"`);
     });
 
     it("uses configured start value as empty-table fallback", async () => {
@@ -623,7 +638,7 @@ describe("PostgresAdapter", () => {
       const setvalCall = driver.calls.find((c) => c.sql.includes("setval"));
       expect(setvalCall).toBeDefined();
       // Empty table fallback should be 1000 (from @db.default.increment 1000), not 1
-      expect(setvalCall!.sql).toContain('COALESCE(MAX("id"), 1000)');
+      expect(setvalCall!.sql).toContain("GREATEST(t.max, 1000), COALESCE(t.max >= 1000, false)");
     });
 
     it("skips sequence reset when no increment fields", async () => {

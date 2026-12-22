@@ -39,14 +39,14 @@ describe("PostgresAdapter — bounded writes and @db.onUpdate.inc", () => {
     expect(stmt!.sql).toContain(
       'WHERE "status" = $4 AND "id" IN (SELECT "id" FROM "bw_tasks" WHERE "status" = $5 ORDER BY "id" ASC LIMIT 3)',
     );
-    expect(stmt!.sql).toContain('"rev" = "rev" + $3');
+    expect(stmt!.sql).toContain('"rev" = COALESCE("rev", 0) + $3');
   });
 
   it("a replace increments the counter instead of assigning it", async () => {
     await tasks.replaceOne({ id: 1, status: "s", priority: 0, title: "r", rev: 9 } as any);
     await tasks.replaceMany({ id: 1 }, { status: "s", priority: 0, title: "r" } as any);
     for (const stmt of runs("UPDATE")) {
-      expect(stmt.sql).toMatch(/"rev" = "rev" \+ \$\d+/);
+      expect(stmt.sql).toMatch(/"rev" = COALESCE\("rev", 0\) \+ \$\d+/);
       expect(stmt.sql).not.toMatch(/"rev" = \$\d+/);
     }
   });
@@ -57,7 +57,7 @@ describe("PostgresAdapter — bounded writes and @db.onUpdate.inc", () => {
     await tasks.touchMany([{ id: 1, version: 0 }] as any);
     const [stmt] = runs("UPDATE");
     expect(stmt!.sql).toBe(
-      'UPDATE "bw_tasks" SET "updatedAt" = $1, "rev" = "rev" + $2, "version" = "version" + 1 WHERE ("id" = CAST($3 AS BIGINT) AND "version" = CAST($4 AS BIGINT))',
+      'UPDATE "bw_tasks" SET "updatedAt" = $1, "rev" = COALESCE("rev", 0) + $2, "version" = "version" + 1 WHERE ("id" = CAST($3 AS BIGINT) AND "version" = CAST($4 AS BIGINT))',
     );
   });
 });

@@ -224,6 +224,8 @@ describe("pgTypeFromField", () => {
       });
     expect(pgTypeFromField(mkField("uint8"))).toBe("SMALLINT");
     expect(pgTypeFromField(mkField("uint16"))).toBe("INTEGER");
+    // 0…65535: a SMALLINT refuses 40000
+    expect(pgTypeFromField(mkField("port"))).toBe("INTEGER");
     expect(pgTypeFromField(mkField("uint32"))).toBe("BIGINT");
     expect(pgTypeFromField(mkField("uint64"))).toBe("BIGINT");
   });

@@ -155,4 +155,45 @@ describe("[postgres] contention errors", () => {
       expect(driver.calls.map((c) => c.sql)).toEqual(["BEGIN", "COMMIT", "ROLLBACK"]);
     });
   });
+
+  // A statement that timed out on the client may still run, with the ROLLBACK
+  // queued behind it: back in the pool, the next caller's writes would join
+  // the open transaction.
+  describe("a BEGIN or ROLLBACK that fails on the client", () => {
+    it.each(["ROLLBACK", "BEGIN"])("%s: closes the connection", async (failing) => {
+      const { driver, adapter } = setup({
+        execError: (sql) => (sql === failing ? timeout() : undefined),
+      });
+      await rejection(
+        adapter.withTransaction(async () => {
+          throw timeout();
+        }),
+      );
+      expect(driver.destroyCount()).toBe(1);
+      expect(driver.releaseCount()).toBe(0);
+    });
+
+    it("a ROLLBACK the server refuses releases it", async () => {
+      const { driver, adapter } = setup({
+        execError: (sql) => (sql === "ROLLBACK" ? pgError("25P01") : undefined),
+      });
+      await rejection(
+        adapter.withTransaction(async () => {
+          throw new Error("boom");
+        }),
+      );
+      expect(driver.destroyCount()).toBe(0);
+      expect(driver.releaseCount()).toBe(1);
+    });
+
+    it("recreateTable closes its connection too", async () => {
+      const { driver, adapter } = setup({
+        execError: (sql) =>
+          sql.startsWith("CREATE TABLE") || sql === "ROLLBACK" ? timeout() : undefined,
+      });
+      await rejection(adapter.recreateTable());
+      expect(driver.destroyCount()).toBe(1);
+      expect(driver.releaseCount()).toBe(0);
+    });
+  });
 });

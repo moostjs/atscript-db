@@ -170,6 +170,13 @@ export function invalidTextError(type?: string): DbError {
  */
 const PG_JSON_LIKE = String.raw`^\s*(\{\s*["}]|\[\s*(["{[\]tfn0-9-])|("([^"\\]|\\.)*"|-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?|true|false|null)\s*$)`;
 
+/** SQLSTATEs caused by a value of the request → what is wrong with it (the server's message follows). */
+const PG_INVALID_VALUES: Record<string, string | undefined> = {
+  "22001": "Value too long",
+  "22021": "Invalid text",
+  "2201B": "Invalid pattern ($regex)",
+};
+
 export const pgDialect: SqlDialect = {
   quoteIdentifier(name: string) {
     return qi(name);
@@ -228,7 +235,9 @@ export const pgDialect: SqlDialect = {
    * aggregate arithmetic or a value outside its integer column's range, and
    * 22P02 (`invalid_text_representation`), text the column's
    * type cannot read — an email against a `uuid` column — are
-   * `INVALID_QUERY`; SQLSTATE 22023
+   * `INVALID_QUERY`; so are 22001 (text longer than its column), 22021 (a
+   * NUL character in text) and 2201B (a `$regex` pattern it cannot compile);
+   * SQLSTATE 22023
    * (`invalid_parameter_value`, `time zone "…" not recognized`), raised by a
    * calendar bucket's `AT TIME ZONE '<tz>'`, is `BUCKET_TZ_UNAVAILABLE` — the
    * zone passed the core's IANA validation, so the server's tz database is
@@ -243,6 +252,12 @@ export const pgDialect: SqlDialect = {
           ? /invalid input syntax for type ([\w ]+)/.exec(err.message)?.[1]
           : undefined;
       return invalidTextError(type);
+    }
+    const invalid = PG_INVALID_VALUES[err?.code as string];
+    if (invalid) {
+      return new DbError("INVALID_QUERY", [
+        { path: "", message: `${invalid}: ${String(err!.message)}` },
+      ]);
     }
     const zone =
       err?.code === "22023" && typeof err.message === "string"
@@ -549,10 +564,10 @@ function intTypeFromTags(tags: Set<string> | undefined): string {
   if (tags?.has("uint8")) {
     return "SMALLINT";
   }
-  if (tags?.has("int16") || tags?.has("port")) {
+  if (tags?.has("int16")) {
     return "SMALLINT";
   }
-  if (tags?.has("uint16")) {
+  if (tags?.has("uint16") || tags?.has("port")) {
     return "INTEGER";
   }
   if (tags?.has("int32")) {

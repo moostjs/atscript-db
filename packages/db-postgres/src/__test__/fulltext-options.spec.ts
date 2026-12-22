@@ -42,14 +42,14 @@ const live = (config: string) => (sql: string) =>
   sql.includes("pg_index")
     ? [
         {
-          name: "atscript__fulltext__ft_body",
+          name: "atscript__fulltext__fto_docs__ft_body",
           columns: null,
-          def: `CREATE INDEX atscript__fulltext__ft_body ON public.fto_docs USING gin (to_tsvector('${config}'::regconfig, COALESCE(body, ''::text)))`,
+          def: `CREATE INDEX atscript__fulltext__fto_docs__ft_body ON public.fto_docs USING gin (to_tsvector('${config}'::regconfig, COALESCE(body, ''::text)))`,
         },
         {
-          name: "atscript__fulltext__ft_title",
+          name: "atscript__fulltext__fto_docs__ft_title",
           columns: null,
-          def: `CREATE INDEX atscript__fulltext__ft_title ON public.fto_docs USING gin (to_tsvector('russian'::regconfig, COALESCE(title, ''::text)))`,
+          def: `CREATE INDEX atscript__fulltext__fto_docs__ft_title ON public.fto_docs USING gin (to_tsvector('russian'::regconfig, COALESCE(title, ''::text)))`,
         },
       ]
     : [];
@@ -59,7 +59,7 @@ describe("PostgresAdapter — @db.index.fulltext.language", () => {
     const { driver, table } = setup(fx.FtoDoc);
     await table.syncIndexes();
     expect(execs(driver)).toContain(
-      `CREATE INDEX IF NOT EXISTS "atscript__fulltext__ft_body" ON "fto_docs" USING gin(to_tsvector('russian', coalesce("body", '')))`,
+      `CREATE INDEX "atscript__fulltext__fto_docs__ft_body" ON "fto_docs" USING gin(to_tsvector('russian', coalesce("body", '')))`,
     );
   });
 
@@ -72,8 +72,10 @@ describe("PostgresAdapter — @db.index.fulltext.language", () => {
   it("rebuilds an index built with another configuration; keeps a matching one", async () => {
     const stale = setup(fx.FtoDoc, live("english"));
     const changes = await stale.adapter.syncIndexes();
-    expect(changes).toEqual([{ name: "atscript__fulltext__ft_body", action: "rebuild" }]);
-    expect(execs(stale.driver)).toContain(`DROP INDEX IF EXISTS "atscript__fulltext__ft_body"`);
+    expect(changes).toEqual([{ name: "atscript__fulltext__fto_docs__ft_body", action: "rebuild" }]);
+    expect(execs(stale.driver)).toContain(
+      `DROP INDEX IF EXISTS "atscript__fulltext__fto_docs__ft_body"`,
+    );
 
     const current = setup(fx.FtoDoc, live("russian"));
     expect(await current.adapter.syncIndexes()).toEqual([]);
@@ -84,7 +86,7 @@ describe("PostgresAdapter — @db.index.fulltext.language", () => {
       sql.includes("pg_index")
         ? [
             {
-              name: "atscript__fulltext__ft_plain_idx",
+              name: "atscript__fulltext__ft_plain__ft_plain_idx",
               columns: null,
               def: `CREATE INDEX x ON t USING gin (to_tsvector('english'::regconfig, COALESCE(title, ''::text)))`,
             },
@@ -149,7 +151,7 @@ describe("PostgresAdapter — textSearchConfigs", () => {
     const { driver, table } = setup(fx.FtoDoc, undefined, ruEn);
     await table.syncIndexes();
     expect(execs(driver)).toContain(
-      `CREATE INDEX IF NOT EXISTS "atscript__fulltext__ft_body" ON "fto_docs" USING gin(to_tsvector('ru_en', coalesce("body", '')))`,
+      `CREATE INDEX "atscript__fulltext__fto_docs__ft_body" ON "fto_docs" USING gin(to_tsvector('ru_en', coalesce("body", '')))`,
     );
     await table.search("кошки", {} as any, "ft_body");
     expect(searchCall(driver).sql).toContain(
@@ -160,12 +162,12 @@ describe("PostgresAdapter — textSearchConfigs", () => {
   it("changing it rebuilds the index; a matching one is kept", async () => {
     const stale = setup(fx.FtoDoc, live("russian"), ruEn);
     expect(await stale.adapter.planIndexes()).toEqual([
-      { name: "atscript__fulltext__ft_body", action: "rebuild" },
-      { name: "atscript__fulltext__ft_title", action: "rebuild" },
+      { name: "atscript__fulltext__fto_docs__ft_body", action: "rebuild" },
+      { name: "atscript__fulltext__fto_docs__ft_title", action: "rebuild" },
     ]);
     const current = setup(fx.FtoDoc, live("ru_en"), ruEn);
     expect(await current.adapter.planIndexes()).toEqual([
-      { name: "atscript__fulltext__ft_title", action: "rebuild" },
+      { name: "atscript__fulltext__fto_docs__ft_title", action: "rebuild" },
     ]);
   });
 
@@ -202,8 +204,8 @@ describe("PostgresAdapter — textSearchConfigs", () => {
     expect(await setup(fx.FtoDoc, quoted('"select"'), select).adapter.planIndexes()).toEqual([]);
     // configured select, live russian → rebuild; and back: live "select", configured russian
     const both = [
-      { name: "atscript__fulltext__ft_body", action: "rebuild" },
-      { name: "atscript__fulltext__ft_title", action: "rebuild" },
+      { name: "atscript__fulltext__fto_docs__ft_body", action: "rebuild" },
+      { name: "atscript__fulltext__fto_docs__ft_title", action: "rebuild" },
     ];
     expect(await setup(fx.FtoDoc, quoted("russian"), select).adapter.planIndexes()).toEqual(both);
     expect(await setup(fx.FtoDoc, quoted('"select"')).adapter.planIndexes()).toEqual(both);

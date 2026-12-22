@@ -14,6 +14,7 @@ import {
   fkKey,
   describeFulltext,
   defaultFulltextIndex,
+  tableIndexName,
   resolveFulltextIndex,
   searchIndexNotFoundMessage,
   searchTermFlat,
@@ -95,6 +96,7 @@ import {
   orFragment,
   integerSearchArms,
   searchRankOrder,
+  sqlStringLiteral,
   buildKeyViolationCount,
   InsertSqlCache,
   isExactKeyFilter,
@@ -311,8 +313,8 @@ function mapContention(error: unknown): unknown {
  * Rethrows a driver error of a data statement (all but `aggregate()`'s) as
  * the `DbError` it means, else as is: SQLSTATE 23505 (unique_violation) →
  * `CONFLICT`, 23503 (foreign_key_violation) → `FK_VIOLATION`, and what
- * `pgDialect.mapQueryError` maps — 22003 (numeric_value_out_of_range) and
- * 22P02 (invalid_text_representation) → `INVALID_QUERY`. Contention is mapped by the executor ({@link mapContention}).
+ * `pgDialect.mapQueryError` maps — a value or a pattern the server refuses →
+ * `INVALID_QUERY`. Contention is mapped by the executor ({@link mapContention}).
  */
 function rethrowPgError(error: unknown): never {
   if (error && typeof error === "object" && "code" in error) {
@@ -377,6 +379,17 @@ async function discardConnection(conn: TPgConnection): Promise<void> {
   conn.release();
 }
 
+/**
+ * Hands back `conn` after its BEGIN, COMMIT or ROLLBACK failed with `error`:
+ * to the pool when the server reported the failure, else closed — after a
+ * client-side one (a timeout) the transaction may still be open on it, and
+ * the next borrower's writes would join it.
+ */
+async function releaseFailed(conn: TPgConnection, error: unknown): Promise<void> {
+  if (isServerError(error)) conn.release();
+  else await discardConnection(conn);
+}
+
 const PG_CONSTRAINT_LABELS: Record<string, string | undefined> = {
   p: "pkey",
   u: "key",
@@ -400,6 +413,16 @@ function truncateBytes(s: string, bytes: number): string {
 
 /** Name prefix of the pgvector HNSW indexes (managed outside the model's `indexes`). */
 const PG_VECTOR_INDEX_PREFIX = "atscript__vec_";
+
+/**
+ * The column and the operator class (its metric) of an HNSW index definition:
+ * the server prints a name quoted only when it must be, and a class with its
+ * schema when that is not on the search path.
+ */
+function hnswKey(def: string): string | undefined {
+  const [, column, ops] = /USING hnsw \((.+) (?:\S+\.)?"?(\w+_ops)"?\)/.exec(def) ?? [];
+  return column && `${column.replace(/^"(.*)"$/s, "$1").replace(/""/g, '"')} ${ops}`;
+}
 
 /**
  * The name PostgreSQL generates for an unnamed constraint (`makeObjectName`):
@@ -561,7 +584,7 @@ export class PostgresAdapter extends BaseDbAdapter {
       this._log(sql);
       return conn;
     } catch (err) {
-      conn.release();
+      await releaseFailed(conn, err);
       throw err;
     }
   }
@@ -573,11 +596,9 @@ export class PostgresAdapter extends BaseDbAdapter {
       await conn.exec("COMMIT");
     } catch (error) {
       // A server-reported COMMIT failure ended the transaction (the server rolled
-      // it back): the released connection must not see the caller's ROLLBACK. A
-      // client-side one (a timeout) leaves the transaction in an unknown state.
+      // it back): the released connection must not see the caller's ROLLBACK.
       endedTx.add(conn);
-      if (isServerError(error)) conn.release();
-      else await discardConnection(conn);
+      await releaseFailed(conn, error);
       // A SERIALIZABLE / REPEATABLE READ conflict can fail the COMMIT itself
       throw mapContention(error);
     }
@@ -590,9 +611,11 @@ export class PostgresAdapter extends BaseDbAdapter {
     try {
       this._log("ROLLBACK");
       await conn.exec("ROLLBACK");
-    } finally {
-      conn.release();
+    } catch (error) {
+      await releaseFailed(conn, error);
+      throw error;
     }
+    conn.release();
   }
 
   /**
@@ -608,6 +631,21 @@ export class PostgresAdapter extends BaseDbAdapter {
       this._txExec = { conn, exec: this._geoResolvingExec(conn) };
     }
     return this._txExec.exec;
+  }
+
+  /**
+   * The two statements of one read (a page and its count): at once on the
+   * pool, one after the other in a transaction — a client runs one statement
+   * at a time.
+   */
+  private async _both<A, B>(first: () => Promise<A>, second: () => Promise<B>): Promise<[A, B]> {
+    try {
+      if (!this._txConnection()) return await Promise.all([first(), second()]);
+      const a = await first();
+      return [a, await second()];
+    } catch (error) {
+      return rethrowPgError(error);
+    }
   }
 
   /**
@@ -1906,6 +1944,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     // Use a dedicated connection with a transaction — PostgreSQL DDL is transactional,
     // so the entire recreate is atomic (partial failure rolls back cleanly).
     const conn = await this.driver.getConnection();
+    let rollbackFailure: { error: unknown } | undefined;
     try {
       await conn.exec("BEGIN");
 
@@ -2048,6 +2087,17 @@ export class PostgresAdapter extends BaseDbAdapter {
         await conn.exec(copySql);
       }
 
+      // The new identity columns go on where the old ones are (`setval` of a
+      // column that was none, or gave no value yet, is a NULL no-op)
+      for (const field of commonFields) {
+        if (!this._incrementFields.has(field.path)) continue;
+        const sequenceOf = (table: string) =>
+          `pg_get_serial_sequence(${sqlStringLiteral(quoteTableName(table))}, ${sqlStringLiteral(field.physicalName)})::regclass`;
+        const seqSql = `SELECT setval(${sequenceOf(tempName)}, pg_sequence_last_value(${sequenceOf(tableName)}))`;
+        this._log(seqSql);
+        await conn.exec(seqSql);
+      }
+
       // 4. Drop old, rename new. Never CASCADE: an object outside the sync
       //    inventory (a user view, an unmanaged FK) still depending on the
       //    table makes PostgreSQL refuse (2BP01) — the transaction rolls back
@@ -2067,9 +2117,21 @@ export class PostgresAdapter extends BaseDbAdapter {
       // (logged), never overwritten.
       await this._renameTempConstraints(conn, baseTempName);
 
-      // 5. Restore FK constraints from other tables under their captured names
+      // 5. Restore FK constraints from other tables under their captured names.
+      //    One on a unique field needs its index, which the index pass builds
+      //    only after this transaction: it is built here (and found there).
       const resolvedTable = this.resolveTableName();
-      for (const fk of inboundFks.values()) {
+      const inbound = [...inboundFks.values()];
+      for (const index of this._table.indexes.values()) {
+        const columns = fkKey(index.fields.map((f) => f.name));
+        if (index.type !== "unique" || !inbound.some((fk) => fkKey(fk.refCols) === columns)) {
+          continue;
+        }
+        const sql = this._columnIndexSql(index, tableIndexName(this._table.tableName, index.key));
+        this._log(sql);
+        await conn.exec(sql);
+      }
+      for (const fk of inbound) {
         const localCols = fk.cols.map((c) => qi(c)).join(", ");
         const refCols = fk.refCols.map((c) => qi(c)).join(", ");
         let ddl = `ALTER TABLE ${qi(fk.schema)}.${qi(fk.table)} ADD CONSTRAINT ${qi(fk.name)} FOREIGN KEY (${localCols}) REFERENCES ${quoteTableName(resolvedTable)} (${refCols})`;
@@ -2092,7 +2154,9 @@ export class PostgresAdapter extends BaseDbAdapter {
       // committed (accepted — the next run's `afterSyncTable` retries it).
       await this._resetIdentitySequences();
     } catch (err) {
-      await conn.exec("ROLLBACK").catch(() => {});
+      await conn.exec("ROLLBACK").catch((error: unknown) => {
+        rollbackFailure = { error };
+      });
       this._geoSchemaChanged();
       // PostgreSQL puts the dependent object of a refused DROP (2BP01) — and
       // the offending row of a failed FK restore — in `detail`; carry it so
@@ -2104,7 +2168,8 @@ export class PostgresAdapter extends BaseDbAdapter {
       }
       throw err;
     } finally {
-      conn.release();
+      if (rollbackFailure) await releaseFailed(conn, rollbackFailure.error);
+      else conn.release();
     }
   }
 
@@ -2184,25 +2249,35 @@ export class PostgresAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Resets IDENTITY sequences to MAX(column) so that the next auto-generated
-   * value doesn't conflict with existing data. PostgreSQL's GENERATED BY DEFAULT
-   * AS IDENTITY does not advance the sequence when rows are inserted with explicit
-   * values, so this is needed after data seeding, bulk imports, or recreateTable().
+   * Moves the IDENTITY sequences past the stored values: PostgreSQL's
+   * GENERATED BY DEFAULT AS IDENTITY does not advance the sequence when rows
+   * are inserted with explicit values, so this is needed after data seeding,
+   * bulk imports, or recreateTable().
+   *
+   * Forward only: a sequence that already gave a value is moved when the
+   * stored maximum is beyond it — never back, which would give the ids of
+   * deleted rows, or of rows another connection has not committed yet, again.
+   * One that gave none starts at the configured start value, or after the
+   * stored maximum when that is higher.
    */
   private async _resetIdentitySequences(): Promise<void> {
     if (this._incrementFields.size === 0) {
       return;
     }
-    const tableName = this.resolveTableName();
-    // Use configured start value as the empty-table fallback (default 1)
-    const emptyFallback = this._autoIncrementStart ?? 1;
+    const table = quoteTableName(this.resolveTableName());
+    const start = this._autoIncrementStart ?? 1;
     for (const field of this._incrementFields) {
       const col = this._table.fieldDescriptors.find((f) => f.path === field)?.physicalName ?? field;
-      // setval(seq, value, is_called):
-      //   is_called=true  → nextval returns value+1 (sequence was used up to this point)
-      //   is_called=false → nextval returns value   (sequence hasn't been used yet)
-      // When table is empty MAX is NULL → use the configured start value with is_called=false
-      const sql = `SELECT setval(pg_get_serial_sequence('${tableName}', '${col}'), COALESCE(MAX(${qi(col)}), ${emptyFallback}), MAX(${qi(col)}) IS NOT NULL) FROM ${quoteTableName(tableName)}`;
+      // pg_get_serial_sequence reads its first argument as an identifier (it
+      // must be quoted in the text), its second one as the column's plain name.
+      // setval(seq, value, is_called): the next value is `value + 1` when called
+      // (a stored one), `value` itself when not (the start value).
+      const sql = `SELECT setval(c.oid::regclass, GREATEST(t.max, ${start}), COALESCE(t.max >= ${start}, false))
+        FROM (SELECT MAX(${qi(col)}) AS max FROM ${table}) t
+        JOIN pg_class c ON c.oid = pg_get_serial_sequence(${sqlStringLiteral(table)}, ${sqlStringLiteral(col)})::regclass
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_sequences s ON s.schemaname = n.nspname AND s.sequencename = c.relname
+        WHERE s.last_value IS NULL OR t.max > s.last_value`;
       this._log(sql);
       await this._exec().run(sql);
     }
@@ -2339,6 +2414,15 @@ export class PostgresAdapter extends BaseDbAdapter {
 
   // ── Index sync ────────────────────────────────────────────────────────────
 
+  /** The CREATE of a plain / unique index of this table. */
+  private _columnIndexSql(index: TDbIndex, name: string): string {
+    const unique = index.type === "unique" ? "UNIQUE " : "";
+    const cols = index.fields
+      .map((f) => `${qi(f.name)} ${f.sort === "desc" ? "DESC" : "ASC"}`)
+      .join(", ");
+    return `CREATE ${unique}INDEX ${qi(name)} ON ${quoteTableName(this.resolveTableName())} (${cols})`;
+  }
+
   protected override async _syncIndexes(dryRun: boolean): Promise<TIndexChange[]> {
     const tableName = this._table.tableName;
     const schema = this._schema;
@@ -2346,15 +2430,33 @@ export class PostgresAdapter extends BaseDbAdapter {
     // already resolved by ensureTable/schema sync).
     await this.prepareTypeMapper();
 
+    const inSchema = (name: string) => `${schema ? `${qi(schema)}.` : ""}${qi(name)}`;
     const dropIndex = async (name: string) => {
-      const sql = `DROP INDEX IF EXISTS ${schema ? `${qi(schema)}.` : ""}${qi(name)}`;
+      const sql = `DROP INDEX IF EXISTS ${inSchema(name)}`;
       this._log(sql);
       await this._exec().exec(sql);
     };
-    /** Every index name on the table (read by `listExisting`) — the vector pass checks it. */
-    let liveNames = new Set<string>();
+    const renameIndex = async (from: string, to: string) => {
+      const sql = `ALTER INDEX ${inSchema(from)} RENAME TO ${qi(to)}`;
+      this._log(sql);
+      await this._exec().exec(sql);
+    };
+    const { renamedFrom } = this._table;
+    /** Where an index is when not under its name: under the table's earlier name, or named without it. */
+    const formerNames = (key: string, bare: string) => [
+      ...(renamedFrom ? [tableIndexName(renamedFrom, key)] : []),
+      truncateBytes(bare, 63),
+    ];
+    /** Every index on the table: name → definition (read by `listExisting`) — the vector pass checks it. */
+    let live = new Map<string, string>();
     const changes = await this.syncIndexesWithDiff({
       dryRun,
+      // Index names are unique per schema
+      indexName: (index) => tableIndexName(tableName, index.key),
+      // A foreign key on a unique field depends on the index: it cannot be
+      // dropped, and a rename keeps the constraint
+      formerIndexNames: (index) => formerNames(index.key, index.key),
+      renameIndex,
       // pgvector HNSW indexes are managed by the vector pass below
       isUnmanaged: (name) => name.startsWith(PG_VECTOR_INDEX_PREFIX),
       skipIndex: (index) =>
@@ -2370,8 +2472,8 @@ export class PostgresAdapter extends BaseDbAdapter {
           def: string | null;
         }>(
           `SELECT i.relname AS name, pg_get_indexdef(x.indexrelid) AS def,
-                  (SELECT array_agg(a.attname::text ORDER BY k.ord)
-                   FROM unnest(x.indkey) WITH ORDINALITY AS k(attnum, ord)
+                  (SELECT array_agg(a.attname::text || CASE WHEN k.opt & 1 = 1 THEN ' DESC' ELSE '' END ORDER BY k.ord)
+                   FROM unnest(x.indkey, x.indoption) WITH ORDINALITY AS k(attnum, opt, ord)
                    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
                    WHERE k.attnum > 0) AS columns
            FROM pg_index x
@@ -2381,7 +2483,7 @@ export class PostgresAdapter extends BaseDbAdapter {
            WHERE t.relname = $1 AND n.nspname = COALESCE($2, current_schema())`,
           [tableName, schema],
         );
-        liveNames = new Set(rows.map((r) => r.name));
+        live = new Map(rows.map((r) => [r.name, r.def ?? ""]));
         return rows.map((r) => ({
           name: r.name,
           columns: r.columns ?? undefined,
@@ -2392,62 +2494,70 @@ export class PostgresAdapter extends BaseDbAdapter {
       // `@db.index.fulltext.language` changed → rebuild
       renderDesiredDefinition: (index) =>
         index.type === "fulltext" ? this._textSearchConfig(index) : undefined,
-      createIndex: async (index: TDbIndex) => {
+      // (a gist index has no direction)
+      renderDesiredColumn: (index, f) =>
+        index.type !== "geo" && f.sort === "desc" ? `${f.name} DESC` : f.name,
+      createIndex: async (index: TDbIndex, name: string) => {
         if (index.type === "fulltext") {
           // GIN index on tsvector expression (text members only — integer
           // members are matched by number, never part of the index)
           const textFields = splitFulltextFields(index).text;
           if (textFields.length === 0) return;
           const tsvectorExpr = this._buildTsvectorExpr(textFields);
-          const sql = `CREATE INDEX IF NOT EXISTS ${qi(index.key)} ON ${quoteTableName(this.resolveTableName())} USING gin(to_tsvector('${this._textSearchConfig(index)}', ${tsvectorExpr}))`;
+          const sql = `CREATE INDEX ${qi(name)} ON ${quoteTableName(this.resolveTableName())} USING gin(to_tsvector('${this._textSearchConfig(index)}', ${tsvectorExpr}))`;
           this._log(sql);
           await this._exec().exec(sql);
           return;
         }
         if (index.type === "geo") {
-          const sql = `CREATE INDEX IF NOT EXISTS ${qi(index.key)} ON ${quoteTableName(this.resolveTableName())} USING gist (${qi(index.fields[0].name)})`;
+          const sql = `CREATE INDEX ${qi(name)} ON ${quoteTableName(this.resolveTableName())} USING gist (${qi(index.fields[0].name)})`;
           this._log(sql);
           await this._exec().exec(sql);
           return;
         }
 
-        const unique = index.type === "unique" ? "UNIQUE " : "";
-        const cols = index.fields
-          .map((f) => `${qi(f.name)} ${f.sort === "desc" ? "DESC" : "ASC"}`)
-          .join(", ");
-        const sql = `CREATE ${unique}INDEX IF NOT EXISTS ${qi(index.key)} ON ${quoteTableName(this.resolveTableName())} (${cols})`;
+        const sql = this._columnIndexSql(index, name);
         this._log(sql);
         await this._exec().exec(sql);
       },
       dropIndex,
     });
 
-    // Drop HNSW indexes of vector fields the model no longer has
-    const desiredVector = new Set(
-      this._supportsVector
-        ? [...this._vectorFields.values()].map((v) => `${PG_VECTOR_INDEX_PREFIX}${v.indexName}`)
-        : [],
-    );
+    // HNSW vector indexes, when pgvector is available
+    const desiredVector = new Set<string>();
     const vector = createChangeRecorder<TIndexChange>(dryRun);
-    for (const name of liveNames) {
-      if (name.startsWith(PG_VECTOR_INDEX_PREFIX) && !desiredVector.has(name)) {
-        await vector.apply({ name, action: "drop" }, name, () => dropIndex(name));
-      }
-    }
-
-    // Create HNSW vector indexes when pgvector is available
     if (this._supportsVector) {
       for (const [field, vec] of this._vectorFields) {
-        const indexName = `${PG_VECTOR_INDEX_PREFIX}${vec.indexName}`;
-        if (liveNames.has(indexName)) {
-          continue;
+        const key = `${PG_VECTOR_INDEX_PREFIX}_${vec.indexName}`;
+        const name = tableIndexName(tableName, key);
+        desiredVector.add(name);
+        if (!live.has(name)) {
+          const former = formerNames(key, `${PG_VECTOR_INDEX_PREFIX}${vec.indexName}`).find(
+            (n) => live.has(n) && !desiredVector.has(n),
+          );
+          if (former !== undefined) {
+            await vector.apply({ name, action: "rename" }, name, () => renameIndex(former, name));
+            live.set(name, live.get(former)!);
+            live.delete(former);
+          }
         }
-        await vector.apply({ name: indexName, action: "add" }, indexName, async () => {
-          const opsClass = similarityToPgOps(vec.similarity);
-          const sql = `CREATE INDEX IF NOT EXISTS ${qi(indexName)} ON ${quoteTableName(this.resolveTableName())} USING hnsw (${qi(field)} ${opsClass})`;
+        const using = `USING hnsw (${qi(field)} ${similarityToPgOps(vec.similarity)})`;
+        const rebuild = live.has(name);
+        // (a definition it cannot read is left alone)
+        const liveKey = rebuild ? hnswKey(live.get(name)!) : undefined;
+        if (rebuild && (liveKey === undefined || liveKey === hnswKey(using))) continue;
+        await vector.apply({ name, action: rebuild ? "rebuild" : "add" }, name, async () => {
+          if (rebuild) await dropIndex(name);
+          const sql = `CREATE INDEX ${qi(name)} ON ${quoteTableName(this.resolveTableName())} ${using}`;
           this._log(sql);
           await this._exec().exec(sql);
         });
+      }
+    }
+    // …and drop those of vector fields the model no longer has
+    for (const name of live.keys()) {
+      if (name.startsWith(PG_VECTOR_INDEX_PREFIX) && !desiredVector.has(name)) {
+        await vector.apply({ name, action: "drop" }, name, () => dropIndex(name));
       }
     }
     return [...changes, ...vector.changes];
@@ -2648,9 +2758,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     const combinedWhere = this._buildSearchWhere(text, query, indexName);
     const tableName = this.resolveTableName();
 
-    const selectPromise = this._searchPage(combinedWhere, query);
-
-    const countPromise = (async () => {
+    const countRows = async () => {
       const raw = {
         sql: `SELECT COUNT(*) as cnt FROM ${quoteTableName(tableName)} WHERE ${combinedWhere.sql}`,
         params: combinedWhere.params,
@@ -2659,9 +2767,9 @@ export class PostgresAdapter extends BaseDbAdapter {
       this._log(sql, params);
       const row = await this._exec().get<{ cnt: number | string }>(sql, params);
       return parseCount(row?.cnt);
-    })();
+    };
 
-    const [data, count] = await Promise.all([selectPromise, countPromise]).catch(rethrowPgError);
+    const [data, count] = await this._both(() => this._searchPage(combinedWhere, query), countRows);
     return { data, count };
   }
 
@@ -2814,8 +2922,9 @@ export class PostgresAdapter extends BaseDbAdapter {
     return this._supportsVector;
   }
 
+  /** (True until the server's support is known: a process that only reads asks at its first search.) */
   override isVectorSearchable(): boolean {
-    return this._supportsVector === true && this._vectorFields.size > 0;
+    return this._supportsVector !== false && this._vectorFields.size > 0;
   }
 
   override async vectorSearch(
@@ -2849,10 +2958,10 @@ export class PostgresAdapter extends BaseDbAdapter {
     const { sql: countSql, params: countParams } = this._buildVectorSearchCountQuery(ctx);
     this._log(sql, params);
     this._log(countSql, countParams);
-    const [data, countRow] = await Promise.all([
-      this._exec().all(sql, params),
-      this._exec().get<{ cnt: number | string }>(countSql, countParams),
-    ]).catch(rethrowPgError);
+    const [data, countRow] = await this._both(
+      () => this._exec().all(sql, params),
+      () => this._exec().get<{ cnt: number | string }>(countSql, countParams),
+    );
     const count = parseCount(countRow?.cnt);
     return { data: data.map((row) => addVectorScore(row, ctx.metric)), count };
   }
@@ -2929,7 +3038,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     const skip = Number(ctx.controls.$skip) || 0;
     return buildVectorSearchSelect(pgDialect, source, {
       select: ctx.controls.$select,
-      limit: Number(ctx.controls.$limit) || (skip ? 1000 : 20),
+      limit: (ctx.controls.$limit as number | undefined) ?? (skip ? 1000 : 20),
       skip,
       maxDistance,
     });
@@ -3109,10 +3218,10 @@ export class PostgresAdapter extends BaseDbAdapter {
     );
     this._log(sql, params);
     this._log(countFrag.sql, countFrag.params);
-    const [rows, countRow] = await Promise.all([
-      this._exec().all(sql, params),
-      this._exec().get<{ cnt: number | string }>(countFrag.sql, countFrag.params),
-    ]).catch(rethrowPgError);
+    const [rows, countRow] = await this._both(
+      () => this._exec().all(sql, params),
+      () => this._exec().get<{ cnt: number | string }>(countFrag.sql, countFrag.params),
+    );
     return {
       data: rows.map((row) => renameGeoDistance(row)),
       count: parseCount(countRow?.cnt),
