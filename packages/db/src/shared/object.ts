@@ -15,6 +15,11 @@ export function isEmptyObject(obj: Record<string, unknown>): boolean {
   return true;
 }
 
+/** `value` is a plain object without keys. */
+export function isEmptyPlainObject(value: unknown): boolean {
+  return isPlainObject(value) && isEmptyObject(value);
+}
+
 /** `items` mapped by `fn`, copy-on-change: the same array when no item changes. */
 export function mapItems<T>(items: T[], fn: (item: T) => T): T[] {
   let out: T[] | undefined;
@@ -69,6 +74,15 @@ export function getPath(row: Record<string, unknown>, path: string | readonly st
     current = (current as Record<string, unknown>)[seg];
   }
   return current;
+}
+
+/**
+ * The value `row` holds for the field `path` — under the path itself (a
+ * top-level field, or a decomposed patch's dotted key), else read through its
+ * nested objects.
+ */
+export function fieldValue(row: Record<string, unknown>, path: string): unknown {
+  return path in row || !path.includes(".") ? row[path] : getPath(row, path);
 }
 
 /**

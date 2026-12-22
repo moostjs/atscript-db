@@ -383,3 +383,14 @@ export function computeColumnDiff(
 
   return diff;
 }
+
+/** The error of a rename whose old and new columns both exist (`TColumnDiff.conflicts`). */
+export function renameConflictMessage(
+  tableName: string,
+  { field, oldName, conflictsWith }: TColumnDiff["conflicts"][number],
+): string {
+  return (
+    `Column rename conflict on ${tableName}: cannot rename "${oldName}" → "${field.physicalName}" because "${conflictsWith}" already exists. ` +
+    `If the rename is already done, remove the leftover @db.column.renamed from "${field.path}".`
+  );
+}

@@ -2,14 +2,14 @@ import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import type { ComparisonOp, FilterExpr } from "@uniqu/core";
 import { isAggregateExpr, isAggregateOfExpr, isBucketExpr, isSelectArithExpr } from "@uniqu/core";
 
-import { DbError } from "../db-error";
+import { DbError, invalidQuery } from "../db-error";
 import { resolveAlias } from "../agg";
 import type { TableMetadata } from "../table/table-metadata";
 import type { TDbFieldMeta } from "../types";
 import { isPlainObject } from "../shared/object";
 import { hasRelationOp } from "./relation-filter";
 import { aliasKind, fieldKind, type TAliasKind } from "./aggregate-fns";
-import { canonicalLong } from "../shared/exact";
+import { canonicalLong, writeLong } from "../shared/exact";
 import { jsonValueAncestor } from "./buckets";
 import { INTEGER_REGEX_OP } from "../shared/search-term";
 import { searchMemberKind } from "../shared/search-fields";
@@ -22,9 +22,11 @@ import { unionValueMembers } from "../shared/union-shape";
  * `invalid input syntax`), a silent cast (MySQL `'x'` → `0`, wrong rows) or
  * an empty result (SQLite / MongoDB / memory).
  *
- * Accepted per scalar kind (`null` / `undefined` always pass; so do class
- * instances such as `Date` or `ObjectId`, which only programmatic callers
- * send and which adapters handle natively):
+ * Accepted per scalar kind (`null` / `undefined` always pass; so does a class
+ * instance such as an `ObjectId`, which only programmatic callers send and
+ * which its adapter handles natively — a `Date` only on a field that holds
+ * numbers, as its epoch milliseconds). {@link comparandOf} then makes the
+ * accepted value one of the field's kind:
  *
  * - `number` and `decimal` — a number, a bigint, or a numeric string
  *   (`'5'`, `'-1.5e3'`, `'12.50'`) — for a `number`, one a JS number holds
@@ -52,7 +54,8 @@ import { unionValueMembers } from "../shared/union-shape";
  * which matches the number's decimal text — and a string / `RegExp` pattern.
  * A comparand is never a list ({@link comparesList}) but on a field whose
  * own value is one compared whole (a `db.geoPoint`, a tuple, an opaque
- * value); a list is never a field's bare value, an operator map holds
+ * value), a `RegExp` only a bare value or the operand of `$eq` / `$ne` /
+ * `$regex`; a list is never a field's bare value, an operator map holds
  * operators only, and the field operators are a closed set
  * ({@link FIELD_OPS}). `$exists` / `$geoWithin` are checked by
  * `guardFilter`; relational predicates by the related table.
@@ -301,7 +304,11 @@ function rejectedValue(vt: TValueType, value: unknown): { value: unknown } | und
     }
     return undefined;
   }
-  // Class instances (`Date`, `ObjectId`, …) are the adapters' own currency.
+  if (value instanceof Date) {
+    const numeric = vt.kinds.has("number") || vt.kinds.has("integer");
+    return numeric && !Number.isNaN(value.getTime()) ? undefined : { value };
+  }
+  // Class instances (`ObjectId`, …) are the adapters' own currency.
   if (typeof value === "object" && !isPlainObject(value)) return undefined;
   for (const kind of vt.kinds) {
     if (acceptsScalar(kind, value)) return undefined;
@@ -348,8 +355,7 @@ function holdsStrings(vt: TValueType): boolean {
 }
 
 function checkRegex(path: string, vt: TValueType, op: string, pattern: unknown): void {
-  if (vt.kinds.has("any")) return;
-  if (!holdsStrings(vt)) {
+  if (!vt.kinds.has("any") && !holdsStrings(vt)) {
     throw valueError(
       path,
       op,
@@ -362,9 +368,12 @@ function checkRegex(path: string, vt: TValueType, op: string, pattern: unknown):
 }
 
 function checkValue(path: string, vt: TValueType, op: string | undefined, value: unknown): void {
-  if (value instanceof RegExp) {
+  if (value instanceof RegExp && (op === undefined || op === "$eq" || op === "$ne")) {
     checkRegex(path, vt, op ?? "RegExp", value);
     return;
+  }
+  if (value instanceof RegExp || (Array.isArray(value) && value.some(isRegExp))) {
+    throw valueError(path, op, "a RegExp is no comparison value — use $regex");
   }
   const bad = rejectedValue(vt, value);
   if (bad) {
@@ -372,8 +381,12 @@ function checkValue(path: string, vt: TValueType, op: string | undefined, value:
   }
 }
 
+function isRegExp(value: unknown): value is RegExp {
+  return value instanceof RegExp;
+}
+
 /** Operators whose operand is compared with the field's values. */
-const COMPARE_OPS: ReadonlySet<string> = new Set([
+export const COMPARE_OPS: ReadonlySet<string> = new Set([
   "$eq",
   "$ne",
   "$gt",
@@ -384,21 +397,58 @@ const COMPARE_OPS: ReadonlySet<string> = new Set([
   "$nin",
 ]);
 
-/** A numeric string as its number (an array element-wise); any other value as it is. */
-export function numericComparand(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(numericComparand);
-  return typeof value === "string" && NUMERIC_RE.test(value) ? Number(value) : value;
+/** Makes one accepted comparand (a list element-wise) a value of the field's kind. */
+export type TComparandStep = (value: unknown) => unknown;
+
+/** A step over a list too (the operand of `$in` / `$nin`). */
+function eachComparand(one: TComparandStep): TComparandStep {
+  return (value) => (Array.isArray(value) ? value.map(one) : one(value));
 }
 
+/** A `Date` as its epoch milliseconds. */
+const dateComparand = eachComparand((value) => (value instanceof Date ? value.getTime() : value));
+
+/** A numeric string or bigint as its number, a `Date` as its epoch milliseconds. */
+export const numericComparand = eachComparand((value) => {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "bigint") return Number(value);
+  return typeof value === "string" && NUMERIC_RE.test(value) ? Number(value) : value;
+});
+
+/** A number, boolean or bigint as its text. */
+export const textComparand = eachComparand((value) => {
+  const t = typeof value;
+  return t === "number" || t === "boolean" || t === "bigint" ? String(value) : value;
+});
+
+/** `0` / `1` as `false` / `true`. */
+export const booleanComparand = eachComparand((value) =>
+  value === 0 ? false : value === 1 ? true : value,
+);
+
+const longComparand = eachComparand(writeLong);
+
 /**
- * A `$having` entry of an alias whose values are numbers (a bare value or an
- * operator map) with every numeric-string comparand — `$in` / `$nin`
- * elements included — as a number: engines compare a
- * computed number with a string by type, not by value (SQLite, MongoDB), so
- * `{ total: { $gt: "5" } }` matched nothing there.
+ * The step that turns a comparand `fd` accepts into a value of its kind:
+ * engines compare by type (SQLite, MongoDB, memory) or cast (MySQL
+ * `'5abc' = 5`), so `code = 123` on a text column, `active = 1` on a boolean
+ * one or `n = "5"` on a number one would match nothing, or a wrong row,
+ * depending on the engine. An array field's comparand is one of its elements.
+ * A union of kinds keeps the comparand as given, but for a `Date` beside a
+ * number member. `undefined` when there is nothing to convert: any other
+ * union, an opaque value, and a scalar `decimal` / `long` (its write step
+ * does it).
  */
-export function numericComparands(value: unknown): unknown {
-  return mapComparands(value, numericComparand);
+export function comparandOf(meta: TableMetadata, fd: TDbFieldMeta): TComparandStep | undefined {
+  const { kinds, array } = valueTypeOf(meta, fd);
+  if (fd.type?.metadata.has("db.json")) return undefined;
+  const only = (...of: TScalarKind[]) => [...kinds].every((kind) => of.includes(kind));
+  if (only("number", "integer")) return numericComparand;
+  if (only("string")) return textComparand;
+  if (only("boolean")) return booleanComparand;
+  if (!kinds.has("any") && (kinds.has("number") || kinds.has("integer"))) return dateComparand;
+  // (elements are stored as written: a decimal's text is not comparable by value there)
+  return array && only("long") ? longComparand : undefined;
 }
 
 /**
@@ -535,7 +585,7 @@ function checkEntryShape(path: string, value: unknown): void {
         },
       ]);
     }
-    if ((op === "$in" || op === "$nin") && value[op] !== undefined && !Array.isArray(value[op])) {
+    if ((op === "$in" || op === "$nin") && !Array.isArray(value[op])) {
       throw valueError(path, op, "expected a list of values");
     }
   }
@@ -550,12 +600,15 @@ function walkFilterValues(filter: unknown, typeOf: (key: string) => TValueType |
   if (!isPlainObject(filter)) return;
   for (const [key, value] of Object.entries(filter)) {
     if (key === "$and" || key === "$or") {
-      if (Array.isArray(value)) {
-        for (const child of value) walkFilterValues(child, typeOf);
+      if (!Array.isArray(value) || !value.every(isPlainObject)) {
+        throw invalidQuery(key, `${key} expects a list of filter objects`);
       }
+      for (const child of value) walkFilterValues(child, typeOf);
       continue;
     }
     if (key === "$not") {
+      if (value === undefined) continue;
+      if (!isPlainObject(value)) throw invalidQuery("$not", "$not expects a filter object");
       walkFilterValues(value, typeOf);
       continue;
     }

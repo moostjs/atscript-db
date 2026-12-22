@@ -20,6 +20,7 @@ const INDEX_CHANGE_STYLE: Record<
   add: { mark: "+", color: "green", done: "added" },
   drop: { mark: "-", color: "red", done: "dropped" },
   rebuild: { mark: "~", color: "yellow", done: "rebuilt" },
+  rename: { mark: "~", color: "yellow", done: "renamed" },
 };
 
 const noColor: TSyncColors = {
@@ -484,7 +485,7 @@ export class SyncEntry {
     ];
   }
 
-  /** `+ index name — add` / `- … — drop` / `~ … — rebuild` (plan); `added` / `dropped` / `rebuilt` (result). */
+  /** `+ index name — add` / `- … — drop` / `~ … — rebuild` / `rename` (plan); `added` / `dropped` / `rebuilt` / `renamed` (result). */
   private printIndexChanges(c: TSyncColors, mode: "plan" | "result"): string[] {
     return this.indexChanges.map((ic) => {
       const { mark, color, done } = INDEX_CHANGE_STYLE[ic.action];

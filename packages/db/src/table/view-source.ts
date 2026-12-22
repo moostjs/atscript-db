@@ -4,14 +4,16 @@ import type {
   TAtscriptTypeObject,
   TMetadataMap,
 } from "@atscript/typescript/utils";
-import { flattenAnnotatedType } from "@atscript/typescript/utils";
+import { createAnnotatedTypeNode, flattenAnnotatedType } from "@atscript/typescript/utils";
 
 import { AGG_ANNOTATIONS, type TDbAggregateFn } from "../query/aggregate-fns";
 import { computeOf } from "../query/query-tree";
 import { isViewType, tableNameOf } from "../rel/relation-helpers";
 import { aliasTargetOf } from "../shared/alias-target";
 import { isUnstored, stopAtUnstored } from "../shared/nav-relation";
+import { SEALS, isSealed } from "../shared/seals";
 import { inheritedFields, viewEntryType } from "../shared/view-entry";
+import { mapItems } from "../shared/object";
 import { pathPresence } from "../shared/union-shape";
 import { resolveDesignType } from "./db-readable";
 import {
@@ -285,6 +287,154 @@ export function sourceFieldSeals(
     if (prefix === logicalPath && metadata.has("db.encrypted")) seals.encrypted = true;
   }
   return seals;
+}
+
+/**
+ * Carries the seals of the source's own fields below `sourcePath` onto the
+ * same fields of `field`, an object (or array) view field that declares them again.
+ * Each node on the way to a sealed field is copied: a named type's nodes are
+ * shared with its other uses.
+ */
+export function sealNestedFields(
+  viewType: TAtscriptAnnotatedType,
+  field: TAtscriptAnnotatedType,
+  sourceType: TAtscriptAnnotatedType,
+  sourcePath: string,
+): void {
+  const sealed = sealedBelow(field, sourceType, sourcePath);
+  if (sealed === field) return;
+  field.type = sealed.type;
+  indexCache.delete(viewType);
+}
+
+function sealedBelow(
+  node: TAtscriptAnnotatedType,
+  sourceType: TAtscriptAnnotatedType,
+  path: string,
+): TAtscriptAnnotatedType {
+  const def = node.type;
+  if (def.kind === "union") {
+    const items = mapItems(def.items, (item) => sealedBelow(item, sourceType, path));
+    return items === def.items ? node : copyNode(node, { ...def, items });
+  }
+  if (def.kind === "array") {
+    const of = sealedBelow(def.of, sourceType, path);
+    return of === def.of ? node : copyNode(node, { ...def, of });
+  }
+  if (def.kind !== "object") return node;
+  let props: typeof def.props | undefined;
+  for (const [key, prop] of def.props) {
+    const propPath = `${path}.${key}`;
+    let next = sealedBelow(prop, sourceType, propPath);
+    const source = sourceFieldMetadata(sourceType, propPath);
+    for (const seal of SEALS) {
+      if (!source?.has(seal) || next.metadata.has(seal)) continue;
+      if (next === prop) next = copyNode(prop, prop.type);
+      next.metadata.set(seal, true);
+    }
+    if (next !== prop) (props ??= new Map(def.props)).set(key, next);
+  }
+  return props ? copyNode(node, { ...def, props }) : node;
+}
+
+/**
+ * The first sealed field inside an array, JSON or encrypted value the view field
+ * `viewPath` reads whole from `sourcePath` that the view field does not
+ * declare (`undefined`: none): every read of the view would answer it.
+ */
+export function undeclaredSeal(
+  viewType: TAtscriptAnnotatedType,
+  viewPath: string,
+  sourceType: TAtscriptAnnotatedType,
+  sourcePath: string,
+): { field: string; column: string } | undefined {
+  const view = sourceIndex(viewType);
+  const { flatMap, jsonRoots, encrypted } = sourceIndex(sourceType);
+  const declares = (path: string) => {
+    const own = viewPath + path.slice(sourcePath.length);
+    return view.flatMap.has(own) && !view.unstored.has(own);
+  };
+  for (const [field, node] of flatMap) {
+    if (!field.startsWith(`${sourcePath}.`) || !isSealed(node.metadata)) continue;
+    const root = findAncestorInSet(field, jsonRoots) ?? findAncestorInSet(field, encrypted);
+    if (root === undefined) continue;
+    // The value taken whole: the stored one, or the part of it the view field reads
+    const column = root.length > sourcePath.length ? root : sourcePath;
+    if (declares(column) && !declares(field)) return { field, column };
+  }
+  return undefined;
+}
+
+/** The first sealed field below `path` (`undefined`: none). */
+export function sealedFieldBelow(type: TAtscriptAnnotatedType, path: string): string | undefined {
+  for (const [field, node] of sourceIndex(type).flatMap) {
+    if (field.startsWith(`${path}.`) && isSealed(node.metadata)) return field;
+  }
+  return undefined;
+}
+
+function copyNode(
+  node: TAtscriptAnnotatedType,
+  type: TAtscriptAnnotatedType["type"],
+): TAtscriptAnnotatedType {
+  const { id, optional, ref } = node;
+  return createAnnotatedTypeNode(type, new Map(node.metadata) as typeof node.metadata, {
+    id,
+    optional,
+    ref,
+  });
+}
+
+/**
+ * The fields of a stored object an object view field declares: `true` = the
+ * whole value of that key, an object = only these keys of it.
+ */
+export interface TViewPick {
+  readonly [key: string]: true | TViewPick;
+}
+
+/**
+ * What the object view field `viewPath` reads of the object stored at
+ * `sourcePath` on a nested-object adapter — `undefined` when it declares
+ * every stored field of it, or the source is no object (a JSON value and
+ * ciphertext are read whole).
+ */
+export function viewFieldPick(
+  viewType: TAtscriptAnnotatedType,
+  viewPath: string,
+  sourceType: TAtscriptAnnotatedType,
+  sourcePath: string,
+): TViewPick | undefined {
+  const view = sourceIndex(viewType);
+  const source = sourceIndex(sourceType);
+  const pickAt = (viewAt: string, sourceAt: string): TViewPick | undefined => {
+    if (source.jsonRoots.has(sourceAt) || source.encrypted.has(sourceAt)) return undefined;
+    const pick: Record<string, true | TViewPick> = {};
+    let narrowed = false;
+    for (const key of childKeys(source, sourceAt)) {
+      const child = `${viewAt}.${key}`;
+      if (!view.flatMap.has(child) || view.unstored.has(child)) {
+        narrowed = true;
+        continue;
+      }
+      const inner = pickAt(child, `${sourceAt}.${key}`);
+      if (inner) narrowed = true;
+      pick[key] = inner ?? true;
+    }
+    return narrowed ? pick : undefined;
+  };
+  return pickAt(viewPath, sourcePath);
+}
+
+/** The stored fields directly below the object at `path`. */
+function childKeys({ flatMap, unstored, derived }: TSourceIndex, path: string): string[] {
+  const prefix = `${path}.`;
+  const keys: string[] = [];
+  for (const child of flatMap.keys()) {
+    if (!child.startsWith(prefix) || child.includes(".", prefix.length)) continue;
+    if (!unstored.has(child) && !derived.has(child)) keys.push(child.slice(prefix.length));
+  }
+  return keys;
 }
 
 /**

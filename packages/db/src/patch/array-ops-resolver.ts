@@ -1,6 +1,7 @@
 import type { TAtscriptAnnotatedType, TAtscriptTypeArray } from "@atscript/typescript/utils";
 
 import { getPath, stableJson } from "../shared/object";
+import { keepWriteOnly } from "../shared/write-only-paths";
 import type { AtscriptDbTable } from "../table/db-table";
 import { getKeyProps } from "./patch-types";
 
@@ -111,6 +112,7 @@ export function resolveArrayOps(
       | TAtscriptAnnotatedType<TAtscriptTypeArray>
       | undefined;
     const keyProps = arrayType ? getKeyProps(arrayType) : new Set<string>();
+    const elementType = arrayType?.type.of;
     const uniqueItems = arrayType?.metadata?.get("expect.array.uniqueItems") as
       | { message?: string }
       | undefined;
@@ -130,7 +132,12 @@ export function resolveArrayOps(
     resolved[field] =
       stored == null && idle
         ? null
-        : applyOps(current, ops, effectiveKeys, !!uniqueItems, mergeStrategy);
+        : applyOps(current, ops, effectiveKeys, !!uniqueItems, (el, item) => {
+            // Replaced, or merged one level deep; a write-only field the item
+            // leaves out keeps its stored value either way
+            const next = mergeStrategy ? { ...el, ...item } : item;
+            return elementType ? keepWriteOnly(next, el, elementType) : next;
+          });
   }
 
   return resolved;
@@ -169,6 +176,12 @@ interface TFieldOps {
   keys?: string[];
 }
 
+/** The element that takes the place of `stored` when `item` names it by key. */
+type TChangeElement = (
+  stored: Record<string, unknown>,
+  item: Record<string, unknown>,
+) => Record<string, unknown>;
+
 /**
  * Applies patch operations to an array in‑memory.
  * Order: remove → update → upsert → insert (most intuitive semantics).
@@ -178,7 +191,7 @@ function applyOps(
   ops: TFieldOps,
   keyProps: Set<string>,
   uniqueItems: boolean,
-  mergeStrategy: boolean,
+  change: TChangeElement,
 ): unknown[] {
   let result = [...current];
 
@@ -190,12 +203,12 @@ function applyOps(
   // 2. $update — replaces the matched element, or merges into it under
   //    `@db.patch.strategy 'merge'`
   if (ops.update) {
-    result = applyUpdate(result, ops.update, keyProps, mergeStrategy);
+    result = applyUpdate(result, ops.update, keyProps, change);
   }
 
   // 3. $upsert
   if (ops.upsert) {
-    result = applyUpsert(result, ops.upsert, keyProps, mergeStrategy);
+    result = applyUpsert(result, ops.upsert, keyProps, change);
   }
 
   // 4. $insert
@@ -225,7 +238,7 @@ function applyUpdate(
   arr: unknown[],
   items: unknown[],
   keyProps: Set<string>,
-  mergeStrategy: boolean,
+  change: TChangeElement,
 ): unknown[] {
   // Without key props there is nothing to find an element by: no change
   if (keyProps.size === 0) {
@@ -239,7 +252,7 @@ function applyUpdate(
     result = result.map((el) => {
       const elObj = el as Record<string, unknown>;
       if (!matchByKeys(elObj, itemObj, keyProps)) return el;
-      return mergeStrategy ? { ...elObj, ...itemObj } : itemObj;
+      return change(elObj, itemObj);
     });
   }
   return result;
@@ -249,7 +262,7 @@ function applyUpsert(
   arr: unknown[],
   items: unknown[],
   keyProps: Set<string>,
-  mergeStrategy: boolean,
+  change: TChangeElement,
 ): unknown[] {
   // Without key props: append unless an equal element is stored. The stored
   // element stays as it is, as on MongoDB.
@@ -266,7 +279,7 @@ function applyUpsert(
       const elObj = result[i] as Record<string, unknown>;
       if (!matchByKeys(elObj, itemObj, keyProps)) continue;
       found = true;
-      result[i] = mergeStrategy ? { ...elObj, ...itemObj } : itemObj;
+      result[i] = change(elObj, itemObj);
     }
     if (!found) result.push(item);
   }

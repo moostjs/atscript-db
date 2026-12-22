@@ -34,10 +34,10 @@ export interface WithOptimisticRetryOptions<
  * writing: the helper resolves `{ matchedCount: 1, modifiedCount: 0 }` and the
  * version does not move.
  *
- * The filter (typically the primary key) is threaded into the update payload
- * so the table layer can extract the row identity. If `mutator` returns
- * fields that overlap with the filter, the patch wins (last-write semantics
- * inside a single object spread).
+ * The update addresses the row that was read by its primary key, so a patch may
+ * change the unique field `filter` names. On a table without a primary key the
+ * filter itself is threaded into the update payload: there the patch must not
+ * change its fields.
  *
  * @throws {DbError} with code `INVALID_QUERY` if `table` has no
  *   `@db.column.version` column — the helper would have no version to thread
@@ -97,7 +97,11 @@ export async function withOptimisticRetry<TRow extends Record<string, unknown>>(
     }
 
     const result = await table.updateOne(
-      { ...filter, ...patch, $cas: { [versionColumn]: lastSeenVersion } },
+      {
+        ...rowKey(table.primaryKeys, row, filter),
+        ...patch,
+        $cas: { [versionColumn]: lastSeenVersion },
+      },
       write as TWriteOptions<unknown>,
     );
 
@@ -111,4 +115,14 @@ export async function withOptimisticRetry<TRow extends Record<string, unknown>>(
   }
 
   throw new CasExhaustedError(maxAttempts, lastSeenVersion);
+}
+
+/** The fields that address the read `row`: its primary key, else the caller's `filter`. */
+function rowKey(
+  primaryKeys: readonly string[],
+  row: Record<string, unknown>,
+  filter: Record<string, unknown>,
+): Record<string, unknown> {
+  if (primaryKeys.length === 0) return filter;
+  return Object.fromEntries(primaryKeys.map((field) => [field, row[field]]));
 }

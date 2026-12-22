@@ -2,7 +2,6 @@ import {
   flattenAnnotatedType,
   type AtscriptQueryNode,
   type TAtscriptAnnotatedType,
-  type TAtscriptTypeArray,
   type TAtscriptTypeObject,
   type TMetadataMap,
 } from "@atscript/typescript/utils";
@@ -11,7 +10,7 @@ import type { BaseDbAdapter } from "../base-adapter";
 import type { TRelationFilterHost } from "../query/relation-filter";
 import type { TGenericLogger } from "../logger";
 import { isJsonValueField, jsonValueAncestor } from "../query/buckets";
-import { numericComparand } from "../query/filter-values";
+import { comparandOf } from "../query/filter-values";
 import { EXACT_STEPS, exactKindOf, type TExactKind } from "../shared/exact";
 import { hostComputeInputs } from "../query/host-select";
 import { computedOperands } from "../query/query-tree";
@@ -22,6 +21,7 @@ import { DERIVED_INCOMPATIBLE, isJsonLeafType } from "../shared/derived-rules";
 import { mergeStrategyPaths } from "../shared/merge-paths";
 import { CREATE_ONLY_KEY, UPDATE_ONLY_KEY } from "../shared/server-stamped";
 import { isNavRelation, isUnstored, navTargetType, stopAtUnstored } from "../shared/nav-relation";
+import { isSealed } from "../shared/seals";
 import { inheritedFields, viewEntryType } from "../shared/view-entry";
 import { findAncestorInSet, selfOrAncestor } from "../shared/object";
 import {
@@ -178,18 +178,6 @@ function columnType(type: TAtscriptAnnotatedType): TAtscriptAnnotatedType {
     validator: (...args: Parameters<TAtscriptAnnotatedType["validator"]>) =>
       type.validator(...args),
   } as TAtscriptAnnotatedType;
-}
-
-/**
- * A stored array of numbers (`number[]`, not a `db.geoPoint` or `@db.json`):
- * it compares by element, so its comparands are numbers like a `number`
- * field's ({@link TableMetadata.filterFormatters}).
- */
-function isNumberArray(fd: TDbFieldMeta): boolean {
-  const def = fd.type.type;
-  if (def.kind !== "array" || fd.isGeoPoint || fd.type.metadata.has("db.json")) return false;
-  const element = resolveDesignType((def as TAtscriptTypeArray).of);
-  return element === "number" || element === "integer";
 }
 
 /** Returns true if the annotated type IS the `db.geoPoint` primitive (tag-based). */
@@ -366,6 +354,12 @@ export class TableMetadata {
   onUpdateInc = new Set<string>();
   /** Logical path → `@db.column` override (top-level keys only on document storage). */
   columnMap = new Map<string, string>();
+  /**
+   * Some `@db.column` name is itself the name of another renamed field
+   * (`@db.column 'title' name` next to `@db.column 'headline' title`): the
+   * renames of a row then cannot be applied one at a time.
+   */
+  renamesOverlap = false;
   dimensions: string[] = [];
   measures: string[] = [];
   /** Logical field name annotated with `@db.column.version`, if any. */
@@ -434,9 +428,8 @@ export class TableMetadata {
   fromStorageFormatters?: Map<string, (value: unknown) => unknown>;
   /**
    * Per-column filter comparand formatters (physical name → fn):
-   * {@link toStorageFormatters}, and for a plain `number` column
-   * (scalar storage, not encrypted) or an array of numbers a numeric-string
-   * comparand made a JS number first (then its `toStorage`, if any).
+   * the comparand made a value of the field's kind (`comparandOf`), then its
+   * {@link toStorageFormatters} entry, if any.
    */
   filterFormatters?: Map<string, (value: unknown) => unknown>;
   /**
@@ -561,6 +554,18 @@ export class TableMetadata {
     return answer;
   }
 
+  /** Whether the LOGICAL field `path` lies inside an array or a value stored as JSON. */
+  private _insideOneValue(path: string): boolean {
+    let at = path.lastIndexOf(".");
+    if (at === -1) return false;
+    if (this.presence(path) === undefined) return true;
+    for (; at !== -1; at = path.lastIndexOf(".", at - 1)) {
+      const parent = this.flatMap.get(path.slice(0, at));
+      if (parent && (parent.metadata.has("db.json") || isStructuredMixedUnion(parent))) return true;
+    }
+    return false;
+  }
+
   /**
    * Whether the LOGICAL field `path` can hold NULL (or be missing): it or a
    * parent object is optional or a `| null` union, or only some members of
@@ -611,6 +616,25 @@ export class TableMetadata {
     }
     this._objectLeaves.set(path, leaves);
     return leaves;
+  }
+
+  /**
+   * What an exclusion `$select` naming `path` leaves out: `path` itself, but
+   * for a path inside a value read whole — an array, a column holding JSON
+   * or ciphertext — with a sealed field in it, that value.
+   */
+  excludedPath(path: string): string {
+    if (!this.flatMap.has(path)) return path;
+    for (let dot = path.indexOf("."); dot !== -1; dot = path.indexOf(".", dot + 1)) {
+      const at = path.slice(0, dot);
+      const fd = this.descriptorByPath.get(at);
+      if (fd?.sealedField === undefined) continue;
+      // A document adapter reads an object without one of its fields
+      if (!this.nestedObjects || fd.encrypted) return at;
+      const kind = resolveDesignType(this.flatMap.get(at)!);
+      if (kind === "array" || kind === "union") return at;
+    }
+    return path;
   }
 
   /**
@@ -768,6 +792,10 @@ export class TableMetadata {
 
     // Path-guard indexes are adapter-independent: every adapter has descriptors.
     this._buildGuardIndexes();
+    this._buildFilterFormatters();
+    for (const column of this.columnMap.values()) {
+      if (this.columnMap.has(column)) this.renamesOverlap = true;
+    }
 
     // Build leaf field indexes for unified read/write classification
     if (!this.nestedObjects) {
@@ -1061,8 +1089,10 @@ export class TableMetadata {
       });
     }
 
-    // @db.rel.FK → foreign key constraint metadata
-    if (metadata.has("db.rel.FK")) {
+    // @db.rel.FK → foreign key constraint metadata. Inside an array or a JSON
+    // value it constrains nothing (no column, no row of its own): the
+    // annotation stays a picker marker.
+    if (metadata.has("db.rel.FK") && !this._insideOneValue(fieldName)) {
       const raw = metadata.get("db.rel.FK");
       const alias = (raw === true ? undefined : raw) as string | undefined;
       // `Target.id | null` names its target through the union's value member.
@@ -1687,6 +1717,8 @@ export class TableMetadata {
       }
     }
 
+    const sealed = [...this.flatMap].filter(([path, type]) => path && isSealed(type.metadata));
+
     for (const [path, type] of this.flatMap.entries()) {
       if (!path) {
         continue;
@@ -1770,6 +1802,7 @@ export class TableMetadata {
         unitCode,
         unitRefField,
         encrypted: isEncrypted || underEncrypted || undefined,
+        sealedField: sealed.find(([field]) => field.startsWith(`${path}.`))?.[0],
         isGeoPoint: isGeoPointType(colType) || undefined,
         derived: this.derivedFields.get(path),
         computed: computedMeta(rootType, path),
@@ -1817,10 +1850,7 @@ export class TableMetadata {
    *   ({@link writeDecimal} / {@link writeLong}) BEFORE the adapter's
    *   `toStorage`; reads through the core step ({@link readDecimal} /
    *   {@link readLong}) AFTER the adapter's `fromStorage` — so every read
-   *   path (rows, inserted ids) gets the kind's text;
-   * - `number` (same conditions) and an array of numbers (not `@db.json`,
-   *   not encrypted, not inside a JSON value): a numeric-string filter
-   *   comparand becomes a number ({@link filterFormatters}).
+   *   path (rows, inserted ids) gets the kind's text.
    *
    * On document adapters, the formatters of nested document paths are also
    * listed in {@link nestedFormatters} (outside arrays and JSON values).
@@ -1849,18 +1879,6 @@ export class TableMetadata {
       if (toStorage) {
         (this.toStorageFormatters ??= new Map()).set(fd.physicalName, toStorage);
       }
-      const numeric =
-        (scalar && (fd.designType === "number" || fd.designType === "integer")) ||
-        (!fd.encrypted && !inJsonValue && isNumberArray(fd));
-      const stored = toStorage;
-      const filterFormat = numeric
-        ? stored
-          ? (value: unknown) => stored(numericComparand(value))
-          : numericComparand
-        : stored;
-      if (filterFormat) {
-        (this.filterFormatters ??= new Map()).set(fd.physicalName, filterFormat);
-      }
       if (fromStorage) {
         (this.fromStorageFormatters ??= new Map()).set(fd.physicalName, fromStorage);
       }
@@ -1875,6 +1893,18 @@ export class TableMetadata {
     }
     this.nestedFormatters = nested;
     this.exactComparand = adapter.exactComparand?.bind(adapter);
+  }
+
+  /** Builds {@link filterFormatters} — needs the guard indexes. */
+  private _buildFilterFormatters(): void {
+    const formatters = new Map(this.toStorageFormatters);
+    for (const fd of this.columnDescriptors) {
+      const convert = comparandOf(this, fd);
+      if (!convert) continue;
+      const stored = formatters.get(fd.physicalName);
+      formatters.set(fd.physicalName, stored ? (value) => stored(convert(value)) : convert);
+    }
+    if (formatters.size > 0) this.filterFormatters = formatters;
   }
 
   /**

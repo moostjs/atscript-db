@@ -9,18 +9,24 @@ import { UniquSelect } from "../query/uniqu-select";
 import type { TableMetadata } from "../table/table-metadata";
 import type {
   TCascadeResolver,
+  TCascadeTarget,
   TDbForeignKey,
   TFkLookupResolver,
   TFkLookupTarget,
   TWriteTableResolver,
 } from "../types";
 import { storedValuesFilter } from "../query/normalize-filter";
+import { keyString, sameKey } from "../shared/keys";
+import { fieldValue } from "../shared/object";
 import { containsRelationFilter } from "../query/relation-filter";
 import { IntegrityStrategy, type TCascadePin } from "./integrity";
 
 // ── Cascade context ─────────────────────────────────────────────────────
 
 const MAX_CASCADE_DEPTH = 100;
+
+/** Distinct composite keys per foreign-key lookup query. */
+const FK_LOOKUP_CHUNK = 500;
 
 /** Rows per pinned-key delete batch (keeps `IN (…)` / `$or` lists bounded). */
 const PIN_BATCH = 1000;
@@ -34,21 +40,23 @@ const cascadeStorage = new AsyncLocalStorage<CascadeContext>();
 
 /**
  * Integrity strategy for adapters without native FK support (e.g. MongoDB).
- * Validates FK constraints and executes cascade/setNull actions at
+ * Validates FK constraints and executes the `onDelete` actions at
  * the application level.
  */
 export class ApplicationIntegrity extends IntegrityStrategy {
   /**
    * Validates FK constraints by querying target tables for referenced records.
-   * Collects unique FK values across items, batches them into target-table
-   * lookups, and throws FK_VIOLATION if any references are missing.
+   * Collects the distinct keys across items, batches them into target-table
+   * lookups, and throws FK_VIOLATION if any references are missing. An item
+   * with a null or absent key part (a patch that does not name the key)
+   * references nothing.
    */
   async validateForeignKeys(
     items: Array<Record<string, unknown>>,
     meta: TableMetadata,
     fkLookupResolver: TFkLookupResolver | undefined,
     writeTableResolver: TWriteTableResolver | undefined,
-    partial?: boolean,
+    _partial?: boolean,
     excludeTargetTable?: string | ReadonlySet<string>,
   ): Promise<void> {
     if (!fkLookupResolver) {
@@ -65,36 +73,8 @@ export class ApplicationIntegrity extends IntegrityStrategy {
         continue;
       }
 
-      // Collect unique FK values across all items using Sets for O(1) dedup
-      const valueSets: Array<Set<unknown>> = fk.fields.map(() => new Set<unknown>());
-
-      for (const item of items) {
-        // For partial updates, skip if none of the FK fields are in the payload
-        if (partial && !fk.fields.some((f) => f in item)) {
-          continue;
-        }
-
-        // Skip if any FK field is null/undefined (nullable FK — no constraint)
-        let allPresent = true;
-        const vals: unknown[] = [];
-        for (const field of fk.fields) {
-          const v = item[field];
-          if (v === null || v === undefined) {
-            allPresent = false;
-            break;
-          }
-          vals.push(v);
-        }
-        if (!allPresent) {
-          continue;
-        }
-
-        for (let i = 0; i < vals.length; i++) {
-          valueSets[i].add(vals[i]);
-        }
-      }
-
-      if (valueSets[0].size === 0) {
+      const lookups = fk.fields.length === 1 ? keyLookup(items, fk) : tupleLookups(items, fk);
+      if (lookups.length === 0) {
         continue;
       }
 
@@ -110,21 +90,15 @@ export class ApplicationIntegrity extends IntegrityStrategy {
         continue;
       }
 
-      // Build filter on target table's fields and count matching records
-      const filter: Record<string, unknown> = {};
-      let firstValues: unknown[] = [];
-      for (let i = 0; i < fk.targetFields.length; i++) {
-        const values = [...valueSets[i]];
-        if (i === 0) firstValues = values;
-        filter[fk.targetFields[i]] = values.length === 1 ? values[0] : { $in: values };
-      }
-
       // One count at a time: on MongoDB the checks run in the write's
       // transaction, and a session runs one operation at a time.
-      const count = await target.count(filter);
-      if (count < firstValues.length) {
-        const sample = firstValues.slice(0, 3).join(", ");
-        const suffix = firstValues.length > 3 ? `, ... (${firstValues.length} total)` : "";
+      for (const { filter, keys } of lookups) {
+        if ((await target.count(filter)) >= keys.length) continue;
+        const sample = keys
+          .slice(0, 3)
+          .map((key) => (Array.isArray(key) ? `(${key.join(", ")})` : String(key)))
+          .join(", ");
+        const suffix = keys.length > 3 ? `, ... (${keys.length} total)` : "";
         // One entry per FK field.
         throw new DbError(
           "FK_VIOLATION",
@@ -135,12 +109,14 @@ export class ApplicationIntegrity extends IntegrityStrategy {
   }
 
   /**
-   * Applies cascade/setNull actions on child tables before deleting parent records.
+   * Applies the `onDelete` actions on child tables before deleting parent records.
    * Finds all records matching `filter`, extracts their PK values, then for each
    * child table with a FK pointing to this table:
    * - `restrict`: throws if any children exist
    * - `cascade`: recursively deletes child records
    * - `setNull`: sets FK fields to null
+   * - `setDefault`: sets FK fields to their defaults; refused like `restrict`
+   *   when the default is a record being deleted
    *
    * When `filter` holds a relational predicate, returns the matched rows
    * PINNED by primary key (see {@link TCascadePin}): the caller deletes those
@@ -253,14 +229,24 @@ export class ApplicationIntegrity extends IntegrityStrategy {
         // Pass 1: RESTRICT pre-check — block the delete before any side effects.
         // One count at a time, like the FK checks (see validateForeignKeys).
         for (const target of targets) {
-          if (target.fk.onDelete !== "restrict") {
+          if (!blocksDelete(target, records)) {
             continue;
           }
           const childFilter = this.buildCascadeChildFilter(records, target.fk);
           if (!childFilter) {
             continue;
           }
-          const count = await target.count(childFilter);
+          let count = await target.count(childFilter);
+          if (count > 0 && target.fk.onDelete === "setDefault") {
+            // A child another key of it cascades goes with the delete.
+            const cascaded = targets
+              .filter((t) => t.childTable === target.childTable && t.fk.onDelete === "cascade")
+              .map((t) => this.buildCascadeChildFilter(records, t.fk))
+              .filter((f) => f !== undefined);
+            if (cascaded.length > 0) {
+              count -= await target.count({ $and: [childFilter, { $or: cascaded }] });
+            }
+          }
           if (count > 0) {
             throw new DbError("CONFLICT", [
               fkRestrictEntry(tableName, {
@@ -272,7 +258,7 @@ export class ApplicationIntegrity extends IntegrityStrategy {
           }
         }
 
-        // Pass 2: CASCADE / SET NULL — safe to execute now that RESTRICT passed
+        // Pass 2: CASCADE / SET NULL / SET DEFAULT — safe to execute now that RESTRICT passed
         for (const target of targets) {
           const action = target.fk.onDelete;
           if (!action || action === "noAction" || action === "restrict") {
@@ -295,6 +281,10 @@ export class ApplicationIntegrity extends IntegrityStrategy {
                 nullData[f] = null;
               }
               await target.updateMany(childFilter, nullData);
+              break;
+            }
+            case "setDefault": {
+              await target.updateMany(childFilter, target.defaults?.() ?? {});
               break;
             }
           }
@@ -377,6 +367,59 @@ export class ApplicationIntegrity extends IntegrityStrategy {
     }
     return storedValuesFilter(orFilters.length === 1 ? orFilters[0]! : { $or: orFilters });
   }
+}
+
+/**
+ * Whether children of `target` block the delete of `records`: `restrict`, or
+ * a `setDefault` whose default is a record being deleted.
+ */
+function blocksDelete(target: TCascadeTarget, records: Array<Record<string, unknown>>): boolean {
+  const { onDelete, fields, targetFields } = target.fk;
+  if (onDelete !== "setDefault") return onDelete === "restrict";
+  const defaults = target.defaults?.() ?? {};
+  return records.some((record) =>
+    fields.every((field, i) => sameKey(defaults[field], record[targetFields[i]!])),
+  );
+}
+
+/** One count of a target table: it must find a row for each of `keys`. */
+interface TKeyLookup {
+  filter: Record<string, unknown>;
+  /** The distinct keys — a value, or the tuple of a composite key. */
+  keys: unknown[];
+}
+
+/** The lookup of a single-field foreign key: `{ target: { $in } }`. */
+function keyLookup(items: Array<Record<string, unknown>>, fk: TDbForeignKey): TKeyLookup[] {
+  const field = fk.fields[0]!;
+  const values = new Set<unknown>();
+  for (const item of items) {
+    const value = fieldValue(item, field);
+    if (value !== null && value !== undefined) values.add(value);
+  }
+  if (values.size === 0) return [];
+  const keys = [...values];
+  return [{ filter: { [fk.targetFields[0]!]: keys.length === 1 ? keys[0] : { $in: keys } }, keys }];
+}
+
+/** The lookups of a composite foreign key: `{ $or: [{ a, b }, …] }` per {@link FK_LOOKUP_CHUNK} tuples. */
+function tupleLookups(items: Array<Record<string, unknown>>, fk: TDbForeignKey): TKeyLookup[] {
+  const tuples = new Map<string, unknown[]>();
+  for (const item of items) {
+    const tuple = fk.fields.map((field) => fieldValue(item, field));
+    if (tuple.some((value) => value === null || value === undefined)) continue;
+    tuples.set(JSON.stringify(tuple.map(keyString)), tuple);
+  }
+  const all = [...tuples.values()];
+  const lookups: TKeyLookup[] = [];
+  for (let at = 0; at < all.length; at += FK_LOOKUP_CHUNK) {
+    const keys = all.slice(at, at + FK_LOOKUP_CHUNK);
+    const filters = keys.map((key) =>
+      Object.fromEntries(fk.targetFields.map((target, i) => [target, key[i]])),
+    );
+    lookups.push({ filter: filters.length === 1 ? filters[0]! : { $or: filters }, keys });
+  }
+  return lookups;
 }
 
 /**

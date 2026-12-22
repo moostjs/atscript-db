@@ -1,11 +1,13 @@
 import type { AtscriptDbReadable } from "../table/db-readable";
 import type { AtscriptDbView } from "../table/db-view";
 import { readsThrough } from "../table/view-read-through";
+import type { TViewPick } from "../table/view-source";
 import type {
   AtscriptExprNode,
   AtscriptQueryNode,
   AtscriptQueryFieldRef,
 } from "../query/query-tree";
+import { fnv1a32 } from "../shared/fnv";
 import { fkColumns } from "./fk-diff";
 import type {
   TDbCollation,
@@ -67,11 +69,24 @@ export interface TForeignKeySnapshot {
   onUpdate?: string;
 }
 
+/** A vector index (`@db.search.vector`) and what its definition is made of. */
+export interface TVectorSnapshot {
+  /** Physical column of the embedding. */
+  column: string;
+  indexName: string;
+  dimensions: number;
+  similarity: string;
+  /** Physical columns of the `@db.search.filter` fields naming this index, sorted. */
+  filter: string[];
+}
+
 export interface TTableSnapshot {
   tableName: string;
   fields: TFieldSnapshot[];
   indexes: TIndexSnapshot[];
   foreignKeys: TForeignKeySnapshot[];
+  /** Vector indexes, by column; absent for a table without a vector field. */
+  vectors?: TVectorSnapshot[];
   /** Adapter-specific table-level options (e.g., MySQL engine/charset, MongoDB capped). */
   tableOptions?: TExistingTableOption[];
 }
@@ -123,6 +138,8 @@ export interface TViewColumnSnapshot {
    * leaves `{c: "<viewColumn>"}`, literals `{n: x}`, nodes `{op, a: [...]}`.
    */
   expr?: string;
+  /** Nested-object adapters: canonical JSON of the keys read of a stored object. */
+  pick?: string;
 }
 
 export interface TViewSnapshot {
@@ -269,6 +286,9 @@ export function computeTableSnapshot(
     foreignKeys,
   };
 
+  const vectors = vectorSnapshots(readable);
+  if (vectors.length > 0) snapshot.vectors = vectors;
+
   if (tableOptions?.length) {
     snapshot.tableOptions = [...tableOptions].toSorted((a, b) => a.key.localeCompare(b.key));
   }
@@ -276,7 +296,36 @@ export function computeTableSnapshot(
   return snapshot;
 }
 
+/** The vector indexes the fields of `readable` declare. */
+function vectorSnapshots(readable: AtscriptDbReadable): TVectorSnapshot[] {
+  const fields = readable.fieldDescriptors.filter((f) => !f.ignored);
+  return fields
+    .flatMap((f) => {
+      const vector = f.type?.metadata.get("db.search.vector");
+      if (!vector) return [];
+      const indexName = vector.indexName || f.path;
+      return {
+        column: f.physicalName,
+        indexName,
+        dimensions: vector.dimensions,
+        similarity: vector.similarity || "cosine",
+        filter: fields
+          .filter((other) => other.type?.metadata.get("db.search.filter")?.includes(indexName))
+          .map((other) => other.physicalName)
+          .toSorted(),
+      };
+    })
+    .toSorted((a, b) => (a.column < b.column ? -1 : 1));
+}
+
 // ── View snapshot ─────────────────────────────────────────────────────────
+
+/** A view column's `pick` whatever the order the fields are declared in. */
+function canonicalizePick(pick: TViewPick): unknown[] {
+  return Object.keys(pick)
+    .toSorted()
+    .map((key) => (pick[key] === true ? key : [key, canonicalizePick(pick[key] as TViewPick)]));
+}
 
 /**
  * Extracts a canonical, serializable snapshot from a view's metadata.
@@ -323,6 +372,7 @@ export function computeViewSnapshot(view: AtscriptDbView): TViewSnapshot {
           canonicalizeViewExpr(m.expr, (path) => columnOf.get(path) ?? path),
         );
       }
+      if (m.pick) col.pick = JSON.stringify(canonicalizePick(m.pick));
       return col;
     })
     .toSorted((a, b) => (a.column < b.column ? -1 : a.column > b.column ? 1 : 0));
@@ -447,13 +497,21 @@ export function canonicalizeViewExpr(
 // ── Hash functions ────────────────────────────────────────────────────────
 
 /**
- * Computes a deterministic hash string from multiple table snapshots.
+ * The form the adapters build indexes in: their physical names and definitions.
+ * The snapshots describe the model, so they do not show it. Increase it with a
+ * change of that form: every deployment then syncs once, the index diff
+ * rebuilds what differs, and the new hash is stored.
+ */
+const INDEX_FORMAT = 2;
+
+/**
+ * Computes a deterministic hash string from multiple table snapshots and the
+ * {@link INDEX_FORMAT}.
  * Uses FNV-1a for speed — not cryptographic, just needs stability + collision resistance.
  */
 export function computeSchemaHash(snapshots: Array<TTableSnapshot | TViewSnapshot>): string {
   const sorted = [...snapshots].toSorted((a, b) => a.tableName.localeCompare(b.tableName));
-  const json = JSON.stringify(sorted);
-  return fnv1a(json);
+  return fnv1a(`index-format:${INDEX_FORMAT}\n${JSON.stringify(sorted)}`);
 }
 
 /**
@@ -522,10 +580,5 @@ export function serializeDefaultValue(dv: TDbDefaultValue | undefined): string |
 
 /** FNV-1a 32-bit hash → hex string */
 function fnv1a(str: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < str.length; i++) {
-    hash ^= str.codePointAt(i)!;
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return Math.trunc(hash).toString(16).padStart(8, "0");
+  return fnv1a32(str).toString(16).padStart(8, "0");
 }

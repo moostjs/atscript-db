@@ -70,7 +70,6 @@ import {
   type FieldMappingStrategy,
   type TReadControls,
   DocumentFieldMapper,
-  isExclusionProjection,
   coerceAliasValues,
 } from "../strategies/field-mapping";
 import { RelationalFieldMapper } from "../strategies/relational-field-mapper";
@@ -125,7 +124,7 @@ import {
   metaIsNumericField,
   resolveNestedOrThrow,
 } from "../query/nested-aggregate";
-import { aggregateColumns } from "../query/uniqu-select";
+import { aggregateColumns, isExclusionProjection } from "../query/uniqu-select";
 import { computedAliases } from "../query/aggregate-expr";
 import { NullsSource } from "../query/nulls";
 import { geoIndexNotFoundMessage, searchIndexNotFoundMessage } from "../shared/index-messages";
@@ -673,9 +672,34 @@ export class AtscriptDbReadable<
     this._ensureBuilt();
     this._guardQuery(query);
     return this._fieldMapper.translateQuery(
-      this._withStableSort(this._withHostSelect(query)),
+      this._withStableSort(this._plannedSelect(query)),
       this._meta,
     );
+  }
+
+  /** The `$select` of a read as the adapter gets it — the one step before every translation. */
+  private _plannedSelect(query: Uniquery): Uniquery {
+    return this._withHostSelect(this._withWholeExclusions(query));
+  }
+
+  /**
+   * An exclusion `$select` inside a value read whole leaves the value out
+   * ({@link TableMetadata.excludedPath}).
+   */
+  private _withWholeExclusions(query: Uniquery): Uniquery {
+    const select = (query.controls as UniqueryControls | undefined)?.$select as unknown;
+    if (!isExclusionProjection(select)) return query;
+    let next: Record<string, unknown> | undefined;
+    for (const path in select) {
+      const whole = this._meta.excludedPath(path);
+      if (whole === path) continue;
+      next ??= { ...select };
+      delete next[path];
+      next[whole] = 0;
+    }
+    return next
+      ? ({ ...query, controls: { ...query.controls, $select: next } } as Uniquery)
+      : query;
   }
 
   /**
@@ -1222,10 +1246,10 @@ export class AtscriptDbReadable<
    * and {@link _finishRead} strips it again once the
    * relations are loaded: the joined object never reads `null` just because
    * its key was not selected. A `$select` naming a `@db.compute.host` field
-   * is planned first ({@link _withHostSelect}).
+   * is planned first ({@link _plannedSelect}).
    */
   private _translateRead(query: Uniquery | undefined): TReadPlan {
-    let readQuery = this._withHostSelect((query ?? {}) as Uniquery);
+    let readQuery = this._plannedSelect((query ?? {}) as Uniquery);
     let controls = readQuery.controls as UniqueryControls | undefined;
     let withRelations = controls?.$with as WithRelation[] | undefined;
     if (withRelations?.length) {

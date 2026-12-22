@@ -1,51 +1,95 @@
 import type { FilterExpr } from "@uniqu/core";
 
-import { isPlainObject } from "../shared/object";
+import { isPlainObject, mapItems } from "../shared/object";
 import type { TableMetadata } from "../table/table-metadata";
 import { INTEGER_REGEX_OP } from "../shared/search-term";
 import { isIntegerTextField } from "./filter-values";
 
 export { INTEGER_REGEX_OP };
 
-/** Rewrites one field entry; returns the same value when it has no pattern match. */
-function rewriteEntry(value: unknown): unknown {
-  if (value instanceof RegExp) return { [INTEGER_REGEX_OP]: value };
-  if (isPlainObject(value) && "$regex" in value) {
-    const out: Record<string, unknown> = {};
-    for (const [op, operand] of Object.entries(value)) {
-      out[op === "$regex" ? INTEGER_REGEX_OP : op] = operand;
-    }
-    return out;
+/**
+ * A pattern without its `g` / `y` flags: they keep a position between tests,
+ * and mean nothing to a filter (MongoDB refuses them).
+ */
+function stateless(pattern: unknown): unknown {
+  if (pattern instanceof RegExp) {
+    return pattern.global || pattern.sticky
+      ? new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ""))
+      : pattern;
   }
-  return value;
+  if (typeof pattern !== "string") return pattern;
+  const flags = /^\/.+\/([a-z]*[gy][a-z]*)$/s.exec(pattern)?.[1];
+  return flags === undefined
+    ? pattern
+    : pattern.slice(0, pattern.length - flags.length) + flags.replace(/[gy]/g, "");
 }
 
 /**
- * `$regex` (and a bare `RegExp`) on integer search members →
- * {@link INTEGER_REGEX_OP}, on the LOGICAL filter. Copy-on-write: the very
- * same object comes back when nothing changed. Relational predicates are
- * rewritten by the related table when it translates them.
+ * One field entry with its pattern matches under `op`, and the conditions
+ * that need an entry of their own (`rest`): a `RegExp` under `$ne` is a
+ * negated match, and an entry holds one `$regex`. The same `value` when it
+ * has no pattern match.
  */
-export function rewriteIntegerRegex(filter: FilterExpr, meta: TableMetadata): FilterExpr {
+function rewriteEntry(
+  field: string,
+  value: unknown,
+  op: string,
+): { value: unknown; rest?: FilterExpr[] } {
+  if (value instanceof RegExp) return { value: { [op]: stateless(value) } };
+  if (!isPlainObject(value)) return { value };
+  const { $eq, $ne, $regex } = value;
+  if (!($eq instanceof RegExp) && !($ne instanceof RegExp)) {
+    if (!("$regex" in value) || (op === "$regex" && stateless($regex) === $regex)) return { value };
+  }
+  const match = (pattern: unknown) => ({ [field]: { [op]: stateless(pattern) } }) as FilterExpr;
+  const out: Record<string, unknown> = {};
+  const rest: FilterExpr[] = [];
+  for (const [key, operand] of Object.entries(value)) {
+    if (key === "$regex") out[op] = stateless(operand);
+    else if (key === "$ne" && $ne instanceof RegExp) rest.push({ $not: match($ne) } as FilterExpr);
+    else if (key === "$eq" && $eq instanceof RegExp) {
+      if ($regex === undefined) out[op] = stateless($eq);
+      else rest.push(match($eq));
+    } else out[key] = operand;
+  }
+  return { value: out, rest };
+}
+
+/**
+ * Every pattern match of a LOGICAL filter as one operator: a `RegExp` — bare
+ * or the operand of `$eq` — is `$regex`, under `$ne` its negation; `$regex` on
+ * an integer search member is {@link INTEGER_REGEX_OP} (`meta` absent: a
+ * condition over result columns, which has none). Copy-on-write: the very same
+ * object comes back when nothing changed. Relational predicates are rewritten
+ * by the related table when it translates them.
+ */
+export function rewritePatterns(filter: FilterExpr, meta?: TableMetadata): FilterExpr {
   if (!isPlainObject(filter)) return filter;
   let out: Record<string, unknown> | undefined;
+  let rest: FilterExpr[] | undefined;
   for (const [key, value] of Object.entries(filter as Record<string, unknown>)) {
     let next = value;
     if (key === "$and" || key === "$or") {
       if (Array.isArray(value)) {
-        const mapped = value.map((f) => rewriteIntegerRegex(f as FilterExpr, meta));
-        if (mapped.some((m, i) => m !== value[i])) next = mapped;
+        next = mapItems(value as FilterExpr[], (f) => rewritePatterns(f, meta));
       }
     } else if (key === "$not") {
-      next = rewriteIntegerRegex(value as FilterExpr, meta);
-    } else if (!key.startsWith("$") && !meta.navFields.has(key)) {
-      const fd = meta.descriptorByPath.get(key);
-      if (fd && isIntegerTextField(meta, fd)) next = rewriteEntry(value);
+      next = rewritePatterns(value as FilterExpr, meta);
+    } else if (!key.startsWith("$") && !meta?.navFields.has(key)) {
+      const fd = meta?.descriptorByPath.get(key);
+      const op = fd && isIntegerTextField(meta!, fd) ? INTEGER_REGEX_OP : "$regex";
+      const entry = rewriteEntry(key, value, op);
+      next = entry.value;
+      if (entry.rest?.length) (rest ??= []).push(...entry.rest);
     }
     if (next !== value) {
       out ??= { ...(filter as Record<string, unknown>) };
-      out[key] = next;
+      if (isPlainObject(next) && Object.keys(next).length === 0 && !key.startsWith("$")) {
+        delete out[key];
+      } else out[key] = next;
     }
   }
-  return (out ?? filter) as FilterExpr;
+  if (!rest) return (out ?? filter) as FilterExpr;
+  if (Object.keys(out!).length > 0) rest.unshift(out as FilterExpr);
+  return (rest.length === 1 ? rest[0] : { $and: rest }) as FilterExpr;
 }

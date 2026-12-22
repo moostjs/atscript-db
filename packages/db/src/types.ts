@@ -1,6 +1,8 @@
 import type {
   AtscriptQueryNode,
+  NavPropsOf,
   TAtscriptAnnotatedType,
+  TAtscriptDataType,
   TError,
   TSerializedAnnotatedType,
 } from "@atscript/typescript/utils";
@@ -1054,6 +1056,12 @@ export interface TDbFieldMeta {
    */
   encrypted?: boolean;
   /**
+   * An object, array or JSON value with a sealed field inside
+   * (`@db.writeOnly` / `@db.encrypted`): the path of the first one. Such a
+   * value is no `$groupBy` key and no aggregate operand.
+   */
+  sealedField?: string;
+  /**
    * The field's declared type is the `db.geoPoint` primitive (`[lng, lat]` tuple).
    * Adapters map this to their native geo storage (e.g. MongoDB GeoJSON Point).
    */
@@ -1296,7 +1304,8 @@ export interface TSyncIndexesOptions {
  */
 export interface TIndexChange {
   name: string;
-  action: "add" | "drop" | "rebuild";
+  /** `rename`: the index had another name; nothing was built. */
+  action: "add" | "drop" | "rebuild" | "rename";
 }
 
 /**
@@ -1482,6 +1491,8 @@ export interface TNestedPreflight {
    * them are left to the level that writes, when those rows exist.
    */
   excludeFkTargetTables?: ReadonlySet<string>;
+  /** FROM children: the foreign-key fields the write links them to their parent by. */
+  linkFields?: readonly string[];
 }
 
 /**
@@ -1505,7 +1516,9 @@ export interface TCascadeTarget {
   childTable: string;
   /** Delete matching child records (goes through AtscriptDbTable for recursive cascade). */
   deleteMany(filter: Record<string, unknown>): Promise<TDbDeleteResult>;
-  /** Update matching child records (for setNull — sets FK fields to null). */
+  /** What `setDefault` sets the FK fields to: each column's default, `null` without one. */
+  defaults?(): Record<string, unknown>;
+  /** Update matching child records (for setNull / setDefault — sets the FK fields). */
   updateMany(
     filter: Record<string, unknown>,
     data: Record<string, unknown>,
@@ -1604,14 +1617,54 @@ type TDbPatchValue<V> =
   | (NonNullable<V> extends number ? TDbFieldOp : never)
   | (NonNullable<V> extends ReadonlyArray<infer E> ? TDbArrayOps<E> : never);
 
+/** `D`'s key `K` is a navigation property of the static map `Nav` ({@link NavPropsOf}). */
+type TDbNavKey<K, Nav> = string extends keyof Nav ? false : K extends keyof Nav ? true : false;
+
+/** The rows a navigation property (`typeof Target` or `(typeof Target)[]`) takes on an insert / a replace. */
+type TDbNestedRows<Target> =
+  Target extends ReadonlyArray<infer E> ? TDbNestedRow<E>[] : TDbNestedRow<Target>;
+
+type TDbNestedRow<T> = T extends TAtscriptAnnotatedType
+  ? DbInsert<TAtscriptDataType<T>, NavPropsOf<T>>
+  : never;
+
+/** The patch operators of a list relation (`(typeof Target)[]`). */
+type TDbNavOps<Target> =
+  Target extends ReadonlyArray<infer E> ? TDbArrayOps<TDbNestedRow<E>> : never;
+
+/** A field of a full row: the column value; a navigation property takes its table's insert payload. */
+type TDbRowValue<D, K extends keyof D, Nav> =
+  TDbNavKey<K, Nav> extends true
+    ?
+        | TDbNestedRows<NonNullable<Nav[K & keyof Nav]>>
+        | Extract<TDbWriteValue<D[K]>, null | undefined>
+    : TDbWriteValue<D[K]>;
+
+/**
+ * The version column's key (the type-only `static __version` of a type with a
+ * `@db.column.version` field); `never` for a type without one.
+ */
+export type VersionKeyOf<T> = T extends { __version: infer V extends string }
+  ? string extends V
+    ? never
+    : V
+  : never;
+
 /**
  * Write payload for inserts: every key optional, and optional
  * columns additionally accept `null` (an explicit NULL — `undefined` means
  * "absent" and is dropped before the row reaches defaults or validation).
  * No field operators and no `$cas`. A value of the table's own interface type
  * fits; on an untyped table any object does.
+ *
+ * `Nav` — the type's navigation properties (`NavPropsOf<typeof Order>`; a
+ * table passes its own): rows given through one take the insert payload of
+ * their own table, at every depth. Without it they take the full row type.
  */
-export type DbInsert<D> = TDbWritePayload<D, { [K in keyof D]?: TDbWriteValue<D[K]> }>;
+export type DbInsert<D, Nav = Record<string, never>> = TDbWritePayload<
+  D,
+  { [K in keyof D]?: TDbRowValue<D, K, Nav> }
+>;
 
 /**
  * Write payload for patch paths: every key optional, and optional columns
@@ -1620,20 +1673,35 @@ export type DbInsert<D> = TDbWritePayload<D, { [K in keyof D]?: TDbWriteValue<D[
  * top-level array column the array operators ({@link TDbArrayOps}), and the
  * payload a `$cas` version check. A value of the table's own interface type
  * fits; on an untyped table any object does.
+ *
+ * `Nav` — as in {@link DbInsert}: the rows of a relation's operators
+ * (`$insert`, `$upsert`, …) take the insert payload of their own table.
  */
-export type DbPatch<D> = TDbWritePayload<
+export type DbPatch<D, Nav = Record<string, never>> = TDbWritePayload<
   D,
-  { [K in keyof D]?: TDbPatchValue<D[K]> } & { $cas?: TDbCas }
+  {
+    [K in keyof D]?: TDbNavKey<K, Nav> extends true
+      ? TDbRowValue<D, K, Nav> | TDbNavOps<NonNullable<Nav[K & keyof Nav]>>
+      : TDbPatchValue<D[K]>;
+  } & { $cas?: TDbCas }
 >;
 
 /**
  * Write payload for full-row replace paths: required keys stay required,
  * optional columns additionally accept `null` (explicit NULL); `$cas` checks
  * the version. On an untyped table any object fits.
+ *
+ * `Nav` — as in {@link DbInsert}: a related row is replaced or created, so it
+ * takes the insert payload of its own table. `Version` — the version column's
+ * key ({@link VersionKeyOf}), which may be left out: the last write wins.
  */
-export type DbRow<D> = TDbWritePayload<
+export type DbRow<D, Nav = Record<string, never>, Version = never> = TDbWritePayload<
   D,
-  { [K in keyof D]: TDbWriteValue<D[K]> } & { $cas?: TDbCas }
+  ([Version] extends [never]
+    ? { [K in keyof D]: TDbRowValue<D, K, Nav> }
+    : { [K in keyof D as K extends Version ? never : K]: TDbRowValue<D, K, Nav> } & {
+        [K in keyof D as K extends Version ? K : never]?: TDbRowValue<D, K, Nav>;
+      }) & { $cas?: TDbCas }
 >;
 
 /** Built-in write actions a moost-db `AsDbController` endpoint performs. */

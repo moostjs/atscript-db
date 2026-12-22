@@ -7,7 +7,8 @@ import { MockAdapter, prepareFixtures } from "./test-utils";
 /**
  * `touchMany` (since 0.1.129) — the batch versioned touch: every listed row's
  * version bumps by exactly one, each guarded by its own expected version.
- * The adapter contract it drives: one `count` over the whole OR filter FIRST
+ * The adapter contract it drives: a `count` over the whole key set FIRST, by the
+ * same chunks
  * (`require: 'all'`), then `updateMany(chunkOrFilter, {}, undefined)` chunks
  * of ≤ 500 keys inside ONE `withTransaction`, `CAS_MISMATCH` when the summed
  * `matchedCount` falls short.
@@ -82,7 +83,7 @@ describe("touchMany — happy path", () => {
     );
   });
 
-  it("600 keys → the count sees all 600 clauses, the bumps run as 500 + 100 in ONE transaction", async () => {
+  it("600 keys → the count and the bumps run as 500 + 100, the bumps in ONE transaction", async () => {
     const rows = Array.from({ length: 600 }, (_, i) => ({ id: i + 1, name: `u${i}`, version: 1 }));
     const keys = rows.map((r) => ({ id: r.id, version: 1 }));
     const { table, adapter } = makeTable(VersionedUser, rows);
@@ -93,7 +94,7 @@ describe("touchMany — happy path", () => {
     const result = await table.touchMany(keys as any);
 
     expect(result).toEqual({ matchedCount: 600, modifiedCount: 600 });
-    expect((count.mock.calls[0]![0].filter as any).$or).toHaveLength(600);
+    expect(count.mock.calls.map(([q]) => (q.filter as any).$or.length)).toEqual([500, 100]);
     expect(tx).toHaveBeenCalledTimes(1);
     expect(updateMany).toHaveBeenCalledTimes(2);
     expect((updateMany.mock.calls[0]![0] as any).$or).toHaveLength(500);

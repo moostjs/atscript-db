@@ -28,7 +28,7 @@ import {
   viewSnapshotSources,
 } from "./schema-hash";
 import type { TTableSnapshot, TViewSnapshot } from "./schema-hash";
-import { computeColumnDiff } from "./column-diff";
+import { computeColumnDiff, renameConflictMessage } from "./column-diff";
 import { planJsonColumnMigration } from "./json-column-copy";
 import { computeForeignKeyDiff, fkColumns, hasForeignKeyChanges, fkKey } from "./fk-diff";
 import { computeTableOptionDiff } from "./table-option-diff";
@@ -1310,7 +1310,11 @@ export class SchemaSync {
 
     // Detect pending rename
     const renamedFrom = readable.renamedFrom;
-    const pendingRename = renamedFrom && trackedNames.has(renamedFrom) ? renamedFrom : undefined;
+    // (tracked under its new name too: the rename ran, the old name is another table's)
+    const pendingRename =
+      renamedFrom && trackedNames.has(renamedFrom) && !trackedNames.has(name)
+        ? renamedFrom
+        : undefined;
     if (pendingRename) {
       init.renamedFrom = pendingRename;
       init.status = "alter";
@@ -1533,6 +1537,17 @@ export class SchemaSync {
     const refusals = new Map<string, string[]>();
 
     for (const t of d.tables) {
+      // The old name of a table to rename is declared again: that table would
+      // be read as the one renamed away, and never created
+      const holder = t.pendingRename ? d.tableByName.get(t.pendingRename) : undefined;
+      if (holder && !holder.pendingRename) {
+        addRefusal(
+          refusals,
+          t.name,
+          `Table "${t.name}" is renamed from "${t.pendingRename}", and a table "${t.pendingRename}" is declared too — sync the rename first, then add the new "${t.pendingRename}" in a second sync`,
+        );
+      }
+
       // A view sits where a table is declared
       if (t.objectKind === "view" || t.objectKind === "materialized") {
         addRefusal(
@@ -2131,9 +2146,15 @@ export class SchemaSync {
     }
 
     // Clean up old-name snapshots after renames — not after one that did not
-    // run: the object is still under its old name and stays tracked there
+    // run: the object is still under its old name and stays tracked there; nor
+    // when another table or view has taken the name
+    const currentNames = new Set(allReadables.map((r) => r.tableName));
     for (const readable of allReadables) {
-      if (readable.renamedFrom && !stillUnderOldName.has(readable.tableName)) {
+      if (
+        readable.renamedFrom &&
+        !stillUnderOldName.has(readable.tableName) &&
+        !currentNames.has(readable.renamedFrom)
+      ) {
         await this.store.deleteTableSnapshot(readable.renamedFrom);
       }
     }
@@ -2353,10 +2374,7 @@ export class SchemaSync {
       init.status = "error";
       init.errors = [
         ...(init.errors ?? []),
-        ...diff.conflicts.map(
-          (c) =>
-            `Column rename conflict on ${name}: cannot rename "${c.oldName}" → "${c.field.physicalName}" because "${c.conflictsWith}" already exists.`,
-        ),
+        ...diff.conflicts.map((c) => renameConflictMessage(name, c)),
       ];
     }
     // Type changes the adapter cannot apply → error: no `@db.sync.method`

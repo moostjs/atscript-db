@@ -1,6 +1,7 @@
 import type { FilterExpr, Uniquery, WithRelation } from "@uniqu/core";
 
 import type { BaseDbAdapter } from "../base-adapter";
+import { invalidQuery } from "../db-error";
 import type { TGenericLogger } from "../logger";
 import type { TDbForeignKey, TDbRelation, TTableResolver } from "../types";
 import { storedValuesFilter } from "../query/normalize-filter";
@@ -101,6 +102,8 @@ export async function loadPlannedRelations(
   if (rows.length === 0 || plan.length === 0) {
     return;
   }
+  // A transaction is one connection: its statements run one after another.
+  const inTransaction = host.adapter.inTransactionScope();
   const tasks: Array<Promise<void>> = [];
   for (const entry of plan) {
     const opts: TLoadOpts = {
@@ -117,13 +120,16 @@ export async function loadPlannedRelations(
     if (entry.kind === "store") {
       // refused at table build: only an in-read adapter holds such a relation
       throw new Error(`Relation "${entry.nav}" of "${host.tableName}" has no foreign key`);
-    } else if (entry.kind === "to") {
-      tasks.push(loadToRelation(rows, opts, host));
-    } else if (entry.kind === "via") {
-      tasks.push(loadViaRelation(rows, opts, host));
-    } else {
-      tasks.push(loadFromRelation(rows, opts, host));
     }
+    const load =
+      entry.kind === "to"
+        ? loadToRelation
+        : entry.kind === "via"
+          ? loadViaRelation
+          : loadFromRelation;
+    const task = load(rows, opts, host);
+    if (inTransaction) await task;
+    else tasks.push(task);
   }
   await Promise.all(tasks);
 }
@@ -153,6 +159,7 @@ async function loadToRelation(
   }
   const { localFields, targetFields } = fkEntry;
   const related = await readRelatedByKeys(rows, {
+    relName,
     localFields,
     targetFields,
     targetTable,
@@ -183,6 +190,7 @@ async function loadFromRelation(
   const localFields = remoteFK.targetFields;
   const remoteFields = remoteFK.fields;
   const related = await readRelatedByKeys(rows, {
+    relName,
     localFields,
     targetFields: remoteFields,
     targetTable,
@@ -296,7 +304,7 @@ async function loadViaRelation(
   };
 
   const filter = relQuery.filter ? { $and: [targetFilter, relQuery.filter] } : targetFilter;
-  const controls = ensureSelectIncludesFields(relQuery.controls, fields.targetPKFields);
+  const controls = ensureSelectIncludesFields(relQuery.controls, fields.targetPKFields, relName);
   await readRelated(targetTable, { filter, controls }, { pick });
 
   for (const row of rows) {
@@ -353,19 +361,20 @@ function groupViaTargets(
 async function readRelatedByKeys(
   rows: Array<Record<string, unknown>>,
   opts: {
+    relName: string;
     localFields: string[];
     targetFields: string[];
     targetTable: TResolvedTable;
     relQuery: TRelationQuery;
   },
 ): Promise<Array<Record<string, unknown>>> {
-  const { localFields, targetFields, targetTable, relQuery } = opts;
+  const { relName, localFields, targetFields, targetTable, relQuery } = opts;
   const keyFilter = matchAnyFilter(rows, localFields, targetFields);
   if (!keyFilter) {
     return [];
   }
   const filter = relQuery.filter ? { $and: [keyFilter, relQuery.filter] } : keyFilter;
-  const controls = ensureSelectIncludesFields(relQuery.controls, targetFields);
+  const controls = ensureSelectIncludesFields(relQuery.controls, targetFields, relName);
   return readRelated(
     targetTable,
     { filter, controls },
@@ -513,11 +522,13 @@ function appendTo<T>(groups: Map<string, T[]>, key: string, item: T): void {
  * - Include-mode object $select (any value is 1/true, or empty object): set
  *   missing FK fields to 1.
  * - Exclude-mode object $select: leave alone — FK survives by default. If the
- *   FK is explicitly excluded, throw rather than silently override user intent.
+ *   FK is explicitly excluded, `INVALID_QUERY` rather than silently override
+ *   user intent.
  */
 export function ensureSelectIncludesFields(
   controls: Record<string, unknown> | undefined,
   fields: string[],
+  relation: string,
 ): Record<string, unknown> | undefined {
   if (!controls) {
     return controls;
@@ -544,7 +555,10 @@ export function ensureSelectIncludesFields(
     for (const f of fields) {
       const v = augmented[f];
       if (v === 0 || v === false) {
-        throw new Error(`Cannot exclude join column "${f}" from $select on $with relation`);
+        throw invalidQuery(
+          `${relation}.${f}`,
+          `Cannot exclude "${f}" from the $select of "${relation}" in $with — the relation is joined by it`,
+        );
       }
       if (v === undefined && isInclude) {
         augmented[f] = 1;

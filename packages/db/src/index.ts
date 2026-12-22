@@ -92,6 +92,8 @@ export { getDbFieldOp, separateFieldOps, separateCas, reconcileCas } from "./ops
 export type { TFieldOps } from "./ops";
 export { isPlainObject, isEmptyObject, getPath, deletePath, stableJson } from "./shared/object";
 export { uniqueKeyTuple } from "./shared/keys";
+// ── Physical index names (engines without per-table index names) ─────────────
+export { tableIndexName } from "./shared/index-name";
 // ── Path ancestry, index-not-found messages ──────────────────────────────────
 export { selfOrAncestor } from "./shared/object";
 export {
@@ -147,6 +149,7 @@ export { viewEntryType, writableViewReadOnlyFields } from "./shared/view-entry";
 // The inputs of a `@db.compute.host` field from its metadata value
 export { hostComputeInputs } from "./query/host-select";
 export type { TViewColumnMapping, TViewJsonType } from "./table/db-view";
+export type { TViewPick } from "./table/view-source";
 // ── View read pruning ────────────────────────────────────────────────────────
 export type { TViewReadPlan } from "./table/view-read-plan";
 export { queryReadColumns } from "./query/read-columns";
@@ -308,6 +311,7 @@ export type {
   DbPatch,
   TDbArrayOps,
   DbRow,
+  VersionKeyOf,
   TDbWriteAction,
   TDbWriteGuardContext,
   TDbRemoveGuardContext,

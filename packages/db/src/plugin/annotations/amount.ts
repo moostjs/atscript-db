@@ -5,7 +5,7 @@ import {
   validateFieldBaseType,
   validateSiblingStringField,
 } from "../../shared/annotation-utils";
-import { siblingFieldValues } from "../lsp-scopes";
+import { fieldScopes, siblingFieldValues } from "../lsp-scopes";
 
 const CURRENCY_CODE_PATTERN = /^[A-Z0-9]{2,10}$/;
 
@@ -72,6 +72,7 @@ export const dbAmountAnnotations: TAnnotationsTree = {
           type: "string",
           description: "Name of the sibling property holding the currency code.",
           valueScope: siblingFieldValues,
+          fieldScope: fieldScopes.siblingField,
         },
         validate(token, args, doc) {
           const errors: TMessages = [];

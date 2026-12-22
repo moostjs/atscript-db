@@ -95,6 +95,86 @@ function parseRegexString(value: unknown): { pattern: string; flags: string } {
 }
 
 /**
+ * The `RegExp` of a filter's pattern on `field`. `g` / `y` are dropped: they
+ * keep a position between rows.
+ * @throws `INVALID_QUERY` for a pattern that does not compile, or may take
+ *   exponential time ({@link repeatsNestedChoice}) — the match runs in this
+ *   process, and a request can carry the pattern.
+ */
+function compileRegex(field: string, value: unknown): RegExp {
+  const { pattern, flags } = parseRegexString(value);
+  let problem = `it repeats, more than ${MAX_CHOICE_REPEATS} times, a group that itself holds a repeat or an alternation`;
+  if (!repeatsNestedChoice(pattern)) {
+    try {
+      return new RegExp(pattern, flags.replace(/[gy]/g, ""));
+    } catch (error) {
+      problem = (error as Error).message;
+    }
+  }
+  throw new DbError("INVALID_QUERY", [
+    { path: field, message: `Invalid pattern for "${field}" ($regex): ${problem}` },
+  ]);
+}
+
+/** A quantifier at `lastIndex`: `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}` (lazy or not). */
+const QUANTIFIER_RE = /(?:[*+?]|\{(\d+)(,(\d*))?\})\??/y;
+
+/** The most times a pattern may repeat a group that itself holds a choice. */
+const MAX_CHOICE_REPEATS = 5;
+
+/**
+ * Whether `pattern` repeats, more than {@link MAX_CHOICE_REPEATS} times, a
+ * group that itself holds a repeat or an alternation (`(a+)+`, `(.|.)*`,
+ * `(a+){25}`): a backtracking engine may try every way to split the text
+ * between the two. A fixed count (`(\d{3}-)+`) is no choice; the repeats of
+ * nested groups multiply (`((a+){5}){5}` is 25).
+ */
+function repeatsNestedChoice(pattern: string): boolean {
+  // Per open group (the pattern itself first): 0 = no choice inside, else how
+  // many times the most repeated one runs.
+  const open = [0];
+  /** The same of the atom just read, when it is a group. */
+  let last = 0;
+  const hold = (repeats: number) => {
+    open[open.length - 1] = Math.max(open.at(-1)!, repeats);
+  };
+  let i = 0;
+  while (i < pattern.length) {
+    const c = pattern[i]!;
+    QUANTIFIER_RE.lastIndex = i;
+    const [text, count, range, max] = QUANTIFIER_RE.exec(pattern) ?? [];
+    if (text !== undefined) {
+      const times =
+        count === undefined ? (c === "?" ? 1 : Infinity) : Number(range ? max || Infinity : count);
+      const repeats = last && last * times;
+      if (repeats > MAX_CHOICE_REPEATS) return true;
+      hold(Math.max(repeats, count === undefined || range !== undefined ? 1 : 0));
+      i += text.length;
+      continue;
+    }
+    last = 0;
+    if (c === "\\") {
+      i += 2;
+      continue;
+    }
+    if (c === "[") {
+      i++;
+      while (i < pattern.length && pattern[i] !== "]") i += pattern[i] === "\\" ? 2 : 1;
+    } else if (c === "(") {
+      open.push(0);
+      if (pattern[i + 1] === "?") i++;
+    } else if (c === ")" && open.length > 1) {
+      last = open.pop()!;
+      hold(last);
+    } else if (c === "|") {
+      hold(1);
+    }
+    i++;
+  }
+  return false;
+}
+
+/**
  * Coerce an arbitrary leaf to a string for regex testing. The `unknown`
  * parameter is load-bearing: it keeps the `String()` coercion behind a typed
  * boundary so `no-base-to-string` does not fire at the call sites (where the
@@ -122,7 +202,7 @@ function regexTest(regex: RegExp): (value: unknown) => boolean {
  * The `$eq` test of a field's value, built once per filter leaf — factored
  * out so `$ne` can be its exact negation.
  */
-function eqTest(value: unknown): (fieldValue: unknown) => boolean {
+function eqTest(field: string, value: unknown): (fieldValue: unknown) => boolean {
   // Mongo-like null model: `{field: null}` / `{field: {$eq: null}}` matches a
   // row whose field is `null` OR absent/undefined (missing). Loose `==` catches
   // both null and undefined in one test. This is handled BEFORE the strict
@@ -135,7 +215,7 @@ function eqTest(value: unknown): (fieldValue: unknown) => boolean {
   // A bare `RegExp` value is treated as a match test (matches Mongo, where a
   // bare RegExp field value becomes a regex match rather than a literal eq).
   if (value instanceof RegExp) {
-    const test = regexTest(value);
+    const test = regexTest(compileRegex(field, value));
     return (fieldValue) => someValue(fieldValue, test);
   }
   return (fieldValue) => matchesScalar(fieldValue, value);
@@ -365,8 +445,7 @@ const baseVisitor: FilterVisitor<Predicate> = {
       // Regex over the DECIMAL TEXT of an integer field (the core rewrites `$regex`
       // on integer fields into this). Only integral numbers / bigints have such a
       // text — a missing, null or non-numeric value never matches.
-      const { pattern, flags } = parseRegexString(value);
-      const regex = new RegExp(pattern, flags);
+      const regex = compileRegex(field, value);
       return (row) => {
         const fieldValue = read(row);
         const integral =
@@ -380,7 +459,7 @@ const baseVisitor: FilterVisitor<Predicate> = {
       // `null` OR absent/undefined (missing). For a concrete (non-null) value a
       // missing field reads as `undefined` and never matches.
       case "$eq": {
-        const eq = eqTest(value);
+        const eq = eqTest(field, value);
         return (row) => eq(read(row));
       }
 
@@ -389,7 +468,7 @@ const baseVisitor: FilterVisitor<Predicate> = {
       // flips this: since `$eq: null` matches null AND missing, `$ne: null`
       // matches ONLY a field with a concrete, present, non-null value.
       case "$ne": {
-        const eq = eqTest(value);
+        const eq = eqTest(field, value);
         return (row) => !eq(read(row));
       }
 
@@ -419,15 +498,14 @@ const baseVisitor: FilterVisitor<Predicate> = {
       // Regex match. Built once; a missing/`null` field never matches, an
       // array field matches when an element does.
       case "$regex": {
-        const { pattern, flags } = parseRegexString(value);
-        const test = regexTest(new RegExp(pattern, flags));
+        const test = regexTest(compileRegex(field, value));
         return (row) => someValue(read(row), test);
       }
 
       // `$exists` = "holds a value" (a stored null counts as absent, as in SQL):
       // `true` ⇔ `$ne: null`, `false` ⇔ `$eq: null`. See docs/api/queries.md.
       case "$exists": {
-        const isNull = eqTest(null);
+        const isNull = eqTest(field, null);
         return (row) => value === !isNull(read(row));
       }
 

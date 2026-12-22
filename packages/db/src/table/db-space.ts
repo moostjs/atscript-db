@@ -11,6 +11,7 @@ import { aliasTargetOf } from "../shared/alias-target";
 import type { BaseDbAdapter } from "../base-adapter";
 import { aggregateFailure, spaceClosedError } from "../db-error";
 import { DbEncryption, type TDbEncryptionOptions } from "../encryption";
+import { SERVER_WRITE } from "../shared/consts";
 import type { TGenericLogger } from "../logger";
 import { NoopLogger } from "../logger";
 import type {
@@ -443,8 +444,11 @@ export class DbSpace implements AsyncDisposable {
           targets.push({
             fk,
             childTable: table.tableName,
+            defaults: () => table._literalDefaults(fk.fields),
             deleteMany: (filter) => table.deleteMany(filter as any),
-            updateMany: (filter, data) => table.updateMany(filter as any, data as any),
+            // the cascade's own write: a create-only foreign key is cleared too
+            updateMany: (filter, data) =>
+              table.updateMany(filter as any, data as any, SERVER_WRITE),
             count: (filter) => table.count({ filter: filter as any }),
           });
         }

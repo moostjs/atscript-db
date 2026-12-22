@@ -30,7 +30,14 @@ export class SyncStore {
       const { AtscriptControl } = await import("./control.as");
       this.controlTable = this.space.getTable(AtscriptControl);
     }
-    await this.controlTable.ensureTable();
+    try {
+      await this.controlTable.ensureTable();
+    } catch {
+      // Created before any lock exists: on a first start of several instances
+      // PostgreSQL fails one of two concurrent `CREATE TABLE IF NOT EXISTS`.
+      // The table is there on the second try; another problem throws again.
+      await this.controlTable.ensureTable();
+    }
   }
 
   /**

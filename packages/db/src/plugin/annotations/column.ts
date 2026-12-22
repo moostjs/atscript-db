@@ -1,14 +1,6 @@
 import { AnnotationSpec, annotationExample } from "@atscript/core";
 import type { TAnnotationsTree } from "@atscript/core";
-import {
-  isArray,
-  isGroup,
-  isInterface,
-  isProp,
-  isRef,
-  isStructure,
-  isPrimitive,
-} from "@atscript/core";
+import { isArray, isGroup, isInterface, isRef, isStructure, isPrimitive } from "@atscript/core";
 import type {
   AtscriptDoc,
   SemanticNode,
@@ -33,6 +25,7 @@ import {
   searchFieldVerdict,
   validateFieldBaseType,
   validateIncompatible,
+  walkFieldAncestors,
 } from "../../shared/annotation-utils";
 import { ENCRYPTED_INCOMPATIBLE, SEARCH_PROBLEM } from "../../shared/search-fields";
 import { DERIVED_INCOMPATIBLE, JSON_LEAF_TYPES } from "../../shared/derived-rules";
@@ -47,33 +40,6 @@ import {
   jsonChainInfo,
   sealedSearchProblem,
 } from "../../shared/view-validation";
-
-/**
- * Walks a prop's ancestors (prop → structure → (prop | array → prop |
- * interface)): the nearest one written as one value — an array the prop sits
- * in an element of (`via: "element"`) or a prop carrying one of `wholeValue`
- * (`via`: that annotation) — and the interface the walk ends at. A structure
- * inside a type group (`( … )`, `|`, `&`, a tuple) has no owner node.
- */
-function walkFieldAncestors(field: SemanticNode, wholeValue: readonly string[]) {
-  let node: SemanticNode = field;
-  let whole: { id: string; via: string } | undefined;
-  while (node.ownerNode && isStructure(node.ownerNode)) {
-    let up: SemanticNode | undefined = node.ownerNode.ownerNode;
-    let via: string | undefined;
-    while (up && isArray(up)) {
-      via = "element";
-      up = up.ownerNode;
-    }
-    if (!up) break;
-    if (isInterface(up)) return { whole, owner: up };
-    if (!isProp(up)) break;
-    via ??= wholeValue.find((name) => up.countAnnotations(name) > 0);
-    if (via) whole ??= { id: up.id ?? "", via };
-    node = up;
-  }
-  return { whole };
-}
 
 /** The fields of a type — declared or inherited — that carry `@db.column.version`. */
 function versionFields(node: SemanticNode | undefined, doc: AtscriptDoc): SemanticNode[] {

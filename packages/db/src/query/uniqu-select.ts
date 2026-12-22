@@ -56,6 +56,18 @@ export interface TUniquComputed {
   sources?: ReadonlyMap<string, TDbFieldMeta>;
 }
 
+/** An object-form `$select` (inclusion or exclusion) — not an array. */
+export function isObjectForm(select: unknown): select is Record<string, unknown> {
+  return select !== null && typeof select === "object" && !Array.isArray(select);
+}
+
+/** An exclusion projection: object form whose first flag is not `1` / `true`. */
+export function isExclusionProjection(select: unknown): select is Record<string, unknown> {
+  if (!isObjectForm(select)) return false;
+  for (const flag of Object.values(select)) return flag !== 1 && flag !== true;
+  return false;
+}
+
 /**
  * Wraps a raw `$select` value and provides lazy-cached conversions
  * to the forms different adapters need.

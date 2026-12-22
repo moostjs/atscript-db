@@ -15,13 +15,20 @@ import { resolveAlias } from "../agg";
 import type { BaseDbAdapter } from "../base-adapter";
 import type { TFieldOps } from "../ops";
 import type { TResolvedBucket } from "../query/buckets";
-import { INTEGER_REGEX_OP } from "../shared/search-term";
-import { rewriteIntegerRegex } from "../query/integer-regex";
+import { rewritePatterns } from "../query/integer-regex";
 import { rewriteObjectNullTests } from "../query/object-null";
 import { normalizeFilterEquality } from "../query/normalize-filter";
 import { arithToExprNode, computedAliases } from "../query/aggregate-expr";
-import { aliasKinds, fieldKind, type TAliasKind } from "../query/aggregate-fns";
-import { mapComparands, numericComparands } from "../query/filter-values";
+import { aliasKinds, fieldKind, SOURCE_VALUE_FNS, type TAliasKind } from "../query/aggregate-fns";
+import {
+  booleanComparand,
+  COMPARE_OPS,
+  comparandOf,
+  mapComparands,
+  numericComparand,
+  textComparand,
+  type TComparandStep,
+} from "../query/filter-values";
 import {
   EXACT_STEPS,
   exactKindOf,
@@ -31,6 +38,8 @@ import {
   type TExactKind,
 } from "../shared/exact";
 import {
+  isExclusionProjection,
+  isObjectForm,
   UniquSelect,
   type TExprAggregate,
   type TRowOrderKey,
@@ -108,18 +117,6 @@ const NO_PLAN: TDerivedReadPlan = { fill: [], prune: [], unexclude: new Set() };
 
 /** The no-projection plan of a table (every derived field, nothing pruned) — built once per table. */
 const fullPlans = new WeakMap<TableMetadata, TDerivedReadPlan>();
-
-/** An object-form `$select` (inclusion or exclusion) — not an array. */
-function isObjectForm(select: unknown): select is Record<string, unknown> {
-  return select !== null && typeof select === "object" && !Array.isArray(select);
-}
-
-/** An exclusion projection: object form whose first flag is not `1` / `true`. */
-export function isExclusionProjection(select: unknown): select is Record<string, unknown> {
-  if (!isObjectForm(select)) return false;
-  for (const flag of Object.values(select)) return flag !== 1 && flag !== true;
-  return false;
-}
 
 /**
  * The logical keys a read names, in one pass: the `$groupBy` dimensions
@@ -224,23 +221,76 @@ const ALIAS_READS: Record<TAliasKind, (value: unknown) => unknown> = {
 };
 
 /**
- * A `$having` entry of an exact-kind alias (a bare value or an operator map)
- * with every comparand — `$in` / `$nin` elements included — as the kind's
- * text (a number written out, a long canonical), then through the adapter's
- * `exactComparand` hook.
+ * The comparand step of an exact-kind alias: the kind's text (a number
+ * written out, a long canonical), then the adapter's `exactComparand` hook —
+ * never a JS number, which would round it.
  */
-function exactComparands(
-  value: unknown,
+function exactComparand(
   kind: TExactKind,
   hook: ((kind: TExactKind, text: string) => unknown) | undefined,
-): unknown {
+): TComparandStep {
   const write = EXACT_STEPS[kind].write;
   const one = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(one);
     const text = write(v);
     return hook && typeof text === "string" ? hook(kind, text) : text;
   };
-  return mapComparands(value, one);
+  return one;
+}
+
+/**
+ * The step each computed alias's `$having` comparands take ({@link comparandOf}'s
+ * rule by what the alias holds): engines compare a computed value by type, not
+ * by value, so `{ total: { $gt: "5" } }` would match nothing. `kinds` are the
+ * aliases' ({@link aliasKinds}); `fdOf` names a picked source field.
+ */
+function aliasComparands(
+  select: unknown,
+  kinds: ReadonlyMap<string, TAliasKind>,
+  meta: TableMetadata,
+  fdOf: (name: string) => TDbFieldMeta | undefined,
+): Map<string, TComparandStep> {
+  const steps = new Map<string, TComparandStep>();
+  for (const item of Array.isArray(select) ? (select as unknown[]) : []) {
+    if (isBucketExpr(item)) steps.set(resolveAlias(item), textComparand);
+    if (!isAggregateExpr(item) || !SOURCE_VALUE_FNS.has(item.$fn)) continue;
+    const fd = typeof item.$field === "string" ? fdOf(item.$field) : undefined;
+    const step = fd && comparandOf(meta, fd);
+    if (step) steps.set(resolveAlias(item), step);
+  }
+  for (const [alias, kind] of kinds) {
+    const exact = exactKindOf(kind);
+    steps.set(
+      alias,
+      exact
+        ? exactComparand(exact, meta.exactComparand)
+        : kind === "boolean"
+          ? booleanComparand
+          : numericComparand,
+    );
+  }
+  return steps;
+}
+
+/**
+ * The renames of `columnMap` (logical → physical, or `reverse`) on `row`, in
+ * place, when a new name may be another field's old one
+ * ({@link TableMetadata.renamesOverlap}): every value is taken out before the
+ * first one is put back.
+ */
+function renameOverlapping(
+  row: Record<string, unknown>,
+  columnMap: ReadonlyMap<string, string>,
+  reverse: boolean,
+): void {
+  const moved: Array<[string, unknown]> = [];
+  for (const [logical, physical] of columnMap) {
+    const from = reverse ? physical : logical;
+    if (!(from in row)) continue;
+    moved.push([reverse ? logical : physical, row[from]]);
+    delete row[from];
+  }
+  for (const [to, value] of moved) row[to] = value;
 }
 
 /**
@@ -396,10 +446,15 @@ export abstract class FieldMappingStrategy {
         $nulls: controls.$nulls && this.physicalNulls(controls.$nulls, meta, aliases),
         $having: controls.$having
           ? this.translateHaving(
-              controls.$having,
+              rewritePatterns(controls.$having),
               meta,
               aliases,
-              aliasKinds(controls.$select, (name) => fieldKind(meta.descriptorByPath.get(name))),
+              aliasComparands(
+                controls.$select,
+                aliasKinds(controls.$select, (name) => fieldKind(meta.descriptorByPath.get(name))),
+                meta,
+                (name) => meta.descriptorByPath.get(name),
+              ),
             )
           : undefined,
       },
@@ -449,8 +504,14 @@ export abstract class FieldMappingStrategy {
       const kind = holds(name);
       if (kind !== undefined && !kinds.has(name)) kinds.set(name, kind);
     }
+    const steps = aliasComparands(controls.$select, kinds, meta, (name) => columns.get(name)?.fd);
+    for (const name of notFields) {
+      const fd = steps.has(name) ? undefined : columns.get(name)?.fd;
+      const step = fd && comparandOf(meta, fd);
+      if (step) steps.set(name, step);
+    }
     const condition = (filter: unknown) =>
-      this.translateHaving(filter as FilterExpr, meta, notFields, kinds);
+      this.translateHaving(rewritePatterns(filter as FilterExpr), meta, notFields, steps);
     const { buckets, exprs, rowOrder } = resolution.outer;
 
     const select = (controls.$select as unknown[] | undefined)?.map((item: unknown) => {
@@ -524,17 +585,14 @@ export abstract class FieldMappingStrategy {
    * `$having` with physical keys — except the computed output `aliases`,
    * which stay as written (an alias equal to a renamed field's name,
    * `first(raisedAt):raisedAt`, is the alias, exactly as in `$sort`). The
-   * comparands of an alias reach the adapter by what it holds (`kinds`):
-   * a `number` alias's as numbers — a numeric string converted; an
-   * exact-kind (`decimal` / `long`) alias's as that kind's text
-   * through the adapter's `exactComparand` hook — never a
-   * JS number, which would round them.
+   * comparands of an alias reach the adapter by what it holds
+   * ({@link aliasComparands}).
    */
   private translateHaving(
     having: FilterExpr,
     meta: TableMetadata,
     aliases: ReadonlySet<string>,
-    kinds: ReadonlyMap<string, TAliasKind>,
+    steps: ReadonlyMap<string, TComparandStep>,
   ): FilterExpr {
     if (aliases.size === 0 || !having || typeof having !== "object") {
       return this.translateCondition(having, meta);
@@ -544,19 +602,13 @@ export abstract class FieldMappingStrategy {
     for (const [key, value] of Object.entries(having as Record<string, unknown>)) {
       if (key === "$and" || key === "$or") {
         out[key] = (value as FilterExpr[]).map((f) =>
-          this.translateHaving(f, meta, aliases, kinds),
+          this.translateHaving(f, meta, aliases, steps),
         );
       } else if (key === "$not") {
-        out[key] = this.translateHaving(value as FilterExpr, meta, aliases, kinds);
+        out[key] = this.translateHaving(value as FilterExpr, meta, aliases, steps);
       } else if (aliases.has(key)) {
-        const kind = kinds.get(key);
-        const exact = exactKindOf(kind);
-        out[key] =
-          kind === "number"
-            ? numericComparands(value)
-            : exact
-              ? exactComparands(value, exact, meta.exactComparand)
-              : value;
+        const step = steps.get(key);
+        out[key] = step ? mapComparands(value, step) : value;
       } else {
         fields[key] = value;
       }
@@ -740,11 +792,11 @@ export abstract class FieldMappingStrategy {
   /**
    * A filter's logical rewrites, before relational predicates are resolved:
    * equality lookups on `@normalize.*` fields normalized (`lookups`, see
-   * `normalizeFilterEquality`), integer `$regex`, object null tests.
+   * `normalizeFilterEquality`), patterns ({@link rewritePatterns}), object null tests.
    */
   protected logicalFilter(filter: FilterExpr, meta: TableMetadata, lookups = true): FilterExpr {
     if (lookups) filter = normalizeFilterEquality(filter, meta);
-    return rewriteObjectNullTests(rewriteIntegerRegex(filter, meta), meta);
+    return rewriteObjectNullTests(rewritePatterns(filter, meta), meta);
   }
 
   /** A {@link logicalFilter} with its relational predicates resolved, translated. */
@@ -833,10 +885,22 @@ export abstract class FieldMappingStrategy {
    * Renames physical keys back to logical names in-place.
    */
   protected reverseColumnRenames(row: Record<string, unknown>, meta: TableMetadata): void {
+    if (meta.renamesOverlap) return renameOverlapping(row, meta.columnMap, true);
     for (const [logical, physical] of meta.columnMap.entries()) {
       if (physical in row) {
         row[logical] = row[physical];
         delete row[physical];
+      }
+    }
+  }
+
+  /** Applies `@db.column` renames to prepared (logical-named) data, in-place. */
+  protected applyColumnRenames(data: Record<string, unknown>, meta: TableMetadata): void {
+    if (meta.renamesOverlap) return renameOverlapping(data, meta.columnMap, false);
+    for (const [logical, physical] of meta.columnMap.entries()) {
+      if (logical in data) {
+        data[physical] = data[logical];
+        delete data[logical];
       }
     }
   }
@@ -940,10 +1004,9 @@ export abstract class FieldMappingStrategy {
 
   /**
    * Applies adapter-specific value formatting to a single filter value.
-   * Handles direct values, operator objects ({$gt: v}), and $in/$nin arrays.
-   * A numeric-string comparand of a `number` column is a JS number first:
-   * engines that compare by type (MongoDB, memory) would
-   * match nothing, and a URL literal a double cannot hold arrives as text.
+   * Handles direct values, operator objects ({$gt: v}), and $in/$nin arrays —
+   * the operands that are compared with stored values only: a pattern, a
+   * length, a circle or an `$exists` flag is no stored value.
    */
   protected formatFilterValue(physicalName: string, value: unknown, meta: TableMetadata): unknown {
     const fmt = meta.filterFormatters?.get(physicalName);
@@ -972,14 +1035,12 @@ export abstract class FieldMappingStrategy {
     const ops = value as Record<string, unknown>;
     const formatted: Record<string, unknown> = {};
     for (const [op, opVal] of Object.entries(ops)) {
-      if (op === INTEGER_REGEX_OP || op === "$size") {
-        formatted[op] = opVal; // not a stored value: a pattern over the decimal text / a length
+      if (!COMPARE_OPS.has(op) || opVal === null || opVal === undefined) {
+        formatted[op] = opVal;
       } else if ((op === "$in" || op === "$nin") && Array.isArray(opVal)) {
         formatted[op] = opVal.map((v) => (v === null || v === undefined ? v : fmt(v)));
-      } else if (op.startsWith("$") && opVal !== null && opVal !== undefined) {
-        formatted[op] = fmt(opVal);
       } else {
-        formatted[op] = opVal;
+        formatted[op] = fmt(opVal);
       }
     }
     return formatted;
@@ -1215,12 +1276,7 @@ export class DocumentFieldMapper extends FieldMappingStrategy {
     this.prepareCommon(data, meta, adapter);
 
     // Column renames only (no flattening)
-    for (const [logical, physical] of meta.columnMap.entries()) {
-      if (logical in data) {
-        data[physical] = data[logical];
-        delete data[logical];
-      }
-    }
+    this.applyColumnRenames(data, meta);
     return this.formatWriteValues(data, meta);
   }
 

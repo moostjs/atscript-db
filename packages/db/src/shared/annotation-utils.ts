@@ -9,6 +9,7 @@ import {
   isGroup,
   isInterface,
   isPrimitive,
+  isProp,
   isRef,
   isStructure,
   SemanticInterfaceNode,
@@ -611,6 +612,33 @@ export function isNestedField(token: Token, doc: AtscriptDoc): boolean {
 }
 
 /**
+ * Walks a prop's ancestors (prop → structure → (prop | array → prop |
+ * interface)): the nearest one written as one value — an array the prop sits
+ * in an element of (`via: "element"`) or a prop carrying one of `wholeValue`
+ * (`via`: that annotation) — and the interface the walk ends at. A structure
+ * inside a type group (`( … )`, `|`, `&`, a tuple) has no owner node.
+ */
+export function walkFieldAncestors(field: SemanticNode, wholeValue: readonly string[]) {
+  let node: SemanticNode = field;
+  let whole: { id: string; via: string } | undefined;
+  while (node.ownerNode && isStructure(node.ownerNode)) {
+    let up: SemanticNode | undefined = node.ownerNode.ownerNode;
+    let via: string | undefined;
+    while (up && isArray(up)) {
+      via = "element";
+      up = up.ownerNode;
+    }
+    if (!up) break;
+    if (isInterface(up)) return { whole, owner: up };
+    if (!isProp(up)) break;
+    via ??= wholeValue.find((name) => up.countAnnotations(name) > 0);
+    if (via) whole ??= { id: up.id ?? "", via };
+    node = up;
+  }
+  return { whole };
+}
+
+/**
  * The structure holding the annotation's field ({@link annotationTarget})
  * — the one that DECLARES it, or for an annotate
  * block's field the one it lands in (see {@link getTypeFields} for the fields
@@ -794,6 +822,16 @@ export function getAnnotationAlias(prop: SemanticNode, annotationName: string): 
   return annotations[0].args.length > 0 ? annotations[0].args[0].text : undefined;
 }
 
+/** The fields of `field`'s foreign key by name: those sharing its `alias`, or itself alone. */
+function fkGroup(
+  field: SemanticNode,
+  alias: string | undefined,
+  fields: ReadonlyMap<string, SemanticPropNode> | undefined,
+): Array<[string, SemanticNode]> {
+  if (!alias || !fields) return [[field.id ?? "", field]];
+  return [...fields].filter(([, prop]) => getAnnotationAlias(prop, "db.rel.FK") === alias);
+}
+
 /**
  * Factory for @db.rel.onDelete / @db.rel.onUpdate — identical validation logic,
  * only the annotation name and description verb differ.
@@ -828,15 +866,28 @@ export function refActionAnnotation(name: "onDelete" | "onUpdate"): AnnotationSp
         });
       }
 
+      const fkAlias = getAnnotationAlias(field, "db.rel.FK");
+      const group = fkGroup(field, fkAlias, getTypeFields(getParentStruct(token, doc), doc));
+
       if (args[0]) {
         const action = args[0].text;
 
-        if (action === "setNull" && !field.has("optional")) {
-          errors.push({
-            message: `@db.rel.${name} "setNull" requires the FK field to be optional (?)`,
-            severity: 1,
-            range: token.range,
-          });
+        if (action === "setNull") {
+          // The action nulls every column of the key, so each must take a null
+          const required = group.filter(
+            ([, prop]) => !prop.has("optional") && !isNullableUnion(prop.getDefinition(), doc),
+          );
+          if (required.length > 0) {
+            const names = required.map(([id]) => `'${id}'`).join(", ");
+            errors.push({
+              message:
+                group.length > 1
+                  ? `@db.rel.${name} "setNull" sets every field of the composite FK '${fkAlias}' to null — ${names} must be optional (?) or nullable (| null)`
+                  : `@db.rel.${name} "setNull" requires the FK field to be optional (?) or nullable (| null)`,
+              severity: 1,
+              range: token.range,
+            });
+          }
         }
 
         if (
@@ -855,32 +906,13 @@ export function refActionAnnotation(name: "onDelete" | "onUpdate"): AnnotationSp
       }
 
       // D5: Multiple onDelete/onUpdate in same composite FK group
-      const fkAlias = getAnnotationAlias(field, "db.rel.FK");
-      if (fkAlias) {
-        const fields = getTypeFields(getParentStruct(token, doc), doc);
-        if (fields) {
-          const annotationName = `db.rel.${name}`;
-          let count = 0;
-          for (const [, prop] of fields) {
-            if (prop.countAnnotations("db.rel.FK") === 0) {
-              continue;
-            }
-            if (prop.countAnnotations(annotationName) === 0) {
-              continue;
-            }
-            const propFkAlias = getAnnotationAlias(prop, "db.rel.FK");
-            if (propFkAlias === fkAlias) {
-              count++;
-            }
-          }
-          if (count > 1) {
-            errors.push({
-              message: `Composite FK '${fkAlias}' has @db.rel.${name} on multiple fields — declare it on exactly one`,
-              severity: 1,
-              range: token.range,
-            });
-          }
-        }
+      const declaring = group.filter(([, prop]) => prop.countAnnotations(`db.rel.${name}`) > 0);
+      if (declaring.length > 1) {
+        errors.push({
+          message: `Composite FK '${fkAlias}' has @db.rel.${name} on multiple fields — declare it on exactly one`,
+          severity: 1,
+          range: token.range,
+        });
       }
 
       return errors;

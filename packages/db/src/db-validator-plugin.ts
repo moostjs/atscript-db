@@ -23,6 +23,7 @@ import { findAncestorInSet, isPlainObject } from "./shared/object";
 import { isDefaultedOnInsert, writableIn } from "./shared/server-stamped";
 import { columnUnionBase, soleUnionMember } from "./shared/union-shape";
 import { type TViaEntryOp, VIA_ENTRY_OPS, viaEntryWrite } from "./shared/via-entry";
+import { writeOnlyPaths } from "./shared/write-only-paths";
 
 export interface DbValidationContext {
   mode: "insert" | "replace" | "patch";
@@ -415,6 +416,12 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
 
     // ── Patch-only checks ───────────────────────────────────────────────────
     if (dbCtx.mode === "patch") {
+      // A replaced object may leave out a required write-only field: its stored
+      // value is kept, and the client that sends the patch cannot know it. (The
+      // table refuses the patch when nothing is stored.)
+      if (value === undefined && !def.optional && isOmittedWriteOnly(ctx.path, dbCtx, ctx.root)) {
+        return true;
+      }
       // Field operation handling ($inc / $dec / $mul)
       const fieldOp = getDbFieldOp(value);
       if (fieldOp) {
@@ -464,6 +471,34 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
     // ── All other fields: fallthrough to default validation ─────────────────
     return undefined;
   };
+}
+
+/**
+ * Whether `path`, absent from a patch, is write-only ({@link writeOnlyPaths})
+ * — in the table it belongs to, or in the element of a keyed array a
+ * `$update` item changes.
+ */
+function isOmittedWriteOnly(
+  path: string,
+  dbCtx: DbValidationContext,
+  root: TAtscriptAnnotatedType,
+): boolean {
+  if (!dbCtx.flatMap) return false;
+  let at = path;
+  let type: TAtscriptAnnotatedType | undefined = root;
+  // Each step leads into a related table, then into an updated array element
+  const table = pathTable(dbCtx, root, path);
+  if (table.path !== path) {
+    at = table.path;
+    type = table.flatMap.get("");
+  }
+  const item = /^(.+?)\.\$update\[\d+\]\.(.+)$/.exec(at);
+  if (item) {
+    const array = table.flatMap.get(item[1]!);
+    type = array?.type.kind === "array" ? (array.type as TAtscriptTypeArray).of : undefined;
+    at = item[2]!;
+  }
+  return type !== undefined && writeOnlyPaths(type).has(at);
 }
 
 /**
@@ -804,10 +839,13 @@ function validatePartialItems(
 
     // For $update with replace strategy: all non-optional fields are required
     // (a phantom prop holds no data, so it is never asked for)
+    // (…nor a write-only one: the stored value stays)
     if (op === "$update" && isMerge !== true) {
+      const writeOnly = writeOnlyPaths(elementDef);
       for (const [propName, propDef] of objType.props) {
         if (
           !propDef.optional &&
+          !writeOnly.has(propName) &&
           !isPhantomType(propDef) &&
           !keyProps.has(propName) &&
           rec[propName] === undefined

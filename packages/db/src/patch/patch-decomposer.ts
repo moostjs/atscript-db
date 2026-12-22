@@ -9,6 +9,7 @@ import type { TFieldOps } from "../ops";
 import type { AtscriptDbTable } from "../table/db-table";
 import type { TableMetadata } from "../table/table-metadata";
 import { storedObjectType } from "../shared/union-shape";
+import { writeOnlyPaths } from "../shared/write-only-paths";
 import { getKeyProps } from "./patch-types";
 
 /** Metadata tag the flattener puts on top-level array fields (shared with `isVersionExemptPatch`). */
@@ -21,6 +22,8 @@ export const TOP_LEVEL_ARRAY_TAG = "db.__topLevelArray";
  * Handles:
  * - Top-level array patches (`$replace`, `$insert`, `$upsert`, `$update`, `$remove`)
  * - Merge strategy for nested objects
+ * - Replace strategy: an omitted optional child is set to `null`, an omitted
+ *   write-only one ({@link writeOnlyPaths}) is left as stored
  * - Simple field sets
  *
  * For adapters with native patch support (e.g., MongoDB aggregation pipelines),
@@ -36,7 +39,7 @@ export function decomposePatch(
 ): Record<string, unknown> {
   const update: Record<string, unknown> = {};
   // Table metadata read once per patch, not per key.
-  flattenPatchPayload(payload, "", update, table.getMetadata());
+  flattenPatchPayload(payload, "", update, table.getMetadata(), writeOnlyPaths(table.type));
 
   return update;
 }
@@ -46,6 +49,7 @@ function flattenPatchPayload(
   prefix: string,
   update: Record<string, unknown>,
   meta: TableMetadata,
+  writeOnly: ReadonlySet<string>,
 ): void {
   const primaryKeys = meta.primaryKeys;
   const flatMap = meta.flatMap;
@@ -77,23 +81,28 @@ function flattenPatchPayload(
       decomposeArrayPatch(key, value, flatType!, update);
     } else if (mergePaths.has(key)) {
       // Merge: omitted siblings preserved.
-      flattenPatchPayload(value, key, update, meta);
+      flattenPatchPayload(value, key, update, meta, writeOnly);
     } else if (meta.flattenedParents.has(key)) {
       // Replace: required-missing leaves are caught earlier by the strict validator;
       // null-fill the optional ones so the omission isn't silently lost — except
-      // inside a merge-strategy object the patch gives.
-      flattenPatchPayload(value, key, update, meta);
+      // those the patch keeps (merge-strategy objects it gives, write-only
+      // fields it omits).
+      flattenPatchPayload(value, key, update, meta, writeOnly);
       const optLeaves = meta.optionalLeavesByLogicalParent.get(key);
       if (optLeaves) {
         for (const lp of optLeaves) {
-          if (!(lp in update) && !inGivenMergeObject(lp, key, value, meta)) update[lp] = null;
+          if (!(lp in update) && !keptLeaf(lp, key, value, meta, writeOnly)) update[lp] = null;
         }
       }
-    } else if (isStoredObject(flatType) && carriesLeafWrites(value, key, meta)) {
-      // An object a nested-object adapter stores whole, with array operators or
-      // a merge-strategy object inside: they need the stored values, so it is
-      // set leaf by leaf as the flattening adapters set it.
-      decomposeReplaceObject(value, key, update, meta);
+    } else if (
+      isStoredObject(flatType) &&
+      (writeOnly.has(key) || carriesLeafWrites(value, key, meta))
+    ) {
+      // An object a nested-object adapter stores whole, with array operators, a
+      // merge-strategy object or a write-only field inside: they need the
+      // stored values, so it is set leaf by leaf as the flattening adapters
+      // set it.
+      decomposeReplaceObject(value, key, update, meta, writeOnly);
     } else {
       // Simple field set
       update[key] = value;
@@ -116,22 +125,25 @@ function isPatchableArray(type: TAtscriptAnnotatedType | undefined): boolean {
   return !!type?.metadata?.get(TOP_LEVEL_ARRAY_TAG) && !type.metadata.has("db.json");
 }
 
-/** Whether `leaf`, under the replaced object `value` at `parent`, is inside a merge-strategy object the patch gives. */
-function inGivenMergeObject(
+/**
+ * Whether `leaf`, absent from the replaced object `value` at `parent`, keeps
+ * its stored value: it is inside a merge-strategy object the patch gives, or
+ * the field the patch omits — the leaf or an object around it — is write-only.
+ */
+function keptLeaf(
   leaf: string,
   parent: string,
   value: Record<string, unknown>,
   meta: TableMetadata,
+  writeOnly: ReadonlySet<string>,
 ): boolean {
   let node: unknown = value;
   let path = parent;
-  for (const prop of leaf
-    .slice(parent.length + 1)
-    .split(".")
-    .slice(0, -1)) {
+  for (const prop of leaf.slice(parent.length + 1).split(".")) {
     node = (node as Record<string, unknown>)[prop];
-    if (!isObjectValue(node)) return false;
     path += `.${prop}`;
+    if (node === undefined) return writeOnly.has(path);
+    if (!isObjectValue(node)) return false;
     if (meta.mergePaths.has(path)) return true;
   }
   return false;
@@ -171,7 +183,7 @@ export function writesInsideObjects(update: Record<string, unknown>, ops?: TFiel
 /**
  * Sets a replaced object of a nested-object adapter leaf by leaf, as the
  * flattening adapters store it: a given leaf is set, an omitted optional
- * child cleared (`null`), an array operator decomposed, a nested object
+ * child cleared (`null`) unless it is write-only, an array operator decomposed, a nested object
  * replaced the same way, and a merge-strategy one merged.
  * Required children are present (the strict validator ran).
  */
@@ -180,22 +192,23 @@ function decomposeReplaceObject(
   prefix: string,
   update: Record<string, unknown>,
   meta: TableMetadata,
+  writeOnly: ReadonlySet<string>,
 ): void {
   for (const [prop, propType] of storedObjectType(meta.flatMap.get(prefix))!.type.props) {
     const key = `${prefix}.${prop}`;
     if (isPhantomType(propType) || meta.ignoredFields.has(key)) continue;
     const child = value[prop];
     if (child === undefined) {
-      if (propType.optional) update[key] = null;
+      if (propType.optional && !writeOnly.has(key)) update[key] = null;
       continue;
     }
     const childType = meta.flatMap.get(key);
     if (isObjectValue(child) && isPatchableArray(childType)) {
       decomposeArrayPatch(key, child, childType!, update);
     } else if (isObjectValue(child) && meta.mergePaths.has(key)) {
-      flattenPatchPayload(child, key, update, meta);
+      flattenPatchPayload(child, key, update, meta, writeOnly);
     } else if (isObjectValue(child) && isStoredObject(childType)) {
-      decomposeReplaceObject(child, key, update, meta);
+      decomposeReplaceObject(child, key, update, meta, writeOnly);
     } else {
       update[key] = child;
     }

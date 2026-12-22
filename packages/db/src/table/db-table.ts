@@ -8,6 +8,7 @@ import {
   type TAtscriptDataType,
   type TValidatorOptions,
   type Validator,
+  ValidatorError,
   normalizeForType,
   typeHasNormalizers,
 } from "@atscript/typescript/utils";
@@ -68,6 +69,7 @@ import type {
   DbInsert,
   DbPatch,
   DbRow,
+  VersionKeyOf,
   TCascadeResolver,
   TDbDeleteResult,
   TDbInsertManyResult,
@@ -114,9 +116,20 @@ import {
   uniqueKeyTuple,
 } from "../shared/keys";
 import { navTargetType } from "../shared/nav-relation";
-import { soleUnionMember } from "../shared/union-shape";
-import { findAncestorInSet, isEmptyObject, isPlainObject, mapItems } from "../shared/object";
+import { SERVER_WRITE } from "../shared/consts";
+import { pathPresence, soleUnionMember, unionValueMembers } from "../shared/union-shape";
+import {
+  fieldValue,
+  findAncestorInSet,
+  getPath,
+  isEmptyObject,
+  isEmptyPlainObject,
+  isPlainObject,
+  mapItems,
+} from "../shared/object";
+import { dropPath } from "../shared/without-path";
 import { isExistingTarget } from "../shared/via-entry";
+import { writeOnlyPaths } from "../shared/write-only-paths";
 
 import { guardFilter, guardPaths } from "../query/query-guards";
 import { relGuardState } from "../query/relation-filter";
@@ -124,6 +137,13 @@ import { relGuardState } from "../query/relation-filter";
 import { parseDefaultLiteral, resolveDesignType } from "./db-readable";
 
 export { resolveDesignType };
+
+/** `row` without the keys that are dotted paths; `row` itself when it has none. */
+function withoutDottedKeys(row: Record<string, unknown>): Record<string, unknown> {
+  const entries = Object.entries(row);
+  const flat = entries.filter(([key]) => !key.includes("."));
+  return flat.length === entries.length ? row : Object.fromEntries(flat);
+}
 
 /** Returns true when `value` is a plain object carrying any `$`-prefixed key (an operator object). */
 function _hasOperatorKeys(value: unknown): boolean {
@@ -237,6 +257,15 @@ type TInternalWriteOptions<Row> = TWriteOptions<Row> & {
 
 /** The stored row a write item targets (`null` = none), pinned once per call. */
 type TWriteTarget = Record<string, unknown> | null | undefined;
+
+/** A foreign-key field every stored row must hold — see `AtscriptDbTable._requiredFks`. */
+interface TRequiredFk {
+  field: string;
+  /** The TO relations a nested object of which fills the field. */
+  navFields: readonly string[];
+  /** Path of the object holding a field inside one. */
+  parent?: string;
+}
 
 /** A TO relation as a write pins it — see `AtscriptDbTable._toRelations`. */
 interface TToRelation {
@@ -459,7 +488,7 @@ interface TWriteBound {
   writeLimit: TDbWriteLimit;
 }
 
-/** Upper bound of keys per `touchMany` UPDATE statement (parameter-count safety). */
+/** Upper bound of keys per `touchMany` statement, count and UPDATE alike (parameter-count safety). */
 const TOUCH_MANY_CHUNK = 500;
 
 /** Distinct FK key tuples per `validateRows` lookup query (well under every bind limit). */
@@ -761,7 +790,12 @@ export class AtscriptDbTable<
           row = this._normalizeRow(clone, mode);
         }
         if (validator.validate(row, true, ctx)) {
-          valid.push({ index, row: row as Record<string, unknown> });
+          const missing =
+            mode === "patch"
+              ? undefined
+              : this._missingFks(row as Record<string, unknown>, this._requiredFks(mode));
+          if (missing) for (const e of missing) errors.push({ index, ...e });
+          else valid.push({ index, row: row as Record<string, unknown> });
           continue;
         }
         // the validator's entries as a write's error carries them: code, params, custom, details
@@ -791,7 +825,7 @@ export class AtscriptDbTable<
       }
     }
     if (opts?.fk && valid.length > 0) {
-      errors.push(...(await this._missingForeignKeys(valid, mode === "patch")));
+      errors.push(...(await this._missingForeignKeys(valid)));
       errors.sort((a, b) => a.index - b.index);
     }
     return errors;
@@ -808,7 +842,6 @@ export class AtscriptDbTable<
    */
   private async _missingForeignKeys(
     rows: Array<{ index: number; row: Record<string, unknown> }>,
-    partial: boolean,
   ): Promise<TValidateRowsError[]> {
     const out: TValidateRowsError[] = [];
     for (const fk of this._meta.foreignKeys.values()) {
@@ -817,8 +850,7 @@ export class AtscriptDbTable<
       // Distinct key tuples → the rows naming them.
       const byKey = new Map<string, { values: unknown[]; indexes: number[] }>();
       for (const { index, row } of rows) {
-        if (partial && !fk.fields.some((f) => f in row)) continue;
-        const values = fk.fields.map((f) => row[f]);
+        const values = fk.fields.map((f) => fieldValue(row, f));
         if (values.some((v) => v === null || v === undefined)) continue;
         const key = fkTupleKey(values);
         const entry = byKey.get(key);
@@ -870,6 +902,153 @@ export class AtscriptDbTable<
     return table ? fkLookupTargetOf(table) : undefined;
   }
 
+  /** {@link _requiredFks} per mode (lazy). */
+  private readonly _requiredFkCache: Partial<Record<"insert" | "replace", TRequiredFk[]>> = {};
+
+  /**
+   * The foreign-key fields every row an insert / a replace writes must hold:
+   * not optional nor nullable, without a default, and settable by that write.
+   * The validator accepts a row without one (a nested TO object or a parent
+   * may supply it), so the table checks the rows it writes
+   * ({@link _assertRequiredFks}).
+   */
+  private _requiredFks(mode: "insert" | "replace"): TRequiredFk[] {
+    let out = this._requiredFkCache[mode];
+    if (!out) {
+      const meta = this._meta;
+      const unset = mode === "insert" ? meta.updateOnly : meta.createOnly;
+      const fields = new Set<string>();
+      for (const fk of meta.foreignKeys.values()) for (const f of fk.fields) fields.add(f);
+      out = [];
+      for (const field of fields) {
+        const type = meta.flatMap.get(field);
+        if (!type || type.optional || unionValueMembers(type).nullable) continue;
+        if (meta.defaults.has(field) || unset.has(field)) continue;
+        // Declared by only some members of a union: the row need not hold it.
+        if (meta.presence(field) === "partial") continue;
+        const links = this._toRelations().filter(({ fks }) => fks.includes(field));
+        const dot = field.lastIndexOf(".");
+        out.push({
+          field,
+          navFields: links.map(({ navField }) => navField),
+          ...(dot === -1 ? {} : { parent: field.slice(0, dot) }),
+        });
+      }
+      this._requiredFkCache[mode] = out;
+    }
+    return out;
+  }
+
+  /**
+   * The error a required field gives for each of `required` that `row` lacks
+   * and no nested TO object of it fills; `undefined` when it lacks none.
+   */
+  private _missingFks(
+    row: Record<string, unknown>,
+    required: readonly TRequiredFk[],
+  ): ValidatorError["errors"] | undefined {
+    let missing: ValidatorError["errors"] | undefined;
+    for (const { field, navFields, parent } of required) {
+      if (fieldValue(row, field) !== undefined) continue;
+      if (navFields.some((nav) => isPlainObject(row[nav]))) continue;
+      // An absent object lacks nothing: the validator requires it or not.
+      if (parent !== undefined && !isPlainObject(getPath(row, parent))) continue;
+      (missing ??= []).push(this._requiredError(field));
+    }
+    return missing;
+  }
+
+  /** The error the validator gives for the absent required field `path`. */
+  private _requiredError(path: string): ValidatorError["errors"][number] {
+    const validator = this._meta.flatMap.get(path)!.validator();
+    validator.validate(undefined, true);
+    return { ...validator.errors[0]!, path };
+  }
+
+  /**
+   * Refuses, like any missing required field, a row an insert / a replace is
+   * about to write without a required foreign key — never a stored `null`
+   * the type does not allow, nor the engine's own NOT NULL error. Runs on the
+   * final rows (defaults and write guard applied). `filled`: the fields the
+   * write itself sets later (a nested child's link to its parent) or picks
+   * the rows by.
+   */
+  private _assertRequiredFks(
+    rows: ReadonlyArray<Record<string, unknown>>,
+    mode: "insert" | "replace",
+    filled?: readonly string[],
+  ): void {
+    let required = this._requiredFks(mode);
+    if (filled) required = required.filter(({ field }) => !filled.includes(field));
+    if (required.length === 0) return;
+    for (let i = 0; i < rows.length; i++) {
+      const missing = this._missingFks(rows[i]!, required);
+      if (!missing) continue;
+      throw new ValidatorError(
+        rows.length > 1 ? missing.map((e) => ({ ...e, path: `[${i}].${e.path}` })) : missing,
+      );
+    }
+  }
+
+  private _nullableSecretsCache?: Array<{ path: string; parent: string[]; key: string }>;
+
+  /**
+   * The required write-only paths ({@link writeOnlyPaths}) a stored row may
+   * lack — those inside an object that is itself optional or nullable. The
+   * validator accepts a patch that replaces the object and omits one (the
+   * stored value is kept), so the table checks that there is one
+   * ({@link _assertSecretsStored}).
+   */
+  private _nullableSecrets(): ReadonlyArray<{ path: string; parent: string[]; key: string }> {
+    let list = this._nullableSecretsCache;
+    if (!list) {
+      const { flatMap, mergePaths } = this._meta;
+      list = [];
+      for (const path of writeOnlyPaths(this.type)) {
+        const type = flatMap.get(path);
+        const dot = path.lastIndexOf(".");
+        if (dot === -1 || !type || type.optional || unionValueMembers(type).nullable) continue;
+        // A merge-strategy object keeps what it omits, whatever is stored.
+        if (mergePaths.has(path.slice(0, dot))) continue;
+        if (pathPresence(this.type, path) === "required") continue;
+        list.push({ path, parent: path.slice(0, dot).split("."), key: path.slice(dot + 1) });
+      }
+      this._nullableSecretsCache = list;
+    }
+    return list;
+  }
+
+  /** The {@link _nullableSecrets} a replaced object of `patch` leaves out. */
+  private _omittedSecrets(patch: Record<string, unknown>): string[] {
+    const out: string[] = [];
+    for (const { path, parent, key } of this._nullableSecrets()) {
+      const object = getPath(patch, parent);
+      if (isPlainObject(object) && object[key] === undefined) out.push(path);
+    }
+    return out;
+  }
+
+  /**
+   * Refuses, like any missing required field, a patch that omits a required
+   * write-only field ({@link _omittedSecrets}) of a row `filter` matches with
+   * nothing stored in it. `at` prefixes the error's path.
+   */
+  private async _assertSecretsStored(
+    patch: Record<string, unknown>,
+    filter: FilterExpr,
+    at = "",
+  ): Promise<void> {
+    for (const path of this._omittedSecrets(patch)) {
+      const unset = this._fieldMapper.translateFilter(
+        { $and: [filter, { [path]: null }] } as FilterExpr,
+        this._meta,
+      );
+      if ((await this.adapter.count({ filter: unset, controls: {} })) === 0) continue;
+      const error = this._requiredError(path);
+      throw new ValidatorError([{ ...error, path: at + error.path }]);
+    }
+  }
+
   // ── CRUD operations ───────────────────────────────────────────────────────
 
   /**
@@ -877,26 +1056,26 @@ export class AtscriptDbTable<
    * nested creation support.
    */
   public async insertOne(
-    payload: DbInsert<DataType>,
+    payload: DbInsert<DataType, NavType>,
     opts: TInsertOneOptions<DataType> & {
       onConflict: "ignore";
       returning: true | readonly (keyof DataType & string)[];
     },
   ): Promise<TDbInsertIgnoreResult & { row?: DataType }>;
   public async insertOne(
-    payload: DbInsert<DataType>,
+    payload: DbInsert<DataType, NavType>,
     opts: TInsertOneOptions<DataType> & { onConflict: "ignore" },
   ): Promise<TDbInsertIgnoreResult>;
   public async insertOne(
-    payload: DbInsert<DataType>,
+    payload: DbInsert<DataType, NavType>,
     opts: TInsertOneOptions<DataType> & { returning: true | readonly (keyof DataType & string)[] },
   ): Promise<TDbInsertResult & { row: DataType }>;
   public async insertOne(
-    payload: DbInsert<DataType>,
+    payload: DbInsert<DataType, NavType>,
     opts?: TInsertOneOptions<DataType>,
   ): Promise<TDbInsertResult>;
   public async insertOne(
-    payload: DbInsert<DataType>,
+    payload: DbInsert<DataType, NavType>,
     opts?: TInsertOneOptions<DataType>,
   ): Promise<TDbInsertResult | TDbInsertIgnoreResult> {
     const { returning, ...insertOpts } = opts ?? {};
@@ -915,7 +1094,7 @@ export class AtscriptDbTable<
   }
 
   private async _insertOneRow(
-    payload: DbInsert<DataType>,
+    payload: DbInsert<DataType, NavType>,
     opts: TInsertOptions<DataType>,
   ): Promise<TDbInsertResult | TDbInsertIgnoreResult> {
     const result = await this._insertMany([payload], {
@@ -946,22 +1125,22 @@ export class AtscriptDbTable<
    * filters — see {@link TWriteOptions}.
    */
   public async insertMany(
-    payloads: Array<DbInsert<DataType>>,
+    payloads: Array<DbInsert<DataType, NavType>>,
     opts: TInsertOptions<DataType> & { onConflict: "ignore" },
   ): Promise<TDbInsertManyIgnoreResult>;
   public async insertMany(
-    payloads: Array<DbInsert<DataType>>,
+    payloads: Array<DbInsert<DataType, NavType>>,
     opts?: TInsertOptions<DataType>,
   ): Promise<TDbInsertManyResult>;
   public async insertMany(
-    payloads: Array<DbInsert<DataType>>,
+    payloads: Array<DbInsert<DataType, NavType>>,
     opts?: TInsertOptions<DataType>,
   ): Promise<TDbInsertManyResult | TDbInsertManyIgnoreResult> {
     return this._insertMany(payloads, opts);
   }
 
   private async _insertMany(
-    payloads: Array<DbInsert<DataType>>,
+    payloads: Array<DbInsert<DataType, NavType>>,
     opts?: TInsertOptions<DataType>,
   ): Promise<TDbInsertManyResult | TDbInsertManyIgnoreResult> {
     this._ensureBuilt();
@@ -1032,6 +1211,7 @@ export class AtscriptDbTable<
           this._gateUnwritable(items, "insert", { mode: "strip" });
           validateBatch(validator, items, ctx);
         }
+        this._assertRequiredFks(items, "insert");
 
         // Nav data for the FROM / VIA phases, read from the rows as the guard
         // left them (nav fields are stripped from `items` before the main
@@ -1041,7 +1221,7 @@ export class AtscriptDbTable<
         let originals = nested ? items.map((item) => ({ ...item })) : [];
 
         // Encrypt @db.encrypted fields AFTER plaintext validation, BEFORE the adapter.
-        await this._encryptItems(items, "write");
+        await this._toStored(items, "write");
 
         if (ignore) this._rejectNestedToInIgnoreMode(items);
 
@@ -1125,7 +1305,7 @@ export class AtscriptDbTable<
    * Delegates to {@link bulkReplace} for unified nested relation support.
    */
   public async replaceOne(
-    payload: DbRow<DataType>,
+    payload: DbRow<DataType, NavType, VersionKeyOf<T>>,
     opts?: TWriteOptions<DataType>,
   ): Promise<TDbUpdateResult> {
     return this.bulkReplace([payload], {
@@ -1148,7 +1328,7 @@ export class AtscriptDbTable<
    * for the rows the main replace matched.
    */
   public async bulkReplace(
-    payloads: Array<DbRow<DataType>>,
+    payloads: Array<DbRow<DataType, NavType, VersionKeyOf<T>>>,
     opts?: TWriteOptions<DataType>,
   ): Promise<TDbUpdateResult> {
     this._ensureBuilt();
@@ -1214,6 +1394,7 @@ export class AtscriptDbTable<
           await guard(guardCtx);
           validateBatch(validator, items, ctx);
         }
+        this._assertRequiredFks(items, "replace");
 
         // Nav data for the FROM / VIA phases, from the rows as the guard left them.
         // No item carrying nav data → every nested phase is a no-op: skipped.
@@ -1221,7 +1402,7 @@ export class AtscriptDbTable<
         const originals = nested ? items.map((item) => ({ ...item })) : [];
 
         // Encrypt @db.encrypted fields AFTER plaintext validation, BEFORE the adapter.
-        await this._encryptItems(items, "write");
+        await this._toStored(items, "write");
 
         const host = this as any as TNestedWriterHost;
         // The one row each item targets — identified exactly like the main
@@ -1329,7 +1510,7 @@ export class AtscriptDbTable<
    * Delegates to {@link bulkUpdate} for unified nested relation support.
    */
   public async updateOne(
-    payload: DbPatch<DataType>,
+    payload: DbPatch<DataType, NavType>,
     opts?: TWriteOptions<DataType>,
   ): Promise<TDbUpdateResult> {
     return this.bulkUpdate([payload], {
@@ -1353,7 +1534,7 @@ export class AtscriptDbTable<
    * STORED foreign key references.
    */
   public async bulkUpdate(
-    payloads: Array<DbPatch<DataType>>,
+    payloads: Array<DbPatch<DataType, NavType>>,
     opts?: TWriteOptions<DataType>,
   ): Promise<TDbUpdateResult> {
     this._ensureBuilt();
@@ -1372,7 +1553,10 @@ export class AtscriptDbTable<
       checkDepthOverflow(payloads as Array<Record<string, unknown>>, maxDepth, this._meta);
     }
 
-    const singleStatement = this._isSingleStatementWrite(payloads, depth, guard, check);
+    const serverWrite = opts === SERVER_WRITE;
+    const singleStatement =
+      this._isSingleStatementWrite(payloads, depth, guard, check) &&
+      this._omittedSecrets(payloads[0] as Record<string, unknown>).length === 0;
     return this._normalizeWrite(() =>
       this._inWriteTransaction(singleStatement, async () => {
         // OCC: extract $cas from each payload BEFORE validation. The strict
@@ -1395,8 +1579,8 @@ export class AtscriptDbTable<
           expectedVersions[i] = separateCas(c, versionColumn, this._casToken);
           return c;
         });
-        this._gateUnwritable(cloned, "update", { keyed: opts ?? {} });
-        for (const c of cloned) this._stampOnUpdate(c, now, false);
+        if (!serverWrite) this._gateUnwritable(cloned, "update", { keyed: opts ?? {} });
+        for (const c of cloned) this._stampOnUpdate(c, now, false, serverWrite);
         // before validation and the row lookups by key
         if (depth === 0) this._normalizeRows(cloned, "patch");
 
@@ -1430,12 +1614,19 @@ export class AtscriptDbTable<
 
         // Encrypt @db.encrypted fields AFTER plaintext validation, BEFORE the adapter.
         // Patch mode also rejects operator objects on encrypted fields (ENC_FIELD_PATCH_OP).
-        await this._encryptItems(cloned, "patch");
+        await this._toStored(cloned, "patch");
 
         const host = this as any as TNestedWriterHost;
         // The one row each patch targets — primary key first (the filter keys
         // are stripped from the SET below, so they never change).
         const rowFilters = this._rowFilters(cloned, opts);
+
+        if (this._nullableSecrets().length > 0) {
+          for (const [i, patch] of cloned.entries()) {
+            const at = cloned.length > 1 ? `[${i}].` : "";
+            await this._assertSecretsStored(patch, rowFilters[i]!, at);
+          }
+        }
 
         // A version token has no touch: refused for every item
         // before any write (a passthrough `withTransaction` would keep earlier ones).
@@ -1443,7 +1634,7 @@ export class AtscriptDbTable<
           cloned.forEach((payload, i) => {
             if (
               expectedVersions[i] !== undefined &&
-              isEmptyObject(this._patchSetData(payload, rowFilters[i]!))
+              this._writesNothing(this._patchSetData(payload, rowFilters[i]!, serverWrite))
             ) {
               throw notSupported(
                 `A patch that writes no column of its row (key, $cas and relation data only) is a versioned touch, which increments a counter; "${versionColumn!}" is a version token issued by the store`,
@@ -1529,7 +1720,7 @@ export class AtscriptDbTable<
           const payload = cloned[i]!;
           const expectedVersion = expectedVersions[i];
           const filter = rowFilters[i]!;
-          const data = this._patchSetData(payload, filter);
+          const data = this._patchSetData(payload, filter, serverWrite);
 
           // Reject direct writes to the version column (server-managed).
           if (versionColumn !== undefined) {
@@ -1548,7 +1739,7 @@ export class AtscriptDbTable<
           //     PK-indexed count tells whether the row exists.
           //  3. non-empty          → unchanged below.
           // (A version-token table refused case 1 before any write, above.)
-          if (isEmptyObject(data) && expectedVersion === undefined) {
+          if (expectedVersion === undefined && this._writesNothing(data)) {
             await flushBatch(); // the lookup sees the patches before it
             matched[i] = (await this.adapter.count({ filter: translatedFilter, controls: {} })) > 0;
             if (!matched[i] && _ownedBy?.strict?.[i]) throw concurrentChange();
@@ -1674,7 +1865,7 @@ export class AtscriptDbTable<
    * (`@normalize.*`). `undefined`-valued properties are ignored,
    * like in every write payload. Empty `keys` → `{ 0, 0 }` without a statement.
    *
-   * `require: 'all'` (default): one count over the whole key set runs FIRST;
+   * `require: 'all'` (default): a count over the whole key set runs FIRST;
    * a stale or missing row throws {@link CasMismatchError} before any write.
    * The bumps then run as `updateMany(orFilter, {})` chunks of at most
    * {@link TOUCH_MANY_CHUNK} keys inside one adapter transaction; a summed
@@ -1748,10 +1939,15 @@ export class AtscriptDbTable<
     const translated = (
       this._fieldMapper.translateFilter(orFilter, this._meta) as { $or: FilterExpr[] }
     ).$or;
+    const chunks: FilterExpr[] = [];
+    for (let start = 0; start < translated.length; start += TOUCH_MANY_CHUNK) {
+      chunks.push({ $or: translated.slice(start, start + TOUCH_MANY_CHUNK) });
+    }
     const requireAll = (opts?.require ?? "all") === "all";
 
     if (requireAll) {
-      const matched = await this.adapter.count({ filter: { $or: translated }, controls: {} });
+      let matched = 0;
+      for (const filter of chunks) matched += await this.adapter.count({ filter, controls: {} });
       if (matched < keys.length) {
         throw new CasMismatchError(matched, keys.length);
       }
@@ -1768,13 +1964,12 @@ export class AtscriptDbTable<
     return this.adapter.withTransaction(async () => {
       let matchedCount = 0;
       let modifiedCount = 0;
-      for (let start = 0; start < translated.length; start += TOUCH_MANY_CHUNK) {
-        const chunk = translated.slice(start, start + TOUCH_MANY_CHUNK);
+      for (const chunk of chunks) {
         // Direct adapter call: an empty patch on a versioned table renders
         // exactly `SET version = version + 1` (Mongo: `$inc`); the table's
         // own `updateMany` short-circuits empty patches on purpose.
         // No TDbUpdateOptions — a touch always bumps.
-        const result = await this.adapter.updateMany({ $or: chunk }, update, ops);
+        const result = await this.adapter.updateMany(chunk, update, ops);
         matchedCount += result.matchedCount;
         modifiedCount += result.modifiedCount;
       }
@@ -1909,10 +2104,14 @@ export class AtscriptDbTable<
       );
     }
     this._rejectNavWrite(dataCopy, "updateMany");
-    this._gateUnwritable([dataCopy], "update");
+    const serverWrite = opts === SERVER_WRITE;
+    if (!serverWrite) this._gateUnwritable([dataCopy], "update");
     const now = Date.now();
-    this._stampOnUpdate(dataCopy, now, false);
-    validateBatch(this.getValidator("bulkUpdate"), [dataCopy], {
+    this._stampOnUpdate(dataCopy, now, false, serverWrite);
+    // A cascade names a foreign key inside an object by its path, as a
+    // decomposed patch does — no key the validator knows.
+    const checked = serverWrite ? withoutDottedKeys(dataCopy) : dataCopy;
+    validateBatch(this.getValidator("bulkUpdate"), [checked], {
       mode: "patch",
       flatMap: this.flatMap,
       navFields: this._meta.navFields,
@@ -1924,20 +2123,22 @@ export class AtscriptDbTable<
       this._writeTableResolver,
       true,
     );
+    await this._assertSecretsStored(dataCopy, filter as FilterExpr);
     this._meta.stripDerived(dataCopy);
     const versionColumn = this.versionColumn;
     if (versionColumn !== undefined) {
       assertNoVersionWrites(dataCopy, versionColumn);
     }
+    // Drop what has no storage, then encrypt @db.encrypted fields — BEFORE
+    // decomposition, so the patch carries envelope strings; operator objects on
+    // encrypted fields are rejected.
+    await this._toStored([dataCopy], "patch");
     // Version-exempt patch: decided on the logical payload,
     // before decomposition (keys only — encryption does not change them).
     const keepVersion =
       versionColumn !== undefined && isVersionExemptPatch(dataCopy, this as AtscriptDbTable);
     // An empty patch stays a no-op (below) — no update time without a write.
-    this._stampTopLevel(dataCopy, now);
-    // Encrypt @db.encrypted fields BEFORE decomposition so the patch carries
-    // envelope strings; operator objects on encrypted fields are rejected.
-    await this._encryptItems([dataCopy], "patch");
+    if (!this._writesNothing(dataCopy)) this._stampTopLevel(dataCopy, now);
     const { update, ops } = this._translatePatch(dataCopy);
     // `$insert` / `$upsert` / `$update` / `$remove` need each row's stored
     // array (`$replace` is a plain set by now): applied to each row's own. A native-patch
@@ -2117,7 +2318,7 @@ export class AtscriptDbTable<
    */
   public async replaceMany(
     filter: MutationFilter<FlatType, NavType>,
-    data: DbRow<DataType>,
+    data: DbRow<DataType, NavType, VersionKeyOf<T>>,
   ): Promise<TDbUpdateResult> {
     this._ensureBuilt();
     this._guardMutationFilter(filter as FilterExpr);
@@ -2130,6 +2331,7 @@ export class AtscriptDbTable<
       navFields: this._meta.navFields,
       keyless: true,
     });
+    this._assertRequiredFks([dataCopy], "replace", this.primaryKeys);
     await this._integrity.validateForeignKeys(
       [dataCopy],
       this._meta,
@@ -2140,7 +2342,7 @@ export class AtscriptDbTable<
     if (versionColumn !== undefined) {
       assertNoVersionWrites(dataCopy, versionColumn);
     }
-    await this._encryptItems([dataCopy], "write");
+    await this._toStored([dataCopy], "write");
     return this._normalizeWrite(() =>
       this.adapter.replaceMany(
         this._fieldMapper.translateFilter(filter as FilterExpr, this._meta),
@@ -2408,9 +2610,58 @@ export class AtscriptDbTable<
     guardPaths(this._meta, this.adapter, { filter }, false, relGuardState(true));
   }
 
+  private _unstoredPathsCache?: {
+    ignored: readonly string[][];
+    merged: readonly string[][];
+  };
+
+  /**
+   * `ignored`: the `@db.ignore` (and host-computed) paths, navigation fields
+   * aside. `merged`: the merge-strategy objects no replaced object is around,
+   * inner ones first — one given empty in a patch writes nothing.
+   */
+  private _unstoredPaths(): { ignored: readonly string[][]; merged: readonly string[][] } {
+    let paths = this._unstoredPathsCache;
+    if (!paths) {
+      const { ignoredFields, navFields, mergePaths } = this._meta;
+      const merged = [...mergePaths].filter((path) => {
+        for (let at = path.indexOf("."); at !== -1; at = path.indexOf(".", at + 1)) {
+          if (!mergePaths.has(path.slice(0, at))) return false;
+        }
+        return true;
+      });
+      this._unstoredPathsCache = paths = {
+        ignored: [...ignoredFields]
+          .filter((path) => !navFields.has(path))
+          .map((path) => path.split(".")),
+        merged: merged.map((path) => path.split(".")).toSorted((a, b) => b.length - a.length),
+      };
+    }
+    return paths;
+  }
+
+  /**
+   * The last step on validated rows before they are mapped to storage: what
+   * has no storage is dropped — every `@db.ignore` path, inside objects,
+   * arrays and array operators too, and a merge-strategy object a patch gives
+   * empty (or leaves empty here) — and `@db.encrypted` values are encrypted.
+   * Rows are changed in place, the objects inside them copied.
+   */
+  private async _toStored(
+    rows: Array<Record<string, unknown>>,
+    mode: "write" | "patch",
+  ): Promise<void> {
+    const { ignored, merged } = this._unstoredPaths();
+    for (const path of ignored) for (const row of rows) dropPath(row, path);
+    if (mode === "patch") {
+      for (const path of merged) for (const row of rows) dropPath(row, path, isEmptyPlainObject);
+    }
+    await this._encryptItems(rows, mode);
+  }
+
   /**
    * Encrypts `@db.encrypted` field values in place on (already validated)
-   * write payloads — between validation and `prepareForWrite`, so adapters
+   * write payloads ({@link _toStored}) — between validation and `prepareForWrite`, so adapters
    * only ever see envelope strings.
    *
    * Parent objects along an encrypted path are shallow-cloned before
@@ -2869,19 +3120,29 @@ export class AtscriptDbTable<
    * `payload` without its navigation fields, the keys of its row `filter`
    * (they identify the row), derived fields (computed — a row read back
    * patches back as-is) and insert-only fields (never changed after the
-   * insert — a guard's value, see `TableMetadata.insertOnly`). Empty: the
-   * patch writes no column.
+   * insert — a guard's value, see `TableMetadata.insertOnly`; a
+   * {@link SERVER_WRITE} sets them). Empty: the patch writes no column.
    */
   private _patchSetData(
     payload: Record<string, unknown>,
     filter: FilterExpr,
+    serverWrite: boolean,
   ): Record<string, unknown> {
     const data = { ...payload };
     for (const navField of this._meta.navFields) delete data[navField];
     for (const key of Object.keys(filter)) delete data[key];
     this._meta.stripDerived(data);
-    for (const field of this._meta.insertOnly) delete data[field];
+    if (!serverWrite) for (const field of this._meta.insertOnly) delete data[field];
     return data;
+  }
+
+  /**
+   * Whether the logical patch `data` sets no column: it is empty, or holds only
+   * replaced objects that keep everything they leave out (write-only fields).
+   */
+  private _writesNothing(data: Record<string, unknown>): boolean {
+    for (const key in data) if (!isPlainObject(data[key])) return false;
+    return isEmptyObject(data) || isEmptyObject(decomposePatch(data, this as AtscriptDbTable));
   }
 
   /** `separateCas`'s token flag: the version column is a store-issued token. */
@@ -3095,9 +3356,15 @@ export class AtscriptDbTable<
    * items an array patch operator adds or updates — like
    * {@link _applyDefaults}. `topLevel: false` (a patch) instead drops the
    * caller's values of the table's own columns: {@link _stampTopLevel} sets
-   * them once the patch is known to write something.
+   * them once the patch is known to write something. `serverWrite`: a
+   * {@link SERVER_WRITE} keeps its insert-only fields.
    */
-  private _stampOnUpdate(data: Record<string, unknown>, now: number, topLevel: boolean): void {
+  private _stampOnUpdate(
+    data: Record<string, unknown>,
+    now: number,
+    topLevel: boolean,
+    serverWrite = false,
+  ): void {
     // `@db.onUpdate.inc` counters (top-level only): the caller's value is
     // dropped — a patch gets `$inc: 1` from {@link _stampTopLevel}, a replace
     // from the adapter (`col = col + 1`).
@@ -3106,8 +3373,10 @@ export class AtscriptDbTable<
     // insert — the caller's value (or the default a replace just filled in)
     // is dropped; the adapter keeps the stored one. (A `@db.writable.create`
     // value went through the gate: what is left is the key finding the row.)
-    for (const field of this._meta.insertOnly) {
-      if (!this._meta.createOnly.has(field)) delete data[field];
+    if (!serverWrite) {
+      for (const field of this._meta.insertOnly) {
+        if (!this._meta.createOnly.has(field)) delete data[field];
+      }
     }
     for (const field of this._meta.onUpdateNow) {
       if (!field.includes(".")) {
@@ -3182,6 +3451,20 @@ export class AtscriptDbTable<
     const value = parseDefaultLiteral(fieldType ? resolveDesignType(fieldType) : "string", literal);
     if (value === null || typeof value !== "object") cache.set(field, value);
     return value;
+  }
+
+  /**
+   * @internal The `@db.default 'literal'` value of each of `fields`, `null`
+   * for a field without one — what the engines' `SET DEFAULT` writes.
+   */
+  _literalDefaults(fields: readonly string[]): Record<string, unknown> {
+    this._ensureBuilt();
+    const out: Record<string, unknown> = {};
+    for (const field of fields) {
+      const def = this._meta.defaults.get(field);
+      out[field] = def?.kind === "value" ? this._valueDefault(field, def.value) : null;
+    }
+    return out;
   }
 
   /**
@@ -3333,6 +3616,9 @@ export class AtscriptDbTable<
   ): Promise<void> {
     this._ensureBuilt();
     const { mode, stage, maxDepth, depth } = opts;
+    if (stage === "links" && mode !== "patch") {
+      this._assertRequiredFks(entries, mode, opts.linkFields);
+    }
     // An insert level's rows as its write prepares them (`_insertRows`). With
     // update-only fields, before any check: the gate may drop a nested object,
     // or refuse here, before the root writes. Otherwise only when checked.

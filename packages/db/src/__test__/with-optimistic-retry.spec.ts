@@ -7,12 +7,14 @@ import { MockAdapter, prepareFixtures } from "./test-utils";
 
 let VersionedUser: any;
 let PlainWidget: any;
+let VersionedMember: any;
 
 beforeAll(async () => {
   await prepareFixtures();
   const mod = await import("./fixtures/version-tables.as");
   VersionedUser = mod.VersionedUser;
   PlainWidget = mod.PlainWidget;
+  VersionedMember = mod.VersionedMember;
 });
 
 // Local helper: build a fresh table over a fresh MockAdapter. Each test gets
@@ -231,27 +233,20 @@ describe("withOptimisticRetry", () => {
     expect(updateOne).not.toHaveBeenCalled();
   });
 
-  // WHY: the table layer extracts the filter from the update payload. If
-  // the helper drops the PK fields from `filter` (e.g. only spreads
-  // `patch`), the table can't identify which row to hit. This locks in the
-  // `{ ...filter, ...patch, $cas }` spread order so PK fields always reach
-  // the update payload.
-  it("threads PK fields from filter into the updateOne payload", async () => {
-    const table = makeTable(VersionedUser);
-    vi.spyOn(table, "findOne").mockResolvedValue({
-      id: 42,
-      name: "Ada",
-      version: 7,
-    } as any);
+  // WHY: the update must address the row that was read. By its primary key,
+  // the patch may change the unique field the caller looked the row up by.
+  it("addresses the row by its primary key, whatever the filter names", async () => {
+    const table = makeTable(VersionedMember);
+    vi.spyOn(table, "findOne").mockResolvedValue({ id: 42, email: "a@x", version: 7 } as any);
     const updateOne = vi
       .spyOn(table, "updateOne")
       .mockResolvedValue({ matchedCount: 1, modifiedCount: 1 });
 
-    await withOptimisticRetry(table, { id: 42 }, () => ({ name: "Bob" }));
+    await withOptimisticRetry(table, { email: "a@x" }, () => ({ email: "b@x" }));
 
     expect(updateOne.mock.calls[0]?.[0]).toEqual({
       id: 42,
-      name: "Bob",
+      email: "b@x",
       $cas: { version: 7 },
     });
   });

@@ -5,7 +5,7 @@ import {
   validateFieldBaseType,
   validateSiblingStringField,
 } from "../../shared/annotation-utils";
-import { siblingFieldValues } from "../lsp-scopes";
+import { fieldScopes, siblingFieldValues } from "../lsp-scopes";
 
 const UNIT_HOST_TYPES = ["decimal", "long", "number"];
 
@@ -67,6 +67,7 @@ export const dbUnitAnnotations: TAnnotationsTree = {
         type: "string",
         description: "Name of the sibling property holding the unit code.",
         valueScope: siblingFieldValues,
+        fieldScope: fieldScopes.siblingField,
       },
       validate(token, args, doc) {
         const errors: TMessages = [];

@@ -392,6 +392,22 @@ describe("db plugin editor scopes", () => {
     });
   });
 
+  it.each([
+    ["db.amount.currency.ref", "currency"],
+    ["db.unit.ref", "unit"],
+  ])(
+    "@%s is a reference of the field it names: find-references and rename reach it",
+    (name, sibling) => {
+      const [arg] = argsOf(name);
+      expect(getQueryScope(arg, doc)).toEqual({ allowedTypes: [], unqualifiedTarget: "LsPrice" });
+      const at = posOf(`@${name} '${sibling}'`, `@${name} '`.length);
+      expect(resolveFieldRefAt(arg, doc)?.prop.id).toBe(sibling);
+      const def = posOf(`${sibling}: string`);
+      const usages = doc.getUsageListAt(def.line, def.character)?.map((u) => u.range.start);
+      expect(usages).toContainEqual(at);
+    },
+  );
+
   describe("@db.compute", () => {
     it("scopes the view's own fields, unqualified", () => {
       const [expr] = argsOf("db.compute");

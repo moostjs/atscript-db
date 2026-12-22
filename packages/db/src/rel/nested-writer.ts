@@ -659,20 +659,22 @@ export async function batchInsertNestedVia(
     const via = requireViaRelation(host, relation, navField, originals);
     if (!via) continue;
 
+    const parents: TViaParent[] = [];
     for (let i = 0; i < originals.length; i++) {
       const targets = originals[i]![navField];
       if (!Array.isArray(targets) || targets.length === 0) {
         continue;
       }
-      const parentKey = insertedLinkValue(
+      const key = insertedLinkValue(
         rows[i],
         parentIds[i],
         via.thisKeyField,
         host._meta.primaryKeys,
         navField,
       );
-      await viaLinkTargets(via, targets, parentKey, maxDepth, depth, navField, viaLinks);
+      parents.push({ key, targets });
     }
+    await viaLinkTargets(via, parents, maxDepth, depth, navField, viaLinks);
   }
 }
 
@@ -1204,7 +1206,13 @@ export async function preflightNestedLevels(
     assertInsertLinkable(set);
     const { table } = set;
     if (!table._preflightNested) continue;
-    const opts = { stage, maxDepth, depth: depth + 1, excludeFkTargetTables };
+    const opts = {
+      stage,
+      maxDepth,
+      depth: depth + 1,
+      excludeFkTargetTables,
+      linkFields: set.linkFields,
+    };
     const run = async () => {
       if (set.insert.length > 0) {
         // A TO target the root inserts first checks its own keys before writing.
@@ -1625,13 +1633,15 @@ export async function batchPatchNestedVia(
 
         // Batch insert new targets + create junctions
         if (toInsert.length > 0) {
-          await viaLinkTargets(via, toInsert, parentPK, maxDepth, depth, navField, plan.viaLinks);
+          const parent = { key: parentPK, targets: toInsert };
+          await viaLinkTargets(via, [parent], maxDepth, depth, navField, plan.viaLinks);
         }
       }
 
       // $insert
       if (ops.insert && ops.insert.length > 0) {
-        await viaLinkTargets(via, ops.insert, parentPK, maxDepth, depth, navField, plan.viaLinks);
+        const parent = { key: parentPK, targets: ops.insert };
+        await viaLinkTargets(via, [parent], maxDepth, depth, navField, plan.viaLinks);
       }
     }
   }
@@ -2077,14 +2087,20 @@ async function currentChildrenOf(
   return groups;
 }
 
+/** A parent row's key and the VIA entries to link to it. */
+interface TViaParent {
+  key: unknown;
+  targets: readonly unknown[];
+}
+
 /**
- * Links `targets` to the parent: keyed entries by their key, unkeyed ones
- * inserted first — then one junction insert.
+ * Links each parent's `targets` to it: keyed entries by their key, unkeyed
+ * ones inserted first. One insert of the new targets and one of the junction
+ * rows, for all `parents`.
  */
 async function viaLinkTargets(
   via: TViaRelation,
-  targets: unknown[],
-  parentKey: unknown,
+  parents: readonly TViaParent[],
   maxDepth: number,
   depth: number,
   navField: string,
@@ -2093,16 +2109,19 @@ async function viaLinkTargets(
   const { targetTable, junctionTable, fkToThis, fkToTarget, targetPK, targetKeyField } = via;
   const toInsert: Array<Record<string, unknown>> = [];
   const existing: Array<Record<string, unknown>> = [];
-  for (const t of targets) {
-    const rec = t as Record<string, unknown>;
-    (isExistingTarget(rec, targetPK) ? existing : toInsert).push(rec);
+  for (const { targets } of parents) {
+    for (const t of targets) {
+      const rec = t as Record<string, unknown>;
+      (isExistingTarget(rec, targetPK) ? existing : toInsert).push(rec);
+    }
   }
   // Existing targets link by their STORED value — resolved before the write
   // (planNestedInsertLinks / planNestedFromVia); read here only if it was not.
   const links = resolved ?? new Map();
   const unresolved = existing.filter((rec) => !links.has(rec));
   if (unresolved.length > 0) await resolveViaLinkValues(via, unresolved, navField, links);
-  const linkValues = existing.map((rec) => links.get(rec));
+  // The link values of the new targets, in the order of `toInsert`
+  const created: unknown[] = [];
   if (toInsert.length > 0) {
     const written: Array<Record<string, unknown>> = [];
     const result = await targetTable.insertMany(
@@ -2110,16 +2129,22 @@ async function viaLinkTargets(
       { maxDepth, _depth: depth + 1, _insertedRows: written },
     );
     toInsert.forEach((_, k) =>
-      linkValues.push(
+      created.push(
         insertedLinkValue(written[k], result.insertedIds[k], targetKeyField, targetPK, navField),
       ),
     );
   }
-  if (linkValues.length > 0) {
-    await junctionTable.insertMany(
-      linkValues.map((value) => ({ [fkToThis]: parentKey, [fkToTarget]: value })),
-      { maxDepth: 0 },
-    );
+  // Per parent: its existing targets, then its new ones
+  const junctions: Array<Record<string, unknown>> = [];
+  let next = 0;
+  for (const { key, targets } of parents) {
+    const link = (value: unknown) => junctions.push({ [fkToThis]: key, [fkToTarget]: value });
+    const known = targets.filter((t) => isExistingTarget(t as Record<string, unknown>, targetPK));
+    for (const rec of known) link(links.get(rec as object));
+    for (let k = known.length; k < targets.length; k++) link(created[next++]);
+  }
+  if (junctions.length > 0) {
+    await junctionTable.insertMany(junctions, { maxDepth: 0 });
   }
 }
 
@@ -2147,5 +2172,6 @@ async function viaReplace(
     await targetTable.bulkReplace(toReplace, { maxDepth, _depth: depth + 1 });
   }
 
-  await viaLinkTargets(via, targets, parentPK, maxDepth, depth, navField, resolved);
+  const parent = { key: parentPK, targets };
+  await viaLinkTargets(via, [parent], maxDepth, depth, navField, resolved);
 }

@@ -69,9 +69,17 @@ interface TLockScope {
   acquired?: Promise<void>;
   /** Hands the lock on to the next scope. */
   release?: () => void;
+  /** Set once the scope is over: work it started without awaiting it runs outside of it. */
+  ended?: boolean;
 }
 
 const lockScopes = new AsyncLocalStorage<TLockScope>();
+
+/** The lock scope the current work runs in, unless it is over. */
+function openLockScope(): TLockScope | undefined {
+  const scope = lockScopes.getStore();
+  return scope?.ended ? undefined : scope;
+}
 
 /** The last scope queued for the lock: the next one waits until it ends. */
 let lockTail: Promise<void> = Promise.resolve();
@@ -1224,11 +1232,12 @@ export class MemoryAdapter extends BaseDbAdapter {
    * opens its own.
    */
   override async withTransaction<T>(fn: () => Promise<T>, opts?: TTransactionOptions): Promise<T> {
-    if (lockScopes.getStore()) return super.withTransaction(fn, opts);
+    if (openLockScope()) return super.withTransaction(fn, opts);
     const scope: TLockScope = {};
     try {
       return await lockScopes.run(scope, () => super.withTransaction(fn, opts));
     } finally {
+      scope.ended = true;
       scope.release?.();
     }
   }
@@ -1236,7 +1245,7 @@ export class MemoryAdapter extends BaseDbAdapter {
   /** Takes the exclusive lock for the current scope on a blocking `update` read. */
   private async _lockScope(lock: TDbReadLock | undefined): Promise<void> {
     if (lock?.mode !== "update" || lock.wait !== "block") return;
-    const scope = lockScopes.getStore();
+    const scope = openLockScope();
     if (!scope) return;
     if (!scope.acquired) {
       // Queued once per scope; `release` is set at once, so the scope hands

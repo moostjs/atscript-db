@@ -26,6 +26,7 @@ import {
   getParentTypeName,
   getTypeFields,
   refActionAnnotation,
+  walkFieldAncestors,
 } from "../../shared/annotation-utils";
 import {
   findFKFieldsPointingTo,
@@ -204,6 +205,20 @@ export const dbRelAnnotations: TAnnotationsTree = {
         ) {
           errors.push({
             message: "A field cannot be both a foreign key and a navigational property",
+            severity: 1,
+            range: token.range,
+          });
+        }
+
+        // F7: on a table a foreign key is a column's constraint (or, on document
+        // storage, checked by path) — an array item or a JSON value has none
+        const { whole, owner: table } = walkFieldAncestors(field, ["db.json"]);
+        if (whole && table && isDbTable(table)) {
+          errors.push({
+            message:
+              whole.via === "element"
+                ? `@db.rel.FK cannot sit inside an array — the items of '${whole.id}' are not rows, so no key of theirs is checked; relate the rows through a table of their own, or use @ui.valueHelp for a picker without a constraint`
+                : `@db.rel.FK cannot sit inside a @db.json field — '${whole.id}' is stored as one value, so no key inside it is checked; move the field out of it, or use @ui.valueHelp for a picker without a constraint`,
             severity: 1,
             range: token.range,
           });

@@ -258,6 +258,10 @@ export function matchesFilter(row: Record<string, unknown>, filter: FilterExpr):
       if (row[key] !== ops.$eq) {
         return false;
       }
+    } else if (ops && "$exists" in ops) {
+      if (((row[key] ?? null) !== null) !== ops.$exists) {
+        return false;
+      }
     } else if (ops && "$lt" in ops) {
       if (!((row[key] as number) < (ops.$lt as number))) {
         return false;

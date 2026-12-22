@@ -187,12 +187,7 @@ export class RelationalFieldMapper extends FieldMappingStrategy {
 
     // Column-rename-only: apply renames without full flatten
     if (meta.onlyColumnRenames) {
-      for (const [logical, physical] of meta.columnMap.entries()) {
-        if (logical in data) {
-          data[physical] = data[logical];
-          delete data[logical];
-        }
-      }
+      this.applyColumnRenames(data, meta);
     }
     return this.formatWriteValues(data, meta);
   }

@@ -129,6 +129,30 @@ async function setupWithControl() {
 
 // ── SyncStore: conditional lock writes ────────────────────────────────────
 
+describe("SyncStore control table", () => {
+  /** Fails the first `failures` creations of the control table. */
+  const failing = (failures: number) => {
+    const s = setup();
+    const ensure = vi.spyOn(PkMockAdapter.prototype, "ensureTable");
+    for (let i = 0; i < failures; i++) ensure.mockRejectedValueOnce(new Error(`create ${i + 1}`));
+    return { ...s, ensure };
+  };
+
+  // WHY: PostgreSQL fails one of two concurrent CREATE TABLE IF NOT EXISTS.
+  it("a create lost to another instance is tried once more", async () => {
+    const { store, ensure } = failing(1);
+    await store.ensureControlTable();
+    expect(ensure).toHaveBeenCalledTimes(2);
+    ensure.mockRestore();
+  });
+
+  it("a create that fails again is thrown", async () => {
+    const { store, ensure } = failing(2);
+    await expect(store.ensureControlTable()).rejects.toThrow("create 2");
+    ensure.mockRestore();
+  });
+});
+
 describe("SyncStore lock", () => {
   it("tryAcquireLock inserts a lock row and reports a live lock as contention", async () => {
     const { store, lockRow } = await setupWithControl();

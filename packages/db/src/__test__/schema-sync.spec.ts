@@ -4323,7 +4323,7 @@ describe("SchemaSync — an errored plan entry issues no DDL (0.1.129)", () => {
 
     const { entry } = await expectPlanRunIdentity(sync, [Sf.SfAlpha, Sf.SfBetaConflict], "sf_beta");
     expect(entry.errors).toEqual([
-      'Column rename conflict on sf_beta: cannot rename "alphaId" → "ownerId" because "ownerId" already exists.',
+      'Column rename conflict on sf_beta: cannot rename "alphaId" → "ownerId" because "ownerId" already exists. If the rename is already done, remove the leftover @db.column.renamed from "ownerId".',
     ]);
     expect(entry.pending).toBe(true);
     // No DDL on the table at all — the live FK stays

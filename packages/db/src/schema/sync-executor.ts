@@ -27,7 +27,7 @@ import {
   isPendingTypeChange,
   quoteList,
 } from "./sync-entry";
-import { computeColumnDiff, type TColumnDiffOptions } from "./column-diff";
+import { computeColumnDiff, renameConflictMessage, type TColumnDiffOptions } from "./column-diff";
 import { fkColumns, hasForeignKeyChanges, fkKey } from "./fk-diff";
 import type { TForeignKeyDiff } from "./fk-diff";
 import type { TTableSnapshot } from "./schema-hash";
@@ -1315,10 +1315,7 @@ async function applyColumnDiff(
 
   // Handle rename conflicts
   if (diff.conflicts.length > 0) {
-    const errors: string[] = diff.conflicts.map(
-      (c) =>
-        `Column rename conflict on ${name}: cannot rename "${c.oldName}" → "${c.field.physicalName}" because "${c.conflictsWith}" already exists.`,
-    );
+    const errors: string[] = diff.conflicts.map((c) => renameConflictMessage(name, c));
     for (const msg of errors) {
       logger.error?.(`[schema-sync] ${msg}`);
     }

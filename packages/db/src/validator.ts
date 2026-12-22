@@ -30,6 +30,8 @@ export {
 } from "./shared/server-stamped";
 // Where a patch may send a partial object (`@db.patch.strategy "merge"`)
 export { mergeStrategyPaths } from "./shared/merge-paths";
+// The fields a patch may leave out of a replaced object without clearing them
+export { writeOnlyPaths } from "./shared/write-only-paths";
 export { isNavRelation } from "./shared/nav-relation";
 
 import {

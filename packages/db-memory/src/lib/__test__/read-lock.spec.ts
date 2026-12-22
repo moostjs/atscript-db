@@ -45,6 +45,22 @@ describe("MemoryAdapter — locking reads and isolation", () => {
     ).rejects.toMatchObject({ code: "INVALID_QUERY" });
   });
 
+  it("work a transaction left behind takes no lock of the ended scope", async () => {
+    const adapter = users.getAdapter();
+    const lockA = () =>
+      users.findOne({ filter: { id: "a" }, controls: {} }, { lock: "update", wait: "block" });
+    let go!: () => void;
+    const over = new Promise<void>((resolve) => (go = resolve));
+    let late!: Promise<unknown>;
+    await adapter.withTransaction(async () => {
+      late = over.then(() => adapter.withTransaction(lockA));
+    });
+    go();
+    await expect(late).resolves.toMatchObject({ id: "a" });
+    // the lock the late transaction took was handed on
+    await expect(adapter.withTransaction(lockA)).resolves.toMatchObject({ id: "a" });
+  });
+
   it("accepts and ignores every isolation level", async () => {
     const adapter = users.getAdapter();
     for (const isolation of ["read committed", "repeatable read", "serializable"] as const) {

@@ -10,7 +10,7 @@ import {
   searchTermIntegerRanges,
   splitFulltextFields,
 } from "../index";
-import { rewriteIntegerRegex } from "../query/integer-regex";
+import { rewritePatterns } from "../query/integer-regex";
 import { computeTableSnapshot } from "../schema/schema-hash";
 import { DbSpace } from "../table/db-space";
 import type { AtscriptDbTable } from "../table/db-table";
@@ -454,11 +454,11 @@ describe("$regex on integer fields — value guard", () => {
   });
 });
 
-describe("rewriteIntegerRegex", () => {
+describe("rewritePatterns", () => {
   const meta = () => tableOf(fx.NsrFallback).table.getMetadata();
 
   it("walks $and / $or / $not and keeps other operators", () => {
-    const out = rewriteIntegerRegex(
+    const out = rewritePatterns(
       {
         $and: [
           { refNo: { $regex: "1", $ne: 5 } },
@@ -481,13 +481,17 @@ describe("rewriteIntegerRegex", () => {
   });
 
   it("leaves string fields and returns the same object when nothing changes", () => {
-    const filter = { title: { $regex: "x" }, refNo: 5, $or: [{ title: /a/ }] } as any;
-    expect(rewriteIntegerRegex(filter, meta())).toBe(filter);
+    const filter = {
+      title: { $regex: "x" },
+      refNo: 5,
+      $or: [{ title: { $regex: "/a/i" } }],
+    } as any;
+    expect(rewritePatterns(filter, meta())).toBe(filter);
   });
 
   it("does not mutate its input", () => {
     const filter = { refNo: { $regex: "1" } } as any;
-    rewriteIntegerRegex(filter, meta());
+    rewritePatterns(filter, meta());
     expect(filter).toEqual({ refNo: { $regex: "1" } });
   });
 });

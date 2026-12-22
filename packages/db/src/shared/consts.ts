@@ -20,3 +20,13 @@ export const NUMBER_FORMAT_DB_KEYS = [
   "db.unit.ref",
   "db.column.precision",
 ] as const;
+
+/**
+ * The options of a write of the SDK's own (a cascade's `setNull`, a
+ * `rewriteRowsStep`): `updateMany` / `bulkUpdate` then set every field the
+ * payload names, those written by the insert only (`TableMetadata.insertOnly`)
+ * included. Recognised by identity — no other options object, and nothing a
+ * request carries, can ask for it.
+ * @internal
+ */
+export const SERVER_WRITE = Object.freeze({});

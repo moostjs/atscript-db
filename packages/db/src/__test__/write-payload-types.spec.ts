@@ -3,7 +3,17 @@ import { describe, it, expectTypeOf } from "vite-plus/test";
 import { $inc, $insert, $mul, $remove } from "../ops";
 import type { AtscriptDbTable } from "../table/db-table";
 import type { TDbPatch } from "../patch/patch-types";
-import type { DbInsert, DbPatch, DbRow } from "../types";
+import type {
+  NavPropsOf,
+  TAtscriptTypeObject,
+  TMetadataMap,
+  TValidatorOptions,
+  Validator,
+} from "@atscript/typescript/utils";
+
+import type { DbSpace } from "../table/db-space";
+import type { DbInsert, DbPatch, DbRow, VersionKeyOf } from "../types";
+import type { FwArticle, FwProject, FwTask } from "./fixtures/fk-writes.as";
 import type { UsersTable } from "./fixtures/test-table.as";
 
 /**
@@ -23,6 +33,22 @@ interface Product {
   stock?: number;
   tags: string[];
   note?: string;
+}
+
+/** What the generated `.d.ts` declares for a table with a version column. */
+declare class VersionedProject {
+  id: number;
+  title: string;
+  ownerId: number;
+  tasks?: FwTask[];
+  version: number;
+  static __is_atscript_annotated_type: true;
+  static type: TAtscriptTypeObject<keyof VersionedProject, VersionedProject>;
+  static metadata: TMetadataMap<AtscriptMetadata>;
+  static validator: (opts?: Partial<TValidatorOptions>) => Validator<typeof VersionedProject>;
+  static __navProps: { tasks?: (typeof FwTask)[] };
+  static __pk: number;
+  static __version: "version";
 }
 
 declare const product: Product;
@@ -155,5 +181,125 @@ describe("patches of decimal / long fields (since 0.1.213)", () => {
     const a: TDbPatch<Priced> = { parts: { amount: "3" }, lines: { $update: [{ sku: "a" }] } };
     const b: DbPatch<Priced> = { id: 1, lines: { $remove: [{ sku: "a" }] } };
     void [a, b];
+  });
+});
+
+describe("rows given through a navigation property", () => {
+  const db = undefined as unknown as DbSpace;
+  const project = undefined as unknown as typeof FwProject;
+  const task = undefined as unknown as typeof FwTask;
+  const article = undefined as unknown as typeof FwArticle;
+  const versioned = undefined as unknown as typeof VersionedProject;
+  const never = Math.random() > 2;
+
+  it("an insert takes the insert payload of the related table, at every depth", () => {
+    if (!never) return;
+    const projects = db.getTable(project);
+    void projects.insertOne({ title: "p", ownerId: 1, tasks: [{ title: "t" }] });
+    void projects.insertMany([{ title: "p", owner: { name: "o" }, tasks: [] }]);
+    void projects.insertOne({
+      title: "p",
+      tasks: [{ title: "t", project: { title: "p2", tasks: [{ title: "t2" }] } }],
+    });
+    void db.getTable(article).insertOne({ tags: [{ name: "new" }, { id: 1 }] });
+    void projects.insertOne({ title: "p", owner: null, tasks: null });
+    // whole generated rows fit
+    void projects.insertOne(undefined as unknown as FwProject);
+
+    // @ts-expect-error unknown key in a nested row
+    void projects.insertOne({ title: "p", tasks: [{ title: "t", nope: 1 }] });
+    // @ts-expect-error wrong type in a nested row
+    void projects.insertOne({ title: "p", tasks: [{ title: 1 }] });
+    // @ts-expect-error wrong type two levels down
+    void projects.insertOne({ title: "p", tasks: [{ project: { title: 1 } }] });
+    // @ts-expect-error a list relation takes a list
+    void projects.insertOne({ title: "p", tasks: { title: "t" } });
+    // @ts-expect-error a single relation takes one row
+    void projects.insertOne({ title: "p", owner: [{ name: "o" }] });
+    // @ts-expect-error no operators on an insert, nested rows included
+    void projects.insertOne({ title: "p", tasks: [{ id: { $inc: 1 } }] });
+    // @ts-expect-error a relation of a task, not of a project
+    void projects.insertOne({ title: "p", reviewer: { name: "r" } });
+  });
+
+  it("a replace too, while its own required columns stay required", () => {
+    if (!never) return;
+    const projects = db.getTable(project);
+    void projects.replaceOne({ id: 1, title: "p", ownerId: 1, tasks: [{ title: "t" }] });
+    void projects.bulkReplace([{ id: 1, title: "p", ownerId: 1, tasks: [{ id: 2, title: "t" }] }]);
+    void db.getTable(task).replaceOne({ id: 1, title: "t", projectId: 1, project: { title: "p" } });
+
+    // @ts-expect-error `title` is missing
+    void projects.replaceOne({ id: 1, ownerId: 1, tasks: [{ title: "t" }] });
+    // @ts-expect-error unknown key in a nested row
+    void projects.replaceOne({ id: 1, title: "p", ownerId: 1, tasks: [{ nope: 1 }] });
+    // @ts-expect-error wrong type in a nested row
+    void projects.replaceOne({ id: 1, title: "p", ownerId: 1, owner: { name: 1 } });
+  });
+
+  it("the operators of a list relation in a patch take it too", () => {
+    if (!never) return;
+    const projects = db.getTable(project);
+    void projects.updateOne({
+      id: 1,
+      tasks: {
+        $insert: [{ title: "t" }],
+        $upsert: [{ id: 2, title: "t" }, { title: "new" }],
+        $update: [{ id: 3, title: "t" }],
+        $remove: [{ id: 4 }],
+      },
+    });
+    void projects.bulkUpdate([{ id: 1, tasks: { $replace: [{ title: "t" }] } }]);
+    void projects.updateOne({ id: 1, owner: { name: "o" } });
+    void projects.updateOne(undefined as unknown as FwProject);
+
+    // @ts-expect-error unknown key in an inserted row
+    void projects.updateOne({ id: 1, tasks: { $insert: [{ nope: 1 }] } });
+    // @ts-expect-error wrong type in an upserted row
+    void projects.updateOne({ id: 1, tasks: { $upsert: [{ title: 1 }] } });
+    // @ts-expect-error an unknown operator
+    void projects.updateOne({ id: 1, tasks: { $append: [{ title: "t" }] } });
+    // @ts-expect-error a single relation takes no operators
+    void projects.updateOne({ id: 1, owner: { $insert: [{ name: "o" }] } });
+  });
+
+  it("a plain nested object keeps its own checks", () => {
+    interface Shop {
+      id: number;
+      address: { city: string; zip: string };
+    }
+    const ok: DbInsert<Shop> = { address: { city: "c", zip: "z" } };
+    // @ts-expect-error `zip` is missing
+    const bad: DbInsert<Shop> = { address: { city: "c" } };
+    // @ts-expect-error without the navigation map a relation takes full rows
+    const noNav: DbInsert<FwProject> = { tasks: [{ title: "t" }] };
+    const nav: DbInsert<FwProject, NavPropsOf<typeof FwProject>> = { tasks: [{ title: "t" }] };
+    void [ok, bad, noNav, nav];
+  });
+
+  it("only a replace may leave the version column out, and only that column", () => {
+    expectTypeOf<VersionKeyOf<typeof VersionedProject>>().toEqualTypeOf<"version">();
+    expectTypeOf<VersionKeyOf<typeof FwProject>>().toEqualTypeOf<never>();
+    expectTypeOf<VersionKeyOf<any>>().toEqualTypeOf<never>();
+    if (!never) return;
+    const table = db.getTable(versioned);
+    void table.replaceOne({ id: 1, title: "p", ownerId: 1 });
+    void table.replaceOne({ id: 1, title: "p", ownerId: 1, version: 3 });
+    void table.replaceOne({ id: 1, title: "p", ownerId: 1, $cas: { version: 3 } });
+    void table.replaceOne({ id: 1, title: "p", ownerId: 1, tasks: [{ title: "t" }] });
+    void table.bulkReplace([undefined as unknown as VersionedProject]);
+    // @ts-expect-error wrong type of the version
+    void table.replaceOne({ id: 1, title: "p", ownerId: 1, version: "3" });
+    // @ts-expect-error `title` is missing
+    void table.replaceOne({ id: 1, ownerId: 1 });
+    // @ts-expect-error a row type alone does not name its version column
+    const row: DbRow<VersionedProject> = { id: 1, title: "p", ownerId: 1 };
+    void row;
+  });
+
+  it("an untyped table takes nested objects of any shape", () => {
+    if (!never) return;
+    void untyped.insertOne({ a: 1, items: [{ b: 2 }] });
+    void untyped.replaceOne({ a: 1, items: [{ b: 2 }] });
   });
 });

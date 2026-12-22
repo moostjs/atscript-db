@@ -8,7 +8,7 @@ import {
   isSelectArithExpr,
 } from "@uniqu/core";
 
-import { DbError, aggregateExpressionsNotSupported } from "../db-error";
+import { DbError, aggregateExpressionsNotSupported, invalidQuery } from "../db-error";
 import type { BaseDbAdapter } from "../base-adapter";
 import { resolveAlias } from "../agg";
 import {
@@ -25,6 +25,7 @@ import { isPlainObject } from "../shared/object";
 import { hasRelationOp, relGuardState, type TRelGuardState } from "./relation-filter";
 import { guardFilterShape, guardFilterValues, guardHavingValues } from "./filter-values";
 import { isNullTest } from "./object-null";
+import { isExclusionProjection } from "./uniqu-select";
 
 /**
  * Engine-agnostic query-time guards, applied in the core layer BEFORE filter
@@ -141,8 +142,9 @@ export function guardFilter(
   const hasEncrypted = meta.encryptedFields.size > 0;
   for (const [key, value] of Object.entries(filter as Record<string, unknown>)) {
     if (key === "$and" || key === "$or") {
-      for (const child of (value as FilterExpr[]) ?? []) {
-        guardFilter(meta, adapter, child, encCode);
+      // (a malformed list is `guardFilterValues`' to refuse)
+      if (Array.isArray(value)) {
+        for (const child of value) guardFilter(meta, adapter, child as FilterExpr, encCode);
       }
       continue;
     }
@@ -196,6 +198,21 @@ function guardRelationOperands(key: string, ops: Record<string, unknown>): void 
   }
 }
 
+/**
+ * `$limit` / `$skip` are row counts: safe integers from 0. An engine reads
+ * anything else its own way (SQLite's `LIMIT -1` is no limit).
+ */
+function guardPage(controls: { $limit?: unknown; $skip?: unknown } | undefined): void {
+  for (const name of ["$limit", "$skip"] as const) {
+    const value = controls?.[name];
+    if (value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0)) continue;
+    throw invalidQuery(
+      name,
+      `${name} must be an integer from 0, got ${typeof value === "number" ? value : typeof value}`,
+    );
+  }
+}
+
 /** Rejects `$sort` keys referencing encrypted fields. */
 export function guardSort(meta: TableMetadata, sort: unknown): void {
   if (!sort || typeof sort !== "object" || meta.encryptedFields.size === 0) {
@@ -238,6 +255,8 @@ export interface TGuardedQuery {
     $sort?: unknown;
     $select?: unknown;
     $groupBy?: unknown;
+    $limit?: unknown;
+    $skip?: unknown;
     $having?: unknown;
     $rowOrder?: unknown;
     $nulls?: unknown;
@@ -362,6 +381,11 @@ export const ADAPTER_FILTER_REASON = "adapter cannot filter on this storage type
  * @internal Shared wording for moost-db's capability index — not consumer API.
  */
 export const ENCRYPTED_REASON = "field is @db.encrypted (ciphertext cannot be compared or ordered)";
+
+/** The reason clause for grouping by or aggregating a value with a sealed field inside. */
+function sealedFieldReason(sealed: string): string {
+  return `it holds the sealed field "${sealed}"`;
+}
 
 /**
  * The adapter-shaped capability {@link canFilterLeaf} consults (a `BaseDbAdapter`
@@ -561,7 +585,11 @@ function rejectSource(
 /** {@link groupSourceVerdict}'s answer — the `reason` clause has no trailing period. */
 export type TGroupSourceVerdict =
   | { ok: true }
-  | { ok: false; code: "encrypted" | "notFilterable" | "notDimension"; reason: string };
+  | {
+      ok: false;
+      code: "encrypted" | "holdsSealed" | "notFilterable" | "notDimension";
+      reason: string;
+    };
 
 /**
  * Whether the stored leaf `fd` may be a `$groupBy` key — the
@@ -569,8 +597,10 @@ export type TGroupSourceVerdict =
  * (`/meta.fields[P].groupable` and the HTTP gate). First failing rule wins:
  *
  * 1. `encrypted` — `@db.encrypted`;
- * 2. `notFilterable` — the adapter cannot filter (so cannot group) the storage;
- * 3. `notDimension` — a strict table ({@link isStrictTable}) and the field is
+ * 2. `holdsSealed` — a `@db.writeOnly` / `@db.encrypted` field inside the value,
+ *    which the group key would return;
+ * 3. `notFilterable` — the adapter cannot filter (so cannot group) the storage;
+ * 4. `notDimension` — a strict table ({@link isStrictTable}) and the field is
  *    not a dimension.
  *
  * A calendar-bucket alias is not a field: it groups by its source, whose
@@ -582,6 +612,9 @@ export function groupSourceVerdict(
   adapter: Pick<BaseDbAdapter, "canFilterField">,
 ): TGroupSourceVerdict {
   if (fd.encrypted) return { ok: false, code: "encrypted", reason: ENCRYPTED_REASON };
+  if (fd.sealedField !== undefined) {
+    return { ok: false, code: "holdsSealed", reason: sealedFieldReason(fd.sealedField) };
+  }
   if (!adapter.canFilterField(fd)) {
     return { ok: false, code: "notFilterable", reason: ADAPTER_FILTER_REASON };
   }
@@ -909,7 +942,8 @@ function pathSourceOf(meta: TableMetadata): TQueryPathSource {
  * - a `@db.compute.host` field → only `$select` (`FIELD_HOST_COMPUTED`
  *   anywhere else: it exists only after the read);
  * - a nested-object parent → only `$select`, and only when it expands to
- *   leaf columns (`selectExpansion`);
+ *   leaf columns (`selectExpansion`); an object stored whole (nested-object
+ *   adapters) is no `$groupBy` key or aggregate `$field` either;
  * - everything else is rejected.
  *
  * `predicate` is a filter entry's class and `ops` its operators (checked
@@ -953,6 +987,20 @@ export function guardPath(
     case "leaf": {
       if (op === "select") return;
       const fd = meta.descriptorByPath.get(path)!;
+      // A nested-object adapter stores the object whole: grouping by it (or a
+      // `max` of it) would answer its write-only and encrypted fields, and
+      // those a view leaves out.
+      if (op === "groupBy" || op === "aggregate") {
+        if (fd.designType === "object") throw nestedObjectError(path, op);
+        // … and so would an array or a JSON value
+        if (fd.sealedField !== undefined) {
+          throw pathError(
+            path,
+            `Cannot ${verb} "${path}" — ${sealedFieldReason(fd.sealedField)}`,
+            fieldReason("FIELD_NOT_PERMITTED", path, op),
+          );
+        }
+      }
       if (op === "bucket") {
         const verdict = bucketSourceVerdict(fd, meta, adapter);
         if (!verdict.ok) {
@@ -1002,11 +1050,7 @@ export function guardPath(
     }
     case "objectParent":
       if (op === "select" && meta.selectExpansion.has(path)) return;
-      throw pathError(
-        path,
-        `Cannot ${verb} "${path}" — nested object; use one of its leaf fields`,
-        fieldReason("FIELD_NESTED_OBJECT", path, op),
-      );
+      throw nestedObjectError(path, op);
     case "jsonDescendant":
       throw pathError(
         path,
@@ -1036,6 +1080,14 @@ export function guardPath(
         params: { field: path },
       });
   }
+}
+
+function nestedObjectError(path: string, op: TQueryPathOp): DbError {
+  return pathError(
+    path,
+    `Cannot ${OP_VERB[op]} "${path}" — nested object; use one of its leaf fields`,
+    fieldReason("FIELD_NESTED_OBJECT", path, op),
+  );
 }
 
 /**
@@ -1139,7 +1191,10 @@ export function guardPaths(
     }
   }
   for (const path of refs.sort) guardPath(meta, adapter, path, "sort");
-  for (const path of refs.select) guardPath(meta, adapter, path, "select");
+  const excludes = isExclusionProjection(query.controls?.$select);
+  for (const path of refs.select) {
+    guardPath(meta, adapter, excludes ? meta.excludedPath(path) : path, "select");
+  }
   for (const path of refs.aggregate) guardPath(meta, adapter, path, "aggregate");
   for (const path of refs.bucket) guardPath(meta, adapter, path, "bucket");
   for (const path of refs.groupBy) guardPath(meta, adapter, path, "groupBy");
@@ -1167,6 +1222,7 @@ export function guardQuery(
   if (query.controls?.$from !== undefined) {
     throw pathError("$from", "$from is only valid in an aggregate query", INVALID);
   }
+  guardPage(query.controls);
   guardFilter(meta, adapter, query.filter);
   guardSort(meta, query.controls?.$sort);
   resolveComputedSelect(query.controls, meta, false);
@@ -1221,8 +1277,9 @@ export function guardAggregate(
 ): void {
   const computed = resolved ?? resolveComputedSelect(query.controls, meta, true);
   const { buckets } = computed;
-  guardFilter(meta, adapter, query.filter as FilterExpr | undefined);
   const controls = query.controls;
+  guardPage(controls);
+  guardFilter(meta, adapter, query.filter as FilterExpr | undefined);
   // Capabilities and shapes of conditional aggregates / field lists first:
   // the path guard below then meets only conditions it may gate.
   const wheres = guardAggregateEntries(adapter, controls.$select);
@@ -1264,6 +1321,7 @@ export function guardAggregate(
   if (having) {
     throw new DbError("INVALID_QUERY", [having]);
   }
+  guardHavingOperators(controls.$having);
   guardHavingValues(meta, controls);
 }
 
@@ -1341,14 +1399,14 @@ export function guardAggregateEntries(adapter: BaseDbAdapter, select: unknown): 
  */
 export function guardNestedOuter(
   adapter: BaseDbAdapter,
-  controls: { $select?: unknown; $having?: unknown },
+  controls: { $select?: unknown; $having?: unknown; $limit?: unknown; $skip?: unknown },
   resolution: { outer: { buckets: readonly ResolvedBucket[] } },
 ): void {
   const wheres = guardAggregateEntries(adapter, controls.$select);
   guardAggregateFns(adapter, controls.$select as AggregateQuery["controls"]["$select"]);
   guardAggregateExpressions(adapter, controls.$select as AggregateQuery["controls"]["$select"]);
-  const having = whereOperatorProblem(controls.$having);
-  if (having) throw new DbError("INVALID_QUERY", [{ path: "$having", message: having }]);
+  guardPage(controls);
+  guardHavingOperators(controls.$having);
   for (const where of wheres) guardFilterShape(where);
   guardFilterShape(controls.$having);
   const buckets = resolution.outer.buckets;
@@ -1358,6 +1416,12 @@ export function guardNestedOuter(
     ]);
   }
   guardBucketUnits(adapter, buckets);
+}
+
+/** A `$having` names result columns: it takes no relational predicate and no `$geoWithin`. */
+function guardHavingOperators(having: unknown): void {
+  const problem = whereOperatorProblem(having);
+  if (problem) throw invalidQuery("$having", problem);
 }
 
 /** Why a `$where` cannot run — a relational predicate or `$geoWithin` — or `undefined`. */

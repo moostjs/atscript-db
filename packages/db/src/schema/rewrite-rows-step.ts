@@ -1,8 +1,10 @@
 import type { TAtscriptAnnotatedType, TAtscriptDataType } from "@atscript/typescript/utils";
 
 import type { DbSpace } from "../table/db-space";
-import { getPath } from "../shared/object";
+import { SERVER_WRITE } from "../shared/consts";
+import { getPath, isPlainObject } from "../shared/object";
 import { isNavRelation, isUnstored } from "../shared/nav-relation";
+import { writeOnlyPaths } from "../shared/write-only-paths";
 import type { TDataStep, TDataStepOutcome } from "./schema-sync";
 
 /** Options shared by both forms of {@link rewriteRowsStep}. */
@@ -73,8 +75,10 @@ export interface TRewriteRowOptions<Row> extends TRewriteRowsCommon {
  *
  * The step reads the rows in primary-key order, `batchSize` at a time, calls
  * `map` and writes only the rows it changed — as a patch of the changed
- * top-level fields, validated against the current type. It runs at sync, in
- * the step's transaction, never at read time.
+ * top-level fields, validated against the current type. Fields written only
+ * by the insert (`@db.writable.create`, `number.timestamp.created`) are
+ * rewritten like any other. It runs at sync, in the step's transaction, never
+ * at read time.
  *
  * ```ts
  * await syncSchema(db, [Chat], {
@@ -129,6 +133,7 @@ async function rewriteRows(
     );
   }
   const sort = Object.fromEntries(keys.map((k) => [k, 1]));
+  const sealed = [...writeOnlyPaths(type)].map((path) => path.split("."));
   let after: Record<string, unknown> | undefined;
   let read = 0;
   let written = 0;
@@ -139,9 +144,12 @@ async function rewriteRows(
     })) as Array<Record<string, unknown>>;
     if (rows.length === 0) break;
     read += rows.length;
-    const patches = rows.map((row) => rowPatch(row, opts, keys)).filter((p) => p !== undefined);
+    const patches = rows
+      .map((row) => rowPatch(row, opts, keys, sealed))
+      .filter((p) => p !== undefined);
     if (patches.length > 0) {
-      await table.bulkUpdate(patches);
+      // server code: writes create-only fields too
+      await table.bulkUpdate(patches, SERVER_WRITE);
       written += patches.length;
     }
     if (rows.length < batchSize) break;
@@ -150,11 +158,16 @@ async function rewriteRows(
   return { note: `rewrote ${written} of ${read} rows` };
 }
 
-/** The patch of one row (its key + the changed top-level fields), `undefined` when unchanged. */
+/**
+ * The patch of one row (its key + the changed top-level fields), `undefined`
+ * when unchanged. `sealed`: the table's write-only paths — a patch that leaves
+ * one out keeps it, so one `map` took out of an object is cleared by name.
+ */
 function rowPatch(
   row: Record<string, unknown>,
   opts: TRewriteFieldOptions<any> | TRewriteRowOptions<any>,
   keys: readonly string[],
+  sealed: ReadonlyArray<readonly string[]>,
 ): Record<string, unknown> | undefined {
   const changed: Record<string, unknown> = {};
   if (opts.field === undefined) {
@@ -175,6 +188,13 @@ function rowPatch(
     changed[top] = rest.length === 0 ? next : setPath(structuredClone(row[top]), rest, next);
   }
   if (Object.keys(changed).length === 0) return undefined;
+  for (const path of sealed) {
+    const [top, ...rest] = path;
+    if (rest.length === 0 || !isPlainObject(getPath(changed, path.slice(0, -1)))) continue;
+    const stored = getPath(row, path);
+    if (stored === undefined || stored === null || getPath(changed, path) !== undefined) continue;
+    changed[top!] = setPath(structuredClone(changed[top!]), rest, null);
+  }
   const patch: Record<string, unknown> = {};
   for (const k of keys) patch[k] = row[k];
   return Object.assign(patch, changed);

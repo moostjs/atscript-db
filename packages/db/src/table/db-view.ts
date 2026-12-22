@@ -23,13 +23,19 @@ import {
   type TViewPlan,
   type TViewJoin,
 } from "../query/query-tree";
+import { SOURCE_VALUE_FNS, type TDbAggregateFn } from "../query/aggregate-fns";
 import { exactKindOf, type TExactKind } from "../shared/exact";
 import {
   resolveViewSource,
+  sealNestedFields,
+  sealedFieldBelow,
   sourceFieldMetadata,
   sourceFieldSeals,
+  undeclaredSeal,
+  viewFieldPick,
   viewFieldSource,
   viewSourceOf,
+  type TViewPick,
   type TViewSource,
 } from "./view-source";
 import type { AtscriptDbTable } from "./db-table";
@@ -105,6 +111,14 @@ export interface TViewColumnMapping {
    * → NULL; `nullable` is set when the expression may be NULL.
    */
   expr?: AtscriptExprNode;
+  /**
+   * Nested-object adapters: set when the view field declares only a part of
+   * the stored object it reads — the keys to read, at every level. A
+   * renderer must never return the object whole: the undeclared fields
+   * (a `@db.writeOnly` one among them) are no part of the view. A null or
+   * missing object stays null.
+   */
+  pick?: TViewPick;
 }
 
 /**
@@ -157,7 +171,10 @@ const sealedViews = new WeakSet<TAtscriptAnnotatedType>();
  *
  * - `@db.writeOnly` — a column reading a write-only field (or a leaf of a
  *   write-only object), or aggregating one, is write-only on the view too, so
- *   HTTP layers seal it exactly as on the table.
+ *   HTTP layers seal it exactly as on the table. Fields an object view field
+ *   declares again (`profile: { pin: string }`) are sealed one by one, for
+ *   both seals; one it leaves out of an array or JSON value, which is read
+ *   whole, refuses the view.
  * - `@db.encrypted` — a column reading an encrypted field reads its
  *   ciphertext, so it is encrypted on the view too: rows come back decrypted
  *   and filters / sorts on it are rejected, as on the table. An aggregate over
@@ -193,6 +210,13 @@ function inheritViewFieldSeals(viewType: TAtscriptAnnotatedType): void {
       if (isViewType(source)) inheritViewFieldSeals(source);
       const seals = sourceFieldSeals(source, sourcePath);
       if (seals.writeOnly) fieldType.metadata.set("db.writeOnly", true);
+      if (!agg) sealNestedFields(viewType, fieldType, source, sourcePath);
+      if (!fieldType.metadata.has("db.writeOnly") && !(agg && seals.encrypted)) {
+        const problem = sealProblem(viewType, fieldName, source, sourcePath, agg?.aggFn);
+        if (problem) {
+          throw new Error(`View "${tableNameOf(viewType)}" field "${fieldName}": ${problem}`);
+        }
+      }
       if (!seals.encrypted) continue;
       if (agg) {
         throw new Error(
@@ -225,6 +249,34 @@ function inheritViewFieldSeals(viewType: TAtscriptAnnotatedType): void {
     sealedViews.delete(viewType);
     throw error;
   }
+}
+
+/**
+ * Why a view field that is not sealed itself would answer a sealed field of
+ * its source: an array or JSON value is read whole, and a `min` / `max` is
+ * one of the values.
+ */
+function sealProblem(
+  viewType: TAtscriptAnnotatedType,
+  fieldName: string,
+  source: TAtscriptAnnotatedType,
+  sourcePath: string,
+  aggFn: TDbAggregateFn | undefined,
+): string | undefined {
+  if (aggFn) {
+    if (!SOURCE_VALUE_FNS.has(aggFn)) return undefined;
+    const sealed = sealedFieldBelow(source, sourcePath);
+    return (
+      sealed && `@db.agg.${aggFn} over "${sourcePath}", which holds the sealed field "${sealed}"`
+    );
+  }
+  const found = undeclaredSeal(viewType, fieldName, source, sourcePath);
+  if (!found) return undefined;
+  const { field, column } = found;
+  return (
+    `"${column}" is read whole, with the sealed field "${field}" the view does not declare — ` +
+    `declare "${field.slice(column.length + 1)}" there too (it stays sealed), or leave "${column}" out of the view`
+  );
 }
 
 /**
@@ -452,7 +504,9 @@ export class AtscriptDbView<
    * field from the entry table (or their ref). Source names are
    * physical (flattened `__` names, `@db.column`, document paths), `viewColumn`
    * is the view's own physical name, an object field whose source is a
-   * flattened object expands to one mapping per leaf, and a primitive leaf
+   * flattened object expands to one mapping per leaf (on a nested-object
+   * adapter it is one mapping, with `pick` when it declares only a part of
+   * the stored object), and a primitive leaf
    * inside a JSON column carries `json` (rendered by adapters that support
    * JSON extraction).
    *
@@ -790,6 +844,10 @@ export class AtscriptDbView<
       );
       // A count holds a number, whatever it counts
       if (agg?.aggFn === "count" || agg?.aggFn === "countDistinct") delete mapping.exact;
+      if (nested && !agg) {
+        const pick = viewFieldPick(this._type, fieldName, src.type, sourcePath);
+        if (pick) mapping.pick = pick;
+      }
       mappings.push(agg ? { ...mapping, ...agg } : mapping);
     }
 

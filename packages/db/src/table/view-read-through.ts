@@ -11,6 +11,7 @@ import { isFieldRef, translateQueryTree, walkQueryRefs } from "../query/query-tr
 import { andFilters } from "../query/relation-filter";
 import { UniquSelect } from "../query/uniqu-select";
 import { isViewType } from "../rel/relation-helpers";
+import { isPlainObject } from "../shared/object";
 import { inheritedFields } from "../shared/view-entry";
 import type {
   DbQuery,
@@ -27,6 +28,7 @@ import type {
   TTableResolver,
 } from "../types";
 import type { AtscriptDbView } from "./db-view";
+import type { TViewPick } from "./view-source";
 
 type TRows = Array<Record<string, unknown>>;
 type TRowsWithCount = { data: TRows; count: number };
@@ -164,11 +166,24 @@ export function readsThrough(view: AtscriptDbView): boolean {
   return !view.isExternal && !view.dbAdapter.supportsNativeViews();
 }
 
+/** The keys `pick` names of a stored object; anything else (`null`, missing) as it is. */
+function pickFields(value: unknown, pick: TViewPick): unknown {
+  if (!isPlainObject(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(pick)) {
+    if (!Object.hasOwn(value, key)) continue;
+    const inner = pick[key]!;
+    out[key] = inner === true ? value[key] : pickFields(value[key], inner);
+  }
+  return out;
+}
+
 /**
  * The adapter of a projection view on a backend without native views
  * (`DbSpace.getView`): it reads the view's rows through its entry table's
  * adapter — the view filter AND-ed into every read, and every row read
- * selecting view columns only (an entry-only column never reaches the view).
+ * selecting view columns only (an entry-only column never reaches the view,
+ * nor does a field of a stored object the view does not declare).
  * The view's physical columns are the entry's (rule T4), so queries pass
  * through untranslated. Capabilities are the entry adapter's; the view exists
  * as long as its entry does, so there is nothing to create; writes throw.
@@ -178,6 +193,8 @@ export class ViewReadThroughAdapter extends BaseDbAdapter {
   private _select?: UniquSelect;
   /** The view's stored physical paths that hold no other (its leaves). */
   private _leaves?: string[];
+  /** The columns the view declares a part of (`TViewColumnMapping.pick`). */
+  private _picks?: Array<{ column: string; pick: TViewPick }>;
 
   /** @param entryAdapter - the entry table's adapter (bound to the entry table, never rebound). */
   constructor(readonly entryAdapter: BaseDbAdapter) {
@@ -252,14 +269,42 @@ export class ViewReadThroughAdapter extends BaseDbAdapter {
     return this._leaves;
   }
 
+  /**
+   * `rows`, each without the undeclared fields of the objects the view
+   * declares a part of. The entry is asked for the whole object, whatever
+   * part of it a `$select` names: only then is a null object told from one
+   * without values.
+   */
+  private _narrow(rows: TRows): TRows {
+    this._picks ??= this._view
+      .getViewColumnMappings()
+      .flatMap(({ viewColumn, pick }) => (pick ? [{ column: viewColumn, pick }] : []));
+    for (const { column, pick } of this._picks) {
+      for (const row of rows) {
+        if (column in row) row[column] = pickFields(row[column], pick);
+      }
+    }
+    return rows;
+  }
+
+  private async _rows(read: Promise<TRows>): Promise<TRows> {
+    return this._narrow(await read);
+  }
+
+  private async _counted(read: Promise<TRowsWithCount>): Promise<TRowsWithCount> {
+    const { data, count } = await read;
+    return { data: this._narrow(data), count };
+  }
+
   // ── Reads ──────────────────────────────────────────────────────────────────
 
-  findOne(query: DbQuery): Promise<Record<string, unknown> | null> {
-    return this.entryAdapter.findOne(this._scoped(query));
+  async findOne(query: DbQuery): Promise<Record<string, unknown> | null> {
+    const row = await this.entryAdapter.findOne(this._scoped(query));
+    return row && this._narrow([row])[0]!;
   }
 
   findMany(query: DbQuery): Promise<TRows> {
-    return this.entryAdapter.findMany(this._scoped(query));
+    return this._rows(this.entryAdapter.findMany(this._scoped(query)));
   }
 
   count(query: DbQuery): Promise<number> {
@@ -267,11 +312,11 @@ export class ViewReadThroughAdapter extends BaseDbAdapter {
   }
 
   override findManyWithCount(query: DbQuery): Promise<TRowsWithCount> {
-    return this.entryAdapter.findManyWithCount(this._scoped(query));
+    return this._counted(this.entryAdapter.findManyWithCount(this._scoped(query)));
   }
 
   override findManyPerPartition(query: DbQuery, partitionBy: readonly string[]): Promise<TRows> {
-    return this.entryAdapter.findManyPerPartition(this._scoped(query), partitionBy);
+    return this._rows(this.entryAdapter.findManyPerPartition(this._scoped(query), partitionBy));
   }
 
   override aggregate(query: DbQuery): Promise<TRows> {
@@ -279,7 +324,7 @@ export class ViewReadThroughAdapter extends BaseDbAdapter {
   }
 
   override search(text: string, query: DbQuery, indexName?: string): Promise<TRows> {
-    return this.entryAdapter.search(text, this._scoped(query), indexName);
+    return this._rows(this.entryAdapter.search(text, this._scoped(query), indexName));
   }
 
   override searchWithCount(
@@ -287,11 +332,11 @@ export class ViewReadThroughAdapter extends BaseDbAdapter {
     query: DbQuery,
     indexName?: string,
   ): Promise<TRowsWithCount> {
-    return this.entryAdapter.searchWithCount(text, this._scoped(query), indexName);
+    return this._counted(this.entryAdapter.searchWithCount(text, this._scoped(query), indexName));
   }
 
   override vectorSearch(vector: number[], query: DbQuery, indexName?: string): Promise<TRows> {
-    return this.entryAdapter.vectorSearch(vector, this._scoped(query), indexName);
+    return this._rows(this.entryAdapter.vectorSearch(vector, this._scoped(query), indexName));
   }
 
   override vectorSearchWithCount(
@@ -299,11 +344,13 @@ export class ViewReadThroughAdapter extends BaseDbAdapter {
     query: DbQuery,
     indexName?: string,
   ): Promise<TRowsWithCount> {
-    return this.entryAdapter.vectorSearchWithCount(vector, this._scoped(query), indexName);
+    return this._counted(
+      this.entryAdapter.vectorSearchWithCount(vector, this._scoped(query), indexName),
+    );
   }
 
   override geoSearch(point: [number, number], query: DbQuery, indexName?: string): Promise<TRows> {
-    return this.entryAdapter.geoSearch(point, this._scoped(query), indexName);
+    return this._rows(this.entryAdapter.geoSearch(point, this._scoped(query), indexName));
   }
 
   override geoSearchWithCount(
@@ -311,7 +358,9 @@ export class ViewReadThroughAdapter extends BaseDbAdapter {
     query: DbQuery,
     indexName?: string,
   ): Promise<TRowsWithCount> {
-    return this.entryAdapter.geoSearchWithCount(point, this._scoped(query), indexName);
+    return this._counted(
+      this.entryAdapter.geoSearchWithCount(point, this._scoped(query), indexName),
+    );
   }
 
   // oxlint-disable-next-line max-params

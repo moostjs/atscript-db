@@ -593,3 +593,55 @@ describe("filter values — the field operators are a closed set", () => {
     expect(calls().filter((c) => c.method !== "ensureTable")).toHaveLength(0);
   });
 });
+
+describe("what reaches the adapter", () => {
+  /** Writes text as `s:<text>`: shows which operands take the storage step. */
+  class PrefixAdapter extends DocAdapter {
+    override formatValue(fd: TDbFieldMeta) {
+      return fd.path === "label" ? (v: unknown) => `s:${String(v)}` : undefined;
+    }
+  }
+  const translated = async (filter: Record<string, unknown>) => {
+    const { items, calls } = tables(() => new PrefixAdapter());
+    await items.findMany({ filter, controls: {} } as any);
+    return (calls().at(-1)!.args[0] as { filter: unknown }).filter;
+  };
+
+  it("compared operands take the field's storage form; a pattern, a length and a flag do not", async () => {
+    expect(
+      await translated({
+        label: { $gt: 5, $in: ["a", 1, null], $regex: "^x", $exists: true },
+        tags: { $size: 1, $ne: 7 },
+      }),
+    ).toEqual({
+      label: { $gt: "s:5", $in: ["s:a", "s:1", null], $regex: "^x", $exists: true },
+      tags: { $size: 1, $ne: "7" },
+    });
+  });
+
+  it("values of several kinds and JSON values stay as given", async () => {
+    const filter = { mixed: { $in: [1, true] }, "blob.v": "5", amounts: "1.0" };
+    expect(await translated(filter)).toEqual(filter);
+  });
+
+  it("a RegExp is one operator: $regex, negated under $ne", async () => {
+    expect(await translated({ label: /a/ })).toEqual({ label: { $regex: /a/ } });
+    expect(await translated({ label: { $eq: /a/i, $ne: "b" } })).toEqual({
+      label: { $regex: /a/i, $ne: "s:b" },
+    });
+    expect(await translated({ n: 1, label: { $ne: /a/g } })).toEqual({
+      $and: [{ n: 1 }, { $not: { label: { $regex: /a/ } } }],
+    });
+    expect(await translated({ label: { $regex: "/a/gi" } })).toEqual({
+      label: { $regex: "/a/i" },
+    });
+  });
+
+  it("a pattern on a JSON value must be a pattern too", async () => {
+    const { items } = tables(() => new DocAdapter());
+    const error = await rejection(
+      items.findMany({ filter: { "blob.v": { $regex: 5 } }, controls: {} } as any),
+    );
+    expect(error).toMatchObject({ code: "INVALID_QUERY", errors: [{ path: "blob.v" }] });
+  });
+});

@@ -129,6 +129,16 @@ export function siblingFieldValues(annotationToken: Token, doc: AtscriptDoc): TV
 }
 
 /**
+ * The `fieldScope` of the same argument: a field of the interface the
+ * annotated field belongs to — what find-references and rename follow. None
+ * for a field of a nested object, whose type has no name.
+ */
+export function siblingFieldScope(arg: Token, doc: AtscriptDoc): TQueryScope | undefined {
+  const owner = getDbTableOwner(arg, doc)?.id;
+  return owner ? { allowedTypes: [], unqualifiedTarget: owner } : undefined;
+}
+
+/**
  * `@db.rel.filter` on a navigational field: the related type (`Post` of
  * `posts: Post[]`) and, for `@db.rel.via`, the junction table; an
  * unqualified field belongs to the related type.
@@ -177,6 +187,7 @@ export const fieldScopes = {
   compute: computeScope,
   aggCondition: aggConditionScope,
   aggField: aggFieldScope,
+  siblingField: siblingFieldScope,
   relFilter: onTarget(relFilterScope),
 } satisfies Record<string, TFieldScopeHook>;
 

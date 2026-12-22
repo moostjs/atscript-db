@@ -176,17 +176,39 @@ interface TxContext {
   readonly isolation?: TDbIsolationLevel;
   /** The level the outermost call asked for (inherent levels do not count); `undefined` = none. */
   readonly requested?: TDbIsolationLevel;
+  /**
+   * Set once the transaction is over. Work its callback started without
+   * awaiting it keeps this context in its async chain; the context is no
+   * transaction for it any more — its statements run on their own.
+   */
+  ended?: boolean;
 }
 const txStorage = new AsyncLocalStorage<TxContext>();
 
+/** The innermost open transaction in the current async chain, of any owner. */
+function openTxContext(): TxContext | undefined {
+  let ctx = txStorage.getStore();
+  while (ctx?.ended) ctx = ctx.parent;
+  return ctx;
+}
+
 /** The innermost open transaction of `owner` in the current async chain. */
 function findTxContext(owner: unknown): TxContext | undefined {
-  for (let ctx = txStorage.getStore(); ctx; ctx = ctx.parent) {
-    if (ctx.owner === owner) {
+  for (let ctx = openTxContext(); ctx; ctx = ctx.parent) {
+    if (ctx.owner === owner && !ctx.ended) {
       return ctx;
     }
   }
   return undefined;
+}
+
+/** Runs `fn` inside `ctx`, which ends when `fn` settles. */
+async function runInTxContext<T>(ctx: TxContext, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await txStorage.run(ctx, fn);
+  } finally {
+    ctx.ended = true;
+  }
 }
 
 /**
@@ -201,9 +223,28 @@ export interface TIndexDiffOptions {
    * composite index that gained or lost a member keeps its name).
    */
   listExisting(): Promise<Array<{ name: string; columns?: string[]; definition?: string }>>;
-  createIndex(index: TDbIndex): Promise<void>;
+  /** Creates `index` under `name` ({@link indexName}). */
+  createIndex(index: TDbIndex, name: string): Promise<void>;
   dropIndex(name: string): Promise<void>;
   prefix?: string;
+  /**
+   * The physical name of an index. Default: its `key`, unique within the
+   * table. An engine whose index names are unique per database or schema needs
+   * the table in it (`tableIndexName`).
+   */
+  indexName?(index: TDbIndex): string;
+  /**
+   * Other names an index may exist under, the likeliest first — default: its
+   * `key`. When {@link indexName} is missing, the first of them that exists is
+   * the index: renamed with {@link renameIndex}, else rebuilt — created under
+   * the new name first, the old one dropped after.
+   */
+  formerIndexNames?(index: TDbIndex): string[];
+  /**
+   * Renames an index in place. Needed where a dependent object (a foreign key
+   * on a unique index) keeps an index from being dropped.
+   */
+  renameIndex?(from: string, to: string): Promise<void>;
   /**
    * Renders one desired key part for the drift comparison, so adapters whose
    * `listExisting` reports more than a bare column name (e.g. MySQL's
@@ -514,6 +555,9 @@ export abstract class BaseDbAdapter {
    * nested call joins the open transaction; it may request a level only when
    * that transaction passes `opts.join` (see {@link _checkJoin}), else it
    * throws `INVALID_QUERY` (the level of a running transaction cannot change).
+   *
+   * The transaction is over when `fn` settles: work `fn` started without
+   * awaiting it runs its later statements outside of it.
    */
   async withTransaction<T>(fn: () => Promise<T>, opts?: TTransactionOptions): Promise<T> {
     const owner = this._transactionOwner();
@@ -526,25 +570,25 @@ export abstract class BaseDbAdapter {
     const ctx: TxContext = {
       owner,
       state: undefined,
-      parent: txStorage.getStore(),
+      parent: openTxContext(),
       isolation: this._inherentIsolation() ?? isolation,
       requested: isolation,
     };
     ctx.state = await this._beginTransaction(isolation ? { isolation } : undefined);
-    return txStorage.run(ctx, async () => {
+    try {
+      // Over before COMMIT / ROLLBACK goes out: late work must not reach the
+      // connection behind it.
+      const result = await runInTxContext(ctx, fn);
+      await this._commitTransaction(ctx.state);
+      return result;
+    } catch (error) {
       try {
-        const result = await fn();
-        await this._commitTransaction(ctx.state);
-        return result;
-      } catch (error) {
-        try {
-          await this._rollbackTransaction(ctx.state);
-        } catch {
-          /* preserve original error */
-        }
-        throw error;
+        await this._rollbackTransaction(ctx.state);
+      } catch {
+        /* preserve original error */
       }
-    });
+      throw error;
+    }
   }
 
   /**
@@ -698,6 +742,7 @@ export abstract class BaseDbAdapter {
    * `session.withTransaction()` Convenient API) use this to set up the
    * shared context so that nested adapters see the same session.
    * If a context of the same owner already exists (nesting), it's reused.
+   * The context ends when `fn` settles, like {@link withTransaction}'s.
    * `isolation` is the level the outermost call asked for —
    * what a nested call's `join: 'same'` check ({@link _checkJoin}) reads. For
    * the `'atLeast'` check the context records the level the transaction runs
@@ -714,11 +759,11 @@ export abstract class BaseDbAdapter {
     if (findTxContext(owner)) {
       return fn();
     }
-    return txStorage.run(
+    return runInTxContext(
       {
         owner,
         state,
-        parent: txStorage.getStore(),
+        parent: openTxContext(),
         isolation: this._inherentIsolation() ?? isolation,
         requested: isolation,
       },
@@ -1393,6 +1438,20 @@ export abstract class BaseDbAdapter {
     // maintenance for this table.
     const { attempt, throwIfAny } = createFailureCollector("index sync");
     const { changes, apply } = createChangeRecorder<TIndexChange>(dryRun, attempt);
+    const create = async (index: TDbIndex, name: string): Promise<void> => {
+      try {
+        await opts.createIndex(index, name);
+      } catch (error) {
+        const same = (other: string) =>
+          other !== name && other.toLowerCase() === name.toLowerCase();
+        const twin = [...desiredNames, ...existingNames].find(same);
+        if (twin === undefined) throw error;
+        throw new Error(
+          `${(error as Error)?.message ?? String(error)} — "${twin}" differs from it only in case, which this database may treat as the same index name: rename one of the two`,
+          { cause: error },
+        );
+      }
+    };
 
     // Create missing indexes, rebuild definition-drifted ones
     for (const index of this._table.indexes.values()) {
@@ -1414,22 +1473,44 @@ export abstract class BaseDbAdapter {
         continue;
       }
 
-      desiredNames.add(index.key);
+      const name = opts.indexName?.(index) ?? index.key;
+      desiredNames.add(name);
+      /** The name its live definition was listed under. */
+      let listed = name;
 
-      if (!existingNames.has(index.key)) {
-        await apply({ name: index.key, action: "add" }, `create index "${index.key}"`, () =>
-          opts.createIndex(index),
+      if (!existingNames.has(name)) {
+        const former = (opts.formerIndexNames?.(index) ?? [index.key]).find(
+          (n) => existingNames.has(n) && !desiredNames.has(n),
         );
-        continue;
+        if (former === undefined) {
+          await apply({ name, action: "add" }, `create index "${name}"`, () => create(index, name));
+          continue;
+        }
+        desiredNames.add(former);
+        if (!opts.renameIndex) {
+          // The new one is in place before the old one goes (a unique index
+          // never lapses), and a failed create keeps the old one.
+          await apply({ name, action: "rebuild" }, `rebuild index "${name}"`, async () => {
+            await create(index, name);
+            await opts.dropIndex(former);
+          });
+          continue;
+        }
+        const done = changes.length;
+        await apply({ name, action: "rename" }, `rename index "${former}" to "${name}"`, () =>
+          opts.renameIndex!(former, name),
+        );
+        if (changes.length === done) continue; // failed: it keeps its name
+        listed = former;
       }
 
       // Drift → drop and recreate: the part of the definition the column list
       // does not show, or the column list itself — only for
       // column-list index types; fulltext and other expression-backed indexes
       // don't introspect to plain columns
-      const liveDefinition = existingDefinitions.get(index.key);
+      const liveDefinition = existingDefinitions.get(listed);
       const desiredDefinition = opts.renderDesiredDefinition?.(index);
-      const liveColumns = existingColumns.get(index.key);
+      const liveColumns = existingColumns.get(listed);
       const drifted =
         (liveDefinition !== undefined &&
           desiredDefinition !== undefined &&
@@ -1441,14 +1522,10 @@ export abstract class BaseDbAdapter {
             index.fields.map((f) => opts.renderDesiredColumn?.(index, f) ?? f.name),
           ));
       if (drifted) {
-        await apply(
-          { name: index.key, action: "rebuild" },
-          `rebuild index "${index.key}"`,
-          async () => {
-            await opts.dropIndex(index.key);
-            await opts.createIndex(index);
-          },
-        );
+        await apply({ name, action: "rebuild" }, `rebuild index "${name}"`, async () => {
+          await opts.dropIndex(name);
+          await opts.createIndex(index, name);
+        });
       }
     }
 
@@ -1730,12 +1807,16 @@ export abstract class BaseDbAdapter {
 
   /**
    * Fetches records and total count in one call.
-   * Default: two parallel calls. Adapters may override for single-query optimization.
+   * Default: two calls — parallel outside a transaction, one after another
+   * inside one (a transaction is one connection). Adapters may override it
+   * with a single query.
    */
   async findManyWithCount(
     query: DbQuery,
   ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
-    const [data, count] = await Promise.all([this.findMany(query), this.count(query)]);
+    const read = this.findMany(query);
+    if (this.inTransactionScope()) await read;
+    const [data, count] = await Promise.all([read, this.count(query)]);
     return { data, count };
   }
 

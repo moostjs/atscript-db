@@ -2,6 +2,7 @@ import { ValidatorError } from "@atscript/typescript/utils";
 
 import { DbError, type TDbConstraintHint, type TDbErrorEntry } from "../db-error";
 import type { TDbForeignKey } from "../types";
+import { tableIndexName } from "../shared/index-name";
 import type { TableMetadata } from "./table-metadata";
 
 /**
@@ -85,7 +86,7 @@ function normalizeWriteError(meta: TableMetadata, tableName: string, error: unkn
     ]);
   }
   if (error.hint && error.code === "CONFLICT") {
-    return new DbError("CONFLICT", uniqueEntries(meta, error.hint, raw));
+    return new DbError("CONFLICT", uniqueEntries(meta, tableName, error.hint, raw));
   }
   if (error.code === "FK_VIOLATION" && (error.hint || error.errors.every((e) => !e.path))) {
     return new DbError("FK_VIOLATION", fkEntries(meta, error.hint, raw));
@@ -190,8 +191,13 @@ export function fkMissingEntries(
   }));
 }
 
-function uniqueEntries(meta: TableMetadata, hint: TDbConstraintHint, raw: string): TDbErrorEntry[] {
-  const resolved = resolveUnique(meta, hint);
+function uniqueEntries(
+  meta: TableMetadata,
+  tableName: string,
+  hint: TDbConstraintHint,
+  raw: string,
+): TDbErrorEntry[] {
+  const resolved = resolveUnique(meta, tableName, hint);
   const fields = resolved?.fields ?? [];
   if (fields.length === 0) {
     // Unresolved: the engine's key name is all there is.
@@ -209,13 +215,17 @@ function uniqueEntries(meta: TableMetadata, hint: TDbConstraintHint, raw: string
 /** The unique key a hint names — by name, then by its exact column set. */
 function resolveUnique(
   meta: TableMetadata,
+  tableName: string,
   hint: TDbConstraintHint,
 ): { index?: string; fields: string[] } | undefined {
   const logical = (column: string) => logicalPath(meta, column);
   if (hint.primaryKey) return { index: "primaryKey", fields: [...meta.primaryKeys] };
   const uniques = [...meta.indexes.values()].filter((i) => i.type === "unique");
   if (hint.name) {
-    const named = uniques.find((i) => i.key === hint.name || i.name === hint.name);
+    const named = uniques.find(
+      ({ key, name }) =>
+        key === hint.name || name === hint.name || tableIndexName(tableName, key) === hint.name,
+    );
     if (named) return { index: named.name, fields: named.fields.map((f) => logical(f.name)) };
   }
   if (!hint.columns?.length) return undefined;
