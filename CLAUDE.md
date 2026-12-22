@@ -38,7 +38,7 @@ vp run -r build               # Build all packages
 vp run -r ready               # Full validation: fmt + lint + test + build
 
 # Single package
-vp run -r test --filter @atscript/db-sqlite
+vp run --filter @atscript/db-sqlite test
 vp pack --watch               # Watch-mode library build (from package dir)
 
 # Release
