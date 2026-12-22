@@ -58,6 +58,25 @@ const pool = mysql.createPool({ host: "localhost", database: "mydb" });
 const driver = new Mysql2Driver(pool);
 ```
 
+### TLS and `caching_sha2_password` {#tls}
+
+MySQL 8 and later authenticate with `caching_sha2_password` by default, and `mysql2` refuses that login over a connection without TLS unless the server has the password cached: it fails with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`. Connect over TLS — the `ssl` option goes straight to `mysql2`, which ships the Amazon RDS certificates:
+
+```typescript
+const driver = new Mysql2Driver("mysql://user:pass@host:3306/mydb?ssl=Amazon%20RDS");
+
+// any other server: its CA certificate
+const driver = new Mysql2Driver({
+  host: "db.example.com",
+  user: "app",
+  password: "secret",
+  database: "mydb",
+  ssl: { ca: fs.readFileSync("./server-ca.pem") },
+});
+```
+
+On a trusted network — a local development container — `allowPublicKeyRetrieval: true` accepts the server's key without TLS.
+
 ### View reads skip unused joins {#view-join-pruning}
 
 A read of a managed view skips the `left` joins it does not need — MySQL never removes an unused outer join on its own, so a view's `COUNT(*)` otherwise probes every joined table per row. See [Unused joins are skipped](/views/querying-views#performance-unused-joins-are-skipped) for the rules; opt out with `new MysqlAdapter(driver, { viewJoinPruning: false })` or `createAdapter(uri, { viewJoinPruning: false })`.
