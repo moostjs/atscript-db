@@ -52,6 +52,17 @@ describe("[postgres] relational predicates", () => {
     expect(last().params).toEqual(["before", "t1", "t2", "open", 3, 5]);
   });
 
+  // WHY: an untyped parameter takes the column's type, so a number past an
+  // INTEGER column's range was an error where the same filter on the table compares.
+  it("a large integer is compared as BIGINT, whatever the related column is", async () => {
+    await t(fx.RfTicket).findMany({
+      filter: { issues: { $some: { id: { $lt: 99_999_999_999, $gt: 5 } } } },
+      controls: {},
+    });
+    expect(last().sql).toContain('"_rf1"."id" < CAST($1 AS BIGINT) AND "_rf1"."id" > $2');
+    expect(last().params).toEqual([99_999_999_999, 5]);
+  });
+
   it("from: the schema-qualified source is the outer qualifier", async () => {
     await t(fx.RfTicket).findMany({ filter: { issues: { $none: {} } }, controls: {} });
     expect(last().sql).toBe(

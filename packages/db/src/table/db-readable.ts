@@ -1746,6 +1746,17 @@ export class AtscriptDbReadable<
   }
 
   /**
+   * The refusals of {@link _findManyForRelation} for `query`, its nested
+   * `$with` levels included, without a read.
+   * @internal
+   */
+  public async _checkForRelation(query: Uniquery): Promise<void> {
+    this._ensureBuilt();
+    this._guardQuery(query);
+    await this._finishRead([], this._translateRead(query));
+  }
+
+  /**
    * Counts records matching the query.
    */
   public async count(query?: DbReadQuery<OwnProps, NavType>): Promise<number> {

@@ -83,7 +83,7 @@ interface WithRelationControlsDto {
 }
 
 interface WithFilterDto {
-    [*]: string | number | boolean | null | WithFilterDto | WithFilterDto[]
+    [*]: string | number | boolean | null | WithFilterDto | WithFilterDto[] | (string | number | boolean | null)[]
 }
 
 interface SortControlDto {

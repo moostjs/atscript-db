@@ -184,6 +184,12 @@ export const pgDialect: SqlDialect = {
   quoteTable(name: string) {
     return quoteTableName(name);
   },
+  // An untyped parameter takes the column's type: an integer past a smallint's
+  // range may be past the column's, which raises 22003 instead of comparing
+  relatedPlaceholder: (value) =>
+    typeof value === "bigint" || (Number.isInteger(value) && Math.abs(value as number) > 32_767)
+      ? "CAST(? AS BIGINT)"
+      : "?",
   // (a SELECT without columns: DEFAULT VALUES inserts one row only)
   insertDefaults(rows: number) {
     return `SELECT FROM generate_series(1, ${rows})`;

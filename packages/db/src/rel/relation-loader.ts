@@ -43,6 +43,8 @@ interface TResolvedTable {
       pick?: (rows: Array<Record<string, unknown>>) => Array<Record<string, unknown>>;
     },
   ): Promise<Array<Record<string, unknown>>>;
+  /** `AtscriptDbReadable._checkForRelation` — absent on a custom resolver's tables. */
+  _checkForRelation?(query: Uniquery): Promise<void>;
   primaryKeys: readonly string[];
   relations: ReadonlyMap<string, TDbRelation>;
   foreignKeys: ReadonlyMap<string, TDbForeignKey>;
@@ -72,11 +74,9 @@ export async function loadRelationsImpl(
   withRelations: WithRelation[],
   host: TRelationLoaderHost,
 ): Promise<void> {
-  if (rows.length === 0 || withRelations.length === 0) {
-    return;
-  }
+  if (withRelations.length === 0) return;
 
-  if (host.adapter.supportsNativeRelations()) {
+  if (rows.length > 0 && host.adapter.supportsNativeRelations()) {
     return host.adapter.loadRelations(
       rows,
       withRelations,
@@ -92,16 +92,16 @@ export async function loadRelationsImpl(
 /**
  * The generic loader: reads each planned entry of one `$with` level with the
  * target's `_findManyForRelation` (guard, stable sort, per-parent paging) and
- * attaches the related rows. The target read plans its own nested level.
+ * attaches the related rows. The target read plans its own nested level. An
+ * entry with nothing to read (no `rows`, no key) is still checked
+ * ({@link checkRelated}): whether a query is refused never depends on the data.
  */
 export async function loadPlannedRelations(
   rows: Array<Record<string, unknown>>,
   plan: readonly TWithPlanEntry[],
   host: TRelationLoaderHost,
 ): Promise<void> {
-  if (rows.length === 0 || plan.length === 0) {
-    return;
-  }
+  if (plan.length === 0) return;
   // A transaction is one connection: its statements run one after another.
   const inTransaction = host.adapter.inTransactionScope();
   const tasks: Array<Promise<void>> = [];
@@ -275,7 +275,9 @@ async function loadViaRelation(
     fields.junctionTargetFields,
     fields.targetPKFields,
   );
+  const controls = ensureSelectIncludesFields(relQuery.controls, fields.targetPKFields, relName);
   if (!targetFilter) {
+    await checkRelated(targetTable, relQuery.filter, controls);
     for (const row of rows) {
       row[relName] = relation.isArray ? [] : null;
     }
@@ -304,7 +306,6 @@ async function loadViaRelation(
   };
 
   const filter = relQuery.filter ? { $and: [targetFilter, relQuery.filter] } : targetFilter;
-  const controls = ensureSelectIncludesFields(relQuery.controls, fields.targetPKFields, relName);
   await readRelated(targetTable, { filter, controls }, { pick });
 
   for (const row of rows) {
@@ -370,11 +371,12 @@ async function readRelatedByKeys(
 ): Promise<Array<Record<string, unknown>>> {
   const { relName, localFields, targetFields, targetTable, relQuery } = opts;
   const keyFilter = matchAnyFilter(rows, localFields, targetFields);
+  const controls = ensureSelectIncludesFields(relQuery.controls, targetFields, relName);
   if (!keyFilter) {
+    await checkRelated(targetTable, relQuery.filter, controls);
     return [];
   }
   const filter = relQuery.filter ? { $and: [keyFilter, relQuery.filter] } : keyFilter;
-  const controls = ensureSelectIncludesFields(relQuery.controls, targetFields, relName);
   return readRelated(
     targetTable,
     { filter, controls },
@@ -411,6 +413,15 @@ async function readRelated(
     rows = slicePerGroup(rows, (row) => compositeKey(partitionBy, row), page);
   }
   return pick ? pick(rows) : rows;
+}
+
+/** Refuses what {@link readRelated} would refuse, nested `$with` levels included, without reading. */
+async function checkRelated(
+  table: TResolvedTable,
+  filter: FilterExpr | undefined,
+  controls: Record<string, unknown> | undefined,
+): Promise<void> {
+  await table._checkForRelation?.({ filter: filter ?? {}, controls });
 }
 
 /** `$skip` / `$limit` controls of a page (only the ones set). */

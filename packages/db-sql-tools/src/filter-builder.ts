@@ -31,7 +31,8 @@ export interface TFilterVisitorOptions {
    * The placeholder of one comparison operand (`$eq` … `$lte`, each `$in` /
    * `$nin` item) on `field` (`CAST(? AS BIGINT)` on PostgreSQL's narrow
    * integer columns); default `?`, one param either way.
-   * Relational-predicate subqueries (another table's columns) keep `?`.
+   * Relational-predicate subqueries (another table's columns) use
+   * `SqlDialect.relatedPlaceholder`.
    */
   placeholder?: (field: string, value: unknown) => string;
   /**
@@ -237,6 +238,7 @@ function renderRelation(
   aliasSeq: TRelationAliasSeq,
 ): TSqlFragment {
   const q = (name: string) => dialect.quoteIdentifier(name);
+  const { relatedPlaceholder } = dialect;
   const nextAlias = () => q(`_rf${++aliasSeq.n}`);
   const conditions: string[] = [];
   const params: unknown[] = [];
@@ -248,6 +250,7 @@ function renderRelation(
       columnRef: (field) => `${alias}.${q(field)}`,
       qualifier: alias,
       aliasSeq,
+      placeholder: relatedPlaceholder && ((_field, value) => relatedPlaceholder(value)),
     });
     const fragment = walkFilter(filter, visitor);
     if (fragment) {

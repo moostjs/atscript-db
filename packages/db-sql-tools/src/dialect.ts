@@ -214,6 +214,13 @@ export interface SqlDialect {
    * `"schema"."table" AS "table"`. SQLite ignores `@db.schema`.
    */
   schemaQualified?: boolean;
+  /**
+   * The placeholder of a comparison operand on a RELATED table's column in a
+   * relational predicate, where the column's type is not known (`CAST(? AS
+   * BIGINT)` for a large integer on PostgreSQL); one param either way.
+   * Omitted: `?`.
+   */
+  relatedPlaceholder?: (value: unknown) => string;
   /** Returns a parameter placeholder for the given 1-based index. When absent, '?' is used. */
   paramPlaceholder?: (index: number) => string;
 }
