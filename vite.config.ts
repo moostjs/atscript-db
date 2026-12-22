@@ -33,6 +33,11 @@ export default defineConfig({
       "no-unnecessary-boolean-literal-compare": "off",
       "no-misused-spread": "off",
       "no-shadow": "off",
+      // `void x` marks a value read only for its type, or to run a getter
+      "no-meaningless-void-operator": "off",
+      // ~300 findings: an adapter double or an enum of a driver is no hazard here
+      "no-unsafe-class-instance-assignment": "off",
+      "no-unsafe-enum-assignment": "off",
     },
   },
 });

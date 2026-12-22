@@ -59,7 +59,7 @@ export function assertNoValueHelpActions(ctor: Function): void {
   if (checkedValueHelp.has(ctor)) return;
   const mate = getAtscriptDbMate();
   const found = new Set<string>();
-  for (let proto = ctor.prototype; proto && proto !== Object.prototype; ) {
+  for (let proto = ctor.prototype; proto && proto !== Object.prototype;) {
     for (const entry of mate.read(proto.constructor)?.atscript_db_actions ?? []) {
       found.add(entry.name);
     }

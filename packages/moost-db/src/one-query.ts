@@ -24,7 +24,7 @@ export function splitOneQuery(url: string): TOneQuery {
   // The grammar's own segments from `at` on, kept while they stay the ones a split at `at` gives
   let ahead: string[] | undefined;
   let next = 0;
-  for (let at = query < 0 ? url.length : query + 1; at < url.length; ) {
+  for (let at = query < 0 ? url.length : query + 1; at < url.length;) {
     const amp = url.indexOf("&", at);
     let part = url.slice(at, amp < 0 ? url.length : amp);
     const control = CONTROL_START.test(part);

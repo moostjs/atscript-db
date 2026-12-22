@@ -349,7 +349,7 @@ const result = await users.replaceOne({
 
 - **`updateOne`** — sends only the fields you want to change (partial)
 - **`replaceOne`** — replaces the entire record with new data (full)
-  :::
+:::
 
 `replaceOne` also supports `$cas` on [versioned tables](/api/versioning) — same semantics as `updateOne`.
 

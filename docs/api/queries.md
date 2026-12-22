@@ -10,12 +10,8 @@ Every query in Atscript's DB layer follows the same shape: a **filter** that sel
 
 ```typescript
 const results = await table.findMany({
-  filter: {
-    /* which records */
-  },
-  controls: {
-    /* how to return them */
-  },
+  filter: {/* which records */},
+  controls: {/* how to return them */},
 });
 ```
 

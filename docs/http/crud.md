@@ -323,7 +323,7 @@ A row whose key has a database-generated part the adapter cannot report answers 
 - **Single-item array** `[{...}]` — treated as a batch insert, returns `insertedCount` / `insertedIds`
 - **Large batches** (100+ items) — supported; the entire batch runs in a single transaction
 - **Partial failure** — if any item fails validation or violates a constraint, the entire batch is rolled back
-  :::
+:::
 
 #### Skip conflicting rows: `?$onConflict=ignore` {#post-insert-ignore}
 

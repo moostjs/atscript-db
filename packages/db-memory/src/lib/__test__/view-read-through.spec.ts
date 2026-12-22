@@ -174,7 +174,7 @@ describe("memory — a read-through view never returns an entry-only column", ()
     cards().findMany({ filter: {}, controls: { ...byId, $select: select } } as never);
 
   it("an exclusion keeps to the view's other fields", async () => {
-    expect(await read({ title: 0 })).toEqual(CARDS.map(({ title: _, ...row }) => row));
+    expect(await read({ title: 0 })).toEqual(CARDS.map(({ title: _title, ...row }) => row));
     expect(
       await cards().findOne({ filter: { id: 4 }, controls: { $select: { priority: 0 } } } as never),
     ).toEqual({ id: 4, title: "d", style: { color: "red", size: "L" } });
@@ -182,7 +182,7 @@ describe("memory — a read-through view never returns an entry-only column", ()
       filter: {},
       controls: { ...byId, $select: { priority: 0 } },
     } as never);
-    expect(page.data).toEqual(CARDS.map(({ priority: _, ...row }) => row));
+    expect(page.data).toEqual(CARDS.map(({ priority: _priority, ...row }) => row));
   });
 
   it("an empty $select (object or array) reads the view's fields, as none does", async () => {

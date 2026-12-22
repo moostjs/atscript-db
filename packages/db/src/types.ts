@@ -1635,9 +1635,8 @@ type TDbNavOps<Target> =
 /** A field of a full row: the column value; a navigation property takes its table's insert payload. */
 type TDbRowValue<D, K extends keyof D, Nav> =
   TDbNavKey<K, Nav> extends true
-    ?
-        | TDbNestedRows<NonNullable<Nav[K & keyof Nav]>>
-        | Extract<TDbWriteValue<D[K]>, null | undefined>
+    ? | TDbNestedRows<NonNullable<Nav[K & keyof Nav]>>
+      | Extract<TDbWriteValue<D[K]>, null | undefined>
     : TDbWriteValue<D[K]>;
 
 /**

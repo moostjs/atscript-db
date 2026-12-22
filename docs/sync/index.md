@@ -55,12 +55,12 @@ The lock row is written only by conditional statements: an instance refreshes or
 A background heartbeat keeps the lock alive while sync runs, so long-running migrations don't lose their lock to TTL expiry. If a process crashes, the lock expires naturally and the next instance picks up.
 
 ::: info Lock knobs (programmatic only)
-| Parameter | Default | When to change |
+| Parameter        | Default     | When to change                                                                 |
 | ---------------- | ----------- | ------------------------------------------------------------------------------ |
-| `lockTtlMs` | `30000` | Increase only if you expect heartbeat misses (very slow DB). 30s is plenty. |
-| `waitTimeoutMs` | `60000` | Increase for large schemas or slow DBs where the first pod's sync takes long. |
-| `pollIntervalMs` | `500` | Lower for faster startup races; higher to reduce DB load on the control table. |
-| `podId` | random UUID | Set explicitly to make logs identifiable across restarts. |
+| `lockTtlMs`      | `30000`     | Increase only if you expect heartbeat misses (very slow DB). 30s is plenty.    |
+| `waitTimeoutMs`  | `60000`     | Increase for large schemas or slow DBs where the first pod's sync takes long.  |
+| `pollIntervalMs` | `500`       | Lower for faster startup races; higher to reduce DB load on the control table. |
+| `podId`          | random UUID | Set explicitly to make logs identifiable across restarts.                      |
 
 See the [programmatic API](./programmatic) for usage.
 :::

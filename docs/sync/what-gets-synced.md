@@ -501,7 +501,7 @@ Atscript never auto-rolls-back, so a column you remove in code is removed from t
 
 1. **Stop reading/writing the column** — deploy the application change first, leaving the column in the schema (no `.as` change yet).
 2. **Drop the column** — remove the field from the `.as` file and run sync. Use `--safe` in production to require manual approval; pair with `--dry-run` to preview.
-   :::
+:::
 
 ::: tip Recipe: changing an FK target
 

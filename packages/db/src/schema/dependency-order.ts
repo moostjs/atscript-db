@@ -95,7 +95,7 @@ export function topoOrder(nodes: Iterable<string>, edges: Iterable<TDependencyEd
 export function reachable(seeds: Iterable<string>, edges: Iterable<TDependencyEdge>): Set<string> {
   const out = new Set(seeds);
   const edgeList = [...edges];
-  for (let grew = out.size > 0; grew; ) {
+  for (let grew = out.size > 0; grew;) {
     grew = false;
     for (const [from, to] of edgeList) {
       if (out.has(to) && !out.has(from)) {

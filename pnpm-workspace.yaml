@@ -16,21 +16,20 @@ catalog:
   sqlite-vec: ^0.1.9
   typescript: ^5
   unplugin-atscript: ^0.2.48
-  vite: npm:@voidzero-dev/vite-plus-core@0.1.12
-  vite-plus: latest
-  vitest: npm:@voidzero-dev/vite-plus-test@latest
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
+  vite-plus: 1.11.1
 
 catalogMode: prefer
 overrides:
-  vite: "catalog:"
-  vitest: "catalog:"
+  "@atscript/db": workspace:*
+  vite@*: "catalog:"
+  # docs: vitepress 2 needs real vite 7; the patched line
+  "vitepress>vite": ^7.3.7
 peerDependencyRules:
   allowAny:
     - vite
-    - vitest
   allowedVersions:
     vite: "*"
-    vitest: "*"
   ignoreMissing:
     - "@prostojs/logger"
     - "@prostojs/router"

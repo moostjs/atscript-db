@@ -26,9 +26,6 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "better-sqlite3"
-    ],
-    "overrides": {
-      "@atscript/db": "workspace:*"
-    }
+    ]
   }
 }

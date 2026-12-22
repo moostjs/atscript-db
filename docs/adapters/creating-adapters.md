@@ -96,7 +96,7 @@ Use `this._resolveInsertedId(data, dbGeneratedId, generated?)` in your insert me
 - it returns the primary-key object keyed by logical field names, each part in read form (your `formatValue` `fromStorage` applied);
 - each part comes from `data`, else from `generated` — the server-assigned column values you know exactly for that row (a `RETURNING` row), by physical column name;
 - a part found in neither yields `undefined` for the whole id; `dbGeneratedId` is never used for a composite key.
-  :::
+:::
 
 ### Read
 

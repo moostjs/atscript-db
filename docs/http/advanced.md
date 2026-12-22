@@ -460,7 +460,7 @@ Each label is the `YYYY-MM-DD` local date the period starts on — for `hour` th
 - `$having` keys must be aggregate aliases or `$groupBy` fields — `$having=region>1` on a non-grouped column returns `400` with `$having key "region" must be an aggregate alias or a $groupBy field`
 - Grouped keys of a flattened nested object come back nested — `$groupBy=stats.views` returns `{ "stats": { "views": 10 }, "cnt": 2 }` on every adapter
 - `$count` on an aggregate query returns `[{ "count": N }]` where `N` is the number of groups that survive `$having` — `$groupBy=category&$select=category,sum(amount):total&$having=total>200&$count` counts the categories over 200
-  :::
+:::
 
 ## Nested Writes via HTTP {#nested-writes}
 

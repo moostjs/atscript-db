@@ -575,7 +575,7 @@ export class TableMetadata {
   isNullable(path: string): boolean {
     const presence = this.presence(path);
     if (presence !== undefined) return presence !== "required";
-    for (let p = path; ; ) {
+    for (let p = path; ;) {
       if (this.flatMap.get(p)?.optional === true) return true;
       const dot = p.lastIndexOf(".");
       if (dot === -1) return false;

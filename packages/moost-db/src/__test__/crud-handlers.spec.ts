@@ -16,7 +16,7 @@ import { DB_CRUD_HANDLERS, VALUE_HELP_CRUD_HANDLERS } from "../index";
 function routedMethods(ctor: Function): Set<string> {
   const out = new Set<string>();
   const mate = getMoostMate();
-  for (let proto = ctor.prototype; proto && proto !== Object.prototype; ) {
+  for (let proto = ctor.prototype; proto && proto !== Object.prototype;) {
     for (const name of Object.getOwnPropertyNames(proto)) {
       if (name === "constructor") continue;
       if ((mate.read(proto, name) as { handlers?: unknown[] } | undefined)?.handlers?.length) {
