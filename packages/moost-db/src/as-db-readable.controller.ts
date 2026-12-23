@@ -2014,8 +2014,9 @@ export class AsDbReadableController<
 
   /**
    * The shared projection step of `/query`, `/pages`, `/geo` and `/one`:
-   * adds the currency / unit field of each selected quantity, as if the client
-   * had named it and before everything that narrows the read, plans the bound
+   * adds the currency / unit field of each selected quantity and the version
+   * field, as if the client had named them and before everything that narrows
+   * the read, plans the bound
    * view's host fields out of the wire `$select` (core `planHostSelect` under
    * {@link fieldVisibility}: host fields removed, the
    * requested ones' inputs added), runs {@link transformProjection} on the
@@ -2030,7 +2031,9 @@ export class AsDbReadableController<
     sealed: TSealedControls;
     finish: () => TProjectedRead;
   }> {
-    const raw = this.widenQuantityRefProjection(controls.$select as UniqueryControls["$select"]);
+    const raw = this._widenVersionProjection(
+      this.widenQuantityRefProjection(controls.$select as UniqueryControls["$select"]),
+    );
     let plan =
       this._hostFields.size > 0
         ? planHostRead(this._hostSource, raw, this.fieldVisibility.isVisible)
@@ -2215,6 +2218,27 @@ export class AsDbReadableController<
 
     // Exclusion form: don't silently override an explicit exclusion of a ref dimension.
     return projection as UniqueryControls["$select"];
+  }
+
+  /**
+   * Adds the `@db.column.version` field to an inclusion: a row that is saved
+   * back without it is not checked for conflicts. Not a field the controller
+   * hides ({@link hasField}); an exclusion that names it is followed.
+   */
+  private _widenVersionProjection(
+    projection: UniqueryControls["$select"] | undefined,
+  ): UniqueryControls["$select"] | undefined {
+    const version = this.readable.versionColumn;
+    const shape = selectShape(projection);
+    if (version === undefined || shape.kind === "all") return projection;
+    const named = shape.kind === "list" ? shape.items : shape.included;
+    // (an empty map or an exclusion reads every field it does not name)
+    if (shape.kind === "map" && (named.length === 0 || shape.excluded.length > 0))
+      return projection;
+    if (named.includes(version) || !this.fieldVisibility.isVisible(version)) return projection;
+    return (
+      shape.kind === "list" ? [...named, version] : { ...shape.map, [version]: 1 }
+    ) as UniqueryControls["$select"];
   }
 
   /** Normalize a post-`widenPreferredIdProjection` $select into `string[] | null` (`null` = all fields). */

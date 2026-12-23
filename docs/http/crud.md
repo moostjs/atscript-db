@@ -26,6 +26,10 @@ Every row-returning read endpoint (`/query`, `/pages`, `/one`, `/one/:id`, inclu
 
 `preferredId` defaults to `primaryKeys`. Declare `@db.table.preferredId.uniqueIndex(name?)` to use a specific `@db.index.unique` group as the preferred identifier — see [Actions — Preferred row identifier](./actions#preferred-id). The widening happens AFTER any `transformProjection()` override resolves; preferred-id fields cannot be suppressed via projection. Hide identifiers at the network/authz layer instead.
 
+On a [versioned table](/api/versioning) the rows also carry the version field (`versionColumn` in `/meta`), so a row read with `$select=id,name` can be [saved with a conflict check](#occ-over-http). An exclusion that names it (`$select=-version`) is followed. It is added before `transformProjection()` runs and not at all when `hasField()` hides it. Both additions apply to the rows of the request itself: a `$with` entry returns what its own `$select` names, and so do table calls in code.
+
+Reading the version does not oblige you to send it: a `PATCH` of `{ id, score }` without it is [not checked](#occ-over-http). A row sent back whole includes the version, so it is checked and bumps, also when only [version-exempt](/api/versioning#version-exempt) fields changed; without reading the row again, the next save of the same copy is a `409`. For a background update send the key and the changed fields only.
+
 ### GET /query {#get-query}
 
 Returns an array of records. Supports filtering, sorting, pagination, projection, relation loading, and search.

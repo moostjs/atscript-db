@@ -63,6 +63,50 @@ describe.each([
     expect((err as HttpError).body.statusCode).toBe(409);
   });
 
+  it("a row read with $select carries the version; what is saved decides whether it is checked", async () => {
+    const { controller, table, version } = await setup();
+    const read = async (query: string) => ((await controller.query(query)) as any[])[0];
+    expect(await read("?$select=score&id=1")).toEqual({ id: 1, score: 0, version: 0 });
+    expect(((await controller.pages("?$select=score&id=1")) as any).data[0].version).toBe(0);
+    expect(await controller.getOne("1", "?$select=score")).toEqual({ id: 1, score: 0, version: 0 });
+    // an exclusion that names it is followed, a mixed map stays a 400
+    expect(await read("?$select=-version,-title,-status&id=1")).toEqual({ id: 1, score: 0 });
+    // table calls select what they name
+    expect(await table.findOne({ filter: { id: 1 }, controls: { $select: ["score"] } })).toEqual({
+      score: 0,
+    });
+    // somebody else edits the row: the background update still goes through, unchecked
+    await controller.update({ id: 1, title: "x" });
+    expect(((await controller.update({ id: 1, score: 5 })) as any).matchedCount).toBe(1);
+    expect(await version(1)).toBe(1);
+    // the row as it was read is checked
+    await expect(controller.update({ id: 1, score: 6, version: 0 })).rejects.toMatchObject({
+      body: { statusCode: 409 },
+    });
+  });
+
+  it("a version the caller may not see is not added, a mixed $select stays refused", async () => {
+    const { table } = await setup();
+    class Hidden extends AsDbController {
+      protected override hasField(path: string): boolean {
+        return path !== "version" && super.hasField(path);
+      }
+    }
+    const hidden = new Hidden(createMockApp(), table as any);
+    expect(((await hidden.query("?$select=score&id=1")) as any[])[0]).toEqual({ id: 1, score: 0 });
+    class Dropped extends AsDbController {
+      protected override transformProjection(projection?: any): any {
+        return projection?.filter((field: string) => field !== "version");
+      }
+    }
+    const dropped = new Dropped(createMockApp(), table as any);
+    expect(((await dropped.query("?$select=score&id=1")) as any[])[0]).toEqual({ id: 1, score: 0 });
+    const plain = new AsDbController(createMockApp(), table as any);
+    expect(await plain.query("?$select=score,-version")).toMatchObject({
+      body: { statusCode: 400 },
+    });
+  });
+
   it("PATCH {id, title} bumps", async () => {
     const { controller, version } = await setup();
     await controller.update({ id: 1, title: "x" });

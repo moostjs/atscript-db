@@ -160,7 +160,7 @@ No DB connection or import-order dance — see [testing.md](testing.md).
 
 ## Read-response baseline
 
-Every row-returning read endpoint (`/query`, `/pages`, `/one`, `/one/:id`, including `$search` and vector-search paths) silently unions the table's `preferredId` field set into the projection BEFORE the readable is called. Rows always carry the preferred-id fields regardless of `$select`.
+Every row-returning read endpoint (`/query`, `/pages`, `/one`, `/one/:id`, including `$search` and vector-search paths) silently unions the table's `preferredId` field set into the projection BEFORE the readable is called. Rows always carry the preferred-id fields regardless of `$select`. On a versioned table they also carry the version field (`versionColumn`): added to an inclusion BEFORE `transformProjection()`, not when `hasField()` hides it, an explicit `$select=-version` is followed. Root rows only (`$with` entries and table calls are literal). Reading it obliges to nothing: a PATCH that omits it stays unchecked, and exempt-only ones ([versioning.md](versioning.md)) don't bump.
 
 | `$select` shape                              | Behaviour                                                                                                                                          |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
