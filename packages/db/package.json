@@ -1,6 +1,6 @@
 {
   "name": "@atscript/db",
-  "version": "0.1.240",
+  "version": "0.1.241",
   "description": "Database adapter utilities for atscript.",
   "keywords": [
     "atscript",
