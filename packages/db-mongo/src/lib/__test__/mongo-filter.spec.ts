@@ -95,7 +95,9 @@ describe("buildMongoFilter — field operands (view predicates, since 0.1.137)",
   it("AND-guards every comparison so a null / missing operand never matches", () => {
     for (const op of ["$eq", "$ne", "$gt", "$gte", "$lt", "$lte"]) {
       expect(
-        buildMongoFilter({ qty: { [op]: { $field: "cap" } } } as any, { fieldOperands: true }),
+        buildMongoFilter({ qty: { [op]: { $field: "cap" } } } as any, {
+          fieldOperands: (path: string) => `$${path}`,
+        }),
         op,
       ).toEqual(guard(op));
     }
@@ -104,7 +106,7 @@ describe("buildMongoFilter — field operands (view predicates, since 0.1.137)",
   it("leaves literal comparisons and request filters as they were", () => {
     expect(
       buildMongoFilter({ qty: { $gt: 1 }, cap: { $ne: { $field: "qty" } } } as any, {
-        fieldOperands: true,
+        fieldOperands: (path: string) => `$${path}`,
       }),
     ).toEqual({
       $and: [

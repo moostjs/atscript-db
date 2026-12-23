@@ -654,8 +654,9 @@ export abstract class FieldMappingStrategy {
     rowOrder: readonly ResolvedRowOrderKey[] | undefined,
     select: AggregateControls["$select"],
   ): TUniquComputed {
-    // The columns a single-field aggregate reads, with their descriptors (an
-    // adapter whose engine cannot aggregate a type directly needs the type).
+    // The columns a single-field aggregate or a calendar bucket reads, with their
+    // descriptors (an adapter whose engine cannot aggregate a type directly
+    // needs the type).
     const sources = new Map<string, TDbFieldMeta>();
     // The conditions of row-level expression aggregates, by alias (translated like the filter).
     const exprWheres = new Map<string, FilterExpr>();
@@ -664,7 +665,8 @@ export abstract class FieldMappingStrategy {
         exprWheres.set(item.$as, names.condition(item.$where as FilterExpr));
       }
       // (a field list is `countDistinct`'s only)
-      if (!isAggregateExpr(item) || typeof item.$field !== "string") continue;
+      if (!isAggregateExpr(item) && !isBucketExpr(item)) continue;
+      if (typeof item.$field !== "string") continue;
       const fd = names.fdOf(item.$field);
       if (fd) sources.set(names.column(item.$field), fd);
     }

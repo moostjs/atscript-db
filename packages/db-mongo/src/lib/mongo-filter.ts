@@ -111,16 +111,19 @@ function isFieldOperand(value: unknown): value is { $field: string } {
 
 /**
  * {@link mongoVisitor} plus field-to-field comparisons (`{ $field }` operands →
- * `$expr`), null-guarded like SQL ({@link fieldCompareExpr}).
+ * `$expr`), null-guarded like SQL ({@link fieldCompareExpr}). `operand` renders
+ * a field of such a comparison.
  */
-const fieldOperandVisitor: FilterVisitor<Filter<any>> = {
-  ...mongoVisitor,
-  comparison(field, op, value) {
-    return isFieldOperand(value)
-      ? { $expr: fieldCompareExpr(op, `$${field}`, `$${value.$field}`) }
-      : mongoVisitor.comparison(field, op, value);
-  },
-};
+function fieldOperandVisitor(operand: (path: string) => unknown): FilterVisitor<Filter<any>> {
+  return {
+    ...mongoVisitor,
+    comparison(field, op, value) {
+      return isFieldOperand(value)
+        ? { $expr: fieldCompareExpr(op, operand(field), operand(value.$field)) }
+        : mongoVisitor.comparison(field, op, value);
+    },
+  };
+}
 
 /**
  * Translates a generic {@link FilterExpr} into a MongoDB-compatible
@@ -129,8 +132,8 @@ const fieldOperandVisitor: FilterVisitor<Filter<any>> = {
  * MongoDB's query language is nearly identical to the `FilterExpr` structure,
  * so this is largely a structural pass-through via the `walkFilter` visitor.
  * `fieldOperands` (view predicates only — `translateQueryTree` output) turns
- * `{ $field: path }` operands into field-to-field `$expr` comparisons; a
- * request filter never gets that reading.
+ * `{ $field: path }` operands into field-to-field `$expr` comparisons, each
+ * field rendered by it; a request filter never gets that reading.
  *
  * Predicate-free filters only: a relational predicate (`$some` / `$none`)
  * throws `REL_FILTER_NOT_SUPPORTED` — render those with
@@ -139,15 +142,15 @@ const fieldOperandVisitor: FilterVisitor<Filter<any>> = {
 export function buildMongoFilter(
   filter: FilterExpr,
   {
-    fieldOperands = false,
+    fieldOperands,
     collation,
-  }: { fieldOperands?: boolean; collation?: TMongoFieldCollation } = {},
+  }: { fieldOperands?: (path: string) => unknown; collation?: TMongoFieldCollation } = {},
 ): Filter<any> {
   if (!filter || Object.keys(filter).length === 0) {
     return {};
   }
   const visitor = fieldOperands
-    ? fieldOperandVisitor
+    ? fieldOperandVisitor(fieldOperands)
     : collation
       ? collatedVisitor(collation)
       : mongoVisitor;
