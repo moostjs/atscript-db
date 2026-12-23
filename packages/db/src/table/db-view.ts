@@ -13,7 +13,7 @@ import type {
 } from "@atscript/typescript/utils";
 
 import type { BaseDbAdapter } from "../base-adapter";
-import type { NullableOptional, TIdentification, TIdResolveOptions } from "../types";
+import type { NullableOptional, TDbCollation, TIdentification, TIdResolveOptions } from "../types";
 import { AtscriptDbReadable } from "./db-readable";
 import {
   computeOf,
@@ -37,6 +37,7 @@ import {
   viewSourceOf,
   type TViewPick,
   type TViewSource,
+  viewColumnSource,
 } from "./view-source";
 import type { AtscriptDbTable } from "./db-table";
 import {
@@ -519,6 +520,19 @@ export class AtscriptDbView<
   getViewColumnMappings(): TViewColumnMapping[] {
     this._columnMappings ??= this._buildColumnMappings();
     return this._columnMappings;
+  }
+
+  /**
+   * The `@db.column.collate` view field `path` compares with: its own, else
+   * that of the table field whose values it holds (a plain column, a `min` /
+   * `max`), followed through views over views. SQL views carry it by
+   * themselves; for an adapter whose engine does not.
+   */
+  fieldCollate(path: string): TDbCollation | undefined {
+    const metadata =
+      sourceFieldMetadata(this._type, path)?.get("db.column.collate") ??
+      viewColumnSource(this._type, path)?.node.metadata.get("db.column.collate");
+    return metadata as TDbCollation | undefined;
   }
 
   /**

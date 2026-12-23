@@ -314,7 +314,7 @@ address: {
 
 A read whose `$sort` carries a [NULL placement](/api/queries#nulls) runs as an aggregation pipeline instead of `find()`: a computed null flag per placed key, then `$sort`, then the flags are removed (`allowDiskUse` is set). The sort cannot use an index; a `$limit` keeps it a top-k sort. Reads without `$nulls`, or whose entries were dropped (required fields), still use `find()`.
 
-[Grouped queries](/api/aggregation) compile to a `$group` pipeline. A `null` and a missing grouped value form one `null` group, as on the SQL adapters. `sum` over a group with no non-null value is `null` here too.
+[Grouped queries](/api/aggregation) compile to a `$group` pipeline. A `null` and a missing grouped value form one `null` group, as on the SQL adapters. `sum` over a group with no non-null value is `null` here too. The filter compares `@db.column.collate` fields one by one; what that supports is under [Collation](#relational-predicate-collation).
 
 [Calendar buckets](/api/calendar-buckets) use `$dateToString`, `$dateToParts` and `$dateFromParts`. Zones come from the server's bundled time zone database; a zone it does not know fails with `BUCKET_TZ_UNAVAILABLE` (HTTP 501) — upgrade the server to get newer zone data.
 
@@ -384,10 +384,20 @@ Inside [`withTransaction`](/api/transactions#adapter-behavior) (replica set or m
 
 ### Collation {#relational-predicate-collation}
 
-A plain read on a table with `@db.column.collate` fields passes a query-level `collation` when its filter touches one of them. A text, vector or geo search passes the same one, so its filter, `$sort` and count compare like the read without the search. A pipeline with predicates can't do that: one collation would govern every `$lookup` as well, joining `'T1'` to `'t1'` and making the related table's byte-wise fields case-insensitive. So these pipelines run **without** a collation, and each table's `'nocase'` fields — the queried table's and every related table's — are compared case-insensitively on their own: `$eq`, `$ne`, `$in` and `$nin` on a string become an exact, case-insensitive regular-expression match. Join keys and the other fields compare byte-wise.
+A plain read of a table with `@db.column.collate` fields passes a query-level `collation` when its filter touches one of them. A text, vector or geo search passes the same one, so its filter, `$sort` and count compare like the read without the search.
+
+Three kinds of read can't take one collation for the whole operation:
+
+- a read with [relational predicates](#relational-predicates): it would govern every `$lookup` as well, joining `'T1'` to `'t1'` and making the related table's byte-wise fields case-insensitive;
+- a [grouped query](#calendar-buckets): it would merge the groups `'red'` and `'Red'`, of byte-wise fields too;
+- a read of a [view](#views): MongoDB refuses to override a view's collation.
+
+These run **without** a collation, and each `'nocase'` field is compared case-insensitively on its own: `$eq`, `$ne`, `$in` and `$nin` on a string become an exact, case-insensitive regular-expression match. So a grouped total and a list with the same filter agree. The rule covers the related tables of a predicate, and in a grouped query also `$having`, a conditional aggregate's `$where`, and both levels of a two-level aggregate. Join keys, group keys and the other fields compare byte-wise.
+
+A view column compares by its own `@db.column.collate`, else by that of the table column it reads (a plain column, or a `min` / `max` over one).
 
 - These comparisons cannot use an index the way a collated plain read can, so put selective conditions on other fields.
-- A range (`$gt`, `$gte`, `$lt`, `$lte`) on a string of a `'nocase'` field, and any string comparison on a `'unicode'` field, can't be rendered this way. They throw `REL_FILTER_NOT_SUPPORTED` (HTTP 400) when the query holds a predicate. `$regex` and `$exists` are fine — `$regex` never follows a collation.
+- A range (`$gt`, `$gte`, `$lt`, `$lte`) on a string of a `'nocase'` field, and any string comparison on a `'unicode'` field, can't be rendered this way. They are refused with HTTP 400: `REL_FILTER_NOT_SUPPORTED` when the query holds a predicate, else `NOT_SUPPORTED`. `$regex` and `$exists` are fine — `$regex` never follows a collation.
 - `$sort` in such a query is byte-wise.
 - Writes without a predicate pass no collation at all, so their filter compares `'nocase'` fields byte-wise. A write with a predicate compares them like a read (see above).
 - A [`$with`](#native-relation-loading) sub-filter that holds a predicate follows these rules too. A `$with` sub-filter without one compares like a plain read of the related collection (see [Native Relation Loading](#native-relation-loading)).
@@ -818,6 +828,7 @@ Null semantics follow SQL:
 - **Divergence:** `not (…)` over a comparison with a null operand is **true** on MongoDB and UNKNOWN (row excluded) on SQL.
 - An inner join (the default) drops unmatched documents; a `'left'` join keeps them and its fields read back as `null`.
 - A view field whose source may be missing — a left-joined table, an optional field, a leaf inside a `@db.json` field — is projected as `{ $ifNull: [source, null] }`, so it reads back as `null`. Every other field stays a plain path, so a filter or sort on the view can still use the source collection's indexes.
+- A read of a view compares its `@db.column.collate` columns one by one; what that supports is under [Collation](#relational-predicate-collation). The view's own `@db.view.filter`, `@db.view.having` and join conditions compare exactly.
 - `matches` is not supported in join conditions; it still works in `@db.view.filter`, which is a regular `$match`.
 - `@db.view.filter` and `@db.view.having` use [query](../api/queries) semantics: `!=` also matches documents where the field is null or missing, `exists` means "holds a value" (a stored `null` counts as absent), `not exists` its negation, and `matches` accepts `/pattern/flags`.
 - A field-to-field comparison in `@db.view.filter` / `@db.view.having` (`` `Item.qty > Item.cap` ``, any of `=`, `!=`, `<`, `<=`, `>`, `>=`) is false when either field is null or missing, as on SQL and in join conditions.

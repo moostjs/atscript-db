@@ -457,7 +457,7 @@ export class MongoAdapter extends BaseDbAdapter {
         return !forCount && query.controls?.$skip ? undefined : row;
       }
       const stages = emptyGroupStages(query, row, forCount);
-      const probe = buildMatchedProbe(query, searchStage, this._predicateFilterOpts);
+      const probe = buildMatchedProbe(query, searchStage, this._perFieldOpts);
       // (the probe of a two-level aggregate runs the inner `$group`: `aggregateOptions`)
       const run = (pipeline: Document[]) =>
         wrapInvalidQuery(() =>
@@ -491,14 +491,14 @@ export class MongoAdapter extends BaseDbAdapter {
     };
 
     if (query.controls?.$count) {
-      const pipeline = buildCountPipeline(query, searchStage, this._predicateFilterOpts);
+      const pipeline = buildCountPipeline(query, searchStage, this._perFieldOpts);
       const result = await run(pipeline, "aggregate (count)");
       // An ungrouped aggregate over no rows is still one group (the row query's rule).
       return result.length > 0 ? result : [{ count: (await emptyGroup(true)) ? 1 : 0 }];
     }
     if (query.controls?.$limit === 0) return [];
 
-    const pipeline = buildAggregatePipeline(query, searchStage, this._predicateFilterOpts);
+    const pipeline = buildAggregatePipeline(query, searchStage, this._perFieldOpts);
     const rows = await run(pipeline, "aggregate");
     // An ungrouped aggregate over no rows is still one group (SQL's rule).
     const empty = rows.length === 0 ? await emptyGroup(false) : undefined;
@@ -769,19 +769,35 @@ export class MongoAdapter extends BaseDbAdapter {
     return this._collateFields?.get(field);
   }
 
-  /** Filter-rendering options of a pipeline with relational predicates on this table. */
-  private get _predicateFilterOpts(): TMongoFilterOptions {
+  /**
+   * Filter-rendering options of an operation that takes no operation-wide
+   * collation: each collated field is compared on its own.
+   */
+  private get _perFieldOpts(): TMongoFilterOptions {
     return { collation: collationOfAdapter(this) };
   }
 
   /**
+   * Whether a read of `query` compares collated fields one by one: beside a
+   * relational predicate the collation would govern the join keys and the
+   * related fields too, and the server refuses to override a view's.
+   */
+  private _comparesPerField(query: DbQuery): boolean {
+    return this._table?.isView || containsRelationFilter(query.filter);
+  }
+
+  /** Filter-rendering options of a read, the counterpart of {@link _readOpts}. */
+  private _filterOpts(query: DbQuery): TMongoFilterOptions {
+    return this._comparesPerField(query) ? this._perFieldOpts : {};
+  }
+
+  /**
    * Operation options of a read, plain or beside a text, vector or geo search:
-   * the request collation for a predicate-free filter
-   * ({@link _getCollationOpts}); none with relational predicates — those
-   * pipelines render collation per field ({@link _predicateFilterOpts}).
+   * the collation its filter needs ({@link _getCollationOpts}) — none where the
+   * filter compares per field ({@link _filterOpts}).
    */
   private _readOpts(query: DbQuery): Record<string, unknown> {
-    return containsRelationFilter(query.filter)
+    return this._comparesPerField(query)
       ? this._getSessionOpts()
       : { ...this._getCollationOpts(query), ...this._getSessionOpts() };
   }
@@ -1255,13 +1271,15 @@ export class MongoAdapter extends BaseDbAdapter {
       }
     }
 
+    const view = this._table.isView ? (this._table as unknown as AtscriptDbView) : undefined;
     for (const fd of this._table.fieldDescriptors) {
       // Non-binary collations for query-time collation injection — keyed by
       // the logical path too: request insights name logical fields.
-      if (fd.collate && fd.collate !== "binary") {
+      const collate = view ? view.fieldCollate(fd.path) : fd.collate;
+      if (collate && collate !== "binary") {
         this._collateFields ??= new Map();
-        this._collateFields.set(fd.path, fd.collate);
-        this._collateFields.set(fd.physicalName, fd.collate);
+        this._collateFields.set(fd.path, collate);
+        this._collateFields.set(fd.physicalName, collate);
       }
       // @db.default.increment → auto-increment on insert (optional start value)
       const def = fd.defaultValue;
@@ -1447,7 +1465,7 @@ export class MongoAdapter extends BaseDbAdapter {
       return { data, count };
     }
     const pipeline: Document[] = [
-      ...mongoFilterStages(query.filter, this._predicateFilterOpts),
+      ...mongoFilterStages(query.filter, this._filterOpts(query)),
       { $facet: { data: pageStages(query.controls), meta: [{ $count: "count" }] } },
     ];
 
@@ -1523,12 +1541,12 @@ export class MongoAdapter extends BaseDbAdapter {
    * The id-resolving pipeline of a write filter holding relational
    * predicates: the matching `_id`s (in the active transaction's session,
    * if any), each table's `'nocase'` fields compared like on reads
-   * ({@link _predicateFilterOpts}). `pre` is the predicate-free part, which
+   * ({@link _perFieldOpts}). `pre` is the predicate-free part, which
    * every `_id`-based write re-checks — so a document that stopped matching
    * it in between is not written.
    */
   private _predicateWritePlan(filter: FilterExpr): { pipeline: Document[]; pre?: Filter<any> } {
-    const plan = buildMongoQuery(filter, this._predicateFilterOpts);
+    const plan = buildMongoQuery(filter, this._perFieldOpts);
     return { pipeline: planStages(plan), pre: plan.pre };
   }
 
@@ -1847,14 +1865,13 @@ export class MongoAdapter extends BaseDbAdapter {
       const [row] = await this._aggregateFind(query, "findOne", 1);
       return row ?? null;
     }
-    const filter = buildMongoFilter(query.filter);
+    const filter = buildMongoFilter(query.filter, this._filterOpts(query));
     const opts = this._buildFindOptions(query.controls);
     this._log("findOne", filter, opts);
     return wrapInvalidQuery(() =>
       this.collection.findOne(filter, {
         ...opts,
-        ...this._getCollationOpts(query),
-        ...this._getSessionOpts(),
+        ...this._readOpts(query),
       }),
     );
   }
@@ -1867,14 +1884,12 @@ export class MongoAdapter extends BaseDbAdapter {
     if (containsRelationFilter(query.filter) || hasNullsPlacement(query.controls)) {
       return this._aggregateFind(query, "findMany");
     }
-    const filter = buildMongoFilter(query.filter);
+    const filter = buildMongoFilter(query.filter, this._filterOpts(query));
     const opts = this._buildFindOptions(query.controls);
     this._log("findMany", filter, opts);
     return wrapInvalidQuery(() =>
       // eslint-disable-next-line unicorn/no-array-method-this-argument -- MongoDB Collection.find, not Array.find
-      this.collection
-        .find(filter, { ...opts, ...this._getCollationOpts(query), ...this._getSessionOpts() })
-        .toArray(),
+      this.collection.find(filter, { ...opts, ...this._readOpts(query) }).toArray(),
     );
   }
 
@@ -1882,7 +1897,7 @@ export class MongoAdapter extends BaseDbAdapter {
     // Predicates need `$lookup` — counted in a pipeline (`countDocuments` takes a
     // filter only); so is a pruned view read.
     const stages = () => [
-      ...mongoFilterStages(query.filter, this._predicateFilterOpts),
+      ...mongoFilterStages(query.filter, this._filterOpts(query)),
       { $count: "count" },
     ];
     const pruned = this._viewRead(query, "count", stages);
@@ -1891,7 +1906,7 @@ export class MongoAdapter extends BaseDbAdapter {
       const result = await this._readPipeline(query, pipeline, "aggregate (count)", pruned);
       return (result[0]?.count as number | undefined) ?? 0;
     }
-    const filter = buildMongoFilter(query.filter);
+    const filter = buildMongoFilter(query.filter, this._filterOpts(query));
     if (this._estimatesCount() && Object.keys(filter).length === 0) {
       this._log("estimatedDocumentCount");
       return this.collection.estimatedDocumentCount();
@@ -1899,8 +1914,7 @@ export class MongoAdapter extends BaseDbAdapter {
     this._log("countDocuments", filter);
     return wrapInvalidQuery(() =>
       this.collection.countDocuments(filter, {
-        ...this._getCollationOpts(query),
-        ...this._getSessionOpts(),
+        ...this._readOpts(query),
       }),
     );
   }
@@ -2279,8 +2293,7 @@ export class MongoAdapter extends BaseDbAdapter {
    * The pruned read of this adapter's managed view for `query` followed by
    * `stages` (`mongoViewRead`): the view pipeline without the
    * joins the read does not need, on the entry collection — or `undefined`
-   * to read the stored view: pruning off, not a view, nothing droppable, an
-   * operation-wide collation (it would govern the view's join keys too), or
+   * to read the stored view: pruning off, not a view, nothing droppable, or
    * stages that may read a dropped column ({@link stagesReadAny}).
    */
   private _viewRead(
@@ -2289,7 +2302,6 @@ export class MongoAdapter extends BaseDbAdapter {
     stages: Document[] | (() => Document[]),
   ): { collection: Collection<any>; pipeline: Document[] } | undefined {
     if (!this.viewJoinPruning || !this._table?.isView) return undefined;
-    if (!containsRelationFilter(query.filter) && this._getCollationOpts(query)) return undefined;
     const read = mongoViewRead(this._table as unknown as AtscriptDbView, query, kind);
     if (!read) return undefined;
     const own = typeof stages === "function" ? stages() : stages;
@@ -2337,7 +2349,7 @@ export class MongoAdapter extends BaseDbAdapter {
   ): Promise<Array<Record<string, unknown>>> | undefined {
     const controls = limit ? { ...query.controls, $limit: limit } : query.controls;
     const pruned = this._viewRead(query, "rows", () => [
-      ...mongoFilterStages(query.filter, this._predicateFilterOpts),
+      ...mongoFilterStages(query.filter, this._filterOpts(query)),
       ...pageStages(controls),
     ]);
     return (
@@ -2361,7 +2373,7 @@ export class MongoAdapter extends BaseDbAdapter {
   ): Promise<Array<Record<string, unknown>>> {
     const controls = limit ? { ...query.controls, $limit: limit } : query.controls;
     const pipeline = [
-      ...mongoFilterStages(query.filter, this._predicateFilterOpts),
+      ...mongoFilterStages(query.filter, this._filterOpts(query)),
       ...pageStages(controls),
     ];
     this._log(`aggregate (${label})`, pipeline);

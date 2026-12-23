@@ -454,7 +454,9 @@ function filterStages(
 ): Document[] {
   if (!filter || Object.keys(filter).length === 0) return [];
   // With relational predicates the filter renders 'nocase' fields per field
-  // (the pipeline has no collation); a predicate-free one is unchanged.
+  // (the pipeline has no collation); a predicate-free one that compares such a
+  // field is read by finds of its own ({@link readsCollated}).
+  if (!containsRelationFilter(filter)) return mongoFilterStages(filter);
   return mongoFilterStages(filter, { collation: collationOfAdapter(readable.getAdapter()) });
 }
 

@@ -174,6 +174,20 @@ describe.skipIf(!process.env[ENV])("[atlas live] text and vector search", () => 
       }
     });
 
+    it("a grouped query beside it counts the rows of the list", async () => {
+      const controls = {
+        $search: "dry",
+        $groupBy: ["brand"],
+        $select: ["brand", { $fn: "count", $field: "*", $as: "n" }],
+        $sort: { brand: 1 },
+      };
+      const groups = await items.aggregate({ filter: { color: "red" }, controls });
+      expect(groups).toEqual([
+        { brand: "Acme", n: 1 },
+        { brand: "acme", n: 2 },
+      ]);
+    });
+
     it("a relational predicate in the filter keeps the join byte-wise", async () => {
       const filter = { color: "red", maker: { $some: { name: "CORE" } } };
       expect(sorted(await search(filter))).toEqual(["1", "3"]);

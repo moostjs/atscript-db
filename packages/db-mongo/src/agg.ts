@@ -37,6 +37,7 @@ import {
   type TMongoFilterOptions,
 } from "./lib/mongo-filter";
 import { rowOrderStages, sortStages } from "./lib/mongo-sort";
+import type { TMongoFieldCollation } from "./lib/mongo-collation";
 import { exprToMongo, orNull, whereToExpr } from "./lib/mongo-view-expr";
 
 /**
@@ -46,8 +47,37 @@ import { exprToMongo, orNull, whereToExpr } from "./lib/mongo-view-expr";
  * column's at the outer level of a two-level aggregate a `Decimal128` (the
  * core's `exactComparand`).
  */
-function conditionOf(where: unknown): Document | undefined {
-  return where === undefined ? undefined : whereToExpr(where as FilterExpr);
+function conditionOf(
+  where: unknown,
+  collation: TMongoFieldCollation | undefined,
+): Document | undefined {
+  return where === undefined ? undefined : whereToExpr(where as FilterExpr, collation);
+}
+
+/**
+ * The collation of a grouped level's output columns, by the one of its source
+ * rows: a group key, a `min` / `max` and a `first` / `last` hold a value of
+ * their field; no other column holds a string.
+ */
+function outputCollation(
+  { $groupBy, $select }: DbControls,
+  collation: TMongoFieldCollation | undefined,
+): TMongoFieldCollation | undefined {
+  if (!collation) return undefined;
+  const fields = new Map<string, string>();
+  for (const key of ($groupBy ?? []) as string[]) {
+    if (!$select?.bucketByAlias(key)) fields.set(key, key);
+  }
+  for (const expr of $select?.aggregates ?? []) {
+    if ((expr.$fn === "min" || expr.$fn === "max") && typeof expr.$field === "string") {
+      fields.set(resolveAlias(expr), expr.$field);
+    }
+  }
+  for (const fl of $select?.firstLast ?? []) fields.set(fl.alias, fl.column);
+  return (name) => {
+    const field = fields.get(name);
+    return field === undefined ? undefined : collation(field);
+  };
 }
 
 /**
@@ -192,11 +222,22 @@ function sourceStages(
   searchStage: Document | undefined,
   filterOptions: TMongoFilterOptions | undefined,
 ): Document[] {
-  // Relational predicates add their `$lookup`s here, before `$group`.
+  // Relational predicates add their `$lookup`s here, before `$group`. Collated
+  // fields compare one by one: a collation would merge the group keys.
   const filterStages = mongoFilterStages(query.filter, filterOptions);
   const rows = searchStage ? [searchStage, ...filterStages] : filterStages;
   const inner = query.controls?.$from;
-  return inner ? buildGroupedStages(inner, rows, true) : rows;
+  return inner ? buildGroupedStages(inner, rows, true, filterOptions?.collation) : rows;
+}
+
+/** The collation of the rows {@link sourceStages} yields. */
+function sourceCollation(
+  query: DbQuery,
+  filterOptions: TMongoFilterOptions | undefined,
+): TMongoFieldCollation | undefined {
+  const inner = query.controls?.$from;
+  const collation = filterOptions?.collation;
+  return inner ? outputCollation(inner, collation) : collation;
 }
 
 /**
@@ -244,11 +285,15 @@ function groupIdOf(controls: DbControls): {
  * With `accumulators: false` only the `$group._id` dimensions are emitted
  * (no accumulators, no `$project`, no `$having`) — the cheapest shape for a
  * plain group count, where no alias has to be resolvable.
+ *
+ * `$where` and `$having` compare the source rows' collated fields
+ * (`collation`) like the query filter.
  */
 function buildGroupedStages(
   controls: DbControls,
   pipeline: Document[],
   accumulators: boolean,
+  collation: TMongoFieldCollation | undefined,
 ): Document[] {
   const { groupId, groupKeys } = groupIdOf(controls);
 
@@ -277,7 +322,7 @@ function buildGroupedStages(
   // conditional sum counts only the values of the rows its condition matches.
   for (const expr of controls.$select?.aggregates ?? []) {
     const alias = resolveAlias(expr);
-    const where = conditionOf(expr.$where);
+    const where = conditionOf(expr.$where, collation);
     groupStage[alias] = toAccumulator(expr, where, controls.$select);
     // countDistinct accumulates a set — `$project` turns it into its size, so
     // `$having` and `$sort` (which run after it) compare a number.
@@ -291,7 +336,7 @@ function buildGroupedStages(
   for (const e of controls.$select?.exprAggregates ?? []) {
     // sum / avg / min / max over a per-row expression: IEEE double, NULL / ÷0 → null
     const value = exprToMongo(e.expr, asDouble);
-    const where = conditionOf(e.where);
+    const where = conditionOf(e.where, collation);
     groupStage[e.alias] = buildAccumulator(e.fn, value, where);
     project[e.alias] = e.fn === "sum" ? nullWhenEmpty(groupStage, e.alias, value, where) : 1;
   }
@@ -312,7 +357,8 @@ function buildGroupedStages(
   // $having (post-aggregation filter, aliases are top-level after $project; an
   // exact-kind alias's comparands are `Decimal128`s — the core's `exactComparand`)
   if (controls.$having) {
-    pipeline.push({ $match: buildMongoFilter(controls.$having) });
+    const having = { collation: outputCollation(controls, collation) };
+    pipeline.push({ $match: buildMongoFilter(controls.$having, having) });
   }
 
   return pipeline;
@@ -329,8 +375,8 @@ function buildGroupedStages(
  *
  * `searchStage` is the resolved `$search` / `$text` stage (see
  * `buildAggregateSearchStage`); unlike the leaf runner this path adds no
- * relevance `$sort` and no default `$limit`. `filterOptions` renders a
- * filter with relational predicates (`mongoFilterStages`).
+ * relevance `$sort` and no default `$limit`. `filterOptions` carries the
+ * per-field collation of the source (`TMongoFilterOptions`).
  */
 export function buildAggregatePipeline(
   query: DbQuery,
@@ -342,6 +388,7 @@ export function buildAggregatePipeline(
     controls,
     sourceStages(query, searchStage, filterOptions),
     true,
+    sourceCollation(query, filterOptions),
   );
 
   // Group keys / aliases are top-level after `$project`; `$nulls` places NULL among them.
@@ -485,6 +532,7 @@ export function buildCountPipeline(
     controls,
     sourceStages(query, searchStage, filterOptions),
     Boolean(controls.$having),
+    sourceCollation(query, filterOptions),
   );
   pipeline.push({ $count: "count" });
   return pipeline;

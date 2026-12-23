@@ -33,7 +33,6 @@ import type { TMongoIndex, TSearchFieldMapping, TSearchIndex } from "./mongo-typ
 import {
   buildMongoFilter,
   buildMongoQuery,
-  collationOfAdapter,
   limitStage,
   mongoFilterStages,
   planStages,
@@ -67,6 +66,8 @@ export interface TMongoSearchHost {
    * them, so its filter, sort and count compare like the read without a search.
    */
   _readOpts(query: DbQuery): Record<string, unknown>;
+  /** How that read renders its filter. */
+  _filterOpts(query: DbQuery): TMongoFilterOptions;
   _log(...args: unknown[]): void;
 }
 
@@ -82,12 +83,9 @@ export interface TMongoGeoHost {
   fieldCollation(field: string): TDbCollation | undefined;
   /** See {@link TMongoSearchHost._readOpts}. */
   _readOpts(query: DbQuery): Record<string, unknown>;
+  /** How that read renders its filter. */
+  _filterOpts(query: DbQuery): TMongoFilterOptions;
   _log(...args: unknown[]): void;
-}
-
-/** Renders a host's filter with relational predicates — its 'nocase' fields per field. */
-function filterOptionsOf(host: TMongoSearchHost | TMongoGeoHost): TMongoFilterOptions {
-  return { collation: collationOfAdapter(host) };
 }
 
 // ── Exported functions ───────────────────────────────────────────────────────
@@ -526,7 +524,7 @@ function buildGeoNearStages(
 ): Document[] {
   const controls = (query.controls || {}) as Record<string, unknown>;
   const plan = containsRelationFilter(query.filter)
-    ? buildMongoQuery(query.filter, filterOptionsOf(host))
+    ? buildMongoQuery(query.filter, host._filterOpts(query))
     : undefined;
   const geoNear: Document = {
     near: { type: "Point", coordinates: point },
@@ -924,7 +922,7 @@ function buildVectorSearchPlan(
   if (pre) {
     (stage.$vectorSearch as Document).filter = pre;
   }
-  return { stage, filterStages: mongoFilterStages(rest, filterOptionsOf(host)) };
+  return { stage, filterStages: mongoFilterStages(rest, host._filterOpts(query)) };
 }
 
 /** Comparison operators `$vectorSearch.filter` evaluates like `$match`. */
@@ -1104,7 +1102,7 @@ async function runSearchPipeline(
   if (vector) {
     pipeline.push(...vectorScoreStages(vector.threshold));
   }
-  pipeline.push(...(filterStages ?? mongoFilterStages(query.filter, filterOptionsOf(host))));
+  pipeline.push(...(filterStages ?? mongoFilterStages(query.filter, host._filterOpts(query))));
   const { stages: sorted, cleanup } = searchOrder(controls, defaultOrder);
   pipeline.push(...sorted);
   if (controls.$skip) {
@@ -1161,7 +1159,7 @@ async function runSearchWithCountPipeline(
   if (snippet) dataStages.push(snippetStage(snippet));
   pushProjection(dataStages, controls, keptFields(!!vector, snippet));
 
-  const stages = filterStages ?? mongoFilterStages(query.filter, filterOptionsOf(host));
+  const stages = filterStages ?? mongoFilterStages(query.filter, host._filterOpts(query));
   const head = snippet ? withHighlight(stage, snippet) : stage;
   const page = controls.$limit === 0 ? undefined : [head, ...stages, ...dataStages];
   if ("$search" in stage && preStages.length === 0 && stages.every(isNoopMatch)) {

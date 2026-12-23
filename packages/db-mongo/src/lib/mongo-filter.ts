@@ -14,9 +14,9 @@ import {
   walkFilter,
 } from "@atscript/db";
 import type { Document, Filter } from "mongodb";
-import { BSONRegExp } from "mongodb";
 
 import { correlate } from "./lookup-join";
+import { collatedValue, type TMongoFieldCollation } from "./mongo-collation";
 import { fieldCompareExpr, integerRegexExpr, parseRegexString } from "./mongo-view-expr";
 
 /**
@@ -156,86 +156,39 @@ export function buildMongoFilter(
 
 // ── Per-field collation, rendered explicitly ────────────────────────────────
 
-/**
- * A table's per-field collation (`@db.column.collate`), keyed by PHYSICAL
- * field path — `undefined` / `'binary'` compare byte-wise. See
- * {@link TMongoFilterOptions.collation}.
- */
-export type TMongoFieldCollation = (field: string) => TDbCollation | undefined;
+export type { TMongoFieldCollation } from "./mongo-collation";
 
 /** Options of {@link buildMongoQuery} / {@link mongoFilterStages}. */
 export interface TMongoFilterOptions {
   /**
-   * The source table's per-field collation. A pipeline with relational
-   * predicates runs WITHOUT an operation-wide `collation` (it would govern
-   * every `$lookup` too — join keys and the related table's fields), so a
-   * `'nocase'` field's comparisons are rendered explicitly instead: `$eq` /
-   * `$ne` / `$in` / `$nin` on string values become anchored, escaped
-   * case-insensitive regular expressions. Range operators on a string value
-   * and every string comparison on a `'unicode'` field cannot be rendered
-   * faithfully and throw `REL_FILTER_NOT_SUPPORTED`.
+   * The source's per-field collation, for an operation that runs WITHOUT an
+   * operation-wide `collation`: a pipeline with relational predicates (it
+   * would govern every `$lookup` too — join keys and the related table's
+   * fields), a grouped query (it would merge the group keys), a read of a view
+   * (the server refuses one). A `'nocase'` field's comparisons are rendered
+   * explicitly instead: `$eq` / `$ne` / `$in` / `$nin` on string values become
+   * anchored, escaped case-insensitive regular expressions. Range operators on
+   * a string value and every string comparison on a `'unicode'` field cannot be
+   * rendered faithfully and throw ({@link collatedValue}).
    *
-   * Omitted: the source's own fields compare byte-wise. Predicate operands
-   * always use the RELATED table's collation (read from its adapter).
+   * Omitted: the source's own fields compare as the operation does. Predicate
+   * operands always use the RELATED table's collation (read from its adapter).
    */
   collation?: TMongoFieldCollation;
 }
 
-/** Regex metacharacters (PCRE) escaped in an exact-match pattern. */
-const REGEX_SPECIAL = /[\\^$.|?*+()[\]{}]/g;
-
-/** A case-insensitive regex matching exactly `value` (`\z`: `$` would also match before a final newline). */
-function exactNocase(value: string): BSONRegExp {
-  const escaped = value.replace(REGEX_SPECIAL, "\\$&").replaceAll("\0", "\\x00");
-  return new BSONRegExp(`^${escaped}\\z`, "i");
-}
-
-/** Operators whose result never depends on a string collation. */
-const COLLATION_FREE_OPS = new Set(["$regex", INTEGER_REGEX_OP, "$exists", "$geoWithin", "$size"]);
-
-const isStringOrHasString = (value: unknown): boolean =>
-  typeof value === "string" || (Array.isArray(value) && value.some((v) => typeof v === "string"));
-
-/**
- * A comparison on a field with a non-binary collation, rendered without a
- * query-level collation (`undefined`: the value is not collation-sensitive —
- * render it as usual).
- */
-function collatedComparison(
-  field: string,
-  op: string,
-  value: unknown,
-  collation: TDbCollation,
-): Filter<any> | undefined {
-  if (COLLATION_FREE_OPS.has(op) || !isStringOrHasString(value)) {
-    return undefined;
-  }
-  if (collation === "nocase") {
-    if (op === "$eq") return { [field]: exactNocase(value as string) };
-    if (op === "$ne") return { [field]: { $not: exactNocase(value as string) } };
-    if ((op === "$in" || op === "$nin") && Array.isArray(value)) {
-      return {
-        [field]: { [op]: value.map((v) => (typeof v === "string" ? exactNocase(v) : v)) },
-      };
-    }
-  }
-  throw new DbError("REL_FILTER_NOT_SUPPORTED", [
-    {
-      path: field,
-      message: `"${op}" on the ${collation} field "${field}" cannot be combined with relational predicates on MongoDB (a pipeline with $lookup stages cannot apply a per-field collation) — only $eq / $ne / $in / $nin / $regex / $exists on a 'nocase' field are supported there`,
-    },
-  ]);
-}
-
-/** {@link mongoVisitor} with `collation`-aware comparisons ({@link collatedComparison}). */
-function collatedVisitor(collation: TMongoFieldCollation): FilterVisitor<Filter<any>> {
+/** {@link mongoVisitor} comparing collated fields one by one ({@link collatedValue}). */
+function collatedVisitor(
+  collation: TMongoFieldCollation,
+  relational = false,
+): FilterVisitor<Filter<any>> {
   return {
     ...mongoVisitor,
     comparison(field, op, value) {
-      const collate = collation(field);
-      const rendered =
-        collate && collate !== "binary" ? collatedComparison(field, op, value, collate) : undefined;
-      return rendered ?? mongoVisitor.comparison(field, op, value);
+      const own = collatedValue({ field, op, value }, collation, relational);
+      return op === "$ne" && own !== value
+        ? { [field]: { $not: own } }
+        : mongoVisitor.comparison(field, op, own as typeof value);
     },
   };
 }
@@ -302,17 +255,21 @@ function malformed(field: string, message: string): DbError {
 function createPredicateRenderer() {
   let seq = 0;
 
-  /** `collation`: the per-field collation of the table `filter` reads. */
+  /**
+   * `collation`: the per-field collation of the table `filter` reads;
+   * `relational`: it holds a predicate, or is one's operand.
+   */
   const level = (
     filter: FilterExpr | undefined,
     collation: TMongoFieldCollation | undefined,
+    relational = true,
   ): TMongoFilterPlan => {
     const preParts: FilterExpr[] = [];
     const postParts: FilterExpr[] = [];
     if (filter) splitConjuncts(filter, preParts, postParts);
     const lookups: Document[] = [];
     const temp: string[] = [];
-    const base = collation ? collatedVisitor(collation) : mongoVisitor;
+    const base = collation ? collatedVisitor(collation, relational) : mongoVisitor;
     const visitor: FilterVisitor<Filter<any>> = {
       ...base,
       relation(field, op, operand) {
@@ -329,8 +286,7 @@ function createPredicateRenderer() {
         return op === "$some" ? { [as]: { $ne: [] } } : { [as]: { $size: 0 } };
       },
     };
-    const pre =
-      preParts.length > 0 ? buildMongoFilter(andFilters(...preParts), { collation }) : undefined;
+    const pre = preParts.length > 0 ? walkFilter(andFilters(...preParts), base) : undefined;
     const match = postParts.length > 0 ? (walkFilter(andFilters(...postParts), visitor) ?? {}) : {};
     return { pre: isEmptyFilter(pre) ? undefined : pre, lookups, match, temp };
   };
@@ -453,13 +409,12 @@ export function buildMongoQuery(
   filter: FilterExpr | undefined,
   options: TMongoFilterOptions = {},
 ): TMongoFilterPlan {
-  return createPredicateRenderer()(filter, options.collation);
+  return createPredicateRenderer()(filter, options.collation, containsRelationFilter(filter));
 }
 
 /**
  * The pipeline stages that apply `filter`: `[{ $match }]` for a
- * predicate-free filter (exactly what the reads always emitted — `options`
- * is ignored then), else `$match(pre)` → predicate `$lookup`s → `$match` →
+ * predicate-free filter, else `$match(pre)` → predicate `$lookup`s → `$match` →
  * `$unset` of the temporary fields ({@link buildMongoQuery}).
  */
 export function mongoFilterStages(
@@ -467,7 +422,7 @@ export function mongoFilterStages(
   options: TMongoFilterOptions = {},
 ): Document[] {
   if (!containsRelationFilter(filter)) {
-    return [{ $match: buildMongoFilter(filter as FilterExpr) }];
+    return [{ $match: buildMongoFilter(filter as FilterExpr, options) }];
   }
   return planStages(buildMongoQuery(filter, options));
 }

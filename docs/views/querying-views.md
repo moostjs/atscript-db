@@ -154,7 +154,6 @@ Such a read also reads the entry and joined tables (collections) directly: a dat
 - Do declare the unique index a lookup join relies on — without it the join is always read.
 - Do pass `$select` on hot list endpoints: without it every column (and so every join that feeds one) is read.
 - Don't expect a join used only to **filter** rows (an `inner` join, or one the view filter reads) to be skipped — dropping it would change the rows.
-- MongoDB: a read that carries an operation-wide collation (a filter on a `@db.column.collate` field) reads the stored view.
 
 ## HTTP Access
 

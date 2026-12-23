@@ -362,8 +362,19 @@ describe("per-field collation in predicate pipelines", () => {
     ).not.toThrow();
   });
 
-  it("predicate-free filters are untouched by the option (the read passes a collation instead)", () => {
-    expect(mongoFilterStages({ nick: "A" }, nocaseSource)).toEqual([{ $match: { nick: "A" } }]);
+  it("a predicate-free filter follows the option too; a refusal there names no predicate", () => {
+    expect(mongoFilterStages({ nick: "A" }, nocaseSource)).toEqual([
+      { $match: { nick: ci("^A\\z") } },
+    ]);
+    expect(mongoFilterStages({ nick: "A" })).toEqual([{ $match: { nick: "A" } }]);
+    let error: unknown;
+    try {
+      mongoFilterStages({ nick: { $gt: "a" } }, nocaseSource);
+    } catch (e) {
+      error = e;
+    }
+    expect((error as DbError).code).toBe("NOT_SUPPORTED");
+    expect((error as DbError).message).not.toContain("relational");
   });
 });
 

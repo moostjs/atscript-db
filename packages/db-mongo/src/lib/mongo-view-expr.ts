@@ -11,8 +11,9 @@ import {
   type FilterExpr,
   type FilterVisitor,
 } from "@atscript/db";
-import type { Document } from "mongodb";
+import { BSONRegExp, type Document } from "mongodb";
 
+import { collatedValue, type TMongoFieldCollation } from "./mongo-collation";
 import { isBsonNumber } from "./mongo-exact";
 
 /**
@@ -266,6 +267,9 @@ export function parseRegexString(value: unknown): { pattern: string; flags: stri
   if (value instanceof RegExp) {
     return { pattern: value.source, flags: value.flags };
   }
+  if (value instanceof BSONRegExp) {
+    return { pattern: value.pattern, flags: value.options };
+  }
   const str = String(value);
   const match = str.match(/^\/(.+)\/([gimsuy]*)$/);
   if (match) {
@@ -309,7 +313,7 @@ function eqCond(x: unknown, value: unknown): TCond {
   if (value === null || value === undefined) {
     return { $cond: [{ $isArray: x }, { $in: [null, x] }, isNullExpr(x)] };
   }
-  if (value instanceof RegExp) return regexCond(x, value);
+  if (value instanceof RegExp || value instanceof BSONRegExp) return regexCond(x, value);
   const v = valueOf(value);
   if (Array.isArray(value)) return { $eq: [x, v] };
   return { $cond: [{ $isArray: x }, { $in: [v, x] }, { $eq: [x, v] }] };
@@ -413,10 +417,16 @@ const condVisitor: FilterVisitor<TCond> = {
  * - `$size` matches an array of that length (a missing / non-array value: no);
  * - an empty `$or` / `$in` is false, an empty `$and` / `$nin` true.
  *
- * Collation: values compare byte-wise — like the filter of a grouped
- * aggregate on this adapter, whose pipeline runs without an operation-wide
- * collation. Never returns a bare boolean (a constant is `{ $literal: … }`).
+ * `collation` compares the source's collated fields one by one, like the
+ * filter of a grouped query (`TMongoFilterOptions.collation`). Never returns a bare boolean (a constant is `{ $literal: … }`).
  */
-export function whereToExpr(where: FilterExpr): Document {
-  return walkFilter(where, condVisitor) ?? TRUE_COND;
+export function whereToExpr(where: FilterExpr, collation?: TMongoFieldCollation): Document {
+  const visitor: FilterVisitor<TCond> = collation
+    ? {
+        ...condVisitor,
+        comparison: (field, op, value) =>
+          comparisonCond(`$${field}`, op, collatedValue({ field, op, value }, collation)),
+      }
+    : condVisitor;
+  return walkFilter(where, visitor) ?? TRUE_COND;
 }
