@@ -14,36 +14,37 @@ This page is about **intercepting existing CRUD**. For exposing **new domain ope
 
 All hooks are protected methods with sensible defaults (pass-through or no-op). Override only the ones you need.
 
-| Hook                                    | Available On                          | Called When                                     | Purpose                                                           |
-| --------------------------------------- | ------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------------- |
-| `prepareRequest(ctx)`                   | Both                                  | First, on every endpoint                        | Resolve per-request policy asynchronously                         |
-| `transformFilter(filter)`               | Both                                  | Before `/query` / `/pages` reads                | Modify filters (add tenant, soft-delete)                          |
-| `transformOne(filter)`                  | Both                                  | Before `/one` / `/one/:id` reads                | Filter overlay for id-based reads (defaults to `transformFilter`) |
-| `transformRelationFilter(path, filter)` | Both                                  | Each client `$some` / `$none`                   | Row overlay of the related table                                  |
-| `transformProjection(projection)`       | Both                                  | Before every row read                           | Restrict visible fields                                           |
-| `hasField(path)`                        | Both                                  | Every field a request references                | Hide fields per request — answered as `Unknown field`             |
-| `validateInsights(insights)`            | Both                                  | After query parsing                             | Field-level access control                                        |
-| `computeEmbedding(search, fieldName?)`  | Both                                  | When `$vector` is present                       | Convert text to embedding vector                                  |
-| `computeHost(rows, ctx)`                | Both                                  | After a row read that serves a host field       | Fill the view's `@db.compute.host` fields (required)              |
-| `decorateRows(rows, ctx)`               | Both                                  | After every row read                            | Attach ad-hoc `$`-keys to rows                                    |
-| `resolveRowIds(ids, ctx)`               | Both (`"remove"` on `AsDbController`) | Before any id-addressed read, delete or action  | Map stale / alias ids to the row's current id                     |
-| `actionRowScope(action, ctx)`           | Both                                  | Action gate, `$actions` reads                   | Rows an action may run on (candidates in `ctx`)                   |
-| `queryTargetScope(action)`              | Both                                  | Resolving a query target                        | Read scope "all matching rows" resolve under                      |
-| `onWrite(action, data)`                 | AsDbController                        | Before insert/replace/update                    | Transform or reject write data (untrusted body, outside any tx)   |
-| `onRemove(id)`                          | AsDbController                        | Before delete                                   | Allow or prevent deletion                                         |
-| `guardWrite(ctx)`                       | AsDbController                        | Inside the table's tx, validated                | Validated-stage checks / enrichment                               |
-| `guardRemove(ctx)`                      | AsDbController                        | Inside the table's tx, id known                 | Validated-stage delete checks                                     |
-| `checkWrite(ctx)`                       | AsDbController                        | Inside the table's tx, after it                 | Post-write "WITH CHECK" on the written rows                       |
-| `withTransaction(fn)`                   | AsDbController                        | Called by you                                   | One transaction across several table ops in a custom route        |
-| `meta()`                                | Both                                  | On `GET /meta` request                          | Enrich the metadata response (cached)                             |
-| `getSerializeOptions()`                 | Both                                  | Serializing the `/meta` `type` and form schemas | Change the annotations served (default `metaSerializeOptions()`)  |
-| `applyMetaOverlay(meta)`                | Both                                  | Per request, after `meta()`                     | Per-principal `crud` / `actions` filtering (returns a clone)      |
-| `metaHttpCaching()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `ETag` / `Cache-Control` / `Vary` of `/meta`, or `false`          |
-| `metaTranslation()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `false`: source texts ([i18n](./i18n#meta-translation))           |
-| `buildActions()`                        | Both                                  | Building the cached `/meta` envelope            | The actions listed at all — on every action list                  |
-| `allowedActions(names)`                 | Both                                  | `$actions`, `/meta/actions`                     | Row-level actions the caller may run                              |
-| `authorizeForm(name, actionNames)`      | Both                                  | On `GET /meta/form/:name`                       | Refuse a form per request — answered as an unknown form           |
-| `init()`                                | Both                                  | On controller construction                      | One-time setup                                                    |
+| Hook                                    | Available On                          | Called When                                     | Purpose                                                                                                 |
+| --------------------------------------- | ------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `prepareRequest(ctx)`                   | Both                                  | First, on every endpoint                        | Resolve per-request policy asynchronously                                                               |
+| `transformFilter(filter)`               | Both                                  | Before `/query` / `/pages` reads                | Modify filters (add tenant, soft-delete)                                                                |
+| `transformOne(filter)`                  | Both                                  | Before `/one` / `/one/:id` reads                | Filter overlay for id-based reads (defaults to `transformFilter`)                                       |
+| `transformRelationFilter(path, filter)` | Both                                  | Each client `$some` / `$none`                   | Row overlay of the related table                                                                        |
+| `transformProjection(projection)`       | Both                                  | Before every row read                           | Restrict visible fields                                                                                 |
+| `hasField(path)`                        | Both                                  | Every field a request references                | Hide fields per request — answered as `Unknown field`                                                   |
+| `validateInsights(insights)`            | Both                                  | After query parsing                             | Field-level access control                                                                              |
+| `computeEmbedding(search, fieldName?)`  | Both                                  | When `$vector` is present                       | Convert text to embedding vector                                                                        |
+| `computeHost(rows, ctx)`                | Both                                  | After a row read that serves a host field       | Fill the view's `@db.compute.host` fields (required)                                                    |
+| `decorateRows(rows, ctx)`               | Both                                  | After every row read                            | Attach ad-hoc `$`-keys to rows                                                                          |
+| `resolveRowIds(ids, ctx)`               | Both (`"remove"` on `AsDbController`) | Before any id-addressed read, delete or action  | Map stale / alias ids to the row's current id                                                           |
+| `actionRowScope(action, ctx)`           | Both                                  | Action gate, `$actions` reads                   | Rows an action may run on (candidates in `ctx`)                                                         |
+| `queryTargetScope(action)`              | Both                                  | Resolving a query target                        | Read scope "all matching rows" resolve under                                                            |
+| `onWrite(action, data)`                 | AsDbController                        | Before insert/replace/update                    | Transform or reject write data (untrusted body, outside any tx)                                         |
+| `onRemove(id)`                          | AsDbController                        | Before delete                                   | Allow or prevent deletion                                                                               |
+| `guardWrite(ctx)`                       | AsDbController                        | Inside the table's tx, validated                | Validated-stage checks / enrichment                                                                     |
+| `guardRemove(ctx)`                      | AsDbController                        | Inside the table's tx, id known                 | Validated-stage delete checks                                                                           |
+| `checkWrite(ctx)`                       | AsDbController                        | Inside the table's tx, after it                 | Post-write "WITH CHECK" on the written rows                                                             |
+| `usesCheckWrite()`                      | AsDbController                        | Once, when the controller is created            | Whether writes run `checkWrite` (default: when it is overridden); see [usesCheckWrite](#usescheckwrite) |
+| `withTransaction(fn)`                   | AsDbController                        | Called by you                                   | One transaction across several table ops in a custom route                                              |
+| `meta()`                                | Both                                  | On `GET /meta` request                          | Enrich the metadata response (cached)                                                                   |
+| `getSerializeOptions()`                 | Both                                  | Serializing the `/meta` `type` and form schemas | Change the annotations served (default `metaSerializeOptions()`)                                        |
+| `applyMetaOverlay(meta)`                | Both                                  | Per request, after `meta()`                     | Per-principal `crud` / `actions` filtering (returns a clone)                                            |
+| `metaHttpCaching()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `ETag` / `Cache-Control` / `Vary` of `/meta`, or `false`                                                |
+| `metaTranslation()`                     | Both                                  | On `GET /meta`, `GET /meta/form/:name`          | `false`: source texts ([i18n](./i18n#meta-translation))                                                 |
+| `buildActions()`                        | Both                                  | Building the cached `/meta` envelope            | The actions listed at all — on every action list                                                        |
+| `allowedActions(names)`                 | Both                                  | `$actions`, `/meta/actions`                     | Row-level actions the caller may run                                                                    |
+| `authorizeForm(name, actionNames)`      | Both                                  | On `GET /meta/form/:name`                       | Refuse a form per request — answered as an unknown form                                                 |
+| `init()`                                | Both                                  | On controller construction                      | One-time setup                                                                                          |
 
 ::: info Deprecated hook
 `checkGates(parsed)` still runs after the field capability gate but is deprecated: the gate derived from `/meta.fields` already rejects every unlisted or non-sortable / non-filterable path before it. Override the read hooks above, or the table-level `guard` options, instead.
@@ -751,6 +752,26 @@ protected override async guardWrite(ctx: TDbWriteGuardContext<Item>) {
 - **The value a client sends is overwritten**: the guard sets it on every insert, replace and patch of an existing row. `ctx.current(i)` is `null` for a row that does not exist: skip it, or `identityOf` fails on the missing fields and the request answers 500 instead of matching nothing.
 - **When the normaliser changes**, the stored identities are stale. Recompute them in a [data step](/sync/programmatic#data-steps), or with [`rewriteRowsStep(Item, { field: "identity", id: "item-identity-v2", map: (_, row) => identityOf(row) })`](/sync/programmatic#rewrite-rows) — change its `id` with each normaliser version, since the step cannot see your function change. Rows that become twins under the new rule make the step fail on the index; merge them first, in a step with `phase: "beforeConstraints"` when the index itself is new.
 - **Direct table writes skip the controller.** `table.insertOne()` in a script or another service does not run `guardWrite`; pass the same function as the [`guard` write option](/api/crud#write-guards) there, or the column is left as the caller wrote it.
+
+### usesCheckWrite {#usescheckwrite}
+
+Whether writes run `checkWrite`: by default, when it is overridden. A [time series](/adapters/mongodb-time-series#http) cannot read a written row back, so a write with a check is refused there with `INSERT_ONLY`. A base class that overrides `checkWrite` for every table answers `false` for a series, and checks the submitted rows before the write:
+
+```typescript
+protected override usesCheckWrite(): boolean {
+  return super.usesCheckWrite() && !this.table.timeSeries;
+}
+
+protected override guardWrite(ctx: TDbWriteGuardContext<Reading>) {
+  if (ctx.rows.some((row) => !this.maySee(row))) throw new HttpError(403);
+}
+```
+
+It is asked once, when the controller is created: use `this.table`, not the request or a field of your class.
+
+::: warning
+Answering `false` without a check in `guardWrite` leaves the written rows unchecked.
+:::
 
 ### checkWrite {#checkwrite}
 

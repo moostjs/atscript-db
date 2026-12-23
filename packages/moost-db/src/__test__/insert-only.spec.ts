@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-extraneous-class -- decorated test containers */
 import { beforeAll, describe, expect, it } from "vite-plus/test";
+import type { TDbWriteGuardContext } from "@atscript/db";
 import { createAdapter } from "@atscript/db-memory";
+import { HttpError } from "@moostjs/event-http";
 import { Inherit, getMoostInfact } from "moost";
 
 import { markTimeSeries } from "../../../db/test-kit/insert-only-cases";
@@ -16,6 +18,7 @@ const row = (i: number) => ({ at: T0 + i * 3_600_000, sensorId: 1, channel: "a",
 
 let send: THttpSend;
 let readings: any;
+const checked: string[] = [];
 
 beforeAll(async () => {
   await prepareFixtures();
@@ -34,16 +37,44 @@ beforeAll(async () => {
   @Inherit()
   class Sensors extends AsDbController {}
 
-  send = await bootHttp(Readings, Sensors);
+  /** What a permission layer does: a check for every table, but a guard for a series. */
+  @Inherit()
+  class Scoped extends AsDbController {
+    protected override checkWrite() {
+      checked.push("check");
+    }
+    protected override guardWrite(ctx: TDbWriteGuardContext<any>) {
+      checked.push("guard");
+      if (ctx.rows.some((r: any) => r.channel === "forbidden")) throw new HttpError(403);
+    }
+  }
+  @TableController(readings, "checked")
+  @Inherit()
+  class Checked extends Scoped {}
+  @TableController(readings, "scoped")
+  @Inherit()
+  class ScopedReadings extends Scoped {
+    protected override usesCheckWrite() {
+      return super.usesCheckWrite() && !this.table.timeSeries;
+    }
+  }
+  @TableController(sensors, "scoped-sensors")
+  @Inherit()
+  class ScopedSensors extends Scoped {
+    protected override usesCheckWrite() {
+      return super.usesCheckWrite() && !this.table.timeSeries;
+    }
+  }
+
+  send = await bootHttp(Readings, Sensors, Checked, ScopedReadings, ScopedSensors);
 });
 
 describe("an insert-only table over HTTP", () => {
   it("lists only the operations that work, and no way to name a row", async () => {
     const { body } = await send("GET", "/readings/meta");
     expect(body.crud).toEqual({ ...body.crud, insert: [] });
-    expect(Object.keys(body.crud)).not.toEqual(
-      expect.arrayContaining([expect.stringMatching(/^(update|replace|remove)$/)]),
-    );
+    for (const op of ["one", "update", "replace", "remove"])
+      expect(body.crud).not.toHaveProperty(op);
     expect(body.crud).toHaveProperty("query");
     expect(body.primaryKeys).toEqual([]);
     expect((await send("GET", "/sensors/meta")).body.crud).toHaveProperty("update");
@@ -76,6 +107,23 @@ describe("an insert-only table over HTTP", () => {
       errors: [{ code: "INSERT_ONLY", message: expect.stringContaining("insert-only") }],
     });
     expect(await readings.count({ filter: {} })).toBe(before);
+  });
+
+  it("takes no insert that checkWrite would have to read back", async () => {
+    expect((await send("POST", "/checked", row(5))).body.code).toBe("INSERT_ONLY");
+  });
+
+  it("takes it from a controller whose usesCheckWrite answers false, with its guard", async () => {
+    checked.length = 0;
+    expect((await send("POST", "/scoped", [row(6), row(7)])).body.insertedCount).toBe(2);
+    expect(checked).toEqual(["guard"]);
+    const before = await readings.count({ filter: {} });
+    const refused = await send("POST", "/scoped", [row(8), { ...row(9), channel: "forbidden" }]);
+    expect(refused.status).toBe(403);
+    expect(await readings.count({ filter: {} })).toBe(before);
+    checked.length = 0;
+    expect((await send("POST", "/scoped-sensors", { id: 7, name: "x" })).status).toBe(201);
+    expect(checked).toEqual(["guard", "check"]);
   });
 
   it("has no row to read by id", async () => {
