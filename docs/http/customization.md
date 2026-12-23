@@ -122,6 +122,8 @@ export class TodoController extends AsDbController<typeof Todo> {
 
 The returned filter replaces the original for all read endpoints (`/query`, `/pages`, `/one/:id`).
 
+On MongoDB, a condition a grouped query or a view read [can't compare](/adapters/mongodb#relational-predicate-collation) — a string range on a `'nocase'` field, any string comparison on a `'unicode'` one — makes every such read fail with a `400` for the callers it applies to. Scope rows by a field without a collation.
+
 ::: danger `PATCH` and `PUT` are not scoped by this hook
 An update or a replace reaches any row whose key the client knows. Check the stored row in [`guardWrite`](#guardwrite) — see [Which hook scopes which request](#row-scope).
 :::
