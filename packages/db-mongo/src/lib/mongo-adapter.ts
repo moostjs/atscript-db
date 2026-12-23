@@ -115,6 +115,7 @@ import { loadRelationsImpl } from "./mongo-relations";
 import type { TMongoGeoHost, TMongoSearchHost } from "./mongo-search";
 import {
   buildAggregateSearchStage,
+  findVectorIndex,
   searchImpl,
   searchWithCountImpl,
   vectorSearchImpl,
@@ -774,9 +775,10 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Operation options of a read: the request collation for a predicate-free
-   * filter ({@link _getCollationOpts}); none with relational predicates —
-   * those pipelines render collation per field ({@link _predicateFilterOpts}).
+   * Operation options of a read, plain or beside a text, vector or geo search:
+   * the request collation for a predicate-free filter
+   * ({@link _getCollationOpts}); none with relational predicates — those
+   * pipelines render collation per field ({@link _predicateFilterOpts}).
    */
   private _readOpts(query: DbQuery): Record<string, unknown> {
     return containsRelationFilter(query.filter)
@@ -1375,10 +1377,13 @@ export class MongoAdapter extends BaseDbAdapter {
     return this.getMongoSearchIndexes().get(name);
   }
 
-  /** Returns the default similarity threshold for a vector index (from @db.search.vector.threshold). */
+  /**
+   * The `@db.search.vector.threshold` of the vector index a search naming
+   * `indexName` (none: the default index) answers with.
+   */
   getVectorThreshold(indexName?: string): number | undefined {
-    const key = mongoIndexKey("vector", indexName || DEFAULT_INDEX_NAME);
-    return this._vectorThresholds.get(key);
+    const index = findVectorIndex(this, indexName);
+    return index && this._vectorThresholds.get(index.key);
   }
 
   // ── Search overrides ────────────────────────────────────────────────────

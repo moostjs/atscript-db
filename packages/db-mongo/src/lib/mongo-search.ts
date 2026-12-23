@@ -57,9 +57,16 @@ export interface TMongoSearchHost {
    * path) — matched by number next to the text match.
    */
   getIntegerSearchMembers(index: TMongoIndex): readonly TDbIndexField[];
-  getVectorThreshold(indexKey?: string): number | undefined;
+  getVectorThreshold(indexName?: string): number | undefined;
   fieldCollation(field: string): TDbCollation | undefined;
   _getSessionOpts(): Record<string, unknown>;
+  /**
+   * The operation options of a read with this filter, a plain `find`'s: the
+   * collation of the `@db.column.collate` fields it compares (none beside a
+   * relational predicate) and the session. Every search aggregation runs with
+   * them, so its filter, sort and count compare like the read without a search.
+   */
+  _readOpts(query: DbQuery): Record<string, unknown>;
   _log(...args: unknown[]): void;
 }
 
@@ -73,7 +80,8 @@ export interface TMongoGeoHost {
   readonly collection: Collection<any>;
   readonly _table: { indexes: Map<string, TDbIndex>; tableName: string };
   fieldCollation(field: string): TDbCollation | undefined;
-  _getSessionOpts(): Record<string, unknown>;
+  /** See {@link TMongoSearchHost._readOpts}. */
+  _readOpts(query: DbQuery): Record<string, unknown>;
   _log(...args: unknown[]): void;
 }
 
@@ -134,12 +142,23 @@ function searchIndexPaths(host: TMongoSearchHost, index: TMongoIndex): string[] 
 
 /** Checks if any vector search index is available. */
 export function isVectorSearchableImpl(host: TMongoSearchHost): boolean {
-  for (const index of host.getMongoSearchIndexes().values()) {
-    if (index.type === "vector") {
-      return true;
-    }
+  return findVectorIndex(host) !== undefined;
+}
+
+/** The vector index a search answers with: the one named `indexName`, else the first one. */
+export function findVectorIndex(
+  host: Pick<TMongoSearchHost, "getMongoSearchIndexes">,
+  indexName?: string,
+): TSearchIndex | undefined {
+  const indexes = host.getMongoSearchIndexes();
+  if (indexName) {
+    const named = indexes.get(indexName);
+    return named?.type === "vector" ? (named as TSearchIndex) : undefined;
   }
-  return false;
+  for (const index of indexes.values()) {
+    if (index.type === "vector") return index as TSearchIndex;
+  }
+  return undefined;
 }
 
 /**
@@ -453,7 +472,7 @@ export async function geoSearchImpl(
   host._log("aggregate (geoSearch)", pipeline);
   const rows = await wrapInvalidQuery(() =>
     host.collection
-      .aggregate(pipeline, { ...boundedBatch(limit), ...host._getSessionOpts() })
+      .aggregate(pipeline, { ...boundedBatch(limit), ...host._readOpts(query) })
       .toArray(),
   );
   return rows.map((row) => renameComputed(row, DISTANCE_FIELD, "$distance"));
@@ -483,7 +502,7 @@ export async function geoSearchWithCountImpl(
 
   host._log("aggregate (geoSearchWithCount)", pipeline);
   const result = await wrapInvalidQuery(() =>
-    host.collection.aggregate(pipeline, host._getSessionOpts()).toArray(),
+    host.collection.aggregate(pipeline, host._readOpts(query)).toArray(),
   );
   return {
     data: ((result[0]?.data as Array<Record<string, unknown>>) || []).map((row) =>
@@ -876,7 +895,9 @@ function collectSearchPaths(
  * value under `$eq` (or a bare value), `$ne`, `$gt`, `$gte`, `$lt`, `$lte`,
  * `$in`, `$nin` (non-empty lists of such values). Every other conjunct —
  * other fields, `null`, `$regex`, `$or`, relational predicates — still
- * filters AFTER the top-k cut, so such a filter can return a short page.
+ * filters AFTER the top-k cut, so such a filter can return a short page. So
+ * does one on a `@db.column.collate` field: the stage compares strings
+ * exactly, and would drop rows the condition matches.
  *
  * The stage's `limit` covers `$skip` too (the page is cut from its results).
  */
@@ -895,7 +916,9 @@ function buildVectorSearchPlan(
     controls.$skip as number | undefined,
   );
   const filterPaths = new Set(
-    (index.definition.fields ?? []).filter((f) => f.type === "filter").map((f) => f.path),
+    (index.definition.fields ?? [])
+      .filter((f) => f.type === "filter" && host.fieldCollation(f.path) === undefined)
+      .map((f) => f.path),
   );
   const { pre, rest } = splitVectorPreFilter(query.filter, filterPaths);
   if (pre) {
@@ -999,23 +1022,9 @@ function buildVectorSearchStage(
   limit?: number,
   skip?: number,
 ): { stage: Document; index: TSearchIndex } {
-  let index: TSearchIndex | undefined;
-  if (indexName) {
-    const found = host.getMongoSearchIndex(indexName);
-    if (!found || found.type !== "vector") {
-      throw vectorIndexNotFound(indexName);
-    }
-    index = found as TSearchIndex;
-  } else {
-    for (const idx of host.getMongoSearchIndexes().values()) {
-      if (idx.type === "vector") {
-        index = idx as TSearchIndex;
-        break;
-      }
-    }
-  }
+  const index = findVectorIndex(host, indexName);
   if (!index) {
-    throw vectorIndexNotFound();
+    throw vectorIndexNotFound(indexName);
   }
 
   let vectorField: { path: string } | undefined;
@@ -1111,7 +1120,7 @@ async function runSearchPipeline(
   host._log(`aggregate (${label})`, pipeline);
   return wrapInvalidQuery(() =>
     host.collection
-      .aggregate(pipeline, { ...boundedBatch(limit), ...host._getSessionOpts() })
+      .aggregate(pipeline, { ...boundedBatch(limit), ...host._readOpts(query) })
       .toArray(),
   );
 }
@@ -1156,10 +1165,10 @@ async function runSearchWithCountPipeline(
   const head = snippet ? withHighlight(stage, snippet) : stage;
   const page = controls.$limit === 0 ? undefined : [head, ...stages, ...dataStages];
   if ("$search" in stage && preStages.length === 0 && stages.every(isNoopMatch)) {
-    return runSearchWithMeta(host, stage, page && [head, ...dataStages], label);
+    return runSearchWithMeta(host, stage, query, page && [head, ...dataStages], label);
   }
   if (snippet) {
-    const { data, counted } = await runTwo(host, label, page, [
+    const { data, counted } = await runTwo(host, query, label, page, [
       stage,
       ...stages,
       { $count: "count" },
@@ -1181,7 +1190,7 @@ async function runSearchWithCountPipeline(
 
   host._log(`aggregate (${label})`, pipeline);
   const result = await wrapInvalidQuery(() =>
-    host.collection.aggregate(pipeline, host._getSessionOpts()).toArray(),
+    host.collection.aggregate(pipeline, host._readOpts(query)).toArray(),
   );
   return {
     data: result[0]?.data || [],
@@ -1196,16 +1205,18 @@ function isNoopMatch(stage: Document): boolean {
 }
 
 /** Search-with-count of an unfiltered Atlas `$search` (`stage`): the page `pipeline` plus `$searchMeta`'s total. */
+// oxlint-disable-next-line max-params -- internal helper of runSearchWithCountPipeline
 async function runSearchWithMeta(
   host: TMongoSearchHost,
   stage: Document,
+  query: DbQuery,
   pipeline: Document[] | undefined,
   label: string,
 ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
   const meta: Document[] = [
     { $searchMeta: { ...(stage.$search as Document), count: { type: "total" } } },
   ];
-  const { data, counted } = await runTwo(host, label, pipeline, meta);
+  const { data, counted } = await runTwo(host, query, label, pipeline, meta);
   const total = (counted[0]?.count as { total?: unknown } | undefined)?.total;
   return { data, count: Number(total ?? 0) };
 }
@@ -1215,15 +1226,17 @@ async function runSearchWithMeta(
  * transaction (a session runs one operation at a time). No `pipeline`
  * (`$limit: 0`): only the count runs.
  */
+// oxlint-disable-next-line max-params -- internal helper of the counting runners
 async function runTwo(
   host: TMongoSearchHost,
+  query: DbQuery,
   label: string,
   pipeline: Document[] | undefined,
   counting: Document[],
 ): Promise<{ data: Document[]; counted: Document[] }> {
   host._log(`aggregate (${label})`, pipeline, counting);
   const run = (p: Document[]) =>
-    wrapInvalidQuery(() => host.collection.aggregate(p, host._getSessionOpts()).toArray());
+    wrapInvalidQuery(() => host.collection.aggregate(p, host._readOpts(query)).toArray());
   if (!pipeline) return { data: [], counted: await run(counting) };
   if (inSession(host)) {
     const data = await run(pipeline);

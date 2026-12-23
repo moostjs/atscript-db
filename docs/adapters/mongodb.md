@@ -384,7 +384,7 @@ Inside [`withTransaction`](/api/transactions#adapter-behavior) (replica set or m
 
 ### Collation {#relational-predicate-collation}
 
-A plain read on a table with `@db.column.collate` fields passes a query-level `collation` when its filter touches one of them. A pipeline with predicates can't do that: one collation would govern every `$lookup` as well, joining `'T1'` to `'t1'` and making the related table's byte-wise fields case-insensitive. So these pipelines run **without** a collation, and each table's `'nocase'` fields — the queried table's and every related table's — are compared case-insensitively on their own: `$eq`, `$ne`, `$in` and `$nin` on a string become an exact, case-insensitive regular-expression match. Join keys and the other fields compare byte-wise.
+A plain read on a table with `@db.column.collate` fields passes a query-level `collation` when its filter touches one of them. A text, vector or geo search passes the same one, so its filter, `$sort` and count compare like the read without the search. A pipeline with predicates can't do that: one collation would govern every `$lookup` as well, joining `'T1'` to `'t1'` and making the related table's byte-wise fields case-insensitive. So these pipelines run **without** a collation, and each table's `'nocase'` fields — the queried table's and every related table's — are compared case-insensitively on their own: `$eq`, `$ne`, `$in` and `$nin` on a string become an exact, case-insensitive regular-expression match. Join keys and the other fields compare byte-wise.
 
 - These comparisons cannot use an index the way a collated plain read can, so put selective conditions on other fields.
 - A range (`$gt`, `$gte`, `$lt`, `$lte`) on a string of a `'nocase'` field, and any string comparison on a `'unicode'` field, can't be rendered this way. They throw `REL_FILTER_NOT_SUPPORTED` (HTTP 400) when the query holds a predicate. `$regex` and `$exists` are fine — `$regex` never follows a collation.
@@ -666,7 +666,7 @@ Running your own `$search` pipeline with the raw MongoDB driver instead of `tabl
 
 ### Snippets {#atlas-snippets}
 
-[`$snippet`](/search/snippets) on an Atlas Search index (`@db.mongo.search.*`) uses Atlas Search highlighting, so the index's analyzer decides the hits. The excerpt is the best-scoring passage (about a sentence), cut to the requested size around its hits, so it can be shorter than the size. The field must be mapped as a string by the index (a `@db.mongo.search.text` or `.autocomplete` field, or any string field of a dynamic index).
+[`$snippet`](/search/snippets) on an Atlas Search index (`@db.mongo.search.*`) uses Atlas Search highlighting, so the index's analyzer decides the hits. The excerpt is the best-scoring passage (about a sentence), cut to the requested size around its hits, so it can be shorter than the size. The field must be mapped as a string by the index (a `@db.mongo.search.text` or `.autocomplete` field, or any string field of a dynamic index) and hold one string per document: a field inside a list of objects can be searched, but `$snippet` on it is refused.
 
 Atlas computes the highlights in its search stage, for every document it passes on, not only for the returned page. It passes on more documents than the page when the read has:
 
@@ -690,6 +690,8 @@ category: string
 ```
 
 The adapter builds `$vectorSearch` aggregation pipelines from your schema. No subclassing or callbacks needed — pass a pre-computed embedding vector directly to `vectorSearch()`.
+
+A `@db.search.filter` field with a `@db.column.collate` filters the results of the search, not its candidates, because `$vectorSearch` compares strings exactly. A page filtered by it can hold fewer rows than `$limit`; see [Pre-Filtering](/search/vector-search#pre-filtering).
 
 Each row carries `$score`, the Atlas `vectorSearchScore` from `0` to `1` (higher = closer), with or without a threshold and whatever the `$select` (the SQL adapters return the same scale). See [Result fields](/search/vector-search#result-fields).
 

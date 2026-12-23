@@ -105,7 +105,7 @@ Hex ↔ native `ObjectId` mapping is automatic for every **top-level** `mongo.ob
 
 ## Atlas Search
 
-`$snippet` ([crud.md § Snippets](crud.md#snippets)): ONLY on an Atlas Search index (`@db.mongo.search.static` / `.dynamic`) — Atlas Search `highlight`, the best passage cut to `size` words (shorter when the passage is). The field must be mapped as a string (`.text`, `.autocomplete` — double-mapped — or any string of a dynamic index). Atlas highlights EVERY doc its search stage passes on, not just the page: more than the page with ANY filter (request or server scope via `transformFilter` — applied after `$search`), ANY `$sort`, `$rank: false` (orders by `_id` → all matches), and `$skip` (earlier pages' rows highlighted too — deep pages cost more). Classic text index (`@db.index.fulltext` → `$text`) → `NOT_SUPPORTED`. `@db.index.fulltext` weights = the text index's `weights` (drift → rebuild); Atlas Search indexes take none.
+`$snippet` ([crud.md § Snippets](crud.md#snippets)): ONLY on an Atlas Search index (`@db.mongo.search.static` / `.dynamic`) — Atlas Search `highlight`, the best passage cut to `size` words (shorter when the passage is). The field must be mapped as a string (`.text`, `.autocomplete` — double-mapped — or any string of a dynamic index); one inside a list of objects → `INVALID_QUERY`. Atlas highlights EVERY doc its search stage passes on, not just the page: more than the page with ANY filter (request or server scope via `transformFilter` — applied after `$search`), ANY `$sort`, `$rank: false` (orders by `_id` → all matches), and `$skip` (earlier pages' rows highlighted too — deep pages cost more). Classic text index (`@db.index.fulltext` → `$text`) → `NOT_SUPPORTED`. `@db.index.fulltext` weights = the text index's `weights` (drift → rebuild); Atlas Search indexes take none.
 
 Text:
 
@@ -137,8 +137,9 @@ embedding: db.vector
 
 `vectorSearch(vec, query, 'doc_vec')` uses `$vectorSearch`.
 
-- Pre-filter: top-level filter conjuncts on the index's `@db.search.filter` fields move into `$vectorSearch.filter` when the value is a string / number / `long` / boolean / `Date` / ObjectId (a `decimal`'s `Decimal128` never moves — post-filtered) under `$eq` (or bare), `$ne`, `$gt(e)`, `$lt(e)`, `$in`, `$nin` (non-empty) → full pages. Everything else (other fields, `null`, `$regex`, `$exists`, `$or`, predicates) filters the top-k AFTER the stage → page can be short. Several filter fields per index are all declared.
+- Pre-filter: top-level filter conjuncts on the index's `@db.search.filter` fields move into `$vectorSearch.filter` when the value is a string / number / `long` / boolean / `Date` / ObjectId (a `decimal`'s `Decimal128` and a non-binary `@db.column.collate` field never move — the stage compares strings exactly — post-filtered) under `$eq` (or bare), `$ne`, `$gt(e)`, `$lt(e)`, `$in`, `$nin` (non-empty) → full pages. Everything else (other fields, `null`, `$regex`, `$exists`, `$or`, predicates) filters the top-k AFTER the stage → page can be short. Several filter fields per index are all declared.
 - `$vectorSearch.limit` = `$skip + $limit`.
+- Text, vector and geo searches run with the same op-wide `collation` a plain read of their filter gets: filter, `$sort`, count compare alike.
 - Rows carry `$score` = Atlas `vectorSearchScore` (0–1, higher = closer) on EVERY row, any `$select` (internal alias, renamed after fetch); a stored `_score` field is returned as stored → [crud.md § Search](crud.md#search).
 - Classic `$text` rows carry NO score field → [crud.md § Search](crud.md#search).
 - `$sort: {}` = no sort (as on the SQL adapters) — search, vector, grouped and `$with` reads included. Integer-only fulltext index: rows in `_id` order.
