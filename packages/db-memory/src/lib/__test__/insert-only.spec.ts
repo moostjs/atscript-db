@@ -19,11 +19,12 @@ beforeAll(async () => {
   fx = await import("./fixtures/insert-only.as");
   markTimeSeries(fx.IoReading, "at", "sensorId");
   space = createTestSpace();
-  await new SchemaSync(space).run([fx.IoSensor, fx.IoReading], { force: true });
+  await new SchemaSync(space).run([fx.IoSite, fx.IoSensor, fx.IoReading], { force: true });
 });
 
 describe("[memory] an insert-only table", () => {
   defineInsertOnlyCases(() => ({
+    sites: space.getTable(fx.IoSite),
     sensors: space.getTable(fx.IoSensor),
     readings: space.getTable(fx.IoReading),
   }));

@@ -24,7 +24,11 @@ beforeAll(async () => {
 
 describe("[postgres] an insert-only table", () => {
   defineInsertOnlyRefusals(
-    () => ({ sensors: space.getTable(fx.IoSensor), readings: space.getTable(fx.IoReading) }),
+    () => ({
+      sites: space.getTable(fx.IoSite),
+      sensors: space.getTable(fx.IoSensor),
+      readings: space.getTable(fx.IoReading),
+    }),
     async () =>
       driver.calls.filter((c) => /^\s*(insert|update|delete|replace)/i.test(c.sql)).length,
   );

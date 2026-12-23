@@ -48,7 +48,7 @@ export function holdsSeriesTime(fd: TDbFieldMeta | undefined): boolean {
 
 /** The refusal of a `sum` / `avg` of a series' time — a MongoDB date has neither. */
 export function seriesTimeSumMessage(fn: string, field: string): string {
-  return `${fn}("${field}") — the time of a @db.mongo.timeseries table has no sum or average; use min or max`;
+  return `${fn}("${field}") — the time of a @db.mongo.timeseries table has no sum or average; use min, max, first, last or a calendar bucket`;
 }
 
 /** Why an insert-only table refuses a write. */

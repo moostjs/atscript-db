@@ -1012,6 +1012,7 @@ export async function planNestedFromVia(
     }
     if (relation.direction === "from") {
       const from = resolveFromRelation(host, relation);
+      if (from) assertNotInsertOnly(host, navField, relation, from.targetTable, originals, mode);
       childUpdateOnly ||= !!from && from.targetTable.getMetadata().updateOnly.size > 0;
       if (!from?.remoteFK || from.remoteFK.fields.length !== 1) {
         continue;
@@ -1031,6 +1032,7 @@ export async function planNestedFromVia(
     }
     const via = resolveViaRelation(host, relation, navField);
     if (!via) continue;
+    assertNotInsertOnly(host, navField, relation, via.targetTable, originals, mode);
     // VIA — only the patch operators are restricted to linked targets.
     if (mode === "patch") {
       await checkViaLinks(via, originals, parentPKField, navField);

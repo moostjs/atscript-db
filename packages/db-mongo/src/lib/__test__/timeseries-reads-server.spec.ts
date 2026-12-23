@@ -39,6 +39,7 @@ beforeAll(async () => {
   memory = createMemorySpace();
   const sync = await new SchemaSync(mongo).run(
     [
+      fx.IoSite,
       fx.IoSensor,
       fx.IoReading,
       fx.IoMark,

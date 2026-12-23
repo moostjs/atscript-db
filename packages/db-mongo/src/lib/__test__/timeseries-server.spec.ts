@@ -67,6 +67,7 @@ describe.each([
       space = newSpace();
     });
     defineInsertOnlyCases(() => ({
+      sites: space.getTable(fx.IoSite) as any,
       sensors: space.getTable(fx.IoSensor) as any,
       readings: readingsOf(space),
     }));

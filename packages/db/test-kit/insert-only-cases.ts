@@ -5,11 +5,12 @@ import { describe, expect, it } from "vite-plus/test";
  * rows are inserted, read and deleted by filter, and every other write is
  * refused with `INSERT_ONLY` before it reaches the store.
  *
- * Fixture: `IoSensor` / `IoReading` (each package's `fixtures/insert-only.as`),
- * the latter marked by {@link markTimeSeries} where the MongoDB plugin is not
+ * Fixture: `IoSite` / `IoSensor` / `IoReading` (each package's `fixtures/insert-only.as`),
+ * the last one marked by {@link markTimeSeries} where the MongoDB plugin is not
  * at hand.
  */
 export interface TInsertOnlyTables {
+  sites: any;
   sensors: any;
   readings: any;
 }
@@ -40,7 +41,7 @@ async function refusal(run: () => Promise<unknown>) {
   return undefined;
 }
 
-/** Every refused call; `written` counts the store's rows (or statements) and must not move. */
+/** Every refused call; `written` answers the store's rows (or its write statements) and must not move. */
 export function defineInsertOnlyRefusals(
   tables: () => TInsertOnlyTables,
   written: () => Promise<unknown>,
@@ -104,6 +105,16 @@ export function defineInsertOnlyRefusals(
       (t) => t.sensors.updateOne({ id: 1, readings: { $insert: [row(0)] } }),
       "nested write",
     ],
+    [
+      "a parent's patch that removes rows",
+      (t) => t.sensors.updateOne({ id: 1, readings: { $remove: [{ at: T0 }] } }),
+      "nested write",
+    ],
+    [
+      "an insert two levels above its rows",
+      (t) => t.sites.insertOne({ id: 9, sensors: [{ id: 9, name: "new", readings: [row(0)] }] }),
+      "nested write",
+    ],
   ];
   const inTransaction = (t: TInsertOnlyTables, run: () => Promise<unknown>) =>
     t.readings.getAdapter().withTransaction(run);
@@ -148,7 +159,8 @@ export function defineInsertOnlyRefusals(
 export function defineInsertOnlyCases(tables: () => TInsertOnlyTables): void {
   const all = async () =>
     [
-      await tables().sensors.count({ filter: {} }),
+      await tables().sites.findMany({ filter: {}, controls: { $sort: { id: 1 } } }),
+      await tables().sensors.findMany({ filter: {}, controls: { $sort: { id: 1 } } }),
       await tables().readings.findMany({ filter: {}, controls: { $sort: { at: 1, value: 1 } } }),
     ] as const;
 
@@ -182,7 +194,10 @@ export function defineInsertOnlyCases(tables: () => TInsertOnlyTables): void {
       expect(await readings.deleteMany({ sensor: { $some: { name: "none" } } })).toEqual({
         deletedCount: 0,
       });
-      expect(await readings.count({ filter: {} })).toBe(4);
+      expect(
+        await readings.deleteMany({ sensor: { $some: { name: "s" } }, value: { $lt: 1 } }),
+      ).toEqual({ deletedCount: 1 });
+      expect(await readings.count({ filter: {} })).toBe(3);
     });
 
     it("runs a write guard, outside a transaction", async () => {
@@ -202,6 +217,9 @@ export function defineInsertOnlyCases(tables: () => TInsertOnlyTables): void {
     it("checks a foreign key and the row's type before it writes", async () => {
       const { readings } = tables();
       await expect(readings.insertMany([row(6), row(7, { at: "later" })])).rejects.toThrow();
+      await expect(readings.insertMany([row(6), row(7, { sensorId: 77 })])).rejects.toMatchObject({
+        code: "FK_VIOLATION",
+      });
       expect(await readings.count({ filter: { at: T0 + 360_000 } })).toBe(0);
     });
   });
@@ -209,7 +227,7 @@ export function defineInsertOnlyCases(tables: () => TInsertOnlyTables): void {
   describe("refused", () => defineInsertOnlyRefusals(tables, all));
 }
 
-/** `sum` / `avg` of the time are refused; `min` / `max`, buckets and `$having` answer numbers. */
+/** `sum` / `avg` of the time are refused, on every adapter alike. */
 export function defineSeriesTimeCases(readings: () => any): void {
   it.each(["sum", "avg"])("refuses %s of the time", async (fn) => {
     const one = refusal(() =>

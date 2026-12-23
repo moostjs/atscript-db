@@ -22,11 +22,12 @@ beforeAll(async () => {
   markTimeSeries(fx.IoReading, "at", "sensorId");
   const driver = new BetterSqlite3Driver(":memory:");
   space = new DbSpace(() => new SqliteAdapter(driver));
-  await new SchemaSync(space).run([fx.IoSensor, fx.IoReading], { force: true });
+  await new SchemaSync(space).run([fx.IoSite, fx.IoSensor, fx.IoReading], { force: true });
 });
 
 describe("[sqlite] an insert-only table", () => {
   defineInsertOnlyCases(() => ({
+    sites: space.getTable(fx.IoSite),
     sensors: space.getTable(fx.IoSensor),
     readings: space.getTable(fx.IoReading),
   }));
