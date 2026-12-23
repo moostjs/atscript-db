@@ -24,6 +24,7 @@ import {
 } from "@atscript/db/shared";
 
 import { dynamicSearchEncryptedMessage } from "../lib/search-messages";
+import { timeseriesAnnotations } from "./timeseries";
 
 /**
  * Atlas Search built-in analyzers, offered by completion. Not a closed list:
@@ -315,6 +316,8 @@ export const annotations: TAnnotationsTree = {
       },
     ],
   }),
+
+  timeseries: timeseriesAnnotations,
 
   search: {
     dynamic: new AnnotationSpec({

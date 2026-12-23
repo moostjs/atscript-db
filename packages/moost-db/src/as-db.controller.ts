@@ -170,11 +170,14 @@ export class AsDbController<
   }
 
   protected override buildCrud(): TCrudPermissions {
+    const source = rowSourceOf(this.readable);
+    // Rows of a time series are inserted; no request changes or removes one.
+    if (source.timeSeries) return { ...super.buildCrud(), insert: [] };
     return {
       ...super.buildCrud(),
       // `insert` lists the POST controls: `onConflict` (`?$onConflict=ignore`)
       // when the adapter implements `insertManyIgnore`.
-      insert: rowSourceOf(this.readable).dbAdapter?.supportsInsertIgnore() ? ["onConflict"] : [],
+      insert: source.dbAdapter?.supportsInsertIgnore() ? ["onConflict"] : [],
       update: [],
       replace: [],
       remove: [],
@@ -623,7 +626,8 @@ export class AsDbController<
   @Delete("")
   async removeComposite(@Query() query: Record<string, string>): Promise<unknown> {
     await this.parseRequest("remove");
-    const idObj = this.extractIdShape(query);
+    // No query names a row of a time series: the table's own refusal answers.
+    const idObj = this.table.timeSeries ? query : this.extractIdShape(query);
     if (idObj instanceof HttpError) {
       throw idObj;
     }

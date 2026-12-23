@@ -1048,6 +1048,12 @@ export interface TDbFieldMeta {
    */
   viewSourceField?: TDbFieldMeta;
   /**
+   * The time field of a `@db.mongo.timeseries` table. MongoDB stores it as a
+   * date; the value is epoch milliseconds everywhere else. Set on the table's
+   * field only — of a view column, read {@link viewSourceField}.
+   */
+  timeSeriesTime?: true;
+  /**
    * `@db.encrypted` — the value is AES-256-GCM encrypted by the core layer
    * before reaching the adapter. Adapters must map the column to an unbounded
    * text type and veto filtering/sorting (`canFilterField`/`canSortField`).

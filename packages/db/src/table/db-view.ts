@@ -47,6 +47,7 @@ import {
 } from "./view-read-plan";
 import { readThroughProblems } from "./view-read-through";
 import { isJsonLeafType } from "../shared/derived-rules";
+import { seriesTimeSumMessage } from "../shared/time-series";
 import { inheritedFields, viewEntryType } from "../shared/view-entry";
 import { isViewType, tableNameOf } from "../rel/relation-helpers";
 import type { TViewJsonType } from "../types";
@@ -97,6 +98,11 @@ export interface TViewColumnMapping {
    * a count, a computed column or a JSON leaf).
    */
   exact?: TExactKind;
+  /**
+   * Set when the source holds the time of a `@db.mongo.timeseries` table: a
+   * plain column, or a `min` / `max` over it (`TDbFieldMeta.timeSeriesTime`).
+   */
+  timeSeriesTime?: true;
   /**
    * Row predicate of a conditional aggregate — the `@db.agg.*` 2nd argument:
    * only rows where it holds are aggregated. Refs resolve like
@@ -843,7 +849,13 @@ export class AtscriptDbView<
         fieldType.metadata.has("db.json"),
       );
       // A count holds a number, whatever it counts
-      if (agg?.aggFn === "count" || agg?.aggFn === "countDistinct") delete mapping.exact;
+      if (agg?.aggFn === "count" || agg?.aggFn === "countDistinct") {
+        delete mapping.exact;
+        delete mapping.timeSeriesTime;
+      }
+      if (mapping.timeSeriesTime && (agg?.aggFn === "sum" || agg?.aggFn === "avg")) {
+        fail(fieldName, seriesTimeSumMessage(agg.aggFn, sourcePath));
+      }
       if (nested && !agg) {
         const pick = viewFieldPick(this._type, fieldName, src.type, sourcePath);
         if (pick) mapping.pick = pick;
@@ -915,6 +927,7 @@ export class AtscriptDbView<
     }
     const exact = source.inJsonValue ? undefined : exactKindOf(source.designType);
     if (exact) mapping.exact = exact;
+    if (source.timeSeriesTime) mapping.timeSeriesTime = true;
     if (source.jsonPath) {
       if (!isJsonLeafType(source.designType)) {
         throw new Error(

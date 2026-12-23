@@ -123,6 +123,7 @@ import {
 } from "../shared/keys";
 import { navTargetType } from "../shared/nav-relation";
 import { SERVER_WRITE } from "../shared/consts";
+import { insertOnlyError, type INSERT_ONLY_REASON } from "../shared/time-series";
 import { pathPresence, soleUnionMember, unionValueMembers } from "../shared/union-shape";
 import {
   fieldValue,
@@ -667,6 +668,18 @@ export class AtscriptDbTable<
     return rows;
   }
 
+  /**
+   * The one rule of an insert-only table (`@db.mongo.timeseries`), first in
+   * every write: `INSERT_ONLY` for what the write asks that such a table does
+   * not take (`refused`), and for any write inside a transaction — a
+   * pass-through scope too, so every database refuses the same calls.
+   */
+  private _assertInsertOnly(refused?: keyof typeof INSERT_ONLY_REASON): void {
+    if (!this._meta.timeSeries) return;
+    refused ??= this.adapter.inTransactionScope() ? "transaction" : undefined;
+    if (refused) throw insertOnlyError(this.tableName, refused);
+  }
+
   /** {@link _rowFilters} of one row — `{}` when the row names no key. */
   private _rowFilterOrEmpty(
     row: Record<string, unknown>,
@@ -1088,6 +1101,8 @@ export class AtscriptDbTable<
   ): Promise<TDbInsertResult | TDbInsertIgnoreResult> {
     const { returning, ...insertOpts } = opts ?? {};
     if (!returning) return this._insertOneRow(payload, insertOpts);
+    this._ensureBuilt();
+    this._assertInsertOnly("readBack");
     // Read-back by primary key in the insert's transaction.
     return this.adapter.withTransaction(async () => {
       const result = await this._insertOneRow(payload, insertOpts);
@@ -1166,6 +1181,7 @@ export class AtscriptDbTable<
       throw invalidQuery("onConflict", `Unknown onConflict mode "${String(onConflict)}"`);
     }
     const ignore = onConflict === "ignore";
+    this._assertInsertOnly(ignore ? "ignore" : check ? "readBack" : undefined);
     if (lockConflicts && !ignore) {
       throw invalidQuery("lockConflicts", 'lockConflicts requires onConflict "ignore"');
     }
@@ -1226,6 +1242,7 @@ export class AtscriptDbTable<
         // insert). Their LINK KEYS come from `items` / the inserted ids instead.
         // No row carrying nav data → every nested phase is a no-op: skipped.
         const nested = canNest && this._carriesNav(items);
+        if (nested) this._assertInsertOnly("nested");
         let originals = nested ? items.map((item) => ({ ...item })) : [];
 
         // Encrypt @db.encrypted fields AFTER plaintext validation, BEFORE the adapter.
@@ -1340,6 +1357,7 @@ export class AtscriptDbTable<
     opts?: TWriteOptions<DataType>,
   ): Promise<TDbUpdateResult> {
     this._ensureBuilt();
+    this._assertInsertOnly("update");
     const {
       _depth,
       _action,
@@ -1546,6 +1564,7 @@ export class AtscriptDbTable<
     opts?: TWriteOptions<DataType>,
   ): Promise<TDbUpdateResult> {
     this._ensureBuilt();
+    this._assertInsertOnly("update");
     const {
       _depth,
       _action,
@@ -1892,6 +1911,7 @@ export class AtscriptDbTable<
     opts?: TTouchManyOptions,
   ): Promise<TDbUpdateResult> {
     this._ensureBuilt();
+    this._assertInsertOnly("update");
     const versionField = this._meta.versionField;
     if (versionField === undefined) {
       throw invalidQuery("", "touchMany requires @db.column.version");
@@ -2014,6 +2034,7 @@ export class AtscriptDbTable<
    */
   public async deleteOne(id: IdType, opts?: TDeleteOptions<DataType>): Promise<TDbDeleteResult> {
     this._ensureBuilt();
+    this._assertInsertOnly("deleteOne");
     const candidates = this._idCandidates(id, opts);
     if (candidates.length === 0) {
       return { deletedCount: 0 };
@@ -2095,6 +2116,7 @@ export class AtscriptDbTable<
     opts?: TBulkWriteOptions<FlatType>,
   ): Promise<TDbUpdateResult> {
     this._ensureBuilt();
+    this._assertInsertOnly("update");
     this._guardMutationFilter(filter as FilterExpr);
     const bound = this._writeBound(filter as FilterExpr, opts);
     const dataCopy = this._normalizeRow(_cloneWritePayload(data), "patch");
@@ -2329,6 +2351,7 @@ export class AtscriptDbTable<
     data: DbRow<DataType, NavType, VersionKeyOf<T>>,
   ): Promise<TDbUpdateResult> {
     this._ensureBuilt();
+    this._assertInsertOnly("update");
     this._guardMutationFilter(filter as FilterExpr);
     const dataCopy = this._normalizeRow(_cloneWritePayload(data), "replace");
     this._rejectNavWrite(dataCopy, "replaceMany");
@@ -2394,6 +2417,7 @@ export class AtscriptDbTable<
     opts?: TBulkWriteOptions<FlatType>,
   ): Promise<TDbDeleteResult> {
     this._ensureBuilt();
+    this._assertInsertOnly();
     this._guardMutationFilter(filter as FilterExpr);
     const bound = this._writeBound(filter as FilterExpr, opts);
     const translate = (f: FilterExpr) => this._fieldMapper.translateFilter(f, this._meta);
@@ -2767,6 +2791,8 @@ export class AtscriptDbTable<
     guard: unknown,
     check: unknown,
   ): boolean {
+    // An insert-only table is written outside any transaction, however many rows
+    if (this._meta.timeSeries) return true;
     if (payloads.length !== 1 || depth !== 0 || guard || check) return false;
     if (this._meta.foreignKeys.size > 0 && !this.adapter.supportsNativeForeignKeys()) return false;
     const payload = payloads[0];

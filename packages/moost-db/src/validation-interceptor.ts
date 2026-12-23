@@ -55,6 +55,7 @@ const ENTRY_CODE_FALLBACK: ReadonlySet<string> = new Set([
   // A field-level 400 like a validation error: each entry
   // names its field (`path`, `params.field`) and the write (`params.write`)
   "FIELD_NOT_WRITABLE",
+  "INSERT_ONLY",
 ]);
 
 /**

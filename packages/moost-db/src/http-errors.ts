@@ -53,6 +53,9 @@ import type { TCapabilityVerdict } from "./meta/field-capabilities";
  * - `NOT_SUPPORTED` — the core's code for what the adapter cannot perform
  *   when no more specific code exists; the English message
  *   names the capability, no `params`;
+ * - `INSERT_ONLY` — a write a `@db.mongo.timeseries` table does not take: its
+ *   rows are inserted and read, never updated, replaced or removed by a
+ *   request; the English message says which rule, no `params`;
  * - `INVALID_QUERY` — every other malformed request (bad query string,
  *   unsupported control or combination, unknown search index, …). Also the
  *   top-level code of the core's query errors, whose entries carry the
@@ -87,6 +90,7 @@ export const MOOST_DB_MESSAGES = {
   ISOLATION_MISMATCH:
     'The open transaction does not satisfy isolation "{requested}" — set the level on the outermost call',
   NOT_SUPPORTED: "Not supported by this data source",
+  INSERT_ONLY: "Rows of this data source cannot be changed like this",
   INVALID_QUERY: "Invalid query",
   STORE_FAILED: "The data store failed to answer",
   STORE_TIMEOUT: "The data store did not answer in time",

@@ -102,8 +102,10 @@ type TRow = Record<string, unknown>;
  */
 interface MemoryTableState {
   kind: Exclude<TDbObjectKind, "materialized">;
-  /** Stored rows keyed by `pkKey`, in nested physical shape. */
+  /** Stored rows keyed by `pkKey` (without a primary key, by {@link rowCount}), in nested physical shape. */
   rows: Map<string, Record<string, unknown>>;
+  /** Rows ever inserted into a table without a primary key: the storage key of the next one. */
+  rowCount: number;
   /** Unique indexes recorded by `syncIndexes`, enforced on every write. */
   uniqueIndexes: RecordedUniqueIndex[];
   /**
@@ -295,6 +297,7 @@ export class MemoryAdapter extends BaseDbAdapter {
         kind: this._table.isView ? "view" : "table",
         rows: new Map(),
         uniqueIndexes: [],
+        rowCount: 0,
         opaquePk: false,
         incrementCounters: new Map(),
       };
@@ -474,7 +477,7 @@ export class MemoryAdapter extends BaseDbAdapter {
     const fields = this._physicalPkFields();
     const pinned = new Map<string, unknown>();
     collectPins(filter, fields, pinned);
-    if (pinned.size !== fields.length) {
+    if (fields.length === 0 || pinned.size !== fields.length) {
       return undefined;
     }
     const exact = this._exactPaths();
@@ -620,7 +623,7 @@ export class MemoryAdapter extends BaseDbAdapter {
     // (parity with SQL autoincrement / the Mongo counter-collection).
     this._applyIncrements(state.incrementCounters, row);
 
-    const key = this.pkKey(row);
+    const key = this._physicalPkFields().length > 0 ? this.pkKey(row) : String(state.rowCount++);
     if (state.rows.has(key)) {
       throw this._pkConflict();
     }
@@ -879,7 +882,7 @@ export class MemoryAdapter extends BaseDbAdapter {
     next: Record<string, unknown>,
     tuples: ReadonlyArray<string | undefined>,
   ): void {
-    const newKey = this.pkKey(next);
+    const newKey = this._physicalPkFields().length > 0 ? this.pkKey(next) : oldKey;
     if (newKey !== oldKey && state.rows.has(newKey)) {
       throw this._pkConflict();
     }

@@ -18,6 +18,14 @@ export type DbErrorCode =
    * moost-db: 400.
    */
   | "FIELD_NOT_WRITABLE"
+  /**
+   * A write a `@db.mongo.timeseries` table does not take, on any database:
+   * its rows are inserted and deleted by filter. Refused: update, replace,
+   * patch, touch, delete by id, an insert that ignores conflicts or reads the
+   * row back, a nested write into or out of the table, and every write inside
+   * a transaction (the message names the reason). moost-db: 400.
+   */
+  | "INSERT_ONLY"
   | "CAS_EXHAUSTED"
   // ── touchMany: a key's row is stale or missing (moost-db maps it to 409) ──
   | "CAS_MISMATCH"

@@ -16,6 +16,25 @@ export const primitives: TAtscriptConfig["primitives"] = {
           "expect.pattern": { pattern: "^[a-fA-F0-9]{24}$" },
         },
       },
+      timeseries: {
+        documentation: "Types of a `@db.mongo.timeseries` table.",
+        extensions: {
+          time: {
+            type: "number",
+            // (a `number.timestamp`: buckets and UIs read these tags)
+            tags: ["timestamp", "number"],
+            documentation: annotationExample(
+              "The **time field** of a `@db.mongo.timeseries` table: a `number.timestamp` that brings `@db.mongo.timeseries.time`.\n\n" +
+                "- Epoch milliseconds in the code, in filters and over HTTP; a date in MongoDB.",
+              "at: mongo.timeseries.time",
+            ),
+            annotations: {
+              "expect.int": true,
+              "db.mongo.timeseries.time": true,
+            },
+          },
+        },
+      },
     },
   },
 };

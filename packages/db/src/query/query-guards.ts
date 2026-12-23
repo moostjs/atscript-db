@@ -22,6 +22,7 @@ import { findAncestorInSet, isGeoPointType, type TableMetadata } from "../table/
 import type { TDbFieldMeta } from "../types";
 import { NOT_DIMENSION_REASON } from "../shared/consts";
 import { isPlainObject } from "../shared/object";
+import { holdsSeriesTime, seriesTimeSumMessage } from "../shared/time-series";
 import { hasRelationOp, relGuardState, type TRelGuardState } from "./relation-filter";
 import { guardColumnCondition, guardFilterValues, guardHavingValues } from "./filter-values";
 import { resultColumns, type TColumnSource } from "./aggregate-fns";
@@ -1334,7 +1335,7 @@ export function guardAggregate(
   }
   const refs = guardPaths(meta, adapter, query as TGuardedQuery, true);
   for (const where of wheres) guardFilterValues(meta, where);
-  guardAggregateFns(adapter, controls.$select);
+  guardAggregateFns(adapter, controls.$select, (name) => meta.descriptorByPath.get(name));
   guardAggregateExpressions(adapter, controls.$select);
   checkAggregateExprs(meta, query, computed.exprs, computed.rowOrder);
   guardBucketUnits(adapter, buckets);
@@ -1427,7 +1428,11 @@ export function guardNestedOuter(
   columns: ReadonlyMap<string, TColumnSource>,
 ): void {
   const wheres = guardAggregateEntries(adapter, controls.$select);
-  guardAggregateFns(adapter, controls.$select as AggregateQuery["controls"]["$select"]);
+  guardAggregateFns(
+    adapter,
+    controls.$select as AggregateQuery["controls"]["$select"],
+    (name) => columns.get(name)?.fd,
+  );
   guardAggregateExpressions(adapter, controls.$select as AggregateQuery["controls"]["$select"]);
   guardPage(controls);
   guardHavingOperators(controls.$having);
@@ -1497,12 +1502,25 @@ function guardAggregateExpressions(
  * Rejects an aggregate whose (known — the normalizer checked the name)
  * function this adapter does not render (`aggregateFns()`) with
  * `AGG_FN_NOT_SUPPORTED`, before anything is translated — an adapter written
- * before a function existed never receives it.
+ * before a function existed never receives it. A `sum` / `avg` of a
+ * `@db.mongo.timeseries` table's time (`fdOf` names a source's field) is an
+ * `INVALID_QUERY`.
  */
-function guardAggregateFns(adapter: BaseDbAdapter, select: AggregateQuery["controls"]["$select"]) {
+function guardAggregateFns(
+  adapter: BaseDbAdapter,
+  select: AggregateQuery["controls"]["$select"],
+  fdOf: (name: string) => TDbFieldMeta | undefined,
+) {
   if (!select) return;
   const fns = adapter.aggregateFns();
   for (const item of select) {
+    if (
+      isAggregateExpr(item) &&
+      (item.$fn === "sum" || item.$fn === "avg") &&
+      holdsSeriesTime(fdOf(item.$field as string))
+    ) {
+      throw invalidQuery("$select", seriesTimeSumMessage(item.$fn, item.$field as string));
+    }
     if (isAggregateExpr(item) && !fns.has(item.$fn)) {
       throw new DbError("AGG_FN_NOT_SUPPORTED", [
         {

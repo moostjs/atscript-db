@@ -22,6 +22,7 @@ import { mergeStrategyPaths } from "../shared/merge-paths";
 import { CREATE_ONLY_KEY, UPDATE_ONLY_KEY } from "../shared/server-stamped";
 import { isNavRelation, isUnstored, navTargetType, stopAtUnstored } from "../shared/nav-relation";
 import { isSealed } from "../shared/seals";
+import { timeSeriesOf, type TDbTimeSeries } from "../shared/time-series";
 import { inheritedFields, viewEntryType } from "../shared/view-entry";
 import { findAncestorInSet, selfOrAncestor, siblingPath } from "../shared/object";
 import {
@@ -362,6 +363,12 @@ export class TableMetadata {
   renamesOverlap = false;
   dimensions: string[] = [];
   measures: string[] = [];
+  /**
+   * The time series this table is (`@db.mongo.timeseries`), if any. Such a
+   * table is insert-only on every adapter: `INSERT_ONLY` for every write but
+   * an insert and a `deleteMany`, both outside a transaction.
+   */
+  timeSeries?: TDbTimeSeries;
   /** Logical field name annotated with `@db.column.version`, if any. */
   versionField?: string;
   /**
@@ -760,6 +767,7 @@ export class TableMetadata {
 
     adapter.onBeforeFlatten?.(type);
     this._rootType = type;
+    this.timeSeries = timeSeriesOf(type);
     this.mergePaths = mergeStrategyPaths(type);
 
     // Phase 1: Collect field tuples. flattenAnnotatedType fires onField
@@ -837,6 +845,11 @@ export class TableMetadata {
     const overrides = adapter.getMetadataOverrides?.(this);
     if (overrides) {
       this._applyOverrides(overrides);
+    }
+    if (this.timeSeries && this.primaryKeys.length > 0) {
+      throw new Error(
+        `A @db.mongo.timeseries table has no primary key, found "${this.primaryKeys.join('", "')}"`,
+      );
     }
 
     // Build field descriptors unconditionally — schema sync needs them
@@ -1867,6 +1880,7 @@ export class TableMetadata {
         hostComputed: hostInputs && { inputs: hostInputs },
         // A replace keeps the stored value — of every column of a create-only object too.
         insertOnly: this.insertOnly.has(path.split(".", 1)[0]!) || undefined,
+        ...(this.timeSeries?.time === path && { timeSeriesTime: true as const }),
       });
     }
 
@@ -2067,7 +2081,11 @@ export class TableMetadata {
     for (const descriptor of descriptors) {
       if (descriptor.ignored) continue;
       const source = viewColumnSource(rootType, descriptor.path);
-      if (source) descriptor.viewSourceField = fieldOfType(source.path, source.node);
+      if (!source) continue;
+      descriptor.viewSourceField = fieldOfType(source.path, source.node);
+      if (timeSeriesOf(source.table)?.time === source.path) {
+        descriptor.viewSourceField.timeSeriesTime = true;
+      }
     }
   }
 
