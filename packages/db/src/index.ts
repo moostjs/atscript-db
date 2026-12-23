@@ -378,6 +378,7 @@ export {
   collectQueryPaths,
   classifyQueryPath,
   checkHavingKeys,
+  checkSortKeys,
   unsupportedOperatorMessage,
   canFilterLeaf,
   narrowerFilterOps,

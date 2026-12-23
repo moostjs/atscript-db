@@ -531,7 +531,7 @@ export class PostgresAdapter extends BaseDbAdapter {
   // ── Vector search state ─────────────────────────────────────────────────
   /** Whether the connected PostgreSQL instance has the pgvector extension. */
   private _supportsVector: boolean | undefined;
-  /** Vector fields: physical field name → { dimensions, similarity, indexName }. */
+  /** Vector fields: logical field path → { dimensions, similarity, indexName }. */
   private _vectorFields = new Map<
     string,
     { dimensions: number; similarity: string; indexName: string }
@@ -2541,7 +2541,7 @@ export class PostgresAdapter extends BaseDbAdapter {
             live.delete(former);
           }
         }
-        const using = `USING hnsw (${qi(field)} ${similarityToPgOps(vec.similarity)})`;
+        const using = `USING hnsw (${qi(this._table.physicalPath(field))} ${similarityToPgOps(vec.similarity)})`;
         const rebuild = live.has(name);
         // (a definition it cannot read is left alone)
         const liveKey = rebuild ? hnswKey(live.get(name)!) : undefined;
@@ -2932,11 +2932,11 @@ export class PostgresAdapter extends BaseDbAdapter {
     query: DbQuery,
     indexName?: string,
   ): Promise<Array<Record<string, unknown>>> {
+    const ctx = this._prepareVectorSearch(vector, query, indexName);
     await this._detectVectorSupport();
     if (!this._supportsVector) {
       throw new Error("Vector search requires the pgvector extension");
     }
-    const ctx = this._prepareVectorSearch(vector, query, indexName);
     const { sql, params } = this._buildVectorSearchQuery(ctx);
     this._log(sql, params);
     const rows = await this._exec().all(sql, params).catch(rethrowPgError);
@@ -2948,12 +2948,12 @@ export class PostgresAdapter extends BaseDbAdapter {
     query: DbQuery,
     indexName?: string,
   ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
+    // One context (field, filter, threshold) for both statements.
+    const ctx = this._prepareVectorSearch(vector, query, indexName);
     await this._detectVectorSupport();
     if (!this._supportsVector) {
       throw new Error("Vector search requires the pgvector extension");
     }
-    // One context (field, filter, threshold) for both statements.
-    const ctx = this._prepareVectorSearch(vector, query, indexName);
     const { sql, params } = this._buildVectorSearchQuery(ctx);
     const { sql: countSql, params: countParams } = this._buildVectorSearchCountQuery(ctx);
     this._log(sql, params);
@@ -2986,7 +2986,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     } else {
       const first = this._vectorFields.entries().next();
       if (first.done) {
-        throw new Error("No vector fields defined");
+        throw vectorIndexNotFound();
       }
       field = first.value[0];
       vec = first.value[1];
@@ -3002,7 +3002,7 @@ export class PostgresAdapter extends BaseDbAdapter {
       vec.indexName,
     );
     return {
-      field,
+      column: this._table.physicalPath(field),
       vec,
       distanceOp,
       metric: similarityToMetric(vec.similarity),
@@ -3020,7 +3020,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     withRows: boolean,
   ): { source: TSqlFragment; maxDistance?: number } {
     const distExpr = {
-      sql: `(${qi(ctx.field)} ${ctx.distanceOp} ?::vector)`,
+      sql: `(${qi(ctx.column)} ${ctx.distanceOp} ?::vector)`,
       params: [ctx.vectorStr],
     };
     return {
@@ -3233,14 +3233,23 @@ export class PostgresAdapter extends BaseDbAdapter {
     if (!this._supportsGeo) {
       throw geoNotSupported("", "Geo search requires the PostGIS extension");
     }
-    const column = this._resolveGeoColumn(indexName);
+    const column = qi(this._resolveGeoColumn(indexName));
     const controls = (query.controls ?? {}) as Record<string, unknown>;
+    const window = geoWindowFromControls(controls);
+    // The geo builders alias the table `t` — relational predicates correlate to it.
+    let where = this._where(query.filter, { qualifier: pgDialect.quoteTable(SEARCH_SOURCE_ALIAS) });
+    const max = window.maxDistance;
+    if (max !== undefined && Number.isFinite(max) && max >= 0) {
+      // Lets the GiST index answer. The builders' `<= max` on the distance stays the exact
+      // rule: ST_Distance rounds to 1e-8 m and ST_DWithin does not, hence the extra millimetre.
+      const near = pgDialect.geoWithin!(column, { center: point, radius: max + 0.001 });
+      where = { sql: `${where.sql} AND ${near.sql}`, params: [...where.params, ...near.params] };
+    }
     return {
       tableName: this.resolveTableName(),
-      // The geo builders alias the table `t` — relational predicates correlate to it.
-      where: this._where(query.filter, { qualifier: pgDialect.quoteTable(SEARCH_SOURCE_ALIAS) }),
-      dist: pgGeoDistanceExpr(qi(column), point),
-      window: geoWindowFromControls(controls),
+      where,
+      dist: pgGeoDistanceExpr(column, point),
+      window,
       controls,
     };
   }
@@ -3256,6 +3265,7 @@ export class PostgresAdapter extends BaseDbAdapter {
       ctx.dist,
       ctx.window,
       ctx.controls as TGeoSearchControls,
+      this._pk().cols,
     );
   }
 }

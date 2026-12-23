@@ -117,4 +117,44 @@ describe("[mysql] vector $score (since 0.1.183)", () => {
     });
     expect(page).toEqual({ data: [{ title: "x", $score: 1 }], count: 7 });
   });
+
+  it("searches a renamed and a nested vector by their columns", async () => {
+    const { driver, table } = await makeTable(fx.VsNamed);
+    for (const [index, distance] of [
+      ["about", "VEC_DISTANCE_COSINE(`about_vector`, STRING_TO_VECTOR(?))"],
+      ["info.embedding", "VEC_DISTANCE_EUCLIDEAN(`info__embedding`, STRING_TO_VECTOR(?))"],
+    ] as const) {
+      driver.calls.length = 0;
+      await table.vectorSearchWithCount(index, [1, 0], { filter: {}, controls: {} });
+      const searches = driver.calls.filter((c) => c.sql.includes("STRING_TO_VECTOR"));
+      expect(searches).toHaveLength(2); // the page and its count
+      for (const { sql } of searches) expect(sql).toContain(distance);
+    }
+  });
+
+  it("reports a renamed and a nested vector by their logical paths", async () => {
+    const { table } = await makeTable(fx.VsNamed);
+    expect(
+      table.getSearchIndexes().map((i) => ({ name: i.name, fields: i.fields, type: i.type })),
+    ).toEqual([
+      { name: "about", fields: ["about"], type: "vector" },
+      { name: "info.embedding", fields: ["info.embedding"], type: "vector" },
+    ]);
+  });
+
+  it("a table without a vector index answers INVALID_QUERY, whatever the server supports", async () => {
+    const table = new AtscriptDbTable(
+      fx.VsPlain,
+      new MysqlAdapter(createMockDriver({ get: [["VERSION()", { v: "8.0.0" }]] })),
+    );
+    for (const run of [
+      () => table.vectorSearch([1, 0], { filter: {}, controls: {} }),
+      () => table.vectorSearchWithCount([1, 0], { filter: {}, controls: {} }),
+    ]) {
+      await expect(run()).rejects.toMatchObject({
+        code: "INVALID_QUERY",
+        errors: [{ path: "$vector", message: "No vector index available" }],
+      });
+    }
+  });
 });

@@ -12,6 +12,9 @@ import { buildProjection } from "./sql-builder";
  */
 export const GEO_DISTANCE_ALIAS = "__atscript_distance";
 
+/** Prefix of the hidden primary-key columns a geo search orders by when `$select` leaves the key out. */
+const GEO_KEY_ALIAS = "__atscript_key";
+
 /**
  * Alias of the searched table inside the geo and vector search statements —
  * a filter rendered into them correlates its relational predicates to it
@@ -40,8 +43,13 @@ export interface TGeoWindow {
  *   SELECT <t.cols | t.*>, <distExpr> AS __atscript_distance FROM <table> t WHERE <filter>
  * ) _g
  * WHERE __atscript_distance IS NOT NULL [AND <= ?] [AND >= ?]
- * ORDER BY __atscript_distance ASC LIMIT ? [OFFSET ?]
+ * ORDER BY __atscript_distance ASC, <pkColumns ASC> LIMIT ? [OFFSET ?]
  * ```
+ *
+ * Rows at one distance come in the order of `pkColumns` (the physical
+ * primary-key columns; none: no fixed order), so pages neither overlap nor
+ * skip rows. A key column the projection leaves out is selected under a
+ * hidden name, which {@link renameGeoDistance} drops.
  *
  * `distExpr` computes meters from the query point to the geo column (NULL for
  * rows without a point — those are excluded, matching MongoDB `$geoNear`).
@@ -57,10 +65,24 @@ export function buildGeoSearchSelect(
   distExpr: TSqlFragment,
   window: TGeoWindow,
   controls: TGeoSearchControls,
+  pkColumns: readonly string[] = [],
 ): TSqlFragment {
   const alias = dialect.quoteIdentifier(GEO_DISTANCE_ALIAS);
-  const cols = buildProjection(dialect, controls.$select, SEARCH_SOURCE_ALIAS);
-  const inner = `SELECT ${cols}, ${distExpr.sql} AS ${alias} FROM ${dialect.quoteTable(table)} AS ${dialect.quoteTable(SEARCH_SOURCE_ALIAS)} WHERE ${where.sql}`;
+  const source = dialect.quoteTable(SEARCH_SOURCE_ALIAS);
+  let cols = buildProjection(dialect, controls.$select, SEARCH_SOURCE_ALIAS);
+  const selected = controls.$select?.asArray;
+  const order = [alias];
+  let hidden = 0;
+  for (const col of pkColumns) {
+    let key = dialect.quoteIdentifier(col);
+    if (selected?.length && !selected.includes(col)) {
+      const name = dialect.quoteIdentifier(`${GEO_KEY_ALIAS}${hidden++}`);
+      cols += `, ${source}.${key} AS ${name}`;
+      key = name;
+    }
+    order.push(key);
+  }
+  const inner = `SELECT ${cols}, ${distExpr.sql} AS ${alias} FROM ${dialect.quoteTable(table)} AS ${source} WHERE ${where.sql}`;
   let sql = `SELECT * FROM (${inner}) AS ${dialect.quoteTable("_g")} WHERE ${alias} IS NOT NULL`;
   const params: unknown[] = [...distExpr.params, ...where.params];
 
@@ -73,7 +95,7 @@ export function buildGeoSearchSelect(
     params.push(window.minDistance);
   }
 
-  sql += ` ORDER BY ${alias} ASC`;
+  sql += ` ORDER BY ${order.map((key) => `${key} ASC`).join(", ")}`;
   if (controls.$limit !== undefined) {
     sql += ` LIMIT ?`;
     params.push(controls.$limit);
@@ -157,8 +179,12 @@ export function normalizeGeoPointValue(value: unknown): [number, number] | undef
   return undefined;
 }
 
-/** Renames the internal distance alias to the public `$distance` field (in place). */
+/**
+ * Renames the internal distance alias to the public `$distance` field and
+ * drops the hidden key columns of {@link buildGeoSearchSelect} (in place).
+ */
 export function renameGeoDistance(row: Record<string, unknown>): Record<string, unknown> {
+  for (let i = 0; `${GEO_KEY_ALIAS}${i}` in row; i++) delete row[`${GEO_KEY_ALIAS}${i}`];
   if (GEO_DISTANCE_ALIAS in row) {
     const distance = row[GEO_DISTANCE_ALIAS];
     delete row[GEO_DISTANCE_ALIAS];

@@ -29,7 +29,7 @@ beforeAll(async () => {
   validator = createClientValidator(meta);
 });
 
-describe("ClientValidator — array operators on a @db.json field", () => {
+describe("ClientValidator — array operators on a value stored whole", () => {
   it("rejects $insert with ARRAY_OP_ON_JSON", () => {
     let error: unknown;
     try {
@@ -43,9 +43,24 @@ describe("ClientValidator — array operators on a @db.json field", () => {
         path: "tags",
         code: "ARRAY_OP_ON_JSON",
         message:
-          "Array patch operators are not supported on a @db.json field — send the whole array",
+          "Array patch operators are not supported on a @db.json or @db.encrypted field — send the whole array",
       }),
     ]);
+  });
+
+  it("rejects one inside a @db.encrypted object the same way", () => {
+    const card = { number: "x", limits: { $insert: [5] } };
+    let error: unknown;
+    try {
+      validator.validate({ id: 1, card }, "patch");
+    } catch (e) {
+      error = e;
+    }
+    expect((error as ClientValidationError).errors).toMatchObject([
+      { path: "card.limits", code: "ARRAY_OP_ON_JSON" },
+    ]);
+    const whole = { id: 1, card: { ...card, limits: [5] } };
+    expect(() => validator.validate(whole, "patch")).not.toThrow();
   });
 
   it("accepts the whole array, and operators on a plain array", () => {

@@ -96,6 +96,26 @@ describe("aggregate gate — $having aliases", () => {
     expect(table.aggregate).not.toHaveBeenCalled();
   });
 
+  it("$sort on a real but non-grouped column → 400 with the core rule's wording; an alias or a grouped column passes", async () => {
+    const table = makeMockTable();
+    const ctrl = new AsDbController(makeApp(), table);
+    const url = "/query?$groupBy=status&$select=status,sum(amount):total";
+    const result = await ctrl.query(`${url}&$sort=-total,region`);
+    expect(result).toBeInstanceOf(HttpError);
+    expect(errorsOf(result)).toMatchObject([
+      {
+        path: "region",
+        message: '$sort key "region" must be an aggregate alias or a $groupBy field',
+      },
+    ]);
+    const unknown = await ctrl.query(`${url}&$sort=nope`);
+    expect((unknown as HttpError).message).toBe('Unknown field "nope"');
+    expect(table.aggregate).not.toHaveBeenCalled();
+    expect(await ctrl.query(`${url}&$sort=-total,status`)).not.toBeInstanceOf(HttpError);
+    // a row list sorts by any column
+    expect(await ctrl.query("/query?$sort=region")).not.toBeInstanceOf(HttpError);
+  });
+
   it("$having on an unknown key → 400 Unknown field", async () => {
     const table = makeMockTable();
     const result = await new AsDbController(makeApp(), table).query(

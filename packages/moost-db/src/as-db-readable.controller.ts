@@ -29,6 +29,7 @@ import {
   DbError,
   andFilters,
   checkHavingKeys,
+  checkSortKeys,
   classifyQueryPath,
   collectQueryPaths,
   findSearchIndex,
@@ -959,9 +960,9 @@ export class AsDbReadableController<
    *
    * Expects normalized `$select` computed entries ({@link checkComputedSelect}
    * ran first); a bucket's source is checked like any other path (op
-   * `bucket`). After the per-path checks the core `$having` rule runs
-   * (`checkHavingKeys`: aliases or `$groupBy` fields only), so a readable mock
-   * and a real table answer alike. Last (when {@link hasField} is
+   * `bucket`). After the per-path checks the core `$having` and
+   * `$sort` rules run (`checkHavingKeys`, `checkSortKeys`: aliases or
+   * `$groupBy` fields only), so a readable mock and a real table answer alike. Last (when {@link hasField} is
    * overridden) the index gate: a text / vector / geo index the request
    * uses must read only visible paths — see {@link indexFieldPaths}.
    */
@@ -1026,10 +1027,10 @@ export class AsDbReadableController<
         if (verdict) return verdictError(verdict);
       }
     }
-    // `$having` keys exist (checked above); they must also be aliases or
-    // `$groupBy` fields — the core rule, answered here with the same wording.
-    const having = checkHavingKeys(refs);
-    if (having) return invalidQuery(having.path, having.message);
+    // `$having` and grouped `$sort` keys exist (checked above); they must also be aliases
+    // or `$groupBy` fields — the core rules, answered here with the same wording.
+    const ungrouped = checkHavingKeys(refs) ?? checkSortKeys(refs);
+    if (ungrouped) return invalidQuery(ungrouped.path, ungrouped.message);
     const snippetError = this._checkSnippetField(parsed.controls);
     if (snippetError) return snippetError;
     return (

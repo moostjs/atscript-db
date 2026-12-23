@@ -176,5 +176,5 @@ describe("an adapter whose index names hold the table", () => {
 // that every deployment runs one full sync at its next start — intended only
 // when INDEX_FORMAT changes.
 it("the schema hash holds the index format", () => {
-  expect(computeSchemaHash([])).toBe("401a0311");
+  expect(computeSchemaHash([])).toBe("-63152310");
 });

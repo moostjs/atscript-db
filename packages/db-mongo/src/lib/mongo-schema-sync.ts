@@ -849,10 +849,20 @@ export async function syncIndexesImpl(
         case "search_text":
         case "vector": {
           const update = toUpdate.has(key);
-          await apply({ name: key, action: update ? "rebuild" : "add" }, key, () => {
+          await apply({ name: key, action: update ? "rebuild" : "add" }, key, async () => {
             if (update) {
               host._log("updateSearchIndex", key, value.definition);
-              return host.collection.updateSearchIndex(key, value.definition);
+              try {
+                return await host.collection.updateSearchIndex(key, value.definition);
+              } catch (error) {
+                // A server outside hosted Atlas may update text indexes only: it asks a vector
+                // definition for the `mappings` of a text one. There the index is replaced.
+                if (value.type !== "vector" || !/"mappings" is required/.test(String(error))) {
+                  throw error;
+                }
+                host._log("dropSearchIndex", key);
+                await host.collection.dropSearchIndex(key);
+              }
             }
             host._log("createSearchIndex", key, value.type);
             return host.collection.createSearchIndex({

@@ -18,15 +18,15 @@ const at = (iso: string) => Date.parse(iso);
 /** The rows of the table (insert with `insertMany`). */
 // prettier-ignore
 export const AL_ROWS = [
-  { id: 1, region: "N", customerId: 1, productId: 10, status: "paid", amount: 10, qty: 1, createdAt: at("2026-01-05T10:00:00Z"), paid: true, shipping: { city: "Oslo" }, tags: ["a", "b"] },
-  { id: 2, region: "N", customerId: 1, productId: 10, status: "paid", amount: 20, qty: 2, createdAt: at("2026-02-03T10:00:00Z"), paid: true, shipping: { city: "Oslo" }, tags: ["b"] },
-  { id: 3, region: "N", customerId: 1, productId: 11, status: "open", amount: 5, qty: 1, createdAt: at("2026-02-10T10:00:00Z"), paid: false, shipping: { city: "Bergen" }, tags: [] },
-  { id: 4, region: "N", customerId: 2, productId: 10, status: "open", amount: null, qty: 1, createdAt: at("2026-03-01T10:00:00Z"), paid: false, shipping: {} },
-  { id: 5, region: "N", customerId: 2, productId: null, status: "open", amount: 7, qty: 3, createdAt: at("2026-03-02T10:00:00Z"), paid: false, shipping: { city: "Oslo" }, tags: ["a"] },
-  { id: 6, region: "N", customerId: null, productId: 12, status: "paid", amount: null, qty: 1, createdAt: at("2026-03-03T10:00:00Z"), paid: true, shipping: { city: "Oslo" } },
-  { id: 7, region: "S", customerId: 3, productId: 12, status: "open", amount: 4, qty: 1, createdAt: at("2026-01-07T10:00:00Z"), paid: false, shipping: { city: "Rome" }, tags: ["c"] },
-  { id: 8, region: "S", customerId: 3, productId: 12, status: "paid", amount: 30, qty: 2, createdAt: at("2026-01-09T10:00:00Z"), paid: true, shipping: { city: "Rome" } },
-  { id: 9, region: "S", customerId: 4, productId: 13, status: "paid", amount: 1, qty: 5, createdAt: at("2026-02-01T10:00:00Z"), paid: true, shipping: {} },
+  { id: 1, region: "N", customerId: 1, productId: 10, status: "paid", amount: 10, qty: 1, place: 12, createdAt: at("2026-01-05T10:00:00Z"), paid: true, shipping: { city: "Oslo" }, tags: ["a", "b"] },
+  { id: 2, region: "N", customerId: 1, productId: 10, status: "paid", amount: 20, qty: 2, place: 100, createdAt: at("2026-02-03T10:00:00Z"), paid: true, shipping: { city: "Oslo" }, tags: ["b"] },
+  { id: 3, region: "N", customerId: 1, productId: 11, status: "open", amount: 5, qty: 1, place: 7, createdAt: at("2026-02-10T10:00:00Z"), paid: false, shipping: { city: "Bergen" }, tags: [] },
+  { id: 4, region: "N", customerId: 2, productId: 10, status: "open", amount: null, qty: 1, place: 21, createdAt: at("2026-03-01T10:00:00Z"), paid: false, shipping: {} },
+  { id: 5, region: "N", customerId: 2, productId: null, status: "open", amount: 7, qty: 3, place: null, createdAt: at("2026-03-02T10:00:00Z"), paid: false, shipping: { city: "Oslo" }, tags: ["a"] },
+  { id: 6, region: "N", customerId: null, productId: 12, status: "paid", amount: null, qty: 1, place: 1, createdAt: at("2026-03-03T10:00:00Z"), paid: true, shipping: { city: "Oslo" } },
+  { id: 7, region: "S", customerId: 3, productId: 12, status: "open", amount: 4, qty: 1, place: 15, createdAt: at("2026-01-07T10:00:00Z"), paid: false, shipping: { city: "Rome" }, tags: ["c"] },
+  { id: 8, region: "S", customerId: 3, productId: 12, status: "paid", amount: 30, qty: 2, place: 2, createdAt: at("2026-01-09T10:00:00Z"), paid: true, shipping: { city: "Rome" } },
+  { id: 9, region: "S", customerId: 4, productId: 13, status: "paid", amount: 1, qty: 5, place: 31, createdAt: at("2026-02-01T10:00:00Z"), paid: true, shipping: {} },
 ];
 
 type TAggregateTable = {
@@ -744,6 +744,254 @@ export function defineAggregateLevelCases(
         "INVALID_QUERY",
         /\$with is not valid in an aggregate query/,
       );
+    });
+  });
+
+  describe(`[${label}] grouped queries no engine can answer`, () => {
+    const count = { $fn: "count", $field: "*", $as: "n" };
+    const max = (field: string, as: string) => ({ $fn: "max", $field: field, $as: as });
+
+    it("refuses sum() / avg() over text or a boolean, at either level", async () => {
+      for (const $fn of ["sum", "avg"]) {
+        for (const $field of ["status", "paid"]) {
+          const error = await expectDbError(
+            agg({}, { $groupBy: ["region"], $select: [{ $fn, $field, $as: "x" }] }),
+            "INVALID_QUERY",
+          );
+          expect(error.errors).toEqual([
+            {
+              path: "$select",
+              message: `Field "${$field}" is not numeric — ${$fn} needs a number, decimal or long field`,
+            },
+          ]);
+          // a group key, or one of its values picked by the inner level
+          for (const $from of [
+            { $groupBy: ["region", $field] },
+            { $groupBy: ["region"], $select: [max($field, $field)] },
+          ]) {
+            const outer = await expectDbError(
+              agg({}, { $from, $select: [{ $fn, $field, $as: "x" }] }),
+              "INVALID_QUERY",
+            );
+            expect(outer.errors).toMatchObject([
+              { path: "$select", code: "AGG_NESTED_NOT_NUMERIC" },
+            ]);
+          }
+        }
+      }
+    });
+
+    it("sums any number: an integer, a timestamp", async () => {
+      expect(
+        await agg(
+          { id: { $lte: 2 } },
+          {
+            $select: [
+              { $fn: "sum", $field: "place", $as: "places" },
+              { $fn: "avg", $field: "createdAt", $as: "mid" },
+            ],
+          },
+        ),
+      ).toEqual([{ places: 112, mid: (AL_ROWS[0]!.createdAt + AL_ROWS[1]!.createdAt) / 2 }]);
+    });
+
+    it("refuses a $sort key that is no alias and no $groupBy field", async () => {
+      const error = await expectDbError(
+        agg(
+          {},
+          { $groupBy: ["region"], $select: ["region", count], $sort: { region: 1, qty: -1 } },
+        ),
+        "INVALID_QUERY",
+      );
+      expect(error.errors).toEqual([
+        {
+          path: "qty",
+          message: '$sort key "qty" must be an aggregate alias or a $groupBy field',
+        },
+      ]);
+      await expectDbError(
+        agg({}, { $groupBy: ["region"], $sort: { nope: 1 } }),
+        "INVALID_QUERY",
+        /Unknown field/,
+      );
+    });
+
+    it("sorts by an alias named like a field, and picks by any $rowOrder column", async () => {
+      const rows = await agg(
+        {},
+        {
+          $groupBy: ["region"],
+          $select: ["region", max("qty", "qty"), { $fn: "first", $field: "id", $as: "f" }],
+          $rowOrder: { qty: -1 },
+          $nulls: { qty: "last" },
+          $sort: { qty: -1 },
+        },
+      );
+      expect(rows).toEqual([
+        { region: "S", qty: 5, f: 9 },
+        { region: "N", qty: 3, f: 5 },
+      ]);
+    });
+
+    it("$count without $having computes and orders nothing: only the groups count", async () => {
+      expect(
+        await agg(
+          {},
+          {
+            $groupBy: ["region"],
+            $select: ["region", { $fn: "sum", $field: "status", $as: "x" }],
+            $sort: { qty: 1 },
+            $count: true,
+          },
+        ),
+      ).toEqual([{ count: 2 }]);
+      // … but a `$having` does compute
+      await expectDbError(
+        agg(
+          {},
+          {
+            $select: [{ $fn: "sum", $field: "status", $as: "x" }],
+            $having: { x: { $gt: 1 } },
+            $count: true,
+          },
+        ),
+        "INVALID_QUERY",
+        /is not numeric/,
+      );
+    });
+  });
+
+  describe(`[${label}] a pattern in a condition over result columns`, () => {
+    const regions = async (select: object[], $having: object, more: object = {}) =>
+      (
+        await agg(
+          {},
+          {
+            $groupBy: ["region"],
+            $select: ["region", ...select],
+            $having,
+            $sort: { region: 1 },
+            ...more,
+          },
+        )
+      ).map((row) => row.region);
+    const pick = ($fn: string, $field = "place", $as = "a") => ({ $fn, $field, $as });
+
+    // max: N 100, S 31 — min: N 1, S 2 — by id, first: N 12, S 15, last: N 1, S 31
+    it("matches the digits of an integer min / max / first / last", async () => {
+      expect(await regions([pick("max")], { a: { $regex: "^1" } })).toEqual(["N"]);
+      expect(await regions([pick("max")], { a: /^1/ })).toEqual(["N"]);
+      expect(await regions([pick("max")], { a: { $ne: /^1/ } })).toEqual(["S"]);
+      expect(await regions([pick("max")], { $not: { a: { $regex: "/^1/i" } } })).toEqual(["S"]);
+      expect(await regions([pick("max")], { $or: [{ a: /^31$/ }, { a: 5 }] })).toEqual(["S"]);
+      expect(await regions([pick("min")], { a: { $regex: "^2$" } })).toEqual(["S"]);
+      const $rowOrder = { id: 1 };
+      expect(await regions([pick("first")], { a: /^1/ }, { $rowOrder })).toEqual(["N", "S"]);
+      expect(await regions([pick("last")], { a: /^1/ }, { $rowOrder })).toEqual(["N"]);
+      expect(
+        await agg(
+          {},
+          { $groupBy: ["region"], $select: [pick("max")], $having: { a: /^1/ }, $count: true },
+        ),
+      ).toEqual([{ count: 1 }]);
+    });
+
+    it("matches an integer $groupBy key", async () => {
+      expect(
+        await agg({}, { $groupBy: ["place"], $having: { place: /^1/ }, $sort: { place: 1 } }),
+      ).toMatchObject([{ place: 1 }, { place: 12 }, { place: 15 }, { place: 100 }]);
+    });
+
+    it("reads an alias named like a field as the alias", async () => {
+      expect(await regions([pick("max", "place", "status")], { status: /^1/ })).toEqual(["N"]);
+      expect(await regions([pick("max", "status", "place")], { place: /^p/ })).toEqual(["N", "S"]);
+    });
+
+    // top per (region, customer): N/1 100, N/2 21, N/null 1, S/3 15, S/4 31
+    const TOPS = { $groupBy: ["region", "customerId"], $select: [pick("max", "place", "top")] };
+
+    it("matches the digits in the conditions of a two-level aggregate", async () => {
+      const n = (more: object) => ({ $fn: "count", $field: "*", $as: "n", ...more });
+      const outer = { $groupBy: ["region"], $sort: { region: 1 } };
+      expect(
+        await agg({}, { $from: TOPS, ...outer, $select: ["region", n({ $where: { top: /^1/ } })] }),
+      ).toEqual([
+        { region: "N", n: 2 },
+        { region: "S", n: 1 },
+      ]);
+      expect(
+        await agg(
+          {},
+          {
+            $from: TOPS,
+            ...outer,
+            $select: ["region", pick("max", "top", "best")],
+            $having: { best: { $regex: "^1" } },
+          },
+        ),
+      ).toEqual([{ region: "N", best: 100 }]);
+      // the inner $having
+      expect(
+        await agg(
+          {},
+          {
+            $from: { ...TOPS, $having: { top: /^1/ } },
+            ...outer,
+            $select: ["region", n({})],
+          },
+        ),
+      ).toEqual([
+        { region: "N", n: 2 },
+        { region: "S", n: 1 },
+      ]);
+      // an inner key as the outer key, and an outer alias named like an inner column
+      expect(
+        await agg(
+          {},
+          {
+            $from: { $groupBy: ["region", "place"] },
+            $groupBy: ["place"],
+            $select: ["place", pick("max", "region", "region")],
+            $having: { place: /^1/, region: /^S/ },
+          },
+        ),
+      ).toEqual([{ place: 15, region: "S" }]);
+    });
+
+    it("refuses a pattern on a count, sum or avg, by the alias", async () => {
+      const refused = async (controls: object, path: string, op = "$regex") => {
+        const error = await expectDbError(agg({}, controls), "INVALID_QUERY");
+        expect(error.errors).toHaveLength(1);
+        expect(error.errors[0]!.path).toBe(path);
+        expect(error.errors[0]!.message).toMatch(
+          `Invalid filter value for "${path}" (${op}): a pattern match needs a string or integer field, "${path}" holds a`,
+        );
+      };
+      for (const $fn of ["count", "sum", "avg"]) {
+        const select = [pick($fn, "place", "a")];
+        const $having = { a: { $regex: "^1" } };
+        await refused({ $groupBy: ["region"], $select: select, $having }, "a");
+        // outer: over the inner column, and of an inner one
+        const $from = { $groupBy: ["region", "customerId"], $select: select };
+        await refused(
+          { $from, $select: [{ $fn: "count", $field: "*", $where: { a: /^1/ }, $as: "n" }] },
+          "a",
+          "RegExp",
+        );
+        await refused(
+          { $from, $select: [pick("max", "a", "b")], $having: { b: { $ne: /^1/ } } },
+          "b",
+          "$ne",
+        );
+        await refused(
+          {
+            $from: TOPS,
+            $select: [pick($fn, "top", "b")],
+            $having: { $not: { b: { $regex: "1" } } },
+          },
+          "b",
+        );
+      }
     });
   });
 }

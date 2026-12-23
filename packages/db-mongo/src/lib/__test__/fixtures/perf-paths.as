@@ -69,3 +69,27 @@ export interface PfDoc {
 
     status: string
 }
+
+// A vector and its filter fields stored under another name than their path
+@db.table 'pf_named'
+export interface PfNamed {
+    @meta.id
+    _id: string
+
+    @db.column 'about_vector'
+    @db.search.vector 3, "cosine", "about"
+    about: number[]
+
+    @db.column 'cat'
+    @db.search.filter "about"
+    category: string
+
+    @db.column 'details'
+    info: {
+        @db.search.filter "about"
+        year: number
+
+        @db.search.vector 3, "cosine", "nested"
+        embedding: number[]
+    }
+}

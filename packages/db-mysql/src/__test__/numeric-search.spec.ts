@@ -135,6 +135,19 @@ describe("MysqlAdapter — integer fulltext members", () => {
     const call = sqlOf(driver, "REGEXP");
     expect(call.sql).toContain("CAST(CAST(`ref_no` AS SIGNED) AS CHAR) REGEXP ?");
   });
+
+  it("$having: $regex on an integer aggregate renders the same cast over the aggregate", async () => {
+    const { driver, table } = setup(fx.NsItem);
+    const top = { $fn: "max", $field: "ref_no", $as: "top" };
+    const $having = { top: { $regex: "^29" } };
+    await table.aggregate({
+      filter: {},
+      controls: { $groupBy: ["title"], $select: ["title", top], $having },
+    } as any);
+    expect(sqlOf(driver, "HAVING").sql).toContain(
+      "HAVING CAST(CAST(MAX(`ref_no`) AS SIGNED) AS CHAR) REGEXP ?",
+    );
+  });
 });
 
 describe("MysqlAdapter — prefix integer members (@db.column.searchable 'prefix')", () => {

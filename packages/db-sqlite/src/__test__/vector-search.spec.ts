@@ -528,7 +528,7 @@ dscribe("SqliteAdapter vector search (real sqlite-vec)", () => {
       ).rejects.toThrow(/Vector dimension mismatch/);
     });
 
-    it("rejects when no vector fields defined", async () => {
+    it("a table without a vector index answers INVALID_QUERY", async () => {
       driver.close();
       const drv = new BetterSqlite3Driver(":memory:", { vector: true });
       const ad = new SqliteAdapter(drv);
@@ -538,7 +538,10 @@ dscribe("SqliteAdapter vector search (real sqlite-vec)", () => {
       driver = drv;
       await expect(
         ad.vectorSearch([1, 0, 0, 0], { filter: {}, controls: {} } as any),
-      ).rejects.toThrow(/No vector fields/);
+      ).rejects.toMatchObject({
+        code: "INVALID_QUERY",
+        errors: [{ path: "$vector", message: "No vector index available" }],
+      });
     });
 
     it("rejects unknown indexName", async () => {

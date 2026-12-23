@@ -57,3 +57,30 @@ export interface VsOpt {
     @db.search.vector 2, "euclidean"
     embedding?: number[]
 }
+
+// Vectors stored under another name than their path: a renamed column, and a
+// nested field (column `info__embedding`).
+@db.table 'vs_named'
+export interface VsNamed {
+    @meta.id
+    id: string
+
+    title: string
+
+    @db.column 'about_vector'
+    @db.search.vector 2, "cosine", "about"
+    about?: number[]
+
+    info: {
+        @db.search.vector 2, "euclidean"
+        embedding?: number[]
+    }
+}
+
+@db.table 'vs_plain'
+export interface VsPlain {
+    @meta.id
+    id: string
+
+    title: string
+}

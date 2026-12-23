@@ -18,7 +18,8 @@ export interface VcProfile {
     parentId: VcParent.id
 }
 
-// A @db.json array: written whole, so array patch operators are ARRAY_OP_ON_JSON.
+// Values written whole — a @db.json array, an @db.encrypted object — so array patch
+// operators inside them are ARRAY_OP_ON_JSON.
 @db.table 'vc_docs'
 export interface VcDoc {
     @meta.id
@@ -28,4 +29,13 @@ export interface VcDoc {
     tags: string[]
 
     labels: string[]
+
+    @db.encrypted
+    card?: {
+        number: string
+        limits: number[]
+    }
+
+    @db.encrypted
+    pins?: number[]
 }

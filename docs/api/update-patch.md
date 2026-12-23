@@ -584,7 +584,7 @@ await table.updateOne({
 });
 ```
 
-The same applies to `@db.json` arrays and to arrays inside a `@db.json` object — send the whole value instead of patch operators. An array operator (`$insert`, `$remove`, `$upsert`, `$update`, `$replace`) on a `@db.json` field, or anywhere inside one, fails with the code `ARRAY_OP_ON_JSON`, on the server and in the [db-client preflight](/http/client) alike:
+The same applies to `@db.json` arrays and to arrays inside a `@db.json` or `@db.encrypted` object — send the whole value instead of patch operators. An array operator (`$insert`, `$remove`, `$upsert`, `$update`, `$replace`) on a `@db.json` field, or anywhere inside a `@db.json` or `@db.encrypted` one, fails with the code `ARRAY_OP_ON_JSON`, on the server and in the [db-client preflight](/http/client) alike:
 
 ```typescript
 // ❌ ARRAY_OP_ON_JSON — tags is `@db.json string[]`

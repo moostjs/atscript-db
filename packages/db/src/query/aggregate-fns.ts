@@ -151,6 +151,33 @@ export function aliasSourceField(
   return exactKindOf(fd?.designType) && (item.$fn === "sum" || item.$fn === "avg") ? fd : undefined;
 }
 
+/** What a result column holds: `fd` — the field whose values it holds, when it holds one's; `holds` — their kind. */
+export interface TColumnSource {
+  fd?: TDbFieldMeta;
+  holds?: TAliasKind;
+}
+
+/**
+ * What the columns of a grouped level hold, by name: a computed alias of its
+ * `select` by its entry ({@link aliasSourceField}, {@link aliasKind}), any
+ * other name what `columnOf` answers for the level's input. An alias shadows
+ * an input column of its name.
+ */
+export function resultColumns(
+  select: unknown,
+  columnOf: (name: string) => TColumnSource | undefined,
+): (name: string) => TColumnSource | undefined {
+  const computed = new Map<string, TColumnSource>();
+  for (const item of Array.isArray(select) ? (select as unknown[]) : []) {
+    if (item === null || typeof item !== "object") continue;
+    computed.set(resolveAlias(item as never), {
+      fd: aliasSourceField(item, (name) => columnOf(name)?.fd),
+      holds: aliasKind(item, (name) => columnOf(name)?.holds),
+    });
+  }
+  return (name) => computed.get(name) ?? columnOf(name);
+}
+
 /**
  * The aggregates that are NULL over no (non-null) value — every function but
  * the counts, which are 0. So a view field reading a left-joined table must be

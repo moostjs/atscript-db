@@ -20,6 +20,8 @@ export interface AlSale {
 
     qty: number
 
+    place?: number.int
+
     createdAt: number.timestamp
 
     paid: boolean

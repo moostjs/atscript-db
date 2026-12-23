@@ -2337,12 +2337,12 @@ export class SqliteAdapter extends BaseDbAdapter {
     query: DbQuery,
     indexName?: string,
   ): Promise<Array<Record<string, unknown>>> {
+    const base = this._buildVectorSearchBase(vector, query, indexName);
     if (!this._detectVectorSupport()) {
       throw new Error(
         "Vector search requires the sqlite-vec extension. Construct BetterSqlite3Driver with { vector: true }.",
       );
     }
-    const base = this._buildVectorSearchBase(vector, query, indexName);
     return this._stmt(() => this._runVectorSearch(base));
   }
 
@@ -2351,12 +2351,12 @@ export class SqliteAdapter extends BaseDbAdapter {
     query: DbQuery,
     indexName?: string,
   ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
+    const base = this._buildVectorSearchBase(vector, query, indexName);
     if (!this._detectVectorSupport()) {
       throw new Error(
         "Vector search requires the sqlite-vec extension. Construct BetterSqlite3Driver with { vector: true }.",
       );
     }
-    const base = this._buildVectorSearchBase(vector, query, indexName);
     const count = buildVectorSearchCount(sqliteDialect, base.source, base);
     return this._stmt(() => {
       const data = this._runVectorSearch(base);
@@ -2396,7 +2396,7 @@ export class SqliteAdapter extends BaseDbAdapter {
     } else {
       const first = this._vectorFields.entries().next();
       if (first.done) {
-        throw new Error("No vector fields defined");
+        throw vectorIndexNotFound();
       }
       entry = first.value;
     }
@@ -2638,6 +2638,7 @@ export class SqliteAdapter extends BaseDbAdapter {
       ctx.dist,
       ctx.window,
       ctx.controls as TGeoSearchControls,
+      this._pkColumns(),
     );
   }
 

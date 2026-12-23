@@ -149,6 +149,61 @@ describe("URL forms reach the table", () => {
   });
 });
 
+describe("grouped queries no engine can answer are a 400", () => {
+  it.each([
+    [
+      "sum() of text",
+      "?$groupBy=region&$select=sum(status):t",
+      "$select",
+      'Field "status" is not numeric — sum needs a number, decimal or long field',
+    ],
+    [
+      "avg() of text, ungrouped",
+      "?$select=avg(region)",
+      "$select",
+      'Field "region" is not numeric — avg needs a number, decimal or long field',
+    ],
+    [
+      "$sort by a column that is not grouped",
+      "?$groupBy=region&$select=region,sum(amount):t&$sort=-t,cost",
+      "cost",
+      '$sort key "cost" must be an aggregate alias or a $groupBy field',
+    ],
+    [
+      "a pattern on a count",
+      "?$groupBy=region&$select=count(*):n&$having=n~='/^1/'",
+      "n",
+      'Invalid filter value for "n" ($regex): a pattern match needs a string or integer field, "n" holds an integer',
+    ],
+    [
+      "a pattern on an outer count",
+      "?$from=($groupBy=region,customerId&$select=max(id):top)&$select=count(top):n&$having=n~='/^1/'",
+      "n",
+      'Invalid filter value for "n" ($regex): a pattern match needs a string or integer field, "n" holds a number',
+    ],
+  ])("%s", async (_, url, path, message) => {
+    const err = await rejected(sales().query(url));
+    expect(errorsOf(err)).toMatchObject([{ path, message }]);
+  });
+
+  it("a pattern matches the digits of an integer aggregate, at either level", async () => {
+    expect(
+      await sales().query("?$groupBy=region&$select=region,max(customerId):top&$having=top~=/^3$/"),
+    ).toEqual([{ region: "S", top: 3 }]);
+    expect(
+      await sales().query(
+        "?$from=($groupBy=region,status&$select=max(customerId):top)&$groupBy=region&$select=region,max(top):best&$having=best~=/^2$/",
+      ),
+    ).toEqual([{ region: "N", best: 2 }]);
+  });
+
+  it("$count takes the controls of the list request it counts", async () => {
+    expect(await sales().query("?$groupBy=region&$select=region&$sort=cost&$count")).toEqual([
+      { count: 2 },
+    ]);
+  });
+});
+
 describe("a condition's fields pass the filter gate", () => {
   it("a hidden field answers exactly like a nonexistent one", async () => {
     const ctrl = sales(HidingController);

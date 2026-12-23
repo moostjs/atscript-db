@@ -23,7 +23,8 @@ import type { TDbFieldMeta } from "../types";
 import { NOT_DIMENSION_REASON } from "../shared/consts";
 import { isPlainObject } from "../shared/object";
 import { hasRelationOp, relGuardState, type TRelGuardState } from "./relation-filter";
-import { guardFilterShape, guardFilterValues, guardHavingValues } from "./filter-values";
+import { guardColumnCondition, guardFilterValues, guardHavingValues } from "./filter-values";
+import { resultColumns, type TColumnSource } from "./aggregate-fns";
 import { isNullTest } from "./object-null";
 import { isExclusionProjection } from "./uniqu-select";
 
@@ -678,6 +679,12 @@ export interface TQueryPathRefs {
    */
   filter: TFilterRef[];
   sort: string[];
+  /**
+   * The `$sort` keys among {@link sort} — no `$rowOrder` / `$nulls` key, which
+   * need not be result columns ({@link checkSortKeys}). Empty under `$count`,
+   * which orders nothing.
+   */
+  sortKeys: string[];
   select: string[];
   /** Grouped FIELD paths — calendar-bucket aliases are not listed (their sources are in {@link bucket}). */
   groupBy: string[];
@@ -764,6 +771,7 @@ export function collectQueryPaths(query: TGuardedQuery, aggregate?: boolean): TQ
   const refs: TQueryPathRefs = {
     filter: [],
     sort: [],
+    sortKeys: [],
     select: [],
     groupBy: [],
     having: [],
@@ -826,6 +834,7 @@ export function collectQueryPaths(query: TGuardedQuery, aggregate?: boolean): TQ
   for (const name of sortFieldNames(controls.$sort)) {
     if (!aliases.has(name)) refs.sort.push(name);
   }
+  if (!controls.$count) refs.sortKeys = [...refs.sort];
   // `$rowOrder` keys are columns (never aliases) ordered like `$sort` keys.
   if (refs.aggregateMode) refs.sort.push(...rowOrderKeys(controls.$rowOrder));
   // `$nulls` keys are gated like the `$sort` keys they place.
@@ -1242,28 +1251,40 @@ export function guardQuery(
 export function checkHavingKeys(
   refs: TQueryPathRefs,
 ): { path: string; message: string } | undefined {
-  if (refs.having.length === 0) {
-    return undefined;
-  }
-  const grouped = new Set(refs.groupBy);
-  for (const key of refs.having) {
-    if (!grouped.has(key)) {
-      return {
-        path: key,
-        message: `$having key "${key}" must be an aggregate alias or a $groupBy field`,
+  return ungroupedKey("$having", refs.having, refs.groupBy);
+}
+
+/**
+ * {@link checkHavingKeys} for the `$sort` of a grouped query: the groups are
+ * ordered by a computed alias or a `$groupBy` field — any other column has no
+ * one value per group. `undefined` for a query that is not grouped.
+ */
+export function checkSortKeys(refs: TQueryPathRefs): { path: string; message: string } | undefined {
+  return refs.aggregateMode ? ungroupedKey("$sort", refs.sortKeys, refs.groupBy) : undefined;
+}
+
+/** The first of `keys` (computed aliases left out) that is not in `groupBy`, as an error entry. */
+function ungroupedKey(
+  control: "$having" | "$sort",
+  keys: readonly string[],
+  groupBy: readonly string[],
+): { path: string; message: string } | undefined {
+  const path = keys.find((key) => !groupBy.includes(key));
+  return path === undefined
+    ? undefined
+    : {
+        path,
+        message: `${control} key "${path}" must be an aggregate alias or a $groupBy field`,
       };
-    }
-  }
-  return undefined;
 }
 
 /**
  * Aggregate-path guard: $groupBy / $select / $having encryption refs + filter
  * + $sort, then the path guard, then the adapter's aggregate functions
  * (`AGG_FN_NOT_SUPPORTED`) and calendar-bucket units
- * (`BUCKET_NOT_SUPPORTED`), then the `$having` key rule
- * ({@link checkHavingKeys} — after the path guard so an unknown key still
- * reads `Unknown field`), then the `$having` values (`guardHavingValues`).
+ * (`BUCKET_NOT_SUPPORTED`), then the `$having` and `$sort` key rules
+ * ({@link checkHavingKeys}, {@link checkSortKeys} — after the path guard so an
+ * unknown key still reads `Unknown field`), then the `$having` values (`guardHavingValues`).
  *
  * `resolved` is the query's normalized computed `$select`
  * (`resolveComputedSelect`) when the caller already ran it (resolved here
@@ -1317,9 +1338,9 @@ export function guardAggregate(
   guardAggregateExpressions(adapter, controls.$select);
   checkAggregateExprs(meta, query, computed.exprs, computed.rowOrder);
   guardBucketUnits(adapter, buckets);
-  const having = refs ? checkHavingKeys(refs) : undefined;
-  if (having) {
-    throw new DbError("INVALID_QUERY", [having]);
+  const ungrouped = refs && (checkHavingKeys(refs) ?? checkSortKeys(refs));
+  if (ungrouped) {
+    throw new DbError("INVALID_QUERY", [ungrouped]);
   }
   guardHavingOperators(controls.$having);
   guardHavingValues(meta, controls);
@@ -1392,23 +1413,27 @@ export function guardAggregateEntries(adapter: BaseDbAdapter, select: unknown): 
  * columns: conditions and field lists ({@link guardAggregateEntries}), the
  * adapter's aggregate functions and arithmetic, its calendar-bucket units,
  * and a `$having` without relational predicates or `$geoWithin` (it names
- * result columns). The conditions take the filter's shape rules
- * ({@link guardFilterShape}).
+ * result columns). The conditions take the filter's shape and pattern rules
+ * ({@link guardColumnCondition}): a `$where` over the inner `columns`, the
+ * `$having` over the outer result columns.
  *
  * @internal
  */
 export function guardNestedOuter(
+  meta: TableMetadata,
   adapter: BaseDbAdapter,
   controls: { $select?: unknown; $having?: unknown; $limit?: unknown; $skip?: unknown },
   resolution: { outer: { buckets: readonly ResolvedBucket[] } },
+  columns: ReadonlyMap<string, TColumnSource>,
 ): void {
   const wheres = guardAggregateEntries(adapter, controls.$select);
   guardAggregateFns(adapter, controls.$select as AggregateQuery["controls"]["$select"]);
   guardAggregateExpressions(adapter, controls.$select as AggregateQuery["controls"]["$select"]);
   guardPage(controls);
   guardHavingOperators(controls.$having);
-  for (const where of wheres) guardFilterShape(where);
-  guardFilterShape(controls.$having);
+  const columnOf = (name: string) => columns.get(name);
+  for (const where of wheres) guardColumnCondition(meta, where, columnOf);
+  guardColumnCondition(meta, controls.$having, resultColumns(controls.$select, columnOf));
   const buckets = resolution.outer.buckets;
   if (buckets.length > 0 && adapter.calendarBucketUnits().size === 0) {
     throw new DbError("BUCKET_NOT_SUPPORTED", [

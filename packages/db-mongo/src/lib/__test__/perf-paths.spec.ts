@@ -265,13 +265,13 @@ describe("search with count", () => {
 });
 
 describe("vector search pre-filters", () => {
-  function vectorPipeline() {
+  function vectorPipeline(type = fx.PfDoc) {
     const { space } = setup();
-    space.getTable(fx.PfDoc).getMetadata();
-    const adapter = space.getAdapter(fx.PfDoc) as MongoAdapter;
+    space.getTable(type).getMetadata();
+    const adapter = space.getAdapter(type) as MongoAdapter;
     const aggregate = vi.fn((_pipeline: unknown) => ({ toArray: async () => [] }));
     vi.spyOn(adapter, "collection", "get").mockReturnValue({ aggregate } as never);
-    return { table: space.getTable(fx.PfDoc) as any, aggregate };
+    return { table: space.getTable(type) as any, adapter, aggregate };
   }
 
   it("declares every @db.search.filter field in the vector index", async () => {
@@ -304,6 +304,35 @@ describe("vector search pre-filters", () => {
       { $skip: 10 },
       { $limit: 5 },
     ]);
+  });
+
+  it("a renamed vector and filter field: defined and searched by the stored key, reported by the path", async () => {
+    const { table, adapter, aggregate } = vectorPipeline(fx.PfNamed);
+    const fieldsOf = (name: string) =>
+      (adapter.getMongoSearchIndex(name) as any).definition.fields.map((f: any) => [
+        f.type,
+        f.path,
+      ]);
+    expect(fieldsOf("about")).toEqual([
+      ["vector", "about_vector"],
+      ["filter", "cat"],
+      ["filter", "details.year"],
+    ]);
+    expect(fieldsOf("nested")).toEqual([["vector", "details.embedding"]]);
+    expect(table.getSearchIndexes().map((i: any) => [i.name, i.fields])).toEqual([
+      ["about", ["about"]],
+      ["nested", ["info.embedding"]],
+    ]);
+
+    await table.vectorSearch("about", [1, 0, 0], {
+      filter: { category: "a", "info.year": { $gte: 2000 } },
+      controls: {},
+    });
+    const pipeline = aggregate.mock.calls[0]![0] as Array<Record<string, any>>;
+    expect(pipeline[0]!.$vectorSearch).toMatchObject({
+      path: "about_vector",
+      filter: { $and: [{ cat: { $eq: "a" } }, { "details.year": { $gte: 2000 } }] },
+    });
   });
 
   it("keeps numCandidates within the Atlas cap (10000) for deep pages", async () => {

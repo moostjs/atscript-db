@@ -14,7 +14,7 @@ import type { AtscriptExprNode } from "@atscript/typescript/utils";
 
 import { DbError } from "../db-error";
 import { assertExprArity } from "./query-tree";
-import { isFirstLast } from "./aggregate-fns";
+import { fieldKind, isFirstLast } from "./aggregate-fns";
 import { numericTypeProblem } from "../shared/numeric-operand";
 import type { TableMetadata } from "../table/table-metadata";
 import type { TDbFieldMeta } from "../types";
@@ -132,6 +132,9 @@ export function rowOrderKeys(rowOrder: unknown): string[] {
  * - every group-level operand that is a `$select` alias is numeric: counts and
  *   expressions always, `sum` / `avg` / `min` / `max` / `first` / `last` when
  *   their `$field` is;
+ * - a `sum` / `avg` field holds numbers: a number, decimal or long, not text or
+ *   a boolean. A `$count` without `$having` computes no aggregate, so it is not
+ *   checked there;
  * - a `first` / `last` field is a scalar (no JSON value or array);
  * - in a strict (dimension / measure) table row-level operands are measures and
  *   `$rowOrder` keys are dimensions or measures (a `first` / `last` field
@@ -219,6 +222,22 @@ export function checkAggregateExprs(
           });
         }
       } else operandIssue(name);
+    }
+  }
+
+  const computes = !query.controls.$count || query.controls.$having !== undefined;
+  for (const item of select as unknown[]) {
+    if (!computes || !isAggregateExpr(item) || (item.$fn !== "sum" && item.$fn !== "avg")) continue;
+    // (a field list is `countDistinct`'s only)
+    const field = item.$field as string;
+    const fd = fdOf(field);
+    if (!fd) continue;
+    const kind = fieldKind(fd);
+    if (kind === undefined || kind === "boolean") {
+      issues.push({
+        path: "$select",
+        message: `Field "${field}" is not numeric — ${item.$fn} needs a number, decimal or long field`,
+      });
     }
   }
 

@@ -2,6 +2,7 @@ import type { FilterExpr } from "@uniqu/core";
 
 import { isPlainObject, mapItems } from "../shared/object";
 import type { TableMetadata } from "../table/table-metadata";
+import type { TDbFieldMeta } from "../types";
 import { INTEGER_REGEX_OP } from "../shared/search-term";
 import { isIntegerTextField } from "./filter-values";
 
@@ -58,12 +59,17 @@ function rewriteEntry(
 /**
  * Every pattern match of a LOGICAL filter as one operator: a `RegExp` — bare
  * or the operand of `$eq` — is `$regex`, under `$ne` its negation; `$regex` on
- * an integer search member is {@link INTEGER_REGEX_OP} (`meta` absent: a
- * condition over result columns, which has none). Copy-on-write: the very same
+ * an integer search member is {@link INTEGER_REGEX_OP}. `fieldOf` names the
+ * field whose values a key holds: a table field by default, an aggregate's
+ * source in a condition over result columns. Copy-on-write: the very same
  * object comes back when nothing changed. Relational predicates are rewritten
  * by the related table when it translates them.
  */
-export function rewritePatterns(filter: FilterExpr, meta?: TableMetadata): FilterExpr {
+export function rewritePatterns(
+  filter: FilterExpr,
+  meta: TableMetadata,
+  fieldOf: (key: string) => TDbFieldMeta | undefined = (key) => meta.descriptorByPath.get(key),
+): FilterExpr {
   if (!isPlainObject(filter)) return filter;
   let out: Record<string, unknown> | undefined;
   let rest: FilterExpr[] | undefined;
@@ -71,13 +77,13 @@ export function rewritePatterns(filter: FilterExpr, meta?: TableMetadata): Filte
     let next = value;
     if (key === "$and" || key === "$or") {
       if (Array.isArray(value)) {
-        next = mapItems(value as FilterExpr[], (f) => rewritePatterns(f, meta));
+        next = mapItems(value as FilterExpr[], (f) => rewritePatterns(f, meta, fieldOf));
       }
     } else if (key === "$not") {
-      next = rewritePatterns(value as FilterExpr, meta);
-    } else if (!key.startsWith("$") && !meta?.navFields.has(key)) {
-      const fd = meta?.descriptorByPath.get(key);
-      const op = fd && isIntegerTextField(meta!, fd) ? INTEGER_REGEX_OP : "$regex";
+      next = rewritePatterns(value as FilterExpr, meta, fieldOf);
+    } else if (!key.startsWith("$")) {
+      const fd = fieldOf(key);
+      const op = fd && isIntegerTextField(meta, fd) ? INTEGER_REGEX_OP : "$regex";
       const entry = rewriteEntry(key, value, op);
       next = entry.value;
       if (entry.rest?.length) (rest ??= []).push(...entry.rest);

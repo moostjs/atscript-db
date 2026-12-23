@@ -32,10 +32,10 @@ const VECTOR = "$search=q&$vector=embedding";
 describe.skipIf(!sqliteVecAvailable)("[sqlite] $score over HTTP", () => {
   beforeAll(async () => {
     await prepareFixtures();
-    const { VrDoc } = await import("./fixtures/vector-read.as");
+    const { VrDoc, VrNamed, VrPlain } = await import("./fixtures/vector-read.as");
     getMoostInfact()._cleanup();
     space = createSqlite(":memory:", { vector: true });
-    const result = await new SchemaSync(space).run([VrDoc], { force: true });
+    const result = await new SchemaSync(space).run([VrDoc, VrNamed, VrPlain], { force: true });
     expect(result.status).toBe("synced");
     const table = space.getTable(VrDoc) as any;
     // cosine 1, 0, −1 to the query [1, 0, 0]: score 1, 0.5, 0
@@ -45,14 +45,27 @@ describe.skipIf(!sqliteVecAvailable)("[sqlite] $score over HTTP", () => {
       { id: 3, title: "opposite", embedding: [-1, 0, 0] },
     ]);
 
-    @TableController(table, "vs")
-    @Inherit()
-    class Docs extends AsDbController {
-      protected override async computeEmbedding(): Promise<number[]> {
-        return [1, 0, 0];
+    const named = space.getTable(VrNamed) as any;
+    await named.insertMany([
+      { id: 1, about: [1, 0, 0], info: { embedding: [0, 1, 0] } },
+      { id: 2, about: [0, 1, 0], info: { embedding: [1, 0, 0] } },
+    ]);
+
+    const controller = (of: unknown, prefix: string) => {
+      @TableController(of as any, prefix)
+      @Inherit()
+      class Docs extends AsDbController {
+        protected override async computeEmbedding(): Promise<number[]> {
+          return [1, 0, 0];
+        }
       }
-    }
-    send = await bootHttp(Docs);
+      return Docs;
+    };
+    send = await bootHttp(
+      controller(table, "vs"),
+      controller(named, "vn"),
+      controller(space.getTable(VrPlain), "vp"),
+    );
   });
 
   afterAll(async () => {
@@ -99,6 +112,24 @@ describe.skipIf(!sqliteVecAvailable)("[sqlite] $score over HTTP", () => {
       const res = await send("GET", `/vs/${path}?${VECTOR}&$threshold=abc`);
       expect(res.status).toBe(400);
       expect(JSON.stringify(res.body)).toContain("$threshold");
+    }
+  });
+
+  it("searches a renamed and a nested vector by index name", async () => {
+    const about = await send("GET", "/vn/query?$search=x&$vector=about");
+    expect((about.body as Row[]).map((r) => r.id)).toEqual([1, 2]);
+    const nested = await send("GET", "/vn/query?$search=x&$vector=nested");
+    expect((nested.body as Row[]).map((r) => r.id)).toEqual([2, 1]);
+  });
+
+  it("$vector on a table without a vector index answers 400", async () => {
+    for (const path of ["query", "pages"]) {
+      const res = await send("GET", `/vp/${path}?$search=x&$vector=`);
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({
+        code: "INVALID_QUERY",
+        errors: [{ path: "$vector", message: "No vector index available" }],
+      });
     }
   });
 });

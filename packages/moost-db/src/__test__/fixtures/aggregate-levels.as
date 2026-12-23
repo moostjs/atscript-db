@@ -9,7 +9,7 @@ export interface AlhSale {
 
     region: string
 
-    customerId?: number
+    customerId?: number.int
 
     status: string
 

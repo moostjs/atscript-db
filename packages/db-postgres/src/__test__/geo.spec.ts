@@ -15,6 +15,7 @@ const SF: [number, number] = [-122.42, 37.77];
 const SF_EWKB_HEX = "0101000020E61000007B14AE47E19A5EC0C3F5285C8FE24240";
 
 let GeoPlace: any;
+let GeoSpot: any;
 
 function makeTable(Type: any, overrides?: Parameters<typeof createMockDriver>[0]) {
   const driver = createMockDriver(overrides);
@@ -38,7 +39,7 @@ function withoutPostgis(driver: TPgDriver & { calls: unknown[] }): TPgDriver {
 describe("[postgres] geo support", () => {
   beforeAll(async () => {
     await prepareFixtures();
-    ({ GeoPlace } = await import("./fixtures/geo-table.as"));
+    ({ GeoPlace, GeoSpot } = await import("./fixtures/geo-table.as"));
   });
 
   // ── Codec ─────────────────────────────────────────────────────────────────
@@ -148,10 +149,60 @@ describe("[postgres] geo support", () => {
     expect(search!.sql).toContain(
       'ST_Distance("geo", ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography)',
     );
-    expect(search!.sql).toContain('"__atscript_distance" <= $3');
-    expect(search!.sql).toContain('ORDER BY "__atscript_distance" ASC LIMIT $4');
-    expect(search!.params).toEqual([SF[0], SF[1], 600_000, 5]);
+    expect(search!.sql).toContain('"__atscript_distance" <= $6');
+    expect(search!.sql).toContain('ORDER BY "__atscript_distance" ASC, "id" ASC LIMIT $7');
+    expect(search!.params).toEqual([SF[0], SF[1], SF[0], SF[1], 600_000.001, 600_000, 5]);
     expect(rows[0].$distance).toBe(0);
+  });
+
+  it("$maxDistance adds ST_DWithin to the inner WHERE of the select and the count, after the filter's params", async () => {
+    const { driver, table } = makeTable(GeoPlace, { allResult: [], getResult: { cnt: "0" } });
+    await table.ensureTable();
+    await table.geoSearchWithCount(SF, {
+      filter: { $or: [{ name: "a" }, { id: { $gt: "b" } }] },
+      controls: { $maxDistance: 500, $minDistance: 10, $limit: 5 },
+    });
+    const inner =
+      'FROM "geo_places" AS "t" WHERE ("name" = $3 OR "id" > $4) AND ST_DWithin("geo", ST_SetSRID(ST_MakePoint($5, $6), 4326)::geography, $7)) AS "_g" ' +
+      'WHERE "__atscript_distance" IS NOT NULL AND "__atscript_distance" <= $8 AND "__atscript_distance" >= $9';
+    // (a millimetre wider than the exact outer rule)
+    const params = [SF[0], SF[1], "a", "b", SF[0], SF[1], 500.001, 500, 10];
+    const count = driver.calls.find((c) => c.sql.includes("COUNT(*)"))!;
+    expect(count.sql.endsWith(inner)).toBe(true);
+    expect(count.params).toEqual(params);
+    const select = driver.calls.find((c) => c.sql.startsWith("SELECT * FROM"))!;
+    expect(select.sql).toContain(inner);
+    expect(select.params).toEqual([...params, 5]);
+  });
+
+  it("adds no ST_DWithin without $maxDistance, nor for one that is no distance", async () => {
+    const { driver, table, adapter } = makeTable(GeoPlace);
+    await table.ensureTable();
+    await table.geoSearch(SF, { controls: { $minDistance: 5 } });
+    // the table refuses these; the adapter alone renders the window as given
+    for (const $maxDistance of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(table.geoSearch(SF, { controls: { $maxDistance } })).rejects.toMatchObject({
+        code: "INVALID_QUERY",
+        errors: [{ path: "$maxDistance" }],
+      });
+      await adapter.geoSearch(SF, { filter: {}, controls: { $maxDistance } } as any);
+    }
+    expect(driver.calls.filter((c) => c.sql.includes("ST_Distance("))).toHaveLength(4);
+    expect(driver.calls.some((c) => c.sql.includes("ST_DWithin("))).toBe(false);
+  });
+
+  it("orders rows at one distance by the physical primary key, selected or not", async () => {
+    const { driver, table } = makeTable(GeoSpot, {
+      allResult: [{ name: "a", __atscript_key0: "z", __atscript_distance: 0 }],
+    });
+    await table.ensureTable();
+    const rows = await table.geoSearch(SF, { controls: { $select: ["name", "no"] } } as any);
+    const search = driver.calls.find((c) => c.sql.includes("ST_Distance("))!;
+    expect(search.sql).toContain('"t"."zone_code" AS "__atscript_key0"');
+    expect(search.sql).toContain(
+      'ORDER BY "__atscript_distance" ASC, "__atscript_key0" ASC, "no" ASC',
+    );
+    expect(rows).toEqual([{ name: "a", $distance: 0 }]);
   });
 
   it("$geoWithin translates to ST_DWithin", async () => {
@@ -179,7 +230,7 @@ describe("[postgres] geo support", () => {
     const result = await table.geoSearchWithCount(SF, { controls: { $maxDistance: 600_000 } });
     const count = driver.calls.find((c) => c.sql.includes("COUNT(*)"));
     expect(count!.sql).toContain('"__atscript_distance" IS NOT NULL');
-    expect(count!.sql).toContain('"__atscript_distance" <= $3');
+    expect(count!.sql).toContain('"__atscript_distance" <= $6');
     expect(result.count).toBe(2);
   });
 });

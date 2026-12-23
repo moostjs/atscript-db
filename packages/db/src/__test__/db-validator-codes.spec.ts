@@ -154,6 +154,25 @@ describe("db validator plugin — coded errors", () => {
     expect(validator.validate({ id: 1, labels: { $insert: ["a"] } }, true, ctx)).toBe(true);
   });
 
+  it("ARRAY_OP_ON_JSON: array operators inside a @db.encrypted object, not on the field itself", async () => {
+    const VcDoc: any = (await import("./fixtures/validator-codes.as")).VcDoc;
+    for (const op of ["$insert", "$remove", "$upsert", "$update", "$replace"]) {
+      const card = { number: "x", limits: { [op]: [5] } };
+      expect(firstError(VcDoc, "patch", { id: 1, card })).toMatchObject({
+        path: "card.limits",
+        code: "ARRAY_OP_ON_JSON",
+        message: DB_VALIDATOR_MESSAGES.ARRAY_OP_ON_JSON,
+      });
+    }
+    const { flatMap, navFields } = buildValidationContext(VcDoc);
+    const validator = buildDbValidator(VcDoc, "patch");
+    const ctx = { mode: "patch" as const, flatMap, navFields };
+    const passes = (patch: object) => validator.validate({ id: 1, ...patch }, true, ctx);
+    expect(passes({ card: { number: "x", limits: [5] } })).toBe(true);
+    // (the write answers ENC_FIELD_PATCH_OP)
+    expect(passes({ pins: { $insert: [5] } })).toBe(true);
+  });
+
   it("NAV_PATCH_NOT_ARRAY names the relation", async () => {
     const { VcParent } = await import("./fixtures/validator-codes.as");
     const error = firstError(VcParent, "patch", { id: 1, profile: { $insert: [] } });

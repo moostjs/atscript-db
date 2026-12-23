@@ -202,7 +202,7 @@ describe("aggregateRows — two-level aggregates ($from)", () => {
   });
 });
 
-describe("memory — the NULL nested group key", () => {
+describe("memory — aggregates over stored rows", () => {
   let space: DbSpace;
   let fx: Record<string, any>;
 
@@ -220,5 +220,13 @@ describe("memory — the NULL nested group key", () => {
       controls: { $groupBy: ["shipping.city"], $select: ["shipping.city"] },
     } as never);
     expect(rows).toEqual([{ shipping: { city: null } }]);
+  });
+
+  // This adapter addresses an array as a column, so the core rule is what refuses it.
+  it("refuses sum() over an array: it holds no number", async () => {
+    const select = [{ $fn: "sum", $field: "tags", $as: "x" }];
+    await expect(
+      space.getTable(fx.AlSale).aggregate({ controls: { $select: select } } as never),
+    ).rejects.toMatchObject({ code: "INVALID_QUERY", errors: [{ path: "$select" }] });
   });
 });

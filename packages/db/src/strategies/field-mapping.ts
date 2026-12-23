@@ -19,7 +19,14 @@ import { rewritePatterns } from "../query/integer-regex";
 import { rewriteObjectNullTests } from "../query/object-null";
 import { normalizeFilterEquality } from "../query/normalize-filter";
 import { arithToExprNode, computedAliases } from "../query/aggregate-expr";
-import { aliasKinds, fieldKind, SOURCE_VALUE_FNS, type TAliasKind } from "../query/aggregate-fns";
+import {
+  aliasKinds,
+  fieldKind,
+  resultColumns,
+  SOURCE_VALUE_FNS,
+  type TAliasKind,
+  type TColumnSource,
+} from "../query/aggregate-fns";
 import {
   booleanComparand,
   COMPARE_OPS,
@@ -412,6 +419,9 @@ export abstract class FieldMappingStrategy {
   ): DbQuery {
     const controls = query.controls;
     const aliases = computedAliases(controls.$select);
+    const results = resultColumns(controls.$select, (name) => ({
+      fd: meta.descriptorByPath.get(name),
+    }));
     const physicalBuckets: TResolvedBucket[] = buckets.map((b) => ({
       ...b,
       field: this.physicalPath(b.field, meta),
@@ -446,7 +456,7 @@ export abstract class FieldMappingStrategy {
         $nulls: controls.$nulls && this.physicalNulls(controls.$nulls, meta, aliases),
         $having: controls.$having
           ? this.translateHaving(
-              rewritePatterns(controls.$having),
+              rewritePatterns(controls.$having, meta, (name) => results(name)?.fd),
               meta,
               aliases,
               aliasComparands(
@@ -510,8 +520,15 @@ export abstract class FieldMappingStrategy {
       const step = fd && comparandOf(meta, fd);
       if (step) steps.set(name, step);
     }
-    const condition = (filter: unknown) =>
-      this.translateHaving(rewritePatterns(filter as FilterExpr), meta, notFields, steps);
+    // A `$where` reads the inner columns, the `$having` the outer result columns.
+    const column = (name: string): TColumnSource | undefined => columns.get(name);
+    const condition = (filter: unknown, columnOf = column) =>
+      this.translateHaving(
+        rewritePatterns(filter as FilterExpr, meta, (name) => columnOf(name)?.fd),
+        meta,
+        notFields,
+        steps,
+      );
     const { buckets, exprs, rowOrder } = resolution.outer;
 
     const select = (controls.$select as unknown[] | undefined)?.map((item: unknown) => {
@@ -575,7 +592,9 @@ export abstract class FieldMappingStrategy {
           : undefined,
         $sort: renameKeys(controls.$sort as Record<string, 1 | -1> | undefined),
         $nulls: renameKeys(controls.$nulls as Record<string, NullsPlacement> | undefined),
-        $having: controls.$having ? condition(controls.$having) : undefined,
+        $having: controls.$having
+          ? condition(controls.$having, resultColumns(controls.$select, column))
+          : undefined,
       } as DbControls,
       insights: query.insights,
     };

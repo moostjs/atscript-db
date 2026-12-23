@@ -551,7 +551,7 @@ export class MysqlAdapter extends BaseDbAdapter {
   // ── Vector search state ─────────────────────────────────────────────────
   /** Whether the connected MySQL instance supports native VECTOR type (MySQL 9.0+). */
   private _supportsVector: boolean | undefined;
-  /** Vector fields: physical field name → { dimensions, similarity, indexName }. */
+  /** Vector fields: logical field path → { dimensions, similarity, indexName }. */
   private _vectorFields = new Map<
     string,
     { dimensions: number; similarity: string; indexName: string }
@@ -3491,11 +3491,11 @@ export class MysqlAdapter extends BaseDbAdapter {
     query: DbQuery,
     indexName?: string,
   ): Promise<Array<Record<string, unknown>>> {
+    const ctx = this._prepareVectorSearch(vector, query, indexName);
     await this._detectVectorSupport();
     if (!this._supportsVector) {
       throw new Error("Vector search requires MySQL 9.0+");
     }
-    const ctx = this._prepareVectorSearch(vector, query, indexName);
     const { sql, params } = this._buildVectorSearchQuery(ctx);
     this._log(sql, params);
     const rows = await this._wrapConstraintError(() => this._exec().all(sql, params));
@@ -3507,12 +3507,12 @@ export class MysqlAdapter extends BaseDbAdapter {
     query: DbQuery,
     indexName?: string,
   ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
+    // One context (field, filter, threshold) for both statements.
+    const ctx = this._prepareVectorSearch(vector, query, indexName);
     await this._detectVectorSupport();
     if (!this._supportsVector) {
       throw new Error("Vector search requires MySQL 9.0+");
     }
-    // One context (field, filter, threshold) for both statements.
-    const ctx = this._prepareVectorSearch(vector, query, indexName);
     const { sql, params } = this._buildVectorSearchQuery(ctx);
     const { sql: countSql, params: countParams } = this._buildVectorSearchCountQuery(ctx);
     this._log(sql, params);
@@ -3550,7 +3550,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     } else {
       const first = this._vectorFields.entries().next();
       if (first.done) {
-        throw new Error("No vector fields defined");
+        throw vectorIndexNotFound();
       }
       field = first.value[0];
       vec = first.value[1];
@@ -3575,7 +3575,7 @@ export class MysqlAdapter extends BaseDbAdapter {
       vec!.indexName,
     );
     return {
-      field: field!,
+      column: this._table.physicalPath(field!),
       vec: vec!,
       distanceFn: metric === "euclidean" ? "VEC_DISTANCE_EUCLIDEAN" : "VEC_DISTANCE_COSINE",
       metric,
@@ -3596,7 +3596,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     withRows: boolean,
   ): { source: TSqlFragment; maxDistance?: number } {
     const distExpr = {
-      sql: `${ctx.distanceFn}(${qi(ctx.field)}, STRING_TO_VECTOR(?))`,
+      sql: `${ctx.distanceFn}(${qi(ctx.column)}, STRING_TO_VECTOR(?))`,
       params: [ctx.vectorStr],
     };
     return {
@@ -3713,6 +3713,7 @@ export class MysqlAdapter extends BaseDbAdapter {
       ctx.dist,
       ctx.window,
       ctx.controls as TGeoSearchControls,
+      this._table.primaryKeys.map((key) => this._table.physicalPath(key)),
     );
   }
 

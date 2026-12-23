@@ -164,12 +164,18 @@ function fail(
   return false;
 }
 
-/** Whether `path` is a `@db.json` field or lies inside one. */
-function isInsideJson(flatMap: TPathTable["flatMap"], path: string): boolean {
+/**
+ * Whether the array at `path` is stored as part of one opaque value: it is a
+ * `@db.json` field, or lies inside a `@db.json` / `@db.encrypted` one. (An
+ * operator on the encrypted field itself is `ENC_FIELD_PATCH_OP`, answered
+ * where the value is encrypted.)
+ */
+function isInsideOpaque(flatMap: TPathTable["flatMap"], path: string): boolean {
+  if (flatMap.get(path)?.metadata?.has("db.json")) return true;
   let end = path.length;
-  while (end !== -1) {
-    if (flatMap.get(path.slice(0, end))?.metadata?.has("db.json")) return true;
-    end = path.lastIndexOf(".", end - 1);
+  while ((end = path.lastIndexOf(".", end - 1)) !== -1) {
+    const metadata = flatMap.get(path.slice(0, end))?.metadata;
+    if (metadata?.has("db.json") || metadata?.has("db.encrypted")) return true;
   }
   return false;
 }
@@ -465,9 +471,9 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
       if (def.type.kind === "array" && dbCtx.flatMap) {
         const at = pathTable(dbCtx, ctx.root, ctx.path);
         const flatEntry = at.flatMap.get(at.path);
-        if (isInsideJson(at.flatMap, at.path)) {
-          // A JSON field, an array inside it included, is stored (and written) whole: array operators have
-          // nothing to apply to — its own code, not a bare "Expected array".
+        if (isInsideOpaque(at.flatMap, at.path)) {
+          // A JSON or encrypted value, an array inside it included, is stored (and written) whole: array
+          // operators have nothing to apply to — its own code, not a bare "Expected array".
           if (hasPatchOperator(value)) return fail(ctx, "ARRAY_OP_ON_JSON");
         } else if (flatEntry?.metadata?.has("db.__topLevelArray")) {
           return handleArrayPatch(

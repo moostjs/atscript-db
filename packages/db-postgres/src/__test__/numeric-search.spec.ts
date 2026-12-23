@@ -110,6 +110,34 @@ describe("PostgresAdapter — integer fulltext members", () => {
     expect(call.sql).toContain(`CAST(CAST("ref_no" AS BIGINT) AS TEXT) ~ $1`);
     expect(call.params).toEqual(["^29"]);
   });
+
+  it("$having: $regex on an integer aggregate renders the same cast over the aggregate", async () => {
+    const { driver, table } = setup(fx.NsItem);
+    const top = { $fn: "max", $field: "ref_no", $as: "top" };
+    const $having = { top: { $regex: "/^29/i" } };
+    await table.aggregate({
+      filter: {},
+      controls: { $groupBy: ["title"], $select: ["title", top], $having },
+    } as any);
+    expect(driver.calls[0]!.sql).toContain(
+      `HAVING CAST(CAST(MAX("ref_no") AS BIGINT) AS TEXT) ~* $1`,
+    );
+    // the outer level of a two-level aggregate: a condition, and its own $having
+    driver.calls.length = 0;
+    await table.aggregate({
+      filter: {},
+      controls: {
+        $from: { $groupBy: ["title"], $select: [top] },
+        $select: [
+          { $fn: "count", $field: "*", $where: { top: /^1/ }, $as: "n" },
+          { $fn: "min", $field: "top", $as: "low" },
+        ],
+        $having: { low: /^2/ },
+      },
+    } as any);
+    expect(driver.calls[0]!.sql).toContain(`(CAST(CAST("top" AS BIGINT) AS TEXT) ~ $1)`);
+    expect(driver.calls[0]!.sql).toContain(`HAVING CAST(CAST(MIN("top") AS BIGINT) AS TEXT) ~ $2`);
+  });
 });
 
 describe("PostgresAdapter — prefix integer members (@db.column.searchable 'prefix')", () => {

@@ -8,7 +8,7 @@ import type { TableMetadata } from "../table/table-metadata";
 import type { TDbFieldMeta } from "../types";
 import { isPlainObject } from "../shared/object";
 import { hasRelationOp } from "./relation-filter";
-import { aliasKind, fieldKind, type TAliasKind } from "./aggregate-fns";
+import { aliasKind, fieldKind, type TAliasKind, type TColumnSource } from "./aggregate-fns";
 import { canonicalLong, writeLong } from "../shared/exact";
 import { jsonValueAncestor } from "./buckets";
 import { INTEGER_REGEX_OP } from "../shared/search-term";
@@ -536,6 +536,15 @@ function checkEntry(path: string, vt: TValueType, value: unknown): void {
   }
 }
 
+/** The pattern matches of one filter entry's value against `vt` — {@link checkEntry} without its value rules. */
+function checkPatterns(path: string, vt: TValueType, value: unknown): void {
+  if (value instanceof RegExp) checkRegex(path, vt, "RegExp", value);
+  if (!isPlainObject(value)) return;
+  for (const [op, operand] of Object.entries(value)) {
+    if (op === "$regex" || operand instanceof RegExp) checkRegex(path, vt, op, operand);
+  }
+}
+
 /**
  * The field operators of a filter — a closed set: uniqu's `ComparisonOp`s and
  * `$geoWithin` (`$some` / `$none` are a navigation field's, checked by the
@@ -593,39 +602,55 @@ function checkEntryShape(path: string, value: unknown): void {
 
 /**
  * Walks `filter` (through `$and` / `$or` / `$not`; relational predicates are
- * the related table's): checks the shape of every field entry, and the value
- * of every entry whose key `typeOf` knows.
+ * the related table's): checks the shape of every field entry, and with
+ * `check` the value of every entry whose key `typeOf` knows.
  */
-function walkFilterValues(filter: unknown, typeOf: (key: string) => TValueType | undefined): void {
+function walkFilterValues(
+  filter: unknown,
+  typeOf: (key: string) => TValueType | undefined,
+  check = checkEntry,
+): void {
   if (!isPlainObject(filter)) return;
   for (const [key, value] of Object.entries(filter)) {
     if (key === "$and" || key === "$or") {
       if (!Array.isArray(value) || !value.every(isPlainObject)) {
         throw invalidQuery(key, `${key} expects a list of filter objects`);
       }
-      for (const child of value) walkFilterValues(child, typeOf);
+      for (const child of value) walkFilterValues(child, typeOf, check);
       continue;
     }
     if (key === "$not") {
       if (value === undefined) continue;
       if (!isPlainObject(value)) throw invalidQuery("$not", "$not expects a filter object");
-      walkFilterValues(value, typeOf);
+      walkFilterValues(value, typeOf, check);
       continue;
     }
     if (key.startsWith("$") || hasRelationOp(value)) continue;
     checkEntryShape(key, value);
     const vt = typeOf(key);
-    if (vt) checkEntry(key, vt, value);
+    if (vt) check(key, vt, value);
   }
 }
 
 /**
- * Rejects (`INVALID_QUERY`, `path` = the key) an entry of `filter` whose
- * shape no adapter reads ({@link checkEntryShape}) — for a condition over
- * keys without a descriptor (the outer level of a two-level aggregate).
+ * Rejects (`INVALID_QUERY`, `path` = the key) an entry of a condition over
+ * result columns (the outer level of a two-level aggregate) whose shape no
+ * adapter reads ({@link checkEntryShape}), and a pattern match on a column
+ * that holds neither text nor integers of a field. `columnOf` names what a
+ * column holds; one of no field and no kind is a calendar bucket's label.
  */
-export function guardFilterShape(filter: unknown): void {
-  walkFilterValues(filter, () => undefined);
+export function guardColumnCondition(
+  meta: TableMetadata,
+  filter: unknown,
+  columnOf: (name: string) => TColumnSource | undefined,
+): void {
+  const typeOf = (key: string) => {
+    const column = columnOf(key);
+    if (!column) return undefined;
+    if (column.fd) return valueTypeOf(meta, column.fd);
+    return column.holds ? KIND_VALUES[column.holds] : STRING;
+  };
+  walkFilterValues(filter, typeOf, checkPatterns);
 }
 
 /**

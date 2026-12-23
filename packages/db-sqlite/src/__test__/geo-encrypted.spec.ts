@@ -101,6 +101,37 @@ describe("[sqlite] @db.encrypted + @db.index.geo (v1 posture)", () => {
     expect(rows[1].geo).toEqual([-118.24, 34.05]);
   });
 
+  it("pages rows at one distance in primary-key order, each row once, with or without the key selected", async () => {
+    const { GeoSpot } = await import("./fixtures/geo-encrypted.as");
+    const spots = space.getTable(GeoSpot) as any;
+    await spots.ensureTable();
+    const here = [-122.42, 37.77];
+    // inserted against the key order; one nearer row, one farther
+    const keys = ["b2", "a3", "b1", "a1", "a2"];
+    for (const key of keys) {
+      await spots.insertOne({ zone: key[0], no: Number(key[1]), name: key, geo: here });
+    }
+    await spots.insertOne({ zone: "0", no: 0, name: "far", geo: [-118.24, 34.05] });
+    const pages = async ($select?: unknown) => {
+      const rows: any[] = [];
+      for (let $skip = 0; $skip < 6; $skip += 2) {
+        const page = await spots.geoSearchWithCount([-122.4, 37.7], {
+          controls: { $limit: 2, $skip, ...($select ? { $select } : {}) },
+        });
+        expect(page.count).toBe(6);
+        rows.push(...page.data);
+      }
+      return rows;
+    };
+    const order = ["a1", "a2", "a3", "b1", "b2", "far"];
+    expect((await pages()).map((r) => r.name)).toEqual(order);
+    const named = await pages(["name"]);
+    expect(named.map((r) => r.name)).toEqual(order);
+    for (const row of named) expect(Object.keys(row).toSorted()).toEqual(["$distance", "name"]);
+    expect((await pages({ zone: 0 })).map((r) => r.name)).toEqual(order);
+    expect((await pages(["no", "name"])).map((r) => [r.no, r.zone])).toContainEqual([1, undefined]);
+  });
+
   it("$geoWithin filters by haversine circle (no silent full scan semantics)", async () => {
     await table.ensureTable();
     await table.insertOne({ id: "sf", name: "SF", geo: [-122.42, 37.77], apiToken: "t" });

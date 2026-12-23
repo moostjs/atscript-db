@@ -1218,13 +1218,15 @@ export class MongoAdapter extends BaseDbAdapter {
       }
     }
 
-    // Associate vector filter fields with their vector indexes
-    for (const [key, fields] of this._vectorFilters.entries()) {
-      const index = this._mongoIndexes.get(key);
-      if (index && index.type === "vector") {
-        for (const path of fields) {
-          index.definition.fields?.push({ type: "filter", path });
-        }
+    // Associate vector filter fields with their vector indexes, and name every
+    // field of a definition by its STORED key (`paths` keeps the logical one)
+    for (const index of this._mongoIndexes.values()) {
+      if (index.type !== "vector") continue;
+      for (const path of this._vectorFilters.get(index.key) ?? []) {
+        index.definition.fields?.push({ type: "filter", path });
+      }
+      for (const field of index.definition.fields ?? []) {
+        field.path = meta.documentPath(field.path);
       }
     }
 

@@ -2059,7 +2059,7 @@ export class AtscriptDbReadable<
     const resolution = resolveNestedOrThrow(controls, this._meta, metaIsNumericField(this._meta));
     const stage = controls.$from as Record<string, unknown>;
     const columns = innerColumnSources(stage, this._meta);
-    guardNestedOuter(this.adapter, controls, resolution);
+    guardNestedOuter(this._meta, this.adapter, controls, resolution, columns);
     checkOuterBucketSources(resolution, columns);
 
     // The inner level lists every inner column: its plain `$groupBy` keys

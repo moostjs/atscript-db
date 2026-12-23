@@ -141,7 +141,7 @@ describe("coded error envelopes", () => {
         path: "tags",
         code: "ARRAY_OP_ON_JSON",
         message:
-          "Array patch operators are not supported on a @db.json field — send the whole array",
+          "Array patch operators are not supported on a @db.json or @db.encrypted field — send the whole array",
       }),
     ]);
     const whole = await send("PATCH", `/${prefix}`, { id: 1, tags: ["x", "y"] });

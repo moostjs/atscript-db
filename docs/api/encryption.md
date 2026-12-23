@@ -116,7 +116,7 @@ No search feature reads ciphertext by another route either: `@db.column.searchab
 | `$groupBy` / aggregate references                                             | `ENC_FIELD_AGG`      |
 | Arithmetic/array patch ops (`$inc`, `$insert`, …)                             | `ENC_FIELD_PATCH_OP` |
 
-Plain assignment in updates is allowed — the new value is simply re-encrypted. Over HTTP all of these surface as `400`.
+Plain assignment in updates is allowed — the new value is simply re-encrypted. An operator **inside** an encrypted object is refused by validation, at its own path: an array operator with `ARRAY_OP_ON_JSON`, arithmetic with `FIELD_OP_CONTEXT` — send the whole object. Over HTTP all of these surface as `400`.
 
 `/meta` reports `encrypted: true` on the field with `filterable: false`, `sortable: false` and no `filterOps` — even `$exists` is rejected (the adapter veto wins over any `@db.column.filterable` annotation).
 

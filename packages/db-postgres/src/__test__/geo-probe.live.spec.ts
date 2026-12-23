@@ -34,12 +34,26 @@ let probes = 0;
 const JSONB_DDL = `CREATE TABLE "geo_places" ("id" VARCHAR(255) PRIMARY KEY, "name" VARCHAR(255) NOT NULL, "geo" JSONB)`;
 const GEOGRAPHY_DDL = `CREATE TABLE "geo_places" ("id" VARCHAR(255) PRIMARY KEY, "name" VARCHAR(255) NOT NULL, "geo" geography(Point,4326))`;
 
+let url: string;
+
+function connect(): void {
+  driver = new PgDriver({ connectionString: url });
+  const get = driver.get.bind(driver);
+  driver.get = ((sql: string, params?: unknown[]) => {
+    if (sql.includes("pg_extension")) probes++;
+    return get(sql, params);
+  }) as typeof driver.get;
+}
+
 /** Recreates `geo_places` with `ddl` (provisioned "elsewhere"), PostGIS installed or not. */
 async function provision(ddl: string, postgis: boolean): Promise<void> {
   await driver.exec(`DROP TABLE IF EXISTS "geo_places"`);
   await driver.exec(`DROP TABLE IF EXISTS "__atscript_control"`);
   if (!postgis) {
     await driver.exec("DROP EXTENSION IF EXISTS postgis");
+    // A server session keeps PostGIS's type ids: after a reinstall it cannot plan ST_DWithin
+    await driver.close();
+    connect();
   }
   await driver.exec(ddl);
   if (postgis) {
@@ -66,12 +80,8 @@ describe.skipIf(!reachable)("[postgres live] geo values bind by the column's typ
   beforeAll(async () => {
     await prepareFixtures();
     ({ GeoPlace } = await import("./fixtures/geo-table.as"));
-    driver = new PgDriver({ connectionString: await recreatePgDatabase(DB) });
-    const get = driver.get.bind(driver);
-    driver.get = ((sql: string, params?: unknown[]) => {
-      if (sql.includes("pg_extension")) probes++;
-      return get(sql, params);
-    }) as typeof driver.get;
+    url = await recreatePgDatabase(DB);
+    connect();
   });
 
   afterAll(async () => {
@@ -123,6 +133,53 @@ describe.skipIf(!reachable)("[postgres live] geo values bind by the column's typ
       controls: {},
     });
     expect(within.map((r: any) => r.id)).toEqual(["la"]);
+  });
+
+  it("$maxDistance answers from the GiST index, a row exactly that far included; ties page in key order", async () => {
+    await provision(GEOGRAPHY_DDL, true);
+    await driver.exec(`CREATE INDEX "geo_places_gist" ON "geo_places" USING gist ("geo")`);
+    const table = fresh();
+    const rows = Array.from({ length: 200 }, (_, i) => ({
+      id: `r${String(199 - i).padStart(3, "0")}`,
+      name: "n",
+      geo: [SF[0] + (i % 40) * 0.01, SF[1] + (i % 40) * 0.007],
+    }));
+    await table.insertMany(rows);
+    const all = await table.geoSearch(SF, { controls: {} });
+    expect(all).toHaveLength(200);
+    // ST_Distance rounds: the row itself must still be within its own distance
+    for (const at of [5, 23, 77, 101, 164, 199]) {
+      const $maxDistance = all[at].$distance;
+      const near = await table.geoSearchWithCount(SF, { controls: { $maxDistance } });
+      const expected = all.filter((r: any) => r.$distance <= $maxDistance);
+      expect(near.data).toEqual(expected);
+      expect(near.count).toBe(expected.length);
+    }
+    const paged: any[] = [];
+    for (let $skip = 0; $skip < 200; $skip += 7) {
+      paged.push(
+        ...(await table.geoSearch(SF, { controls: { $limit: 7, $skip, $select: ["name", "id"] } })),
+      );
+    }
+    const key = (r: any) => [r.$distance, r.id];
+    const ordered = all.toSorted(
+      (a: any, b: any) => a.$distance - b.$distance || (a.id < b.id ? -1 : 1),
+    );
+    expect(paged.map(key)).toEqual(ordered.map(key));
+
+    const sent = vi.spyOn(driver, "all");
+    await table.geoSearch(SF, { controls: { $maxDistance: 100 } });
+    const [sql, params] = sent.mock.calls.find(([text]) => text.includes("ST_Distance("))!;
+    sent.mockRestore();
+    // (200 rows fit a sequential scan: ask whether the index CAN answer)
+    const conn = await driver.getConnection();
+    try {
+      await conn.exec("SET enable_seqscan = off");
+      expect(JSON.stringify(await conn.all(`EXPLAIN ${sql}`, params))).toContain("geo_places_gist");
+    } finally {
+      await conn.exec("RESET enable_seqscan");
+      conn.release();
+    }
   });
 
   it("no PostGIS, never synced: JSON writes; geo search and $geoWithin refused", async () => {

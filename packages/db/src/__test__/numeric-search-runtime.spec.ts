@@ -454,6 +454,44 @@ describe("$regex on integer fields — value guard", () => {
   });
 });
 
+describe("$regex on integer aggregates — $having", () => {
+  const having = async (select: object[], $having: object, $groupBy = ["title", "tag"]) => {
+    const { table, adapter } = tableOf(fx.NsrFallback);
+    await table.aggregate({
+      filter: {},
+      controls: { $groupBy, $select: select, $having },
+    } as any);
+    return adapter.calls.find((c) => c.method === "aggregate")!.args[0].controls.$having;
+  };
+  const max = (field: string, as: string) => ({ $fn: "max", $field: field, $as: as });
+
+  it("hands the adapter the internal operator for an alias and a $groupBy key of an integer", async () => {
+    expect(
+      await having([max("refNo", "top")], {
+        top: { $regex: "^29" },
+        tag: /7/,
+        title: { $regex: "x" },
+      }),
+    ).toEqual({
+      top: { [INTEGER_REGEX_OP]: "^29" },
+      tag: { [INTEGER_REGEX_OP]: /7/ },
+      title: { $regex: "x" },
+    });
+    expect(await having([max("refNo", "top")], { $not: { top: { $ne: /1/ } } })).toEqual({
+      $not: { $not: { top: { [INTEGER_REGEX_OP]: /1/ } } },
+    });
+  });
+
+  it("reads an alias that shadows a field as the alias", async () => {
+    expect(await having([max("title", "refNo")], { refNo: /x/ })).toEqual({
+      refNo: { $regex: /x/ },
+    });
+    expect(await having([max("refNo", "title")], { title: /1/ }, ["tag"])).toEqual({
+      title: { [INTEGER_REGEX_OP]: /1/ },
+    });
+  });
+});
+
 describe("rewritePatterns", () => {
   const meta = () => tableOf(fx.NsrFallback).table.getMetadata();
 

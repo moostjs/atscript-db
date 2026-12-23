@@ -591,6 +591,68 @@ describe("what the adapter receives", () => {
   });
 });
 
+describe("sum / avg fields and $sort keys of a grouped query", () => {
+  const n = { $fn: "count", $field: "*", $as: "n" };
+
+  it("sum / avg take numbers, decimals and timestamps — text and booleans are refused together", async () => {
+    const { table, adapter } = supported();
+    const error = await table
+      .aggregate(
+        grouped([
+          { $fn: "sum", $field: "title", $as: "a" },
+          { $fn: "avg", $field: "flag", $as: "b" },
+          { $fn: "max", $field: "title", $as: "c" },
+        ]) as never,
+      )
+      .catch((e: unknown) => e as DbError);
+    expect(error).toMatchObject({
+      code: "INVALID_QUERY",
+      errors: [
+        {
+          path: "$select",
+          message: 'Field "title" is not numeric — sum needs a number, decimal or long field',
+        },
+        {
+          path: "$select",
+          message: 'Field "flag" is not numeric — avg needs a number, decimal or long field',
+        },
+      ],
+    });
+    expect(adapter.calls.some((c) => c.method === "aggregate")).toBe(false);
+    await table.aggregate(
+      grouped([
+        { $fn: "sum", $field: "price", $as: "a" },
+        { $fn: "sum", $field: "cost", $as: "b" },
+        { $fn: "avg", $field: "raisedAt", $as: "c" },
+      ]) as never,
+    );
+  });
+
+  it("$sort takes aliases and $groupBy fields; $rowOrder and $nulls keys stay free", async () => {
+    const { table } = supported();
+    const run = (controls: object) =>
+      table.aggregate({ filter: {}, controls: { $groupBy: ["ticketId"], ...controls } } as never);
+    await expect(run({ $select: ["ticketId", n], $sort: { qty: 1 } })).rejects.toMatchObject({
+      code: "INVALID_QUERY",
+      errors: [
+        { path: "qty", message: '$sort key "qty" must be an aggregate alias or a $groupBy field' },
+      ],
+    });
+    await run({
+      $select: ["ticketId", n, { $fn: "first", $field: "title", $as: "t" }],
+      $rowOrder: { qty: 1 },
+      $nulls: { qty: "last" },
+      $sort: { n: -1, ticketId: 1 },
+    });
+    // nothing is ordered or summed by a $count
+    await run({
+      $select: ["ticketId", { $fn: "sum", $field: "title", $as: "x" }],
+      $sort: { qty: 1 },
+      $count: true,
+    });
+  });
+});
+
 describe("collectQueryPaths", () => {
   it("lists row-level operands and first / last fields as aggregate refs and $rowOrder keys as sort refs", () => {
     const refs = collectQueryPaths({

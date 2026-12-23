@@ -59,7 +59,14 @@ describe.skipIf(!pgvector)("[postgres live] vector $score (since 0.1.183)", () =
     fx = await import("./fixtures/vector-score.as");
     driver = new PgDriver({ connectionString: await recreatePgDatabase(DB) });
     space = new DbSpace(() => new PostgresAdapter(driver));
-    const result = await syncSchema(space, [fx.VsCos, fx.VsL2, fx.VsDot, fx.VsSchema, fx.VsOpt]);
+    const result = await syncSchema(space, [
+      fx.VsCos,
+      fx.VsL2,
+      fx.VsDot,
+      fx.VsSchema,
+      fx.VsOpt,
+      fx.VsNamed,
+    ]);
     expect(result.status).toBe("synced");
     await t(fx.VsCos).insertMany(ANGLES);
     await t(fx.VsDot).insertMany(ANGLES);
@@ -173,5 +180,26 @@ describe.skipIf(!pgvector)("[postgres live] vector $score (since 0.1.183)", () =
       controls: { $threshold: 0 },
     });
     expect([ids(counted.data), counted.count]).toEqual([all, 5]);
+  });
+
+  it("a renamed and a nested vector have their HNSW index and answer a search", async () => {
+    const indexes = await driver.all<{ def: string }>(
+      `SELECT indexdef AS def FROM pg_indexes WHERE tablename = 'vs_named' AND indexdef LIKE '%hnsw%' ORDER BY indexname`,
+    );
+    expect(indexes.map((i) => /hnsw \((\w+)/.exec(i.def)![1])).toEqual([
+      "about_vector",
+      "info__embedding",
+    ]);
+    await t(fx.VsNamed).insertMany([
+      { id: "a", title: "a", about: [1, 0], info: { embedding: [5, 5] } },
+      { id: "b", title: "b", about: [0, 1], info: { embedding: [0, 0] } },
+    ]);
+    const query = { filter: {}, controls: { $limit: 1 } };
+    expect(await t(fx.VsNamed).vectorSearch("about", [1, 0], query)).toMatchObject([
+      { id: "a", about: [1, 0], $score: 1 },
+    ]);
+    expect(await t(fx.VsNamed).vectorSearch("info.embedding", [0, 0], query)).toMatchObject([
+      { id: "b", info: { embedding: [0, 0] }, $score: 1 },
+    ]);
   });
 });

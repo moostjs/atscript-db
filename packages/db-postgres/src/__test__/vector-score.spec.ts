@@ -114,4 +114,47 @@ describe("[postgres] vector $score (since 0.1.183)", () => {
     });
     expect(page).toEqual({ data: [{ title: "x", $score: 1 }], count: 7 });
   });
+
+  it("indexes and searches a renamed and a nested vector by their columns", async () => {
+    const { driver, table } = await makeTable(fx.VsNamed);
+    await table.syncIndexes();
+    expect(driver.calls.map((c) => c.sql).filter((sql) => sql.includes("USING hnsw"))).toEqual([
+      `CREATE INDEX "atscript__vec__vs_named__about" ON "vs_named" USING hnsw ("about_vector" vector_cosine_ops)`,
+      `CREATE INDEX "atscript__vec__vs_named__info.embedding" ON "vs_named" USING hnsw ("info__embedding" vector_l2_ops)`,
+    ]);
+
+    for (const [index, distance] of [
+      ["about", `("about_vector" <=> $1::vector)`],
+      ["info.embedding", `("info__embedding" <-> $1::vector)`],
+    ] as const) {
+      driver.calls.length = 0;
+      await table.vectorSearchWithCount(index, [1, 0], { filter: {}, controls: {} });
+      const searches = driver.calls.filter((c) => c.sql.includes("::vector"));
+      expect(searches).toHaveLength(2); // the page and its count
+      for (const { sql } of searches) expect(sql).toContain(distance);
+    }
+  });
+
+  it("reports a renamed and a nested vector by their logical paths", async () => {
+    const { table } = await makeTable(fx.VsNamed);
+    expect(
+      table.getSearchIndexes().map((i) => ({ name: i.name, fields: i.fields, type: i.type })),
+    ).toEqual([
+      { name: "about", fields: ["about"], type: "vector" },
+      { name: "info.embedding", fields: ["info.embedding"], type: "vector" },
+    ]);
+  });
+
+  it("a table without a vector index answers INVALID_QUERY, whatever the server supports", async () => {
+    const table = new AtscriptDbTable(fx.VsPlain, new PostgresAdapter(createMockDriver()));
+    for (const run of [
+      () => table.vectorSearch([1, 0], { filter: {}, controls: {} }),
+      () => table.vectorSearchWithCount([1, 0], { filter: {}, controls: {} }),
+    ]) {
+      await expect(run()).rejects.toMatchObject({
+        code: "INVALID_QUERY",
+        errors: [{ path: "$vector", message: "No vector index available" }],
+      });
+    }
+  });
 });

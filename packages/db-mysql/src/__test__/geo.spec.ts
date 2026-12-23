@@ -14,6 +14,7 @@ const LA: [number, number] = [-118.24, 34.05];
 
 let GeoPlace: any;
 let GeoPlaceOpt: any;
+let GeoSpot: any;
 
 function makeTable(Type: any, overrides?: Parameters<typeof createMockDriver>[0]) {
   const driver = createMockDriver(overrides);
@@ -25,7 +26,7 @@ function makeTable(Type: any, overrides?: Parameters<typeof createMockDriver>[0]
 describe("[mysql] geo support", () => {
   beforeAll(async () => {
     await prepareFixtures();
-    ({ GeoPlace, GeoPlaceOpt } = await import("./fixtures/geo-table.as"));
+    ({ GeoPlace, GeoPlaceOpt, GeoSpot } = await import("./fixtures/geo-table.as"));
   });
 
   // ── Binary codec ──────────────────────────────────────────────────────────
@@ -154,10 +155,23 @@ describe("[mysql] geo support", () => {
     expect(search!.sql).toContain("ST_Distance_Sphere(`geo`, ST_SRID(POINT(?, ?), 4326))");
     expect(search!.sql).toContain("`__atscript_distance` IS NOT NULL");
     expect(search!.sql).toContain("`__atscript_distance` <= ?");
-    expect(search!.sql).toContain("ORDER BY `__atscript_distance` ASC LIMIT ?");
+    expect(search!.sql).toContain("ORDER BY `__atscript_distance` ASC, `id` ASC LIMIT ?");
     expect(search!.params).toEqual([SF[0], SF[1], 600_000, 5]);
     expect(rows[0].$distance).toBe(0);
     expect(rows[0].geo).toEqual(SF);
+  });
+
+  it("geoSearch orders rows at one distance by the physical primary key, selected or not", async () => {
+    const { driver, table } = makeTable(GeoSpot, {
+      allResult: [{ name: "a", __atscript_key0: "z", __atscript_distance: 0 }],
+    });
+    const rows = await table.geoSearch(SF, { controls: { $select: ["name", "no"] } } as any);
+    const search = driver.calls.find((c) => c.sql.includes("ST_Distance_Sphere"));
+    expect(search!.sql).toContain("`t`.`zone_code` AS `__atscript_key0`");
+    expect(search!.sql).toContain(
+      "ORDER BY `__atscript_distance` ASC, `__atscript_key0` ASC, `no` ASC",
+    );
+    expect(rows).toEqual([{ name: "a", $distance: 0 }]);
   });
 
   it("$geoWithin translates to an ST_Distance_Sphere radius predicate", async () => {

@@ -502,7 +502,7 @@ export function canonicalizeViewExpr(
  * change of that form: every deployment then syncs once, the index diff
  * rebuilds what differs, and the new hash is stored.
  */
-const INDEX_FORMAT = 2;
+const INDEX_FORMAT = 3;
 
 /**
  * Computes a deterministic hash string from multiple table snapshots and the

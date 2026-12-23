@@ -41,7 +41,7 @@ Writes validate coordinates automatically: exactly two finite numbers, `lng ∈ 
 
 ## Distance-Ranked Search: `geoSearch()`
 
-Mirrors [`vectorSearch()`](/search/vector-search): results are sorted by distance ascending, and every row carries a computed `$distance` field (meters from the query point).
+Mirrors [`vectorSearch()`](/search/vector-search): results are sorted by distance ascending, and every row carries a computed `$distance` field (meters from the query point). On the SQL adapters, rows at exactly the same distance come in primary-key order, so pages neither repeat nor skip one; MongoDB gives such rows no fixed order.
 
 ```typescript
 const listings = db.getTable(Listing);

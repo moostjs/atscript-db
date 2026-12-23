@@ -72,6 +72,39 @@ describe("geo SQL builders", () => {
     expect(sql).not.toContain(`"t".*`);
   });
 
+  it("orders rows at one distance by the key columns; one $select leaves out is read hidden and dropped", () => {
+    const build = (select?: UniquSelect) =>
+      buildGeoSearchSelect(
+        dialect,
+        "places",
+        { sql: "1=1", params: [] },
+        DIST,
+        {},
+        { $select: select, $limit: 5 },
+        ["zone_code", "no"],
+      ).sql;
+    const all = ["zone_code", "no", "name", "geo"];
+    expect(build()).toBe(
+      `SELECT * FROM (SELECT "t".*, dist("geo", ?, ?) AS "__atscript_distance" FROM "places" AS "t" WHERE 1=1) AS "_g" ` +
+        `WHERE "__atscript_distance" IS NOT NULL ORDER BY "__atscript_distance" ASC, "zone_code" ASC, "no" ASC LIMIT ?`,
+    );
+    expect(build(new UniquSelect(["no", "name"], all))).toBe(
+      `SELECT * FROM (SELECT "t"."no", "t"."name", "t"."zone_code" AS "__atscript_key0", dist("geo", ?, ?) AS "__atscript_distance" FROM "places" AS "t" WHERE 1=1) AS "_g" ` +
+        `WHERE "__atscript_distance" IS NOT NULL ORDER BY "__atscript_distance" ASC, "__atscript_key0" ASC, "no" ASC LIMIT ?`,
+    );
+    expect(build(new UniquSelect(["name"], all))).toContain(
+      `ORDER BY "__atscript_distance" ASC, "__atscript_key0" ASC, "__atscript_key1" ASC LIMIT ?`,
+    );
+    expect(
+      renameGeoDistance({
+        name: "a",
+        __atscript_key0: "z",
+        __atscript_key1: 1,
+        __atscript_distance: 2,
+      }),
+    ).toEqual({ name: "a", $distance: 2 });
+  });
+
   it("omits LIMIT when no pagination controls are given (MongoDB parity)", () => {
     const { sql } = buildGeoSearchSelect(
       dialect,
