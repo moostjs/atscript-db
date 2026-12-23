@@ -303,7 +303,7 @@ Other codes: `SPACE_CLOSED` (the `DbSpace` was closed, see [getting-started.md](
 await users.search('alice', { filter: { active: true } }, 'main_idx')
 await users.vectorSearch([0.1, 0.2, ...], { controls: { $limit: 10 } })
 await users.searchWithCount(text, q, indexName)         // { data, count }
-await users.vectorSearchWithCount(vector, q)            // { data, count }
+await users.vectorSearchWithCount(vector, q)            // { data, count } — count: PG all matches; Mongo ≤ $skip + $limit; SQLite its candidates
 ```
 
 Guard with `users.isSearchable()` / `users.isVectorSearchable()` — adapters without override throw.
