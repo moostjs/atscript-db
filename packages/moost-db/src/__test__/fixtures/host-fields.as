@@ -109,4 +109,7 @@ export interface HfPricedRow extends HfPriced {
     @db.compute.host 'currency'
     @db.compute.host 'price.currency'
     symbols?: string
+
+    @db.compute.host 'total'
+    totalText?: string
 }

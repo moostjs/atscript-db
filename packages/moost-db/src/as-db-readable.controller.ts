@@ -2014,8 +2014,10 @@ export class AsDbReadableController<
 
   /**
    * The shared projection step of `/query`, `/pages`, `/geo` and `/one`:
-   * plans the bound view's host fields out of the wire `$select` (core
-   * `planHostSelect` under {@link fieldVisibility}: host fields removed, the
+   * adds the currency / unit field of each selected quantity, as if the client
+   * had named it and before everything that narrows the read, plans the bound
+   * view's host fields out of the wire `$select` (core `planHostSelect` under
+   * {@link fieldVisibility}: host fields removed, the
    * requested ones' inputs added), runs {@link transformProjection} on the
    * result (host fields never reach it, nor the db: a host field it names is
    * dropped again), then seals every projection level. `finish` completes it
@@ -2028,15 +2030,10 @@ export class AsDbReadableController<
     sealed: TSealedControls;
     finish: () => TProjectedRead;
   }> {
-    const raw = controls.$select as UniqueryControls["$select"];
+    const raw = this.widenQuantityRefProjection(controls.$select as UniqueryControls["$select"]);
     let plan =
       this._hostFields.size > 0
-        ? planHostRead(
-            this._hostSource,
-            // the currency of a selected amount is the client's, also when it is an input
-            this.widenQuantityRefProjection(raw),
-            this.fieldVisibility.isVisible,
-          )
+        ? planHostRead(this._hostSource, raw, this.fieldVisibility.isVisible)
         : undefined;
     const transformed = await this.transformProjection(plan ? plan.select : raw);
     if (plan) plan = withoutHostFields(this._hostSource, plan, transformed);
@@ -2079,13 +2076,11 @@ export class AsDbReadableController<
   private widenPreferredIdProjection(
     projection?: UniqueryControls["$select"],
   ): UniqueryControls["$select"] | undefined {
-    // Quantity-ref widening runs first so the preferred-id pass sees the already-widened projection.
-    const widened = this.widenQuantityRefProjection(projection);
-    if (widened === undefined) return widened;
-    if (Array.isArray(widened)) {
-      return this._preferredIdSet.size === 0 ? widened : this._widenArrayProjection(widened);
+    if (projection === undefined) return projection;
+    if (Array.isArray(projection)) {
+      return this._preferredIdSet.size === 0 ? projection : this._widenArrayProjection(projection);
     }
-    return this._widenMapProjection(widened as Record<string, unknown>);
+    return this._widenMapProjection(projection as Record<string, unknown>);
   }
 
   private _widenArrayProjection(
@@ -2161,7 +2156,8 @@ export class AsDbReadableController<
   /**
    * Auto-includes the sibling-ref field whenever its `@db.amount.currency.ref`
    * / `@db.unit.ref` quantity is selected — UI must never get a value without
-   * its dimension. No-op when `$select` is undefined (full row covers it).
+   * its dimension. A field the controller hides ({@link hasField}) is not
+   * added. No-op when `$select` is undefined (full row covers it).
    */
   private widenQuantityRefProjection(
     projection?: UniqueryControls["$select"],
@@ -2182,9 +2178,10 @@ export class AsDbReadableController<
     for (const item of projection) {
       if (typeof item === "string") stringItems.add(item);
     }
+    const { isVisible } = this.fieldVisibility;
     const toAdd: string[] = [];
     for (const [valuePath, refPath] of this._quantityRefByPath) {
-      if (stringItems.has(valuePath) && !stringItems.has(refPath)) {
+      if (stringItems.has(valuePath) && !stringItems.has(refPath) && isVisible(refPath)) {
         toAdd.push(refPath);
         stringItems.add(refPath);
       }
@@ -2202,9 +2199,10 @@ export class AsDbReadableController<
     const excluded = new Set(shape.excluded);
 
     if (excluded.size === 0) {
+      const { isVisible } = this.fieldVisibility;
       const toAdd: string[] = [];
       for (const [valuePath, refPath] of this._quantityRefByPath) {
-        if (included.has(valuePath) && !included.has(refPath)) {
+        if (included.has(valuePath) && !included.has(refPath) && isVisible(refPath)) {
           toAdd.push(refPath);
         }
       }

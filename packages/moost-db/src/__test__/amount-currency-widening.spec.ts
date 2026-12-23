@@ -17,10 +17,10 @@ function makeFieldEntry(annotations: Partial<AtscriptMetadata> = {}) {
   } as any;
 }
 
-function makeMockTable() {
+function makeMockTable(currency: Partial<AtscriptMetadata> = {}) {
   const flatMap = new Map<string, unknown>();
   flatMap.set("id", makeFieldEntry({ "meta.id": true }));
-  flatMap.set("currency", makeFieldEntry());
+  flatMap.set("currency", makeFieldEntry(currency));
   flatMap.set("amount", makeFieldEntry({ "db.amount.currency.ref": "currency" } as any));
   flatMap.set("name", makeFieldEntry());
 
@@ -117,6 +117,54 @@ describe("AsDbController — @db.amount.currency.ref auto-widens $select", () =>
 
     const select = selectOf(table);
     expect(select).toBeUndefined();
+  });
+});
+
+describe("AsDbController — a currency the caller may not see", () => {
+  const selected = async (Controller: typeof AsDbController, query: string) => {
+    const table = makeMockTable();
+    await new Controller(makeApp(), table).query(query);
+    return selectOf(table);
+  };
+
+  it("a permission layer's projection has the last word", async () => {
+    const seen: unknown[] = [];
+    class NoCurrency extends AsDbController {
+      protected override transformProjection(projection?: any): any {
+        seen.push(projection);
+        const allowed = ["id", "amount", "name"];
+        return projection === undefined ? allowed : allowed.filter((f) => projection.includes(f));
+      }
+    }
+    expect(await selected(NoCurrency as typeof AsDbController, "?$select=amount")).toEqual([
+      "amount",
+      "id",
+    ]);
+    expect(await selected(NoCurrency as typeof AsDbController, "")).toEqual([
+      "id",
+      "amount",
+      "name",
+    ]);
+    // the currency is offered to it as if the client had named it
+    expect(seen).toEqual([["amount", "currency"], undefined]);
+  });
+
+  it("a field hasField hides is not added", async () => {
+    class Hidden extends AsDbController {
+      protected override hasField(path: string): boolean {
+        return path !== "currency" && super.hasField(path);
+      }
+    }
+    expect(await selected(Hidden as typeof AsDbController, "?$select=amount")).toEqual([
+      "amount",
+      "id",
+    ]);
+  });
+
+  it("a write-only currency is not read", async () => {
+    const table = makeMockTable({ "db.writeOnly": true } as any);
+    await new AsDbController(makeApp(), table).query("?$select=amount");
+    expect(selectOf(table)).toEqual(["amount", "id"]);
   });
 });
 

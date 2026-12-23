@@ -215,6 +215,8 @@ A request with [`$snippet`](/search/snippets#visibility) calls the hook once mor
 
 `projection` arrives in the wire shape: an inclusion is an **array** (`$select=a,b` → `['a', 'b']`), an exclusion an **object** (`$select=-a` → `{ a: 0 }`). When you intersect it with a role's allowed fields, normalize the array first (`{ a: 1, b: 1 }`). A helper that expects the object form reads an array as an exclusion keyed `"0"`, `"1"`, …, and the result is no longer narrowed to what the client asked for.
 
+The currency or unit field of a selected amount ([`@db.amount.currency.ref`, `@db.unit.ref`](/adapters/annotations)) is already in `projection`, so the hook can drop it like any other field. Nothing is added after the hook except the preferred id: when it names an amount itself, for example in a default column list, it names the currency too.
+
 ### validateInsights {#validateinsights}
 
 Runs after the URL query string is parsed. The `insights` map contains every field referenced in the query — whether in a filter, projection, or sort order. Return a string to reject with HTTP `400`, or `undefined` to allow. The default refusal (`Unknown field "<path>"`) — also when your override returns `super`'s answer — is the validation envelope with `errors: [{ path, message }]`; a string of your own is the response's `message` alone.

@@ -137,8 +137,8 @@ describe.each([
       price: { currency: "USD", amount: "5" },
     } as never);
     class Ctrl extends AsDbReadableController {
-      protected override computeHost(rows: Record<string, unknown>[]) {
-        for (const r of rows) r.symbols = "s";
+      protected override computeHost(rows: Record<string, unknown>[], ctx: TDbComputeHostContext) {
+        for (const r of rows) for (const field of ctx.fields) r[field] = "s";
       }
     }
     const controller = new Ctrl(createMockApp(), space.getView(HfPricedRow) as any);
@@ -150,6 +150,8 @@ describe.each([
       price: { amount: "5", currency: "USD" },
       symbols: "s",
     });
+    // an amount read for the hook only brings no currency
+    expect(row(await controller.query("?$select=totalText"))).toEqual({ id: 1, totalText: "s" });
     // without a host field
     expect(row(await controller.query("?$select=price.amount"))).toEqual({
       id: 1,
