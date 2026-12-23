@@ -152,4 +152,47 @@ describe("AsDbReadableController — @db.writeOnly read sealing", () => {
     expect(table.findMany).toHaveBeenCalled();
     expect(table.findMany.mock.calls[0][0].filter).toEqual({ name: "Ada" });
   });
+
+  // A dynamic index names no fields: it reads every one, the sealed one too.
+  const searchable = (indexes: Array<Record<string, unknown>>) => {
+    const table = makeMockTable(FIELDS);
+    table.isSearchable.mockReturnValue(true);
+    table.isVectorSearchable.mockReturnValue(true);
+    table.getSearchIndexes.mockReturnValue(indexes);
+    table.search = vi.fn().mockResolvedValue([]);
+    table.vectorSearch = vi.fn().mockResolvedValue([]);
+    return { table, controller: new AsDbController(makeApp(), table) };
+  };
+
+  it("/meta lists no index that reads a sealed field, as the search refuses it", async () => {
+    const { table, controller } = searchable([
+      { name: "DEFAULT", type: "text", isDefault: true },
+      { name: "vec", type: "vector", fields: ["apiSecret"], isDefault: true },
+    ]);
+    const meta = await controller.meta();
+    expect(meta.searchIndexes).toEqual([]);
+    expect([meta.searchable, meta.vectorSearchable]).toEqual([false, false]);
+    for (const control of ["search", "index", "fuzzy", "rank", "vector", "threshold"]) {
+      expect(meta.crud.query).not.toContain(control);
+      expect(meta.crud.pages).not.toContain(control);
+    }
+    for (const q of ["?$search=x", "?$search=x&$index=DEFAULT", "?$search=x&$vector=vec"]) {
+      const refused = (await controller.query(q)) as HttpError;
+      expect(refused, q).toBeInstanceOf(HttpError);
+      expect(refused.body.statusCode).toBe(400);
+    }
+    expect(table.search).not.toHaveBeenCalled();
+  });
+
+  it("/meta keeps an index that reads no sealed field", async () => {
+    const { table, controller } = searchable([
+      { name: "names", type: "text", fields: ["name"], isDefault: true },
+      { name: "all", type: "text" },
+    ]);
+    const meta = await controller.meta();
+    expect(meta.searchIndexes).toEqual([{ name: "names", type: "text", isDefault: true }]);
+    expect(meta.searchable).toBe(true);
+    expect(await controller.query("?$search=x")).not.toBeInstanceOf(HttpError);
+    expect(table.search).toHaveBeenCalledTimes(1);
+  });
 });

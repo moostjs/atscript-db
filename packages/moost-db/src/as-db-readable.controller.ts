@@ -1508,7 +1508,7 @@ export class AsDbReadableController<
    * `$index` / `$vector` address, their `fields` and `isDefault`; an entry
    * without `fields` lists every field — fail-closed); geo entries are the
    * `@db.index.geo` indexes. The request gate checks every listed path against
-   * {@link hasField} (only when `hasField` is overridden); permission
+   * {@link hasField} and the `@db.writeOnly` fields; permission
    * overlays use it to prune `/meta` (`searchIndexes`, `searchable`,
    * `vectorSearchable`, `geoSearchable`). Computed once. Override to describe
    * an index the model cannot express.
@@ -1632,7 +1632,7 @@ export class AsDbReadableController<
 
   /**
    * Native text search serves this request: the adapter searches natively
-   * and — under an overridden {@link hasField} — the default index (when the
+   * and — while the readable has sealed fields — the default index (when the
    * request names none) reads only visible fields. A named index is gated by
    * {@link checkCapabilities}. Answered once per request (keyed by its
    * parsed controls).
@@ -1655,7 +1655,7 @@ export class AsDbReadableController<
   }
 
   /**
-   * Index visibility gate (only when {@link hasField} is overridden), run by
+   * Index visibility gate (while the readable has sealed fields), run by
    * {@link checkCapabilities} on every read: the geo index `/geo` reads
    * (`$index`, or the default one), the vector index `$vector` names (or the
    * default one) and the text index `$index` names must read only visible
@@ -1715,12 +1715,12 @@ export class AsDbReadableController<
   }
 
   /**
-   * `/meta`'s search surface as THIS request may use it (only when
-   * {@link hasField} is overridden — the rule of the index gate): indexes
-   * reading a hidden field are left out of `searchIndexes`; `searchable` /
-   * `vectorSearchable` / `geoSearchable` turn off when the index a request
-   * naming none would use reads one (`searchable` stays on for the
-   * `@db.column.searchable` fallback when any of its fields is visible).
+   * `/meta`'s search surface as THIS request may use it — the rule of the
+   * index gate: indexes reading a hidden or `@db.writeOnly` field are left out
+   * of `searchIndexes`; `searchable` / `vectorSearchable` / `geoSearchable`
+   * turn off when the index a request naming none would use reads one
+   * (`searchable` stays on for the `@db.column.searchable` fallback when any
+   * of its fields is visible).
    */
   private _applyIndexVisibility(meta: TMetaResponse): TMetaResponse {
     if (!this._sealsActive) return meta;
@@ -1758,7 +1758,10 @@ export class AsDbReadableController<
     const hidden = new Set(
       entries.filter((e, i) => e.type !== "geo" && !indexVisible[i]).map((e) => e.name),
     );
-    const searchable = isSearchable ? visibleDefault("text") : fallbackVisible.some(Boolean);
+    // (an adapter that searches without listing an index is not gated)
+    const searchable = isSearchable
+      ? !has("text") || visibleDefault("text")
+      : fallbackVisible.some(Boolean);
     // The read controls the index gate would refuse, left out of `crud`:
     // `$index` / `$fuzzy` / `$rank` with no visible text index (nor the fallback),
     // `$snippet` with no visible text index that returns excerpts,
@@ -3553,16 +3556,16 @@ export class AsDbReadableController<
   /**
    * The cached `/meta` envelope through {@link applyMetaOverlay}, plus the
    * `@DbActionsFrom` actions the caller may run as their
-   * source decides (`allowedActions` of the source, evaluated as itself) and,
-   * under an overridden {@link hasField}, the search surface narrowed to the
-   * indexes the request may use (the index gate's rule) and the host fields
+   * source decides (`allowedActions` of the source, evaluated as itself), the
+   * search surface narrowed to the indexes the request may use (the index
+   * gate's rule) and, under an overridden {@link hasField}, the host fields
    * the request cannot be served dropped from `fields` and `type`.
    * Delegated entries never pass this controller's own
    * `applyMetaOverlay`.
    */
   protected override resolveMeta(): TMetaResponse | Promise<TMetaResponse> {
     const own = super.resolveMeta();
-    if (!this._hasDelegations && !this._hasFieldOverridden) return own;
+    if (!this._hasDelegations && !this._sealsActive) return own;
     return (async () => {
       const [overlaid, delegated] = await Promise.all([
         own,
@@ -4950,15 +4953,20 @@ export class AsDbReadableController<
       fields[path] = { sortable: false, filterable: false, hostComputed: true, readOnly: true };
     }
 
+    const vectorSearchable = this.readable.isVectorSearchable();
     return {
       // Native search OR the @db.column.searchable fallback — either way the
       // UI's search box works, so /meta reports it uniformly.
       searchable: this.readable.isSearchable() || this._searchFallbackFields.length > 0,
-      vectorSearchable: this.readable.isVectorSearchable(),
+      vectorSearchable,
       geoSearchable: this._isGeoSearchable(),
       // `fields` is server-side gating data (index gate, permission overlays) —
       // never on the wire, where it would name columns the caller cannot see.
-      searchIndexes: this.readable.getSearchIndexes().map(({ fields: _fields, ...index }) => index),
+      // Vector indexes only while the server can search them.
+      searchIndexes: this.readable
+        .getSearchIndexes()
+        .filter((index) => index.type !== "vector" || vectorSearchable)
+        .map(({ fields: _fields, ...index }) => index),
       primaryKeys: [...this.readable.primaryKeys],
       preferredId: [...this.readable.preferredId],
       relations,

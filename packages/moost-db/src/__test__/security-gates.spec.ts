@@ -438,6 +438,14 @@ describe("text / vector / geo index gating through hasField", () => {
     expect(open.vectorSearchable).toBe(true);
   });
 
+  it("/meta lists no vector index while the server cannot search vectors", async () => {
+    const { c, table } = await accounts();
+    vi.spyOn(table, "isVectorSearchable").mockReturnValue(false);
+    const meta = (await c.meta()) as any;
+    expect(meta.vectorSearchable).toBe(false);
+    expect(meta.searchIndexes.map((i: any) => i.name)).toEqual(["txt_idx", "note_idx"]);
+  });
+
   it("/meta crud leaves out the controls the gate would refuse", async () => {
     const without = (list: readonly string[], drop: string[]) =>
       list.filter((c) => !drop.includes(c));
