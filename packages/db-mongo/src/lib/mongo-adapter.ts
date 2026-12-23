@@ -705,8 +705,13 @@ export class MongoAdapter extends BaseDbAdapter {
 
   // ── Native relation loading ─────────────────────────────────────────────
 
+  /**
+   * The `$lookup` pipeline selects the rows again by their primary key; a
+   * collection without one is read by the generic loader, which joins by the
+   * relation's own fields.
+   */
   override supportsNativeRelations(): boolean {
-    return true;
+    return this._table.primaryKeys.length > 0;
   }
 
   /**
