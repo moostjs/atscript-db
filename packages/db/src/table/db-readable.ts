@@ -96,6 +96,7 @@ import {
   findFKForRelation,
   findRemoteFK,
   tableNameOf,
+  resolveRelationTargetTable,
 } from "../rel/relation-helpers";
 import type { DbEncryption } from "../encryption";
 import {
@@ -1515,6 +1516,30 @@ export class AtscriptDbReadable<
   }
 
   /**
+   * The fields of the RELATED table that `$with=<relName>` adds to its rows
+   * when their inclusion `$select` leaves them out: the ones the relation is
+   * joined by. Empty for an unknown relation, and on an adapter that reads
+   * relations itself (it adds none).
+   *
+   * @internal Used by the HTTP layer; not part of the consumer API.
+   */
+  public _relatedJoinFields(relName: string): readonly string[] {
+    this._ensureBuilt();
+    const relation = this._meta.relations.get(relName);
+    if (!relation || !this._tableResolver || this.adapter.supportsWithInRead()) return [];
+    if (relation.direction === "to") return this._findFKForRelation(relation)?.targetFields ?? [];
+    if (relation.direction === "from") {
+      const remote = this._tableResolver(relation.targetType());
+      return (
+        (remote && this._findRemoteFK(remote, this.relationTableName, relation.alias)?.fields) ?? []
+      );
+    }
+    const junction = relation.viaType && this._tableResolver(relation.viaType());
+    if (!junction) return [];
+    return this._findRemoteFK(junction, resolveRelationTargetTable(relation))?.targetFields ?? [];
+  }
+
+  /**
    * Pre-computed field metadata for adapter use. It includes ignored entries
    * (`fd.ignored`), navigation fields and their parts among them; read
    * {@link storedDescriptors} for stored fields.
@@ -1774,7 +1799,7 @@ export class AtscriptDbReadable<
     this._guardQuery(query);
     const controls = query.controls as Record<string, unknown> | undefined;
     const excluded = excludedJoinKeys(controls, joinFields);
-    if (excluded.length > 0) {
+    if (excluded.length > 0 && isExclusionProjection(controls!.$select)) {
       // As written: reading the key must not hide that nothing else is left.
       const asWritten = { controls: { $select: controls!.$select } } as Uniquery;
       void this._translateRead(asWritten).translated.controls.$select?.asArray;

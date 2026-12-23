@@ -395,7 +395,7 @@ async function joinControls(
   { controls }: TRelationQuery,
   fields: string[],
 ): Promise<Record<string, unknown> | undefined> {
-  if (excludedJoinKeys(controls, fields).length > 0) {
+  if (isExclusionProjection(controls?.$select) && excludedJoinKeys(controls, fields).length > 0) {
     await checkRelated(table, undefined, { $select: controls.$select });
   }
   return ensureSelectIncludesFields(controls, fields);
@@ -557,7 +557,8 @@ function appendTo<T>(groups: Map<string, T[]>, key: string, item: T): void {
  * JS-side join would key off undefined and silently return empty relations.
  *
  * - Array `$select`, or an inclusion map (any value is 1/true, or empty
- *   object): the missing fields are added — they are part of the answer.
+ *   object): the missing fields are added — they are part of the answer,
+ *   except one an inclusion map flags `0` ({@link excludedJoinKeys}).
  * - Exclusion map: a join field is not excluded; one it names is taken off
  *   the related rows after the join ({@link excludedJoinKeys}).
  */
@@ -583,12 +584,17 @@ export function ensureSelectIncludesFields(
   return { ...controls, $select: { ...sel, ...Object.fromEntries(missing.map((f) => [f, 1])) } };
 }
 
-/** The join `fields` an exclusion `$select` of `controls` leaves out of the answer. */
+/**
+ * The join `fields` the `$select` of `controls` leaves out of the answer: the
+ * ones flagged `0` — by an exclusion, or next to the names of an inclusion
+ * map (`{ title: 1, authorId: 0 }`, how a server keeps back a key the caller
+ * may not see).
+ */
 export function excludedJoinKeys(
   controls: Record<string, unknown> | undefined,
   fields: readonly string[],
 ): string[] {
   const sel = controls?.$select;
-  if (!isExclusionProjection(sel)) return [];
+  if (!isObjectForm(sel)) return [];
   return fields.filter((f) => sel[f] === 0 || sel[f] === false);
 }

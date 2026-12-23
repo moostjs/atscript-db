@@ -1417,7 +1417,8 @@ export class AsDbReadableController<
   /**
    * Walks a `$with` tree pre-order: `visit(rel, target, path, controls)` for
    * every entry whose target readable resolves (`path` = the entry's dotted
-   * path from this controller, `controls` = its sub-controls). The visitor
+   * path from this controller, `controls` = its sub-controls, `from` = the
+   * readable the relation belongs to). The visitor
    * returns replacement sub-controls, an `HttpError` to stop the walk (it is
    * returned as-is), or `undefined` to keep the entry. Returns the rebuilt
    * tree — the same array when nothing changed.
@@ -1431,6 +1432,7 @@ export class AsDbReadableController<
       target: AtscriptDbReadable<any>,
       path: string,
       controls: Record<string, unknown>,
+      from: AtscriptDbReadable<any>,
     ) => Record<string, unknown> | HttpError | undefined,
   ): unknown {
     if (!Array.isArray(withRels) || withRels.length === 0) return withRels;
@@ -1441,7 +1443,7 @@ export class AsDbReadableController<
       if (!target) continue;
       const path = `${prefix}${rel.name}`;
       const nested = rel.controls ?? {};
-      const visited = visit(rel, target, path, nested);
+      const visited = visit(rel, target, path, nested, readable);
       if (visited instanceof HttpError) return visited;
       const children = nested.$with ?? rel.$with;
       const walked = this._walkWith(children, target, `${path}.`, visit);
@@ -1469,13 +1471,26 @@ export class AsDbReadableController<
     select: UniqueryControls["$select"] | undefined,
   ): TSealedControls {
     const vis = this.fieldVisibility;
-    const $with = this._walkWith(controls.$with, this.readable, "", (rel, target, path, nested) => {
-      const sub = (nested.$select ?? rel.$select) as UniqueryControls["$select"] | undefined;
-      if (isMixedMap(sub)) throw mixedSelect();
-      const sealed = vis.sealedFor(target, `${path}.`);
-      if (sealed.size === 0) return undefined;
-      return { ...nested, $select: this._sealSelect(sub, sealed, target) };
-    });
+    const $with = this._walkWith(
+      controls.$with,
+      this.readable,
+      "",
+      (rel, target, path, nested, from) => {
+        const sub = (nested.$select ?? rel.$select) as UniqueryControls["$select"] | undefined;
+        if (isMixedMap(sub)) throw mixedSelect();
+        const sealed = vis.sealedFor(target, `${path}.`);
+        // (every field readable: nothing to leave out)
+        if (sealed.size === 0 && !this._hasFieldOverridden) return undefined;
+        const own = this._sealSelect(sub, sealed, target, `${path}.`);
+        const $select = this._withoutHiddenJoinKeys(
+          own,
+          from._relatedJoinFields(rel.name),
+          (key) =>
+            selfOrAncestor(key, sealed) === undefined && this._visibleAt(target, `${path}.`, key),
+        );
+        return $select === sub ? undefined : { ...nested, $select };
+      },
+    );
     const out: TSealedControls = {
       ...controls,
       $select: this._sealSelect(select, vis.sealedFor(this.readable), this.readable),
@@ -2951,6 +2966,7 @@ export class AsDbReadableController<
     select: UniqueryControls["$select"] | undefined,
     writeOnly: ReadonlySet<string>,
     readable: AtscriptDbReadable<any>,
+    prefix = "",
   ): UniqueryControls["$select"] | undefined {
     // Refused here as well: a projection hook may return one. Its first flag would
     // make an inclusion of it, and stripping the sealed ones leaves only exclusions.
@@ -2982,14 +2998,16 @@ export class AsDbReadableController<
         if (typeof item === "string") kept.push(...expand(item));
         else if (!writeOnly.has((item as { $field?: string }).$field ?? "")) kept.push(item);
       }
-      return kept.length > 0 ? (kept as UniqueryControls["$select"]) : this._idsOnly(readable);
+      return kept.length > 0
+        ? (kept as UniqueryControls["$select"])
+        : this._idsOnly(readable, prefix);
     }
     const entries = Object.entries(select as Record<string, 0 | 1>);
     if (entries.length > 0 && (entries[0][1] === 1 || (entries[0][1] as unknown) === true)) {
       const out: Record<string, 0 | 1> = {};
       for (const [k, v] of entries) for (const path of expand(k)) out[path] = v;
       if (Object.keys(out).length > 0) return out as UniqueryControls["$select"];
-      return this._idsOnly(readable);
+      return this._idsOnly(readable, prefix);
     }
     const out: Record<string, 0 | 1> = { ...(select as Record<string, 0 | 1>) };
     for (const f of this._storedSeals(readable, writeOnly)) out[f] = 0;
@@ -2997,13 +3015,45 @@ export class AsDbReadableController<
   }
 
   /**
+   * An inclusion `select` of a `$with` entry with the `joinKeys` it does not
+   * name flagged `0` when the caller may not see them: the core reads them for
+   * the join, and would leave them on the rows.
+   */
+  private _withoutHiddenJoinKeys(
+    select: UniqueryControls["$select"] | undefined,
+    joinKeys: readonly string[],
+    isVisible: (key: string) => boolean,
+  ): UniqueryControls["$select"] | undefined {
+    const shape = selectShape(select);
+    const names =
+      shape.kind === "list"
+        ? (shape.items as string[])
+        : shape.kind === "map"
+          ? shape.included
+          : [];
+    if (names.length === 0) return select;
+    const named = new Set(names);
+    const hidden = joinKeys.filter(
+      (key) => selfOrAncestor(key, named) === undefined && !isVisible(key),
+    );
+    if (hidden.length === 0) return select;
+    return Object.fromEntries([
+      ...names.map((name) => [name, 1] as const),
+      ...hidden.map((key) => [key, 0] as const),
+    ]) as UniqueryControls["$select"];
+  }
+
+  /**
    * The `$select` of an inclusion that lost every path to the seal: the
-   * readable's identity fields, or a 400 without any. Never more than was
+   * readable's identity fields (of a `$with` target, at `prefix`: the visible
+   * ones), or a 400 without any. Never more than was
    * asked for: an empty inclusion reads every column, and an exclusion of the
    * sealed ones the columns a `transformProjection` overlay had left out.
    */
-  private _idsOnly(readable: AtscriptDbReadable<any>): UniqueryControls["$select"] {
-    const ids = readable === this.readable ? [...this._preferredIdSet] : [...readable.primaryKeys];
+  private _idsOnly(readable: AtscriptDbReadable<any>, prefix: string): UniqueryControls["$select"] {
+    const ids = prefix
+      ? readable.primaryKeys.filter((id) => this._visibleAt(readable, prefix, id))
+      : [...this._preferredIdSet];
     if (ids.length === 0) throw invalidQuery("$select", "it names no readable field");
     return ids as UniqueryControls["$select"];
   }

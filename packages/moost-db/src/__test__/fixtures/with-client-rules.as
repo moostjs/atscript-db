@@ -20,6 +20,9 @@ export interface WcUser {
     @db.rel.from
     @db.rel.filterable
     posts?: WcPost[]
+
+    @db.rel.from 'reviewer'
+    reviews?: WcCell[]
 }
 
 @db.table 'wc_posts'
@@ -62,4 +65,11 @@ export interface WcCell {
 
     @db.rel.to
     post?: WcPost
+
+    @db.rel.FK 'reviewer'
+    @db.writeOnly
+    reviewerId?: WcUser.id
+
+    @db.rel.to 'reviewer'
+    reviewer?: WcUser
 }

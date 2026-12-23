@@ -226,6 +226,39 @@ describe("an exclusion $select inside $with", () => {
   });
 });
 
+describe("a join key flagged 0 next to an inclusion", () => {
+  it("is read for the join and not in the rows: FROM, TO, VIA, native and by separate reads", async () => {
+    const keys = (rows: Row[]) => rows.map((row) => Object.keys(row).toSorted());
+    const { books } = await byId(
+      "WlAuthor",
+      1,
+      sub("books", {
+        $select: { title: 1, authorId: 0 },
+        $sort: { title: 1 },
+        $with: [
+          sub("author", { $select: { name: 1, id: 0 } }),
+          sub("tags", { $select: { kind: 1, code: 0 }, $sort: { code: 1 } }),
+        ],
+      }),
+    );
+    expect(books).toEqual([
+      { title: "T1", author: { name: "Ann" }, tags: expect.any(Array) },
+      { title: "T2", author: { name: "Ann" }, tags: expect.any(Array) },
+    ]);
+    expect(books[0].tags).toHaveLength(2);
+    expect(keys(books[0].tags).flat()).not.toContain("code");
+    // a collated filter: the relation is read by separate finds
+    const book = await byId(
+      "WlBook",
+      "b1",
+      sub("tags", { $select: { kind: 1, code: 0 } }, { label: "red" }),
+    );
+    expect(book.tags).toHaveLength(1);
+    expect(book.tags[0]).toMatchObject({ kind: "Hue" });
+    expect(book.tags[0]).not.toHaveProperty("code");
+  });
+});
+
 describe("@db.column.collate in a $with filter", () => {
   const tagsOf = async (filter: object, controls: object = {}) =>
     (await byId("WlBook", "b1", sub("tags", controls, filter))).tags.map((t: Row) => t.code);

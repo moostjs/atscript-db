@@ -305,6 +305,79 @@ describe("$with: a field computed from a hidden source is an unknown field", () 
   });
 });
 
+describe("$with: a join column the caller may not see is not added to the related rows", () => {
+  const rowsOf = async (url: string, rel: string): Promise<any[]> => {
+    const { status, body } = await get(url);
+    expect(status, url).toBe(200);
+    return [body.data ?? body].flat().flatMap((row: any) => row[rel]);
+  };
+
+  it("hidden by hasField: to-many, to-one, on every endpoint and level", async () => {
+    const many = "posts($select=title&$sort=id&$limit=2)";
+    expect(await rowsOf(`/wc-users/query?id=1&$with=${many}`, "posts")).toEqual([
+      { title: "t0", authorId: 1 },
+      { title: "a&b", authorId: 1 },
+    ]);
+    HIDDEN = ["posts.authorId", "author.id", "post.author.posts.authorId"];
+    for (const url of [
+      `query?id=1&$with=${many}`,
+      `one/1?$with=${many}`,
+      `pages?id=1&$with=${many}`,
+    ])
+      expect(await rowsOf(`/wc-users/${url}`, "posts"), url).toEqual([
+        { title: "t0" },
+        { title: "a&b" },
+      ]);
+    expect(await rowsOf("/wc-posts/query?id=1&$with=author($select=name)", "author")).toEqual([
+      { name: "Ann" },
+    ]);
+    const [post] = await rowsOf(
+      "/wc-cells/query?row=r&$with=post($select=title&$with=author($select=name&$with=posts($select=title&$limit=1)))",
+      "post",
+    );
+    expect(post).toEqual({
+      id: 2,
+      title: "t1",
+      author: { id: 2, name: "Bob", posts: [{ title: "t1" }] },
+    });
+  });
+
+  it("a nested $with joined by the same key still loads", async () => {
+    HIDDEN = ["posts.authorId"];
+    const [post] = await rowsOf(
+      "/wc-users/query?id=1&$with=posts($select=title&$limit=1&$with=author($select=name))",
+      "posts",
+    );
+    expect(post).toEqual({ title: "t0", author: { id: 1, name: "Ann" } });
+  });
+
+  it("@db.writeOnly: neither with a $select nor without", async () => {
+    await space.getTable((await import("./fixtures/with-client-rules.as")).WcCell).insertOne({
+      row: "w",
+      col: "w",
+      reviewerId: 1,
+    } as never);
+    for (const sub of ["", "($select=col)", "($select=col,reviewerId)"]) {
+      const [cell] = await rowsOf(`/wc-users/query?id=1&$with=reviews${sub}`, "reviews");
+      expect(cell, sub).toHaveProperty("col", "w");
+      expect(cell, sub).not.toHaveProperty("reviewerId");
+    }
+  });
+
+  it("a $select of @db.writeOnly fields only reads the visible identity, or is a 400", async () => {
+    const url = "/wc-users/query?id=1&$with=reviews($select=reviewerId&$limit=1)";
+    expect(await rowsOf(url, "reviews")).toEqual([{ row: "w", col: "w" }]);
+    HIDDEN = ["reviews.row"];
+    expect(await rowsOf(url, "reviews")).toEqual([{ col: "w" }]);
+    HIDDEN = ["reviews.row", "reviews.col"];
+    expect((await get(url)).status).toBe(400);
+  });
+
+  it("a client cannot mix the forms itself", async () => {
+    expect((await get("/wc-users/query?$with=posts($select=title,-authorId)")).status).toBe(400);
+  });
+});
+
 describe("$with: a join column can be left out of the related rows", () => {
   it.each([
     ["/wc-posts/query?$with=author($select=-id)", "author", "id"],

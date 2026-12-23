@@ -650,8 +650,8 @@ An exclusion of every field is refused (`INVALID_QUERY`), and an empty array rea
 An include array can also carry aggregate entries (`{ $fn: 'sum', $field: 'amount' }`) and [calendar buckets](/api/calendar-buckets) (`{ $bucket: 'week', $field: 'createdAt' }`). Both belong to grouped queries — see [Grouped Queries](/api/aggregation). Any other non-string entry is rejected with `INVALID_QUERY` (`Unsupported $select entry at index i`).
 :::
 
-::: tip FK Fields Auto-Included
-When using `$select` with relation loading (`$with`), foreign key fields needed for relation resolution (e.g., `assigneeId` for an `assignee` relation) are automatically included even if not listed in `$select`.
+::: tip Relations load without their key fields
+A `$select` with `$with` does not have to list the fields a relation is joined by (e.g. `assigneeId` for an `assignee` relation). They are read for the join and removed from the rows again when you did not select them.
 :::
 
 ### Paginated Results
