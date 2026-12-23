@@ -532,7 +532,7 @@ function buildGeoNearStages(
     spherical: true,
     // `key` pins the 2dsphere index — required when several geo indexes exist.
     key: resolveGeoKeyPath(host, indexName),
-    query: plan ? (plan.pre ?? {}) : buildMongoFilter(query.filter),
+    query: plan ? (plan.pre ?? {}) : buildMongoFilter(query.filter, host._filterOpts(query)),
   };
   if (typeof controls.$maxDistance === "number") {
     geoNear.maxDistance = controls.$maxDistance;

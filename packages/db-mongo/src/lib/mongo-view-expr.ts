@@ -424,8 +424,10 @@ export function whereToExpr(where: FilterExpr, collation?: TMongoFieldCollation)
   const visitor: FilterVisitor<TCond> = collation
     ? {
         ...condVisitor,
-        comparison: (field, op, value) =>
-          comparisonCond(`$${field}`, op, collatedValue({ field, op, value }, collation)),
+        comparison: (field, op, value) => {
+          const own = collatedValue({ field, op, value }, { collation });
+          return comparisonCond(`$${field}`, op, own ? own.value : value);
+        },
       }
     : condVisitor;
   return walkFilter(where, visitor) ?? TRUE_COND;

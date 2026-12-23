@@ -13,10 +13,15 @@ import {
   isResolvedRelationFilter,
   walkFilter,
 } from "@atscript/db";
-import type { Document, Filter } from "mongodb";
+import { BSONRegExp, type Document, type Filter } from "mongodb";
 
 import { correlate } from "./lookup-join";
-import { collatedValue, type TMongoFieldCollation } from "./mongo-collation";
+import {
+  collatedValue,
+  holdsPattern,
+  type TMongoComparison,
+  type TMongoFieldCollation,
+} from "./mongo-collation";
 import { fieldCompareExpr, integerRegexExpr, parseRegexString } from "./mongo-view-expr";
 
 /**
@@ -141,7 +146,8 @@ export function buildMongoFilter(
   {
     fieldOperands = false,
     collation,
-  }: { fieldOperands?: boolean; collation?: TMongoFieldCollation } = {},
+    operation,
+  }: { fieldOperands?: boolean } & TMongoFilterOptions = {},
 ): Filter<any> {
   if (!filter || Object.keys(filter).length === 0) {
     return {};
@@ -149,7 +155,7 @@ export function buildMongoFilter(
   const visitor = fieldOperands
     ? fieldOperandVisitor
     : collation
-      ? collatedVisitor(collation)
+      ? collatedVisitor({ collation, operation })
       : mongoVisitor;
   return walkFilter(filter, visitor) ?? {};
 }
@@ -175,22 +181,56 @@ export interface TMongoFilterOptions {
    * operands always use the RELATED table's collation (read from its adapter).
    */
   collation?: TMongoFieldCollation;
+  /**
+   * The collation the operation DOES run with, for a predicate-free filter: it
+   * compares every string of the filter, so an equality on a field that
+   * ignores less (a byte-wise one beside a `'nocase'` one, a `'nocase'` one
+   * beside a `'unicode'` one) gets the field's own, exact pattern next to the
+   * value. A string range on such a field orders by the operation's collation.
+   */
+  operation?: TDbCollation;
 }
 
-/** {@link mongoVisitor} comparing collated fields one by one ({@link collatedValue}). */
+/** {@link mongoVisitor} comparing each field by its own collation ({@link collatedValue}). */
 function collatedVisitor(
-  collation: TMongoFieldCollation,
+  comparison: TMongoComparison,
   relational = false,
 ): FilterVisitor<Filter<any>> {
   return {
     ...mongoVisitor,
     comparison(field, op, value) {
-      const own = collatedValue({ field, op, value }, collation, relational);
-      return op === "$ne" && own !== value
-        ? { [field]: { $not: own } }
-        : mongoVisitor.comparison(field, op, own as typeof value);
+      const own = collatedValue({ field, op, value }, comparison, relational);
+      if (!own) return mongoVisitor.comparison(field, op, value);
+      if (!own.narrows) {
+        // (`$eq` and `$ne` would compare with the pattern itself)
+        if (op === "$eq") return { [field]: own.value };
+        return { [field]: { [op === "$ne" ? "$not" : op]: own.value } };
+      }
+      const list = op === "$in" || op === "$nin";
+      // (the plain value beside its pattern: an index is searched by it)
+      const exact = {
+        $and: [
+          mongoVisitor.comparison(field, list ? "$in" : "$eq", value),
+          list ? among(field, own.value as unknown[]) : equals(field, own.value),
+        ],
+      };
+      return op === "$ne" || op === "$nin" ? { $nor: [exact] } : exact;
     },
   };
+}
+
+/** `field` equals `value`, whose strings are patterns — a value stored whole part by part. */
+function equals(field: string, value: unknown): Filter<any> {
+  if (value instanceof BSONRegExp || !holdsPattern(value)) return { [field]: value };
+  const parts = Object.entries(value as object);
+  return { $and: parts.map(([key, part]) => equals(`${field}.${key}`, part)) };
+}
+
+/** `field` equals one of `values` ({@link equals}). */
+function among(field: string, values: readonly unknown[]): Filter<any> {
+  const inParts = values.filter((v) => !(v instanceof BSONRegExp) && holdsPattern(v));
+  const whole = { [field]: { $in: values.filter((v) => !inParts.includes(v)) } };
+  return inParts.length === 0 ? whole : { $or: [whole, ...inParts.map((v) => equals(field, v))] };
 }
 
 /**
@@ -199,10 +239,14 @@ function collatedVisitor(
  * fields with ({@link TMongoFilterOptions.collation}).
  */
 export function collationOfAdapter(adapter: unknown): TMongoFieldCollation | undefined {
-  const source = adapter as { fieldCollation?: (field: string) => TDbCollation | undefined };
-  return typeof source?.fieldCollation === "function"
-    ? (field) => source.fieldCollation!(field)
-    : undefined;
+  const source = adapter as {
+    fieldCollation?(field: string): TDbCollation | undefined;
+    collatedPath?(field: string): string;
+  };
+  if (typeof source?.fieldCollation !== "function") return undefined;
+  return Object.assign((field: string) => source.fieldCollation!(field), {
+    logicalPath: (field: string) => source.collatedPath?.(field) ?? field,
+  });
 }
 
 // ── Relational predicates ($some / $none) ─────────────────────────────────────
@@ -269,7 +313,7 @@ function createPredicateRenderer() {
     if (filter) splitConjuncts(filter, preParts, postParts);
     const lookups: Document[] = [];
     const temp: string[] = [];
-    const base = collation ? collatedVisitor(collation, relational) : mongoVisitor;
+    const base = collation ? collatedVisitor({ collation }, relational) : mongoVisitor;
     const visitor: FilterVisitor<Filter<any>> = {
       ...base,
       relation(field, op, operand) {

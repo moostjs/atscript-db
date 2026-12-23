@@ -274,8 +274,8 @@ export class MongoAdapter extends BaseDbAdapter {
   /** Physical field names with @db.default.increment → optional start value. */
   protected _incrementFields = new Map<string, number | undefined>();
 
-  /** Physical field names that have a non-binary collation (nocase/unicode). */
-  private _collateFields?: Map<string, TDbCollation>;
+  /** Fields with a non-binary collation (nocase/unicode), by physical name and by logical path. */
+  private _collateFields?: Map<string, { collate: TDbCollation; path: string }>;
 
   /** Capped collection options from @db.mongo.capped. */
   protected _cappedOptions?: { size: number; max?: number };
@@ -766,7 +766,12 @@ export class MongoAdapter extends BaseDbAdapter {
   fieldCollation(field: string): TDbCollation | undefined {
     // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- trigger lazy init (onAfterFlatten)
     this._table.flatMap;
-    return this._collateFields?.get(field);
+    return this._collateFields?.get(field)?.collate;
+  }
+
+  /** The model's path of a field {@link fieldCollation} knows, for the errors that name it. */
+  collatedPath(field: string): string {
+    return this._collateFields?.get(field)?.path ?? field;
   }
 
   /**
@@ -786,9 +791,14 @@ export class MongoAdapter extends BaseDbAdapter {
     return this._table?.isView || containsRelationFilter(query.filter);
   }
 
-  /** Filter-rendering options of a read, the counterpart of {@link _readOpts}. */
+  /**
+   * Filter-rendering options of a read, the counterpart of {@link _readOpts}:
+   * each field compares by its own collation, whatever the operation's is.
+   */
   private _filterOpts(query: DbQuery): TMongoFilterOptions {
-    return this._comparesPerField(query) ? this._perFieldOpts : {};
+    if (this._comparesPerField(query)) return this._perFieldOpts;
+    const operation = this._operationCollate(query);
+    return operation ? { ...this._perFieldOpts, operation } : {};
   }
 
   /**
@@ -1271,6 +1281,7 @@ export class MongoAdapter extends BaseDbAdapter {
       }
     }
 
+    const stored = new Set(this._table.fieldDescriptors.map((fd) => fd.physicalName));
     const view = this._table.isView ? (this._table as unknown as AtscriptDbView) : undefined;
     for (const fd of this._table.fieldDescriptors) {
       // Non-binary collations for query-time collation injection — keyed by
@@ -1278,8 +1289,9 @@ export class MongoAdapter extends BaseDbAdapter {
       const collate = view ? view.fieldCollate(fd.path) : fd.collate;
       if (collate && collate !== "binary") {
         this._collateFields ??= new Map();
-        this._collateFields.set(fd.path, collate);
-        this._collateFields.set(fd.physicalName, collate);
+        this._collateFields.set(fd.physicalName, { collate, path: fd.path });
+        // (a filter names stored fields: another field's name wins)
+        if (!stored.has(fd.path)) this._collateFields.set(fd.path, { collate, path: fd.path });
       }
       // @db.default.increment → auto-increment on insert (optional start value)
       const def = fd.defaultValue;
@@ -2408,20 +2420,26 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Returns MongoDB collation options if any filter field has a non-binary collation.
-   * Uses pre-computed insights when available, falls back to computing them on demand.
-   * Maps: nocase → strength 2 (case-insensitive), unicode → strength 1 (case+accent-insensitive).
-   * Predicate-free filters only — a filter with relational predicates never gets an
-   * operation-wide collation ({@link _readOpts}), so insights are never computed over
-   * resolved predicate operands.
+   * The collation a predicate-free read runs with: the loosest one of the
+   * fields its filter — and the request's insights — name, `undefined` when
+   * all are byte-wise.
    */
-  private _getCollationOpts(query: DbQuery): { collation: CollationOptions } | undefined {
-    if (!this._collateFields) {
-      return undefined;
+  private _operationCollate(query: DbQuery): TDbCollation | undefined {
+    const fields = this._collateFields;
+    if (!fields) return undefined;
+    const names = [...computeInsights(query.filter).keys(), ...(query.insights?.keys() ?? [])];
+    let operation: TDbCollation | undefined;
+    for (const field of names) {
+      const collate = fields.get(field)?.collate;
+      if (collate === "unicode") return collate;
+      operation ??= collate;
     }
-    const insights = query.insights ?? computeInsights(query.filter);
-    const collate = this._collateFields;
-    const collation = mongoCollationOf([...insights.keys()].map((field) => collate.get(field)));
+    return operation;
+  }
+
+  /** {@link _operationCollate} as an operation option: nocase → strength 2, unicode → strength 1. */
+  private _getCollationOpts(query: DbQuery): { collation: CollationOptions } | undefined {
+    const collation = mongoCollationOf([this._operationCollate(query)]);
     return collation ? { collation } : undefined;
   }
 

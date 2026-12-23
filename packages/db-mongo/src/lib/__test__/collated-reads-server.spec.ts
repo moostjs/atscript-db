@@ -1,7 +1,7 @@
 import { DbError, DbSpace } from "@atscript/db";
 import { syncSchema } from "@atscript/db/sync";
 import type { MongoClient } from "mongodb";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { MongoAdapter } from "../mongo-adapter";
 import { prepareFixtures } from "./test-utils";
@@ -169,7 +169,7 @@ describe("[mongo] a grouped query compares collated fields like a list", () => {
         controls: { $groupBy: ["size"], $select: ["size", COUNT], ...extra },
       });
     for (const [run, path] of [
-      [() => grouped({ color: { $gt: "a" } }), "colour"],
+      [() => grouped({ color: { $gt: "a" } }), "color"],
       [() => grouped({ city: "bern" }), "city"],
       [() => grouped({}, { $select: ["size", { ...COUNT, $where: { city: "bern" } }] }), "city"],
     ] as const) {
@@ -181,7 +181,204 @@ describe("[mongo] a grouped query compares collated fields like a list", () => {
     const beside = await refused(() =>
       grouped({ color: { $gt: "a" }, maker: { $some: { name: "core" } } }),
     );
-    expect(beside.code).toBe("REL_FILTER_NOT_SUPPORTED");
+    const inside = await refused(() =>
+      (space.getTable(fx.CrMaker) as any).findMany({
+        filter: { items: { $some: { color: { $gt: "a" } } } },
+      }),
+    );
+    for (const error of [beside, inside]) {
+      expect(error.code).toBe("REL_FILTER_NOT_SUPPORTED");
+      expect(error.errors[0]!.path).toBe("color");
+      expect(error.message).not.toContain("colour");
+    }
+  });
+});
+
+/** Rows whose strings differ by case and accent, and a reference comparison of each field. */
+const MIXED = Array.from({ length: 12 }, (_, i) => ({
+  id: 100 + i,
+  body: "mixed",
+  city: ["Zürich", "zurich", "Bern"][i % 3]!,
+  color: ["red", "RED", "réd", "blue"][i % 4]!,
+  size: ["acme", "ACME", "Acme"][i % 3]!,
+  spec: { code: ["x", "X"][i % 2]!, ...(i % 4 ? { kind: ["k", "K", "k|K"][i % 3]! } : {}) },
+  tags: [["a", "b"], ["A"], [], ["é"]][i % 4]!,
+  marks: [
+    ["a", "b"],
+    ["A", "B"],
+    ["A", "b"],
+  ][i % 3]!,
+  note: [{ text: "a", parts: ["b", "C"] }, { text: "A", parts: ["b", "C"] }, { text: "A" }, "a"][
+    i % 4
+  ]!,
+  makerId: 1,
+  at: [0, i / 100] as [number, number],
+}));
+const collator = (sensitivity: "accent" | "base") => {
+  const { compare } = new Intl.Collator("en", { sensitivity });
+  return (a: unknown, b: unknown) =>
+    typeof a === "string" && typeof b === "string" ? compare(a, b) === 0 : a === b;
+};
+const SAME: Record<string, (a: unknown, b: unknown) => boolean> = {
+  city: collator("base"),
+  color: collator("accent"),
+  tags: collator("accent"),
+  "spec.code": collator("accent"),
+};
+const equal = (field: string, stored: unknown, value: unknown): boolean => {
+  const same = SAME[field] ?? Object.is;
+  if (value === null) return stored === undefined;
+  if (field === "note") return JSON.stringify(stored) === JSON.stringify(value);
+  return Array.isArray(stored) ? stored.some((v) => same(v, value)) : same(stored, value);
+};
+function matches(row: Row, filter: Row): boolean {
+  return Object.entries(filter).every(([key, value]) => {
+    if (key === "$and") return value.every((f: Row) => matches(row, f));
+    if (key === "$or") return value.some((f: Row) => matches(row, f));
+    if (key === "$not") return !matches(row, value);
+    const stored = key.split(".").reduce<any>((at, part) => at?.[part], row);
+    const [first] = Object.entries((value ?? {}) as Row);
+    const [op, operand] = first?.[0].startsWith("$") ? first : ["$eq", value];
+    const hit = (op === "$in" || op === "$nin" ? operand : [operand]).some((v: unknown) =>
+      equal(key, stored, v),
+    );
+    return op === "$ne" || op === "$nin" ? !hit : hit;
+  });
+}
+
+describe("[mongo] every field compares by its own collation, whatever else is in the filter", () => {
+  beforeAll(async () => {
+    await items.syncIndexes();
+    await items.insertMany(MIXED);
+  });
+  afterAll(async () => {
+    await items.deleteMany({ id: { $gte: 100 } });
+  });
+
+  const COLLATED: Row[] = [
+    { color: "RED" },
+    { color: { $ne: "zzz" } },
+    { city: "ZURICH" },
+    { city: { $ne: "zzz" }, color: { $in: ["RED", "BLUE"] } },
+    { tags: "A" },
+  ];
+  const EXACT: Row[] = [
+    { size: "acme" },
+    { size: { $ne: "acme" } },
+    { size: { $in: ["acme", "Acme", "x"] } },
+    { size: { $nin: ["ACME", null] } },
+    { "spec.kind": "k" },
+    { "spec.kind": { $in: ["K", null] } },
+    { "spec.kind": { $nin: ["k|K"] } },
+    { marks: "a" },
+    { marks: { $ne: "a" } },
+    { marks: { $in: ["a", "B"] } },
+    { marks: { $nin: ["A", "x"] } },
+    { note: { $eq: { text: "a", parts: ["b", "C"] } } },
+    { note: { $ne: { text: "a", parts: ["b", "C"] } } },
+    { note: { $in: [{ text: "A" }, "a", null] } },
+    { $or: [{ size: "ACME" }, { "spec.kind": "k" }] },
+    { $not: { size: "ACME" } },
+    { "spec.code": "X", size: "Acme" },
+    { color: "red" },
+    { tags: { $in: ["B", "É"] } },
+    { tags: { $nin: ["B", "É"] } },
+  ];
+
+  it("find, count, pages, text and geo search", async () => {
+    for (const collated of COLLATED) {
+      for (const exact of EXACT) {
+        const filter = { $and: [{ id: { $gte: 100 } }, collated, exact] };
+        const label = JSON.stringify(filter);
+        const expected = MIXED.filter((row) => matches(row, { $and: [collated, exact] })).map(
+          (row) => row.id,
+        );
+        expect(ids(await items.findMany({ filter })), label).toEqual(expected);
+        expect(await items.count({ filter }), label).toBe(expected.length);
+        const page = await items.findManyWithCount({ filter, controls: { $limit: 1 } });
+        expect(page.count, label).toBe(expected.length);
+        expect(ids(await items.search("mixed", { filter })), label).toEqual(expected);
+        const found = await items.searchWithCount("mixed", { filter, controls: { $limit: 1 } });
+        expect(found.count, label).toBe(expected.length);
+        expect(ids(await items.geoSearch([0, 0], { filter })), label).toEqual(expected);
+      }
+    }
+  });
+
+  it("a grouped total and a view agree with the list", async () => {
+    const collated = { color: { $in: ["RED", "BLUE"] }, id: { $gte: 100 } };
+    for (const exact of EXACT) {
+      const filter = { $and: [collated, exact] };
+      const expected = MIXED.filter((row) =>
+        matches(row, { $and: [{ color: collated.color }, exact] }),
+      );
+      const [row] = await items.aggregate({ filter, controls: { $groupBy: [], $select: [COUNT] } });
+      expect(row.n, JSON.stringify(exact)).toBe(expected.length);
+      const [where] = await items.aggregate({
+        filter: {},
+        controls: { $groupBy: [], $select: [{ ...COUNT, $where: filter }] },
+      });
+      expect(where.n, JSON.stringify(exact)).toBe(expected.length);
+      const viewed = await view("CrExtended").findMany({ filter });
+      expect(ids(viewed), JSON.stringify(exact)).toEqual(expected.map((r) => r.id));
+    }
+  });
+
+  it("a $with relation read by finds of its own", async () => {
+    const makers = space.getTable(fx.CrMaker) as any;
+    const [maker] = await makers.findMany({
+      filter: { id: 1 },
+      controls: {
+        $with: [
+          { name: "items", filter: { color: { $ne: "zzz" }, size: "acme", id: { $gte: 100 } } },
+        ],
+      },
+    });
+    expect(ids(maker.items)).toEqual(MIXED.filter((r) => r.size === "acme").map((r) => r.id));
+  });
+
+  it("a filter without a mix is sent as it is", async () => {
+    const adapter = items.getAdapter() as MongoAdapter;
+    const find = vi.spyOn(adapter.collection, "find");
+    try {
+      for (const [filter, sent] of [
+        [
+          { color: "red", id: { $gt: 1 } },
+          { colour: "red", id: { $gt: 1 } },
+        ],
+        [{ size: "S" }, { sz: "S" }],
+        [
+          { city: "bern", color: { $regex: "^r" } },
+          { city: "bern", colour: { $regex: "^r" } },
+        ],
+      ]) {
+        await items.findMany({ filter });
+        const command = find.mock.lastCall![0] as Row;
+        expect(command.$and ? Object.assign({}, ...command.$and) : command).toEqual(sent);
+      }
+      // the value stays beside its exact pattern: an index is searched by it
+      await items.findMany({ filter: { color: "red", size: "S" } });
+      expect(JSON.stringify(find.mock.lastCall![0])).toContain('{"sz":"S"}');
+    } finally {
+      find.mockRestore();
+    }
+  });
+
+  it("a long list is a few patterns, not one per value", async () => {
+    const values = Array.from({ length: 3000 }, (_, i) => `value ${i}`);
+    const filter = { color: { $in: [...values, "RED"] }, id: { $gte: 100 } };
+    const adapter = items.getAdapter() as MongoAdapter;
+    const spy = vi.spyOn(adapter, "aggregatePipeline");
+    try {
+      const [row] = await items.aggregate({ filter, controls: { $groupBy: [], $select: [COUNT] } });
+      expect(row.n).toBe(await items.count({ filter }));
+      const { $in } = JSON.parse(JSON.stringify(spy.mock.lastCall![0])).flatMap((s: Row) =>
+        s.$match ? s.$match.$and : [],
+      )[0].colour;
+      expect($in.length).toBeLessThan(10);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
@@ -246,7 +443,7 @@ describe("[mongo] a view compares collated columns like its table", () => {
     for (const [name, filter, path] of [
       ["CrRef", { tone: { $gt: "a" } }, "tone"],
       ["CrRef", { city: "bern" }, "city"],
-      ["CrExtended", { color: { $lte: "a" } }, "colour"],
+      ["CrExtended", { color: { $lte: "a" } }, "color"],
     ] as const) {
       const error = await refused(() => view(name).findMany({ filter }));
       expect(error.code).toBe("NOT_SUPPORTED");

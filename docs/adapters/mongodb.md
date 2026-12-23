@@ -386,6 +386,8 @@ Inside [`withTransaction`](/api/transactions#adapter-behavior) (replica set or m
 
 A plain read of a table with `@db.column.collate` fields passes a query-level `collation` when its filter touches one of them. A text, vector or geo search passes the same one, so its filter, `$sort` and count compare like the read without the search.
 
+Every field still compares by **its own** collation, whatever else the filter names. MongoDB applies the passed collation to every string of the operation, so `$eq`, `$ne`, `$in` and `$nin` on a string of a field without a collation also get an exact regular expression: `{ tenant: 'acme', color: 'red' }` never returns a row of `'ACME'`. The same keeps a `'nocase'` field accent-sensitive next to a `'unicode'` one. Only order follows the operation: a string range (`$gt`, `$gte`, `$lt`, `$lte`) and `$sort` on a byte-wise field ignore case (and accents) in such a read, so don't scope rows by a string range there.
+
 Three kinds of read can't take one collation for the whole operation:
 
 - a read with [relational predicates](#relational-predicates): it would govern every `$lookup` as well, joining `'T1'` to `'t1'` and making the related table's byte-wise fields case-insensitive;
@@ -397,7 +399,8 @@ These run **without** a collation, and each `'nocase'` field is compared case-in
 A view column compares by its own `@db.column.collate`, else by that of the table column it reads (a plain column, or a `min` / `max` over one).
 
 - These comparisons cannot use an index the way a collated plain read can, so put selective conditions on other fields.
-- A range (`$gt`, `$gte`, `$lt`, `$lte`) on a string of a `'nocase'` field, and any string comparison on a `'unicode'` field, can't be rendered this way. They are refused with HTTP 400: `REL_FILTER_NOT_SUPPORTED` when the query holds a predicate, else `NOT_SUPPORTED`. `$regex` and `$exists` are fine — `$regex` never follows a collation.
+- A range (`$gt`, `$gte`, `$lt`, `$lte`) on a string of a `'nocase'` field, and any string comparison on a `'unicode'` field, can't be rendered this way. They are refused with HTTP 400, naming the model's field: `REL_FILTER_NOT_SUPPORTED` when the query holds a predicate, else `NOT_SUPPORTED`. `$regex` and `$exists` are fine — `$regex` never follows a collation.
+- The regular expression compares characters, the collation text: an accented letter stored composed (`é`) and one stored as a letter plus a combining accent, or a ligature and its letters, are equal under the collation only. Store text in one normal form (`value.normalize('NFC')`) if you filter by such values.
 - `$sort` in such a query is byte-wise.
 - Writes without a predicate pass no collation at all, so their filter compares `'nocase'` fields byte-wise. A write with a predicate compares them like a read (see above).
 - A [`$with`](#native-relation-loading) sub-filter that holds a predicate follows these rules too. A `$with` sub-filter without one compares like a plain read of the related collection (see [Native Relation Loading](#native-relation-loading)).

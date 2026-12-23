@@ -8,6 +8,9 @@ export interface CrMaker {
 
     @db.column.collate 'nocase'
     name: string
+
+    @db.rel.from
+    items?: CrItem[]
 }
 
 @db.table 'cr_items'
@@ -25,12 +28,25 @@ export interface CrItem {
     @db.column.collate 'unicode'
     city: string
 
+    @db.column 'sz'
     size: string
 
     spec: {
         @db.column.collate 'nocase'
         code: string
+        kind?: string
     }
+
+    @db.column.collate 'nocase'
+    tags?: string[]
+
+    marks?: string[]
+
+    @db.json
+    note?: { text: string, parts?: string[] } | string
+
+    @db.index.geo
+    at?: db.geoPoint
 
     @db.rel.FK
     makerId?: CrMaker.id

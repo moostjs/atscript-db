@@ -1,4 +1,5 @@
 import { DbError } from "@atscript/db";
+import { BSONRegExp } from "mongodb";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import type { MongoAdapter } from "../mongo-adapter";
@@ -94,7 +95,9 @@ describe("[mongo] the vector pre-filter and collated fields", () => {
       $and: [{ brand: { $eq: "acme" } }, { qty: { $gt: 1 } }],
     });
     expect(search!.$vectorSearch.limit).toBe(10);
-    expect(rest).toContainEqual({ $match: { $and: [{ colour: "red" }, { city: "bern" }] } });
+    // (the 'nocase' field keeps its accents beside the 'unicode' one)
+    const red = { $and: [{ colour: "red" }, { colour: new BSONRegExp("^red\\z", "i") }] };
+    expect(rest).toContainEqual({ $match: { $and: [red, { city: "bern" }] } });
   });
 
   it("a filter on collated fields only leaves the stage without one", async () => {

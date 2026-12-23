@@ -74,10 +74,14 @@ function outputCollation(
     }
   }
   for (const fl of $select?.firstLast ?? []) fields.set(fl.alias, fl.column);
-  return (name) => {
+  const own: TMongoFieldCollation = (name) => {
     const field = fields.get(name);
     return field === undefined ? undefined : collation(field);
   };
+  // (an alias is its own name, a group key its field's)
+  own.logicalPath = (name) =>
+    fields.get(name) === name ? (collation.logicalPath?.(name) ?? name) : name;
+  return own;
 }
 
 /**

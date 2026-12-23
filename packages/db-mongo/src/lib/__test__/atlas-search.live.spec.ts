@@ -140,6 +140,8 @@ describe.skipIf(!process.env[ENV])("[atlas live] text and vector search", () => 
       ["$not", { $not: { color: "RED" } }],
       ["a 'unicode' field", { city: "ZURICH" }],
       ["both collated fields", { color: "RED", city: "zurich" }],
+      ["beside a byte-wise one", { color: { $ne: "zzz" }, brand: "acme" }],
+      ["beside a byte-wise $ne", { city: { $ne: "zzz" }, brand: { $ne: "acme" } }],
       ["a byte-wise field", { brand: "acme" }],
     ])("a filter beside it compares like the plain read: %s", async (_label, filter) => {
       const expected = sorted(await plain(filter));
@@ -153,6 +155,14 @@ describe.skipIf(!process.env[ENV])("[atlas live] text and vector search", () => 
         controls: { $snippet: "body" },
       });
       expect([sorted(snippets.data), snippets.count]).toEqual([expected, expected.length]);
+    });
+
+    it("a byte-wise field beside a collated one compares exactly", async () => {
+      const [upper, lower] = ["Acme", "acme"].map((brand) => ({ color: { $ne: "zzz" }, brand }));
+      expect(sorted(await search(upper!))).toEqual(["2"]);
+      expect(sorted(await search(lower!))).toEqual(["1", "3", "4"]);
+      expect(sorted(await vector(upper!, { $threshold: 0 }))).toEqual(["2"]);
+      expect(sorted(await plain(lower!))).toEqual(["1", "3", "4"]);
     });
 
     it("'nocase' and 'unicode' values match whatever their case (and accents)", async () => {
@@ -267,14 +277,12 @@ describe.skipIf(!process.env[ENV])("[atlas live] text and vector search", () => 
       ["a range", { color: { $gte: "BLUE", $lt: "RED" } }],
       ["a 'unicode' field", { city: "ZURICH" }],
       ["beside a byte-wise one", { color: "RED", brand: "acme", qty: { $lt: 7 } }],
+      ["beside a byte-wise $ne", { color: { $ne: "blue" }, brand: { $ne: "acme" } }],
     ])(
       "a filter on a collated pre-filter field compares like the plain read: %s",
       async (_l, f) => {
         const all = ITEMS.map((row) => row._id as string);
-        // (the byte-wise condition stays in the stage and compares exactly)
-        const expected = sorted(await plain(f, {}, all)).filter(
-          (id) => !f.brand || ITEMS.find((r) => r._id === id)!.brand === f.brand,
-        );
+        const expected = sorted(await plain(f, {}, all));
         expect(sorted(await vector(f, { $threshold: 0 }))).toEqual(expected);
         const page = await items.vectorSearchWithCount(QUERY, {
           filter: f,
