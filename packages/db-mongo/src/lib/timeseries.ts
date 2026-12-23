@@ -399,7 +399,7 @@ async function leftoverCopy({ db, tableName }: TSeriesHost): Promise<string | un
   const left = `"${copy}" is left of a recreate of "${tableName}" that did not finish`;
   return missing === 0
     ? `${left}: "${tableName}" has every row of it — drop "${copy}" and run schema sync again`
-    : `${left}, and ${missing} of its ${rows} rows are not in "${tableName}": rows were written while the table was recreated — copy the missing rows into "${tableName}" by hand, then drop "${copy}" and run schema sync again`;
+    : `${left}, and ${missing} of its ${rows} rows are not in "${tableName}": they were written while the table was recreated, or were deleted from it or expired since — copy those that still belong there into "${tableName}" by hand, then drop "${copy}" and run schema sync again`;
 }
 
 async function copyRows(

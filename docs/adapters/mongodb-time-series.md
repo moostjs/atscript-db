@@ -103,18 +103,18 @@ Schema sync changes a series like this:
 
 With `@db.sync.method 'recreate'` the rows are copied on the server into `<name>__recreate`, then into the new collection. The old one is dropped only when the first copy is complete, so a failed copy changes nothing. Both copies need free disk space. With `@db.sync.method 'drop'` a changed option starts an empty collection.
 
-::: danger Stop every writer first
-Stop all processes that write to the table before such a sync, and start them again after it. A row that is inserted while the rows are copied can be lost although the insert succeeded, or leave the rows split between the table and `<name>__recreate`.
+::: danger Stop the application first
+Stop all processes that use the table before such a sync, and start them again after it. While the rows are copied back, a read finds an empty table and reports no error. A row that is inserted while the rows are copied can be lost although the insert succeeded, or leave the rows split between the table and `<name>__recreate`.
 :::
 
 #### A run that was interrupted {#interrupted-recreate}
 
-Run schema sync again. If only `<name>__recreate` is left, the run finishes the work. If both collections exist, the plan and the run report an error and change nothing, because only you can tell whether rows were written in between:
+Run schema sync again, with the same model: do not go back to an older one before it has finished, as sync then has nothing to do and the table stays empty while its rows are in the copy. If only `<name>__recreate` is left, the run finishes the work. If both collections exist, the plan and the run report an error and change nothing, because only you can tell whether rows were written in between:
 
-| The error says                            | What to do                                                                                                                                                         |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `<name>` has every row of the copy        | Drop `<name>__recreate` and run sync again. The table is either still the old one, which is then copied again, or already complete                                 |
-| Some rows of the copy are not in `<name>` | Rows were written during the recreate, or expired in the table since. Copy the missing rows into `<name>` by hand, then drop `<name>__recreate` and run sync again |
+| The error says                            | What to do                                                                                                                                                                                        |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<name>` has every row of the copy        | Drop `<name>__recreate` and run sync again. The table is either still the old one, which is then copied again, or already complete                                                                |
+| Some rows of the copy are not in `<name>` | Rows were written during the recreate, or were deleted from the table or expired since. Copy those that still belong there into `<name>` by hand, then drop `<name>__recreate` and run sync again |
 
 The index that MongoDB creates on the key and the time stays as it is.
 
