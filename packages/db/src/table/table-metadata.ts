@@ -1623,6 +1623,14 @@ export class TableMetadata {
       }
     }
 
+    // An object inside an array or a JSON value is part of that value.
+    // (a union follows its members in the flat map, so this needs all of `jsonFields`)
+    for (const path of this.flattenedParents) {
+      if (findAncestorInSet(path, this.jsonFields) !== undefined) {
+        this.flattenedParents.delete(path);
+      }
+    }
+
     // Build physical name maps for all non-parent fields
     for (const [path] of this.flatMap.entries()) {
       if (!path) {

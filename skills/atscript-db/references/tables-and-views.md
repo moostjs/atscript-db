@@ -57,7 +57,7 @@ Metadata is built lazily on first access — safe to reference from peer tables.
 
 ## Storage layout on SQL adapters
 
-Nested object → one `__` column per leaf (`address.city` → `address__city`), no parent column; `@db.json` / arrays / tuples → one JSON column (`TEXT` / `JSONB` / `JSON`). Unions:
+Nested object → one `__` column per leaf (`address.city` → `address__city`), no parent column; `@db.json` / arrays / tuples → one JSON column (`TEXT` / `JSONB` / `JSON`), read back exactly as written (`{}` and `null` inside it kept). Unions:
 
 | Field                                                            | Columns                                                                                                                                                                                                                                   |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
