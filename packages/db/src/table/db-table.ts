@@ -790,7 +790,9 @@ export class AtscriptDbTable<
           if (mode !== "insert") {
             // `@db.writable.*`: a patch or replace by row, like `bulkUpdate` / `bulkReplace`
             this._gateUnwritable([clone], "update", { keyed: {} });
-            if (mode === "replace") this._applyDefaults(clone, now);
+            if (mode === "replace") {
+              this._applyDefaults(clone, now, this._replaceDefaultMakers(now));
+            }
             this._stampOnUpdate(clone, now, mode === "replace");
           }
           row = this._normalizeRow(clone, mode);
@@ -1372,7 +1374,7 @@ export class AtscriptDbTable<
           return c;
         });
         this._gateUnwritable(items, "update", { keyed: opts ?? {} });
-        const makers = this._defaultMakers(now);
+        const makers = this._replaceDefaultMakers(now);
         for (const item of items) {
           // Stamps after defaults: `@db.onUpdate.inc` counters (defaulted to 0
           // for inserts) leave the payload — the adapter increments them.
@@ -3306,6 +3308,22 @@ export class AtscriptDbTable<
       if (make) makers.push([field, make]);
     }
     return makers;
+  }
+
+  /**
+   * {@link _defaultMakers} of a replace by key: a key field left out is no new
+   * row, so no generated value stands in for it — the validator then reports
+   * it missing, as on an adapter that generates the value natively. A constant
+   * default (`@db.default 1`) does name the row.
+   */
+  private _replaceDefaultMakers(now: number): Array<[string, () => unknown]> {
+    const { defaults, originalMetaIdFields: own } = this._meta;
+    return this._defaultMakers(now).filter(
+      ([field]) =>
+        defaults.get(field)?.kind === "value" ||
+        // `own`: a `@meta.id` next to a declared MongoDB `_id` names the row too
+        !(this.primaryKeys.includes(field) || own.includes(field)),
+    );
   }
 
   /**

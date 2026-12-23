@@ -186,7 +186,7 @@ Nested-write key linking:
 - **Generated string parent key**: FROM children of a parent whose key the DB generates (native `uuid`: PostgreSQL / MySQL) are pre-validated without the FK.
 - **Collation-aware key matching**: VIA existing targets, VIA `$update`/`$upsert` link checks, FROM ownership and FROM replace orphans compare keys exactly first, then ask the DB on a miss — under a case-insensitive collation (MySQL default, `nocase`) `"ABC"` names stored `"abc"`. Memory has no collation (code-point keys).
 - **Keyed FROM children that are not stored**: PUT arrays, `$replace` and `$upsert` entries whose PK names none of the parent's stored children (exact, or by the DB's collation) are INSERTED with that key. Composite keys holding the parent key (`orderId, lineNo`) included. A PK under ANOTHER parent is a `CONFLICT`. `$update` on a missing key is a no-op.
-- **Replace / patch limits**: FROM / VIA children only via a single-field FK to the parent PK (VIA: and to the target PK) → else `INVALID_QUERY` before any write. Composite junction FKs → `INVALID_QUERY`. Replace TO object must carry the referenced field (`INVALID_QUERY`). Patch addressed by a unique field: nested FROM/VIA written under the stored row's PK.
+- **Replace / patch limits**: FROM / VIA children only via a single-field FK to the parent PK (VIA: and to the target PK) → else `INVALID_QUERY` before any write. Composite junction FKs → `INVALID_QUERY`. Replace TO object must carry its PK and the referenced field (`INVALID_QUERY`, path `nav.field`). Patch addressed by a unique field: nested FROM/VIA written under the stored row's PK.
 
 ### Nested-write integrity
 

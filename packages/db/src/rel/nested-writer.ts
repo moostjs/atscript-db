@@ -766,19 +766,30 @@ export async function planNestedInsertLinks(
 
 /**
  * Every referenced field must be in a replaced TO object (a replace would
- * otherwise reset or regenerate it): refused before any write.
+ * otherwise reset or regenerate it), and so must its key, which names the row
+ * to replace: refused before any write.
  */
 function assertReplacedToKeys(
   navField: string,
-  targetFields: readonly string[],
+  to: NonNullable<ReturnType<typeof resolveToRelation>>,
   parents: Array<Record<string, unknown>>,
 ): void {
+  const { targetFields } = to.fk;
+  const keys = to.targetTable.primaryKeys.filter((key) => !targetFields.includes(key));
   for (const parent of parents) {
     for (const target of targetFields) {
       if (parent[target] === undefined || parent[target] === null) {
         throw invalidQuery(
           `${navField}.${target}`,
           `A replaced "${navField}" must carry "${target}" — the foreign key links by it`,
+        );
+      }
+    }
+    for (const key of keys) {
+      if (parent[key] === undefined || parent[key] === null) {
+        throw invalidQuery(
+          `${navField}.${key}`,
+          `A replaced "${navField}" must carry its key "${key}"`,
         );
       }
     }
@@ -812,7 +823,7 @@ export async function batchReplaceNestedTo(
     if (parents.length === 0) {
       continue;
     }
-    assertReplacedToKeys(navField, to.fk.targetFields, parents);
+    assertReplacedToKeys(navField, to, parents);
     work.push({ navField, to, parents, sourceIndices });
   }
 
@@ -1160,8 +1171,8 @@ function nestedLevelSets(
 
 /**
  * The relation shapes a replace / patch of `entries` can write (see
- * {@link assertPkLinked}; a replaced TO object carries the field its foreign
- * key references) — the checks of {@link planNestedFromVia} /
+ * {@link assertPkLinked}; a replaced TO object carries its key and the
+ * field its foreign key references) — the checks of {@link planNestedFromVia} /
  * {@link batchReplaceNestedTo} that need no read.
  */
 export function assertNestedWriteShapes(
@@ -1175,12 +1186,7 @@ export function assertNestedWriteShapes(
       assertPkLinked(host, relation, navField, entries);
     } else if (mode === "replace") {
       const to = resolveToRelation(host, relation);
-      if (to)
-        assertReplacedToKeys(
-          navField,
-          to.fk.targetFields,
-          nestedToObjects(entries, navField).parents,
-        );
+      if (to) assertReplacedToKeys(navField, to, nestedToObjects(entries, navField).parents);
     }
   }
 }

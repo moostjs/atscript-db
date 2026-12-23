@@ -18,6 +18,15 @@ describe("[mongo] @meta.id, auto-increment, and _id as PK", () => {
   beforeAll(prepareFixtures);
   afterEach(() => vi.restoreAllMocks());
 
+  it("a replace by _id names a left-out own id instead of generating a new one", async () => {
+    const { BadgeCollection } = await import("./fixtures/meta-id-collection.as");
+    const badges = mongo.getTable(BadgeCollection);
+    expect(badges.primaryKeys).toEqual(["_id"]);
+    await expect(badges.replaceOne({ _id: HEX_A, name: "n" } as any)).rejects.toMatchObject({
+      errors: [{ path: "publicId" }],
+    });
+  });
+
   describe("TodoCollection (ObjectId _id + numeric @meta.id with increment)", () => {
     let table: ReturnType<typeof mongo.getTable>;
     let adapter: MongoAdapter;

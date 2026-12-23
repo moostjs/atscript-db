@@ -19,3 +19,13 @@ export interface ItemCollection {
 
     name: string
 }
+
+@db.table 'badges'
+@db.mongo.collection
+export interface BadgeCollection {
+    @meta.id
+    @db.default.uuid
+    publicId: string
+
+    name: string
+}
