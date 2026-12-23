@@ -49,3 +49,16 @@ export interface InheritedCurrencyOrder extends CurrencyOrderBase {
     @db.amount.currency.ref 'currency'
     amount: decimal
 }
+
+@db.table "nested_currency_orders"
+export interface NestedCurrencyOrder {
+    @meta.id
+    id: number
+
+    price: {
+        currency: db.currencyCode
+
+        @db.amount.currency.ref 'currency'
+        amount: decimal
+    }
+}

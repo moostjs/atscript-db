@@ -63,7 +63,7 @@ badge?: string          // no inputs
 
 **List every field whose data the value may reveal.** The inputs drive two guarantees:
 
-- **Selecting the field reads its inputs.** The host gets them even when the client did not select them, and they are removed from the response again unless it did.
+- **Selecting the field reads its inputs.** The host gets them even when the client did not select them, and they are removed from the response again unless it did. Of an object input the client gets the parts it selected: `$select=detail.note,card` with `@db.compute.host 'detail'` returns `detail.note` only.
 - **The field is served only while every input is visible** to the caller. A permission layer that hides `ownerId` hides `ownerName` too, so the name cannot leak an id the caller may not see. Data the host fetches from elsewhere (another service) is the host's to protect.
 
 ## Rules
@@ -110,11 +110,11 @@ A `@db.compute` column is served as `"db.compute": true` (the expression stays o
 
 The planning step is a pure, browser-safe function, so any host plans a read the way the server does. `planHostSelect(source, $select, visible?)` from `@atscript/db/meta` returns:
 
-| Key          | Meaning                                                                                                   |
-| ------------ | --------------------------------------------------------------------------------------------------------- |
-| `select`     | The `$select` to send to the backend: no host field, the requested ones' inputs added (`undefined` = all) |
-| `requested`  | The host fields to compute: named (or not excluded) and visible with every input                          |
-| `inputsOnly` | Paths read only for the host — strip them from the rows after computing                                   |
+| Key          | Meaning                                                                                                                                                                                            |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `select`     | The `$select` to send to the backend: no host field, the requested ones' inputs added (`undefined` = all)                                                                                          |
+| `requested`  | The host fields to compute: named (or not excluded) and visible with every input                                                                                                                   |
+| `inputsOnly` | Paths read only for the host — strip them from the rows after computing. An object input with a selected path below it is not listed: it comes whole, and your host removes the parts not selected |
 
 `source` is `{ hostComputedFields, preferredId, fallbackField? }` — a `Map` of host field → inputs, as `readable.hostComputedFields` gives it or as read from `/meta.type`. `hostComputeInputs(value)` (`@atscript/db/meta` and `@atscript/db`) turns a field's `db.compute.host` metadata value — of a compiled type or a served one — into its input list, the way the server reads it (`[]` for a bare marker). `visible(path)` is the caller's field visibility (default: everything); for an object input it means the whole subtree is visible. Always send `plan.select` to the backend, never the raw `$select`.
 

@@ -50,6 +50,11 @@ export function findAncestorInSet(
   return undefined;
 }
 
+/** The path of the field `name` next to `path`, in the same object (`price.amount`, `currency` → `price.currency`). */
+export function siblingPath(path: string, name: string): string {
+  return path.slice(0, path.lastIndexOf(".") + 1) + name;
+}
+
 /** `path` itself if it is in `set`, else its nearest ancestor in `set` ({@link findAncestorInSet}). */
 export function selfOrAncestor(path: string, set: ReadonlySet<string>): string | undefined {
   return set.has(path) ? path : findAncestorInSet(path, set);

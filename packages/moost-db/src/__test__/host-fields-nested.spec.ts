@@ -18,10 +18,12 @@ import { createMockApp, prepareFixtures } from "./test-utils";
 
 let HfNested: any;
 let HfNestedRow: any;
+let HfPriced: any;
+let HfPricedRow: any;
 
 beforeAll(async () => {
   await prepareFixtures();
-  ({ HfNested, HfNestedRow } = await import("./fixtures/host-fields.as"));
+  ({ HfNested, HfNestedRow, HfPriced, HfPricedRow } = await import("./fixtures/host-fields.as"));
 });
 
 const NESTED = [
@@ -99,11 +101,78 @@ describe.each([
     expect(row(rows)).not.toHaveProperty("secret");
   });
 
-  it("selecting into an object input makes the whole input the client's data (core planHostSelect)", async () => {
-    const { controller } = await nested();
+  it("selecting into an object input returns the selected part of it; the hook gets it whole", async () => {
+    const { controller, hookSaw } = await nested();
     const rows = await controller.query("?$select=title,secret.salt,secretDigest");
+    expect(hookSaw[0].secret).toEqual({ hash: "h1", salt: "s1" });
+    expect(row(rows)).toEqual({ id: 1, title: "one", secretDigest: "d", secret: { salt: "s1" } });
+    // selected whole as well, it is the client's
+    const whole = await controller.query("?$select=secret,secret.salt,secretDigest");
+    expect(row(whole).secret).toEqual({ hash: "h1", salt: "s1" });
+  });
+
+  it("a hook that hands the input object on keeps it whole under the host field", async () => {
+    class HandsOn extends AsDbReadableController {
+      protected override computeHost(rows: Record<string, unknown>[]) {
+        for (const r of rows) r.secretDigest = r.secret;
+      }
+    }
+    const { controller } = await nested();
+    const handsOn = new HandsOn(createMockApp(), (controller as any).readable);
+    const whole = { hash: "h1", salt: "s1" };
+    const picked = await handsOn.query("?$select=secret.salt,secretDigest");
+    expect(row(picked)).toEqual({ id: 1, secret: { salt: "s1" }, secretDigest: whole });
+    const excluded = await handsOn.query("?$select=-secret.hash");
+    expect(row(excluded)).toMatchObject({ secret: { salt: "s1" }, secretDigest: whole });
+  });
+
+  it("a selected amount keeps its currency, also when that is an input, and next to a nested amount", async () => {
+    const space = create();
+    spaces.push(space);
+    if (sql) await new SchemaSync(space).run([HfPriced, HfPricedRow], { force: true });
+    await space.getTable(HfPriced).insertOne({
+      id: 1,
+      currency: "EUR",
+      total: "10",
+      price: { currency: "USD", amount: "5" },
+    } as never);
+    class Ctrl extends AsDbReadableController {
+      protected override computeHost(rows: Record<string, unknown>[]) {
+        for (const r of rows) r.symbols = "s";
+      }
+    }
+    const controller = new Ctrl(createMockApp(), space.getView(HfPricedRow) as any);
+    const top = await controller.query("?$select=total,symbols");
+    expect(row(top)).toEqual({ id: 1, total: "10", currency: "EUR", symbols: "s" });
+    const inner = await controller.query("?$select=price.amount,symbols");
+    expect(row(inner)).toEqual({
+      id: 1,
+      price: { amount: "5", currency: "USD" },
+      symbols: "s",
+    });
+    // without a host field
+    expect(row(await controller.query("?$select=price.amount"))).toEqual({
+      id: 1,
+      price: { amount: "5", currency: "USD" },
+    });
+  });
+
+  it("excluding every leaf of an object input leaves the object out, as without a host field", async () => {
+    const { controller, hookSaw } = await nested();
+    const rows = await controller.query("?$select=-secret.hash,-secret.salt");
+    expect(hookSaw[0].secret).toEqual({ hash: "h1", salt: "s1" });
     expect(row(rows).secretDigest).toBe("d");
-    expect(row(rows).secret).toEqual({ hash: "h1", salt: "s1" });
+    expect(row(rows)).not.toHaveProperty("secret");
+    // one leaf is an input, the other one is not
+    const contact = await controller.query(
+      "?$select=-contact.phone,-contact.email,-contactDigest,-secretDigest",
+    );
+    expect(row(contact).phoneDigest).toBe("d");
+    expect(row(contact)).not.toHaveProperty("contact");
+    const none = await controller.query(
+      "?$select=-contact.phone,-contact.email,-contactDigest,-phoneDigest",
+    );
+    expect(row(none)).not.toHaveProperty("contact");
   });
 
   it("a nested-leaf input leaves no empty parent; a selected sibling keeps its parent", async () => {

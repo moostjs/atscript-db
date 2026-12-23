@@ -104,7 +104,38 @@ export function serveHost(
   const served = new Set(plan.requested.filter((key) => hosts.get(key)!.every(carried)));
   const drop = [
     ...[...hosts.keys()].filter((key) => !served.has(key)),
-    ...plan.inputsOnly.filter((path) => !source.preferredId.includes(path)),
+    ...[...plan.inputsOnly, ...unselectedParts(source, plan, shape)].filter(
+      (path) => !source.preferredId.includes(path),
+    ),
   ];
-  return { served, ...planStrip(drop, plan.selected, shape) };
+  const dropSet = new Set(drop);
+  // An excluded object is no key of the row, also when its leaves were excluded one by one.
+  const isEmptied = (parent: string): boolean =>
+    shape
+      .columnsBelow(parent)
+      .every((leaf) => selfOrAncestor(leaf, dropSet) !== undefined || !carried(leaf));
+  return { served, ...planStrip(drop, plan.selected, shape, isEmptied) };
+}
+
+/**
+ * Of the object inputs below which the client selected a path — read whole for
+ * the host, and not in `inputsOnly` —, the parts it did not select.
+ */
+function unselectedParts(source: THostSelectSource, plan: THostPlan, shape: TRowShape): string[] {
+  const { selected } = plan;
+  if (!selected) return [];
+  const own = new Set(selected);
+  const isParent = (path: string) => selected.some((sel) => sel.startsWith(`${path}.`));
+  const parts = new Set<string>();
+  for (const input of plan.requested.flatMap((key) => source.hostComputedFields.get(key)!)) {
+    if (!isParent(input) || selfOrAncestor(input, own) !== undefined) continue;
+    for (const leaf of shape.leavesBelow(input)) {
+      if (selfOrAncestor(leaf, own) !== undefined) continue;
+      // the topmost object with nothing selected in it: an array goes whole
+      let end = leaf.indexOf(".", input.length + 1);
+      while (end !== -1 && isParent(leaf.slice(0, end))) end = leaf.indexOf(".", end + 1);
+      parts.add(end === -1 ? leaf : leaf.slice(0, end));
+    }
+  }
+  return [...parts];
 }

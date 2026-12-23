@@ -23,7 +23,7 @@ import { CREATE_ONLY_KEY, UPDATE_ONLY_KEY } from "../shared/server-stamped";
 import { isNavRelation, isUnstored, navTargetType, stopAtUnstored } from "../shared/nav-relation";
 import { isSealed } from "../shared/seals";
 import { inheritedFields, viewEntryType } from "../shared/view-entry";
-import { findAncestorInSet, selfOrAncestor } from "../shared/object";
+import { findAncestorInSet, selfOrAncestor, siblingPath } from "../shared/object";
 import {
   ENCRYPTED_INCOMPATIBLE,
   ENCRYPTED_SEARCH_FEATURES,
@@ -1772,9 +1772,13 @@ export class TableMetadata {
       }
 
       const currencyCode = type.metadata.get("db.amount.currency") as string | undefined;
-      const currencyRefField = type.metadata.get("db.amount.currency.ref") as string | undefined;
+      const refField = (key: "db.amount.currency.ref" | "db.unit.ref") => {
+        const name = type.metadata.get(key) as string | undefined;
+        return name && siblingPath(path, name);
+      };
+      const currencyRefField = refField("db.amount.currency.ref");
       const unitCode = type.metadata.get("db.unit") as string | undefined;
-      const unitRefField = type.metadata.get("db.unit.ref") as string | undefined;
+      const unitRefField = refField("db.unit.ref");
       const quantityRef = currencyRefField ?? unitRefField;
       if (quantityRef) {
         this.quantityRefByField.set(path, quantityRef);

@@ -14,6 +14,7 @@ import { MockAdapter, prepareFixtures } from "./test-utils";
 let MultiCurrencyOrder: any;
 let SingleCurrencyOrder: any;
 let InheritedCurrencyOrder: any;
+let NestedCurrencyOrder: any;
 
 beforeAll(async () => {
   await prepareFixtures();
@@ -21,6 +22,7 @@ beforeAll(async () => {
   MultiCurrencyOrder = mod.MultiCurrencyOrder;
   SingleCurrencyOrder = mod.SingleCurrencyOrder;
   InheritedCurrencyOrder = mod.InheritedCurrencyOrder;
+  NestedCurrencyOrder = mod.NestedCurrencyOrder;
 });
 
 // ── Metadata stamping ────────────────────────────────────────────────────────
@@ -95,6 +97,23 @@ describe("aggregate(): @db.amount.currency.ref enforces $groupBy", () => {
       },
     };
     await expect(table.aggregate(query)).rejects.toThrow(DbError);
+  });
+
+  it("asks for the currency next to a nested amount", async () => {
+    const nested = new AtscriptDbTable<any>(NestedCurrencyOrder, adapter);
+    const sum = (groupBy: string[]) =>
+      nested.aggregate({
+        filter: {},
+        controls: {
+          $groupBy: groupBy,
+          $select: [...groupBy, { $fn: "sum", $field: "price.amount", $as: "total" }] as any,
+        },
+      } as AggregateQuery);
+    await expect(sum(["price.currency"])).resolves.toBeDefined();
+    await expect(sum(["id"])).rejects.toMatchObject({
+      code: "INVALID_QUERY",
+      errors: [{ path: "$select", message: expect.stringContaining('"price.currency"') }],
+    });
   });
 
   it("allows SUM(amount) when currency is in $groupBy", async () => {

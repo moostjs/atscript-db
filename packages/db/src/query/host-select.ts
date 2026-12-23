@@ -44,7 +44,12 @@ export interface THostSelectPlan {
   select: TSelect | undefined;
   /** The host fields to compute: named by the `$select` (or not excluded by it), visible. */
   requested: readonly string[];
-  /** Paths read only for the host — strip them from the rows once it has computed. */
+  /**
+   * Paths read only for the host — strip them from the rows once it has
+   * computed. An object input below which the caller selected a path is not
+   * listed: it is read whole, and the host strips the parts not selected (the
+   * planner does not know the object's fields).
+   */
   inputsOnly: readonly string[];
 }
 
@@ -102,7 +107,7 @@ export function planHostSelect(
     const have = real.filter((item): item is string => typeof item === "string");
     const haveSet = new Set(have);
     const added = inputsOf(requested).filter((path) => selfOrAncestor(path, haveSet) === undefined);
-    // An input below which the caller selected a path is the caller's data too.
+    // Below an input the caller selected a path: the host strips the rest (see `inputsOnly`).
     const inputsOnly = added.filter((path) => !have.some((s) => s.startsWith(`${path}.`)));
     const list = [...real, ...added];
     if (list.length === 0) {

@@ -34,21 +34,26 @@ interface TDropPath {
    * without a value, so that its shape does not tell that the stripped path
    * had one: what {@link TRowShape.bareParent} says, or — in an inclusion
    * read whose client selected nothing at or below it — `"gone"`, a `null`
-   * parent included.
+   * parent included; so is a parent an exclusion read excluded whole.
    */
   readonly bare: readonly (TBareParent | "gone" | undefined)[];
 }
 
-/** Plans the removal of `paths` from the rows of a read — `selected`: the client's own paths, for an inclusion read. */
+/**
+ * Plans the removal of `paths` from the rows of a read — `selected`: the
+ * client's own paths, for an inclusion read; `isEmptied`: whether an exclusion
+ * read leaves nothing of an object.
+ */
 export function planStrip(
   paths: readonly string[],
   selected: readonly string[] | undefined,
   shape?: TRowShape,
+  isEmptied: (parent: string) => boolean = () => false,
 ): TRowStrip {
   const dropKeys: string[] = [];
   const dropPaths: TDropPath[] = [];
   for (const path of paths) {
-    if (path.includes(".")) dropPaths.push(dropPath(path, selected, shape));
+    if (path.includes(".")) dropPaths.push(dropPath(path, selected, shape, isEmptied));
     else dropKeys.push(path);
   }
   return { dropKeys, dropPaths };
@@ -58,14 +63,16 @@ function dropPath(
   path: string,
   selected: readonly string[] | undefined,
   shape: TRowShape | undefined,
+  isEmptied: (parent: string) => boolean,
 ): TDropPath {
   const parts = path.split(".");
   const bare = parts.slice(0, -1).map((_, depth) => {
     const parent = parts.slice(0, depth + 1).join(".");
     // a parent the client selected something at or below is its own data
     const own =
-      selected === undefined ||
-      selected.some((sel) => sel === parent || sel.startsWith(`${parent}.`));
+      selected === undefined
+        ? !isEmptied(parent)
+        : selected.some((sel) => sel === parent || sel.startsWith(`${parent}.`));
     return own ? shape?.bareParent(parent) : "gone";
   });
   return { parts, bare };
@@ -75,7 +82,7 @@ function dropPath(
  * Removes what a read must not carry from `rows`, in place in the array: a
  * plain row losing a top-level key is replaced by a rebuilt copy (`omitKeys`:
  * it stays in fast mode), any other object loses it in place; nested paths
- * are deleted inside the row.
+ * are removed from copies of the objects holding them.
  */
 export function stripRows(rows: Record<string, unknown>[], strip: TRowStrip): void {
   const { dropKeys, dropPaths } = strip;
@@ -85,40 +92,53 @@ export function stripRows(rows: Record<string, unknown>[], strip: TRowStrip): vo
     let row = rows[r]!;
     if (isPlainObject(row)) row = rows[r] = omitKeys(row, top);
     else for (const key of dropKeys) delete row[key];
+    if (!isPlainObject(row)) continue;
     for (const { parts, bare } of dropPaths) stripPath(row, parts, 0, bare);
   }
 }
 
 /**
- * Deletes the path `parts` below `value`, through arrays of objects (an
- * excluded `items.qty` under a JSON-array input leaves every element), and
- * gives a parent left without a value the shape `bare` names.
+ * Deletes the path `parts` below `owner` — a row, or a copy made here —,
+ * through arrays of objects (an excluded `items.qty` under a JSON-array input
+ * leaves every element), and gives a parent left without a value the shape
+ * `bare` names. The objects on the way are replaced by copies: a hook may have
+ * put the same object under a host field, which keeps it whole.
  */
 function stripPath(
-  value: unknown,
+  owner: Record<string, unknown>,
   parts: readonly string[],
   depth: number,
   bare: TDropPath["bare"],
 ): void {
-  if (Array.isArray(value)) {
-    for (const element of value) stripPath(element, parts, depth, bare);
-    return;
-  }
-  if (!isPlainObject(value)) return;
   const key = parts[depth]!;
   if (depth === parts.length - 1) {
-    delete value[key];
+    delete owner[key];
     return;
   }
-  const child = value[key];
-  stripPath(child, parts, depth + 1, bare);
+  const child = owner[key];
+  const next = withoutPath(child, parts, depth + 1, bare);
+  if (next !== child) owner[key] = next;
   const to = bare[depth];
-  if (to === "gone" && child === null) delete value[key];
-  else if (to !== undefined && isPlainObject(child)) {
+  if (to === "gone" && next === null) delete owner[key];
+  else if (to !== undefined && isPlainObject(next)) {
     if (to === "gone" || to === "absent") {
-      if (isEmptyObject(child)) delete value[key];
-    } else if (Object.values(child).every((v) => v === null || v === undefined)) {
-      value[key] = to === "null" ? null : {};
+      if (isEmptyObject(next)) delete owner[key];
+    } else if (Object.values(next).every((v) => v === null || v === undefined)) {
+      owner[key] = to === "null" ? null : {};
     }
   }
+}
+
+/** `value` without the path `parts` from `depth` on; not an object or an array: as it is. */
+function withoutPath(
+  value: unknown,
+  parts: readonly string[],
+  depth: number,
+  bare: TDropPath["bare"],
+): unknown {
+  if (Array.isArray(value)) return value.map((item) => withoutPath(item, parts, depth, bare));
+  if (!isPlainObject(value)) return value;
+  const copy = { ...value };
+  stripPath(copy, parts, depth, bare);
+  return copy;
 }

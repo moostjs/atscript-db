@@ -43,6 +43,7 @@ import {
   searchPrefixBounds,
   searchTermIntegerRanges,
   selfOrAncestor,
+  siblingPath,
   unlistedFilterOp,
   unsupportedOperatorMessage,
   vectorIndexNotFoundMessage,
@@ -726,7 +727,7 @@ export class AsDbReadableController<
       const ref =
         (meta?.get("db.amount.currency.ref") as string | undefined) ??
         (meta?.get("db.unit.ref") as string | undefined);
-      if (ref) out.set(path, ref);
+      if (ref) out.set(path, siblingPath(path, ref));
     }
     return out;
   }
@@ -2030,7 +2031,12 @@ export class AsDbReadableController<
     const raw = controls.$select as UniqueryControls["$select"];
     let plan =
       this._hostFields.size > 0
-        ? planHostRead(this._hostSource, raw, this.fieldVisibility.isVisible)
+        ? planHostRead(
+            this._hostSource,
+            // the currency of a selected amount is the client's, also when it is an input
+            this.widenQuantityRefProjection(raw),
+            this.fieldVisibility.isVisible,
+          )
         : undefined;
     const transformed = await this.transformProjection(plan ? plan.select : raw);
     if (plan) plan = withoutHostFields(this._hostSource, plan, transformed);

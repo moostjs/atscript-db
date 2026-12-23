@@ -95,7 +95,7 @@ export { uniqueKeyTuple } from "./shared/keys";
 // ── Physical index names (engines without per-table index names) ─────────────
 export { tableIndexName } from "./shared/index-name";
 // ── Path ancestry, index-not-found messages ──────────────────────────────────
-export { selfOrAncestor } from "./shared/object";
+export { selfOrAncestor, siblingPath } from "./shared/object";
 export {
   searchIndexNotFoundMessage,
   searchIndexNotFound,

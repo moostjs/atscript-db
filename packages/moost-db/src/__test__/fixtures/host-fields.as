@@ -83,3 +83,30 @@ export interface HfNestedRow extends HfNested {
         text: string
     }
 }
+
+// A currency that is a host input, at the top and next to a nested amount.
+@db.table 'hf_priced'
+export interface HfPriced {
+    @meta.id
+    id: number
+
+    currency: string
+
+    @db.amount.currency.ref 'currency'
+    total: decimal
+
+    price: {
+        currency: string
+
+        @db.amount.currency.ref 'currency'
+        amount: decimal
+    }
+}
+
+@db.view 'hf_priced_rows'
+@db.view.for HfPriced
+export interface HfPricedRow extends HfPriced {
+    @db.compute.host 'currency'
+    @db.compute.host 'price.currency'
+    symbols?: string
+}
