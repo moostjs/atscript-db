@@ -68,6 +68,55 @@ async function diagnosticsFor(
   return [...diagnostics.values()].flat().map((message) => message.message);
 }
 
+describe("the field of an aggregate", () => {
+  const view = (fields: string) => `
+@db.view 'va_agg'
+@db.view.for VaUser
+@db.view.joins VaRegion, \`VaRegion.id = VaUser.regionId\`
+export interface VaAgg {
+    name: VaUser.name
+${fields}
+}
+`;
+
+  it.each([
+    ["count", "'VaRegion.name'", "number"],
+    ["countDistinct", "'VaRegion.id'", "number"],
+    ["sum", "'VaRegion.amount'", "number"],
+    ["max", "'nmae'", "string"],
+    ["count", "'address.street'", "number"],
+  ])("refuses @db.agg.%s %s, which the entry table does not declare", async (fn, field, type) => {
+    const messages = await diagnosticsFor(view(`    @db.agg.${fn} ${field}\n    x: ${type}`));
+    expect(messages).toEqual([
+      expect.stringContaining(`Field ${field} does not exist on 'VaUser'`),
+    ]);
+  });
+
+  it("refuses a field the view field's own type does not declare", async () => {
+    const messages = await diagnosticsFor(view("    @db.agg.sum 'score'\n    x: VaRegion.amount"));
+    expect(messages).toEqual([
+      expect.stringContaining("Field 'score' does not exist on 'VaRegion'"),
+    ]);
+  });
+
+  it("accepts a joined field through the view field's type, a nested and a JSON path", async () => {
+    const messages = await diagnosticsFor(
+      view(`
+    @db.agg.sum 'amount'
+    amount: VaRegion.amount
+    @db.agg.countDistinct 'id'
+    regions: VaRegion.id
+    @db.agg.countDistinct 'address.city'
+    cities: number
+    @db.agg.max 'settings.size'
+    size: number
+    @db.agg.count '*'
+    n: number`),
+    );
+    expect(messages).toEqual([]);
+  });
+});
+
 describe("@db.view.joins — kind and chained joins", () => {
   it("accepts a left join and a chained join that references an earlier join", async () => {
     const messages = await diagnosticsFor(`

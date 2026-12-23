@@ -1,4 +1,4 @@
-import { AnnotationSpec } from "@atscript/core";
+import { AnnotationSpec, isInterface, isStructure } from "@atscript/core";
 import type {
   AtscriptDoc,
   TAnnotationArgument,
@@ -9,7 +9,7 @@ import type {
 import { NULL_WHEN_EMPTY_AGGREGATE_FNS, type TDbAggregateFn } from "../../query/aggregate-fns";
 import { annotationTarget, validateFieldBaseType } from "../../shared/annotation-utils";
 import { validateQueryScope } from "../../shared/validation-utils";
-import { aggConditionScope, fieldScopes } from "../lsp-scopes";
+import { aggConditionScope, aggFieldScope, fieldScopes } from "../lsp-scopes";
 
 /**
  * A conditional aggregate that is NULL when no row matches (so its field
@@ -33,7 +33,8 @@ const CONDITION_ARG: TAnnotationArgument = {
 };
 
 /**
- * The rules every `@db.agg.*` shares: `'*'` is `count`'s only, and a
+ * The rules every `@db.agg.*` shares: `'*'` is `count`'s only, the field is
+ * one of the type the aggregate reads ({@link aggFieldScope}), and a
  * condition (2nd argument) must stay within the view's tables (entry + every
  * join, like `@db.view.filter`) and — for the aggregates that are NULL when
  * no row matches (avg / min / max) — sit on an optional field.
@@ -53,6 +54,8 @@ function validateAggArgs(
       range: args[0].range,
     });
   }
+  const unknown = unknownFieldProblem(token, args[0], doc);
+  if (unknown) errors.push(unknown);
 
   const condition = args[1];
   if (!condition?.queryNode) return errors;
@@ -80,6 +83,29 @@ function validateAggArgs(
     });
   }
   return errors;
+}
+
+/**
+ * An aggregate's field that the type it reads does not declare. A field of a
+ * joined table is one too: it is read through the type of the view field.
+ */
+function unknownFieldProblem(
+  token: Token,
+  field: Token | undefined,
+  doc: AtscriptDoc,
+): TMessages[number] | undefined {
+  const source = field && field.text !== "*" ? aggFieldScope(token, doc) : undefined;
+  if (!field || !source?.unqualifiedTarget) return undefined;
+  const target = source.unqualifiedTarget;
+  const def = doc.unwindType(target)?.def;
+  // (a type that is not an object is not checked here)
+  if (!def || !(isInterface(def) || isStructure(def))) return undefined;
+  if (doc.unwindType(target, field.text.split("."))) return undefined;
+  return {
+    message: `Field '${field.text}' does not exist on '${target}' — an aggregate reads a field of another table through the type of the view field (total: Other.amount)`,
+    severity: 1,
+    range: field.range,
+  };
 }
 
 const CONDITIONAL =
