@@ -26,49 +26,94 @@
   "types": "dist/index.d.mts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.mts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./sync": {
-      "types": "./dist/sync.d.mts",
-      "import": "./dist/sync.mjs",
-      "require": "./dist/sync.cjs"
+      "import": {
+        "types": "./dist/sync.d.mts",
+        "default": "./dist/sync.mjs"
+      },
+      "require": {
+        "types": "./dist/sync.d.cts",
+        "default": "./dist/sync.cjs"
+      }
     },
     "./plugin": {
-      "types": "./dist/plugin.d.mts",
-      "import": "./dist/plugin.mjs",
-      "require": "./dist/plugin.cjs"
+      "import": {
+        "types": "./dist/plugin.d.mts",
+        "default": "./dist/plugin.mjs"
+      },
+      "require": {
+        "types": "./dist/plugin.d.cts",
+        "default": "./dist/plugin.cjs"
+      }
     },
     "./rel": {
-      "types": "./dist/rel.d.mts",
-      "import": "./dist/rel.mjs",
-      "require": "./dist/rel.cjs"
+      "import": {
+        "types": "./dist/rel.d.mts",
+        "default": "./dist/rel.mjs"
+      },
+      "require": {
+        "types": "./dist/rel.d.cts",
+        "default": "./dist/rel.cjs"
+      }
     },
     "./agg": {
-      "types": "./dist/agg.d.mts",
-      "import": "./dist/agg.mjs",
-      "require": "./dist/agg.cjs"
+      "import": {
+        "types": "./dist/agg.d.mts",
+        "default": "./dist/agg.mjs"
+      },
+      "require": {
+        "types": "./dist/agg.d.cts",
+        "default": "./dist/agg.cjs"
+      }
     },
     "./shared": {
-      "types": "./dist/shared.d.mts",
-      "import": "./dist/shared.mjs",
-      "require": "./dist/shared.cjs"
+      "import": {
+        "types": "./dist/shared.d.mts",
+        "default": "./dist/shared.mjs"
+      },
+      "require": {
+        "types": "./dist/shared.d.cts",
+        "default": "./dist/shared.cjs"
+      }
     },
     "./ops": {
-      "types": "./dist/ops.d.mts",
-      "import": "./dist/ops.mjs",
-      "require": "./dist/ops.cjs"
+      "import": {
+        "types": "./dist/ops.d.mts",
+        "default": "./dist/ops.mjs"
+      },
+      "require": {
+        "types": "./dist/ops.d.cts",
+        "default": "./dist/ops.cjs"
+      }
     },
     "./validator": {
-      "types": "./dist/validator.d.mts",
-      "import": "./dist/validator.mjs",
-      "require": "./dist/validator.cjs"
+      "import": {
+        "types": "./dist/validator.d.mts",
+        "default": "./dist/validator.mjs"
+      },
+      "require": {
+        "types": "./dist/validator.d.cts",
+        "default": "./dist/validator.cjs"
+      }
     },
     "./meta": {
-      "types": "./dist/meta.d.mts",
-      "import": "./dist/meta.mjs",
-      "require": "./dist/meta.cjs"
+      "import": {
+        "types": "./dist/meta.d.mts",
+        "default": "./dist/meta.mjs"
+      },
+      "require": {
+        "types": "./dist/meta.d.cts",
+        "default": "./dist/meta.cjs"
+      }
     },
     "./package.json": "./package.json"
   },

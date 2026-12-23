@@ -27,11 +27,11 @@ for (const dir of readdirSync(PACKAGES)) {
   if (!existsSync(manifest)) continue;
   const pkg = JSON.parse(readFileSync(manifest, "utf8")) as {
     name: string;
-    exports: Record<string, string | { import?: string }>;
+    exports: Record<string, string | { import?: { default?: string } }>;
   };
   NAMES.push(pkg.name);
   for (const [subpath, target] of Object.entries(pkg.exports)) {
-    const file = typeof target === "string" ? target : target.import;
+    const file = typeof target === "string" ? target : target.import?.default;
     if (!file?.startsWith("./dist/")) continue;
     const source = join(PACKAGES, dir, "src", basename(file).replace(/\.mjs$/, ".ts"));
     ENTRIES.set(pkg.name + subpath.slice(1), source);

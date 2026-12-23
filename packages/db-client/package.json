@@ -28,14 +28,24 @@
   "types": "dist/index.d.mts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.mts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./validator": {
-      "types": "./dist/validator.d.mts",
-      "import": "./dist/validator.mjs",
-      "require": "./dist/validator.cjs"
+      "import": {
+        "types": "./dist/validator.d.mts",
+        "default": "./dist/validator.mjs"
+      },
+      "require": {
+        "types": "./dist/validator.d.cts",
+        "default": "./dist/validator.cjs"
+      }
     },
     "./package.json": "./package.json"
   },
