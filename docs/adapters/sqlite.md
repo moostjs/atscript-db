@@ -302,7 +302,7 @@ const results = await documents.vectorSearch(queryEmbedding, {
 
 Each row carries `$score` (higher = closer). See [Result fields](/search/vector-search#result-fields).
 
-A `@db.search.filter` field that is a string, a `long` or a boolean is a partition key of the `vec0` table: an equality on it narrows the search itself. Every other condition, one on a `number` filter field (`number.int` too) included, applies to the rows the search found. One search reads at most 4096 rows: a larger `$skip + $limit` is refused with `INVALID_QUERY`.
+A `@db.search.filter` field that is a string, a `long` or a boolean is a partition key of the `vec0` table: an equality on it narrows the search itself. Every other condition, one on a `number` filter field (`number.int` too) or on a string with `@db.column.collate 'nocase'` included, applies to the rows the search found. One search reads at most 4096 rows: a larger `$skip + $limit` is refused with `INVALID_QUERY`.
 
 ::: tip
 `sqlite-vec` is a native module — make sure your build target matches the platform you deploy to.

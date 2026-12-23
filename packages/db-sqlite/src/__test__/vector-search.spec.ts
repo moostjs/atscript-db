@@ -58,6 +58,7 @@ const DIMS_512 = 512;
 let DocumentType: any;
 let ArticleType: any;
 let PointType: any;
+let SwatchType: any;
 let RenamedDocType: any;
 let NoVectorType: any;
 
@@ -72,6 +73,7 @@ dscribe("SqliteAdapter vector search (real sqlite-vec)", () => {
     DocumentType = fixtures.Document;
     ArticleType = fixtures.Article;
     PointType = fixtures.Point;
+    SwatchType = fixtures.Swatch;
     RenamedDocType = fixtures.RenamedDoc;
     NoVectorType = fixtures.NoVector;
   });
@@ -479,6 +481,29 @@ dscribe("SqliteAdapter vector search (real sqlite-vec)", () => {
       expect(ids).toContain("tech-a");
       expect(ids).toContain("tech-b");
       expect(ids).not.toContain("food-a");
+    });
+
+    it("a condition on a collated filter field compares like a plain read", async () => {
+      // protects: vec0 compares a partition key exactly — no push-down for 'nocase'
+      const { driver: drv, table } = makeTable(SwatchType);
+      driver = drv;
+      await table.ensureTable();
+      await table.syncIndexes();
+      await table.insertMany([
+        { id: "1", color: "red", brand: "a", embedding: basis(DIMS_512, 0) },
+        { id: "2", color: "Red", brand: "a", embedding: basis(DIMS_512, 0) },
+        { id: "3", color: "RED", brand: "A", embedding: basis(DIMS_512, 0) },
+        { id: "4", color: "blue", brand: "a", embedding: basis(DIMS_512, 0) },
+      ] as any);
+      for (const [filter, expected] of [
+        [{ color: "red" }, ["1", "2", "3"]],
+        [{ color: "RED", brand: "a" }, ["1", "2"]],
+      ] as const) {
+        const byId = (rows: any[]) => rows.map((r) => String(r.id)).toSorted();
+        expect(byId(await table.findMany({ filter } as any))).toEqual(expected);
+        const query = { filter, controls: { $limit: 10 } } as any;
+        expect(byId(await table.vectorSearch(basis(DIMS_512, 0), query))).toEqual(expected);
+      }
     });
 
     it("residual filter applies after KNN", async () => {

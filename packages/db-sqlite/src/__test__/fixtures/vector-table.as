@@ -29,6 +29,23 @@ export interface Article {
     embedding: number[]
 }
 
+@db.table 'swatches'
+@db.depth.limit 0
+export interface Swatch {
+    @meta.id
+    id: string
+
+    @db.column.collate 'nocase'
+    @db.search.filter "embedding"
+    color: string
+
+    @db.search.filter "embedding"
+    brand: string
+
+    @db.search.vector 512, "cosine"
+    embedding: number[]
+}
+
 @db.table 'points'
 @db.depth.limit 0
 export interface Point {

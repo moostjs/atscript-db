@@ -2391,7 +2391,11 @@ export class SqliteAdapter extends BaseDbAdapter {
       .map((row) => addVectorScore(row, base.metric));
   }
 
-  /** Resolves a vector index (by name or first available) and its partition columns (name → SQL type). */
+  /**
+   * Resolves a vector index (by name or first available) and the partition
+   * columns an equality is pushed down to (name → SQL type). Not a collated
+   * one: vec0 compares exactly, the column by its `@db.column.collate`.
+   */
   private _resolveVectorIndex(indexName?: string): {
     field: string;
     vec: { dimensions: number; similarity: string; indexName: string };
@@ -2417,7 +2421,9 @@ export class SqliteAdapter extends BaseDbAdapter {
     }
     const [field, vec] = entry;
     const partition = new Map(
-      this._vecPartitionColumns(vec.indexName).map((c) => [c.physicalName, c.sqlType]),
+      this._vecPartitionColumns(vec.indexName)
+        .filter((c) => !c.collated)
+        .map((c) => [c.physicalName, c.sqlType]),
     );
     return { field, vec, partition };
   }
@@ -2429,20 +2435,21 @@ export class SqliteAdapter extends BaseDbAdapter {
    */
   private _vecPartitionColumns(
     indexName: string,
-  ): Array<{ physicalName: string; sqlType: string }> {
-    const columns: Array<{ physicalName: string; sqlType: string }> = [];
+  ): Array<{ physicalName: string; sqlType: string; collated: boolean }> {
+    const columns: Array<{ physicalName: string; sqlType: string; collated: boolean }> = [];
     for (const logicalPath of this._vectorPartitionFields.get(indexName) ?? []) {
       const descriptor = this._table.fieldDescriptors.find((f) => f.path === logicalPath);
       if (!descriptor) {
         this._log(
           `[atscript-db-sqlite] vec0 partition field "${logicalPath}" not found for index "${indexName}", defaulting to TEXT`,
         );
-        columns.push({ physicalName: logicalPath, sqlType: "TEXT" });
+        columns.push({ physicalName: logicalPath, sqlType: "TEXT", collated: false });
         continue;
       }
       const sqlType = this.typeMapper(descriptor);
       if (sqlType !== "TEXT" && sqlType !== "INTEGER") continue;
-      columns.push({ physicalName: descriptor.physicalName, sqlType });
+      const collated = descriptor.collate !== undefined && descriptor.collate !== "binary";
+      columns.push({ physicalName: descriptor.physicalName, sqlType, collated });
     }
     return columns;
   }
