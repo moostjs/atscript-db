@@ -1408,6 +1408,17 @@ export class SchemaSync {
     if (init.status !== "create") {
       facts.optionDiff = await this.diffTableOptions(readable, pendingRename);
       const optionDiff = facts.optionDiff;
+      const refusals = await adapter.syncRefusals?.({
+        diff: facts.diff,
+        options: optionDiff,
+        renamedFrom: pendingRename,
+        syncMethod: readable.syncMethod,
+        safe,
+      });
+      if (refusals && refusals.length > 0) {
+        init.status = "error";
+        init.errors = [...(init.errors ?? []), ...refusals];
+      }
       // An error entry issues no DDL (the executor skips its option block and
       // returns before FK sync), so the plan reports no option or FK work on
       // it either — the facts stay for pre-flight.
@@ -2448,8 +2459,8 @@ export class SchemaSync {
       return null;
     }
 
-    const destructiveKeys = adapter.destructiveOptionKeys?.();
-    return computeTableOptionDiff(desired, existing, destructiveKeys);
+    const { changed } = computeTableOptionDiff(desired, existing);
+    return computeTableOptionDiff(desired, existing, adapter.destructiveOptionKeys?.(changed));
   }
 
   // ── Executor deps ──────────────────────────────────────────────────

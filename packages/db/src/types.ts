@@ -1349,6 +1349,20 @@ export interface TTableOptionDiff {
   }>;
 }
 
+/** What schema sync is about to change on a table that exists (`BaseDbAdapter.syncRefusals`). */
+export interface TSyncChanges {
+  /** The column changes; absent when the adapter's columns are not compared. */
+  diff?: TColumnDiff;
+  /** The table-option changes, `destructive` ones marked. */
+  options?: TTableOptionDiff | null;
+  /** The table's current name when this sync renames it. */
+  renamedFrom?: string;
+  /** `@db.sync.method` of the table. */
+  syncMethod?: "drop" | "recreate";
+  /** Safe mode: removed columns stay. */
+  safe: boolean;
+}
+
 // ── Metadata Overrides ───────────────────────────────────────────────────
 
 /**

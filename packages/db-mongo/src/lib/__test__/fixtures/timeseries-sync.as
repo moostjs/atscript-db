@@ -1,0 +1,155 @@
+// One table, `ts_sync`, as its model changes over time
+
+@db.table 'ts_sync'
+export interface TsPlain {
+    @meta.id
+    id: number.int
+    at: number.timestamp
+    sensorId: number.int
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+export interface TsBase {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.mongo.timeseries.expireAfter 18000, 'day'
+export interface TsExpires {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'day'
+export interface TsCoarser {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'second'
+export interface TsFiner {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'second'
+@db.mongo.timeseries.expireAfter 18000, 'day'
+@db.sync.method 'recreate'
+export interface TsFinerCopied {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+export interface TsOtherKey {
+    at: mongo.timeseries.time
+    sensorId: number.int
+    @db.mongo.timeseries.key
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsOtherKeyCopied {
+    at: mongo.timeseries.time
+    sensorId: number.int
+    @db.mongo.timeseries.key
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsFromPlain {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+export interface TsAdded {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    value: number
+    note?: string
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+export interface TsColumns {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    @db.column.renamed 'value'
+    amount: number
+    @db.default '7'
+    rank: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsColumnsCopied {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    @db.column.renamed 'value'
+    amount: number
+    @db.default '7'
+    rank: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'drop'
+export interface TsDropped {
+    at: mongo.timeseries.time
+    sensorId: number.int
+    @db.mongo.timeseries.key
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync2'
+@db.table.renamed 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsRenamed {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    value: number
+}

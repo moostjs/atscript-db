@@ -42,6 +42,7 @@ import type {
   TValueFormatterPair,
   TDbObjectKind,
   TEnsureTableOptions,
+  TSyncChanges,
   TPrimaryKeyChange,
   TSyncIndexesOptions,
   TIndexChange,
@@ -2057,10 +2058,18 @@ export abstract class BaseDbAdapter {
   applyTableOptions?(changes: TTableOptionDiff["changed"]): Promise<void>;
 
   /**
-   * Returns the set of option keys where a value change requires table recreation.
+   * Returns the set of option keys where a value change requires table recreation —
+   * for an option whose direction of change decides, read it from `changed`.
    * Default: empty (all changes are non-destructive).
    */
-  destructiveOptionKeys?(): ReadonlySet<string>;
+  destructiveOptionKeys?(changed: TTableOptionDiff["changed"]): ReadonlySet<string>;
+
+  /**
+   * Why the changes schema sync found cannot be made to this table, one text
+   * each: `plan()` and `run()` report them as the table's errors and issue no
+   * DDL for it. Called for every table that exists. Default: none.
+   */
+  syncRefusals?(changes: TSyncChanges): Promise<string[]>;
 
   /**
    * Checks whether the table/collection already exists in the database.

@@ -38,12 +38,15 @@ import {
   type TSyncColumnResult,
   type TDbCollation,
   type TExistingTableOption,
+  type TSyncChanges,
+  type TTableOptionDiff,
   type TMetadataOverrides,
   type TableMetadata,
   type TDbFieldMeta,
   type TDbIndexField,
   type TFieldOps,
   computeInsights,
+  holdsSeriesTime,
   defaultFulltextIndex,
   containsRelationFilter,
   resolveDesignType,
@@ -141,11 +144,24 @@ import {
   getExistingTableOptionsImpl,
   getObjectKindImpl,
   hasRowsImpl,
+  pathCrossesArray,
   countKeyViolationsImpl,
   DESTRUCTIVE_OPTION_KEYS,
 } from "./mongo-schema-sync";
 import { validateMongoIdPlugin } from "./validate-plugins";
 import { transactionSupport } from "./mongo-transaction-support";
+import {
+  applySeriesOptions,
+  desiredSeriesOptions,
+  ensureSeriesCollection,
+  needsNewSeries,
+  seriesCreateOptions,
+  seriesOptionsOf,
+  seriesSyncRefusals,
+  seriesTimeFormat,
+  type TSeriesHost,
+  type TSeriesOptions,
+} from "./timeseries";
 
 // Public mongo-types surface. `mongoIndexKey`/`INDEX_PREFIX` let raw-`mongodb`-driver
 // consumers resolve the physical index name schema-sync provisions
@@ -279,6 +295,11 @@ export class MongoAdapter extends BaseDbAdapter {
   /** Capped collection options from @db.mongo.capped. */
   protected _cappedOptions?: { size: number; max?: number };
 
+  /** The time series this collection is (`@db.mongo.timeseries`), by document field. */
+  protected _series?: TSeriesOptions;
+  /** This process's check that the series exists, made by its first write ({@link _seriesReady}). */
+  private _seriesCheck?: Promise<void>;
+
   /** Whether the schema explicitly defines _id (via @db.mongo.collection or manual _id field). */
   protected _hasExplicitId = false;
 
@@ -337,7 +358,7 @@ export class MongoAdapter extends BaseDbAdapter {
    * Transaction support is read from the server, not the connection mode: a
    * `directConnection=true` client to a replica-set primary runs real
    * transactions; a standalone `mongod` (or an adapter without a client)
-   * runs `fn` without one.
+   * runs `fn` without one, inside a pass-through scope (`inTransactionScope()`).
    *
    * `opts.isolation`: a MongoDB transaction reads one
    * snapshot, which satisfies `'read committed'` and `'repeatable read'`;
@@ -359,7 +380,7 @@ export class MongoAdapter extends BaseDbAdapter {
           `Isolation '${isolation}' needs a MongoDB transaction — ${reason}`,
         );
       }
-      return fn();
+      return this._runInTransactionContext(undefined, fn);
     };
     if (!this._client) {
       return passThrough("the adapter was created without a MongoClient");
@@ -668,6 +689,10 @@ export class MongoAdapter extends BaseDbAdapter {
    * (`mongo-exact.ts`), at any depth of plain nested objects — reads
    * need no decoding (the core turns either into its text).
    *
+   * Stores the time of a `@db.mongo.timeseries` table as a date
+   * (`timeseries.ts`), and reads it back as epoch milliseconds — through a
+   * view column over it too.
+   *
    * Never a leaf inside a JSON value (an array, a `@db.json` field) or an
    * encrypted one: that value is stored as written, so a filter on the leaf
    * compares what is stored.
@@ -679,6 +704,9 @@ export class MongoAdapter extends BaseDbAdapter {
     const kind = exactKindOf(field.designType);
     if (kind) {
       return exactToStorage(kind, field.path);
+    }
+    if (holdsSeriesTime(field)) {
+      return seriesTimeFormat(field.path);
     }
     if (field.isGeoPoint) {
       return {
@@ -1159,7 +1187,8 @@ export class MongoAdapter extends BaseDbAdapter {
     const effectiveUnique = uniqueFields.filter(
       (f) => meta.primaryKeys.length <= 1 || !meta.primaryKeys.includes(f),
     );
-    effectiveUnique.push("_id");
+    // No index serves the `_id` of a time series: it names no row there.
+    if (!meta.timeSeries) effectiveUnique.push("_id");
     return {
       injectFields: [
         {
@@ -1182,6 +1211,13 @@ export class MongoAdapter extends BaseDbAdapter {
     const meta = this._table.getMetadata();
     for (const field of this._pendingUniqueFields) {
       this._addMongoIndexField("unique", "__pk", meta.documentPath(field));
+    }
+    if (meta.timeSeries) {
+      this._series = seriesOptionsOf(
+        meta.timeSeries,
+        this._table.type.metadata as unknown as ReadonlyMap<string, unknown>,
+        (field) => meta.documentPath(field),
+      );
     }
 
     // Apply deferred search-field mappings now that flatMap is complete and
@@ -1468,6 +1504,10 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   async ensureCollectionExists(): Promise<void> {
+    if (this._series) {
+      await ensureSeriesCollection(this.seriesHost, this.collectionCreateOptions(), "sync");
+      return;
+    }
     const exists = await this.collectionExists();
     if (!exists) {
       this._log("createCollection", this._table.tableName);
@@ -1475,7 +1515,36 @@ export class MongoAdapter extends BaseDbAdapter {
     }
   }
 
-  /** `createCollection` options for this table (`@db.mongo.capped` size/max). */
+  /** This table as the time series functions see it (`timeseries.ts`). */
+  get seriesHost(): TSeriesHost {
+    // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- trigger lazy init (onAfterFlatten)
+    this._table.flatMap;
+    return {
+      db: this.db,
+      tableName: this._table.tableName,
+      series: this._series,
+      log: (...args) => this._log(...args),
+    };
+  }
+
+  /**
+   * Before a write to a time series, once per process: the collection exists
+   * and is this series. MongoDB would otherwise make an ordinary collection of
+   * the first insert.
+   */
+  private _seriesReady(): Promise<void> | undefined {
+    if (!this._series) return undefined;
+    return (this._seriesCheck ??= ensureSeriesCollection(
+      this.seriesHost,
+      this.collectionCreateOptions(),
+      "write",
+    ).catch((error: unknown) => {
+      this._seriesCheck = undefined;
+      throw error;
+    }));
+  }
+
+  /** `createCollection` options for this table (`@db.mongo.capped` size/max, `@db.mongo.timeseries`). */
   collectionCreateOptions(): Record<string, unknown> {
     const opts: Record<string, unknown> = {
       comment: "Created by Atscript Mongo Adapter",
@@ -1487,6 +1556,7 @@ export class MongoAdapter extends BaseDbAdapter {
         opts.max = this._cappedOptions.max;
       }
     }
+    if (this._series) Object.assign(opts, seriesCreateOptions(this._series));
     return opts;
   }
 
@@ -1660,6 +1730,7 @@ export class MongoAdapter extends BaseDbAdapter {
   // ── CRUD implementation ──────────────────────────────────────────────────
 
   async insertOne(data: Record<string, unknown>): Promise<TDbInsertResult> {
+    await this._seriesReady();
     // §4.6 — Mongo has no DDL DEFAULT; the adapter fills in version=0 at insert
     // time when missing so OCC stays consistent with the SQL adapters.
     const versionColumn = this._table.versionColumnPhysical;
@@ -1685,6 +1756,7 @@ export class MongoAdapter extends BaseDbAdapter {
   async insertMany(data: Array<Record<string, unknown>>): Promise<TDbInsertManyResult> {
     // (the driver refuses an empty batch)
     if (data.length === 0) return { insertedCount: 0, insertedIds: [] };
+    await this._seriesReady();
     await this._prepareInsertBatch(data);
 
     this._log("insertMany", `${data.length} docs`);
@@ -2036,6 +2108,7 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   async deleteMany(filter: FilterExpr): Promise<TDbDeleteResult> {
+    await this._seriesReady();
     let deletedCount = 0;
     await this._forEachMatching(filter, async (mongoFilter) => {
       this._log("deleteMany", mongoFilter);
@@ -2051,6 +2124,7 @@ export class MongoAdapter extends BaseDbAdapter {
 
   clearCollectionCache(): void {
     this._collection = undefined;
+    this._seriesCheck = undefined;
   }
 
   async tableExists(): Promise<boolean> {
@@ -2108,13 +2182,25 @@ export class MongoAdapter extends BaseDbAdapter {
     return dropTableByNameImpl(this as any as TMongoSchemaSyncHost, tableName);
   }
   override getDesiredTableOptions(): TExistingTableOption[] {
-    return getDesiredTableOptionsImpl(this._cappedOptions);
+    return this._series
+      ? desiredSeriesOptions(this._series)
+      : getDesiredTableOptionsImpl(this._cappedOptions);
   }
   override async getExistingTableOptions(tableName?: string): Promise<TExistingTableOption[]> {
     return getExistingTableOptionsImpl(this as any as TMongoSchemaSyncHost, tableName);
   }
-  override destructiveOptionKeys(): ReadonlySet<string> {
-    return DESTRUCTIVE_OPTION_KEYS;
+  override destructiveOptionKeys(changed: TTableOptionDiff["changed"]): ReadonlySet<string> {
+    return this._series
+      ? new Set(changed.filter(needsNewSeries).map((c) => c.key))
+      : DESTRUCTIVE_OPTION_KEYS;
+  }
+  override async applyTableOptions(changes: TTableOptionDiff["changed"]): Promise<void> {
+    if (this._series) await applySeriesOptions(this.seriesHost, changes);
+  }
+  override async syncRefusals(changes: TSyncChanges): Promise<string[]> {
+    return seriesSyncRefusals(this.seriesHost, changes, (path) =>
+      pathCrossesArray(this._table.flatMap, path),
+    );
   }
 
   /**

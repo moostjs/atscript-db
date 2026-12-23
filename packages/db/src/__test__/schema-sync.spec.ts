@@ -1407,6 +1407,65 @@ describe("SchemaSync — table rename with table options", () => {
   });
 });
 
+// ── Changes an adapter refuses ──────────────────────────────────────────
+
+/** Drops for a smaller `capped` only, and refuses what `refused` says. */
+class RefusingAdapter extends RenamingOptionsAdapter {
+  static refused: string[] = [];
+  static asked: unknown[] = [];
+
+  override destructiveOptionKeys(
+    changed: Array<{ key: string; oldValue: string; newValue: string }> = [],
+  ): ReadonlySet<string> {
+    return new Set(changed.filter((c) => +c.newValue < +c.oldValue).map((c) => c.key));
+  }
+  override async syncRefusals(changes: object): Promise<string[]> {
+    RefusingAdapter.asked.push(changes);
+    return RefusingAdapter.refused;
+  }
+}
+
+describe("SchemaSync — syncRefusals", () => {
+  function setup(live: string, refused: string[]): SchemaSync {
+    sharedOptions = new Map([["old_users", [{ key: "capped", value: live }]]]);
+    RefusingAdapter.refused = refused;
+    RefusingAdapter.asked = [];
+    const space = createSpaceOf(() => new RefusingAdapter());
+    sharedTables.set("__atscript_control", [
+      { _id: "synced_tables", value: JSON.stringify([{ name: "old_users", isView: false }]) },
+    ]);
+    const adapter = space.get(RenamedTable).dbAdapter as RefusingAdapter;
+    adapter.setExistingColumnsForTable("old_users", oldUsersColumns());
+    sharedTables.set("old_users", []);
+    return new SchemaSync(space);
+  }
+
+  it("makes them the table's errors in the plan and the run, and issues no DDL", async () => {
+    const sync = setup("1000", ["cannot be done"]);
+    const planned = (await sync.plan([RenamedTable], { force: true })).entries[0]!;
+    expect([planned.status, planned.errors]).toEqual(["error", ["cannot be done"]]);
+    sharedDdl = [];
+    const result = await sync.run([RenamedTable], { force: true, onError: "silent" });
+    const entry = result.entries.find((e) => e.name === "app_users")!;
+    expect([entry.status, entry.errors]).toEqual(["error", ["cannot be done"]]);
+    expect(entry.pending).toBe(true);
+    expect(sharedDdl.filter((ddl) => ddl.includes("app_users"))).toEqual([]);
+    expect(RefusingAdapter.asked[0]).toMatchObject({
+      options: { changed: [{ key: "capped", oldValue: "1000", newValue: "2000" }] },
+      renamedFrom: "old_users",
+      safe: false,
+    });
+  });
+
+  it.each([
+    ["1000", false],
+    ["3000", true],
+  ])("lets the direction of an option change decide: %s → 2000", async (live, destructive) => {
+    const planned = (await setup(live, []).plan([RenamedTable], { force: true })).entries[0]!;
+    expect(planned.optionChanges[0]).toMatchObject({ destructive });
+  });
+});
+
 // ── View rename ─────────────────────────────────────────────────────────
 
 describe("SchemaSync — view rename", () => {

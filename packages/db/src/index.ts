@@ -282,6 +282,7 @@ export type {
   TReferencingForeignKey,
   TDbObjectKind,
   TEnsureTableOptions,
+  TSyncChanges,
   TSyncIndexesOptions,
   TIndexChange,
   TForeignKeyChange,
