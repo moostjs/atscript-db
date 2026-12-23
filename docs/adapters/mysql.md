@@ -352,7 +352,7 @@ What a `@db.search.vector` field does on each server:
 
 | Server                 | Column (schema sync)                                      | Writing a vector | `vectorSearch()`                                    |
 | ---------------------- | --------------------------------------------------------- | ---------------- | --------------------------------------------------- |
-| MySQL 8.x              | `JSON`                                                    | Works            | Throws `Vector search requires MySQL 9.0+`          |
+| MySQL 8.x              | `JSON`                                                    | Works            | Refused (400): `Vector search requires MySQL 9.0+`  |
 | MariaDB 10.x to 11.6   | `VECTOR(N)` — fails: these versions have no `VECTOR` type | —                | —                                                   |
 | MySQL 9.0 and later    | `VECTOR(N)`                                               | Does not work    | Fails: MySQL has no `VEC_DISTANCE_*` functions      |
 | MariaDB 11.7 and later | `VECTOR(N)`                                               | Does not work    | Fails: MariaDB has no `STRING_TO_VECTOR()` function |
@@ -538,7 +538,7 @@ which MySQL materializes first. The rewrite needs a primary key; a table without
 
 ## Refused values {#refused-values}
 
-A value of the request that MySQL refuses is `DbError("INVALID_QUERY")` (HTTP 400) with MySQL's message, on reads and writes alike: a number outside its column's range (errno 1264, 1690), text longer than its column (1406) and a `$regex` pattern MySQL cannot compile.
+A value of the request that MySQL refuses is `DbError("INVALID_QUERY")` (HTTP 400) with MySQL's message, on reads and writes alike: a number outside its column's range (errno 1264, 1690), text longer than its column (1406), a time a `TIMESTAMP` / `DATETIME` column cannot hold (1292, 1525: `TIMESTAMP` ends in 2038) and a `$regex` pattern MySQL cannot compile. `$inc` and `$mul` on such a date column are refused the same way: set the new time instead.
 
 ## Conflict-ignoring inserts {#insert-ignore}
 

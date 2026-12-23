@@ -74,6 +74,25 @@ describe.skipIf(!reachable)("[mysql live] values the server judges", () => {
     );
   });
 
+  it("a time its column cannot hold", async () => {
+    const refused = invalid(/^Invalid date or time: ./);
+    const at = Date.UTC(2026, 0, 2, 3, 4, 5);
+    await items().updateOne({ id: 1, seenAt: at });
+    // no calendar date at all; past the end of TIMESTAMP (2038)
+    for (const seenAt of [2 ** 53, Date.UTC(2100, 0, 1)]) {
+      await expect(items().updateOne({ id: 1, seenAt })).rejects.toMatchObject(refused);
+      await expect(items().insertOne({ id: 9, seenAt })).rejects.toMatchObject(refused);
+    }
+    await expect(items().findMany({ filter: { seenAt: { $lt: 2 ** 53 } } })).rejects.toMatchObject(
+      refused,
+    );
+    // a date column is no number to add to
+    await expect(items().updateOne({ id: 1, seenAt: { $inc: 2 } })).rejects.toMatchObject(refused);
+    // a comparison past 2038 is an ordinary one
+    expect(await items().count({ filter: { seenAt: { $lt: Date.UTC(2100, 0, 1) } } })).toBe(1);
+    expect(await items().findById(1)).toMatchObject({ seenAt: at });
+  });
+
   it("$limit: 0 is no rows; the count next to it is the full one", async () => {
     const none = { $limit: 0 };
     const grouped = (controls: object) =>

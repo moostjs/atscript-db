@@ -27,6 +27,9 @@ export interface VeItem {
 
     ratio?: decimal
 
+    @db.mysql.type "TIMESTAMP"
+    seenAt?: number.timestamp
+
     @db.rel.FK
     teamId?: VeTeam.id
 }

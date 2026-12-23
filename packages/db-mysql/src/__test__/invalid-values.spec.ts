@@ -96,6 +96,14 @@ describe("[mysql] a value the server refuses is INVALID_QUERY", () => {
       driverError(1690, "ER_DATA_OUT_OF_RANGE", "BIGINT value is out of range"),
       "Numeric value out of range",
     ],
+    [
+      driverError(1292, "ER_TRUNCATED_WRONG_VALUE", "Incorrect datetime value: 'x' for column 'a'"),
+      "Invalid date or time: Incorrect datetime value: 'x' for column 'a'",
+    ],
+    [
+      driverError(1525, "ER_WRONG_VALUE", "Incorrect TIMESTAMP value: 'x'"),
+      "Invalid date or time: Incorrect TIMESTAMP value: 'x'",
+    ],
   ])("a write of a value its column cannot hold: %s", async (error, message) => {
     const { table } = await failing(items.CeItem, error);
     await expect(table.updateMany({ code: "a" }, { code: "b" })).rejects.toMatchObject({
@@ -137,7 +145,10 @@ describe("[mysql] isVectorSearchable", () => {
     const table = new AtscriptDbTable(docs.SsDoc as never, new MysqlAdapter(driver)) as any;
     void table.fieldDescriptors;
     expect(table.isVectorSearchable()).toBe(true);
-    await expect(table.vectorSearch(VEC, {})).rejects.toThrow("requires MySQL 9.0+");
+    await expect(table.vectorSearch(VEC, {})).rejects.toMatchObject({
+      code: "NOT_SUPPORTED",
+      errors: [{ path: "$vector", message: "Vector search requires MySQL 9.0+" }],
+    });
     expect(table.isVectorSearchable()).toBe(false);
   });
 });

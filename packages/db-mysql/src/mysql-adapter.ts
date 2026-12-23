@@ -3481,6 +3481,13 @@ export class MysqlAdapter extends BaseDbAdapter {
     return this._supportsVector;
   }
 
+  private async _requireVectorSupport(): Promise<void> {
+    if (await this._detectVectorSupport()) return;
+    throw new DbError("NOT_SUPPORTED", [
+      { path: "$vector", message: "Vector search requires MySQL 9.0+" },
+    ]);
+  }
+
   /** (True until the server's support is known: a process that only reads asks at its first search.) */
   override isVectorSearchable(): boolean {
     return this._supportsVector !== false && this._vectorFields.size > 0;
@@ -3492,10 +3499,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     indexName?: string,
   ): Promise<Array<Record<string, unknown>>> {
     const ctx = this._prepareVectorSearch(vector, query, indexName);
-    await this._detectVectorSupport();
-    if (!this._supportsVector) {
-      throw new Error("Vector search requires MySQL 9.0+");
-    }
+    await this._requireVectorSupport();
     const { sql, params } = this._buildVectorSearchQuery(ctx);
     this._log(sql, params);
     const rows = await this._wrapConstraintError(() => this._exec().all(sql, params));
@@ -3509,10 +3513,7 @@ export class MysqlAdapter extends BaseDbAdapter {
   ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
     // One context (field, filter, threshold) for both statements.
     const ctx = this._prepareVectorSearch(vector, query, indexName);
-    await this._detectVectorSupport();
-    if (!this._supportsVector) {
-      throw new Error("Vector search requires MySQL 9.0+");
-    }
+    await this._requireVectorSupport();
     const { sql, params } = this._buildVectorSearchQuery(ctx);
     const { sql: countSql, params: countParams } = this._buildVectorSearchCountQuery(ctx);
     this._log(sql, params);

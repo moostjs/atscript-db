@@ -514,7 +514,11 @@ export const mysqlDialect: SqlDialect = {
         ? "Value too long"
         : typeof err?.code === "string" && err.code.startsWith("ER_REGEXP")
           ? "Invalid pattern ($regex)"
-          : undefined;
+          : // 1292 a write, 1525 a comparison: a time a TIMESTAMP / DATETIME cannot hold
+            (err?.errno === 1292 || err?.errno === 1525) &&
+              /^Incorrect (?:datetime|timestamp|date) value/i.test(err.sqlMessage ?? "")
+            ? "Invalid date or time"
+            : undefined;
     return invalid === undefined
       ? undefined
       : new DbError("INVALID_QUERY", [
