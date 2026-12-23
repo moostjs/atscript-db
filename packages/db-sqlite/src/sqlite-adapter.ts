@@ -26,6 +26,7 @@ import { resolveAggregateSearch, resolveAlias } from "@atscript/db/agg";
 import type {
   AtscriptDbView,
   TDbObjectKind,
+  TDbConstraintHint,
   TEnsureTableOptions,
   TFieldOps,
   TReferencingForeignKey,
@@ -84,6 +85,7 @@ import {
   fillReplacePayload,
   geoWindowFromControls,
   InsertSqlCache,
+  numericOutOfRangeError,
   renameGeoDistance,
   replaceColumnsFor,
   SEARCH_SOURCE_ALIAS,
@@ -803,9 +805,12 @@ export class SqliteAdapter extends BaseDbAdapter {
       if (error instanceof Error) {
         if (error.message.includes("FOREIGN KEY constraint failed")) {
           // SQLite never names the failing key: probe the written row's keys.
-          const columns = row ? this._probeFkViolation(row) : undefined;
-          throw constraintViolation("FK_VIOLATION", columns ? { columns } : {}, error.message);
+          const hint = row ? this._probeFkViolation(row) : {};
+          throw constraintViolation("FK_VIOLATION", hint, error.message);
         }
+        // A key of the INTEGER PRIMARY KEY that is no 64-bit integer (any other
+        // INTEGER column stores such a number as REAL).
+        if (error.message.includes("datatype mismatch")) throw numericOutOfRangeError();
         // `UNIQUE constraint failed: t.a, t.b` — every column of the key.
         const unique = error.message.match(/UNIQUE constraint failed:\s*(.+)$/);
         if (unique) {
@@ -821,25 +826,35 @@ export class SqliteAdapter extends BaseDbAdapter {
   }
 
   /**
-   * The physical columns of the first foreign key whose (non-null) value in
-   * `row` names no target row — what SQLite's `FOREIGN KEY constraint
-   * failed` leaves out. Runs only on that error path.
+   * What SQLite's `FOREIGN KEY constraint failed` leaves out: the physical
+   * columns of the first foreign key whose (non-null) value in `row` names no
+   * target row, or, when every key of `row` has its target, `restrict` — other
+   * rows reference the one written. Empty when that cannot be told. Runs only
+   * on that error path.
    */
-  private _probeFkViolation(row: Record<string, unknown>): string[] | undefined {
+  private _probeFkViolation(row: Record<string, unknown>): TDbConstraintHint {
+    let restrict = true;
     for (const fk of this._table.foreignKeys.values()) {
       const columns = fk.physicalFields ?? fk.fields;
       const values = columns.map((c) => row[c]);
-      if (values.some((v) => v === null || v === undefined)) continue;
+      if (values.some((v) => v === null || v === undefined)) {
+        // a composite key changed in part: the other part is not in `row`
+        if (values.some((v) => v !== null && v !== undefined)) {
+          restrict &&= !values.includes(undefined);
+        }
+        continue;
+      }
       const targets = fk.physicalTargetFields ?? fk.targetFields;
       const where = targets.map((c) => `"${esc(c)}" = ?`).join(" AND ");
       const sql = `SELECT 1 AS hit FROM "${esc(fk.targetTable)}" WHERE ${where} LIMIT 1`;
       try {
-        if (!this.driver.get(sql, values)) return [...columns];
+        if (!this.driver.get(sql, values)) return { columns: [...columns] };
       } catch {
         // A probe failure leaves the error unattributed.
+        restrict = false;
       }
     }
-    return undefined;
+    return restrict ? { restrict } : {};
   }
 
   // ── CRUD: Insert ───────────────────────────────────────────────────────────

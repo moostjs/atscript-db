@@ -35,3 +35,67 @@ export interface CeItem {
     @db.rel.FK
     ownerId?: CePerson.id
 }
+
+@db.table 'ce_clients'
+export interface CeClient {
+    @meta.id
+    id: number.int
+
+    @db.index.unique 'ce_client_code'
+    code: string
+}
+
+@db.table 'ce_orders'
+export interface CeOrder {
+    @meta.id
+    id: number.int
+
+    @db.rel.FK
+    clientId: CeClient.id
+
+    @db.rel.FK
+    ownerId?: CePerson.id
+
+    @db.rel.to
+    client?: CeClient
+}
+
+@db.table 'ce_notes'
+export interface CeNote {
+    @meta.id
+    id: number.int
+
+    @db.rel.FK
+    clientCode: CeClient.code
+}
+
+@db.table 'ce_tokens'
+export interface CeToken {
+    @meta.id
+    @db.default.uuid
+    id: string
+
+    @db.index.unique 'ce_token_name'
+    name: string
+}
+
+@db.table 'ce_settings'
+export interface CeSettings {
+    @meta.id
+    @db.default 1
+    id: number.int
+
+    theme: string
+}
+
+@db.table 'ce_token_uses'
+export interface CeTokenUse {
+    @meta.id
+    id: number.int
+
+    @db.rel.FK
+    tokenName: CeToken.name
+
+    @db.rel.to
+    token?: CeToken
+}

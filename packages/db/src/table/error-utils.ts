@@ -76,7 +76,7 @@ function normalizeWriteError(meta: TableMetadata, tableName: string, error: unkn
   const raw = rawText(error);
   // An update of a key other rows still reference (PG 23503 / MySQL 1451 on
   // an UPDATE): this row is the referenced one — a RESTRICT, not a missing target.
-  if (error.code === "FK_VIOLATION" && error.hint?.referencedBy) {
+  if (error.code === "FK_VIOLATION" && (error.hint?.referencedBy || error.hint?.restrict)) {
     return new DbError("FK_VIOLATION", [
       fkRestrictEntry(tableName, {
         op: "update",

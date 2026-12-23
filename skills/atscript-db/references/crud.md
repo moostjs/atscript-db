@@ -287,11 +287,11 @@ try {
 
 Constraint violations — one entry PER FIELD of the violated constraint; match on `entry.code`, never on message text (engine text is in `details`, never sent over HTTP):
 
-| Entry `code`  | `DbError.code` | `params`                                                        | Notes                                   |
-| ------------- | -------------- | --------------------------------------------------------------- | --------------------------------------- |
-| `UNIQUE`      | `CONFLICT`     | `{ index, fields }` — `index` = declared name or `"primaryKey"` | compound key → one entry per field      |
-| `FK_MISSING`  | `FK_VIOLATION` | `{ fields, target }` (+ `ambiguous: true`)                      | only the failing key (SQLite probes it) |
-| `FK_RESTRICT` | `CONFLICT`     | `{ table, referencedBy?, fields? }`                             | blocked delete; `path` = table name     |
+| Entry `code`  | `DbError.code`             | `params`                                                        | Notes                                                                                           |
+| ------------- | -------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `UNIQUE`      | `CONFLICT`                 | `{ index, fields }` — `index` = declared name or `"primaryKey"` | compound key → one entry per field                                                              |
+| `FK_MISSING`  | `FK_VIOLATION`             | `{ fields, target }` (+ `ambiguous: true`)                      | only the failing key (SQLite probes it)                                                         |
+| `FK_RESTRICT` | `CONFLICT`, `FK_VIOLATION` | `{ table, referencedBy?, fields? }`                             | blocked delete (`CONFLICT`) or change of a referenced key (`FK_VIOLATION`); `path` = table name |
 
 Custom adapters: throw `constraintViolation(code, { columns?, name?, referencedBy?, primaryKey? }, rawText)` (from `@atscript/db`, physical names) and let the table layer normalize.
 

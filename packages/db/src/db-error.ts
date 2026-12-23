@@ -174,7 +174,8 @@ const RETRYABLE_CODES: ReadonlySet<DbErrorCode> = new Set<DbErrorCode>([
  * - `FK_MISSING` — a foreign key names a row that does not exist; params
  *   `{ fields, target }` (+ `ambiguous: true` when the engine could not tell
  *   which foreign key failed and every one is listed);
- * - `FK_RESTRICT` — a delete is blocked by referencing rows; params
+ * - `FK_RESTRICT` — a delete, or a change of a referenced key, is blocked by
+ *   referencing rows; params
  *   `{ table, referencedBy? }`.
  *
  * Query-path rejections (`INVALID_QUERY`) code their entry
@@ -223,6 +224,8 @@ export interface TDbConstraintHint {
   name?: string;
   /** On a blocked delete: the table holding the referencing rows. */
   referencedBy?: string;
+  /** Rows elsewhere still reference this one; the engine does not say where ({@link referencedBy} names it). */
+  restrict?: boolean;
   /** The violation is the primary key's. */
   primaryKey?: boolean;
 }

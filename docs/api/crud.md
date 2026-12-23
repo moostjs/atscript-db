@@ -731,11 +731,11 @@ Each error includes an `errors` array with `{ path, message }` entries for detai
 
 A unique or foreign-key violation — whether the engine or the core reports it — has one entry per field of the violated constraint, each with a `code` and `params` for translating it. Match on the code, not on the message text; the engine's own text is kept in the entry's `details` for logs (moost-db never sends it to clients).
 
-| Entry `code`  | Error `code`   | `params`                                                                                    | When                                                                                         |
-| ------------- | -------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `UNIQUE`      | `CONFLICT`     | `{ index, fields }` (`index`: the declared unique-index name, or `"primaryKey"`)            | A unique key or the primary key already holds the value — compound keys: one entry per field |
-| `FK_MISSING`  | `FK_VIOLATION` | `{ fields, target }` (+ `ambiguous: true` when the adapter could not tell which key failed) | A foreign key names a row that does not exist — only the failing key's fields                |
-| `FK_RESTRICT` | `CONFLICT`     | `{ table, referencedBy?, fields? }`                                                         | A delete is blocked by referencing rows (`path` is the table name)                           |
+| Entry `code`  | Error `code`               | `params`                                                                                    | When                                                                                                                                        |
+| ------------- | -------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UNIQUE`      | `CONFLICT`                 | `{ index, fields }` (`index`: the declared unique-index name, or `"primaryKey"`)            | A unique key or the primary key already holds the value — compound keys: one entry per field                                                |
+| `FK_MISSING`  | `FK_VIOLATION`             | `{ fields, target }` (+ `ambiguous: true` when the adapter could not tell which key failed) | A foreign key names a row that does not exist — only the failing key's fields                                                               |
+| `FK_RESTRICT` | `CONFLICT`, `FK_VIOLATION` | `{ table, referencedBy?, fields? }`                                                         | A delete (`CONFLICT`), or a change of a key that other rows reference (`FK_VIOLATION`), is blocked by those rows (`path` is the table name) |
 
 ```typescript
 catch (err) {
