@@ -69,8 +69,11 @@ describe.skipIf(!reachable)("[mysql live] onConflict: ignore row locks", () => {
 
   /**
    * Two transactions ignore-insert the stored row 1 (plus a new row each),
-   * meet, then both update row 1.
+   * meet, then both update row 1. The new rows were never stored before: an
+   * insert over a deleted key that InnoDB has not purged yet locks the gap
+   * next to it, so one transaction would wait for the other, which waits here.
    */
+  let nextId = 100;
   async function overlapThenUpdate(
     insert: (rows: Array<Record<string, unknown>>) => Promise<unknown>,
   ): Promise<PromiseSettledResult<void>[]> {
@@ -81,7 +84,7 @@ describe.skipIf(!reachable)("[mysql live] onConflict: ignore row locks", () => {
         await meet();
         await items().updateOne({ id: 1, qty: newId });
       });
-    return Promise.allSettled([run(2), run(3)]);
+    return Promise.allSettled([run(nextId++), run(nextId++)]);
   }
 
   it("engine behaviour: the optimistic INSERT path (pre-0.1.153 in a caller's transaction) deadlocks — as a retryable DEADLOCK", async () => {
@@ -107,8 +110,8 @@ describe.skipIf(!reachable)("[mysql live] onConflict: ignore row locks", () => {
       filter: {},
       controls: { $sort: { id: 1 } },
     })) as any[];
-    expect(stored.map((r) => r.id)).toEqual([1, 2, 3]);
-    expect([2, 3]).toContain(stored[0].qty);
+    expect(stored.map((r) => r.id)).toEqual([1, nextId - 2, nextId - 1]);
+    expect([nextId - 2, nextId - 1]).toContain(stored[0].qty);
   });
 
   it("A: the conflicting row is not locked — a concurrent transaction updates it without waiting", async () => {
