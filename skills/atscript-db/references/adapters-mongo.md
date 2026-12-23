@@ -111,11 +111,11 @@ export interface Reading {
 
 - **Allowed:** `insertOne`, `insertMany` (no transaction, not atomic), every read, `deleteMany(filter)`. **Everything else → `DbError("INSERT_ONLY")`** (400) on EVERY adapter: update / replace / bulk / `touchMany`, `deleteOne`, inserts with `onConflict: "ignore"` / `returning` / `check`, nested writes of its rows, any write in `withTransaction`.
 - **No primary key:** no `@meta.id` / `@db.mongo.collection`, unique / fulltext / geo / vector / search index, version column, cascading `@db.rel.onDelete` (compile errors). No tie-break in paging: sort by fields that are unique together.
-- **Time = epoch ms** everywhere in the API. `sum` / `avg` of it → `INVALID_QUERY`.
+- **Time = epoch ms** everywhere in the API (whole, within ±8.64e15, else `INVALID_QUERY`). `sum` / `avg` of it → `INVALID_QUERY`.
 - **Key:** what you read by, with many rows each. A per-row-unique key makes the collection many times larger (compile warning).
-- **HTTP:** `/meta` `crud` has `insert` only; PATCH / PUT / DELETE → 400 `INSERT_ONLY`. An overridden `checkWrite` makes inserts fail; use `guardWrite`.
+- **HTTP:** `/meta` `crud` has `insert` only; PATCH / PUT / DELETE → 400 `INSERT_ONLY`. An overridden `checkWrite` makes inserts fail: check `ctx.rows` in `guardWrite` (runs OUTSIDE a transaction for a series — its own writes stay if the insert fails) and answer `false` from `usesCheckWrite()` when `this.table.timeSeries`.
 - **Creation:** by schema sync, else by the first write of the process. An ordinary collection under the name → error, never a fallback.
-- **Sync:** `expireAfter` and a coarser step in place; a finer step, another time / key, an ordinary table becoming a series, renamed / removed / defaulted fields → error unless `@db.sync.method` (`'recreate'` copies the rows via `<name>__recreate`; stop writers meanwhile). Renaming a series → always an error.
+- **Sync:** `expireAfter` and a coarser step in place; a finer step, another time / key, an ordinary table becoming a series, renamed / removed / defaulted fields → error unless `@db.sync.method` (`'recreate'` copies the rows via `<name>__recreate`; STOP all writers first — acknowledged rows can be lost). Interrupted: run sync again; it finishes when only `<name>__recreate` is left. Both exist → error in plan and run saying whether the table has every row of the copy (drop `<name>__recreate`, rerun) or not (copy the missing rows by hand first). Renaming a series → always an error.
 - **Rewriting a window:** `deleteMany({ day })`, then `insertMany` in batches, compare counts and totals, on failure repeat. One run at a time: duplicates raise no error.
 - Store calendar days as UTC midnight and bucket them in UTC.
 

@@ -44,7 +44,7 @@ Keep an ordinary table when rows still change, when a row must be found by an id
 
 `step` sets MongoDB's `granularity`; its own names `'seconds'`, `'minutes'` and `'hours'` are accepted too, and both `'hour'` and `'day'` mean `hours`.
 
-The time is **epoch milliseconds** in your code, in filters and over HTTP, like every `number.timestamp`. Only the stored value is a date. A filter value that is no whole millisecond is refused with `INVALID_QUERY`.
+The time is **epoch milliseconds** in your code, in filters and over HTTP, like every `number.timestamp`. Only the stored value is a date. A value that is no whole millisecond, or lies outside ±8.64e15 (the range of a JavaScript date), is refused with `INVALID_QUERY`, in a filter and in a row.
 
 `mongo.timeseries.time` is a `number.timestamp` that carries the mark `@db.mongo.timeseries.time`; you can also write the mark yourself on a `number.timestamp` field. A field declared by reference (`at: Reading.at`) inherits it, and it counts only in a table that is a time series itself.
 
@@ -82,9 +82,11 @@ Without a primary key, sorting adds no last sort column. To page through rows, s
 
 ### Over HTTP {#http}
 
-An [`AsDbController`](/http/crud) over the table serves the reads and `POST`. `/meta` lists `insert` and no `update`, `replace` or `remove`; `PATCH`, `PUT` and `DELETE` answer 400 with the code `INSERT_ONLY`. To let a client delete a window of rows, add your own route that calls `deleteMany`.
+An [`AsDbController`](/http/crud) over the table serves the reads and `POST`. `/meta` lists `insert` and no `one`, `update`, `replace` or `remove`; `PATCH`, `PUT` and `DELETE` answer 400 with the code `INSERT_ONLY`. To let a client delete a window of rows, add your own route that calls `deleteMany`.
 
-A controller that overrides `checkWrite` cannot insert into a time series: the check reads the written rows back by their primary key. Validate in `guardWrite` instead.
+A controller that overrides [`checkWrite`](/http/customization#checkwrite) cannot insert into a time series: the check reads the written rows back by their primary key. Check the submitted rows in `guardWrite` instead. A base class that overrides `checkWrite` for every table can leave it out for a series with [`usesCheckWrite`](/http/customization#usescheckwrite).
+
+The guard of a series runs before the insert and **outside any transaction**: what the guard itself writes to other tables stays when the insert fails.
 
 ## The collection {#collection}
 
@@ -99,7 +101,20 @@ Schema sync changes a series like this:
 | A finer step, another time or key, an ordinary table that becomes a series, a renamed or removed field, a new field with a default | Needs a new collection: an error, unless the table has `@db.sync.method` |
 | Renaming the table, a series that becomes an ordinary table                                                                        | Always an error. Declare a new table and copy the rows                   |
 
-With `@db.sync.method 'recreate'` the rows are copied on the server into `<name>__recreate`, then into the new collection. The old one is dropped only when the first copy is complete, so a failed copy changes nothing. A run that stops later is finished by the next one. Both copies need free disk space, and nothing may write to the table while they run. With `@db.sync.method 'drop'` a changed option starts an empty collection.
+With `@db.sync.method 'recreate'` the rows are copied on the server into `<name>__recreate`, then into the new collection. The old one is dropped only when the first copy is complete, so a failed copy changes nothing. Both copies need free disk space. With `@db.sync.method 'drop'` a changed option starts an empty collection.
+
+::: danger Stop every writer first
+Stop all processes that write to the table before such a sync, and start them again after it. A row that is inserted while the rows are copied can be lost although the insert succeeded, or leave the rows split between the table and `<name>__recreate`.
+:::
+
+#### A run that was interrupted {#interrupted-recreate}
+
+Run schema sync again. If only `<name>__recreate` is left, the run finishes the work. If both collections exist, the plan and the run report an error and change nothing, because only you can tell whether rows were written in between:
+
+| The error says                            | What to do                                                                                                                                                         |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `<name>` has every row of the copy        | Drop `<name>__recreate` and run sync again. The table is either still the old one, which is then copied again, or already complete                                 |
+| Some rows of the copy are not in `<name>` | Rows were written during the recreate, or expired in the table since. Copy the missing rows into `<name>` by hand, then drop `<name>__recreate` and run sync again |
 
 The index that MongoDB creates on the key and the time stays as it is.
 
