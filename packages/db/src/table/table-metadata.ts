@@ -618,6 +618,15 @@ export class TableMetadata {
     return leaves;
   }
 
+  /** Whether `path` names a field of a list's elements: one value per element, not one per row. */
+  insideArray(path: string): boolean {
+    for (let dot = path.indexOf("."); dot !== -1; dot = path.indexOf(".", dot + 1)) {
+      const parent = this.flatMap.get(path.slice(0, dot));
+      if (parent && resolveDesignType(parent) === "array") return true;
+    }
+    return false;
+  }
+
   /**
    * What an exclusion `$select` naming `path` leaves out: `path` itself, but
    * for a path inside a value read whole — an array, a column holding JSON

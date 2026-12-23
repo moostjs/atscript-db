@@ -92,7 +92,7 @@ SQLite and PostgreSQL compute excerpts for the returned rows only. MongoDB Atlas
 | A read that is not a text search: no `$search`, `findMany()`, `count()`, a vector or geo search | `INVALID_QUERY`, path `$snippet`                                                       |
 | With `$groupBy`, an aggregate `$select` or `$count`                                             | `INVALID_QUERY` (an aggregate `/query` answers `Unknown aggregate control "$snippet"`) |
 | A value that is not `"field"` / `"field:size"`, or a size outside 1–64                          | `INVALID_QUERY`, path `$snippet`                                                       |
-| A field that is not a text member of the index searched                                         | `INVALID_QUERY`, path `$snippet`                                                       |
+| A field that is not a text member of the index searched, or is inside a list of objects         | `INVALID_QUERY`, path `$snippet`                                                       |
 | A field the table does not have, or that the caller cannot see                                  | `UNKNOWN_FIELD`: the same answer for both                                              |
 | A `@db.writeOnly` field (HTTP)                                                                  | `FIELD_WRITE_ONLY`, `{ field, op: "snippet" }`                                         |
 | An engine without a highlighter (see [Engines](#engines))                                       | `NOT_SUPPORTED`, path `$snippet`                                                       |

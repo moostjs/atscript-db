@@ -2374,7 +2374,8 @@ export class AtscriptDbReadable<
    * `"field:size"`), a read of rows (no `$groupBy`, aggregate `$select` or
    * `$count`), the index searched and the adapter's support for it
    * (`NOT_SUPPORTED`), then the field — a path a `$select` may name, and a
-   * text (string) member of that index that is not `@db.encrypted`.
+   * text (string) member of that index that is not `@db.encrypted`, with one
+   * value per row (not a field of a list's elements).
    */
   private _resolveSnippet(
     raw: unknown,
@@ -2408,6 +2409,7 @@ export class AtscriptDbReadable<
       !fd ||
       !member ||
       resolveDesignType(fd.type) !== "string" ||
+      this._meta.insideArray(field) ||
       selfOrAncestor(field, this._meta.encryptedFields) !== undefined
     ) {
       throw invalidQuery(
