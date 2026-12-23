@@ -59,12 +59,9 @@ for (const space of ["sqlite", "memory"] as const) {
     it("a wrong $with is refused whatever rows are found", async () => {
       const get = await boot(space);
       const wrong = [
-        "mentor($select=-id)",
         "mentor($sort=prefs)",
         "mentor(id>'x')",
-        "books($select=-authorId)",
         "books(author=1)",
-        "books($with=tags($select=-id))",
         "books($with=tags(id='x'))",
         "books($with=author($sort=prefs))",
         "mentor($with=mentor($with=mentor($sort=prefs)))",

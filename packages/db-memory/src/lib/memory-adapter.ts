@@ -247,6 +247,8 @@ export class MemoryAdapter extends BaseDbAdapter {
    * coerces via `Number(id)`, everything else via `String(id)`.
    */
   override prepareId(id: unknown, _fieldType: unknown): unknown {
+    // No value names no row — never the key `0` or `"null"`.
+    if (id === null || id === undefined) return id;
     const fieldType = _fieldType as TAtscriptAnnotatedType;
     const designType = resolveDesignType(fieldType);
     if (designType === "boolean") {
@@ -255,7 +257,7 @@ export class MemoryAdapter extends BaseDbAdapter {
     if (designType === "number") {
       return Number(id);
     }
-    return String(id);
+    return String(id as string);
   }
 
   // ── Storage helpers ────────────────────────────────────────────────────────

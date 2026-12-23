@@ -209,7 +209,7 @@ const tasks = await taskTable.findMany({
 Primary key and foreign key fields used for joining are always included in the query, even if not listed in `$select`. They are needed internally to match related records to their parents. In the example above, `id` appears in the result even though only `name` was selected.
 :::
 
-The relation's `$select` takes every projection form — an array, an inclusion map (`{ name: 1 }`) or an exclusion map (`{ secret: 0 }`); the field a relation is joined by cannot be excluded (`INVALID_QUERY`, HTTP 400, with the path `author.id`).
+The relation's `$select` takes every projection form — an array, an inclusion map (`{ name: 1 }`) or an exclusion map (`{ secret: 0 }`); an exclusion may name the field the relation is joined by: the relation still loads, and its rows come without that field. An exclusion of every field is refused (`INVALID_QUERY`, HTTP 400).
 
 The parent's own `$select` does not have to list the key a relation joins on either: the key — a TO relation's foreign key, the primary key a FROM / VIA relation is looked up by — is read for the join and removed from the returned rows again.
 

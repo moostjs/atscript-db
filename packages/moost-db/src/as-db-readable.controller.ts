@@ -1308,14 +1308,13 @@ export class AsDbReadableController<
       // A `$with` sub-filter / sub-sort on a joined table's `@db.writeOnly`
       // field is rejected exactly like the same filter / sort on this table's
       // own write-only field (an equality probe or sort order would leak the
-      // sealed value). Recursive through nested `$with`.
+      // sealed value), and so is one on a nested object. Recursive through
+      // nested `$with`.
       const vetoed = this._walkWith(
         withRelations,
         this.readable,
         "",
         (rel, target, path, nested) => {
-          const sealed = this._writeOnlyOf(target);
-          if (sealed.size === 0) return undefined;
           const refs = collectQueryPaths({
             filter: rel.filter,
             controls: {
@@ -1323,12 +1322,14 @@ export class AsDbReadableController<
               $nulls: nested.$nulls ?? rel.$nulls,
             },
           });
+          const sealed = this._writeOnlyOf(target);
           const filtered = refs.filter.find(
             (ref) => selfOrAncestor(ref.path, sealed) !== undefined,
           )?.path;
           if (filtered !== undefined) return writeOnlyError(`${path}.${filtered}`, "filter");
           const sorted = refs.sort.find((p) => selfOrAncestor(p, sealed) !== undefined);
-          return sorted === undefined ? undefined : writeOnlyError(`${path}.${sorted}`, "sort");
+          if (sorted !== undefined) return writeOnlyError(`${path}.${sorted}`, "sort");
+          return this._relationGate().checkObjectOperands(refs, target, `${path}.`);
         },
       );
       if (vetoed instanceof HttpError) return vetoed;

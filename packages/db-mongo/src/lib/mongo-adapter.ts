@@ -12,6 +12,7 @@ import {
   DbError,
   constraintViolation,
   getPath,
+  isPlainObject,
   uniqueKeyTuple,
   type DbQuery,
   type FilterExpr,
@@ -70,6 +71,7 @@ import { ObjectId } from "mongodb";
 import type { AggregateFn, BucketUnit } from "@uniqu/core";
 import type { TViewCapability } from "@atscript/db";
 import { dedupeProjection } from "./projection-dedupe";
+import { withSafeNames } from "./mongo-agg-names";
 import { exactLiteral, exactToStorage, isBsonNumber } from "./mongo-exact";
 import { hasNullsPlacement, sortStages } from "./mongo-sort";
 import { isArrayPath, joinPath } from "./path-utils";
@@ -182,7 +184,13 @@ function objectIdToStorage(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(objectIdToStorage);
   }
-  // ObjectId instances (e.g. from prepareId), non-hex strings, operator scraps pass through.
+  if (isPlainObject(value)) {
+    // the operators of an array patch: `{ $insert: [...], $remove: [...] }`
+    return Object.fromEntries(
+      Object.entries(value).map(([op, items]) => [op, objectIdToStorage(items)]),
+    );
+  }
+  // ObjectId instances (e.g. from prepareId) and non-hex strings pass through.
   return value;
 }
 
@@ -420,6 +428,13 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   override async aggregate(query: DbQuery): Promise<Array<Record<string, unknown>>> {
+    const { query: safe, restore } = withSafeNames(query);
+    const rows = await this._aggregate(safe);
+    restore?.(rows);
+    return rows;
+  }
+
+  private async _aggregate(query: DbQuery): Promise<Array<Record<string, unknown>>> {
     const {
       aggregateOptions,
       buildAggregatePipeline,
@@ -504,6 +519,8 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   override prepareId(id: unknown, _fieldType: unknown): unknown {
+    // No value names no row (`new ObjectId(null)` would make a key of its own).
+    if (id === null || id === undefined) return id;
     const fieldType = _fieldType as TAtscriptAnnotatedType;
     const tags = fieldType.type.tags;
     if ((tags as Set<string>)?.has("objectId") && (tags as Set<string>)?.has("mongo")) {
@@ -519,7 +536,7 @@ export class MongoAdapter extends BaseDbAdapter {
     if (designType === "number") {
       return Number(id);
     }
-    return String(id);
+    return String(id as string);
   }
 
   /**
@@ -527,6 +544,7 @@ export class MongoAdapter extends BaseDbAdapter {
    * For use in controllers that don't have access to the field type.
    */
   prepareIdFromIdType<D = string | number | ObjectId>(id: string | number | ObjectId): D {
+    if (id === null || id === undefined) return id as D;
     switch (this.idType) {
       case "objectId": {
         return (id instanceof ObjectId ? id : new ObjectId(id as string)) as D;
@@ -1665,6 +1683,8 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   async insertMany(data: Array<Record<string, unknown>>): Promise<TDbInsertManyResult> {
+    // (the driver refuses an empty batch)
+    if (data.length === 0) return { insertedCount: 0, insertedIds: [] };
     await this._prepareInsertBatch(data);
 
     this._log("insertMany", `${data.length} docs`);
@@ -1909,6 +1929,8 @@ export class MongoAdapter extends BaseDbAdapter {
     if (!mongoFilter) {
       return { matchedCount: 0, modifiedCount: 0 };
     }
+    // A null `_id` is one left out: the document keeps its own.
+    if (data._id === null) delete data._id;
     const versionColumn = this._table.versionColumnPhysical;
     const counters = this._table.onUpdateIncPhysical;
     const keep = this._table.insertOnlyPhysical;

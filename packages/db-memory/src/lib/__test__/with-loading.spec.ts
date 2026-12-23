@@ -2,7 +2,7 @@ import { DbSpace, type DbQuery } from "@atscript/db";
 import { beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { MemoryAdapter } from "../memory-adapter";
-import { caught, prepareFixtures } from "./test-utils";
+import { prepareFixtures } from "./test-utils";
 
 // How the generic `$with` loader reads: in parallel outside a transaction, one
 // statement at a time inside one (a transaction is one connection), and what
@@ -64,20 +64,21 @@ describe("MemoryAdapter — loading $with relations", () => {
     expect(inside[0]).toMatchObject({ issues: [{ id: 1 }], labels: [{ id: 1 }] });
   });
 
-  it("excluding the field a relation is joined by is INVALID_QUERY at its path", async () => {
-    const read = (type: unknown, name: string, $select: unknown) =>
-      caught(
-        space.getTable(type as never).findMany({
-          filter: {},
-          controls: { $with: [{ name, filter: {}, controls: { $select } }] },
-        } as never),
-      );
-    for (const [error, path] of [
-      [await read(fx.WsIssue, "ticket", { key: 0 }), "ticket.key"],
-      [await read(fx.WsTicket, "issues", { ticketKey: 0 }), "issues.ticketKey"],
-      [await read(fx.WsTicket, "labels", { id: 0 }), "labels.id"],
+  it("excluding the field a relation is joined by loads the rows without it", async () => {
+    const read = async (type: unknown, name: string, $select: unknown) => {
+      const rows = (await space.getTable(type as never).findMany({
+        filter: {},
+        controls: { $with: [{ name, filter: {}, controls: { $select } }] },
+      } as never)) as Array<Record<string, any>>;
+      return rows.flatMap((row) => row[name] ?? []) as Array<Record<string, unknown>>;
+    };
+    for (const [related, key] of [
+      [await read(fx.WsIssue, "ticket", { key: 0 }), "key"],
+      [await read(fx.WsTicket, "issues", { ticketKey: 0 }), "ticketKey"],
+      [await read(fx.WsTicket, "labels", { id: 0 }), "id"],
     ] as const) {
-      expect([error.code, error.errors[0]!.path]).toEqual(["INVALID_QUERY", path]);
+      expect(related.length, key).toBeGreaterThan(0);
+      for (const row of related) expect(row).not.toHaveProperty(key);
     }
   });
 });

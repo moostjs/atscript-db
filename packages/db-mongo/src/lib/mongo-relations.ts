@@ -1,6 +1,8 @@
 import type { Collection, Document } from "mongodb";
 import {
   andFilters,
+  computeInsights,
+  containsRelationFilter,
   unknownWithRelation,
   relationStaticFilter,
   tableNameOf,
@@ -10,7 +12,6 @@ import {
   type TableMetadata,
   type TDbRelation,
   type TDbForeignKey,
-  type TReadControls,
   type TTableResolver,
   type Uniquery,
   type UniqueryControls,
@@ -25,15 +26,16 @@ import {
 } from "./mongo-filter";
 import { dedupeProjection } from "./projection-dedupe";
 import { sortStages } from "./mongo-sort";
-import { boundedBatch } from "./mongo-types";
+import { boundedBatch, mongoCollationOf } from "./mongo-types";
 
 // ── Host interface ───────────────────────────────────────────────────────────
 
 /**
  * The readable surface native `$with` loading needs from each table taking
  * part (`AtscriptDbReadable`): its metadata for physical join fields, the
- * query translation (renames, value formatters, relational predicates) and
- * the physical → logical row conversion.
+ * query translation (renames, value formatters, relational predicates), and
+ * the plan and the finishing of a related read — the same two steps the
+ * generic loader's reads take.
  */
 export interface TMongoRelationReadable {
   /**
@@ -46,11 +48,20 @@ export interface TMongoRelationReadable {
   getMetadata(): TableMetadata;
   getAdapter(): BaseDbAdapter;
   _translateForAdapter(query: Uniquery): DbQuery;
-  _rowsFromAdapter(
+  _planRelationRead(query: Uniquery, joinFields: readonly string[]): TRelationRead;
+  _finishRelationRead(
     rows: Array<Record<string, unknown>>,
-    controls?: TReadControls,
+    read: TRelationRead,
   ): Promise<Array<Record<string, unknown>>>;
-  loadRelations(rows: Array<Record<string, unknown>>, withRelations: WithRelation[]): Promise<void>;
+  _loadRelationsByReads(
+    rows: Array<Record<string, unknown>>,
+    withRelations: WithRelation[],
+  ): Promise<void>;
+}
+
+/** A related read as its table planned it (`AtscriptDbReadable._planRelationRead`). */
+interface TRelationRead {
+  translated: DbQuery;
 }
 
 export interface TMongoRelationHost {
@@ -65,10 +76,15 @@ interface TRelationLookup {
   isArray: boolean;
   /** The related table's readable — converts the loaded documents and loads nested `$with`. */
   target: TMongoRelationReadable;
-  /** The logical read controls the related rows were read with (`$select`). */
-  readControls: TReadControls;
-  nestedWith?: WithRelation[];
+  read: TRelationRead;
   stages: Document[];
+}
+
+/** A direction's lookup; `undefined` stages: see {@link readsCollated}. */
+interface TBuiltLookup {
+  stages: Document[] | undefined;
+  isArray: boolean;
+  read: TRelationRead;
 }
 
 // ── PK key helper ────────────────────────────────────────────────────────────
@@ -114,7 +130,10 @@ function collectionOf(readable: TMongoRelationReadable): string {
  * own translation. The relation's `@db.rel.filter` is part of the lookup
  * (target conditions ANDed into the sub-filter, junction conditions on the
  * junction rows). Loaded documents come back as logical rows (renames,
- * value formatters, decryption) before nested `$with` loads on them.
+ * value formatters, decryption), their nested `$with` loaded on them.
+ *
+ * A relation whose filter compares a collated field is read on its own
+ * ({@link readsCollated}).
  */
 // oxlint-disable-next-line max-params -- matches BaseDbAdapter.loadRelations() signature
 export async function loadRelationsImpl(
@@ -132,6 +151,7 @@ export async function loadRelationsImpl(
   const source = host._table;
   const primaryKeys = source.primaryKeys as string[];
   const relMeta: TRelationLookup[] = [];
+  const byReads: WithRelation[] = [];
 
   for (const withRel of withRelations) {
     if (withRel.name.includes(".")) {
@@ -144,12 +164,18 @@ export async function loadRelationsImpl(
       throw unknownWithRelation(withRel.name);
     }
 
-    const lookup = buildRelationLookup(source, withRel, relation, foreignKeys, tableResolver);
-    if (lookup) {
-      relMeta.push(lookup);
-    }
+    const target = resolveReadable(tableResolver, relation.targetType());
+    const lookup =
+      target && buildLookup(source, target, withRel, relation, foreignKeys, tableResolver);
+    if (!lookup) continue;
+    const { stages, isArray, read } = lookup;
+    if (stages) relMeta.push({ name: withRel.name, isArray, target, read, stages });
+    else byReads.push(withRel);
   }
 
+  if (byReads.length > 0) {
+    await source._loadRelationsByReads(rows, byReads);
+  }
   if (relMeta.length === 0) {
     return;
   }
@@ -186,9 +212,6 @@ export async function loadRelationsImpl(
       }
     }
   }
-
-  // Handle nested $with by delegating to target table
-  await loadNestedRelations(rows, relMeta);
 }
 
 // ── Pipeline builders ────────────────────────────────────────────────────────
@@ -242,45 +265,29 @@ function buildPKMatchFilter(
 }
 
 /** Dispatches to the correct $lookup builder based on relation direction. */
-function buildRelationLookup(
+// oxlint-disable-next-line max-params -- internal dispatcher
+function buildLookup(
   source: TMongoRelationReadable,
+  target: TMongoRelationReadable,
   withRel: WithRelation,
   relation: TDbRelation,
   foreignKeys: ReadonlyMap<string, TDbForeignKey>,
   tableResolver?: TTableResolver,
-): TRelationLookup | undefined {
-  const target = resolveReadable(tableResolver, relation.targetType());
-  if (!target) {
-    return undefined;
-  }
-  let built: { stages: Document[]; isArray: boolean; readControls: TReadControls } | undefined;
+): TBuiltLookup | undefined {
   switch (relation.direction) {
     case "to": {
-      built = buildToLookup(source, target, withRel, relation, foreignKeys);
-      break;
+      return buildToLookup(source, target, withRel, relation, foreignKeys);
     }
     case "from": {
-      built = buildFromLookup(source, target, withRel, relation);
-      break;
+      return buildFromLookup(source, target, withRel, relation);
     }
     case "via": {
-      built = buildViaLookup(source, target, withRel, relation, tableResolver);
-      break;
+      return buildViaLookup(source, target, withRel, relation, tableResolver);
     }
     default: {
       return undefined;
     }
   }
-  return (
-    built && {
-      name: withRel.name,
-      isArray: built.isArray,
-      target,
-      readControls: built.readControls,
-      nestedWith: extractNestedWith(withRel),
-      stages: built.stages,
-    }
-  );
 }
 
 /** Pairs of physical join fields: `outer` on the looking-up side, `inner` on the looked-up one. */
@@ -303,7 +310,7 @@ function buildToLookup(
   withRel: WithRelation,
   relation: TDbRelation,
   foreignKeys: ReadonlyMap<string, TDbForeignKey>,
-): { stages: Document[]; isArray: boolean; readControls: TReadControls } | undefined {
+): TBuiltLookup | undefined {
   const fk = findFKForRelation(relation, foreignKeys);
   return fk
     ? directLookup(source, target, withRel, relation, fk.localFields, fk.targetFields, "fk_", false)
@@ -316,7 +323,7 @@ function buildFromLookup(
   target: TMongoRelationReadable,
   withRel: WithRelation,
   relation: TDbRelation,
-): { stages: Document[]; isArray: boolean; readControls: TReadControls } | undefined {
+): TBuiltLookup | undefined {
   const remoteFK = findRemoteFK(target, source.relationTableName, relation.alias);
   return remoteFK
     ? directLookup(
@@ -345,14 +352,11 @@ function directLookup(
   targetFields: readonly string[],
   prefix: string,
   isArray: boolean,
-): { stages: Document[]; isArray: boolean; readControls: TReadControls } {
+): TBuiltLookup {
   const pairs = joinPairs(source.getMetadata(), sourceFields, target.getMetadata(), targetFields);
-  const inner = buildLookupInnerPipeline(
-    target,
-    withRel,
-    relation,
-    pairs.map((p) => p.inner),
-  );
+  const inner = buildLookupInnerPipeline(target, withRel, relation, targetFields);
+  const { read } = inner;
+  if (readsCollated(target, read.translated.filter)) return { stages: undefined, isArray, read };
   const join = correlate(prefix, pairs);
   const stages: Document[] = [
     {
@@ -367,7 +371,7 @@ function directLookup(
   if (!isArray) {
     stages.push({ $unwind: { path: `$${withRel.name}`, preserveNullAndEmptyArrays: true } });
   }
-  return { stages, isArray, readControls: inner.readControls };
+  return { stages, isArray, read };
 }
 
 /** $lookup for VIA relations (M:N through junction table). Always array. */
@@ -377,7 +381,7 @@ function buildViaLookup(
   withRel: WithRelation,
   relation: TDbRelation,
   tableResolver?: TTableResolver,
-): { stages: Document[]; isArray: boolean; readControls: TReadControls } | undefined {
+): TBuiltLookup | undefined {
   const junction = resolveReadable(tableResolver, relation.viaType?.());
   if (!junction) {
     return undefined;
@@ -400,25 +404,19 @@ function buildViaLookup(
     "pk_",
     joinPairs(sourceMeta, fkToThis.targetFields, junctionMeta, fkToThis.fields),
   );
-  const toTargetPairs = joinPairs(
-    junctionMeta,
-    fkToTarget.fields,
-    targetMeta,
-    fkToTarget.targetFields,
+  const toTarget = correlate(
+    "fk_",
+    joinPairs(junctionMeta, fkToTarget.fields, targetMeta, fkToTarget.targetFields),
   );
-  const toTarget = correlate("fk_", toTargetPairs);
-  const inner = buildLookupInnerPipeline(
-    target,
-    withRel,
-    relation,
-    toTargetPairs.map((p) => p.inner),
-  );
+  const inner = buildLookupInnerPipeline(target, withRel, relation, fkToTarget.targetFields);
+  const { read } = inner;
 
   // The junction part of `@db.rel.filter`, in the junction's physical names.
-  const junctionFilter = relationStaticFilter(relation, withRel.name).junction;
-  const junctionStages = junctionFilter
-    ? filterStages(junction, junction._translateForAdapter({ filter: junctionFilter }).filter)
-    : [];
+  const statics = relationStaticFilter(relation, withRel.name).junction;
+  const junctionFilter = statics && junction._translateForAdapter({ filter: statics }).filter;
+  if (readsCollated(target, read.translated.filter) || readsCollated(junction, junctionFilter)) {
+    return { stages: undefined, isArray: true, read };
+  }
 
   const stages: Document[] = [
     {
@@ -427,7 +425,7 @@ function buildViaLookup(
         let: toSource.let,
         pipeline: [
           ...toSource.stages,
-          ...junctionStages,
+          ...filterStages(junction, junctionFilter),
           {
             $lookup: {
               from: collectionOf(target),
@@ -446,7 +444,7 @@ function buildViaLookup(
     },
   ];
 
-  return { stages, isArray: true, readControls: inner.readControls };
+  return { stages, isArray: true, read };
 }
 
 /** Stages applying a translated filter on `readable`'s collection (none when empty). */
@@ -461,36 +459,52 @@ function filterStages(
 }
 
 /**
+ * Whether a read of `readable` with this filter runs under a collation: it
+ * compares a `@db.column.collate` field. One collation governs a whole
+ * pipeline — the join keys and every other table's fields too — so the
+ * relation is read by finds of its own, each with its collation. A filter
+ * with relational predicates renders its `'nocase'` fields one by one instead
+ * ({@link filterStages}), like the same filter at the top level.
+ */
+function readsCollated(readable: TMongoRelationReadable, filter: FilterExpr | undefined): boolean {
+  const collation = filter && collationOfAdapter(readable.getAdapter());
+  if (!collation || containsRelationFilter(filter)) return false;
+  return mongoCollationOf([...computeInsights(filter).keys()].map(collation)) !== undefined;
+}
+
+/**
  * The `$with` sub-query on the related table: its filter AND the target part
  * of the relation's `@db.rel.filter`, plus `$sort` / `$skip` / `$limit` /
  * `$select` — translated by the TARGET readable (physical names, value
- * formatters, relational predicates resolved). `requiredFields` (physical
- * join keys) are always projected.
+ * formatters, relational predicates resolved). The `joinFields` (logical) and
+ * the keys a nested `$with` joins by are always read ({@link TRelationRead}).
  */
 function buildLookupInnerPipeline(
   target: TMongoRelationReadable,
   withRel: WithRelation,
   relation: TDbRelation,
-  requiredFields: string[],
-): { filter: Document[]; page: Document[]; readControls: TReadControls } {
+  joinFields: readonly string[],
+): { filter: Document[]; page: Document[]; read: TRelationRead } {
   // Merge flat and nested controls (same pattern as db-readable.ts)
   const flatRel = withRel as Record<string, unknown>;
   const nested = (withRel.controls || {}) as Record<string, unknown>;
-  const sort = (nested.$sort || flatRel.$sort) as Record<string, 1 | -1> | undefined;
-  const nulls = (nested.$nulls || flatRel.$nulls) as UniqueryControls["$nulls"] | undefined;
   const limit = (nested.$limit ?? flatRel.$limit) as number | undefined;
   const skip = (nested.$skip ?? flatRel.$skip) as number | undefined;
-  const select = (nested.$select || flatRel.$select) as UniqueryControls["$select"] | undefined;
 
   const statics = relationStaticFilter(relation, withRel.name);
   const controls: Record<string, unknown> = {};
-  if (sort) controls.$sort = sort;
-  if (nulls) controls.$nulls = nulls;
-  if (select) controls.$select = select;
-  const translated = target._translateForAdapter({
-    filter: andFilters(statics.target, withRel.filter as FilterExpr | undefined),
-    controls: controls as UniqueryControls,
-  });
+  for (const name of ["$sort", "$nulls", "$select", "$with"]) {
+    const value = nested[name] || flatRel[name];
+    if (value) controls[name] = value;
+  }
+  const read = target._planRelationRead(
+    {
+      filter: andFilters(statics.target, withRel.filter as FilterExpr | undefined),
+      controls: controls as UniqueryControls,
+    },
+    joinFields,
+  );
+  const { translated } = read;
 
   // `$nulls` (resolved by the target: request entries + `@db.sort.nulls`) flags the sort
   const { stages: page, cleanup } = sortStages(translated.controls);
@@ -506,76 +520,23 @@ function buildLookupInnerPipeline(
   // top-level `$select` renders (`UniquSelect.asProjection`), physical.
   const projection = translated.controls?.$select?.asProjection;
   if (projection) {
-    const project: Record<string, unknown> = { ...projection };
-    if (Object.values(project).some((flag) => flag === 1 || flag === true)) {
-      // Inclusion: the join keys are always read; `_id` only when asked for.
-      for (const f of requiredFields) project[f] = 1;
-      if (!("_id" in projection) && !requiredFields.includes("_id")) project._id = 0;
-    } else {
-      // Exclusion: a join key is never excluded.
-      for (const f of requiredFields) delete project[f];
-    }
-    if (Object.keys(project).length > 0) {
-      page.push({ $project: dedupeProjection(project as Record<string, 0 | 1>) });
-    }
+    const project = dedupeProjection(projection);
+    // An inclusion reads `_id` only when asked for.
+    const includes = Object.values(project).some(
+      (flag) => (flag as unknown) === true || flag === 1,
+    );
+    page.push({ $project: includes && !("_id" in project) ? { ...project, _id: 0 } : project });
   }
 
-  return {
-    filter: filterStages(target, translated.filter),
-    page,
-    readControls: select ? { $select: select } : {},
-  };
+  return { filter: filterStages(target, translated.filter), page, read };
 }
 
-// ── Relation helpers ─────────────────────────────────────────────────────────
-
-/** Extracts nested $with from a WithRelation's controls. */
-function extractNestedWith(withRel: WithRelation): WithRelation[] | undefined {
-  const flatRel = withRel as Record<string, unknown>;
-  const nested = (withRel.controls || {}) as Record<string, unknown>;
-  const nestedWith = (nested.$with || flatRel.$with) as WithRelation[] | undefined;
-  return nestedWith && nestedWith.length > 0 ? nestedWith : undefined;
-}
-
-/** Post-processes nested $with by delegating to the target table's own relation loading. */
-async function loadNestedRelations(
-  rows: Array<Record<string, unknown>>,
-  relMeta: TRelationLookup[],
-): Promise<void> {
-  const tasks: Array<Promise<void>> = [];
-
-  for (const meta of relMeta) {
-    if (!meta.nestedWith || meta.nestedWith.length === 0) {
-      continue;
-    }
-
-    // Collect all sub-rows from this relation across all parent rows
-    const subRows: Array<Record<string, unknown>> = [];
-    for (const row of rows) {
-      const val = row[meta.name];
-      if (meta.isArray && Array.isArray(val)) {
-        for (const item of val) {
-          subRows.push(item);
-        }
-      } else if (val && typeof val === "object") {
-        subRows.push(val as Record<string, unknown>);
-      }
-    }
-
-    if (subRows.length === 0) {
-      continue;
-    }
-
-    // Delegate to target table's loadRelations — uses the correct adapter and collection
-    tasks.push(meta.target.loadRelations(subRows, meta.nestedWith));
-  }
-
-  await Promise.all(tasks);
-}
+// ── Results ──────────────────────────────────────────────────────────────────
 
 /**
  * Replaces one relation's loaded documents on every aggregation result with
- * the related table's LOGICAL rows (one conversion call for all of them).
+ * the related table's LOGICAL rows (one conversion call for all of them,
+ * which loads their nested `$with` too — and checks it when there are none).
  */
 async function toLogicalRows(
   results: Array<Record<string, unknown>>,
@@ -589,8 +550,7 @@ async function toLogicalRows(
     spans.push([doc, physical.length, list.length]);
     physical.push(...(list as Array<Record<string, unknown>>));
   }
-  const logical =
-    physical.length > 0 ? await meta.target._rowsFromAdapter(physical, meta.readControls) : [];
+  const logical = await meta.target._finishRelationRead(physical, meta.read);
   for (const [doc, start, length] of spans) {
     doc[meta.name] = meta.isArray
       ? logical.slice(start, start + length)

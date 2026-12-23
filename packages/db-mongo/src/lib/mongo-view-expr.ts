@@ -2,6 +2,7 @@ import {
   DbError,
   INTEGER_REGEX_OP,
   assertExprArity,
+  evaluateExpr,
   isFieldRef,
   walkFilter,
   type AtscriptExprNode,
@@ -165,6 +166,16 @@ export function queryNodeToExpr(
   return guarded([x], { [op]: [x, value] });
 }
 
+/** Whether an expression reads no field and is 0 or null — a divisor that makes the result null. */
+function isConstantZeroOrNull(node: AtscriptExprNode): boolean {
+  let constant = true;
+  const value = evaluateExpr(node, () => {
+    constant = false;
+    return null;
+  });
+  return constant && !value;
+}
+
 /**
  * A computed view column (`@db.compute`) as an aggregation expression:
  * `$add` / `$subtract` / `$multiply`; `/` → `$divide` guarded so a zero
@@ -198,6 +209,8 @@ export function exprToMongo(
       return { $multiply: args };
     }
     case "/": {
+      // (the server computes a constant `$divide` before it reads the guard around it)
+      if (isConstantZeroOrNull(node.args[1]!)) return { $literal: null };
       return { $cond: [{ $eq: [args[1], 0] }, null, { $divide: args }] };
     }
     case "neg": {

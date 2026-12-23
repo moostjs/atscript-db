@@ -126,19 +126,22 @@ const NO_PLAN: TDerivedReadPlan = { fill: [], prune: [], unexclude: new Set() };
 const fullPlans = new WeakMap<TableMetadata, TDerivedReadPlan>();
 
 /**
- * The logical keys a read names, in one pass: the `$groupBy` dimensions
- * (array or single string) and the `$select` inclusions (array-form strings,
- * object-form keys flagged `1` / `true`). Empty without a projection.
+ * The logical keys the rows of a read carry: the `$select` inclusions
+ * (array-form strings, object-form keys flagged `1` / `true`); those of a
+ * grouped read without a `$select`, its `$groupBy` dimensions (array or
+ * single string). Empty without a projection.
  */
 function requestedKeys(controls: TReadControls | undefined): string[] {
   const out: string[] = [];
-  const groupBy = controls?.$groupBy;
-  if (typeof groupBy === "string") {
-    out.push(groupBy);
-  } else if (Array.isArray(groupBy)) {
-    for (const key of groupBy) if (typeof key === "string") out.push(key);
-  }
   const select = controls?.$select;
+  const groupBy = controls?.$groupBy;
+  if (!(Array.isArray(select) && select.length > 0)) {
+    if (typeof groupBy === "string") {
+      out.push(groupBy);
+    } else if (Array.isArray(groupBy)) {
+      for (const key of groupBy) if (typeof key === "string") out.push(key);
+    }
+  }
   if (Array.isArray(select)) {
     for (const item of select) if (typeof item === "string") out.push(item);
   } else if (isObjectForm(select)) {

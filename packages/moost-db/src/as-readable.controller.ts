@@ -583,6 +583,9 @@ export abstract class AsReadableController<
       const detail = error instanceof Error ? error.message : String(error);
       throw invalidQuery("", `Malformed query string: ${detail}`);
     }
+    // An empty `$index=` is not given either: the default index answers
+    const controls = parsed.controls as Record<string, unknown> | undefined;
+    if (controls?.$index === "") delete controls.$index;
     return nestParsedWith(parsed);
   }
 

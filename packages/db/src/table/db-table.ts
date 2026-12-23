@@ -3512,8 +3512,8 @@ export class AtscriptDbTable<
    * 2. Single-field unique index — first `@db.index.unique` field found.
    * 3. Compound unique index — first compound unique index whose fields are all present.
    *
-   * Only a value names a row: `null` in a unique field is stored by any number
-   * of rows, and a field operator (`{ $inc: 1 }`) is a change.
+   * Only a value names a row: a key of `null`s is no key, `null` in a unique
+   * field is stored by any number of rows, and a field operator (`{ $inc: 1 }`) is a change.
    *
    * Throws when no identifying fields can be found. With `isFieldVisible`,
    * a unique index over a hidden field is skipped, as if it
@@ -3532,11 +3532,11 @@ export class AtscriptDbTable<
 
     // 1. Try primary key
     if (pkFields.some((field) => getDbFieldOp(payload[field]))) throw missingKey();
-    const pkFilter = this._pkFilterFrom(payload);
+    const names = (field: string) => payload[field] != null && !getDbFieldOp(payload[field]);
+    const pkFilter = pkFields.some(names) ? this._pkFilterFrom(payload) : null;
     if (pkFilter) {
       return pkFilter;
     }
-    const names = (field: string) => payload[field] != null && !getDbFieldOp(payload[field]);
 
     const identifications = this.identificationsVisibleTo(opts?.isFieldVisible);
 

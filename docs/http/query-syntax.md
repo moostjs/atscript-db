@@ -244,7 +244,7 @@ For `GET /query` — use `$limit` and `$skip`:
 curl "http://localhost:3000/todos/query?\$limit=20&\$skip=40"
 ```
 
-`$limit=0` returns no rows; without `$limit` at most 1000 come back. An empty `$limit=` or `$skip=` counts as absent, inside `$with` too. A count past 2<sup>53</sup> − 1 is a `400`.
+`$limit=0` returns no rows; without `$limit` at most 1000 come back. An empty `$limit=` or `$skip=` counts as absent, inside `$with` too, and so does an empty `$index=`. A count past 2<sup>53</sup> − 1 is a `400`.
 
 ### Page Pagination ($page, $size)
 

@@ -116,7 +116,7 @@ Table resolver: `$with` on a table WITHOUT a resolver (built without `DbSpace`),
 
 Controls are PER PARENT ROW (every adapter that loads relations through the core — not on in-read adapters, see above): `{ name: "comments", controls: { $sort: { createdAt: -1 }, $limit: 5 } }` = the 5 newest comments of EACH post. FROM / VIA: sort, then `$skip` / `$limit` per parent; VIA `$sort` orders the targets (no `$sort` → junction order); TO: `$skip ≥ 1` / `$limit: 0` → `null`. SQL reads a paged TO / FROM relation with a `ROW_NUMBER()` window → needs SQLite ≥ 3.25, MySQL ≥ 8.0 (MariaDB ≥ 10.2).
 
-Projections: a relation's sub-`$select` accepts array, inclusion-map and exclusion-map forms on every adapter; join keys are never dropped. A parent `$select` that omits the join key (TO: the FK; FROM / VIA: the PK) still loads the relation — the key is read for the join and stripped from the rows.
+Projections: a relation's sub-`$select` accepts array, inclusion-map and exclusion-map forms on every adapter; an inclusion always brings the join keys along; an exclusion naming one loads the relation and leaves the key out of its rows; excluding EVERY field → `INVALID_QUERY` 400. A parent `$select` that omits the join key (TO: the FK; FROM / VIA: the PK) still loads the relation — the key is read for the join and stripped from the rows.
 
 ### Per-relation filter
 

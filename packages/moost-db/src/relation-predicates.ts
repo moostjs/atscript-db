@@ -1,4 +1,4 @@
-import type { AtscriptDbReadable, FilterExpr, TFilterRef } from "@atscript/db";
+import type { AtscriptDbReadable, FilterExpr, TFilterRef, TQueryPathRefs } from "@atscript/db";
 import {
   collectQueryPaths,
   containsRelationFilter,
@@ -224,6 +224,30 @@ export class RelationPredicateGate {
       }
       const nested = this.checkWith(childrenOf(rel), state, target, path);
       if (nested) return nested;
+    }
+    return undefined;
+  }
+
+  /**
+   * A nested object as an operand of a `$with` entry's own filter or `$sort`
+   * (`refs` of `target`, at `prefix`): refused as in the read's own.
+   */
+  checkObjectOperands(
+    refs: Pick<TQueryPathRefs, "filter" | "sort">,
+    target: AtscriptDbReadable<any>,
+    prefix: string,
+  ): HttpError | undefined {
+    const index = this._indexOf(target);
+    const visible = (p: string) => this.host.visibleAt(target, prefix, p);
+    for (const { path, predicate, nullTest, ops } of refs.filter) {
+      if (predicate === "relation" || !index.objectParents.has(path)) continue;
+      const verdict = index.check(path, "filter", visible, predicate, prefix, nullTest, ops);
+      if (verdict) return verdictError(verdict);
+    }
+    for (const path of refs.sort) {
+      if (!index.objectParents.has(path)) continue;
+      const verdict = index.check(path, "sort", visible, undefined, prefix);
+      if (verdict) return verdictError(verdict);
     }
     return undefined;
   }

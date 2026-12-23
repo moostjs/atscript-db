@@ -75,6 +75,8 @@ import {
 import { RelationalFieldMapper } from "../strategies/relational-field-mapper";
 import {
   type TRelationLoaderHost,
+  ensureSelectIncludesFields,
+  excludedJoinKeys,
   loadPlannedRelations,
   loadRelationsImpl,
 } from "../rel/relation-loader";
@@ -145,7 +147,7 @@ interface TReadPlan {
   withPlan?: TWithPlanEntry[];
   /** In-read adapter: how the relation values in its rows become logical rows. */
   inRead?: TInReadNode[];
-  /** Join keys added to `$select` for `$with` — stripped after loading. */
+  /** Join keys the `$select` leaves out, read for a relation all the same — stripped after loading. */
   widened: string[];
 }
 
@@ -697,23 +699,23 @@ export class AtscriptDbReadable<
   }
 
   /**
-   * An exclusion `$select` inside a value read whole leaves the value out
-   * ({@link TableMetadata.excludedPath}).
+   * An exclusion `$select` as the paths it leaves out
+   * ({@link TableMetadata.excludedPaths}).
    */
   private _withWholeExclusions(query: Uniquery): Uniquery {
     const select = (query.controls as UniqueryControls | undefined)?.$select as unknown;
     if (!isExclusionProjection(select)) return query;
-    let next: Record<string, unknown> | undefined;
-    for (const path in select) {
-      const whole = this._meta.excludedPath(path);
-      if (whole === path) continue;
-      next ??= { ...select };
-      delete next[path];
-      next[whole] = 0;
-    }
-    return next
-      ? ({ ...query, controls: { ...query.controls, $select: next } } as Uniquery)
-      : query;
+    const keys = Object.keys(select);
+    if (!keys.some((key) => key.includes("."))) return query;
+    const kept = keys.filter((key) => select[key] === 1 || select[key] === true);
+    const excluded = this._meta.excludedPaths(keys.filter((key) => !kept.includes(key)));
+    if (kept.length + excluded.size === keys.length && [...excluded].every((key) => key in select))
+      return query;
+    const next = Object.fromEntries([
+      ...[...excluded].map((key) => [key, 0] as const),
+      ...kept.map((key) => [key, 1] as const),
+    ]);
+    return { ...query, controls: { ...query.controls, $select: next } } as Uniquery;
   }
 
   /**
@@ -1332,9 +1334,9 @@ export class AtscriptDbReadable<
       await (read.withPlan
         ? loadPlannedRelations(rows, read.withPlan, host)
         : loadRelationsImpl(rows, read.withRelations, host));
-      for (const key of read.widened) {
-        for (const row of rows) deletePath(row, key);
-      }
+    }
+    for (const key of read.widened) {
+      for (const row of rows) deletePath(row, key);
     }
     return rows;
   }
@@ -1753,7 +1755,65 @@ export class AtscriptDbReadable<
   public async _checkForRelation(query: Uniquery): Promise<void> {
     this._ensureBuilt();
     this._guardQuery(query);
-    await this._finishRead([], this._translateRead(query));
+    const read = this._translateRead(query);
+    // (a `$select` that excludes every field is refused where it is first read)
+    void read.translated.controls.$select?.asArray;
+    await this._finishRead([], read);
+  }
+
+  /**
+   * The read of THIS table's rows for a `$with` relation an adapter loads
+   * natively, joined by `joinFields` (logical): guarded and translated like
+   * {@link _findManyForRelation}, the keys its own `$with` joins by included.
+   * The adapter hands the rows to {@link _finishRelationRead}.
+   *
+   * @internal Adapter-facing surface; not part of the consumer API.
+   */
+  public _planRelationRead(query: Uniquery, joinFields: readonly string[]): TReadPlan {
+    this._ensureBuilt();
+    this._guardQuery(query);
+    const controls = query.controls as Record<string, unknown> | undefined;
+    const excluded = excludedJoinKeys(controls, joinFields);
+    if (excluded.length > 0) {
+      // As written: reading the key must not hide that nothing else is left.
+      const asWritten = { controls: { $select: controls!.$select } } as Uniquery;
+      void this._translateRead(asWritten).translated.controls.$select?.asArray;
+    }
+    const read = this._translateRead({
+      ...query,
+      controls: ensureSelectIncludesFields(controls, joinFields),
+    } as Uniquery);
+    return excluded.length > 0 ? { ...read, widened: [...read.widened, ...excluded] } : read;
+  }
+
+  /**
+   * The physical rows of a {@link _planRelationRead} as logical rows, with
+   * their own `$with` relations loaded.
+   *
+   * @internal Adapter-facing surface; not part of the consumer API.
+   */
+  public _finishRelationRead(
+    rows: Record<string, unknown>[],
+    read: TReadPlan,
+  ): Promise<Record<string, unknown>[]> {
+    return this._finishRead(rows, read);
+  }
+
+  /**
+   * Loads `$with` relations onto rows already read by separate reads of the
+   * related tables — for a relation a native loader leaves to the core.
+   *
+   * @internal Adapter-facing surface; not part of the consumer API.
+   */
+  public async _loadRelationsByReads(
+    rows: Array<Record<string, unknown>>,
+    withRelations: WithRelation[],
+  ): Promise<void> {
+    await loadPlannedRelations(
+      rows,
+      planWith(this as unknown as TWithPlanHost, withRelations),
+      this as unknown as TRelationLoaderHost,
+    );
   }
 
   /**

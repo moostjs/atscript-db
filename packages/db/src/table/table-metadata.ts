@@ -628,6 +628,8 @@ export class TableMetadata {
     for (let dot = path.indexOf("."); dot !== -1; dot = path.indexOf(".", dot + 1)) {
       const at = path.slice(0, dot);
       const fd = this.descriptorByPath.get(at);
+      // (one stored value: relational storage refuses a path inside it)
+      if (this.nestedObjects && fd?.encrypted) return at;
       if (fd?.sealedField === undefined) continue;
       // A document adapter reads an object without one of its fields
       if (!this.nestedObjects || fd.encrypted) return at;
@@ -635,6 +637,58 @@ export class TableMetadata {
       if (kind === "array" || kind === "union") return at;
     }
     return path;
+  }
+
+  /**
+   * What an exclusion `$select` naming `paths` leaves out ({@link excludedPath}
+   * of each). On document storage an object none of whose fields is left goes
+   * whole, and a path below another one is not named: the two collide in a
+   * projection.
+   */
+  excludedPaths(paths: readonly string[]): ReadonlySet<string> {
+    const out = new Set(paths.map((path) => this.excludedPath(path)));
+    if (!this.nestedObjects) return out;
+    for (const path of out) {
+      for (let dot = path.lastIndexOf("."); dot !== -1; dot = path.lastIndexOf(".", dot - 1)) {
+        const parent = path.slice(0, dot);
+        const leaves = this._leavesBelow(parent);
+        if (!leaves.length || leaves.some((leaf) => selfOrAncestor(leaf, out) === undefined)) break;
+        out.add(parent);
+      }
+    }
+    for (const path of out) {
+      if (findAncestorInSet(path, out) !== undefined) out.delete(path);
+    }
+    return out;
+  }
+
+  private _leaves?: Map<string, readonly string[]>;
+
+  /**
+   * The stored fields below `path` with none below them; `[]` when the value
+   * may hold more than those: it, or a value inside it, is no plain object
+   * (an array, a union) or has pattern props.
+   */
+  private _leavesBelow(path: string): readonly string[] {
+    this._leaves ??= new Map();
+    let leaves = this._leaves.get(path);
+    if (!leaves) {
+      const below = [...this.flatMap.keys()].filter(
+        (key) => key.startsWith(`${path}.`) && !this.ignoredFields.has(key),
+      );
+      const parents = new Set([path]);
+      for (const key of below) {
+        for (let dot = key.lastIndexOf("."); dot > path.length; dot = key.lastIndexOf(".", dot - 1))
+          parents.add(key.slice(0, dot));
+      }
+      const closed = [...parents].every((parent) => {
+        const type = this.flatMap.get(parent)?.type;
+        return type?.kind === "object" && !type.propsPatterns.length;
+      });
+      leaves = closed ? below.filter((key) => !parents.has(key)) : [];
+      this._leaves.set(path, leaves);
+    }
+    return leaves;
   }
 
   /**

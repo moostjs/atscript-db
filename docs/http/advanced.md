@@ -124,7 +124,7 @@ The controller validates relation names against your schema:
 - **FK field used as relation** — `$with=projectId` returns `400` (use the navigation property name instead, e.g., `$with=project`)
 
 ::: tip FK fields auto-included
-When using `$select` alongside `$with`, foreign key fields needed for joining are automatically included — even if not explicitly listed or explicitly excluded. This ensures relations resolve correctly. Inside the parentheses, the field the relation is joined by cannot be excluded: `$with=author($select=-id)` is a `400` naming `author.id`.
+When using `$select` alongside `$with`, foreign key fields needed for joining are automatically included — even if not explicitly listed or explicitly excluded. This ensures relations resolve correctly. Inside the parentheses, a key you exclude is left out of the related rows (`$with=author($select=-id)`); the relation still loads.
 :::
 
 For the programmatic equivalent, see [Relations — Loading](/relations/loading).

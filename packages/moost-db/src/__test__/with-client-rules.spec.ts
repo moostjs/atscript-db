@@ -305,13 +305,15 @@ describe("$with: a field computed from a hidden source is an unknown field", () 
   });
 });
 
-describe("$with: a join column cannot be left out of the related rows", () => {
+describe("$with: a join column can be left out of the related rows", () => {
   it.each([
-    ["/wc-posts/query?$with=author($select=-id)", "author.id"],
-    ["/wc-users/query?$with=posts($select=-authorId&$limit=1)", "posts.authorId"],
-  ])("%s → 400 naming the field", async (url, path) => {
+    ["/wc-posts/query?$with=author($select=-id)", "author", "id"],
+    ["/wc-users/query?$with=posts($select=-authorId&$limit=1)", "posts", "authorId"],
+  ])("%s loads them without it", async (url, relation, key) => {
     const res = await get(url);
-    expect(res.status).toBe(400);
-    expect(res.body).toMatchObject({ code: "INVALID_QUERY", errors: [{ path }] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const related = res.body.flatMap((row: any) => row[relation] ?? []);
+    expect(related.length).toBeGreaterThan(0);
+    for (const row of related) expect(row).not.toHaveProperty(key);
   });
 });

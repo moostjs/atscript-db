@@ -1,11 +1,12 @@
 import type { FilterExpr, Uniquery, WithRelation } from "@uniqu/core";
 
 import type { BaseDbAdapter } from "../base-adapter";
-import { invalidQuery } from "../db-error";
 import type { TGenericLogger } from "../logger";
 import type { TDbForeignKey, TDbRelation, TTableResolver } from "../types";
 import { storedValuesFilter } from "../query/normalize-filter";
 import { andFilters } from "../query/relation-filter";
+import { isExclusionProjection, isObjectForm } from "../query/uniqu-select";
+import { deletePath } from "../shared/object";
 import {
   type TGroupPage,
   compositeKey,
@@ -159,7 +160,6 @@ async function loadToRelation(
   }
   const { localFields, targetFields } = fkEntry;
   const related = await readRelatedByKeys(rows, {
-    relName,
     localFields,
     targetFields,
     targetTable,
@@ -169,6 +169,7 @@ async function loadToRelation(
   for (const row of rows) {
     row[relName] = index.get(compositeKey(localFields, row)) ?? null;
   }
+  dropExcludedKeys(related, relQuery, targetFields);
 }
 
 /**
@@ -190,7 +191,6 @@ async function loadFromRelation(
   const localFields = remoteFK.targetFields;
   const remoteFields = remoteFK.fields;
   const related = await readRelatedByKeys(rows, {
-    relName,
     localFields,
     targetFields: remoteFields,
     targetTable,
@@ -208,6 +208,7 @@ async function loadFromRelation(
       row[relName] = index.get(compositeKey(localFields, row)) ?? null;
     }
   }
+  dropExcludedKeys(related, relQuery, remoteFields);
 }
 
 /**
@@ -275,7 +276,7 @@ async function loadViaRelation(
     fields.junctionTargetFields,
     fields.targetPKFields,
   );
-  const controls = ensureSelectIncludesFields(relQuery.controls, fields.targetPKFields, relName);
+  const controls = await joinControls(targetTable, relQuery, fields.targetPKFields);
   if (!targetFilter) {
     await checkRelated(targetTable, relQuery.filter, controls);
     for (const row of rows) {
@@ -306,12 +307,13 @@ async function loadViaRelation(
   };
 
   const filter = relQuery.filter ? { $and: [targetFilter, relQuery.filter] } : targetFilter;
-  await readRelated(targetTable, { filter, controls }, { pick });
+  const related = await readRelated(targetTable, { filter, controls }, { pick });
 
   for (const row of rows) {
     const group = groups.get(compositeKey(localPKFields, row));
     row[relName] = relation.isArray ? (group ?? []) : (group?.[0] ?? null);
   }
+  dropExcludedKeys(related, relQuery, fields.targetPKFields);
 }
 
 interface TViaFields {
@@ -362,16 +364,15 @@ function groupViaTargets(
 async function readRelatedByKeys(
   rows: Array<Record<string, unknown>>,
   opts: {
-    relName: string;
     localFields: string[];
     targetFields: string[];
     targetTable: TResolvedTable;
     relQuery: TRelationQuery;
   },
 ): Promise<Array<Record<string, unknown>>> {
-  const { relName, localFields, targetFields, targetTable, relQuery } = opts;
+  const { localFields, targetFields, targetTable, relQuery } = opts;
   const keyFilter = matchAnyFilter(rows, localFields, targetFields);
-  const controls = ensureSelectIncludesFields(relQuery.controls, targetFields, relName);
+  const controls = await joinControls(targetTable, relQuery, targetFields);
   if (!keyFilter) {
     await checkRelated(targetTable, relQuery.filter, controls);
     return [];
@@ -382,6 +383,33 @@ async function readRelatedByKeys(
     { filter, controls },
     { partitionBy: targetFields, page: relQuery.page },
   );
+}
+
+/**
+ * The relation's controls with its join `fields` read
+ * ({@link ensureSelectIncludesFields}). A `$select` excluding one is checked
+ * as written first: reading the key must not hide that nothing else is left.
+ */
+async function joinControls(
+  table: TResolvedTable,
+  { controls }: TRelationQuery,
+  fields: string[],
+): Promise<Record<string, unknown> | undefined> {
+  if (excludedJoinKeys(controls, fields).length > 0) {
+    await checkRelated(table, undefined, { $select: controls.$select });
+  }
+  return ensureSelectIncludesFields(controls, fields);
+}
+
+/** Takes the join `fields` the relation's `$select` excludes off its rows, once they are attached. */
+function dropExcludedKeys(
+  related: Array<Record<string, unknown>>,
+  { controls }: TRelationQuery,
+  fields: string[],
+): void {
+  for (const key of excludedJoinKeys(controls, fields)) {
+    for (const row of related) deletePath(row, key);
+  }
 }
 
 /**
@@ -525,58 +553,42 @@ function appendTo<T>(groups: Map<string, T[]>, key: string, item: T): void {
 }
 
 /**
- * Ensure the given join fields survive the user's $select on a $with relation
- * read. Without this, the JS-side join would key off undefined and silently
- * return empty relations.
+ * `controls` whose `$select` reads the given join fields: without them the
+ * JS-side join would key off undefined and silently return empty relations.
  *
- * - Array $select: append missing FK fields.
- * - Include-mode object $select (any value is 1/true, or empty object): set
- *   missing FK fields to 1.
- * - Exclude-mode object $select: leave alone — FK survives by default. If the
- *   FK is explicitly excluded, `INVALID_QUERY` rather than silently override
- *   user intent.
+ * - Array `$select`, or an inclusion map (any value is 1/true, or empty
+ *   object): the missing fields are added — they are part of the answer.
+ * - Exclusion map: a join field is not excluded; one it names is taken off
+ *   the related rows after the join ({@link excludedJoinKeys}).
  */
 export function ensureSelectIncludesFields(
   controls: Record<string, unknown> | undefined,
-  fields: string[],
-  relation: string,
+  fields: readonly string[],
 ): Record<string, unknown> | undefined {
-  if (!controls) {
-    return controls;
-  }
-  const sel = controls.$select;
-  if (sel === undefined || sel === null) {
-    return controls;
-  }
+  const sel = controls?.$select;
   if (Array.isArray(sel)) {
-    const augmented = [...sel];
-    for (const f of fields) {
-      if (!augmented.includes(f)) {
-        augmented.push(f);
-      }
-    }
-    return { ...controls, $select: augmented };
+    return { ...controls, $select: [...sel, ...fields.filter((f) => !sel.includes(f))] };
   }
-  if (typeof sel === "object") {
-    const selObj = sel as Record<string, unknown>;
-    const isInclude =
-      Object.keys(selObj).length === 0 || Object.values(selObj).some((v) => v === 1 || v === true);
-    const augmented = { ...selObj };
-    let mutated = false;
-    for (const f of fields) {
-      const v = augmented[f];
-      if (v === 0 || v === false) {
-        throw invalidQuery(
-          `${relation}.${f}`,
-          `Cannot exclude "${f}" from the $select of "${relation}" in $with — the relation is joined by it`,
-        );
-      }
-      if (v === undefined && isInclude) {
-        augmented[f] = 1;
-        mutated = true;
-      }
-    }
-    return mutated ? { ...controls, $select: augmented } : controls;
+  if (!isObjectForm(sel)) return controls;
+  const excludes: boolean = isExclusionProjection(sel);
+  if (excludes) {
+    const excluded = excludedJoinKeys(controls, fields);
+    if (excluded.length === 0) return controls;
+    const { $select: _, ...rest } = controls!;
+    const kept = Object.entries(sel).filter(([key]) => !excluded.includes(key));
+    return kept.length > 0 ? { ...rest, $select: Object.fromEntries(kept) } : rest;
   }
-  return controls;
+  const missing = fields.filter((f) => !sel[f]);
+  if (missing.length === 0) return controls;
+  return { ...controls, $select: { ...sel, ...Object.fromEntries(missing.map((f) => [f, 1])) } };
+}
+
+/** The join `fields` an exclusion `$select` of `controls` leaves out of the answer. */
+export function excludedJoinKeys(
+  controls: Record<string, unknown> | undefined,
+  fields: readonly string[],
+): string[] {
+  const sel = controls?.$select;
+  if (!isExclusionProjection(sel)) return [];
+  return fields.filter((f) => sel[f] === 0 || sel[f] === false);
 }

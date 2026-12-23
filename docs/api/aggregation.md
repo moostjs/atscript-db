@@ -74,7 +74,7 @@ const reach = await orders.aggregate({
 });
 ```
 
-The output key is `$as` when given, otherwise `{fn}_{field}` — `sum_amount`, and `count_star` for `count(*)`. The HTTP parser uses the same rule, so `$select=count(*)` returns a `count_star` key too. The `{field}` part is always the logical field name, also when the field is stored under a `@db.column` name. `resolveAlias` from `@atscript/db/agg` computes the same key (`count_star` for `{ $fn: "count", $field: "*" }`).
+The output key is `$as` when given, otherwise `{fn}_{field}` — `sum_amount`, and `count_star` for `count(*)`. The HTTP parser uses the same rule, so `$select=count(*)` returns a `count_star` key too. The `{field}` part is always the logical field name, also when the field is stored under a `@db.column` name. A nested field keeps its dot in the key — `min(address.zip)` answers `{ "min_address.zip": … }`, one flat key. `resolveAlias` from `@atscript/db/agg` computes the same key (`count_star` for `{ $fn: "count", $field: "*" }`).
 
 ## Arithmetic expressions {#arithmetic-expressions}
 

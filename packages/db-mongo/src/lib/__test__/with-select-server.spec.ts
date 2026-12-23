@@ -80,9 +80,10 @@ describe("MongoDB: $with sub-select forms", () => {
     expect(cards[0]).not.toHaveProperty("status");
   });
 
-  it("an exclusion of the join key keeps the key", async () => {
+  it("an exclusion of the join key loads the rows without it", async () => {
     const cards = await cardsWith({ $select: { accountId: 0, status: 0 } });
     expect(cards.map((c) => c.id)).toEqual([1, 2]);
+    expect(cards[0]).not.toHaveProperty("accountId");
   });
 
   it("nested $with with an exclusion map", async () => {

@@ -165,7 +165,7 @@ export interface User {
 In application code the value is always the hex **string** — the adapter maps it to and from native `ObjectId` at the storage boundary for every top-level `mongo.objectId` column (including arrays of them):
 
 - **Filters** — hex strings coerce to `ObjectId` in equality, operator (`$in`, `$ne`, ...), `$or`/`$and` positions. `{ leadId: '<hex>' }` matches natively stored ObjectIds, so id envelopes and FK filters work symmetrically with reads.
-- **Writes** — hex strings are stored as native `ObjectId`; `insertedId` comes back as a hex string.
+- **Writes** — hex strings are stored as native `ObjectId`, also in the [array patch operators](/api/update-patch) of a `mongo.objectId[]` (`$insert`, `$remove`, `$replace`, …); `insertedId` comes back as a hex string.
 - **Reads** — natively stored `ObjectId` values are returned as hex strings, matching the declared type.
 
 Non-hex strings and existing `ObjectId` instances pass through untouched. Fields nested inside embedded objects are stored verbatim (as strings) — the mapping applies to top-level columns only.
@@ -346,7 +346,7 @@ See [Patch Operations](/api/update-patch) for the full API.
 
 ## Native Relation Loading
 
-The adapter uses MongoDB `$lookup` aggregation stages for TO, FROM, and VIA relations instead of issuing separate queries. This means relation loading happens in a single round-trip to the database.
+The adapter uses MongoDB `$lookup` aggregation stages for TO, FROM, and VIA relations instead of issuing separate queries. This means the relations of one level load in a single round-trip to the database.
 
 - **TO relations** — `$lookup` into the target collection on its key
 - **FROM relations** — Reverse `$lookup` from the related collection on its foreign key
@@ -362,6 +362,7 @@ Native loading matches the other adapters:
 - **[`@db.rel.filter`](/relations/navigation#db-rel-filter) is applied.**
 - **Sub-queries are validated** like on the other adapters — an unknown field in a `$with` filter is a `DbError`, not an empty result — and may contain [relational predicates](#relational-predicates).
 - **A `null` or missing foreign key loads nothing** (`null` / `[]`), also against related documents whose key is `null` or missing.
+- **Collated fields compare by their collation.** A relation whose filter — the entry's own or its `@db.rel.filter` — compares a `@db.column.collate` field is read by separate `find`s with that collation, not by a `$lookup`: a pipeline has one collation, which would also govern the join keys. With `$skip` / `$limit` such a relation reads all matching related documents and pages them in memory. An index on a text join key does not serve such a read, because the index has another collation; one on an `ObjectId` or numeric key does.
 - **VIA:** `$sort`, `$skip`, `$limit` and `$select` apply per parent row, and composite junction keys work. Every adapter pages `$with` per parent row — see [Per-Relation Controls](/relations/loading#per-relation-controls).
 
 See [Relations](/relations/) for details.
@@ -389,7 +390,7 @@ A plain read on a table with `@db.column.collate` fields passes a query-level `c
 - A range (`$gt`, `$gte`, `$lt`, `$lte`) on a string of a `'nocase'` field, and any string comparison on a `'unicode'` field, can't be rendered this way. They throw `REL_FILTER_NOT_SUPPORTED` (HTTP 400) when the query holds a predicate. `$regex` and `$exists` are fine — `$regex` never follows a collation.
 - `$sort` in such a query is byte-wise.
 - Writes without a predicate pass no collation at all, so their filter compares `'nocase'` fields byte-wise. A write with a predicate compares them like a read (see above).
-- A [`$with`](#native-relation-loading) sub-filter that holds a predicate follows these rules too. A `$with` sub-filter without one compares byte-wise, because native `$with` loading passes no collation.
+- A [`$with`](#native-relation-loading) sub-filter that holds a predicate follows these rules too. A `$with` sub-filter without one compares like a plain read of the related collection (see [Native Relation Loading](#native-relation-loading)).
 
 ### Indexes {#relational-predicate-indexes}
 
@@ -829,7 +830,7 @@ The pipeline `$lookup` form can't use an index on MongoDB before 5.0. Keep the j
 
 A [first-row join](/views/#first-row-joins) always uses the pipeline `$lookup` form, followed by `{ $sort: { <order keys>, <primary key>: 1 } }` and `{ $limit: 1 }`. BSON order puts `null` and missing values first, so `NULL` is the smallest order key, as on the SQL adapters.
 
-[Computed columns](/views/computed-columns) render as `$add` / `$subtract` / `$multiply`; `/` is `{ $cond: [{ $eq: [divisor, 0] }, null, { $divide: [...] }] }` (a plain `$divide` by zero is an error), unary minus `$multiply` by `-1`, and `coalesce` nested two-argument `$ifNull` (the multi-argument form needs 5.0). Every field and literal leaf is cast with `$toDouble`, so values are doubles as on the SQL adapters. Without the cast, int/long arithmetic would stay exact past 2^53 where SQL rounds. In a grouped view they are evaluated in an `$addFields` after `$group` (before `@db.view.having`).
+[Computed columns](/views/computed-columns) render as `$add` / `$subtract` / `$multiply`; `/` is `{ $cond: [{ $eq: [divisor, 0] }, null, { $divide: [...] }] }` (a plain `$divide` by zero is an error) and a constant zero divisor makes the expression `null`; unary minus `$multiply` by `-1`, and `coalesce` nested two-argument `$ifNull` (the multi-argument form needs 5.0). Every field and literal leaf is cast with `$toDouble`, so values are doubles as on the SQL adapters. Without the cast, int/long arithmetic would stay exact past 2^53 where SQL rounds. In a grouped view they are evaluated in an `$addFields` after `$group` (before `@db.view.having`).
 
 ## Conflict-ignoring inserts {#insert-ignore}
 

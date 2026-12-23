@@ -731,16 +731,19 @@ describe("AtscriptDbTable — Relations", () => {
       expect(results[0].comments).toHaveLength(2);
     });
 
-    it("should throw when exclude-mode object-form $select excludes the FK", async () => {
+    it("should load rel.from without the FK an exclusion $select names", async () => {
       const postTable = db.getTable(Post);
-      await expect(
-        postTable.findMany({
-          filter: { id: 1 },
-          controls: {
-            $with: [withRel("comments", { controls: { $select: { postId: 0 } as any } })],
-          },
-        }),
-      ).rejects.toThrow(/postId/);
+      const [post] = (await postTable.findMany({
+        filter: { id: 1 },
+        controls: {
+          $with: [withRel("comments", { controls: { $select: { postId: 0 } as any } })],
+        },
+      })) as any[];
+      expect(post.comments.length).toBeGreaterThan(0);
+      for (const comment of post.comments) {
+        expect(comment).toHaveProperty("id");
+        expect(comment).not.toHaveProperty("postId");
+      }
     });
 
     it("should populate rel.to with object-form $select missing the target PK", async () => {
@@ -755,16 +758,16 @@ describe("AtscriptDbTable — Relations", () => {
       expect(results[0].author.name).toBe("Alice");
     });
 
-    it("should throw when exclude-mode object-form $select excludes target PK on rel.to", async () => {
+    it("should load rel.to without the target PK an exclusion $select names", async () => {
       const postTable = db.getTable(Post);
-      await expect(
-        postTable.findMany({
-          filter: { id: 1 },
-          controls: {
-            $with: [withRel("author", { controls: { $select: { id: 0 } as any } })],
-          },
-        }),
-      ).rejects.toThrow(/id/);
+      const [post] = (await postTable.findMany({
+        filter: { id: 1 },
+        controls: {
+          $with: [withRel("author", { controls: { $select: { id: 0 } as any } })],
+        },
+      })) as any[];
+      expect(post.author).toMatchObject({ name: "Alice" });
+      expect(post.author).not.toHaveProperty("id");
     });
   });
 
@@ -1969,26 +1972,26 @@ describe("AtscriptDbTable — Relations", () => {
 
 describe("ensureSelectIncludesFields", () => {
   it("returns undefined controls unchanged — nothing to augment", () => {
-    expect(ensureSelectIncludesFields(undefined, ["fk"], "rel")).toBeUndefined();
+    expect(ensureSelectIncludesFields(undefined, ["fk"])).toBeUndefined();
   });
 
   it("returns controls without $select unchanged — no projection to touch", () => {
     const controls = { $limit: 5 };
-    expect(ensureSelectIncludesFields(controls as any, ["fk"], "rel")).toEqual({ $limit: 5 });
+    expect(ensureSelectIncludesFields(controls as any, ["fk"])).toEqual({ $limit: 5 });
   });
 
   it("augments array $select missing FK — legacy array behavior preserved", () => {
-    const result = ensureSelectIncludesFields({ $select: ["a"] } as any, ["fk"], "rel");
+    const result = ensureSelectIncludesFields({ $select: ["a"] } as any, ["fk"]);
     expect(result?.$select).toEqual(expect.arrayContaining(["a", "fk"]));
   });
 
   it("leaves array $select that already contains FK unchanged — no duplicate", () => {
-    const result = ensureSelectIncludesFields({ $select: ["a", "fk"] } as any, ["fk"], "rel");
+    const result = ensureSelectIncludesFields({ $select: ["a", "fk"] } as any, ["fk"]);
     expect(result?.$select).toEqual(["a", "fk"]);
   });
 
   it("adds FK to include-mode object $select missing it — the primary bug case", () => {
-    const result = ensureSelectIncludesFields({ $select: { a: 1, b: 1 } } as any, ["fk"], "rel");
+    const result = ensureSelectIncludesFields({ $select: { a: 1, b: 1 } } as any, ["fk"]);
     const sel = result?.$select as Record<string, unknown>;
     expect(sel.fk).toBe(1);
     expect(sel.a).toBe(1);
@@ -1996,36 +1999,30 @@ describe("ensureSelectIncludesFields", () => {
   });
 
   it("leaves include-mode object $select that contains FK unchanged — idempotent", () => {
-    const result = ensureSelectIncludesFields({ $select: { a: 1, fk: 1 } } as any, ["fk"], "rel");
+    const result = ensureSelectIncludesFields({ $select: { a: 1, fk: 1 } } as any, ["fk"]);
     expect(result?.$select).toEqual({ a: 1, fk: 1 });
   });
 
   it("leaves exclude-mode object $select that does not list FK unchanged — FK survives by default", () => {
-    const result = ensureSelectIncludesFields({ $select: { other: 0 } } as any, ["fk"], "rel");
+    const result = ensureSelectIncludesFields({ $select: { other: 0 } } as any, ["fk"]);
     expect(result?.$select).toEqual({ other: 0 });
   });
 
-  it("throws when exclude-mode object $select explicitly excludes FK — fail loud, not silent override", () => {
-    let error: unknown;
-    try {
-      ensureSelectIncludesFields({ $select: { fk: 0 } } as any, ["fk"], "rel");
-    } catch (e) {
-      error = e;
-    }
-    expect(error).toMatchObject({
-      code: "INVALID_QUERY",
-      errors: [{ path: "rel.fk", message: expect.stringContaining('"fk"') }],
-    });
+  it("reads an FK the exclusion names — it is taken off the related rows after the join", () => {
+    expect(
+      ensureSelectIncludesFields({ $select: { fk: 0, a: 0 }, $limit: 5 } as any, ["fk"]),
+    ).toEqual({ $select: { a: 0 }, $limit: 5 });
+    expect(ensureSelectIncludesFields({ $select: { fk: 0 } } as any, ["fk"])).toEqual({});
   });
 
   it("treats empty object $select as include-mode and adds FK — empty include still needs FK", () => {
-    const result = ensureSelectIncludesFields({ $select: {} } as any, ["fk"], "rel");
+    const result = ensureSelectIncludesFields({ $select: {} } as any, ["fk"]);
     expect(result).toBeDefined();
     expect((result!.$select as Record<string, unknown>).fk).toBe(1);
   });
 
   it("augments object $select with multiple FK fields — composite-FK safety", () => {
-    const result = ensureSelectIncludesFields({ $select: { a: 1 } } as any, ["fk1", "fk2"], "rel");
+    const result = ensureSelectIncludesFields({ $select: { a: 1 } } as any, ["fk1", "fk2"]);
     const sel = result?.$select as Record<string, unknown>;
     expect(sel.fk1).toBe(1);
     expect(sel.fk2).toBe(1);
@@ -2039,7 +2036,6 @@ describe("ensureSelectIncludesFields", () => {
         $sort: [["x", "asc"]],
       } as any,
       ["fk"],
-      "rel",
     );
     expect(result).toBeDefined();
     expect(result!.$limit).toBe(5);

@@ -322,7 +322,8 @@ function buildGroupedStages(
  * Builds a full MongoDB aggregation pipeline for GROUP BY queries.
  *
  * Pipeline: [search →] $match → $group → $project → $match(having) → $sort →
- * $skip → $limit. A two-level aggregate (`controls.$from`)
+ * $skip → $limit [→ $project of the selected names, when a group key is not
+ * among them]. A two-level aggregate (`controls.$from`)
  * runs the inner level's `$group` → `$project` → `$match(having)` first; the
  * outer stages group its documents (no filter, no search of their own).
  *
@@ -352,9 +353,27 @@ export function buildAggregatePipeline(
   if (typeof controls.$limit === "number") {
     pipeline.push(limitStage(controls.$limit));
   }
-  if (cleanup) pipeline.push(cleanup);
+  const selection = selectionStage(controls) ?? cleanup;
+  if (selection) pipeline.push(selection);
 
   return pipeline;
+}
+
+/**
+ * The stage leaving only what `$select` names, when it leaves out a group key
+ * (`$having` and `$sort` may read one that is not selected) — as an
+ * inclusion, so nothing of a nested key's parent object stays either.
+ */
+function selectionStage(controls: DbControls): Document | undefined {
+  const select = controls.$select;
+  if (!select) return undefined;
+  const names = [...(select.asArray ?? []), ...(select.buckets ?? []).map((b) => b.alias)];
+  const selected = new Set(names);
+  if (((controls.$groupBy ?? []) as string[]).every((key) => selected.has(key))) return undefined;
+  // (an inclusion keeps `_id` unless told otherwise)
+  const project: Document = { _id: 0 };
+  for (const name of [...names, ...select.computedAliases]) project[name] = 1;
+  return { $project: project };
 }
 
 /**
