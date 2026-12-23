@@ -357,6 +357,8 @@ MySQL tracks engine, charset, and collation as table options. Non-destructive ch
 
 ### MongoDB
 
+MongoDB changes the expiry and a coarser step of a [time series](/adapters/mongodb-time-series#collection) in place. Any other change of a series needs a new collection and is an error unless the table has `@db.sync.method`.
+
 MongoDB tracks capped collection parameters (size, max documents). Since these cannot be modified in place, changes require recreation. With `@db.sync.method 'recreate'`, **data is preserved**: a temporary collection is created with the new options, the documents are copied into it server-side via `$merge`, and it replaces the original in one atomic rename, so a failed step leaves the original untouched. With `@db.sync.method 'drop'`, data is lost (the collection is dropped and recreated empty).
 
 ## Views

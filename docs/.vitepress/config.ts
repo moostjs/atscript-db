@@ -197,6 +197,7 @@ const adaptersSidebar = [
       { text: "PostgreSQL", link: "/adapters/postgresql" },
       { text: "SQLite", link: "/adapters/sqlite" },
       { text: "MongoDB", link: "/adapters/mongodb" },
+      { text: "MongoDB Time Series", link: "/adapters/mongodb-time-series" },
       { text: "MySQL", link: "/adapters/mysql" },
       { text: "Memory", link: "/adapters/memory" },
       { text: "Creating Custom Adapters", link: "/adapters/creating-adapters" },

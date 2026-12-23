@@ -93,11 +93,38 @@ Capped collections:
 | ------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `@db.mongo.capped` | `size: number, max?: number` | Creates a capped collection at `ensureTable()`. `size` = bytes. Resize = destructive option change → `@db.sync.method 'recreate'` (keeps docs) or `'drop'`. Recreate: temp collection with new options ← `$merge` → atomic `renameCollection(dropTarget)`; failure = original untouched, temp dropped. |
 
+## Time series
+
+MongoDB 7.0+. Rows written once, read by key and time.
+
+```atscript
+@db.table 'readings'
+@db.mongo.timeseries 'minute'
+@db.mongo.timeseries.expireAfter 90, 'day'
+export interface Reading {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    value: number
+}
+```
+
+- **Allowed:** `insertOne`, `insertMany` (no transaction, not atomic), every read, `deleteMany(filter)`. **Everything else → `DbError("INSERT_ONLY")`** (400) on EVERY adapter: update / replace / bulk / `touchMany`, `deleteOne`, inserts with `onConflict: "ignore"` / `returning` / `check`, nested writes of its rows, any write in `withTransaction`.
+- **No primary key:** no `@meta.id` / `@db.mongo.collection`, unique / fulltext / geo / vector / search index, version column, cascading `@db.rel.onDelete` (compile errors). No tie-break in paging: sort by fields that are unique together.
+- **Time = epoch ms** everywhere in the API. `sum` / `avg` of it → `INVALID_QUERY`.
+- **Key:** what you read by, with many rows each. A per-row-unique key makes the collection many times larger (compile warning).
+- **HTTP:** `/meta` `crud` has `insert` only; PATCH / PUT / DELETE → 400 `INSERT_ONLY`. An overridden `checkWrite` makes inserts fail; use `guardWrite`.
+- **Creation:** by schema sync, else by the first write of the process. An ordinary collection under the name → error, never a fallback.
+- **Sync:** `expireAfter` and a coarser step in place; a finer step, another time / key, an ordinary table becoming a series, renamed / removed / defaulted fields → error unless `@db.sync.method` (`'recreate'` copies the rows via `<name>__recreate`; stop writers meanwhile). Renaming a series → always an error.
+- **Rewriting a window:** `deleteMany({ day })`, then `insertMany` in batches, compare counts and totals, on failure repeat. One run at a time: duplicates raise no error.
+- Store calendar days as UTC midnight and bucket them in UTC.
+
 ## Primitives
 
-| Primitive        | Constraint                               |
-| ---------------- | ---------------------------------------- |
-| `mongo.objectId` | `string` matching `/^[a-fA-F0-9]{24}$/`. |
+| Primitive               | Constraint                                                                                      |
+| ----------------------- | ----------------------------------------------------------------------------------------------- |
+| `mongo.objectId`        | `string` matching `/^[a-fA-F0-9]{24}$/`.                                                        |
+| `mongo.timeseries.time` | `number.timestamp` marked as the time of a time series; epoch ms in the API, a date in storage. |
 
 The Mongo plugin provides only `mongo.objectId`. Vector fields use the core `db.vector` primitive (from `dbPlugin()`), not a Mongo-specific one.
 
@@ -200,4 +227,4 @@ First-row joins + computed columns: a first-row join always uses the pipeline `$
 - **Physical path = `documentPath` everywhere:** `fd.physicalName`, index fields, filters, patches, `$inc` / `$mul` for `profile.bio` under `@db.column 'prof'` → `prof.bio`.
 - Referential actions (`@db.rel.onDelete 'cascade'` etc.) are application-level; concurrent writes can race.
 - Managed full-text `text` indexes are mutually exclusive per collection — use Atlas Search for multi-index scenarios.
-- `ensureTable()` is a no-op unless `@db.mongo.capped` is set (then `createCollection` with capped options).
+- `ensureTable()` creates the collection with its options (`@db.mongo.capped`, `@db.mongo.timeseries`).

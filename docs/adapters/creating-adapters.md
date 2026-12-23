@@ -592,9 +592,9 @@ Return the current table-level options from the live database. This is the prima
 
 Return table-level options as declared by Atscript annotations. Called after `onBeforeFlatten`/`onAfterFlatten`, so adapter-specific state (e.g., engine, charset, capped options) is already populated. Values are stringified for consistent comparison against existing options.
 
-#### `destructiveOptionKeys()`
+#### `destructiveOptionKeys(changed)`
 
-Return a `ReadonlySet<string>` of option keys where a value change requires full table recreation (drop + recreate). Option keys not in this set are treated as non-destructive changes and handled by `applyTableOptions()`.
+Return a `ReadonlySet<string>` of option keys where a value change requires full table recreation (drop + recreate). Option keys not in this set are treated as non-destructive changes and handled by `applyTableOptions()`. `changed` lists the options that differ (`{ key, oldValue, newValue }`), for an option that can be changed in place in one direction only.
 
 ```typescript
 destructiveOptionKeys(): ReadonlySet<string> {
@@ -602,6 +602,10 @@ destructiveOptionKeys(): ReadonlySet<string> {
   return new Set(['engine'])
 }
 ```
+
+#### `syncRefusals(changes)`
+
+Optional. Return one text for each reason why the changes schema sync found cannot be made to this table. `plan()` and `run()` then report them as the table's errors and issue no DDL for it. Called for every table that exists, with `{ diff, options, renamedFrom, syncMethod, safe }`.
 
 #### `hasRows(tableName?)`
 
