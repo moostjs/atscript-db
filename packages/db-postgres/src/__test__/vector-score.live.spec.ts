@@ -202,4 +202,22 @@ describe.skipIf(!pgvector)("[postgres live] vector $score (since 0.1.183)", () =
       { id: "b", info: { embedding: [0, 0] }, $score: 1 },
     ]);
   });
+
+  it("a vector to store of another length is refused as an invalid value; a search's is not", async () => {
+    const table = t(fx.VsCos);
+    const invalid = (message: string) => ({
+      code: "INVALID_QUERY",
+      errors: [{ path: "", message: `Invalid vector: ${message}` }],
+    });
+    await expect(
+      table.insertOne({ id: "x", title: "x", embedding: [1, 2, 3] }),
+    ).rejects.toMatchObject(invalid("expected 2 dimensions, not 3"));
+    await expect(table.updateOne({ id: "a", embedding: [1] })).rejects.toMatchObject(
+      invalid("expected 2 dimensions, not 1"),
+    );
+    await expect(table.updateOne({ id: "a", embedding: [] })).rejects.toMatchObject(
+      invalid("vector must have at least 1 dimension"),
+    );
+    await expect(search(fx.VsCos, [1, 2, 3])).rejects.not.toMatchObject({ code: "INVALID_QUERY" });
+  });
 });

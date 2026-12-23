@@ -62,11 +62,22 @@ describe("[postgres] a value the server refuses is INVALID_QUERY", () => {
   it.each([
     ["22001", "value too long for type character varying(5)", "Value too long: "],
     ["22021", 'invalid byte sequence for encoding "UTF8": 0x00', "Invalid text: "],
-  ])("a write of a text it cannot store: %s", async (code, message, prefix) => {
+    ["22000", "expected 3 dimensions, not 4", "Invalid vector: "],
+    ["22000", "vector must have at least 1 dimension", "Invalid vector: "],
+  ])("a write of a value it cannot store: %s, %s", async (code, message, prefix) => {
     const table = await failing(fx.SsDoc, code, message);
     await expect(table.updateMany({ id: "a" }, { title: "b" })).rejects.toMatchObject({
       code: "INVALID_QUERY",
       errors: [{ path: "", message: prefix + message }],
+    });
+  });
+
+  it("a search's vector of another length is the server's own mistake: the error stays as it is", async () => {
+    const message = "expected 3 dimensions, not 4";
+    const table = await failing(fx.SsDoc, "22000", message);
+    await expect(table.vectorSearch(VEC, { filter: {} })).rejects.toMatchObject({
+      code: "22000",
+      message,
     });
   });
 });

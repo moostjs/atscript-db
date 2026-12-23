@@ -356,6 +356,21 @@ function rethrowPgError(error: unknown): never {
 }
 
 /**
+ * pgvector's refusal of a vector to store — of another length than its column,
+ * or empty — as `INVALID_QUERY`. For writes only: a search casts its vector to
+ * the column's type and fails in the same words, and that vector comes from
+ * the server's own embedding, not from the request.
+ */
+function invalidVectorError(error: unknown): DbError | undefined {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  return code === "22000" &&
+    typeof message === "string" &&
+    /^expected \d+ dimensions?, not \d+$|^vector must have at least 1 dimension$/.test(message)
+    ? new DbError("INVALID_QUERY", [{ path: "", message: `Invalid vector: ${message}` }])
+    : undefined;
+}
+
+/**
  * Whether the server reported `error` (a 5-character SQLSTATE `code`), as
  * opposed to a client-side failure — a timeout, a lost socket (`EPIPE`) —
  * after which the server's transaction state is unknown.
@@ -974,12 +989,12 @@ export class PostgresAdapter extends BaseDbAdapter {
 
   // ── Error mapping ─────────────────────────────────────────────────────────
 
-  /** Runs a write, rethrowing a driver error as {@link rethrowPgError} maps it. */
+  /** Runs a write, rethrowing a driver error as {@link invalidVectorError} or {@link rethrowPgError} maps it. */
   private async _wrapConstraintError<R>(fn: () => Promise<R>): Promise<R> {
     try {
       return await fn();
     } catch (error: unknown) {
-      return rethrowPgError(error);
+      throw invalidVectorError(error) ?? rethrowPgError(error);
     }
   }
 

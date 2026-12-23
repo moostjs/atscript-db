@@ -27,11 +27,11 @@ export interface Document {
 
 The annotation takes up to three arguments:
 
-| Argument     | Type   | Required | Description                                                                                           |
-| ------------ | ------ | -------- | ----------------------------------------------------------------------------------------------------- |
-| `dimensions` | number | Yes      | Vector size — must match your embedding model output (e.g., 1536 for OpenAI `text-embedding-3-small`) |
-| `similarity` | string | No       | Distance metric: `"cosine"` (default), `"euclidean"`, or `"dotProduct"`                               |
-| `indexName`  | string | No       | Index name — defaults to the field name                                                               |
+| Argument     | Type   | Required | Description                                                                                                                                                                                                       |
+| ------------ | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dimensions` | number | Yes      | Vector size — must match your embedding model output (e.g., 1536 for OpenAI `text-embedding-3-small`). On PostgreSQL with pgvector a write of a vector of another size is refused with `INVALID_QUERY` (HTTP 400) |
+| `similarity` | string | No       | Distance metric: `"cosine"` (default), `"euclidean"`, or `"dotProduct"`                                                                                                                                           |
+| `indexName`  | string | No       | Index name — defaults to the field name                                                                                                                                                                           |
 
 ::: tip Dimensions
 `dimensions` is any positive integer — the size of your embedding model's output. Anything else (`0`, `-1`, `1.5`) is rejected at compile time. Editor completion offers the common sizes `256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 16384`. Common choices: 384 (Sentence-Transformers MiniLM), 768 (BERT, Cohere `embed-multilingual-v3.0`), 1024 (Cohere `embed-english-v3.0`), 1536 (OpenAI `text-embedding-3-small`, `text-embedding-ada-002`), 3072 (OpenAI `text-embedding-3-large`).
