@@ -321,11 +321,6 @@ export async function renameTableImpl(host: TMongoSchemaSyncHost, oldName: strin
   host.clearCollectionCache();
 }
 
-/** Whether this table is a time series, in the model and on the server. */
-async function isSeries({ seriesHost }: TMongoSchemaSyncHost): Promise<boolean> {
-  return seriesHost.series !== undefined && isLiveSeries(seriesHost.db, seriesHost.tableName);
-}
-
 // ── Column sync ──────────────────────────────────────────────────────────────
 
 export async function syncColumnsImpl(
@@ -357,16 +352,20 @@ export async function syncColumnsImpl(
   const backfills = diff.added
     .map((field) => ({ field, value: resolveSyncDefault(host, field) }))
     .filter(({ value }) => value !== undefined);
-  if ((renamed.length > 0 || backfills.length > 0) && (await isSeries(host))) {
-    // The rows of a series are changed in a copy only
+  if ((renamed.length > 0 || backfills.length > 0) && (await isLiveSeries(host.seriesHost))) {
+    // The rows of a series are changed in a copy only. Each stage leaves a row
+    // it has nothing to do for as it is: rows may have the new names already
+    // (new code wrote them, or an earlier run stopped after the copy).
+    const orElse = (path: string, value: unknown, other: unknown) => ({
+      $cond: [{ $eq: [{ $type: `$${path}` }, "missing"] }, other, value],
+    });
     const stages: Document[] = Object.entries(renameSpec).flatMap(([from, to]) => [
-      { $set: { [to]: `$${from}` } },
+      { $set: { [to]: orElse(from, `$${from}`, `$${to}`) } },
       { $unset: from },
     ]);
     for (const { field, value } of backfills) {
       const path = host._table.getMetadata().documentPath(field.path);
-      const missing = { $eq: [{ $type: `$${path}` }, "missing"] };
-      stages.push({ $set: { [path]: { $cond: [missing, { $literal: value }, `$${path}`] } } });
+      stages.push({ $set: { [path]: orElse(path, `$${path}`, { $literal: value }) } });
     }
     await recreateSeries(host.seriesHost, stages);
     return { added: diff.added.map((f) => f.physicalName), renamed };
@@ -436,7 +435,7 @@ export async function dropColumnsImpl(
   // stays are untouched (the parent isn't in the set), so $[] handling still applies.
   const dropped = new Set(columns);
   const minimal = columns.filter((col) => !hasAncestorIn(col, dropped));
-  if (await isSeries(host)) {
+  if (await isLiveSeries(host.seriesHost)) {
     await recreateSeries(host.seriesHost, [{ $unset: minimal }]);
     return;
   }

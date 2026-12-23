@@ -153,3 +153,41 @@ export interface TsRenamed {
     channel: string
     value: number
 }
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsAllRenamed {
+    @db.column.renamed 'at'
+    time: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    @db.column.renamed 'sensorId'
+    device: number.int
+    channel: string
+    @db.column.renamed 'value'
+    amount: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsRenamedIndexed {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    @db.column.renamed 'value'
+    @db.index.plain 'by_amount'
+    amount: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsRetyped {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    value: string
+}

@@ -124,7 +124,7 @@ const copyNameOf = (tableName: string) => `${tableName}__recreate`;
  * Otherwise MongoDB would make an ordinary collection of the first insert.
  * `use` tells what for: `"write"` refuses a collection that is not this series,
  * `"sync"` leaves the comparison to schema sync and finishes a recreate that
- * stopped halfway.
+ * stopped halfway ({@link finishRecreate}).
  */
 export async function ensureSeriesCollection(
   host: TSeriesHost,
@@ -132,15 +132,12 @@ export async function ensureSeriesCollection(
   use: "write" | "sync",
 ): Promise<void> {
   const { db, tableName } = host;
+  if (use === "sync") await finishRecreate(host);
   let live = await liveCollection(db, tableName);
   if (live && use === "sync") return;
   if (!live) {
     const copy = copyNameOf(tableName);
     if (await liveCollection(db, copy)) {
-      if (use === "sync") {
-        await fillFromCopy(host, copy);
-        return;
-      }
       throw new Error(
         `[db.mongo] Time series "${tableName}" is being recreated: its rows are in "${copy}" until schema sync has finished`,
       );
@@ -253,6 +250,10 @@ export async function seriesSyncRefusals(
       `Time series "${renamedFrom}" cannot be renamed to "${tableName}": MongoDB does not rename a time series collection — remove @db.table.renamed and copy the rows into the new table`,
     ];
   }
+  if (live && renamedFrom === undefined) {
+    const leftover = await leftoverCopy(host);
+    if (leftover) return [leftover];
+  }
   const copies = isSeries
     ? [
         ...(diff?.renamed ?? []).map((r) => `"${r.oldName}" renamed to "${r.field.physicalName}"`),
@@ -287,9 +288,11 @@ export async function seriesSyncRefusals(
 
 // ── Recreate ────────────────────────────────────────────────────────────────
 
-/** Whether `name` is a time series on the server. */
-export async function isLiveSeries(db: Db, name: string): Promise<boolean> {
-  return (await liveCollection(db, name))?.type === "timeseries";
+/** Whether the table is a time series on the server too — once a recreate that stopped halfway is finished. */
+export async function isLiveSeries(host: TSeriesHost): Promise<boolean> {
+  if (host.series === undefined) return false;
+  await finishRecreate(host);
+  return (await liveCollection(host.db, host.tableName))?.type === "timeseries";
 }
 
 /**
@@ -298,12 +301,13 @@ export async function isLiveSeries(db: Db, name: string): Promise<boolean> {
  * by `$out`, so the rows go into a second series first — which also proves
  * that every row has a time — and from there into the new one. The old
  * collection is dropped only once the copy is complete; a run that stops after
- * that is finished by the next one ({@link ensureSeriesCollection}). Without
+ * that is finished by the next one ({@link finishRecreate}). Without
  * `stages`, a collection that already has the options stays as it is.
  */
 export async function recreateSeries(host: TSeriesHost, stages: Document[] = []): Promise<void> {
   const { db, tableName } = host;
   const series = host.series!;
+  await finishRecreate(host);
   const live = (await liveCollection(db, tableName))?.options;
   const from = live?.timeseries;
   if (
@@ -314,12 +318,8 @@ export async function recreateSeries(host: TSeriesHost, stages: Document[] = [])
   ) {
     return;
   }
-  const copy = copyNameOf(tableName);
-  if (await liveCollection(db, copy)) {
-    throw new Error(
-      `[db.mongo] "${copy}" holds the rows of an earlier recreate of "${tableName}" that did not finish — check which of the two is complete, then drop "${copy}" or "${tableName}" and run schema sync again`,
-    );
-  }
+  const leftover = await leftoverCopy(host);
+  if (leftover) throw new Error(`[db.mongo] ${leftover}`);
   const pipeline: Document[] = [...stages];
   if (from && from.timeField !== series.time) {
     // The old time is an ordinary number from here on
@@ -333,27 +333,83 @@ export async function recreateSeries(host: TSeriesHost, stages: Document[] = [])
     });
   }
   pipeline.push({ $set: { [series.time]: { $toDate: { $toLong: `$${series.time}` } } } });
-  await copyRows(host, tableName, copy, pipeline);
+  await copyRows(host, tableName, copyNameOf(tableName), timeseriesSpec(series), pipeline);
   host.log("drop", tableName);
   await db.collection(tableName).drop();
-  await fillFromCopy(host, copy);
+  await finishRecreate(host);
 }
 
-/** The second half of {@link recreateSeries}: the copy's rows become the collection. */
-async function fillFromCopy(host: TSeriesHost, copy: string): Promise<void> {
-  await copyRows(host, copy, host.tableName, []);
+/**
+ * The second half of {@link recreateSeries}, also for a run that stopped
+ * there: the table is gone and its copy holds every row, so the copy's rows
+ * become the table. The copy may be of a model that has changed since: the
+ * table gets the copy's options first, and this model's if they differ.
+ */
+async function finishRecreate(host: TSeriesHost): Promise<void> {
+  const { db, tableName } = host;
+  const copy = copyNameOf(tableName);
+  if (await liveCollection(db, tableName)) return;
+  const made = (await liveCollection(db, copy))?.options?.timeseries;
+  if (!made) return;
+  const { timeField, metaField, granularity } = made;
+  const spec = { timeField, ...(metaField && { metaField }), ...(granularity && { granularity }) };
+  await copyRows(host, copy, tableName, spec, []);
   // (`$out` takes no expiry)
   await applySeriesOptions(host, [{ key: "timeseries.expireAfter", oldValue: "", newValue: "" }]);
-  await host.db.collection(copy).drop();
+  await db.collection(copy).drop();
+  await recreateSeries(host);
+}
+
+/**
+ * What to do about a copy that an earlier recreate left next to the table, or
+ * `undefined`. Only a person can decide: rows written to the table during the
+ * recreate are in one of the two only. So the rows are compared (`_id` is
+ * copied), and dropping is suggested for the copy alone, when the table has
+ * every row of it.
+ */
+async function leftoverCopy({ db, tableName }: TSeriesHost): Promise<string | undefined> {
+  const copy = copyNameOf(tableName);
+  if (!(await liveCollection(db, copy))) return undefined;
+  const [found] = await db
+    .collection(copy)
+    .aggregate<{ rows: number; missing: number }>(
+      [
+        { $project: { _id: 1, copied: { $literal: 1 } } },
+        {
+          $unionWith: {
+            coll: tableName,
+            pipeline: [{ $project: { _id: 1, stored: { $literal: 1 } } }],
+          },
+        },
+        { $group: { _id: "$_id", copied: { $sum: "$copied" }, stored: { $max: "$stored" } } },
+        // (a row without an `_id` cannot be compared: it counts as missing)
+        {
+          $set: {
+            missing: {
+              $cond: [{ $and: [{ $gt: ["$_id", null] }, { $eq: ["$stored", 1] }] }, 0, "$copied"],
+            },
+          },
+        },
+        { $group: { _id: null, rows: { $sum: "$copied" }, missing: { $sum: "$missing" } } },
+      ],
+      { allowDiskUse: true },
+    )
+    .toArray();
+  const { rows, missing } = found ?? { rows: 0, missing: 0 };
+  const left = `"${copy}" is left of a recreate of "${tableName}" that did not finish`;
+  return missing === 0
+    ? `${left}: "${tableName}" has every row of it — drop "${copy}" and run schema sync again`
+    : `${left}, and ${missing} of its ${rows} rows are not in "${tableName}": rows were written while the table was recreated — copy the missing rows into "${tableName}" by hand, then drop "${copy}" and run schema sync again`;
 }
 
 async function copyRows(
-  { db, series, log }: TSeriesHost,
+  { db, log }: TSeriesHost,
   from: string,
   to: string,
+  timeseries: Document,
   pipeline: Document[],
 ): Promise<void> {
-  const out = { db: db.databaseName, coll: to, timeseries: timeseriesSpec(series!) };
+  const out = { db: db.databaseName, coll: to, timeseries };
   log("aggregate ($out)", from, "→", to, pipeline);
   await db
     .collection(from)

@@ -154,6 +154,162 @@ describe("a change that needs a new collection", () => {
   });
 });
 
+describe("a rename", () => {
+  it("keeps what new code wrote under the new name before the sync", async () => {
+    await seeded("TsBase");
+    await table("TsRenamedIndexed").insertOne({
+      at: T0 - 60_000,
+      sensorId: 1,
+      channel: "new",
+      amount: 777,
+    });
+    expect((await sync("TsRenamedIndexed")).errors ?? []).toEqual([]);
+    const out = await all("TsRenamedIndexed");
+    expect(out.map((r) => r.amount)).toEqual([777, ...rows.map((r) => r.value)]);
+  });
+
+  it("and a default leave a row alone that new code wrote with both", async () => {
+    await seeded("TsBase");
+    await table("TsColumnsCopied").insertOne({ at: T0 - 60_000, sensorId: 1, amount: 5, rank: 99 });
+    expect((await sync("TsColumnsCopied")).errors ?? []).toEqual([]);
+    const [first, second] = await all("TsColumnsCopied");
+    expect(first).toMatchObject({ amount: 5, rank: 99 });
+    expect(second).toMatchObject({ amount: 0, rank: 7 });
+  });
+
+  it("is not undone by the run after one that failed later", async () => {
+    await seeded("TsBase");
+    const failing = intercept(db, (step) => {
+      if (step.startsWith("createIndex")) throw new Error("connection lost");
+    });
+    const run = (over: Db) =>
+      new SchemaSync(new DbSpace(() => new MongoAdapter(over, client))).run([fx.TsRenamedIndexed]);
+    const first = (await run(failing)).entries.find((e) => e.name === "ts_sync")!;
+    expect(first.errors![0]).toContain("connection lost");
+    await run(db);
+    expect((await all("TsRenamedIndexed")).map((r) => r.amount)).toEqual(rows.map((r) => r.value));
+  });
+});
+
+/**
+ * `db` with every changing step of a sync passed to `before` (and `after`)
+ * by name; a throw there stops the step.
+ */
+function intercept(target: Db, before: (step: string) => void, after = (_step: string) => {}): Db {
+  const wrap = (object: any, methods: Record<string, (...args: any[]) => string | undefined>) =>
+    new Proxy(object, {
+      get(o, prop) {
+        const value = Reflect.get(o, prop, o);
+        if (typeof value !== "function") return value;
+        return (...args: any[]) => {
+          const step = methods[prop as string]?.(...args);
+          if (step === undefined) return value.apply(o, args);
+          const run = async (act: () => Promise<unknown>) => {
+            before(step);
+            const result = await act();
+            after(step);
+            return result;
+          };
+          return prop === "aggregate"
+            ? { toArray: () => run(() => value.apply(o, args).toArray()) }
+            : run(() => value.apply(o, args));
+        };
+      },
+    });
+  return new Proxy(target, {
+    get(o, prop) {
+      if (prop === "collection") {
+        return (name: string, options?: object) => {
+          const collection = o.collection(name, options);
+          if (!name.startsWith("ts_sync")) return collection;
+          return wrap(collection, {
+            aggregate: (stages: any[]) => {
+              const out = stages.at(-1)?.$out;
+              return out && `$out ${name} → ${out.coll}`;
+            },
+            drop: () => `drop ${name}`,
+            updateMany: () => `updateMany ${name}`,
+            createIndex: () => `createIndex ${name}`,
+            dropIndex: () => `dropIndex ${name}`,
+          });
+        };
+      }
+      const value = Reflect.get(o, prop, o);
+      if (typeof value !== "function") return value;
+      if (prop !== "command") return value.bind(o);
+      return async (command: object) => {
+        const step = Object.keys(command)[0]!;
+        before(step);
+        const result = await o.command(command);
+        after(step);
+        return result;
+      };
+    },
+  }) as Db;
+}
+
+describe("a sync stopped at any step", () => {
+  const plain = (r: any) => [r.at ?? r.time, r.sensorId ?? r.device, r.value ?? r.amount];
+  const byTime = (a: any[], b: any[]) => a[0] - b[0];
+
+  it.each([
+    ["TsPlain", "TsFromPlain"],
+    ["TsBase", "TsOtherKeyCopied"],
+    ["TsBase", "TsFinerCopied"],
+    ["TsBase", "TsAllRenamed"],
+    ["TsBase", "TsColumnsCopied"],
+    ["TsPlain", "TsRetyped"],
+  ])(
+    "%s → %s: the next runs lose no row",
+    async (from, to) => {
+      const copy = "ts_sync__recreate";
+      const run = async (over: Db) =>
+        (
+          await new SchemaSync(new DbSpace(() => new MongoAdapter(over, client))).run([fx[to]])
+        ).entries.find((e) => e.name === "ts_sync")!;
+      let total = 1;
+      for (let at = 1; at <= total; at++) {
+        for (const when of ["before", "after"]) {
+          db = client.db(`ts_sync_${++n}`);
+          await seeded(from);
+          const steps: string[] = [];
+          const stop = (now: string) => (step: string) => {
+            if (now === "before") steps.push(step);
+            if (steps.length > at || (steps.length === at && now === when))
+              throw new Error("stopped");
+          };
+          await run(intercept(db, stop("before"), stop("after")));
+          const where = `${when} step ${at}, ${steps[at - 1]}`;
+          let entry = await run(db);
+          if (entry?.errors?.length) {
+            // Only a leftover copy asks for help, and only for its own removal
+            expect(entry.errors, where).toEqual([
+              expect.stringContaining(`has every row of it — drop "${copy}"`),
+            ]);
+            await db.collection(copy).drop();
+            entry = await run(db);
+          }
+          expect(entry?.errors ?? [], where).toEqual([]);
+          const { type, options } = await stored();
+          expect(type, where).toBe("timeseries");
+          expect(options.expireAfterSeconds !== undefined, where).toBe(to === "TsFinerCopied");
+          expect(await stored(copy), where).toBeUndefined();
+          const found: any[] = await table(to).findMany({ filter: {}, controls: {} });
+          const got = found.map(plain).toSorted(byTime);
+          expect(got, where).toEqual(rows.map(plain));
+          const raw = await db.collection("ts_sync").findOne();
+          expect("channel" in raw!, where).toBe(to !== "TsColumnsCopied");
+          // Steps of a run that is not stopped: known once `at` is past the end
+          if (steps.length >= at) total = Math.max(total, at + 1);
+          await db.dropDatabase();
+        }
+      }
+      expect(total).toBeGreaterThan(4);
+    },
+    180_000,
+  );
+});
+
 describe("a recreate that stopped halfway", () => {
   const series = { timeField: "at", metaField: "sensorId", granularity: "minutes" };
 
@@ -171,14 +327,56 @@ describe("a recreate that stopped halfway", () => {
     expect(await stored("ts_sync__recreate")).toBeUndefined();
   });
 
-  it("never overwrites the rows of an earlier copy", async () => {
+  /** Leaves a copy of the table's rows, as a recreate stopped after its first or second half does. */
+  const leaveCopy = () =>
+    db
+      .collection("ts_sync")
+      .aggregate([{ $out: { db: db.databaseName, coll: "ts_sync__recreate", timeseries: series } }])
+      .toArray();
+
+  it.each([
+    ["TsOtherKeyCopied", "not yet recreated"],
+    ["TsExpires", "recreated, or changed in place"],
+  ])("reports a copy whose rows the table has (%s: %s)", async (to) => {
     await seeded("TsBase");
-    await db.createCollection("ts_sync__recreate", { timeseries: series } as object);
-    const entry = (await new SchemaSync(newSpace()).run([fx.TsOtherKeyCopied])).entries.find(
-      (e) => e.name === "ts_sync",
-    )!;
-    expect(entry.errors![0]).toContain("did not finish");
-    expect(await all("TsBase")).toHaveLength(N);
+    await leaveCopy();
+    const entry = await sync(to);
+    expect(entry.errors).toEqual([
+      `"ts_sync__recreate" is left of a recreate of "ts_sync" that did not finish: "ts_sync" has every row of it — drop "ts_sync__recreate" and run schema sync again`,
+    ]);
+    expect((await stored()).options.timeseries.metaField).toBe("sensorId");
+    await db.collection("ts_sync__recreate").drop();
+    expect((await sync(to)).errors ?? []).toEqual([]);
+    expect(await all(to)).toMatchObject(rows);
+  });
+
+  it.each(["timeseries", "ordinary"])(
+    "asks for the rows to be brought together when both hold some (%s)",
+    async (kind) => {
+      await seeded("TsBase");
+      await leaveCopy();
+      await db.collection("ts_sync").drop();
+      await db.createCollection("ts_sync", kind === "timeseries" ? { timeseries: series } : {});
+      await db
+        .collection("ts_sync")
+        .insertOne({ at: new Date(T0), sensorId: 9, channel: "x", value: 1 });
+      const entry = await sync("TsOtherKeyCopied");
+      expect(entry.errors).toHaveLength(1);
+      expect(entry.errors[0]).toContain(`${N} of its ${N} rows are not in "ts_sync"`);
+      expect(entry.errors[0]).toContain("by hand");
+      expect(entry.errors[0]).not.toMatch(/drop "ts_sync"/);
+      expect(await db.collection("ts_sync").countDocuments()).toBe(1);
+      expect(await db.collection("ts_sync__recreate").countDocuments()).toBe(N);
+    },
+  );
+
+  it("is finished with the options of the copy, then those of a model changed since", async () => {
+    await seeded("TsBase");
+    await leaveCopy();
+    await db.collection("ts_sync").drop();
+    expect((await sync("TsOtherKeyCopied", { force: true })).errors ?? []).toEqual([]);
+    expect((await stored()).options.timeseries.metaField).toBe("channel");
+    expect(await all("TsOtherKeyCopied")).toMatchObject(rows);
   });
 });
 
