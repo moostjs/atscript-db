@@ -25,6 +25,7 @@ import {
   type TSyncSkippedWork,
   type TSyncTypeChange,
   isPendingTypeChange,
+  isSkippedBySafeMode,
   quoteList,
 } from "./sync-entry";
 import { computeColumnDiff, renameConflictMessage, type TColumnDiffOptions } from "./column-diff";
@@ -445,44 +446,38 @@ export async function executeSyncTable(
       optionDiff &&
       optionDiff.changed.length > 0
     ) {
-      const hasDestructive = optionDiff.changed.some((c) => c.destructive);
+      init.optionChanges = optionDiff.changed;
+      const inPlace = optionDiff.changed.filter(
+        (c) => !c.destructive && !(safe && isSkippedBySafeMode(c)),
+      );
+
+      // Applied in place (e.g., MySQL ALTER TABLE ENGINE=X)
+      if (inPlace.length > 0 && adapter.applyTableOptions) {
+        await adapter.applyTableOptions(inPlace);
+        init.status = "alter";
+      }
+
       if (safe) {
-        // Safe mode never recreates: a destructive change stays pending (the
-        // table's snapshot and the hash are withheld); non-destructive changes
-        // are not applied either and are not reported.
-        if (hasDestructive) {
-          init.optionChanges = optionDiff.changed;
+        // What safe mode leaves out stays pending: the table's snapshot and
+        // the hash are withheld.
+        if (optionDiff.changed.some(isSkippedBySafeMode)) {
           init.status = "alter";
           markSkipped(init, "table-options");
-          deps.logger.warn?.(
-            `[schema-sync] Destructive table option change on "${name}" — recreate skipped (safe mode)`,
-          );
         }
-      } else {
-        init.optionChanges = optionDiff.changed;
-        const nonDestructive = optionDiff.changed.filter((c) => !c.destructive);
-
-        // Apply non-destructive changes in-place (e.g., MySQL ALTER TABLE ENGINE=X)
-        if (nonDestructive.length > 0 && adapter.applyTableOptions) {
-          await adapter.applyTableOptions(nonDestructive);
-          init.status = "alter";
-        }
-
+      } else if (optionDiff.changed.some((c) => c.destructive)) {
         // Destructive changes require recreation
-        if (hasDestructive) {
-          if (willDropRecreate(readable, undefined, optionDiff)) {
-            deps.logger.warn?.(
-              `[schema-sync] Destructive table option change on "${name}" — dropping and recreating`,
-            );
-            await dropAndRecreate(adapter, init, name, ensureOpts);
-          } else if (readable.syncMethod === "recreate" && adapter.recreateTable) {
-            deps.logger.warn?.(
-              `[schema-sync] Destructive table option change on "${name}" — recreating with data preservation`,
-            );
-            await adapter.recreateTable();
-            init.status = "alter";
-            init.recreated = true;
-          }
+        if (willDropRecreate(readable, undefined, optionDiff)) {
+          deps.logger.warn?.(
+            `[schema-sync] Destructive table option change on "${name}" — dropping and recreating`,
+          );
+          await dropAndRecreate(adapter, init, name, ensureOpts);
+        } else if (readable.syncMethod === "recreate" && adapter.recreateTable) {
+          deps.logger.warn?.(
+            `[schema-sync] Destructive table option change on "${name}" — recreating with data preservation`,
+          );
+          await adapter.recreateTable();
+          init.status = "alter";
+          init.recreated = true;
         }
       }
     }
@@ -1083,7 +1078,7 @@ export function safeModeSkips(facts: TTableFacts): TSyncSkippedWork[] {
   if (facts.deferredRetypes) {
     out.push("retype");
   }
-  if (optionDiff?.changed.some((c) => c.destructive)) {
+  if (optionDiff?.changed.some(isSkippedBySafeMode)) {
     out.push("table-options");
   }
   return out;

@@ -166,7 +166,7 @@ export interface TSyncOptions {
   force?: boolean;
   /**
    * Safe mode — skip destructive operations (column/table drops, `'drop'`
-   * recreates, destructive table-option recreates, key rebuilds, nullable /
+   * recreates, table-option changes that recreate the table or lose rows, key rebuilds, nullable /
    * default DDL). Skipped work is pending (`entry.skipped`): the table's
    * snapshot and the hash are withheld until a run without `safe` applies
    * it. Default: false.
@@ -394,7 +394,7 @@ function withRefusals(init: TSyncEntryInit, msgs: string[] | undefined): SyncEnt
 const SKIPPED_LABELS: Record<TSyncSkippedWork, string> = {
   "pk-rebuild": "primary-key rebuild",
   recreate: "drop-and-recreate",
-  "table-options": "table-option recreate",
+  "table-options": "table-option change",
   "nullable-defaults": "nullable/default change",
   derived: "derived-column rebuild",
   retype: "type change waiting for a removed table",
@@ -920,7 +920,7 @@ export class SchemaSync {
     // Quick check — skip if hash matches (and no data step is pending)
     if (!force) {
       const storedHash = await this.store.readHash();
-      if (storedHash === hash) {
+      if (storedHash === hash && !(await this.anyReplaced(resolved))) {
         const pending = await this.pendingDataSteps(steps);
         if (pending.length === 0) {
           await this.backfillTrackedSchemas(resolved, podId, lockTtlMs);
@@ -936,7 +936,8 @@ export class SchemaSync {
       waitTimeoutMs,
       pollIntervalMs,
       force,
-      peerDone: async () => (await this.pendingDataSteps(steps)).length === 0,
+      peerDone: async () =>
+        (await this.pendingDataSteps(steps)).length === 0 && !(await this.anyReplaced(resolved)),
     });
     if (lock === "synced-by-peer") {
       // `peerDone` confirmed the peer recorded every step
@@ -955,7 +956,7 @@ export class SchemaSync {
       ]);
       const report: TStepsReport = { ran: [], pending: todo.map((step) => step.id) };
 
-      if (storedHash === hash) {
+      if (storedHash === hash && !(await this.anyReplaced(resolved))) {
         await this.applyDataSteps(todo, podId, heartbeat.getAbortReason, report).catch(
           rethrowStepError,
         );
@@ -1005,6 +1006,12 @@ export class SchemaSync {
       await heartbeat.stop();
       await this.releaseLock(podId);
     }
+  }
+
+  /** Whether a matching hash says too little about a table: see `BaseDbAdapter.isTableReplaced`. */
+  private async anyReplaced({ tables }: TResolvedInventory): Promise<boolean> {
+    const found = await Promise.all(tables.map(async (t) => t.dbAdapter.isTableReplaced?.()));
+    return found.includes(true);
   }
 
   // ── Phase 1: discovery ─────────────────────────────────────────────────
@@ -1427,6 +1434,12 @@ export class SchemaSync {
         init.optionChanges = optionDiff.changed;
         if (optionDiff.changed.some((c) => c.destructive)) {
           init.recreated = true;
+        }
+        for (const { key, oldValue, newValue, losesRows } of optionDiff.changed) {
+          if (losesRows === undefined) continue;
+          this.logger.warn?.(
+            `[schema-sync] Table option "${key}" of "${name}" (${oldValue} → ${newValue}): ${losesRows}${safe ? " — skipped (safe mode)" : ""}`,
+          );
         }
       }
     }
@@ -2328,7 +2341,7 @@ export class SchemaSync {
     // Quick check — skip if hash matches
     if (!force) {
       const storedHash = await this.store.readHash();
-      if (storedHash === hash && !pending?.length) {
+      if (storedHash === hash && !pending?.length && !(await this.anyReplaced(resolved))) {
         return withPending({ status: "up-to-date", schemaHash: hash, entries });
       }
     }
@@ -2460,7 +2473,17 @@ export class SchemaSync {
     }
 
     const { changed } = computeTableOptionDiff(desired, existing);
-    return computeTableOptionDiff(desired, existing, adapter.destructiveOptionKeys?.(changed));
+    const losing = adapter.rowLosingOptions?.(changed);
+    const diff = computeTableOptionDiff(
+      desired,
+      existing,
+      adapter.destructiveOptionKeys?.(changed),
+    );
+    for (const change of diff.changed) {
+      const losesRows = losing?.get(change.key);
+      if (losesRows !== undefined) change.losesRows = losesRows;
+    }
+    return diff;
   }
 
   // ── Executor deps ──────────────────────────────────────────────────

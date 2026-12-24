@@ -103,6 +103,11 @@ export function derivedChangeLabel(change: TSyncDerivedChange): string {
   return change.reason === "expression" ? "expression changed" : "type changed";
 }
 
+/** Whether safe mode leaves a table-option change out: it recreates the table, or rows are lost by it. */
+export function isSkippedBySafeMode(change: TTableOptionDiff["changed"][number]): boolean {
+  return change.destructive || change.losesRows !== undefined;
+}
+
 export interface TSyncEntryInit {
   name: string;
   /** 'V' = virtual view, 'M' = materialized view, 'E' = external view, undefined = table */
@@ -332,7 +337,7 @@ export class SyncEntry {
       // expression / type change only recomputes.
       (this.derivedChanges.some((dc) => dc.reason === "kind") &&
         !this.skipped.includes("derived")) ||
-      (this.optionChanges.some((c) => c.destructive) && !this.skipped.includes("table-options"))
+      (this.optionChanges.some(isSkippedBySafeMode) && !this.skipped.includes("table-options"))
     );
   }
 
@@ -450,19 +455,21 @@ export class SyncEntry {
   /**
    * Plan: `~ option k: a → b`, or `! option k: a → b — requires recreation`
    * for a destructive change. Result: `~ option k: a → b` for an applied
-   * change. Both: `! option k: a → b — skipped (safe mode)` when pending.
+   * change. Both: `! option k: a → b — skipped (safe mode)` when pending. A
+   * change that loses rows says so in all of them (`losesRows`).
    */
   private printOptionChanges(c: TSyncColors, mode: "plan" | "result"): string[] {
     const skipped = this.skipped.includes("table-options");
     return this.optionChanges.map((oc) => {
-      if (oc.destructive && skipped) {
-        return `      ${c.red("!")} ${c.cyan(`option ${oc.key}`)}: ${oc.oldValue} → ${oc.newValue} — skipped (safe mode)`;
+      const lost = oc.losesRows ? ` — ${oc.losesRows}` : "";
+      if (skipped && isSkippedBySafeMode(oc)) {
+        return `      ${c.red("!")} ${c.cyan(`option ${oc.key}`)}: ${oc.oldValue} → ${oc.newValue}${lost} — skipped (safe mode)`;
       }
       if (mode === "result") {
-        return `      ${c.cyan(`~ option ${oc.key}: ${oc.oldValue} → ${oc.newValue}`)}`;
+        return `      ${c.cyan(`~ option ${oc.key}: ${oc.oldValue} → ${oc.newValue}${lost}`)}`;
       }
-      const tag = oc.destructive ? c.red("!") : c.yellow("~");
-      const action = oc.destructive ? " — requires recreation" : "";
+      const tag = isSkippedBySafeMode(oc) ? c.red("!") : c.yellow("~");
+      const action = (oc.destructive ? " — requires recreation" : "") + lost;
       return `      ${tag} ${c.cyan(`option ${oc.key}`)}: ${oc.oldValue} → ${oc.newValue}${action}`;
     });
   }

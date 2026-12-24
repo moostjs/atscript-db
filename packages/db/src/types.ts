@@ -1346,6 +1346,12 @@ export interface TTableOptionDiff {
     newValue: string;
     /** Whether applying this change requires dropping and recreating the table. */
     destructive: boolean;
+    /**
+     * The rows the database deletes by itself once the change is made (a
+     * shorter expiry), as a sentence. Schema sync warns with it, and safe mode
+     * leaves the change out.
+     */
+    losesRows?: string;
   }>;
 }
 

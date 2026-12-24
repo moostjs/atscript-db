@@ -246,7 +246,13 @@ interface SyncEntry {
   nullableChanges: Array<{ column: string; toNullable: boolean }>;
   defaultChanges: Array<{ column: string; oldDefault?: string; newDefault?: string }>;
   columnsToDrop: string[];
-  optionChanges: Array<{ key: string; oldValue: string; newValue: string; destructive: boolean }>;
+  optionChanges: Array<{
+    key: string;
+    oldValue: string;
+    newValue: string;
+    destructive: boolean; // the table is recreated
+    losesRows?: string; // which rows the database deletes after the change
+  }>;
   fkAdded: Array<{ fields: string[]; targetTable: string }>;
   fkRemoved: Array<{ fields: string[]; targetTable: string }>;
   fkChanged: Array<{ fields: string[]; targetTable: string; details: string }>;

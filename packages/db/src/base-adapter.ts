@@ -2065,11 +2065,30 @@ export abstract class BaseDbAdapter {
   destructiveOptionKeys?(changed: TTableOptionDiff["changed"]): ReadonlySet<string>;
 
   /**
+   * The changes among `changed` after which the database deletes rows by
+   * itself, each with a sentence saying which (a shorter expiry: "rows older
+   * than 30 days are deleted"). Schema sync warns with it in the plan and the
+   * run, and safe mode leaves the change out. Independent of
+   * {@link destructiveOptionKeys}: such a change is still made in place.
+   * Default: none.
+   */
+  rowLosingOptions?(changed: TTableOptionDiff["changed"]): ReadonlyMap<string, string>;
+
+  /**
    * Why the changes schema sync found cannot be made to this table, one text
    * each: `plan()` and `run()` report them as the table's errors and issue no
    * DDL for it. Called for every table that exists. Default: none.
    */
   syncRefusals?(changes: TSyncChanges): Promise<string[]>;
+
+  /**
+   * Whether something else than this table stands under its name, or nothing.
+   * Schema sync asks on every run, and does not take the table for up to date
+   * then although the stored schema hash matches. For a kind of table that the
+   * database replaces by an ordinary one when a write comes before the table
+   * is created. Default: not asked.
+   */
+  isTableReplaced?(): Promise<boolean>;
 
   /**
    * Checks whether the table/collection already exists in the database.

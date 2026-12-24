@@ -2113,7 +2113,7 @@ describe("table option drift detection", () => {
     // Adapter's dropTable was NOT called
     expect(adapters.every((a) => !a.dropped)).toBe(true);
     expect(warned.join("\n")).toContain(
-      'Safe mode: "users" — table-option recreate skipped, snapshot and hash withheld',
+      'Safe mode: "users" — table-option change skipped, snapshot and hash withheld',
     );
 
     // Pending: the hash is withheld, so the next run without safe — no
@@ -2137,6 +2137,140 @@ describe("table option drift detection", () => {
     const entry = plan.entries.find((e) => e.name === "users");
     expect(entry).toBeDefined();
     expect(entry!.status).toBe("in-sync");
+  });
+});
+
+/** Three live options: `comment` changes in place, `size` by a recreate, and a lower `days` loses rows. */
+class LiveOptionsAdapter extends SchemalessAdapter {
+  live!: Map<string, string>;
+  desired!: Record<string, string>;
+  applied!: string[];
+  replaced!: { now: boolean };
+
+  override getDesiredTableOptions(): TExistingTableOption[] {
+    if (this._table.tableName !== "users") return [];
+    return Object.entries(this.desired).map(([key, value]) => ({ key, value }));
+  }
+  override async getExistingTableOptions(): Promise<TExistingTableOption[]> {
+    return [...this.live].map(([key, value]) => ({ key, value }));
+  }
+  override destructiveOptionKeys(): ReadonlySet<string> {
+    return new Set(["size"]);
+  }
+  override rowLosingOptions(changed: TExistingOptionChange[]): ReadonlyMap<string, string> {
+    const lost = changed.filter((c) => c.key === "days" && +c.newValue < +c.oldValue);
+    return new Map(lost.map((c) => [c.key, `rows older than ${c.newValue} days are deleted`]));
+  }
+  override async applyTableOptions(changes: TExistingOptionChange[]): Promise<void> {
+    for (const { key, newValue } of changes) {
+      this.applied.push(key);
+      this.live.set(key, newValue);
+    }
+  }
+  override async isTableReplaced(): Promise<boolean> {
+    return this.replaced.now && this._table.tableName === "users";
+  }
+  async dropTable(): Promise<void> {
+    this.tables.delete(this._table.tableName);
+    this.collections.delete(this._table.tableName);
+    for (const [key, value] of Object.entries(this.desired)) this.live.set(key, value);
+  }
+}
+type TExistingOptionChange = {
+  key: string;
+  oldValue: string;
+  newValue: string;
+  destructive: boolean;
+};
+
+describe("table options in safe mode", () => {
+  async function synced(desired: Record<string, string>) {
+    const live = new Map([
+      ["comment", "a"],
+      ["size", "1"],
+      ["days", "30"],
+    ]);
+    const shared = {
+      tables: new Map<string, Array<Record<string, unknown>>>(),
+      collections: new Set<string>(),
+      live,
+      desired: Object.fromEntries(live),
+      applied: [] as string[],
+      replaced: { now: false },
+    };
+    const space = new DbSpace(() => Object.assign(new LiveOptionsAdapter(), shared));
+    const { logger, lines } = captureLogger("warn");
+    const sync = new SchemaSync(space, logger);
+    await sync.run([UsersTable]);
+    expect((await sync.run([UsersTable])).status).toBe("up-to-date");
+    // The model changes (the options are part of the hash)
+    Object.assign(shared.desired, desired);
+    const users = (entries: SyncEntry[]) => entries.find((e) => e.name === "users")!;
+    const run = async (safe: boolean) => {
+      const plan = await sync.plan([UsersTable], { safe });
+      const result = await sync.run([UsersTable], { safe });
+      return { result, planned: users(plan.entries), entry: users(result.entries) };
+    };
+    return { ...shared, lines, run, sync, users };
+  }
+
+  it("applies a change made in place, and has nothing to do after it", async () => {
+    const { live, run, sync } = await synced({ comment: "b" });
+    const { planned, entry } = await run(true);
+    expect(live.get("comment")).toBe("b");
+    for (const e of [planned, entry]) {
+      expect(e.status).toBe("alter");
+      expect(e.skipped).toEqual([]);
+      expect(e.optionChanges).toMatchObject([{ key: "comment", newValue: "b" }]);
+    }
+    expect((await sync.run([UsersTable])).status).toBe("up-to-date");
+  });
+
+  it("applies it next to one that recreates the table, which stays pending", async () => {
+    const { live, run } = await synced({ comment: "b", size: "2" });
+    const { planned, entry } = await run(true);
+    expect(Object.fromEntries(live)).toMatchObject({ comment: "b", size: "1" });
+    expect([planned.skipped, entry.skipped]).toEqual([["table-options"], ["table-options"]]);
+    const after = await run(false);
+    expect(after.entry.recreated).toBe(true);
+    expect(live.get("size")).toBe("2");
+  });
+
+  it("leaves out a change that loses rows, and says so; without safe it is made in place", async () => {
+    const { live, applied, run, lines, sync } = await synced({ days: "7" });
+    const lost = "30 → 7 — rows older than 7 days are deleted";
+    const { planned, entry } = await run(true);
+    expect(live.get("days")).toBe("30");
+    for (const e of [planned, entry]) {
+      expect([e.skipped, e.pending, e.destructive]).toEqual([["table-options"], true, false]);
+    }
+    expect(planned.print("plan").join("\n")).toContain(`! option days: ${lost} — skipped (safe`);
+    expect(entry.print("result").join("\n")).toContain(`! option days: ${lost} — skipped (safe`);
+
+    lines.length = 0;
+    const plain = await run(false);
+    expect(live.get("days")).toBe("7");
+    expect(applied).toEqual(["days"]);
+    for (const e of [plain.planned, plain.entry]) {
+      expect([e.recreated, e.skipped, e.destructive]).toEqual([false, [], true]);
+    }
+    expect(plain.planned.print("plan").join("\n")).toContain(`! option days: ${lost}`);
+    // the plan and the run each warn
+    expect(lines.filter((l) => l.includes("rows older than 7 days are deleted"))).toHaveLength(2);
+    expect((await sync.run([UsersTable])).status).toBe("up-to-date");
+  });
+
+  it("looks at a table that is not the model's although the hash matches", async () => {
+    const { live, replaced, run, sync } = await synced({});
+    live.set("size", "0");
+    expect((await sync.run([UsersTable])).status).toBe("up-to-date");
+    replaced.now = true;
+    const { result, planned, entry } = await run(false);
+    expect(result.status).toBe("synced");
+    expect((await sync.plan([UsersTable])).status).toBe("changes-needed");
+    expect([planned.recreated, entry.recreated]).toEqual([true, true]);
+    replaced.now = false;
+    expect((await sync.run([UsersTable])).status).toBe("up-to-date");
   });
 });
 

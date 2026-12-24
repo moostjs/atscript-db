@@ -603,6 +603,14 @@ destructiveOptionKeys(): ReadonlySet<string> {
 }
 ```
 
+#### `rowLosingOptions(changed)`
+
+Optional. For the changes in `changed` after which the database deletes rows by itself (a shorter expiry), return a map from the option key to a sentence that names the rows. Schema sync still applies such a change with `applyTableOptions()`, warns with the sentence in the plan and the run, and leaves the change out in safe mode.
+
+#### `isTableReplaced()`
+
+Optional. Whether nothing, or something else than this table, stands under its name. Schema sync asks it on every run and does not report `up-to-date` then, although the schema hash matches. Implement it only for a kind of table that the database replaces by an ordinary one when a write comes first.
+
 #### `syncRefusals(changes)`
 
 Optional. Return one text for each reason why the changes schema sync found cannot be made to this table. `plan()` and `run()` then report them as the table's errors and issue no DDL for it. Called for every table that exists, with `{ diff, options, renamedFrom, syncMethod, safe }`.
