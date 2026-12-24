@@ -2167,7 +2167,7 @@ class LiveOptionsAdapter extends SchemalessAdapter {
       this.live.set(key, newValue);
     }
   }
-  override async isTableReplaced(): Promise<boolean> {
+  override async isTableDrifted(): Promise<boolean> {
     return this.replaced.now && this._table.tableName === "users";
   }
   async dropTable(): Promise<void> {

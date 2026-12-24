@@ -157,16 +157,33 @@ export async function seriesExists({ db, tableName, series }: TSeriesHost): Prom
   const other = otherThanSeries(live, series!);
   if (other === undefined) return true;
   const wanted = `a time series ${overBy(series!.time, series!.key)}`;
-  throw new Error(
-    `[db.mongo] Collection "${tableName}" is ${other}, the model declares ${wanted} — run schema sync`,
-  );
+  const message = `[db.mongo] Collection "${tableName}" is ${other}, the model declares ${wanted} — run schema sync`;
+  throw new Error(message);
 }
 
-/** Whether something else than the series, or nothing, is under its name — what a matching schema hash does not tell. */
-export async function isSeriesReplaced({ db, tableName, series }: TSeriesHost): Promise<boolean> {
+/**
+ * Whether the collection is not what the model says although it was synced:
+ * something else than the series, or nothing, is under its name, or it has
+ * another expiry — a recreate that an older model finished in safe mode leaves
+ * the expiry off. A matching schema hash tells none of this.
+ */
+export async function isSeriesDrifted({ db, tableName, series }: TSeriesHost): Promise<boolean> {
   if (!series) return false;
   const live = await liveCollection(db, tableName);
-  return !live || otherThanSeries(live, series) !== undefined;
+  if (!live || otherThanSeries(live, series) !== undefined) return true;
+  const [is, wanted] = [live.options?.expireAfterSeconds, series.expireAfter].map(expiryValue);
+  return is !== wanted;
+}
+
+/**
+ * Before a series is dropped: drops the copy that an unfinished recreate left
+ * of it, which would bring the old rows back.
+ */
+export async function dropSeriesCopy(db: Db, tableName: string): Promise<void> {
+  const rows = await rowsCollection(db, tableName);
+  if (!rows?.options?.timeseries) return;
+  const copy = await liveCollection(db, copyNameOf(tableName));
+  if (copy?.options?.timeseries) await db.collection(copy.name).drop();
 }
 
 /**
@@ -209,6 +226,8 @@ const NAMESPACE_EXISTS = 48;
 // ── Table options ───────────────────────────────────────────────────────────
 
 /** The table options schema sync compares: one form for the model's and the live collection's. */
+const expiryValue = (seconds: number | undefined) => String(seconds ?? "off");
+
 function tableOptions(
   time: string,
   key: string | undefined,
@@ -220,7 +239,7 @@ function tableOptions(
     { key: "timeseries.time", value: time },
     { key: "timeseries.key", value: key ?? "" },
     { key: "timeseries.granularity", value: granularity },
-    { key: "timeseries.expireAfter", value: String(expireAfter ?? "off") },
+    { key: "timeseries.expireAfter", value: expiryValue(expireAfter) },
   ];
 }
 
@@ -408,12 +427,11 @@ async function missingInRows(
   const { time, key } = series!;
   const { timeField, metaField } = live.options?.timeseries ?? {};
   const inKey = (name: string) => key !== undefined && (name === key || name.startsWith(`${key}.`));
-  const keyChanges =
-    !diff ||
-    key !== metaField ||
-    [...diff.added, ...[...diff.renamed, ...diff.nullableChanged].map((c) => c.field)].some((f) =>
-      inKey(f.physicalName),
-    );
+  const changedFields = [
+    ...(diff?.added ?? []),
+    ...[...(diff?.renamed ?? []), ...(diff?.nullableChanged ?? [])].map((c) => c.field),
+  ];
+  const keyChanges = key !== metaField || changedFields.some((f) => inKey(f.physicalName));
   const optional = columns.filter((f) => f.optional).map((f) => `${f.physicalName}.`);
   const required = columns.filter(
     ({ physicalName: name, optional: isOptional }) =>

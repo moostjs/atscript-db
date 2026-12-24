@@ -225,6 +225,12 @@ describe("a change that needs a new collection", () => {
     expect(await all("TsOtherKeyCopied")).toMatchObject(rows);
   });
 
+  it("without a snapshot, a series that fits is taken as it is, rows without the key too", async () => {
+    await table("TsBase").insertMany(rows);
+    await db.collection("ts_sync").insertOne({ at: new Date(T0), channel: "x", value: 1 });
+    expect((await sync("TsBase")).errors ?? []).toEqual([]);
+  });
+
   it("a key that an earlier sync added is refused: the rows of before do not have it", async () => {
     await seeded("TsBase");
     expect((await sync("TsDeviceAdded")).errors ?? []).toEqual([]);
@@ -528,6 +534,31 @@ describe("a recreate that stopped halfway", () => {
     expect((await sync("TsExpiresRetyped")).recreated).toBe(true);
     expect((await stored()).options.expireAfterSeconds).toBeDefined();
     expect(await db.collection("ts_sync").countDocuments()).toBe(N);
+  });
+
+  it("finished by the old model in safe mode, gets its expiry back by the next run without it", async () => {
+    await stopped("TsExpires");
+    const run = async (safe: boolean) =>
+      (await new SchemaSync(newSpace()).run([fx.TsExpires], { safe })).status;
+    const expiry = async () => (await stored()).options.expireAfterSeconds;
+    expect([await run(true), await expiry()]).toEqual(["synced", undefined]);
+    // (the hash of this model is stored since before the recreate)
+    expect([await run(true), await expiry()]).toEqual(["synced", undefined]);
+    expect(await run(false)).toBe("synced");
+    expect(await expiry()).toBeDefined();
+    expect(await run(false)).toBe("up-to-date");
+  });
+
+  it("does not bring the old rows back into a series that is dropped", async () => {
+    await stopped("TsBase");
+    expect((await sync("TsRetypedDropped")).errors ?? []).toEqual([]);
+    expect(await db.collection("ts_sync").countDocuments()).toBe(0);
+    expect(await stored("ts_sync__recreate")).toBeUndefined();
+
+    await db.dropDatabase();
+    await stopped("TsBase");
+    await newSpace().dropTableByName("ts_sync");
+    expect(await stored("ts_sync__recreate")).toBeUndefined();
   });
 
   it("whose rows have another key already needs the model of the recreate", async () => {

@@ -2082,13 +2082,14 @@ export abstract class BaseDbAdapter {
   syncRefusals?(changes: TSyncChanges): Promise<string[]>;
 
   /**
-   * Whether something else than this table stands under its name, or nothing.
+   * Whether the stored table is no longer what was synced: nothing, or
+   * something else, stands under its name, or one of its options differs.
    * Schema sync asks on every run, and does not take the table for up to date
    * then although the stored schema hash matches. For a kind of table that the
    * database replaces by an ordinary one when a write comes before the table
    * is created. Default: not asked.
    */
-  isTableReplaced?(): Promise<boolean>;
+  isTableDrifted?(): Promise<boolean>;
 
   /**
    * Checks whether the table/collection already exists in the database.

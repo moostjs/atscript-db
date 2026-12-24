@@ -38,6 +38,7 @@ import {
   isLiveSeries,
   liveSeriesOptions,
   rowsCollection,
+  dropSeriesCopy,
   recreateSeries,
   type TSeriesHost,
 } from "./timeseries";
@@ -265,6 +266,7 @@ async function ensureView(host: TMongoSchemaSyncHost, view: AtscriptDbView): Pro
 // ── Drop / rename / recreate ─────────────────────────────────────────────────
 
 export async function dropTableImpl(host: TMongoSchemaSyncHost): Promise<void> {
+  await dropSeriesCopy(host.db, host._table.tableName);
   host._log("drop", host._table.tableName);
   await host.collection.drop();
   host.clearCollectionCache();
@@ -287,6 +289,7 @@ export async function dropTableByNameImpl(
   tableName: string,
 ): Promise<void> {
   host._log("dropByName", tableName);
+  await dropSeriesCopy(host.db, tableName);
   try {
     await host.db.collection(tableName).drop();
   } catch {

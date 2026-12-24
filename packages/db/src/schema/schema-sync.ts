@@ -921,7 +921,7 @@ export class SchemaSync {
     // Quick check — skip if hash matches (and no data step is pending)
     if (!force) {
       const storedHash = await this.store.readHash();
-      if (storedHash === hash && !(await this.anyReplaced(resolved))) {
+      if (storedHash === hash && !(await this.anyDrifted(resolved))) {
         const pending = await this.pendingDataSteps(steps);
         if (pending.length === 0) {
           await this.backfillTrackedSchemas(resolved, podId, lockTtlMs);
@@ -938,7 +938,7 @@ export class SchemaSync {
       pollIntervalMs,
       force,
       peerDone: async () =>
-        (await this.pendingDataSteps(steps)).length === 0 && !(await this.anyReplaced(resolved)),
+        (await this.pendingDataSteps(steps)).length === 0 && !(await this.anyDrifted(resolved)),
     });
     if (lock === "synced-by-peer") {
       // `peerDone` confirmed the peer recorded every step
@@ -957,7 +957,7 @@ export class SchemaSync {
       ]);
       const report: TStepsReport = { ran: [], pending: todo.map((step) => step.id) };
 
-      if (storedHash === hash && !(await this.anyReplaced(resolved))) {
+      if (storedHash === hash && !(await this.anyDrifted(resolved))) {
         await this.applyDataSteps(todo, podId, heartbeat.getAbortReason, report).catch(
           rethrowStepError,
         );
@@ -1009,9 +1009,9 @@ export class SchemaSync {
     }
   }
 
-  /** Whether a matching hash says too little about a table: see `BaseDbAdapter.isTableReplaced`. */
-  private async anyReplaced({ tables }: TResolvedInventory): Promise<boolean> {
-    const found = await Promise.all(tables.map(async (t) => t.dbAdapter.isTableReplaced?.()));
+  /** Whether a matching hash says too little about a table: see `BaseDbAdapter.isTableDrifted`. */
+  private async anyDrifted({ tables }: TResolvedInventory): Promise<boolean> {
+    const found = await Promise.all(tables.map(async (t) => t.dbAdapter.isTableDrifted?.()));
     return found.includes(true);
   }
 
@@ -2341,7 +2341,7 @@ export class SchemaSync {
     // Quick check — skip if hash matches
     if (!force) {
       const storedHash = await this.store.readHash();
-      if (storedHash === hash && !pending?.length && !(await this.anyReplaced(resolved))) {
+      if (storedHash === hash && !pending?.length && !(await this.anyDrifted(resolved))) {
         return withPending({ status: "up-to-date", schemaHash: hash, entries });
       }
     }
