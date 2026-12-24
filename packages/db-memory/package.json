@@ -1,6 +1,6 @@
 {
   "name": "@atscript/db-memory",
-  "version": "0.1.246",
+  "version": "0.1.247",
   "description": "In-memory adapter for atscript-db.",
   "keywords": [
     "atscript",
