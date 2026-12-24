@@ -112,6 +112,8 @@ export function createFilterVisitor(
           if (arr.length === 0) {
             return EMPTY_OR;
           }
+          const list = dialect.inList?.(col, arr, false);
+          if (list) return list;
           const placeholders = arr.map((x) => placeholder(field, x)).join(", ");
           return { sql: `${col} IN (${placeholders})`, params: arr };
         }
@@ -120,6 +122,8 @@ export function createFilterVisitor(
           if (arr.length === 0) {
             return EMPTY_AND;
           }
+          const list = dialect.inList?.(col, arr, true);
+          if (list) return list;
           const placeholders = arr.map((x) => placeholder(field, x)).join(", ");
           return { sql: `${col} NOT IN (${placeholders})`, params: arr };
         }

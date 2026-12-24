@@ -1,7 +1,7 @@
 import type { UniquSelect } from "@atscript/db";
 
 import type { SqlDialect, TSqlFragment } from "./dialect";
-import { finalizeParams } from "./dialect";
+import { finalizeParams, pagingSql } from "./dialect";
 import { buildProjection } from "./sql-builder";
 
 /**
@@ -96,17 +96,9 @@ export function buildGeoSearchSelect(
   }
 
   sql += ` ORDER BY ${order.map((key) => `${key} ASC`).join(", ")}`;
-  if (controls.$limit !== undefined) {
-    sql += ` LIMIT ?`;
-    params.push(controls.$limit);
-  }
-  if (controls.$skip !== undefined) {
-    if (controls.$limit === undefined) {
-      sql += ` LIMIT ${dialect.unlimitedLimit}`;
-    }
-    sql += ` OFFSET ?`;
-    params.push(controls.$skip);
-  }
+  const page = pagingSql(dialect, controls.$limit, controls.$skip, true);
+  sql += page.sql;
+  params.push(...page.params);
 
   return finalizeParams(dialect, { sql, params });
 }

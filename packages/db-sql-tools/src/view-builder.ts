@@ -1,4 +1,5 @@
 import type { AtscriptQueryFieldRef, TViewColumnMapping, TViewJoin, TViewPlan } from "@atscript/db";
+import type { TDbAggregateFn } from "@atscript/db/agg";
 
 import type { SqlDialect } from "./dialect";
 import { havingGroupRef, orderKeySql } from "./dialect";
@@ -42,6 +43,9 @@ export function viewSourceExpr(dialect: SqlDialect, mapping: TViewColumnMapping)
  * - `sum` → `COALESCE(SUM(CASE WHEN p THEN src END), 0)` — a group with no
  *   matching row sums to 0, not NULL (MongoDB's `$sum` answer too);
  * - `avg` / `min` / `max` stay NULL when no row matches.
+ *
+ * A source column is the argument {@link SqlDialect.aggregateArg} makes of it
+ * (the view knows its exact kind, not its field).
  */
 export function viewAggExpr(
   dialect: SqlDialect,
@@ -49,11 +53,19 @@ export function viewAggExpr(
   resolveFieldRef: (ref: AtscriptQueryFieldRef) => string,
 ): string {
   const star = c.aggField === "*";
-  const src = star ? "*" : viewSourceExpr(dialect, c);
+  let src = star ? "*" : viewSourceExpr(dialect, c);
+  if (!star && dialect.aggregateArg) {
+    src = dialect.aggregateArg(c.aggFn as TDbAggregateFn, src, { exact: c.exact });
+  }
   if (!c.aggFilter) {
     return renderAggCall(c.aggFn, src, c.viewColumn);
   }
-  const predicate = queryNodeToSql(c.aggFilter, resolveFieldRef, dialect.stringLiteral);
+  const predicate = queryNodeToSql(
+    c.aggFilter,
+    resolveFieldRef,
+    dialect.stringLiteral,
+    dialect.booleanLiteral,
+  );
   const call = renderAggCall(
     c.aggFn,
     `CASE WHEN ${predicate} THEN ${star ? "1" : src} END`,
@@ -124,7 +136,7 @@ export function viewComputeExpr(
  * the outer query. The ordering ends with the primary key, so the pick is
  * deterministic; NULL sorts first in `asc` (`nullsSortLargest` dialects
  * render `NULLS FIRST` / `NULLS LAST`). No window functions — SQLite, MySQL 8
- * and PostgreSQL render it alike.
+ * and PostgreSQL render it alike; `SqlDialect.limitOne` replaces `LIMIT 1`.
  */
 function firstRowOn(
   dialect: SqlDialect,
@@ -138,7 +150,7 @@ function firstRowOn(
   const orderBy = first.order
     .map(({ ref, desc }) => orderKeySql(dialect, resolveFieldRef(ref), desc))
     .join(", ");
-  return `${key} = (SELECT ${key} FROM ${target} WHERE ${condition} ORDER BY ${orderBy} LIMIT 1)`;
+  return `${key} = (SELECT ${key} FROM ${target} WHERE ${condition} ORDER BY ${orderBy}${dialect.limitOne ?? " LIMIT 1"})`;
 }
 
 /**
@@ -217,7 +229,12 @@ export function buildViewSelect(
 
   // JOINs — declaration order; a later join may reference an earlier one
   for (const join of plan.joins) {
-    const condition = queryNodeToSql(join.condition, resolveFieldRef, dialect.stringLiteral);
+    const condition = queryNodeToSql(
+      join.condition,
+      resolveFieldRef,
+      dialect.stringLiteral,
+      dialect.booleanLiteral,
+    );
     const keyword = join.kind === "left" ? "LEFT JOIN" : "JOIN";
     const target = viewSource(dialect, join.targetTable, join.targetSchema, join.scope);
     const onClause = join.first
@@ -228,7 +245,12 @@ export function buildViewSelect(
 
   // WHERE filter
   if (plan.filter) {
-    const whereClause = queryNodeToSql(plan.filter, resolveFieldRef, dialect.stringLiteral);
+    const whereClause = queryNodeToSql(
+      plan.filter,
+      resolveFieldRef,
+      dialect.stringLiteral,
+      dialect.booleanLiteral,
+    );
     sql += ` WHERE ${whereClause}`;
   }
 
@@ -276,7 +298,12 @@ export function buildViewSelect(
           : havingGroupRef(dialect, expr, col.viewColumn);
       };
 
-      const havingClause = queryNodeToSql(plan.having, havingResolver, dialect.stringLiteral);
+      const havingClause = queryNodeToSql(
+        plan.having,
+        havingResolver,
+        dialect.stringLiteral,
+        dialect.booleanLiteral,
+      );
       sql += ` HAVING ${havingClause}`;
     }
   }

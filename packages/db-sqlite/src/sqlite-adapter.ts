@@ -98,6 +98,7 @@ import {
   type TVectorMetric,
   buildKeyViolationCount,
   isExactKeyFilter,
+  likeEscape,
   longParam,
   unquoteSqlStringLiteral,
 } from "@atscript/db-sql-tools";
@@ -115,7 +116,6 @@ import {
   defaultValueForType,
   defaultValueToSqlLiteral,
   esc,
-  likeEscape,
   haversineDistanceExpr,
   isIntegerKeyType,
   similarityToVecMetric,

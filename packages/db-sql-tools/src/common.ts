@@ -213,7 +213,11 @@ export const queryOpToSql: Record<string, string> = {
 };
 
 /** An inlined SQL literal for a view-predicate value (DDL — no parameters). */
-function predicateLiteral(value: unknown, stringLiteral: (value: string) => string): string {
+function predicateLiteral(
+  value: unknown,
+  stringLiteral: (value: string) => string,
+  booleanLiteral: ((value: boolean) => string) | undefined,
+): string {
   if (value === null || value === undefined) {
     return "NULL";
   }
@@ -227,6 +231,7 @@ function predicateLiteral(value: unknown, stringLiteral: (value: string) => stri
     return String(value);
   }
   if (typeof value === "boolean") {
+    if (booleanLiteral) return booleanLiteral(value);
     return value ? "true" : "false";
   }
   throw new Error(`Unsupported literal ${JSON.stringify(value)} in a view predicate`);
@@ -247,23 +252,27 @@ export function queryNodeToSql(
   resolveFieldRef: (ref: AtscriptQueryFieldRef) => string,
   /** The dialect's string literal (`SqlDialect.stringLiteral`). */
   stringLiteral: (value: string) => string = sqlStringLiteral,
+  /** The dialect's boolean literal (`SqlDialect.booleanLiteral`); omitted: `true` / `false`. */
+  booleanLiteral?: (value: boolean) => string,
 ): string {
+  const child = (n: AtscriptQueryNode) =>
+    queryNodeToSql(n, resolveFieldRef, stringLiteral, booleanLiteral);
   if ("$and" in node) {
     const children = (node as { $and: AtscriptQueryNode[] }).$and;
     if (children.length === 0) {
       return EMPTY_AND.sql;
     }
-    return children.map((n) => queryNodeToSql(n, resolveFieldRef, stringLiteral)).join(" AND ");
+    return children.map(child).join(" AND ");
   }
   if ("$or" in node) {
     const children = (node as { $or: AtscriptQueryNode[] }).$or;
     if (children.length === 0) {
       return EMPTY_OR.sql;
     }
-    return `(${children.map((n) => queryNodeToSql(n, resolveFieldRef, stringLiteral)).join(" OR ")})`;
+    return `(${children.map(child).join(" OR ")})`;
   }
   if ("$not" in node) {
-    return `NOT (${queryNodeToSql((node as { $not: AtscriptQueryNode }).$not, resolveFieldRef, stringLiteral)})`;
+    return `NOT (${child((node as { $not: AtscriptQueryNode }).$not)})`;
   }
 
   // Comparison
@@ -280,7 +289,7 @@ export function queryNodeToSql(
       if (values.length === 0) {
         return comp.op === "$in" ? EMPTY_OR.sql : EMPTY_AND.sql;
       }
-      const list = values.map((v) => predicateLiteral(v, stringLiteral)).join(", ");
+      const list = values.map((v) => predicateLiteral(v, stringLiteral, booleanLiteral)).join(", ");
       return `${leftSql} ${comp.op === "$in" ? "IN" : "NOT IN"} (${list})`;
     }
     case "$regex": {
@@ -303,5 +312,5 @@ export function queryNodeToSql(
   if (comp.right === null || comp.right === undefined) {
     return comp.op === "$ne" ? `${leftSql} IS NOT NULL` : `${leftSql} IS NULL`;
   }
-  return `${leftSql} ${sqlOp} ${predicateLiteral(comp.right, stringLiteral)}`;
+  return `${leftSql} ${sqlOp} ${predicateLiteral(comp.right, stringLiteral, booleanLiteral)}`;
 }

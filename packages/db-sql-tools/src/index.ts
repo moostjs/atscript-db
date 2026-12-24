@@ -1,4 +1,4 @@
-export type { TSqlFragment, SqlDialect, TGeoCircle } from "./dialect";
+export type { TSqlFragment, SqlDialect, TGeoCircle, TAggregateSource } from "./dialect";
 export {
   EMPTY_AND,
   EMPTY_OR,
@@ -82,7 +82,8 @@ export {
   queryNodeToSql,
 } from "./common";
 export { AGG_FN_SQL, buildAggregateSelect, buildAggregateCount, groupKeySql } from "./agg";
-export { parseRegexString } from "./regex";
+export { parseRegexString, likeEscape, regexToLike, tryRegexToLike } from "./regex";
+export type { TLikeOptions } from "./regex";
 export { buildViewSelect } from "./view-builder";
 export { viewReadSource } from "./view-read";
 export { fromSourceSql, fromSourceHint } from "./from-source";

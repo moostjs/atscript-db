@@ -6,7 +6,7 @@ import type {
   TViewJsonType,
   TViewPlan,
 } from "@atscript/db";
-import { DbError, fkColumns } from "@atscript/db";
+import { fkColumns } from "@atscript/db";
 import type { SqlDialect, TGeoCircle, TSqlFragment, TSqlFromSource } from "@atscript/db-sql-tools";
 
 import { sqliteCalendarBucket } from "./calendar-bucket";
@@ -25,6 +25,7 @@ import {
   defaultValueToSqlLiteral,
   derivedColumnExpr,
   parseRegexString,
+  regexToLike,
   jsonDollarPath,
   arithOverflowError,
 } from "@atscript/db-sql-tools";
@@ -55,112 +56,6 @@ export function esc(name: string): string {
 }
 
 // ── SQLite dialect ───────────────────────────────────────────────────────────
-
-/**
- * Regex characters whose backslash form means "literal char". The walker emits
- * the unescaped char (with re-escaping for SQL LIKE wildcards). Anything outside
- * this set — `\d`, `\w`, `\s`, `\b`, etc. — is rejected as an unsupported feature.
- */
-const REGEX_LITERAL_ESCAPES = new Set(".^$()[]{}|/+*?-\\");
-
-/**
- * Unescaped regex metacharacters with no LIKE equivalent. Subset of
- * {@link REGEX_LITERAL_ESCAPES}: the same chars are rejected unescaped here
- * but accepted as literals when preceded by `\`.
- */
-const REGEX_UNSUPPORTED = new Set("()[]{}|*+?");
-
-/**
- * Escapes literal text for SQL LIKE under `ESCAPE '\'`. `%`, `_`, and `\`
- * are LIKE metachars and need a backslash prefix; everything else passes through.
- */
-export function likeEscape(text: string): string {
-  return text.replace(/[%_\\]/g, "\\$&");
-}
-
-/** The `INVALID_QUERY` of a pattern SQLite cannot match. */
-function patternError(message: string): DbError {
-  return new DbError("INVALID_QUERY", [{ path: "", message }]);
-}
-
-/**
- * Translates a regex pattern into a SQLite LIKE pattern. The dialect emits the
- * resulting SQL with `ESCAPE '\'`, so `\%` and `\_` in the output denote literal
- * `%` / `_`, and `\\` denotes a literal backslash.
- *
- * Supported subset:
- * - anchors `^` and `$` (must appear at the very start / end of the pattern)
- * - `.` (any single char) and `.*` (any run of chars)
- * - escaped literals: `\.`, `\^`, `\$`, `\(`, `\)`, `\[`, `\]`, `\{`, `\}`,
- *   `\|`, `\/`, `\+`, `\*`, `\?`, `\-`, `\\`
- *
- * Throws `INVALID_QUERY` on character classes, alternation, groups, quantifiers other than `.*`,
- * and shorthand classes (`\d`, `\w`, `\s`, `\b`, …) — these would silently match
- * the wrong rows under a naive translation, and a Node-side fallback would break
- * pagination, ordering, and aggregation pushdown.
- *
- * `^` and `$` outside the start/end of the pattern are treated as literal chars
- * (multiline anchors aren't supported).
- */
-function regexToLike(pattern: string): string {
-  const hasStart = pattern.startsWith("^");
-  const hasEnd = endsWithUnescapedDollar(pattern);
-  const start = hasStart ? 1 : 0;
-  const end = hasEnd ? pattern.length - 1 : pattern.length;
-
-  let out = "";
-  for (let i = start; i < end; i++) {
-    const c = pattern[i]!;
-
-    if (c === "\\") {
-      const next = pattern[i + 1];
-      if (next === undefined) {
-        throw patternError(`Trailing backslash in regex pattern: ${pattern}`);
-      }
-      if (!REGEX_LITERAL_ESCAPES.has(next)) {
-        throw patternError(
-          `Unsupported regex escape '\\${next}' in pattern '${pattern}' — only literal-meaning escapes are supported by the SQLite LIKE translation`,
-        );
-      }
-      out += likeEscape(next);
-      i++;
-      continue;
-    }
-
-    if (c === ".") {
-      if (pattern[i + 1] === "*") {
-        out += "%";
-        i++;
-      } else {
-        out += "_";
-      }
-      continue;
-    }
-
-    if (REGEX_UNSUPPORTED.has(c)) {
-      throw patternError(
-        `Unsupported regex feature '${c}' in pattern '${pattern}' — only anchors, '.', '.*', and escaped literals are supported by the SQLite LIKE translation`,
-      );
-    }
-
-    out += likeEscape(c);
-  }
-
-  if (hasStart && hasEnd) return out;
-  if (hasStart) return `${out}%`;
-  if (hasEnd) return `%${out}`;
-  return `%${out}%`;
-}
-
-/**
- * `$` at the end of the pattern is the end-anchor only if it is not preceded by
- * an odd number of backslashes (i.e. not escaped). `\$` and `\\\$` are literal,
- * `$` and `\\$` are anchors.
- */
-function endsWithUnescapedDollar(s: string): boolean {
-  const m = s.match(/(\\*)\$$/);
-  return m !== null && m[1]!.length % 2 === 0;
-}
 
 export const sqliteDialect: SqlDialect = {
   quoteIdentifier(name: string) {

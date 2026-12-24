@@ -3,14 +3,31 @@ import type {
   DbControls,
   TDbFieldMeta,
   TDbIndexField,
+  TDbReadLock,
+  TExactKind,
   TResolvedBucket,
   TViewJsonType,
 } from "@atscript/db";
+import type { TDbAggregateFn } from "@atscript/db/agg";
 import type { NullsPlacement } from "@uniqu/core";
 
 export interface TSqlFragment {
   sql: string;
   params: unknown[];
+}
+
+/**
+ * What an aggregate reads, as {@link SqlDialect.aggregateArg} and
+ * {@link SqlDialect.aggregateResult} see it.
+ */
+export interface TAggregateSource {
+  /**
+   * The source column's field: known in grouped queries (a single-field
+   * aggregate, a `first` / `last`), never in a view.
+   */
+  field?: TDbFieldMeta;
+  /** The source's exact kind (`decimal` / `long`), in grouped queries and views alike. */
+  exact?: TExactKind;
 }
 
 /** `$geoWithin` circle: `[lng, lat]` center + radius in meters (core-validated). */
@@ -33,12 +50,49 @@ export interface SqlDialect {
   /** SQL literal for unlimited LIMIT (SQLite: '-1', MySQL: '18446744073709551615') */
   unlimitedLimit: string;
   /**
+   * The row paging of a read — what follows its ORDER BY in
+   * {@link buildSelect}, the grouped, geo and vector search reads — as text
+   * AND params, for an engine that binds the offset first (T-SQL:
+   * `[ ORDER BY (SELECT NULL)] OFFSET ? ROWS[ FETCH NEXT ? ROWS ONLY]`,
+   * params `[skip, limit]`). Called only when `limit` or `skip` is set.
+   * `ordered` is whether the read rendered an ORDER BY (T-SQL's OFFSET needs
+   * one). `limit` is at least 1: an adapter whose dialect has `paging`
+   * answers `$limit: 0` itself, without a query (`FETCH NEXT 0` is an error
+   * on SQL Server). Omitted: ` LIMIT ?` / ` OFFSET ?` (a skip without a limit
+   * gets ` LIMIT <unlimitedLimit>`), params `[limit, skip]`.
+   */
+  paging?(limit: number | undefined, skip: number | undefined, ordered: boolean): TSqlFragment;
+  /**
+   * The parameter-free clause that keeps the first row of an ordered
+   * subquery — a view's first-row join, inlined in its DDL. Omitted:
+   * `" LIMIT 1"` (T-SQL: `" OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"`).
+   */
+  limitOne?: string;
+  /**
+   * The ORDER BY of a window whose rows nothing orders, for an engine that
+   * requires one (T-SQL `ROW_NUMBER()`: `" ORDER BY (SELECT NULL)"`).
+   * Omitted: none.
+   */
+  emptyOrderBy?: string;
+  /**
+   * The table hint of a locking read, rendered right after the table name in
+   * FROM (T-SQL: `" WITH (UPDLOCK, ROWLOCK)"`) instead of the trailing
+   * {@link readLockSql} clause. Only a plain table source carries it (a lock
+   * is refused on views). Omitted: the trailing `FOR UPDATE` / `FOR SHARE` …
+   */
+  readLockHint?(lock: TDbReadLock): string;
+  /**
    * Renders a string as an SQL string literal inlined into SQL text (view
    * predicates, JSON paths, defaults): `sqlStringLiteral` (quotes doubled),
    * or — for a dialect whose literals treat `\` as an escape (MySQL) — one
    * that escapes it too. Omitted: `sqlStringLiteral`.
    */
   stringLiteral?: (value: string) => string;
+  /**
+   * Renders a boolean inlined into a view predicate, for an engine without
+   * boolean literals (T-SQL: `1` / `0`). Omitted: `true` / `false`.
+   */
+  booleanLiteral?: (value: boolean) => string;
   /**
    * The optimizer hint asking the engine to MERGE the derived table `alias`
    * into the SELECT reading it (MySQL: `/*+ MERGE(\`alias\`) *\/`) — carried
@@ -52,6 +106,17 @@ export interface SqlDialect {
   toParam(value: unknown): unknown;
   /** Handle $regex filter */
   regex(quotedCol: string, value: unknown): TSqlFragment;
+  /**
+   * A `$in` (`negated`: `$nin`) over the quoted column `quotedCol` and its
+   * non-empty `values` (already through {@link toParam}) — `$or` equalities
+   * on one field arrive merged into one `$in` — for an engine that caps the
+   * bind parameters of a statement (SQL Server: 2100) — a long list as
+   * `<col> [NOT] IN (SELECT value FROM OPENJSON(?))`, one param. The dialect
+   * picks the length from which it renders its own form, and returns
+   * `undefined` for a shorter list. The filter's `placeholder` option does
+   * not apply to its params. Omitted or `undefined`: `<col> [NOT] IN (?, …)`.
+   */
+  inList?(quotedCol: string, values: unknown[], negated: boolean): TSqlFragment | undefined;
   /**
    * The canonical decimal text of an integer column (`29461277`, `-12` — no
    * `.0`, no exponent), as an SQL expression over the quoted column. Backs
@@ -151,6 +216,26 @@ export interface SqlDialect {
    */
   booleanAggregates?: { min: string; max: string };
   /**
+   * The argument aggregate `fn` gets over the rendered column `arg` of
+   * source `src`, for an engine whose aggregate takes or returns the wrong
+   * type as stored (T-SQL: `AVG` of an INT is an INT, `SUM` of an INT
+   * overflows at 2^31, `MIN` of a BIT is an error — `CAST(arg AS FLOAT)`,
+   * `CAST(arg AS BIGINT)`, `CAST(arg AS TINYINT)`). Applies to grouped
+   * queries (single-field aggregates, the `MIN` pick of a `first` / `last`
+   * without {@link anyValue}) and view aggregates; not to `*` nor to
+   * arithmetic arguments (already doubles, {@link castDouble}). Omitted: `arg`.
+   */
+  aggregateArg?(fn: TDbAggregateFn, arg: string, src: TAggregateSource): string;
+  /**
+   * The SELECT-list output of aggregate `fn` (`expr`, the rendered call) over
+   * source `src` in a grouped query, for a value the driver cannot read
+   * exactly (T-SQL: a DECIMAL sum as `CONVERT(VARCHAR(48), expr)`, since the
+   * driver reads DECIMAL as a JS number). ORDER BY and HAVING keep the
+   * unwrapped `expr` — value order, never text order. Only the outermost
+   * level of a two-level aggregate wraps; views never do. Omitted: `expr`.
+   */
+  aggregateResult?(fn: TDbAggregateFn, expr: string, src: TAggregateSource): string;
+  /**
    * Renders the "any value of the group" pick over an already rendered column
    * — what a `first` / `last` derived column (constant within its group)
    * aggregates through — for the column's source `field` (`undefined` when
@@ -172,6 +257,19 @@ export interface SqlDialect {
    */
   conditionalAggregate?: "filter" | "case";
   /**
+   * The condition column of a conditional aggregate as a value of the row
+   * source, over the rendered predicate `predicate`, for an engine without
+   * boolean values (T-SQL: `CASE WHEN <predicate> THEN 1 ELSE 0 END`).
+   * Omitted: `(<predicate>)`. Pairs with {@link truthy}.
+   */
+  predicateValue?(predicate: string): string;
+  /**
+   * The condition a conditional aggregate tests, over its quoted condition
+   * column (T-SQL: `<column> = 1`) — what `CASE WHEN …` and
+   * {@link countDistinctColumns}' `when` get. Omitted: the bare column.
+   */
+  truthy?(column: string): string;
+  /**
    * `COUNT(DISTINCT …)` over several already rendered columns: the number of
    * distinct combinations, a row with ANY NULL column not counted. `when`
    * (a rendered condition, `"case"` dialects only) gates each column.
@@ -182,6 +280,12 @@ export interface SqlDialect {
    * Absent: the builders reject a field list (`AGG_FIELD_LIST_NOT_SUPPORTED`).
    */
   countDistinctColumns?(columns: readonly string[], when?: string): string;
+  /**
+   * `true` when every column of a derived table needs a name (T-SQL): the
+   * grouped count query's inner SELECT then lists `1 AS "_g"` /
+   * `COUNT(*) AS "_n"` instead of bare `1` / `COUNT(*)`.
+   */
+  namedDerivedColumns?: boolean;
   /**
    * Maps a driver error to the `DbError` it means — a numeric overflow or
    * out-of-range value (`arithOverflowError` when the query has arithmetic
@@ -206,6 +310,13 @@ export interface SqlDialect {
    * `(<expr> IS NULL)` key ({@link nullsOrderSql}).
    */
   nullsPlacementSyntax?: boolean;
+  /**
+   * The leading NULL-ness key {@link nullsOrderSql} renders over `expr` when
+   * the engine has no NULL placement syntax, for an engine without boolean
+   * values (T-SQL: `CASE WHEN <expr> IS NULL THEN 1 ELSE 0 END`). Omitted:
+   * `(<expr> IS NULL)`.
+   */
+  nullTestKey?(expr: string): string;
   /** e.g. 'CREATE VIEW IF NOT EXISTS' or 'CREATE OR REPLACE VIEW' */
   createViewPrefix: string;
   /**
@@ -384,6 +495,34 @@ function isIdentChar(c: number): boolean {
 }
 
 /**
+ * The row paging of a read ({@link SqlDialect.paging}): `""` when neither
+ * `limit` nor `skip` is set, else the dialect's own, else ` LIMIT ?` and
+ * ` OFFSET ?` (` LIMIT <unlimitedLimit> OFFSET ?` for a skip alone).
+ * `ordered`: whether the read rendered an ORDER BY.
+ */
+export function pagingSql(
+  dialect: SqlDialect,
+  limit: number | undefined,
+  skip: number | undefined,
+  ordered: boolean,
+): TSqlFragment {
+  if (limit === undefined && skip === undefined) return { sql: "", params: [] };
+  if (dialect.paging) return dialect.paging(limit, skip, ordered);
+  let sql = "";
+  const params: unknown[] = [];
+  if (limit !== undefined) {
+    sql += " LIMIT ?";
+    params.push(limit);
+  }
+  if (skip !== undefined) {
+    if (limit === undefined) sql += ` LIMIT ${dialect.unlimitedLimit}`;
+    sql += " OFFSET ?";
+    params.push(skip);
+  }
+  return { sql, params };
+}
+
+/**
  * How HAVING references a grouped NON-column expression (a calendar bucket, a
  * view's JSON-extracted dimension): its quoted SELECT `alias` on dialects that
  * set {@link SqlDialect.bucketAliasInHaving}, else the expression itself.
@@ -437,7 +576,8 @@ export function nullsPlacementOf(
  * - else `<expr> ASC|DESC NULLS FIRST|LAST` on a dialect with
  *   {@link SqlDialect.nullsPlacementSyntax} (or `nullsSortLargest`);
  * - else (MySQL) a leading NULL-ness key: `(<expr> IS NULL) DESC, <expr> DIR`
- *   for `first`, `(<expr> IS NULL) ASC, <expr> DIR` for `last`.
+ *   for `first`, `(<expr> IS NULL) ASC, <expr> DIR` for `last`
+ *   ({@link SqlDialect.nullTestKey} renders the NULL-ness key when set).
  *
  * May render two comma-separated keys — only valid inside an `ORDER BY` list.
  * `nullTest` renders the `IS NULL` operand when it must differ from `expr`
@@ -459,7 +599,9 @@ export function nullsOrderSql(
   if (dialect.nullsPlacementSyntax || dialect.nullsSortLargest) {
     return `${key} NULLS ${nulls === "first" ? "FIRST" : "LAST"}`;
   }
-  return `(${nullTest ? nullTest() : expr} IS NULL) ${nulls === "first" ? "DESC" : "ASC"}, ${key}`;
+  const tested = nullTest ? nullTest() : expr;
+  const nullKey = dialect.nullTestKey ? dialect.nullTestKey(tested) : `(${tested} IS NULL)`;
+  return `${nullKey} ${nulls === "first" ? "DESC" : "ASC"}, ${key}`;
 }
 
 /**

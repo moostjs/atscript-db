@@ -2,29 +2,48 @@ import type { DbControls, UniquSelect, TFieldOps, TDbWriteLimit } from "@atscrip
 import type { TDbDefaultFn, TDbFieldMeta, TDbReadLock } from "@atscript/db";
 
 import type { SqlDialect, TSqlFragment } from "./dialect";
-import { finalizeParams, nullsOrderSql, nullsPlacementOf } from "./dialect";
+import { finalizeParams, nullsOrderSql, nullsPlacementOf, pagingSql } from "./dialect";
 import { fromSourceHint, fromSourceSql, type TSqlFromSource } from "./from-source";
 
-/** An INSERT of `rows` rows that name no column: see {@link SqlDialect.insertDefaults}. */
-function insertDefaults(dialect: SqlDialect, table: string, rows: number): TSqlFragment {
-  const values = dialect.insertDefaults?.(rows) ?? "DEFAULT VALUES";
-  return { sql: `INSERT INTO ${dialect.quoteTable(table)} ${values}`, params: [] };
+/** ` <output>` — an INSERT's `output` clause with its leading space — or `""`. */
+function outputSql(output: string | undefined): string {
+  return output ? ` ${output}` : "";
 }
 
 /**
- * Builds an INSERT statement.
+ * An INSERT of `rows` rows that name no column: see {@link SqlDialect.insertDefaults}.
+ * `output` as in {@link buildInsert}.
+ */
+function insertDefaults(
+  dialect: SqlDialect,
+  table: string,
+  rows: number,
+  output?: string,
+): TSqlFragment {
+  const values = dialect.insertDefaults?.(rows) ?? "DEFAULT VALUES";
+  return {
+    sql: `INSERT INTO ${dialect.quoteTable(table)}${outputSql(output)} ${values}`,
+    params: [],
+  };
+}
+
+/**
+ * Builds an INSERT statement. `output` is a clause rendered between the
+ * column list and `VALUES` (or `DEFAULT VALUES`) — T-SQL's
+ * `OUTPUT INSERTED."id"`; parameter-free.
  */
 export function buildInsert(
   dialect: SqlDialect,
   table: string,
   data: Record<string, unknown>,
+  output?: string,
 ): TSqlFragment {
   const keys = Object.keys(data);
-  if (keys.length === 0) return insertDefaults(dialect, table, 1);
+  if (keys.length === 0) return insertDefaults(dialect, table, 1, output);
   const cols = keys.map((k) => dialect.quoteIdentifier(k)).join(", ");
   const placeholders = keys.map(() => "?").join(", ");
   return finalizeParams(dialect, {
-    sql: `INSERT INTO ${dialect.quoteTable(table)} (${cols}) VALUES (${placeholders})`,
+    sql: `INSERT INTO ${dialect.quoteTable(table)} (${cols})${outputSql(output)} VALUES (${placeholders})`,
     params: keys.map((k) => dialect.toValue(data[k])),
   });
 }
@@ -33,11 +52,14 @@ export function buildInsert(
  * Single-row INSERT builder that reuses the statement text per column
  * signature — the same SQL {@link buildInsert} renders, built once per
  * distinct key list (in order) of the rows of one table instead of per row.
- * Bounded: once `max` signatures are held the cache starts over.
+ * Bounded: once `max` signatures are held the cache starts over; it starts
+ * over too when the table or the `output` clause ({@link buildInsert})
+ * changes.
  */
 export class InsertSqlCache {
   private readonly _sql = new Map<string, string>();
   private _table?: string;
+  private _output?: string;
   /** The previous row's keys and SQL — a batch of one shape skips the signature. */
   private _lastKeys?: string[];
   private _lastSql = "";
@@ -47,8 +69,8 @@ export class InsertSqlCache {
     private readonly _max = 64,
   ) {}
 
-  build(table: string, data: Record<string, unknown>): TSqlFragment {
-    return this._build(table, data, Object.keys(data));
+  build(table: string, data: Record<string, unknown>, output?: string): TSqlFragment {
+    return this._build(table, data, Object.keys(data), output);
   }
 
   /**
@@ -60,19 +82,26 @@ export class InsertSqlCache {
     table: string,
     rows: readonly Record<string, unknown>[],
     columns: readonly string[],
+    output?: string,
   ): TSqlFragment {
     if (rows.length === 1) {
       const keys = Object.keys(rows[0]!);
-      if (sameKeys(keys, columns)) return this._build(table, rows[0]!, keys);
+      if (sameKeys(keys, columns)) return this._build(table, rows[0]!, keys, output);
     }
-    return buildInsertMany(this._dialect, table, rows, columns);
+    return buildInsertMany(this._dialect, table, rows, columns, output);
   }
 
   /** {@link build} of `data`, whose own keys are `keys`. */
-  private _build(table: string, data: Record<string, unknown>, keys: string[]): TSqlFragment {
-    if (table !== this._table) {
+  private _build(
+    table: string,
+    data: Record<string, unknown>,
+    keys: string[],
+    output: string | undefined,
+  ): TSqlFragment {
+    if (table !== this._table || output !== this._output) {
       this._sql.clear();
       this._table = table;
+      this._output = output;
       this._lastKeys = undefined;
     }
     let sql: string | undefined;
@@ -82,7 +111,7 @@ export class InsertSqlCache {
       const signature = keys.join("\0");
       sql = this._sql.get(signature);
       if (sql === undefined) {
-        sql = buildInsert(this._dialect, table, data).sql;
+        sql = buildInsert(this._dialect, table, data, output).sql;
         if (this._sql.size >= this._max) this._sql.clear();
         this._sql.set(signature, sql);
       }
@@ -120,15 +149,18 @@ export function insertManyColumns(rows: readonly Record<string, unknown>[]): str
 /**
  * Splits `rows` into batches that stay under the driver's bind-parameter limit
  * (PostgreSQL ~65535, MySQL packet size): `maxParams` (default 60000) divided
- * by the column count. Returns the shared column union and the batches.
+ * by the column count, and at most `maxRows` rows when given (SQL Server
+ * takes 1000 rows per VALUES list). Returns the shared column union and the
+ * batches.
  */
 export function chunkInsertRows(
   rows: readonly Record<string, unknown>[],
   maxParams = 60000,
+  maxRows?: number,
 ): { columns: string[]; batches: Record<string, unknown>[][] } {
   const columns = insertManyColumns(rows);
-  const size =
-    columns.length > 0 ? Math.max(1, Math.floor(maxParams / columns.length)) : rows.length;
+  let size = columns.length > 0 ? Math.max(1, Math.floor(maxParams / columns.length)) : rows.length;
+  if (maxRows !== undefined) size = Math.max(1, Math.min(size, maxRows));
   const batches: Record<string, unknown>[][] = [];
   for (let offset = 0; offset < rows.length; offset += size) {
     batches.push(rows.slice(offset, offset + size));
@@ -141,15 +173,16 @@ export function chunkInsertRows(
  * (default: {@link insertManyColumns} of `rows`). A row lacking a column gets
  * `DEFAULT` — exactly what a single-row INSERT omitting it stores. Callers
  * split large inputs into batches themselves (passing the same `columns` to
- * each) and append any `RETURNING` clause.
+ * each) and append any `RETURNING` clause. `output` as in {@link buildInsert}.
  */
 export function buildInsertMany(
   dialect: SqlDialect,
   table: string,
   rows: readonly Record<string, unknown>[],
   columns: readonly string[] = insertManyColumns(rows),
+  output?: string,
 ): TSqlFragment {
-  if (columns.length === 0) return insertDefaults(dialect, table, rows.length);
+  if (columns.length === 0) return insertDefaults(dialect, table, rows.length, output);
   const cols = columns.map((k) => dialect.quoteIdentifier(k)).join(", ");
   const fullRow = `(${columns.map(() => "?").join(", ")})`;
   const params: unknown[] = [];
@@ -165,7 +198,7 @@ export function buildInsertMany(
     );
   }
   return finalizeParams(dialect, {
-    sql: `INSERT INTO ${dialect.quoteTable(table)} (${cols}) VALUES ${clauses.join(", ")}`,
+    sql: `INSERT INTO ${dialect.quoteTable(table)} (${cols})${outputSql(output)} VALUES ${clauses.join(", ")}`,
     params,
   });
 }
@@ -173,7 +206,8 @@ export function buildInsertMany(
 /**
  * Builds a SELECT statement with optional sort, limit, offset, projection.
  * `table` may be a derived source (a pruned view read).
- * `lock` appends a row-locking clause — see {@link readLockSql}.
+ * `lock` appends a row-locking clause — see {@link readLockSql} — or, on a
+ * dialect with `SqlDialect.readLockHint`, hints the table in FROM.
  * `defaultOrder` is the ORDER BY list used when `$sort` orders
  * nothing — a search's relevance order; its params bind after the WHERE's.
  * `extraColumns` are parameter-free SELECT-list items appended verbatim after
@@ -190,7 +224,8 @@ export function buildSelect(
 ): TSqlFragment {
   const projection = buildProjection(dialect, controls?.$select);
   const cols = extraColumns ? `${projection}, ${extraColumns}` : projection;
-  let sql = `SELECT ${fromSourceHint(table)}${cols} FROM ${fromSourceSql(dialect, table)} WHERE ${where.sql}`;
+  const lockHint = lock && typeof table === "string" ? dialect.readLockHint?.(lock) : undefined;
+  let sql = `SELECT ${fromSourceHint(table)}${cols} FROM ${fromSourceSql(dialect, table)}${lockHint ?? ""} WHERE ${where.sql}`;
   const params = [...where.params];
 
   const orderBy = orderByList(dialect, controls?.$sort, controls?.$nulls);
@@ -201,20 +236,17 @@ export function buildSelect(
     params.push(...defaultOrder.params);
   }
 
-  if (controls?.$limit !== undefined) {
-    sql += ` LIMIT ?`;
-    params.push(controls.$limit);
-  }
+  const ordered = !!(orderBy || defaultOrder?.sql);
+  const page = pagingSql(
+    dialect,
+    controls?.$limit as number | undefined,
+    controls?.$skip as number | undefined,
+    ordered,
+  );
+  sql += page.sql;
+  params.push(...page.params);
 
-  if (controls?.$skip !== undefined) {
-    if (controls.$limit === undefined) {
-      sql += ` LIMIT ${dialect.unlimitedLimit}`;
-    }
-    sql += ` OFFSET ?`;
-    params.push(controls.$skip);
-  }
-
-  if (lock) sql += readLockSql(lock);
+  if (lock && lockHint === undefined) sql += readLockSql(lock);
 
   return finalizeParams(dialect, { sql, params });
 }
@@ -272,7 +304,8 @@ export const PARTITION_ROW_NUMBER_ALIAS = "__atscript_rn";
  * Builds a SELECT whose `$skip` / `$limit` apply to each partition — the rows
  * sharing the values of the `partitionBy` columns (physical names) — instead
  * of to the whole result: a `ROW_NUMBER() OVER (PARTITION BY … ORDER BY
- * <$sort>)` window in a derived table, filtered on the row number. The rows
+ * <$sort>)` window (without a `$sort`: `SqlDialect.emptyOrderBy`) in a
+ * derived table, filtered on the row number. The rows
  * of each partition come out in `$sort` order (partitions interleave); every
  * row carries {@link PARTITION_ROW_NUMBER_ALIAS}. Window functions need
  * SQLite ≥ 3.25, MySQL ≥ 8.0 or MariaDB ≥ 10.2.
@@ -288,7 +321,7 @@ export function buildPartitionedSelect(
   const orderBy = orderByList(dialect, controls.$sort, controls.$nulls);
   const window =
     `PARTITION BY ${partitionBy.map((col) => dialect.quoteIdentifier(col)).join(", ")}` +
-    (orderBy ? ` ORDER BY ${orderBy}` : "");
+    (orderBy ? ` ORDER BY ${orderBy}` : (dialect.emptyOrderBy ?? ""));
   const inner =
     `SELECT ${fromSourceHint(table)}${buildProjection(dialect, controls.$select)}, ROW_NUMBER() OVER (${window}) AS ${rn}` +
     ` FROM ${fromSourceSql(dialect, table)} WHERE ${where.sql}`;

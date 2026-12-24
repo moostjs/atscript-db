@@ -1,7 +1,7 @@
 import type { UniquSelect } from "@atscript/db";
 
 import type { SqlDialect, TSqlFragment } from "./dialect";
-import { finalizeParams } from "./dialect";
+import { finalizeParams, pagingSql } from "./dialect";
 import { GEO_DISTANCE_ALIAS, SEARCH_SOURCE_ALIAS } from "./geo";
 import { buildProjection } from "./sql-builder";
 
@@ -157,13 +157,11 @@ export function buildVectorSearchSelect(
     ? `${buildProjection(dialect, opts.select, SOURCE_ALIAS)}, ${v}.${dialect.quoteIdentifier(VECTOR_DISTANCE_ALIAS)}`
     : "*";
   const where = outerWhere(dialect, opts.maxDistance, opts.residual);
-  let sql = `SELECT ${cols} FROM (${source.sql}) AS ${v}${where.sql} ORDER BY ${dialect.quoteIdentifier(VECTOR_DISTANCE_ALIAS)} ASC LIMIT ?`;
-  const params: unknown[] = [...source.params, ...where.params, opts.limit];
-  if (opts.skip) {
-    sql += ` OFFSET ?`;
-    params.push(opts.skip);
-  }
-  return finalizeParams(dialect, { sql, params });
+  const page = pagingSql(dialect, opts.limit, opts.skip || undefined, true);
+  return finalizeParams(dialect, {
+    sql: `SELECT ${cols} FROM (${source.sql}) AS ${v}${where.sql} ORDER BY ${dialect.quoteIdentifier(VECTOR_DISTANCE_ALIAS)} ASC${page.sql}`,
+    params: [...source.params, ...where.params, ...page.params],
+  });
 }
 
 /**

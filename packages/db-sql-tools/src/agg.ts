@@ -8,6 +8,7 @@ import {
 import {
   DbError,
   aggregateColumns,
+  exactKindOf,
   type DbControls,
   type TResolvedBucket,
   type UniquSelect,
@@ -15,13 +16,14 @@ import {
 import { assertAggregateFn, resolveAlias, type TDbAggregateFn } from "@atscript/db/agg";
 
 import { sqlTimeZoneLiteral } from "./common";
-import type { SqlDialect, TSqlFragment } from "./dialect";
+import type { SqlDialect, TAggregateSource, TSqlFragment } from "./dialect";
 import {
   EMPTY_AND,
   finalizeParams,
   havingGroupRef,
   nullsPlacementOf,
   orderKeySql,
+  pagingSql,
 } from "./dialect";
 import { renderArith } from "./arith";
 import { buildWhere, createFilterVisitor, type TFilterVisitorOptions } from "./filter-builder";
@@ -58,6 +60,23 @@ export function renderAggCall(fn: unknown, arg: string, path?: string): string {
   if (fn === "countDistinct") return `COUNT(DISTINCT ${arg})`;
   // `first` / `last` are never a plain call: they read the derived table's window columns.
   return `${AGG_FN_SQL[fn as keyof typeof AGG_FN_SQL]}(${arg})`;
+}
+
+/** What an aggregate over the physical `column` reads ({@link TAggregateSource}). */
+function columnSource(select: UniquSelect | undefined, column: string): TAggregateSource {
+  const field = select?.sources.get(column);
+  return { field, exact: exactKindOf(field?.designType) };
+}
+
+/** `arg` as the argument of aggregate `fn` over `column`: {@link SqlDialect.aggregateArg}. */
+function aggregateArg(
+  dialect: SqlDialect,
+  fn: TDbAggregateFn,
+  arg: string,
+  select: UniquSelect | undefined,
+  column: string,
+): string {
+  return dialect.aggregateArg ? dialect.aggregateArg(fn, arg, columnSource(select, column)) : arg;
 }
 
 /**
@@ -98,9 +117,10 @@ function conditional(
 
 /**
  * The bare aggregate call, e.g. `SUM("amount")` / `COUNT(*)` /
- * `COUNT(DISTINCT "region")`; `when` is the quoted condition column of a
- * conditional aggregate. A `countDistinct` over a field list renders
- * {@link SqlDialect.countDistinctColumns}.
+ * `COUNT(DISTINCT "region")`; `when` is the condition of a conditional
+ * aggregate ({@link TConditions.whenOf}). A `countDistinct` over a field list renders
+ * {@link SqlDialect.countDistinctColumns}; a single field is the argument
+ * {@link SqlDialect.aggregateArg} makes of it.
  */
 function aggFnSql(
   dialect: SqlDialect,
@@ -126,7 +146,13 @@ function aggFnSql(
       : dialect.countDistinctColumns(columns, when);
   }
   if (field === "*") return conditional(dialect, "*", when, (arg) => renderAggCall(expr.$fn, arg));
-  const quoted = dialect.quoteIdentifier(field);
+  const quoted = aggregateArg(
+    dialect,
+    expr.$fn as TDbAggregateFn,
+    dialect.quoteIdentifier(field),
+    select,
+    field,
+  );
   return conditional(dialect, quoted, when, (arg) =>
     expr.$fn === "min" || expr.$fn === "max"
       ? pickSql(dialect, select, expr.$fn as "min" | "max", field, arg)
@@ -137,11 +163,17 @@ function aggFnSql(
 /** Prefix of the row source's condition columns (one per conditional aggregate). */
 const CONDITION_PREFIX = "__as_w";
 
-/** The conditional aggregates of a level: alias → its condition column, and the columns in order. */
+/** The conditional aggregates of a level: alias → its condition, and the columns in order. */
 interface TConditions {
-  /** Alias of a conditional aggregate → its condition column (quoted). */
+  /**
+   * Alias of a conditional aggregate → the condition it tests: its quoted
+   * condition column ({@link SqlDialect.truthy} over it).
+   */
   whenOf: ReadonlyMap<string, string>;
-  /** The condition columns of the row source, in order: `(<filter>) AS "<name>"`. */
+  /**
+   * The condition columns of the row source, in order: `(<filter>) AS "<name>"`
+   * ({@link SqlDialect.predicateValue} over the filter).
+   */
   columns: ReadonlyArray<{ name: string; where: FilterExpr }>;
 }
 
@@ -171,7 +203,8 @@ function conditionsOf(
   const whenOf = new Map<string, string>();
   const columns = entries.map(({ alias, where }, i) => {
     const name = `${CONDITION_PREFIX}${i}`;
-    whenOf.set(alias, dialect.quoteIdentifier(name));
+    const column = dialect.quoteIdentifier(name);
+    whenOf.set(alias, dialect.truthy ? dialect.truthy(column) : column);
     return { name, where };
   });
   return { whenOf, columns };
@@ -274,7 +307,7 @@ function aliasSqlMap(
       fl.alias,
       dialect.anyValue
         ? dialect.anyValue(col, select?.sources.get(fl.column))
-        : renderAggCall("min", col),
+        : renderAggCall("min", aggregateArg(dialect, "min", col, select, fl.column)),
     );
   });
   for (const e of select?.exprs ?? []) {
@@ -460,7 +493,10 @@ function aggSource(
     ...flags.map(({ name, where: condition }) => {
       const predicate = buildWhere(dialect, condition, filterOptions);
       flagParams.push(...predicate.params);
-      return `(${predicate.sql}) AS ${dialect.quoteIdentifier(name)}`;
+      const value = dialect.predicateValue
+        ? dialect.predicateValue(predicate.sql)
+        : `(${predicate.sql})`;
+      return `${value} AS ${dialect.quoteIdentifier(name)}`;
     }),
     ...firstLast.map((fl, i) => {
       const col = dialect.quoteIdentifier(firstLastColumn(i));
@@ -497,6 +533,7 @@ function outerLevel(
     where,
     innerControls as DbControls,
     filterOptions,
+    false,
   );
   const source: TSqlDerivedSource = {
     sql: `(${inner.sql}) AS ${dialect.quoteIdentifier(INNER_ALIAS)}`,
@@ -538,24 +575,61 @@ export function buildAggregateSelect(
   );
 }
 
-/** {@link buildAggregateSelect} with positional `?` placeholders (not yet numbered). */
+/**
+ * The aggregate function and source of each plain aggregate and `first` /
+ * `last` alias: the outputs {@link SqlDialect.aggregateResult} sees (an
+ * expression's value is a double).
+ */
+function resultSources(
+  select: UniquSelect | undefined,
+): Map<string, { fn: TDbAggregateFn; src: TAggregateSource }> {
+  const map = new Map<string, { fn: TDbAggregateFn; src: TAggregateSource }>();
+  for (const expr of select?.aggregates ?? []) {
+    const field = expr.$field as string | readonly string[];
+    const src = typeof field === "string" && field !== "*" ? columnSource(select, field) : {};
+    map.set(resolveAlias(expr), { fn: expr.$fn as TDbAggregateFn, src });
+  }
+  for (const fl of select?.firstLast ?? []) {
+    map.set(fl.alias, { fn: fl.fn, src: columnSource(select, fl.column) });
+  }
+  return map;
+}
+
+/**
+ * {@link buildAggregateSelect} with positional `?` placeholders (not yet
+ * numbered). `outermost`: whether this level's rows are the result — only
+ * then {@link SqlDialect.aggregateResult} wraps its outputs (an inner level's
+ * values stay numbers for the level reading them).
+ */
 function aggregateSelectRaw(
   dialect: SqlDialect,
   table: TSqlFromSource,
   where: TSqlFragment,
   controls: DbControls,
   filterOptions?: TFilterVisitorOptions,
+  outermost = true,
 ): TSqlFragment {
   if (controls.$from) {
     return aggregateSelectRaw(
       dialect,
       ...outerLevel(dialect, table, where, controls, filterOptions),
       filterOptions,
+      outermost,
     );
   }
   const select = controls.$select;
   const conditions = conditionsOf(dialect, select);
   const selectParts: string[] = [];
+  // The SELECT-list output of a computed alias; a wrapped one keeps its bare
+  // expression for ORDER BY (value order).
+  const results = outermost && dialect.aggregateResult ? resultSources(select) : undefined;
+  const orderExpr = new Map<string, string>();
+  const output = (alias: string, expr: string): string => {
+    const result = results?.get(alias);
+    const out = result ? dialect.aggregateResult!(result.fn, expr, result.src) : expr;
+    if (out !== expr) orderExpr.set(alias, expr);
+    return `${out} AS ${dialect.quoteIdentifier(alias)}`;
+  };
 
   // Dimension fields (plain strings from $select)
   for (const f of select?.asArray ?? []) {
@@ -572,13 +646,13 @@ function aggregateSelectRaw(
   if (select?.exprAggregates || select?.firstLast || select?.exprs) {
     aliasSql = aliasSqlMap(dialect, controls, conditions);
     for (const alias of select.computedAliases) {
-      selectParts.push(`${aliasSql.get(alias)} AS ${dialect.quoteIdentifier(alias)}`);
+      selectParts.push(output(alias, aliasSql.get(alias)!));
     }
   } else {
     for (const expr of select?.aggregates ?? []) {
       const alias = resolveAlias(expr);
       selectParts.push(
-        `${aggFnSql(dialect, select, expr, conditions?.whenOf.get(alias))} AS ${dialect.quoteIdentifier(alias)}`,
+        output(alias, aggFnSql(dialect, select, expr, conditions?.whenOf.get(alias))),
       );
     }
   }
@@ -601,23 +675,31 @@ function aggregateSelectRaw(
     params.push(...having.params);
   }
 
-  // ORDER BY — bare names: output aliases (aggregate or bucket) are legal here on every dialect.
+  // ORDER BY — bare names: output aliases (aggregate or bucket) are legal here on every dialect,
+  // but an output `aggregateResult` wrapped orders by its bare expression (value order).
   // NULL is the smallest value everywhere (`orderKeySql`: NULLS FIRST / LAST where the engine
   // differs) unless `$nulls` places it. Without NULLS FIRST / LAST syntax (MySQL) the extra
   // `(… IS NULL)` key tests a computed alias's own expression: inside an expression MySQL
   // resolves a name to a table column before an alias, and an aggregate alias may be named like
-  // a column (a bucket or expression alias may not — uniqu rejects that).
+  // a column (a bucket or expression alias may not — uniqu rejects that). A dialect that resolves
+  // no alias inside an expression at all (no `bucketAliasInHaving`) tests a bucket's expression.
+  let ordered = false;
   if (controls.$sort) {
     const nullTest = (col: string) => () => {
       aliasSql ??= aliasSqlMap(dialect, controls, conditions);
-      return aliasSql.get(col) ?? dialect.quoteIdentifier(col);
+      return (
+        aliasSql.get(col) ??
+        (dialect.bucketAliasInHaving
+          ? dialect.quoteIdentifier(col)
+          : groupKeySql(dialect, controls, col))
+      );
     };
     const orderParts: string[] = [];
     for (const [col, dir] of Object.entries(controls.$sort)) {
       orderParts.push(
         orderKeySql(
           dialect,
-          dialect.quoteIdentifier(col),
+          orderExpr.get(col) ?? dialect.quoteIdentifier(col),
           dir === -1,
           nullsPlacementOf(controls.$nulls, col),
           nullTest(col),
@@ -626,22 +708,18 @@ function aggregateSelectRaw(
     }
     if (orderParts.length > 0) {
       sql += ` ORDER BY ${orderParts.join(", ")}`;
+      ordered = true;
     }
   }
 
-  // LIMIT / OFFSET
-  if (controls.$limit !== undefined) {
-    sql += ` LIMIT ?`;
-    params.push(controls.$limit);
-  }
-
-  if (controls.$skip !== undefined) {
-    if (controls.$limit === undefined) {
-      sql += ` LIMIT ${dialect.unlimitedLimit}`;
-    }
-    sql += ` OFFSET ?`;
-    params.push(controls.$skip);
-  }
+  const page = pagingSql(
+    dialect,
+    controls.$limit as number | undefined,
+    controls.$skip as number | undefined,
+    ordered,
+  );
+  sql += page.sql;
+  params.push(...page.params);
 
   return { sql, params };
 }
@@ -709,9 +787,12 @@ export function buildAggregateCount(
   // legal on every dialect) so a HAVING that names one by alias
   // (`SqlDialect.bucketAliasInHaving`) resolves; the expressions are
   // parameter-free, so the bind order is unchanged.
-  let inner = "COUNT(*)";
+  // (`SqlDialect.namedDerivedColumns`: every column of the derived table named)
+  const named = (expr: string, alias: string) =>
+    dialect.namedDerivedColumns ? `${expr} AS ${dialect.quoteIdentifier(alias)}` : expr;
+  let inner = named("COUNT(*)", "_n");
   if (groupBy) {
-    inner = bucketSelectParts(dialect, controls).join(", ") || "1";
+    inner = bucketSelectParts(dialect, controls).join(", ") || named("1", "_g");
   }
   const sql = `SELECT ${countCol} FROM (SELECT ${from.hint}${inner} ${from.sql}${groupBy}${having?.sql ?? ""}) AS ${dialect.quoteIdentifier("_groups")}`;
   return finalizeParams(dialect, { sql, params: [...from.params, ...(having?.params ?? [])] });
