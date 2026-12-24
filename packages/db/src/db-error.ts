@@ -26,6 +26,13 @@ export type DbErrorCode =
    * a transaction (the message names the reason). moost-db: 400.
    */
   | "INSERT_ONLY"
+  /**
+   * Something else than the table is stored under its name: for a
+   * `@db.mongo.timeseries` table an ordinary collection, or a time series over
+   * another time or key. Reads and writes fail alike until schema sync has put
+   * it right. moost-db: 500 with a neutral text, the message in the log only.
+   */
+  | "SCHEMA_MISMATCH"
   | "CAS_EXHAUSTED"
   // ── touchMany: a key's row is stale or missing (moost-db maps it to 409) ──
   | "CAS_MISMATCH"

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-extraneous-class -- decorated test containers */
-import { beforeAll, describe, expect, it } from "vite-plus/test";
-import type { TDbWriteGuardContext } from "@atscript/db";
+import { beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { DbError, type TDbWriteGuardContext } from "@atscript/db";
 import { createAdapter } from "@atscript/db-memory";
 import { HttpError } from "@moostjs/event-http";
 import { Inherit, getMoostInfact } from "moost";
@@ -126,6 +126,31 @@ describe("an insert-only table over HTTP", () => {
     checked.length = 0;
     expect((await send("POST", "/scoped-sensors", { id: 7, name: "x" })).status).toBe(201);
     expect(checked).toEqual(["guard", "check"]);
+  });
+
+  it("something else under its name is a 500 that tells the client nothing about it", async () => {
+    const message = 'Collection "io_readings" is an ordinary collection — run schema sync';
+    const fail = () => Promise.reject(new DbError("SCHEMA_MISMATCH", [{ path: "", message }]));
+    const spies = [
+      vi.spyOn(readings, "findMany").mockImplementation(fail),
+      vi.spyOn(readings, "insertOne").mockImplementation(fail),
+    ];
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const neutral = "The stored data does not match this data source";
+    for (const res of [
+      await send("GET", "/readings/query"),
+      await send("POST", "/readings", row(1)),
+    ]) {
+      expect(res.status).toBe(500);
+      expect(res.body).toMatchObject({
+        code: "SCHEMA_MISMATCH",
+        message: neutral,
+        errors: [{ path: "", code: "SCHEMA_MISMATCH", message: neutral }],
+      });
+      expect(JSON.stringify(res.body)).not.toMatch(/io_readings|collection|schema sync/i);
+    }
+    expect(logged.mock.calls.flat().join("\n")).toContain(message);
+    for (const spy of [...spies, logged]) spy.mockRestore();
   });
 
   it("has no row to read by id", async () => {

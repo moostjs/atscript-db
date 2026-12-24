@@ -56,6 +56,9 @@ import type { TCapabilityVerdict } from "./meta/field-capabilities";
  * - `INSERT_ONLY` — a write a `@db.mongo.timeseries` table does not take: its
  *   rows are inserted and read, never updated, replaced or removed by a
  *   request; the English message says which rule, no `params`;
+ * - `SCHEMA_MISMATCH` — the 500 of a table under whose name something else is
+ *   stored: a fault of the deployment (schema sync puts it right). The details
+ *   are in the server's log only, no `params`;
  * - `INVALID_QUERY` — every other malformed request (bad query string,
  *   unsupported control or combination, unknown search index, …). Also the
  *   top-level code of the core's query errors, whose entries carry the
@@ -91,6 +94,7 @@ export const MOOST_DB_MESSAGES = {
     'The open transaction does not satisfy isolation "{requested}" — set the level on the outermost call',
   NOT_SUPPORTED: "Not supported by this data source",
   INSERT_ONLY: "Rows of this data source cannot be changed like this",
+  SCHEMA_MISMATCH: "The stored data does not match this data source",
   INVALID_QUERY: "Invalid query",
   STORE_FAILED: "The data store failed to answer",
   STORE_TIMEOUT: "The data store did not answer in time",

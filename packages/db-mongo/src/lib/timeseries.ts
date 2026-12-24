@@ -158,7 +158,7 @@ export async function seriesExists({ db, tableName, series }: TSeriesHost): Prom
   if (other === undefined) return true;
   const wanted = `a time series ${overBy(series!.time, series!.key)}`;
   const message = `[db.mongo] Collection "${tableName}" is ${other}, the model declares ${wanted} — run schema sync`;
-  throw new Error(message);
+  throw new DbError("SCHEMA_MISMATCH", [{ path: "", message }]);
 }
 
 /**

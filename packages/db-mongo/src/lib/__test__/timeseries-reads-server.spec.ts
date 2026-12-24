@@ -303,9 +303,12 @@ describe("a series that is not there", () => {
     ] as const) {
       await db.createCollection("io_readings", options);
       for (const s of [early, space()]) {
-        await expect(read(s)).rejects.toThrow(
-          `Collection "io_readings" is ${is}, the model declares a time series over "at" by "sensorId" — run schema sync`,
-        );
+        await expect(read(s)).rejects.toMatchObject({
+          code: "SCHEMA_MISMATCH",
+          message: expect.stringContaining(
+            `Collection "io_readings" is ${is}, the model declares a time series over "at" by "sensorId" — run schema sync`,
+          ),
+        });
       }
       await db.collection("io_readings").drop();
     }
