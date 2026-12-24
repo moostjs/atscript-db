@@ -26,7 +26,7 @@ Because sync is hash-gated, calling it on every deployment or application startu
 .as files → compile → hash check → (if changed) lock → discover → pre-flight → execute → store hash
 ```
 
-On every run, schema sync hashes the full compiled schema and compares against the hash from the last successful sync. If it matches, sync exits as `up-to-date` after a single lightweight read — no introspection, no DDL, no lock acquired. (Only for a [MongoDB time series](/adapters/mongodb-time-series#collection) it also checks that the collection is still there and is one.) Otherwise it acquires a distributed lock in `__atscript_control` and runs three phases:
+On every run, schema sync hashes the full compiled schema and compares against the hash from the last successful sync. If it matches, sync exits as `up-to-date` after a single lightweight read — no introspection, no DDL, no lock acquired. (Only for a [MongoDB time series](/adapters/mongodb-time-series#collection) it also checks that the collection is still there, is one, and has the expiry of the model.) Otherwise it acquires a distributed lock in `__atscript_control` and runs three phases:
 
 1. **Discover** (read-only) — introspects every table once (live columns on SQL adapters, the stored per-table snapshot on MongoDB), reads the tracked-object list, and builds the dependency graph from foreign keys and view definitions.
 2. **Pre-flight** (pure validation) — every change that no order of DDL could apply safely becomes a [refusal](#pre-flight-refusals), and one refusal stops the whole run before any DDL.

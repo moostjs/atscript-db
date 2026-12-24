@@ -26,13 +26,13 @@ If the schema hash is unchanged since the last sync, the command exits after a q
 
 ## Flags
 
-| Flag           | Description                                                           |
-| -------------- | --------------------------------------------------------------------- |
-| `--dry-run`    | Show the plan without applying any changes                            |
-| `--yes`        | Skip the confirmation prompt (CI mode)                                |
-| `--force`      | Re-sync even if the schema hash matches                               |
-| `--safe`       | Skip destructive operations (column drops, table drops, type changes) |
-| `-c, --config` | Path to `atscript.config.mts` (auto-resolved if omitted)              |
+| Flag           | Description                                                                                |
+| -------------- | ------------------------------------------------------------------------------------------ |
+| `--dry-run`    | Show the plan without applying any changes                                                 |
+| `--yes`        | Skip the confirmation prompt (CI mode)                                                     |
+| `--force`      | Re-sync even if the schema hash matches                                                    |
+| `--safe`       | Skip destructive operations (column drops, table drops, type changes that empty the table) |
+| `-c, --config` | Path to `atscript.config.mts` (auto-resolved if omitted)                                   |
 
 ### `--dry-run`
 
@@ -60,7 +60,7 @@ npx asc db sync --force
 
 ### `--safe`
 
-Suppresses all destructive operations (column drops, table drops, type changes requiring recreation). Only additive changes are applied. See [Safe Mode](./#safe-mode) for details.
+Skips the operations that lose data: column drops, table drops, `@db.sync.method 'drop'`, and a table rebuild while a removed column is pending. Everything else is applied. See [Safe Mode](./#safe-mode) for details.
 
 ```bash
 npx asc db sync --safe
