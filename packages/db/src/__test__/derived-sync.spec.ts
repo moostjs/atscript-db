@@ -305,7 +305,7 @@ describe("SchemaSync — derived columns on a relational adapter", () => {
     expect((await new SchemaSync(space).run([fx.DvSyncK])).status).toBe("up-to-date");
   });
 
-  it("safe mode skips the rebuild, reports it, and withholds the hash", async () => {
+  it("safe mode skips the rebuild, reports it, and keeps it pending", async () => {
     const space = freshSpace(SqlishAdapter);
     await new SchemaSync(space).run([fx.DvSyncV1], { force: true });
     const hashBefore = storedHash();
@@ -321,7 +321,8 @@ describe("SchemaSync — derived columns on a relational adapter", () => {
     expect(entry(result)).toMatchObject({ status: "alter", skipped: ["derived"], pending: true });
     expect(entry(result).print("result").join("\n")).toContain("skipped (safe mode)");
     expect(ddl).toEqual(["indexes dv_sync"]);
-    expect(storedHash()).toBe(hashBefore);
+    expect(storedHash()).toMatch(/ safe$/);
+    expect(storedHash()).not.toContain(hashBefore);
 
     // The next run without safe applies it, no force needed
     ddl = [];

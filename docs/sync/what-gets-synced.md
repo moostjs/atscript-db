@@ -105,6 +105,8 @@ export interface User {
 
 Sync executes `ALTER TABLE users RENAME COLUMN email_address TO email`, preserving the existing data.
 
+The annotation does not rename an object field that a SQL adapter flattens into `__` columns: sync adds the new columns empty and drops the old ones, so copy the values before a run without `--safe`. MongoDB renames an object with everything in it; a nested field that the model loses in the same sync stays in the documents.
+
 ### Type Change
 
 When an existing column's type no longer matches the desired type (e.g., `TEXT` to `INTEGER`), sync detects the mismatch. How it handles the change depends on the adapter:
@@ -138,7 +140,7 @@ bio?: string
 bio: string
 ```
 
-Adapters with `supportsColumnModify` handle this in-place. On SQLite, nullable changes require table recreation (see [Structural Changes](#structural-changes)). In `--safe` mode neither runs: on an adapter that needs DDL for the change it is skipped and pending (`entry.skipped` includes `'nullable-defaults'`, the table's snapshot and the hash are withheld until a run without `--safe`); a snapshot-only adapter just records the new shape. MongoDB has no column constraint: the snapshot is updated and a unique index over the field gets or loses its present-only filter, in safe mode too. Default changes follow the same rule.
+Adapters with `supportsColumnModify` handle this in-place. On SQLite, nullable changes require table recreation (see [Structural Changes](#structural-changes)). In `--safe` mode neither runs: on an adapter that needs DDL for the change it is skipped and pending (`entry.skipped` includes `'nullable-defaults'`) until a run without `--safe`; a snapshot-only adapter just records the new shape. MongoDB has no column constraint: the snapshot is updated and a unique index over the field gets or loses its present-only filter, in safe mode too. Default changes follow the same rule.
 
 ### Default Change
 
@@ -157,7 +159,7 @@ Defaults are compared by **value**, not by text. The model's `@db.default` and t
 Fields removed from your `.as` type are dropped from the database table.
 
 ::: danger
-Dropping a column permanently deletes all data stored in it. Use `--safe` mode to suppress column drops, or review carefully with `--dry-run`.
+Dropping a column permanently deletes all data stored in it, also when another change of the same sync rebuilds the table: the plan lists the column either way. Use `--safe` mode to suppress column drops, or review carefully with `--dry-run`.
 :::
 
 ### Derived Columns
@@ -169,7 +171,7 @@ A [`@db.column.derived`](/api/storage#derived-columns) field is a generated colu
 - **Rename** — `@db.column.renamed` renames the generated column in place; when the expression changed as well, the rename runs first and the rebuild follows under the new name.
 - **Drop** — like any column (indexes first).
 - **Never diffed for nullability or defaults** — a generated column is nullable and has no `DEFAULT`; a `@db.default` on it is a compile error.
-- **Safe mode** — a rebuild is skipped and stays pending: `! customerId — derived column (expression changed) — skipped (safe mode)`, `entry.skipped` includes `'derived'`, the snapshot and the hash are withheld until a run without `--safe` (which then applies it without `--force`). Adds and renames still run.
+- **Safe mode** — a rebuild is skipped and stays pending: `! customerId — derived column (expression changed) — skipped (safe mode)`, `entry.skipped` includes `'derived'`. The next run without `--safe` applies it, without `--force`. Adds and renames still run.
 - **MongoDB and the memory adapter** store nothing for a derived field — only the index over the source path is managed; see [MongoDB](/adapters/mongodb#schema-sync-notes) and [memory](/adapters/memory#schema-sync).
 - An adapter that cannot drop or add columns (`dropColumns` / `syncColumns` missing) reports the rebuild as an `error` entry.
 
@@ -349,7 +351,7 @@ Table-level options are adapter-specific settings detected by `computeTableOptio
 Table option changes fall into two categories:
 
 - **Non-destructive** — applied in-place via `ALTER TABLE` (MySQL engine, charset and collation). These lose no rows, and `--safe` mode applies them too. A change of the engine makes MySQL rebuild the whole table, which takes time on a large one. The exception is a change after which the database deletes rows by itself (a shorter or new [time series expiry](/adapters/mongodb-time-series#collection)): it is applied in place, but the plan and the run warn about it, `optionChanges[].losesRows` holds the reason, and `--safe` mode skips it.
-- **Destructive** — require the table to be recreated (e.g., changing MongoDB capped collection size). With `@db.sync.method 'recreate'`, data is preserved via server-side copy; with `'drop'` (or no method), the table is dropped and recreated and data is lost. See [Structural Changes](#structural-changes). Like a type change under `'drop'`, a drop-and-recreate for a destructive option change is covered by the [execution order](/sync/#how-it-works): removed tables that still reference the table are dropped right before it. In `--safe` mode the recreate is skipped and pending (`entry.skipped` includes `'table-options'`; the table's snapshot and the hash are withheld until a run without `--safe`).
+- **Destructive** — require the table to be recreated (e.g., changing MongoDB capped collection size). With `@db.sync.method 'recreate'`, data is preserved via server-side copy; with `'drop'` (or no method), the table is dropped and recreated and data is lost. See [Structural Changes](#structural-changes). Like a type change under `'drop'`, a drop-and-recreate for a destructive option change is covered by the [execution order](/sync/#how-it-works): removed tables that still reference the table are dropped right before it. In `--safe` mode the recreate is skipped and pending (`entry.skipped` includes `'table-options'`) until a run without `--safe`.
 
 ### MySQL
 
@@ -591,7 +593,7 @@ Sync detects a change of the **primary-key field set** — `@meta.id` moved to a
 - **Inbound foreign keys** — every live foreign key that references the old key must be retargeted to the new key by a model in the same sync (its own `fkChanged`); otherwise the run is refused. A referencing table that is removed in the same sync is not a blocker: it is dropped right before the rebuild. Sync drops those constraints before any table operation and the children re-add them afterwards (children run after parents). A referencing table that is itself renamed (`@db.table.renamed`) in the same sync is refused as well — rename it in a separate run first, then retarget.
 - **Renamed table** — the populated check probes the table under its old name; an adapter whose `hasRows` cannot answer for another name (the base-class default) is refused rather than guessed at.
 - **Auto-increment** — a `@db.default.increment` column that leaves the key is refused (MySQL cannot keep `AUTO_INCREMENT` off a key; the compiler warns about `@db.default.increment` without `@meta.id`).
-- **Safe mode** — the rebuild is skipped with a warning; `pkChange.rebuild` is `false` and `entry.skipped` includes `'pk-rebuild'` in both the plan and the result (the populated-table refusal still applies). The table's snapshot and the schema hash are withheld, so the next run without `--safe` rebuilds the key (no `--force` needed).
+- **Safe mode** — the rebuild is skipped with a warning; `pkChange.rebuild` is `false` and `entry.skipped` includes `'pk-rebuild'` in both the plan and the result (the populated-table refusal still applies). The next run without `--safe` rebuilds the key (no `--force` needed).
 
 | Adapter    | Rebuild                                                                                                                                                                                                                                                                                                                         |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

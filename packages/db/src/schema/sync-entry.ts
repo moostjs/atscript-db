@@ -48,6 +48,8 @@ export type TSyncSkippedWork =
   | "recreate"
   | "table-options"
   | "nullable-defaults"
+  /** A foreign-key change that rebuilds the table, which would lose a removed field's column. */
+  | "foreign-keys"
   /** The columns of fields the model no longer has ({@link SyncEntry.columnsToDrop}). */
   | "drop-columns"
   /** A derived column's drop + add (kind / expression / type change). */
@@ -162,10 +164,10 @@ export interface TSyncEntryInit {
    * kept with `rebuild: false`), `"recreate"` (`typeChanges` kept),
    * `"table-options"` (`optionChanges` kept), `"nullable-defaults"`
    * (`nullableChanges` / `defaultChanges` kept), `"derived"`
-   * (`derivedChanges` kept) and `"retype"` (the `typeChanges` with
-   * `waitsFor`). Each is pending: the
-   * table's snapshot and the schema hash are withheld, and the next run
-   * without `safe` applies it. Printed as `… — skipped (safe mode)`.
+   * (`derivedChanges` kept), `"retype"` (the `typeChanges` with
+   * `waitsFor`) and `"foreign-keys"` (`fkChanges` kept). Each is pending:
+   * later safe runs are up to date, and the next run without `safe`
+   * applies it. Printed as `… — skipped (safe mode)`.
    * Identical in the plan and in the run.
    */
   skipped?: ReadonlyArray<TSyncSkippedWork>;
@@ -488,18 +490,20 @@ export class SyncEntry {
 
   /** `+ FK(a) → t — add` / `- … — remove` / `~ … — details` (plan); `added` / `removed` (result). */
   private printForeignKeys(c: TSyncColors, mode: "plan" | "result"): string[] {
-    const [add, remove] = mode === "plan" ? ["add", "remove"] : ["added", "removed"];
+    const skipped = this.skipped.includes("foreign-keys") ? " — skipped (safe mode)" : "";
+    const [add, remove] = mode === "plan" || skipped ? ["add", "remove"] : ["added", "removed"];
     return [
       ...this.fkAdded.map(
-        (fk) => `      ${c.green(`+ FK(${fk.fields.join(",")}) → ${fk.targetTable} — ${add}`)}`,
+        (fk) =>
+          `      ${c.green(`+ FK(${fk.fields.join(",")}) → ${fk.targetTable} — ${add}${skipped}`)}`,
       ),
       ...this.fkRemoved.map(
         (fk) =>
-          `      ${c.red(`- FK(${fk.fields.join(",")})${fk.targetTable ? ` → ${fk.targetTable}` : ""} — ${remove}`)}`,
+          `      ${c.red(`- FK(${fk.fields.join(",")})${fk.targetTable ? ` → ${fk.targetTable}` : ""} — ${remove}${skipped}`)}`,
       ),
       ...this.fkChanged.map(
         (fk) =>
-          `      ${c.yellow(`~ FK(${fk.fields.join(",")}) → ${fk.targetTable} — ${fk.details}`)}`,
+          `      ${c.yellow(`~ FK(${fk.fields.join(",")}) → ${fk.targetTable} — ${fk.details}${skipped}`)}`,
       ),
     ];
   }

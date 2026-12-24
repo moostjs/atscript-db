@@ -339,6 +339,22 @@ export interface TsObjectKeyBoth {
 @db.table 'ts_sync'
 @db.mongo.timeseries 'minute'
 @db.sync.method 'recreate'
+export interface TsObjectKeyNull {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    source: {
+        place: string | null
+        device: number.int
+        rack?: {
+            slot: number.int
+        }
+    }
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
 export interface TsObjectKeyRenamed {
     at: mongo.timeseries.time
     @db.mongo.timeseries.key

@@ -107,7 +107,7 @@ Schema sync changes a series like this:
 | Renaming the table, a series that becomes an ordinary table                                                                        | Always an error. Declare a new table and copy the rows                   |
 | A time or a key that some stored row does not have                                                                                 | Always an error. See below                                               |
 
-The time and the key must be in every stored row, and so must the required fields of an object key. If the time or the key only has a new name, declare it with `@db.column.renamed` in the sync that adds the new name: then the rows keep their values. The annotation renames a field of the row, not a field inside an object.
+The time and the key must have a value in every stored row, not `null`, and so must the required fields of an object key. If the time or the key only has a new name, declare it with `@db.column.renamed` in the sync that adds the new name: then the rows keep their values. The annotation renames a field of the row, not a field inside an object.
 
 A shorter or a new `expireAfter` makes MongoDB delete the rows that are too old, starting within a minute. The plan and the run warn with the number of days, and [safe mode](/sync/#safe-mode) leaves the change out.
 
@@ -217,7 +217,7 @@ Both jobs can stop at any step, be repeated, and overlap with another run of eit
 
 `closeDay` loads the whole day into memory. Read a large day in groups of keys, one after another, under the same `run`.
 
-**Read a period** like this: read `closed_days`, take the closed days from the series by their `run` and all other days from the live table, then look at `closed_days` again and start over if a day was closed meanwhile.
+**Read a period** like this: read `closed_days`, take the closed days from the series by their `run` and all other days from the live table, then look at `closed_days` again and start over if a day was closed meanwhile. The filter by `run` makes a read of closed days two to three times slower than one without it (30 days of one key: 11 ms instead of 4 ms); in return, no closing run can ever damage a day that is closed.
 
 ```typescript
 async function viewsBetween(from: number, to: number): Promise<number> {

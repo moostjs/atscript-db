@@ -355,8 +355,16 @@ export async function executeSyncTable(
           phase = "Column sync";
         }
         // FK changes on adapters without syncForeignKeys (SQLite) require table recreation
-        if (fkChangeRecreates(facts)) {
+        const fkSkipped = fkChangeRecreates(facts) && leavesRebuildOut(safe, diff);
+        if (fkSkipped) {
+          markSkipped(init, "foreign-keys");
+          deps.logger.warn?.(
+            `[schema-sync] Foreign-key change on "${name}" — skipped (safe mode): it rebuilds the table, which would drop ${quoteList(diff.removed.map((c) => c.name))}`,
+          );
+        }
+        if (fkChangeRecreates(facts) && !fkSkipped) {
           await recreateKeepingRenames(adapter, diff, init);
+          if (diff.removed.length > 0) init.columnsDropped = diff.removed.map((c) => c.name);
           if (diff.primaryKeyChanged) {
             // The recreated table already carries the new key.
             init.pkChange = { ...diff.primaryKeyChanged, rebuild: true };
@@ -365,7 +373,7 @@ export async function executeSyncTable(
           // Drop stale/changed FKs before column ops (MySQL/PG) to unblock
           // ALTERs. Parents run before children (topological order), so a
           // parent's key change is never blocked by a child later in the run.
-          if (hasFkChanges && fkDiff && adapter.dropForeignKeys) {
+          if (hasFkChanges && fkDiff && !fkSkipped && adapter.dropForeignKeys) {
             const keysToDrop = [
               ...fkDiff.removed.map((fk) => fkKey(fk.fields)),
               ...fkDiff.changed.map((fk) => fkKey(fkColumns(fk.desired).fields)),
@@ -458,8 +466,7 @@ export async function executeSyncTable(
       }
 
       if (safe) {
-        // What safe mode leaves out stays pending: the table's snapshot and
-        // the hash are withheld.
+        // What safe mode leaves out stays pending.
         if (optionDiff.changed.some(isSkippedBySafeMode)) {
           init.status = "alter";
           markSkipped(init, "table-options");
@@ -826,6 +833,14 @@ export function fkChangeRecreates(facts: TTableFacts): boolean {
 }
 
 /**
+ * Whether safe mode leaves a rebuild of the table out: the rebuilt table has
+ * the columns of the model only, so those of removed fields would be lost.
+ */
+function leavesRebuildOut(safe: boolean, diff: TColumnDiff | undefined): boolean {
+  return safe && !!diff && diff.removed.length > 0;
+}
+
+/**
  * Whether the run (without safe mode) recreates this existing table — an FK
  * change that does ({@link fkChangeRecreates}), a `'drop'` / `'recreate'` type change,
  * nullable / default DDL through `recreateTable`, or a key rebuild without
@@ -838,10 +853,13 @@ export function runRecreatesTable(facts: TTableFacts, safe = false): boolean {
   if (!adapter.recreateTable) {
     return false;
   }
+  const diff = facts.diff;
+  if (leavesRebuildOut(safe, diff)) {
+    return false;
+  }
   if (fkChangeRecreates(facts)) {
     return true;
   }
-  const diff = facts.diff;
   if (!diff) {
     return false;
   }
@@ -1052,12 +1070,14 @@ export function safeModeSkips(facts: TTableFacts): TSyncSkippedWork[] {
   if (facts.planEntry.status === "error") {
     return out;
   }
+  const keepsColumns = leavesRebuildOut(true, diff);
   if (fkChangeRecreates(facts)) {
-    return out;
+    if (!keepsColumns) return out;
+    out.push("foreign-keys");
   }
   const strategy =
     diff && diff.typeChanged.length > 0 ? typeChangeStrategy(readable, diff) : "modify";
-  if (strategy === "drop") {
+  if (strategy === "drop" || (strategy === "recreate" && keepsColumns)) {
     out.push("recreate");
   } else if (strategy === "recreate") {
     return out;
@@ -1331,18 +1351,18 @@ async function applyColumnDiff(
     if (strategy !== "none") {
       init.typeChanges = typeChanges;
     }
-    if (strategy === "drop") {
+    if (strategy === "drop" || (strategy === "recreate" && leavesRebuildOut(safe, diff))) {
       if (safe) {
-        // Safe mode never drops: the change stays pending, reported like a
-        // skipped key rebuild. `SchemaSync.execute()` withholds the table's
-        // snapshot and the hash so the next run without `safe` recreates.
+        // Safe mode drops neither the table nor a removed field's column: the
+        // change stays pending, reported like a skipped key rebuild, and the
+        // next run without `safe` recreates.
         markSkipped(init, "recreate");
         init.status = "alter";
         const cols = typeChanges
           .map((tc) => `${tc.column}: ${tc.fromType} → ${tc.toType}`)
           .join(", ");
         logger.warn?.(
-          `[schema-sync] Type change on "${name}" (${cols}) — drop-and-recreate skipped (safe mode)`,
+          `[schema-sync] Type change on "${name}" (${cols}) — ${strategy === "drop" ? "drop-and-recreate" : "recreate"} skipped (safe mode)`,
         );
       } else {
         await dropAndRecreate(adapter, init, name, ensureOpts);
@@ -1394,9 +1414,9 @@ async function applyColumnDiff(
       // change is pending and the snapshot and hash are withheld); a
       // recreated table already carries the change and keeps `alter`.
       if (safe && !init.recreated && needsDdlForNullableDefaults(adapter)) {
-        // Safe mode issued no DDL: the change stays pending (snapshot and
-        // hash withheld), reported exactly as `plan()` reports it. A
-        // schema-less adapter only updates the snapshot — nothing is pending.
+        // Safe mode issued no DDL: the change stays pending, reported exactly
+        // as `plan()` reports it. A schema-less adapter only updates the
+        // snapshot — nothing is pending.
         Object.assign(init, describeNullableDefaults(diff));
         markSkipped(init, "nullable-defaults");
         logger.warn?.(`[schema-sync] Nullable/default change on "${name}" — skipped (safe mode)`);
@@ -1498,14 +1518,9 @@ async function applyColumnDiff(
     }
   }
 
-  // Drop stale columns (unless the table was recreated, or errored). Safe mode
-  // leaves them pending: nothing else remembers a column the model lost.
-  if (
-    !init.recreated &&
-    init.status !== "error" &&
-    diff.removed.length > 0 &&
-    adapter.dropColumns
-  ) {
+  // Drop stale columns (unless errored). Safe mode leaves them pending: nothing
+  // else remembers a column the model lost.
+  if (init.status !== "error" && diff.removed.length > 0 && adapter.dropColumns) {
     const colNames = diff.removed.map((c) => c.name);
     init.status = "alter";
     if (safe) {
@@ -1513,10 +1528,13 @@ async function applyColumnDiff(
       markSkipped(init, "drop-columns");
       return;
     }
+    init.columnsDropped = colNames;
+    // A recreated table has the model's columns only — but documents were
+    // copied whole.
+    if (init.recreated && adapter.getExistingColumns) return;
     if (adapter.dropIndexesForColumns) {
       await adapter.dropIndexesForColumns(colNames);
     }
     await adapter.dropColumns(colNames);
-    init.columnsDropped = colNames;
   }
 }

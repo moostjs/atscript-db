@@ -187,7 +187,7 @@ describe("a change that needs a new collection", () => {
     const entry = await sync(to);
     expect(entry.errors).toEqual([
       expect.stringContaining(
-        `The ${what} "${field}" of time series "ts_sync" is missing in stored`,
+        `The ${what} "${field}" of time series "ts_sync" is missing or null in stored`,
       ),
     ]);
     expect(entry.errors[0]).toContain(`@db.column.renamed "${old}"`);
@@ -210,7 +210,9 @@ describe("a change that needs a new collection", () => {
     await table("TsBase").insertMany(rows);
     for (const model of ["TsNewKeyCopied", "TsAllRenamed"]) {
       const { errors } = await sync(model);
-      expect(errors).toEqual([expect.stringContaining("is missing in stored rows — run schema")]);
+      expect(errors).toEqual([
+        expect.stringContaining("is missing or null in stored rows — run schema"),
+      ]);
     }
     expect((await stored()).options.timeseries.metaField).toBe("sensorId");
     // As the message says
@@ -237,7 +239,7 @@ describe("a change that needs a new collection", () => {
     await table("TsDeviceAdded").insertOne({ ...rows[0], deviceId: 1 });
     expect((await sync("TsNewKeyCopied")).errors).toEqual([
       expect.stringMatching(
-        /key "deviceId" .* missing in stored rows — @db.column.renamed fills a field only in the sync/,
+        /key "deviceId" .* missing or null in stored rows — @db.column.renamed fills a field only in the sync/,
       ),
     ]);
     expect(await db.collection("ts_sync").countDocuments({ sensorId: { $exists: true } })).toBe(
@@ -255,7 +257,7 @@ describe("a change that needs a new collection", () => {
     const held = () => db.collection("ts_sync").countDocuments({ "source.site": "a" });
     await sync("TsObjectKey");
     await table("TsObjectKey").insertMany(rows.map((r) => ({ at: r.at, source, value: r.value })));
-    const refused = [expect.stringMatching(/key "source.place" .* missing in stored rows/)];
+    const refused = [expect.stringMatching(/key "source.place" .* missing or null in stored rows/)];
     expect((await sync("TsObjectKeyPart")).errors).toEqual(refused);
     // … also when it was optional first
     expect((await sync("TsObjectKeyBoth")).errors ?? []).toEqual([]);
@@ -265,6 +267,29 @@ describe("a change that needs a new collection", () => {
     await sync("TsObjectKey");
     expect((await sync("TsObjectKeyRenamed")).errors ?? []).toEqual([]);
     expect(await db.collection("ts_sync").countDocuments({ "origin.site": "a" })).toBe(N);
+  });
+
+  it("a key that some row stores as null is refused, unless that part of it can be null", async () => {
+    const nullIn = (key: string) => [
+      expect.stringMatching(
+        `key "${key}" .* missing or null in stored rows .*the rows that lack it`,
+      ),
+    ];
+    const raw = db.collection("ts_sync");
+    await seeded("TsBase");
+    expect((await sync("TsDeviceAdded")).errors ?? []).toEqual([]);
+    await raw.deleteMany({});
+    await raw.insertOne({ at: new Date(T0), sensorId: null, deviceId: null, device: 5 });
+    expect((await sync("TsNewKeyCopied")).errors).toEqual(nullIn("deviceId"));
+    // (a renamed field brings its null along)
+    expect((await sync("TsAllRenamed")).errors).toEqual(nullIn("device"));
+
+    await db.dropDatabase();
+    await sync("TsObjectKeyBoth");
+    await raw.insertOne({ at: new Date(T0), source: { site: "a", place: null, device: 1 } });
+    expect((await sync("TsObjectKeyPart")).errors).toEqual(nullIn("source.place"));
+    expect((await sync("TsObjectKeyNull")).errors ?? []).toEqual([]);
+    expect(await raw.countDocuments()).toBe(1);
   });
 
   it("takes no option along that safe mode leaves out", async () => {
@@ -542,8 +567,7 @@ describe("a recreate that stopped halfway", () => {
       (await new SchemaSync(newSpace()).run([fx.TsExpires], { safe })).status;
     const expiry = async () => (await stored()).options.expireAfterSeconds;
     expect([await run(true), await expiry()]).toEqual(["synced", undefined]);
-    // (the hash of this model is stored since before the recreate)
-    expect([await run(true), await expiry()]).toEqual(["synced", undefined]);
+    expect([await run(true), await expiry()]).toEqual(["up-to-date", undefined]);
     expect(await run(false)).toBe("synced");
     expect(await expiry()).toBeDefined();
     expect(await run(false)).toBe("up-to-date");
@@ -565,7 +589,7 @@ describe("a recreate that stopped halfway", () => {
     const rename = [{ $set: { device: "$sensorId" } }, { $unset: "sensorId" }];
     await stopped("TsBase", rename, { ...series, metaField: "device" });
     expect((await sync("TsBase", { force: true })).errors).toEqual([
-      `The key "sensorId" of time series "ts_sync" is missing in the rows of "ts_sync__recreate", left of a recreate that did not finish — run schema sync with the model of that recreate`,
+      `The key "sensorId" of time series "ts_sync" is missing or null in the rows of "ts_sync__recreate", left of a recreate that did not finish — run schema sync with the model of that recreate`,
     ]);
     expect(await stored()).toBeUndefined();
     expect(await db.collection("ts_sync__recreate").countDocuments()).toBe(N);
@@ -690,8 +714,8 @@ describe("a removed field in safe mode", () => {
     async (from, to) => {
       await seeded(from);
       const left = () => db.collection("ts_sync").countDocuments({ channel: { $exists: true } });
-      for (let boot = 0; boot < 2; boot++) {
-        const safe = await sync(to, { safe: true });
+      for (const force of [false, true]) {
+        const safe = await sync(to, { safe: true, force });
         expect([safe.skipped, safe.columnsToDrop, safe.destructive]).toEqual([
           ["drop-columns"],
           ["channel"],

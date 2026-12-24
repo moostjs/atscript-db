@@ -65,7 +65,7 @@ describe("[sqlite] safe mode: a retype under a kept removed table's foreign key"
     expect(driver.all(`SELECT * FROM "rr_children"`)).toEqual([{ id: 1, parentCode: "7" }]);
     expect(driver.all(`PRAGMA foreign_key_list("rr_children")`)).toHaveLength(1);
 
-    // pending → the hash was withheld: the next run without safe applies it
+    // pending: the next run without safe applies it
     const next = await sync.run([fx.RrParentV2]);
     expect(next.status).toBe("synced");
     expect(next.entries.map((e) => [e.name, e.status])).toEqual([

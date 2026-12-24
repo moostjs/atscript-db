@@ -2301,12 +2301,14 @@ export class MongoAdapter extends BaseDbAdapter {
   override rowLosingOptions(changed: TTableOptionDiff["changed"]): ReadonlyMap<string, string> {
     return this._series ? rowLosingSeriesOptions(this._series, changed) : new Map();
   }
-  override async isTableDrifted(): Promise<boolean> {
-    return isSeriesDrifted(this.seriesHost);
+  override async isTableDrifted(safe: boolean): Promise<boolean> {
+    return isSeriesDrifted(this.seriesHost, safe);
   }
   override async syncRefusals(changes: TSyncChanges): Promise<string[]> {
     const { columnDescriptors, flatMap } = this._table;
-    return seriesSyncRefusals(this.seriesHost, changes, columnDescriptors, (path) =>
+    const meta = this._table.getMetadata();
+    const required = columnDescriptors.filter((c) => !meta.isNullable(c.path));
+    return seriesSyncRefusals(this.seriesHost, changes, required, (path) =>
       pathCrossesArray(flatMap, path),
     );
   }
