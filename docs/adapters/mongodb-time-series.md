@@ -95,7 +95,7 @@ The guard of a series runs before the insert and **outside any transaction**: wh
 
 [Schema sync](/sync/) creates the collection with its options. In a process that never ran sync, the first write creates it. If an ordinary collection, or a series over another time or key, already has the name, reads and writes fail and tell you to run schema sync. A missing collection reads as empty. A process looks only until it has found the series: stop it before you drop the collection by hand.
 
-Schema sync looks at the collection of a series on every run, also when the model has not changed: a missing one is created, and for another one the error says what to do.
+Schema sync looks at the collection of a series on every run, also when the model has not changed: a missing one is created, a recreate that stopped is finished, and for another collection the error says what to do.
 
 Schema sync changes a series like this:
 
@@ -105,9 +105,9 @@ Schema sync changes a series like this:
 | A new field without a default                                                                                                      | Nothing to do; declare it optional, as old rows never get a value        |
 | A finer step, another time or key, an ordinary table that becomes a series, a renamed or removed field, a new field with a default | Needs a new collection: an error, unless the table has `@db.sync.method` |
 | Renaming the table, a series that becomes an ordinary table                                                                        | Always an error. Declare a new table and copy the rows                   |
-| A new field as the time or the key                                                                                                 | Always an error: no stored row has it. See below                         |
+| A time or a key that some stored row does not have                                                                                 | Always an error. See below                                               |
 
-If the time or the key only has a new name, declare it with `@db.column.renamed`: then the rows keep their values.
+The time and the key must be in every stored row, and so must the required fields of an object key. If the time or the key only has a new name, declare it with `@db.column.renamed` in the sync that adds the new name: then the rows keep their values. The annotation renames a field of the row, not a field inside an object.
 
 A shorter or a new `expireAfter` makes MongoDB delete the rows that are too old, starting within a minute. The plan and the run warn with the number of days, and [safe mode](/sync/#safe-mode) leaves the change out.
 
@@ -119,7 +119,7 @@ Stop all processes that use the table before such a sync, and start them again a
 
 #### A run that was interrupted {#interrupted-recreate}
 
-Run schema sync again, with the same model: an older one does not undo what the copy changed in the rows. If only `<name>__recreate` is left, the run finishes the work. If both collections exist, the plan and the run report an error and change nothing, because only you can tell whether rows were written in between:
+Run schema sync again, with the same model: an older one does not undo what the copy changed in the rows, and is refused when the rows have its time or key under a new name. If only `<name>__recreate` is left, the run finishes the work, and the plan lists it. The expiry is then set like a new one: with a warning, and not in safe mode. If both collections exist, the plan and the run report an error and change nothing, because only you can tell whether rows were written in between:
 
 | The error says                            | What to do                                                                                                                                                                                        |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -152,6 +152,8 @@ export interface ClosedDay {
     day: number.timestamp
 }
 ```
+
+Close a day only when nothing writes to it any more: a row that is written while or after the day is closed is deleted without being copied.
 
 Close one day like this:
 
