@@ -334,11 +334,12 @@ export async function applySeriesOptions(
  * Why schema sync leaves the live collection alone. MongoDB cannot change the
  * stored rows of a series, nor its time, key or finer steps: each of those
  * copies every row into a new collection, which `@db.sync.method` allows.
+ * `required`: the fields that cannot hold null.
  */
 export async function seriesSyncRefusals(
   host: TSeriesHost,
   changes: TSyncChanges,
-  columns: readonly TDbFieldMeta[],
+  required: readonly TDbFieldMeta[],
   crossesArray: (path: string) => boolean,
 ): Promise<string[]> {
   const { diff, options, renamedFrom, syncMethod, safe } = changes;
@@ -364,7 +365,7 @@ export async function seriesSyncRefusals(
     if (leftover) return [leftover];
   }
   const changed = options?.changed ?? [];
-  const missing = live && (await missingInRows(host, live, changes, columns));
+  const missing = live && (await missingInRows(host, live, changes, required));
   if (missing) return [missing];
   const copies = isSeries
     ? [
@@ -412,7 +413,7 @@ export async function seriesSyncRefusals(
 }
 
 /**
- * The time and the key are in every stored row, or a declared rename puts them
+ * The time and the key have a value in every stored row, or a declared rename puts them
  * there — a recreate would leave them empty otherwise, and lose the old ones.
  * So are the required fields of an object key. Only the rows can tell: a field
  * that an earlier sync added is missing in the rows of before. They are asked
@@ -422,7 +423,7 @@ async function missingInRows(
   { db, tableName, series }: TSeriesHost,
   live: TLiveCollection,
   { diff, options, renamedFrom }: TSyncChanges,
-  columns: readonly TDbFieldMeta[],
+  required: readonly TDbFieldMeta[],
 ): Promise<string | undefined> {
   const { time, key } = series!;
   const { timeField, metaField } = live.options?.timeseries ?? {};
@@ -432,25 +433,23 @@ async function missingInRows(
     ...[...(diff?.renamed ?? []), ...(diff?.nullableChanged ?? [])].map((c) => c.field),
   ];
   const keyChanges = key !== metaField || changedFields.some((f) => inKey(f.physicalName));
-  const optional = columns.filter((f) => f.optional).map((f) => `${f.physicalName}.`);
-  const required = columns.filter(
-    ({ physicalName: name, optional: isOptional }) =>
-      (name === time && time !== timeField) ||
-      (keyChanges && inKey(name) && !isOptional && !optional.some((o) => name.startsWith(o))),
-  );
   for (const { physicalName: name } of required) {
+    if (!(name === time ? time !== timeField : keyChanges && inKey(name))) continue;
     const rename = diff?.renamed.find(
       ({ field: { physicalName: to } }) => name === to || name.startsWith(`${to}.`),
     );
     const oldName = rename && rename.oldName + name.slice(rename.field.physicalName.length);
-    const absent = [name, ...(oldName ? [oldName] : [])].map((n) => ({ [n]: { $exists: false } }));
-    if (!(await db.collection(live.name).findOne({ $and: absent }))) continue;
+    // (`null` matches a missing field too; a stored null moves with a rename)
+    const lacking = oldName
+      ? { $or: [{ [oldName]: { $type: "null" } }, { [oldName]: { $exists: false }, [name]: null }] }
+      : { [name]: null };
+    if (!(await db.collection(live.name).findOne(lacking))) continue;
 
     const what = name === time ? "time" : "key";
     const isCopy = live.name !== (renamedFrom ?? tableName);
     const isNew = diff?.added.some((f) => f.physicalName === name);
     const old = options?.changed.find((c) => c.key === `timeseries.${what}`)?.oldValue;
-    const byHand = "move the rows, or drop the collection, by hand";
+    const byHand = "move the rows that lack it, or drop the collection, by hand";
     const declare = `declare @db.column.renamed "${old || "<old name>"}" on it if it is that field under a new name; otherwise ${byHand}`;
     const advice = () => {
       if (oldName) return `so is "${oldName}", its old name: ${byHand}`;
@@ -468,7 +467,7 @@ async function missingInRows(
     const where = isCopy
       ? `the rows of "${live.name}", left of a recreate that did not finish`
       : "stored rows";
-    return `The ${what} "${name}" of time series "${tableName}" is missing in ${where} — ${advice()}`;
+    return `The ${what} "${name}" of time series "${tableName}" is missing or null in ${where} — ${advice()}`;
   }
   return undefined;
 }

@@ -2269,7 +2269,9 @@ export class MongoAdapter extends BaseDbAdapter {
   }
   override async syncRefusals(changes: TSyncChanges): Promise<string[]> {
     const { columnDescriptors, flatMap } = this._table;
-    return seriesSyncRefusals(this.seriesHost, changes, columnDescriptors, (path) =>
+    const meta = this._table.getMetadata();
+    const required = columnDescriptors.filter((c) => !meta.isNullable(c.path));
+    return seriesSyncRefusals(this.seriesHost, changes, required, (path) =>
       pathCrossesArray(flatMap, path),
     );
   }

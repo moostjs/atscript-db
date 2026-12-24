@@ -107,7 +107,7 @@ Schema sync changes a series like this:
 | Renaming the table, a series that becomes an ordinary table                                                                        | Always an error. Declare a new table and copy the rows                   |
 | A time or a key that some stored row does not have                                                                                 | Always an error. See below                                               |
 
-The time and the key must be in every stored row, and so must the required fields of an object key. If the time or the key only has a new name, declare it with `@db.column.renamed` in the sync that adds the new name: then the rows keep their values. The annotation renames a field of the row, not a field inside an object.
+The time and the key must have a value in every stored row, not `null`, and so must the required fields of an object key. If the time or the key only has a new name, declare it with `@db.column.renamed` in the sync that adds the new name: then the rows keep their values. The annotation renames a field of the row, not a field inside an object.
 
 A shorter or a new `expireAfter` makes MongoDB delete the rows that are too old, starting within a minute. The plan and the run warn with the number of days, and [safe mode](/sync/#safe-mode) leaves the change out.
 
