@@ -24,7 +24,7 @@ const PLACE = ["PostgreSQL + PostGIS", "MySQL", "SQLite", "MongoDB"];
     <div class="inner">
       <SectionHead
         title="Search by word, meaning or distance."
-        line="Mark a field in the model, and your database can search it: for words, for a similar meaning, or for what is nearby."
+        line="Mark a field in the model and search it by word, by meaning or by distance. Each card names the databases that can do it."
         more="/search/"
         about="search"
       />

@@ -36,6 +36,7 @@ const STEPS = ["BEGIN", "customers", "orders", "products", "items", "COMMIT"];
       <ol>
         <li v-for="step in STEPS" :key="step" :class="step">{{ step }}</li>
       </ol>
+      <p class="caption note">MongoDB needs a replica set for transactions.</p>
     </div>
   </section>
 </template>
@@ -150,6 +151,9 @@ const STEPS = ["BEGIN", "customers", "orders", "products", "items", "COMMIT"];
   margin: 36px 0 0;
   color: var(--vp-c-text-2);
   font-size: 15px;
+}
+.caption.note {
+  margin-top: 14px;
 }
 ol {
   display: flex;

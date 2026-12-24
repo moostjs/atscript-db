@@ -15,7 +15,7 @@ const ROWS = [
     <div class="inner">
       <SectionHead
         title="No migration files to write."
-        line="One command compares your model with the database and changes the tables. A renamed column keeps its data, and safe mode never drops a column."
+        line="One command compares your model with the database and changes the tables. Mark a renamed column and it keeps its data. Safe mode never drops a column."
         more="/sync/"
         about="schema sync"
       />
