@@ -1990,6 +1990,8 @@ export class AtscriptDbReadable<
     kinds: ReadonlyMap<string, TAliasKind>,
     aliases: ReadonlySet<string>,
   ): Record<string, unknown>[] {
+    // The count of the groups is no row of the table.
+    if (controls.$count) return rows;
     if (aliases.size === 0) return this._fromRead(rows, controls, kinds);
     const kept = rows.map((row) => {
       const values: Array<[string, unknown]> = [];

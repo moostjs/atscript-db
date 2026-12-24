@@ -125,6 +125,17 @@ describe("MongoDB: derived columns", () => {
       { customerId: "c1", total: 17 },
       { customerId: "c2", total: 5 },
     ]);
+    // The count of the groups is no row of the table: no derived field in it.
+    const counted = await table.aggregate({
+      filter: {},
+      controls: { $groupBy: ["customerId"], $select: ["customerId"], $count: true },
+    } as never);
+    expect(counted).toEqual([{ count: 2 }]);
+    const countedAll = await table.aggregate({
+      filter: {},
+      controls: { $select: [{ $fn: "sum", $field: "amount", $as: "total" }], $count: true },
+    } as never);
+    expect(countedAll).toEqual([{ count: 1 }]);
     // The raw controls the mapper receives may carry the single-string
     // `$groupBy` form the path guard accepts — it fills the derived field
     // too (regression: the string branch used to be skipped)

@@ -73,11 +73,13 @@ import type { TableMetadata } from "../table/table-metadata";
  * what {@link FieldMappingStrategy.reconstructFromRead} needs to fill
  * `@db.column.derived` fields on document adapters and to prune the source
  * paths the caller did not ask for. `$select` is the uniqu shape (array,
- * inclusion or exclusion object); `$groupBy` the grouped query's dimensions.
+ * inclusion or exclusion object); `$groupBy` the grouped query's dimensions;
+ * with `$count` the answer is a number, no rows.
  */
 export interface TReadControls {
   $select?: unknown;
   $groupBy?: unknown;
+  $count?: unknown;
 }
 
 /**
