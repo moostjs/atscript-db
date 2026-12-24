@@ -69,19 +69,21 @@ afterAll(async () => {
   if (server) await server.stop();
 });
 
-const on = (space: DbSpace, type = "IoReading") => space.getTable(fx[type]) as any;
+const on = (space: DbSpace, type = "IoReading") => space.get(fx[type]) as any;
 
 function holdsDate(value: unknown): boolean {
   if (value instanceof Date) return true;
   return value !== null && typeof value === "object" && Object.values(value).some(holdsDate);
 }
 
-/** A read's answer without the `_id` that MongoDB rows carry. */
+/** A read's answer without the `_id` of ordinary MongoDB rows; one of the series (it has a time) has none. */
 function withoutId(value: any): any {
   if (Array.isArray(value)) return value.map(withoutId);
   if (value === null || typeof value !== "object" || value instanceof Date) return value;
   return Object.fromEntries(
-    Object.entries(value).flatMap(([k, v]) => (k === "_id" ? [] : [[k, withoutId(v)]])),
+    Object.entries(value).flatMap(([k, v]) =>
+      k === "_id" && !("at" in value) ? [] : [[k, withoutId(v)]],
+    ),
   );
 }
 
@@ -119,6 +121,39 @@ describe("rows", () => {
       });
       return [count, ...data];
     });
+  });
+
+  it("have no _id, whichever way they are read, and go into another series as they are", async () => {
+    const t = on(mongo);
+    const place = { $sort: { at: 1 }, $nulls: { at: "last" } };
+    const related = { filter: { sensor: { $some: { id: 1 } } } };
+    const read: any[][] = [
+      await t.findMany({ filter: {}, controls: {} }),
+      await t.findMany({ filter: {}, controls: { $select: ["value"] } }),
+      await t.findMany({ filter: {}, controls: { $select: { value: 0 } } }),
+      await t.findMany({ filter: {}, controls: place }),
+      await t.findMany({ ...related, controls: {} }),
+      [await t.findOne({ filter: {}, controls: {} })],
+      (await t.findManyWithCount({ filter: {}, controls: {} })).data,
+      (await t.findManyWithCount({ ...related, controls: { $limit: 3 } })).data,
+    ];
+    for (const $with of [
+      [{ name: "readings" }],
+      [{ name: "readings", controls: { $select: ["value"] } }],
+    ]) {
+      const [sensor] = await on(mongo, "IoSensor").findMany({ filter: {}, controls: { $with } });
+      read.push(sensor.readings);
+    }
+    for (const [i, found] of read.entries()) {
+      expect(found.length, `read ${i}`).toBeGreaterThan(0);
+      for (const r of found) expect(r, `read ${i}`).not.toHaveProperty("_id");
+    }
+    const copy = new DbSpace(() => new MongoAdapter(client.db("ts_reads_copy"), client));
+    await (copy.getTable(fx.IoSensor) as any).insertMany(
+      [1, 2, 3].map((id) => ({ id, name: "s" })),
+    );
+    await on(copy).insertMany(read[0]);
+    expect(await on(copy).count({ filter: {}, controls: {} })).toBe(rows.length);
   });
 
   it("reads the series through a relation, and the other way round", async () => {

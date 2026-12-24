@@ -73,7 +73,7 @@ import type {
 import { ObjectId } from "mongodb";
 import type { AggregateFn, BucketUnit } from "@uniqu/core";
 import type { TViewCapability } from "@atscript/db";
-import { dedupeProjection } from "./projection-dedupe";
+import { readProjection } from "./projection-dedupe";
 import { withSafeNames } from "./mongo-agg-names";
 import { exactLiteral, exactToStorage, isBsonNumber } from "./mongo-exact";
 import { hasNullsPlacement, sortStages } from "./mongo-sort";
@@ -1481,7 +1481,12 @@ export class MongoAdapter extends BaseDbAdapter {
     }
     const pipeline: Document[] = [
       ...mongoFilterStages(query.filter, this._predicateFilterOpts),
-      { $facet: { data: pageStages(query.controls), meta: [{ $count: "count" }] } },
+      {
+        $facet: {
+          data: pageStages(query.controls, this._series !== undefined),
+          meta: [{ $count: "count" }],
+        },
+      },
     ];
 
     const pruned = this._viewRead(query, "rows", pipeline);
@@ -2427,7 +2432,7 @@ export class MongoAdapter extends BaseDbAdapter {
     const controls = limit ? { ...query.controls, $limit: limit } : query.controls;
     const pruned = this._viewRead(query, "rows", () => [
       ...mongoFilterStages(query.filter, this._predicateFilterOpts),
-      ...pageStages(controls),
+      ...pageStages(controls, this._series !== undefined),
     ]);
     return (
       pruned &&
@@ -2451,7 +2456,7 @@ export class MongoAdapter extends BaseDbAdapter {
     const controls = limit ? { ...query.controls, $limit: limit } : query.controls;
     const pipeline = [
       ...mongoFilterStages(query.filter, this._predicateFilterOpts),
-      ...pageStages(controls),
+      ...pageStages(controls, this._series !== undefined),
     ];
     this._log(`aggregate (${label})`, pipeline);
     const opts = {
@@ -2464,6 +2469,8 @@ export class MongoAdapter extends BaseDbAdapter {
 
   private _buildFindOptions(controls?: DbQuery["controls"]) {
     const opts: Record<string, any> = {};
+    const projection = readProjection(controls, this._series !== undefined);
+    if (projection) opts.projection = projection;
     if (!controls) {
       return opts;
     }
@@ -2476,10 +2483,6 @@ export class MongoAdapter extends BaseDbAdapter {
     }
     if (controls.$skip) {
       opts.skip = controls.$skip;
-    }
-    if (controls.$select) {
-      const projection = controls.$select.asProjection;
-      if (projection) opts.projection = dedupeProjection(projection);
     }
     return opts;
   }
@@ -2652,9 +2655,11 @@ function placedSortOptions(controls: DbQuery["controls"]): AggregateOptions | un
  * `$nulls` placement adds its flags before the `$sort` and drops them after
  * `$limit` — see {@link sortStages}).
  */
-function pageStages(controls: DbQuery["controls"]): Document[] {
+function pageStages(controls: DbQuery["controls"], series: boolean): Document[] {
+  const projection = readProjection(controls, series);
+  const project = projection ? [{ $project: projection }] : [];
   if (!controls) {
-    return [];
+    return project;
   }
   const { stages, cleanup } = sortStages(controls);
   if (controls.$skip) {
@@ -2664,11 +2669,7 @@ function pageStages(controls: DbQuery["controls"]): Document[] {
     stages.push(limitStage(controls.$limit));
   }
   if (cleanup) stages.push(cleanup);
-  if (controls.$select) {
-    const projection = controls.$select.asProjection;
-    if (projection) stages.push({ $project: dedupeProjection(projection) });
-  }
-  return stages;
+  return [...stages, ...project];
 }
 
 /**
