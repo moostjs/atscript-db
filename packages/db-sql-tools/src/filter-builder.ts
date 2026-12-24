@@ -107,25 +107,17 @@ export function createFilterVisitor(
         case "$lte": {
           return { sql: `${col} <= ${placeholder(field, v)}`, params: [v] };
         }
-        case "$in": {
-          const arr = (value as unknown[]).map((x) => dialect.toParam(x));
-          if (arr.length === 0) {
-            return EMPTY_OR;
-          }
-          const list = dialect.inList?.(col, arr, false);
-          if (list) return list;
-          const placeholders = arr.map((x) => placeholder(field, x)).join(", ");
-          return { sql: `${col} IN (${placeholders})`, params: arr };
-        }
+        case "$in":
         case "$nin": {
+          const negated = op === "$nin";
           const arr = (value as unknown[]).map((x) => dialect.toParam(x));
           if (arr.length === 0) {
-            return EMPTY_AND;
+            return negated ? EMPTY_AND : EMPTY_OR;
           }
-          const list = dialect.inList?.(col, arr, true);
+          const list = dialect.inList?.(col, arr, negated);
           if (list) return list;
           const placeholders = arr.map((x) => placeholder(field, x)).join(", ");
-          return { sql: `${col} NOT IN (${placeholders})`, params: arr };
+          return { sql: `${col} ${negated ? "NOT IN" : "IN"} (${placeholders})`, params: arr };
         }
         case "$exists": {
           return value

@@ -96,9 +96,7 @@ export function buildGeoSearchSelect(
   }
 
   sql += ` ORDER BY ${order.map((key) => `${key} ASC`).join(", ")}`;
-  const page = pagingSql(dialect, controls.$limit, controls.$skip, true);
-  sql += page.sql;
-  params.push(...page.params);
+  sql += pagingSql(dialect, controls.$limit, controls.$skip, true, params);
 
   return finalizeParams(dialect, { sql, params });
 }

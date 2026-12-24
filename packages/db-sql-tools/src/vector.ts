@@ -157,10 +157,11 @@ export function buildVectorSearchSelect(
     ? `${buildProjection(dialect, opts.select, SOURCE_ALIAS)}, ${v}.${dialect.quoteIdentifier(VECTOR_DISTANCE_ALIAS)}`
     : "*";
   const where = outerWhere(dialect, opts.maxDistance, opts.residual);
-  const page = pagingSql(dialect, opts.limit, opts.skip || undefined, true);
+  const params = [...source.params, ...where.params];
+  const page = pagingSql(dialect, opts.limit, opts.skip || undefined, true, params);
   return finalizeParams(dialect, {
-    sql: `SELECT ${cols} FROM (${source.sql}) AS ${v}${where.sql} ORDER BY ${dialect.quoteIdentifier(VECTOR_DISTANCE_ALIAS)} ASC${page.sql}`,
-    params: [...source.params, ...where.params, ...page.params],
+    sql: `SELECT ${cols} FROM (${source.sql}) AS ${v}${where.sql} ORDER BY ${dialect.quoteIdentifier(VECTOR_DISTANCE_ALIAS)} ASC${page}`,
+    params,
   });
 }
 

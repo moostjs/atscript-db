@@ -57,7 +57,6 @@ export const tsql: SqlDialect = {
     if (lock.wait === "skipLocked") hints.push("READPAST");
     return ` WITH (${hints.join(", ")})`;
   },
-  nullTestKey: (expr) => `CASE WHEN ${expr} IS NULL THEN 1 ELSE 0 END`,
   predicateValue: (predicate) => `CASE WHEN ${predicate} THEN 1 ELSE 0 END`,
   truthy: (column) => `${column} = 1`,
   countDistinctColumns(columns, when) {

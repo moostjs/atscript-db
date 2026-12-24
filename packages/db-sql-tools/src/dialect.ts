@@ -257,10 +257,10 @@ export interface SqlDialect {
    */
   conditionalAggregate?: "filter" | "case";
   /**
-   * The condition column of a conditional aggregate as a value of the row
-   * source, over the rendered predicate `predicate`, for an engine without
-   * boolean values (T-SQL: `CASE WHEN <predicate> THEN 1 ELSE 0 END`).
-   * Omitted: `(<predicate>)`. Pairs with {@link truthy}.
+   * A rendered predicate as a value, for an engine without boolean values
+   * (T-SQL: `CASE WHEN <predicate> THEN 1 ELSE 0 END`): the condition column
+   * of a conditional aggregate, and the leading NULL-ness key of
+   * {@link nullsOrderSql}. Omitted: `(<predicate>)`. Pairs with {@link truthy}.
    */
   predicateValue?(predicate: string): string;
   /**
@@ -310,13 +310,6 @@ export interface SqlDialect {
    * `(<expr> IS NULL)` key ({@link nullsOrderSql}).
    */
   nullsPlacementSyntax?: boolean;
-  /**
-   * The leading NULL-ness key {@link nullsOrderSql} renders over `expr` when
-   * the engine has no NULL placement syntax, for an engine without boolean
-   * values (T-SQL: `CASE WHEN <expr> IS NULL THEN 1 ELSE 0 END`). Omitted:
-   * `(<expr> IS NULL)`.
-   */
-  nullTestKey?(expr: string): string;
   /** e.g. 'CREATE VIEW IF NOT EXISTS' or 'CREATE OR REPLACE VIEW' */
   createViewPrefix: string;
   /**
@@ -495,21 +488,26 @@ function isIdentChar(c: number): boolean {
 }
 
 /**
- * The row paging of a read ({@link SqlDialect.paging}): `""` when neither
- * `limit` nor `skip` is set, else the dialect's own, else ` LIMIT ?` and
- * ` OFFSET ?` (` LIMIT <unlimitedLimit> OFFSET ?` for a skip alone).
- * `ordered`: whether the read rendered an ORDER BY.
+ * The row paging of a read ({@link SqlDialect.paging}), its params pushed
+ * onto the read's `params`: `""` when neither `limit` nor `skip` is set, else
+ * the dialect's own, else ` LIMIT ?` and ` OFFSET ?`
+ * (` LIMIT <unlimitedLimit> OFFSET ?` for a skip alone). `ordered`: whether
+ * the read rendered an ORDER BY.
  */
 export function pagingSql(
   dialect: SqlDialect,
   limit: number | undefined,
   skip: number | undefined,
   ordered: boolean,
-): TSqlFragment {
-  if (limit === undefined && skip === undefined) return { sql: "", params: [] };
-  if (dialect.paging) return dialect.paging(limit, skip, ordered);
+  params: unknown[],
+): string {
+  if (limit === undefined && skip === undefined) return "";
+  if (dialect.paging) {
+    const page = dialect.paging(limit, skip, ordered);
+    params.push(...page.params);
+    return page.sql;
+  }
   let sql = "";
-  const params: unknown[] = [];
   if (limit !== undefined) {
     sql += " LIMIT ?";
     params.push(limit);
@@ -519,7 +517,7 @@ export function pagingSql(
     sql += " OFFSET ?";
     params.push(skip);
   }
-  return { sql, params };
+  return sql;
 }
 
 /**
@@ -577,7 +575,7 @@ export function nullsPlacementOf(
  *   {@link SqlDialect.nullsPlacementSyntax} (or `nullsSortLargest`);
  * - else (MySQL) a leading NULL-ness key: `(<expr> IS NULL) DESC, <expr> DIR`
  *   for `first`, `(<expr> IS NULL) ASC, <expr> DIR` for `last`
- *   ({@link SqlDialect.nullTestKey} renders the NULL-ness key when set).
+ *   ({@link SqlDialect.predicateValue} renders the NULL-ness key when set).
  *
  * May render two comma-separated keys — only valid inside an `ORDER BY` list.
  * `nullTest` renders the `IS NULL` operand when it must differ from `expr`
@@ -600,7 +598,9 @@ export function nullsOrderSql(
     return `${key} NULLS ${nulls === "first" ? "FIRST" : "LAST"}`;
   }
   const tested = nullTest ? nullTest() : expr;
-  const nullKey = dialect.nullTestKey ? dialect.nullTestKey(tested) : `(${tested} IS NULL)`;
+  const nullKey = dialect.predicateValue
+    ? dialect.predicateValue(`${tested} IS NULL`)
+    : `(${tested} IS NULL)`;
   return `${nullKey} ${nulls === "first" ? "DESC" : "ASC"}, ${key}`;
 }
 

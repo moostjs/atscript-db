@@ -8,14 +8,14 @@ import { tsql } from "./tsql-dialect";
 
 /**
  * NULL placement on a dialect without NULLS FIRST / LAST and without boolean
- * values: `nullTestKey` renders the leading NULL-ness key, and a grouped
+ * values: `predicateValue` renders the leading NULL-ness key, and a grouped
  * ORDER BY tests a calendar bucket's expression (T-SQL resolves no SELECT
  * alias inside an expression).
  */
 
 const where: TSqlFragment = { sql: "1=1", params: [] };
 
-describe("nullTestKey", () => {
+describe("NULL-ness key via predicateValue", () => {
   it("renders the NULL-ness key only where the native placement differs", () => {
     expect(nullsOrderSql(tsql, '"x"', false, "first")).toBe('"x" ASC');
     expect(nullsOrderSql(tsql, '"x"', false, "last")).toBe(
@@ -82,7 +82,7 @@ describe("grouped ORDER BY NULL-ness keys", () => {
 
   it("MySQL-style (bucketAliasInHaving) keeps testing the bucket alias", () => {
     const r = buildAggregateSelect(
-      { ...bucketDialect, nullTestKey: undefined, bucketAliasInHaving: true },
+      { ...bucketDialect, predicateValue: undefined, bucketAliasInHaving: true },
       "t",
       where,
       controls({ $sort: { d: 1 }, $nulls: { d: "last" } } as never),

@@ -149,18 +149,18 @@ export function insertManyColumns(rows: readonly Record<string, unknown>[]): str
 /**
  * Splits `rows` into batches that stay under the driver's bind-parameter limit
  * (PostgreSQL ~65535, MySQL packet size): `maxParams` (default 60000) divided
- * by the column count, and at most `maxRows` rows when given (SQL Server
- * takes 1000 rows per VALUES list). Returns the shared column union and the
- * batches.
+ * by the column count, and at most `maxRows` rows (default: no cap; SQL
+ * Server takes 1000 rows per VALUES list). Returns the shared column union
+ * and the batches.
  */
 export function chunkInsertRows(
   rows: readonly Record<string, unknown>[],
   maxParams = 60000,
-  maxRows?: number,
+  maxRows = Infinity,
 ): { columns: string[]; batches: Record<string, unknown>[][] } {
   const columns = insertManyColumns(rows);
-  let size = columns.length > 0 ? Math.max(1, Math.floor(maxParams / columns.length)) : rows.length;
-  if (maxRows !== undefined) size = Math.max(1, Math.min(size, maxRows));
+  const byParams = columns.length > 0 ? Math.floor(maxParams / columns.length) : rows.length;
+  const size = Math.max(1, Math.min(byParams, maxRows));
   const batches: Record<string, unknown>[][] = [];
   for (let offset = 0; offset < rows.length; offset += size) {
     batches.push(rows.slice(offset, offset + size));
@@ -236,15 +236,13 @@ export function buildSelect(
     params.push(...defaultOrder.params);
   }
 
-  const ordered = !!(orderBy || defaultOrder?.sql);
-  const page = pagingSql(
+  sql += pagingSql(
     dialect,
     controls?.$limit as number | undefined,
     controls?.$skip as number | undefined,
-    ordered,
+    !!(orderBy || defaultOrder?.sql),
+    params,
   );
-  sql += page.sql;
-  params.push(...page.params);
 
   if (lock && lockHint === undefined) sql += readLockSql(lock);
 

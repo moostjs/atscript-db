@@ -1,4 +1,10 @@
-import type { AtscriptQueryFieldRef, TViewColumnMapping, TViewJoin, TViewPlan } from "@atscript/db";
+import type {
+  AtscriptQueryFieldRef,
+  AtscriptQueryNode,
+  TViewColumnMapping,
+  TViewJoin,
+  TViewPlan,
+} from "@atscript/db";
 import type { TDbAggregateFn } from "@atscript/db/agg";
 
 import type { SqlDialect } from "./dialect";
@@ -6,6 +12,15 @@ import { havingGroupRef, orderKeySql } from "./dialect";
 import { queryNodeToSql } from "./common";
 import { renderAggCall } from "./agg";
 import { renderArith, type TArithFailure } from "./arith";
+
+/** {@link queryNodeToSql} with the dialect's string and boolean literals. */
+function predicateSql(
+  dialect: SqlDialect,
+  node: AtscriptQueryNode,
+  resolveFieldRef: (ref: AtscriptQueryFieldRef) => string,
+): string {
+  return queryNodeToSql(node, resolveFieldRef, dialect.stringLiteral, dialect.booleanLiteral);
+}
 
 /**
  * The SQL expression a view column reads: `"table"."column"` — the physical
@@ -60,12 +75,7 @@ export function viewAggExpr(
   if (!c.aggFilter) {
     return renderAggCall(c.aggFn, src, c.viewColumn);
   }
-  const predicate = queryNodeToSql(
-    c.aggFilter,
-    resolveFieldRef,
-    dialect.stringLiteral,
-    dialect.booleanLiteral,
-  );
+  const predicate = predicateSql(dialect, c.aggFilter, resolveFieldRef);
   const call = renderAggCall(
     c.aggFn,
     `CASE WHEN ${predicate} THEN ${star ? "1" : src} END`,
@@ -229,12 +239,7 @@ export function buildViewSelect(
 
   // JOINs — declaration order; a later join may reference an earlier one
   for (const join of plan.joins) {
-    const condition = queryNodeToSql(
-      join.condition,
-      resolveFieldRef,
-      dialect.stringLiteral,
-      dialect.booleanLiteral,
-    );
+    const condition = predicateSql(dialect, join.condition, resolveFieldRef);
     const keyword = join.kind === "left" ? "LEFT JOIN" : "JOIN";
     const target = viewSource(dialect, join.targetTable, join.targetSchema, join.scope);
     const onClause = join.first
@@ -245,12 +250,7 @@ export function buildViewSelect(
 
   // WHERE filter
   if (plan.filter) {
-    const whereClause = queryNodeToSql(
-      plan.filter,
-      resolveFieldRef,
-      dialect.stringLiteral,
-      dialect.booleanLiteral,
-    );
+    const whereClause = predicateSql(dialect, plan.filter, resolveFieldRef);
     sql += ` WHERE ${whereClause}`;
   }
 
@@ -298,12 +298,7 @@ export function buildViewSelect(
           : havingGroupRef(dialect, expr, col.viewColumn);
       };
 
-      const havingClause = queryNodeToSql(
-        plan.having,
-        havingResolver,
-        dialect.stringLiteral,
-        dialect.booleanLiteral,
-      );
+      const havingClause = predicateSql(dialect, plan.having, havingResolver);
       sql += ` HAVING ${havingClause}`;
     }
   }

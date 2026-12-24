@@ -623,11 +623,11 @@ function aggregateSelectRaw(
   // The SELECT-list output of a computed alias; a wrapped one keeps its bare
   // expression for ORDER BY (value order).
   const results = outermost && dialect.aggregateResult ? resultSources(select) : undefined;
-  const orderExpr = new Map<string, string>();
+  const orderExpr = results && new Map<string, string>();
   const output = (alias: string, expr: string): string => {
     const result = results?.get(alias);
     const out = result ? dialect.aggregateResult!(result.fn, expr, result.src) : expr;
-    if (out !== expr) orderExpr.set(alias, expr);
+    if (out !== expr) orderExpr?.set(alias, expr);
     return `${out} AS ${dialect.quoteIdentifier(alias)}`;
   };
 
@@ -687,19 +687,14 @@ function aggregateSelectRaw(
   if (controls.$sort) {
     const nullTest = (col: string) => () => {
       aliasSql ??= aliasSqlMap(dialect, controls, conditions);
-      return (
-        aliasSql.get(col) ??
-        (dialect.bucketAliasInHaving
-          ? dialect.quoteIdentifier(col)
-          : groupKeySql(dialect, controls, col))
-      );
+      return aliasSql.get(col) ?? havingGroupRef(dialect, groupKeySql(dialect, controls, col), col);
     };
     const orderParts: string[] = [];
     for (const [col, dir] of Object.entries(controls.$sort)) {
       orderParts.push(
         orderKeySql(
           dialect,
-          orderExpr.get(col) ?? dialect.quoteIdentifier(col),
+          orderExpr?.get(col) ?? dialect.quoteIdentifier(col),
           dir === -1,
           nullsPlacementOf(controls.$nulls, col),
           nullTest(col),
@@ -712,14 +707,13 @@ function aggregateSelectRaw(
     }
   }
 
-  const page = pagingSql(
+  sql += pagingSql(
     dialect,
     controls.$limit as number | undefined,
     controls.$skip as number | undefined,
     ordered,
+    params,
   );
-  sql += page.sql;
-  params.push(...page.params);
 
   return { sql, params };
 }
