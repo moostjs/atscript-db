@@ -103,6 +103,7 @@ export interface TSeriesHost {
 }
 
 interface TLiveCollection {
+  name: string;
   type?: string;
   options?: {
     timeseries?: { timeField: string; metaField?: string; granularity?: string };
@@ -118,6 +119,40 @@ async function liveCollection(db: Db, name: string): Promise<TLiveCollection | u
 /** Where a recreate keeps the rows between dropping the old collection and filling the new one. */
 const copyNameOf = (tableName: string) => `${tableName}__recreate`;
 
+/** What stands under the name when it is not the model's series. */
+function otherThanSeries(live: TLiveCollection, series: TSeriesOptions): string | undefined {
+  const found = live.options?.timeseries;
+  if (!found) return "an ordinary collection";
+  if (found.timeField === series.time && found.metaField === series.key) return undefined;
+  return `a time series ${overBy(found.timeField, found.metaField)}`;
+}
+
+const overBy = (time: string, key: string | undefined) =>
+  `over "${time}"${key === undefined ? "" : ` by "${key}"`}`;
+
+/**
+ * Whether the series is on the server. Anything else under its name is an
+ * error, for a read as for a write: a filter on the time finds nothing in an
+ * ordinary collection.
+ */
+export async function seriesExists({ db, tableName, series }: TSeriesHost): Promise<boolean> {
+  const live = await liveCollection(db, tableName);
+  if (!live) return false;
+  const other = otherThanSeries(live, series!);
+  if (other === undefined) return true;
+  const wanted = `a time series ${overBy(series!.time, series!.key)}`;
+  throw new Error(
+    `[db.mongo] Collection "${tableName}" is ${other}, the model declares ${wanted} — run schema sync`,
+  );
+}
+
+/** Whether something else than the series, or nothing, is under its name — what a matching schema hash does not tell. */
+export async function isSeriesReplaced({ db, tableName, series }: TSeriesHost): Promise<boolean> {
+  if (!series) return false;
+  const live = await liveCollection(db, tableName);
+  return !live || otherThanSeries(live, series) !== undefined;
+}
+
 /**
  * Creates the collection when it is missing — two processes may do so at the
  * same moment: the one that comes second reads what the first one made.
@@ -132,35 +167,25 @@ export async function ensureSeriesCollection(
   use: "write" | "sync",
 ): Promise<void> {
   const { db, tableName } = host;
-  if (use === "sync") await finishRecreate(host);
-  let live = await liveCollection(db, tableName);
-  if (live && use === "sync") return;
-  if (!live) {
-    const copy = copyNameOf(tableName);
-    if (await liveCollection(db, copy)) {
-      throw new Error(
-        `[db.mongo] Time series "${tableName}" is being recreated: its rows are in "${copy}" until schema sync has finished`,
-      );
-    }
-    host.log("createCollection", tableName, createOptions);
-    try {
-      await db.createCollection(tableName, createOptions);
-      return;
-    } catch (error) {
-      if (serverErrorCode(error) !== NAMESPACE_EXISTS) throw error;
-      live = await liveCollection(db, tableName);
-    }
+  if (use === "sync") {
+    await finishRecreate(host);
+    if (await liveCollection(db, tableName)) return;
+  } else if (await seriesExists(host)) {
+    return;
   }
-  const found = live?.options?.timeseries;
-  const { time, key } = host.series!;
-  if (found?.timeField === time && found.metaField === key) return;
-  const wanted = `a time series over "${time}"${key === undefined ? "" : ` by "${key}"`}`;
-  const is = found
-    ? `one over "${found.timeField}"${found.metaField === undefined ? "" : ` by "${found.metaField}"`}`
-    : `an ordinary collection`;
-  throw new Error(
-    `[db.mongo] Collection "${tableName}" is ${is}, the model declares ${wanted} — run schema sync`,
-  );
+  const copy = copyNameOf(tableName);
+  if (await liveCollection(db, copy)) {
+    throw new Error(
+      `[db.mongo] Time series "${tableName}" is being recreated: its rows are in "${copy}" until schema sync has finished`,
+    );
+  }
+  host.log("createCollection", tableName, createOptions);
+  try {
+    await db.createCollection(tableName, createOptions);
+  } catch (error) {
+    if (serverErrorCode(error) !== NAMESPACE_EXISTS) throw error;
+    await seriesExists(host);
+  }
 }
 
 const NAMESPACE_EXISTS = 48;
@@ -175,7 +200,7 @@ function tableOptions(
   expireAfter: number | undefined,
 ): TExistingTableOption[] {
   return [
-    { key: "timeseries", value: "true" },
+    { key: "collection", value: "time series" },
     { key: "timeseries.time", value: time },
     { key: "timeseries.key", value: key ?? "" },
     { key: "timeseries.granularity", value: granularity },
@@ -192,7 +217,7 @@ export function liveSeriesOptions(live: Document | undefined): TExistingTableOpt
   const { timeseries, expireAfterSeconds } = (live ?? {}) as NonNullable<
     TLiveCollection["options"]
   >;
-  if (!timeseries) return [{ key: "timeseries", value: "false" }];
+  if (!timeseries) return [{ key: "collection", value: "ordinary" }];
   // (a collection made by hand with bucket spans of its own has no granularity)
   const { timeField, metaField, granularity = "custom" } = timeseries;
   return tableOptions(timeField, metaField, granularity, expireAfterSeconds);
@@ -206,9 +231,38 @@ type TOptionChange = Pick<
 /** The changes MongoDB makes only in a new collection: all but the expiry and a coarser granularity. */
 export function needsNewSeries({ key, oldValue, newValue }: TOptionChange): boolean {
   if (key === "timeseries.expireAfter") return false;
-  if (key !== "timeseries.granularity") return key.startsWith("timeseries");
+  if (key !== "timeseries.granularity") return true;
   const from = GRANULARITIES.indexOf(oldValue as TGranularity);
   return from < 0 || GRANULARITIES.indexOf(newValue as TGranularity) < from;
+}
+
+/** The changes after which MongoDB deletes rows: a shorter expiry, or one where there was none. */
+export function rowLosingSeriesOptions(
+  { expireAfter }: TSeriesOptions,
+  changed: readonly TOptionChange[],
+): Map<string, string> {
+  if (expireAfter === undefined) return new Map();
+  const lost = changed.filter(
+    // (`Number("off")` is no number: every row was kept)
+    ({ key, oldValue }) =>
+      key === "collection" ||
+      (key === "timeseries.expireAfter" && !(Number(oldValue) <= expireAfter)),
+  );
+  const sentence = `MongoDB deletes the rows older than ${spanText(expireAfter)}, starting within a minute`;
+  return new Map(lost.map(({ key }) => [key, sentence]));
+}
+
+/** Seconds in the largest unit that holds them exactly. */
+function spanText(seconds: number): string {
+  const units = [
+    ["day", 86_400],
+    ["hour", 3600],
+    ["minute", 60],
+    ["second", 1],
+  ] as const;
+  const [unit, size] = units.find(([, s]) => seconds % s === 0)!;
+  const n = seconds / size;
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
 }
 
 /** Changes the expiry and the granularity in place — one command each: MongoDB takes no two at once. */
@@ -251,8 +305,28 @@ export async function seriesSyncRefusals(
     ];
   }
   if (live && renamedFrom === undefined) {
-    const leftover = await leftoverCopy(host);
+    const leftover = await leftoverCopy(host, live);
     if (leftover) return [leftover];
+  }
+  const changed = options?.changed ?? [];
+  const { timeField, metaField } = live?.options?.timeseries ?? {};
+  for (const [what, liveField] of [
+    ["time", timeField],
+    ["key", metaField],
+  ] as const) {
+    const field = series![what];
+    if (field === undefined || field === liveField) continue;
+    // (without a snapshot only the rows can tell)
+    const isNew = diff
+      ? diff.added.some((f) => f.physicalName === field)
+      : live && (await host.db.collection(live.name).findOne({ [field]: { $exists: false } }));
+    if (!isNew) continue;
+    const old = changed.find((c) => c.key === `timeseries.${what}`)?.oldValue || "<old name>";
+    const is = diff ? "is a new field, no stored row has it" : "is missing in stored rows";
+    const first = diff ? "" : "run schema sync with the model the rows were written with, then ";
+    return [
+      `The ${what} "${field}" of time series "${tableName}" ${is} — ${first}declare @db.column.renamed "${old}" on it if it is that field under a new name; otherwise move the rows, or drop the collection, by hand`,
+    ];
   }
   const copies = isSeries
     ? [
@@ -274,8 +348,21 @@ export async function seriesSyncRefusals(
       `Rows of time series "${tableName}" cannot be changed inside an array ("${inArray[0]!.path}") — declare the field without a rename or a default`,
     ];
   }
-  if (syncMethod) return [];
-  for (const change of options?.changed ?? []) {
+  if (syncMethod) {
+    // The new collection would take every option of the model at once
+    const held = changed.filter((c) => c.destructive || c.losesRows !== undefined);
+    const rewrites = copies.length > 0 || (diff?.typeChanged.length ?? 0) > 0;
+    if (!safe || !rewrites || held.length === 0) return [];
+    return [
+      `Safe mode leaves out ${held.map((c) => c.key).join(", ")} of time series "${tableName}", but its rows are copied into a new collection by the same sync, which takes all options — run it without safe mode`,
+    ];
+  }
+  if (!isSeries && changed.length > 0) {
+    return [
+      `"${tableName}" is an ordinary collection, the model declares a time series — add @db.sync.method "recreate" to copy its rows into one`,
+    ];
+  }
+  for (const change of changed) {
     if (change.destructive) {
       copies.push(`${change.key} ${change.oldValue || "none"} → ${change.newValue || "none"}`);
     }
@@ -308,8 +395,8 @@ export async function recreateSeries(host: TSeriesHost, stages: Document[] = [])
   const { db, tableName } = host;
   const series = host.series!;
   await finishRecreate(host);
-  const live = (await liveCollection(db, tableName))?.options;
-  const from = live?.timeseries;
+  const live = await liveCollection(db, tableName);
+  const from = live?.options?.timeseries;
   if (
     stages.length === 0 &&
     from?.timeField === series.time &&
@@ -318,7 +405,7 @@ export async function recreateSeries(host: TSeriesHost, stages: Document[] = [])
   ) {
     return;
   }
-  const leftover = await leftoverCopy(host);
+  const leftover = await leftoverCopy(host, live);
   if (leftover) throw new Error(`[db.mongo] ${leftover}`);
   const pipeline: Document[] = [...stages];
   if (from && from.timeField !== series.time) {
@@ -365,9 +452,13 @@ async function finishRecreate(host: TSeriesHost): Promise<void> {
  * `undefined`. Only a person can decide: rows written to the table during the
  * recreate are in one of the two only. So the rows are compared (`_id` is
  * copied), and dropping is suggested for the copy alone, when the table has
- * every row of it.
+ * every row of it. An ordinary collection that shares no row with the copy was
+ * made by a writer, between the drop and the copy back.
  */
-async function leftoverCopy({ db, tableName }: TSeriesHost): Promise<string | undefined> {
+async function leftoverCopy(
+  { db, tableName }: TSeriesHost,
+  live: TLiveCollection | undefined,
+): Promise<string | undefined> {
   const copy = copyNameOf(tableName);
   if (!(await liveCollection(db, copy))) return undefined;
   const [found] = await db
@@ -397,9 +488,13 @@ async function leftoverCopy({ db, tableName }: TSeriesHost): Promise<string | un
     .toArray();
   const { rows, missing } = found ?? { rows: 0, missing: 0 };
   const left = `"${copy}" is left of a recreate of "${tableName}" that did not finish`;
-  return missing === 0
-    ? `${left}: "${tableName}" has every row of it — drop "${copy}" and run schema sync again`
-    : `${left}, and ${missing} of its ${rows} rows are not in "${tableName}": they were written while the table was recreated, or were deleted from it or expired since — copy those that still belong there into "${tableName}" by hand, then drop "${copy}" and run schema sync again`;
+  if (missing === 0) {
+    return `${left}: "${tableName}" has every row of it — drop "${copy}" and run schema sync again`;
+  }
+  if (missing === rows && !live?.options?.timeseries) {
+    return `${left} and holds the rows of the series; "${tableName}" is an ordinary collection that a write made meanwhile — move its rows elsewhere, drop "${tableName}" and run schema sync again, then insert those rows`;
+  }
+  return `${left}, and ${missing} of its ${rows} rows are not in "${tableName}": they were written while the table was recreated, or were deleted from it or expired since — copy those that still belong there into "${tableName}" by hand, then drop "${copy}" and run schema sync again`;
 }
 
 async function copyRows(

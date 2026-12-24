@@ -191,3 +191,86 @@ export interface TsRetyped {
     channel: string
     value: string
 }
+
+// A shorter expiry than TsExpires
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.mongo.timeseries.expireAfter 17000, 'day'
+export interface TsExpiresSooner {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.mongo.timeseries.expireAfter 18000, 'day'
+@db.sync.method 'recreate'
+export interface TsColumnsExpire {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    @db.column.renamed 'value'
+    amount: number
+}
+
+// The key under a name no stored row has, its rename not declared
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+export interface TsNewKey {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    deviceId: number.int
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsNewKeyCopied {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    deviceId: number.int
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsNewObjectKeyCopied {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    source: {
+        site: string
+        device: number.int
+    }
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsNewTimeCopied {
+    time: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'drop'
+export interface TsNewKeyDropped {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    deviceId: number.int
+    channel: string
+    value: number
+}

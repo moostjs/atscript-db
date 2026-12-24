@@ -154,7 +154,9 @@ import {
   applySeriesOptions,
   desiredSeriesOptions,
   ensureSeriesCollection,
+  isSeriesReplaced,
   needsNewSeries,
+  rowLosingSeriesOptions,
   seriesCreateOptions,
   seriesOptionsOf,
   seriesSyncRefusals,
@@ -2196,6 +2198,12 @@ export class MongoAdapter extends BaseDbAdapter {
   }
   override async applyTableOptions(changes: TTableOptionDiff["changed"]): Promise<void> {
     if (this._series) await applySeriesOptions(this.seriesHost, changes);
+  }
+  override rowLosingOptions(changed: TTableOptionDiff["changed"]): ReadonlyMap<string, string> {
+    return this._series ? rowLosingSeriesOptions(this._series, changed) : new Map();
+  }
+  override async isTableReplaced(): Promise<boolean> {
+    return isSeriesReplaced(this.seriesHost);
   }
   override async syncRefusals(changes: TSyncChanges): Promise<string[]> {
     return seriesSyncRefusals(this.seriesHost, changes, (path) =>
