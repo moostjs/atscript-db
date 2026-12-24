@@ -200,7 +200,7 @@ export function planTableInit(
   return {
     ...init,
     ...(diff && describeNullableDefaults(diff)),
-    columnsToDrop: [],
+    columnsToDrop: skipped.includes("drop-columns") ? init.columnsToDrop : [],
     typeChanges: skipped.includes("recreate") ? init.typeChanges : (facts.deferredRetypes ?? []),
     derivedChanges: skipped.includes("derived") ? init.derivedChanges : [],
     skipped: skipped.length > 0 ? skipped : undefined,
@@ -1075,6 +1075,9 @@ export function safeModeSkips(facts: TTableFacts): TSyncSkippedWork[] {
   if (diff?.primaryKeyChanged) {
     out.push("pk-rebuild");
   }
+  if ((diff?.removed.length ?? 0) > 0 && adapter.dropColumns) {
+    out.push("drop-columns");
+  }
   if (facts.deferredRetypes) {
     out.push("retype");
   }
@@ -1495,20 +1498,25 @@ async function applyColumnDiff(
     }
   }
 
-  // Drop stale columns (unless safe mode, table was recreated, or errored)
+  // Drop stale columns (unless the table was recreated, or errored). Safe mode
+  // leaves them pending: nothing else remembers a column the model lost.
   if (
-    !safe &&
     !init.recreated &&
     init.status !== "error" &&
     diff.removed.length > 0 &&
     adapter.dropColumns
   ) {
     const colNames = diff.removed.map((c) => c.name);
+    init.status = "alter";
+    if (safe) {
+      init.columnsToDrop = colNames;
+      markSkipped(init, "drop-columns");
+      return;
+    }
     if (adapter.dropIndexesForColumns) {
       await adapter.dropIndexesForColumns(colNames);
     }
     await adapter.dropColumns(colNames);
     init.columnsDropped = colNames;
-    init.status = "alter";
   }
 }

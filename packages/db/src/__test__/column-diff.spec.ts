@@ -301,6 +301,16 @@ describe("computeColumnDiff", () => {
     expect(diff.renamed[0].oldName).toBe("name");
     expect(diff.renamed[0].field.physicalName).toBe("full_name");
   });
+
+  it("the fields inside a renamed object are not removed: they moved with it", () => {
+    const desired = [
+      field({ physicalName: "place", renamedFrom: "site", designType: "object" }),
+      field({ physicalName: "place.area" }),
+    ];
+    const existing = [col("site"), col("site.area"), col("sites")];
+    const diff = computeColumnDiff(desired, existing);
+    expect(diff.removed.map((c) => c.name)).toEqual(["sites"]);
+  });
 });
 
 // ── Primary-key field-set change (since 0.1.128) ─────────────────────────

@@ -48,6 +48,8 @@ export type TSyncSkippedWork =
   | "recreate"
   | "table-options"
   | "nullable-defaults"
+  /** The columns of fields the model no longer has ({@link SyncEntry.columnsToDrop}). */
+  | "drop-columns"
   /** A derived column's drop + add (kind / expression / type change). */
   | "derived"
   /**
@@ -327,7 +329,7 @@ export class SyncEntry {
       return this.viewType !== "V" && this.viewType !== "E";
     }
     return (
-      this.columnsToDrop.length > 0 ||
+      (this.columnsToDrop.length > 0 && !this.skipped.includes("drop-columns")) ||
       this.typeChanges.some((tc) => !isPendingTypeChange(tc, this.skipped)) ||
       this.recreated ||
       // A primary-key rebuild recreates the table on SQLite and rewrites the
@@ -424,6 +426,16 @@ export class SyncEntry {
       const line = `${dc.reason === "kind" ? "!" : "~"} ${head} — ${mode === "plan" ? "drop + add" : "rebuilt"}`;
       return `      ${dc.reason === "kind" ? c.red(line) : c.yellow(line)}`;
     });
+  }
+
+  /** `- col — drop`, or `! col — drop — skipped (safe mode)` when pending. */
+  private printColumnsToDrop(c: TSyncColors): string[] {
+    const skipped = this.skipped.includes("drop-columns");
+    return this.columnsToDrop.map((col) =>
+      skipped
+        ? `      ${c.yellow(`! ${col} — drop — skipped (safe mode)`)}`
+        : `      ${c.red(`- ${col} — drop`)}`,
+    );
   }
 
   /** `~ addr → addr__street, addr__zip — copy JSON values` / `~ extra — text values as JSON`. */
@@ -572,7 +584,7 @@ export class SyncEntry {
         ...this.printNullableDefaults(c),
         ...this.printDerivedChanges(c, "plan"),
         ...this.printPkChange(c, "plan"),
-        ...this.columnsToDrop.map((col) => `      ${c.red(`- ${col} — drop`)}`),
+        ...this.printColumnsToDrop(c),
         ...this.printOptionChanges(c, "plan"),
         ...this.printForeignKeys(c, "plan"),
         ...this.printIndexChanges(c, "plan"),
@@ -646,6 +658,7 @@ export class SyncEntry {
         ...this.printNullableDefaults(c),
         ...this.printDerivedChanges(c, "result"),
         ...this.columnsDropped.map((col) => `      ${c.red(`- ${col} — dropped`)}`),
+        ...(this.skipped.includes("drop-columns") ? this.printColumnsToDrop(c) : []),
         ...this.printOptionChanges(c, "result"),
         ...this.printForeignKeys(c, "result"),
         ...this.printIndexChanges(c, "result"),

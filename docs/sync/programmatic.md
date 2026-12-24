@@ -270,7 +270,13 @@ interface SyncEntry {
   dropGroup?: string[]; // set when a foreign-key cycle is dropped as one group
   refused: boolean; // this `error` entry is a pre-flight refusal — no DDL ran
   skipped: ReadonlyArray<
-    "pk-rebuild" | "recreate" | "table-options" | "nullable-defaults" | "derived" | "retype"
+    | "pk-rebuild"
+    | "recreate"
+    | "table-options"
+    | "nullable-defaults"
+    | "drop-columns"
+    | "derived"
+    | "retype"
   >; // work safe mode skipped
   toInit(): TSyncEntryInit; // the init object, for deriving a modified copy
 

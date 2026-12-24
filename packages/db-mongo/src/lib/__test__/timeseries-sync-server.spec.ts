@@ -650,6 +650,32 @@ describe("a series lost since the last sync, its stored hash still matching", ()
   });
 });
 
+describe("a removed field in safe mode", () => {
+  it.each([
+    ["TsPlain", "TsPlainLess"],
+    ["TsBase", "TsLess"],
+  ])(
+    "%s → %s: is reported as skipped, and dropped by the next run without it",
+    async (from, to) => {
+      await seeded(from);
+      const left = () => db.collection("ts_sync").countDocuments({ channel: { $exists: true } });
+      for (let boot = 0; boot < 2; boot++) {
+        const safe = await sync(to, { safe: true });
+        expect([safe.skipped, safe.columnsToDrop, safe.destructive]).toEqual([
+          ["drop-columns"],
+          ["channel"],
+          false,
+        ]);
+        expect(await left()).toBe(N);
+      }
+      const run = await new SchemaSync(newSpace()).run([fx[to]]);
+      expect(run.entries.find((e) => e.name === "ts_sync")!.columnsDropped).toEqual(["channel"]);
+      expect(await left()).toBe(0);
+      expect((await new SchemaSync(newSpace()).run([fx[to]])).status).toBe("up-to-date");
+    },
+  );
+});
+
 describe("never", () => {
   it("renames a series", async () => {
     await seeded("TsBase");

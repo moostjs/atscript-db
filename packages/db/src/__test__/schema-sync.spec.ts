@@ -2547,6 +2547,56 @@ describe("Snapshot-based diffing (Path B)", () => {
     expect(adapter.columnsDropped).toContain("legacy_field");
   });
 
+  it("safe mode leaves a removed column pending: reported in plan and run, the next plain run drops it", async () => {
+    const { space, tables: snapshotTables } = createSnapshotSpace();
+    const sync = new SchemaSync(space);
+
+    // First sync
+    await sync.run([UsersTable], { force: true });
+
+    // Add an extra field to stored snapshot — simulates a column that was removed from schema
+    const controlRows = snapshotTables.get("__atscript_control")!;
+    const snapshotRow = controlRows.find((r) => r._id === "table_snapshot:users")!;
+    const snapshot = JSON.parse(snapshotRow.value as string);
+    snapshot.fields.push({
+      physicalName: "legacy_field",
+      designType: "string",
+      optional: true,
+      isPrimaryKey: false,
+      storage: "column",
+    });
+    snapshotRow.value = JSON.stringify(snapshot);
+    const hashRow = controlRows.find((r) => r._id === "schema_version");
+    if (hashRow) {
+      hashRow.value = "stale_hash";
+    }
+
+    const adapter = space.get(UsersTable).dbAdapter as SnapshotMockAdapter;
+    const { logger, lines } = captureLogger("warn");
+    const plan = await sync.plan([UsersTable], { safe: true });
+    const safe = await sync.run([UsersTable], { safe: true, logger });
+    for (const [mode, { entries }] of [
+      ["plan", plan],
+      ["result", safe],
+    ] as const) {
+      const entry = entries.find((e) => e.name === "users")!;
+      expect([entry.status, entry.skipped, entry.destructive]).toEqual([
+        "alter",
+        ["drop-columns"],
+        false,
+      ]);
+      expect(entry.print(mode).join("\n")).toContain("! legacy_field — drop — skipped (safe mode)");
+    }
+    expect(lines.join("\n")).toContain("column drop skipped, snapshot and hash withheld");
+    expect(adapter.columnsDropped).toEqual([]);
+
+    const result = await sync.run([UsersTable]);
+    expect(result.entries.find((e) => e.name === "users")!.columnsDropped).toEqual([
+      "legacy_field",
+    ]);
+    expect((await sync.run([UsersTable])).status).toBe("up-to-date");
+  });
+
   it("detects column rename via snapshot diff", async () => {
     const { space, tables: snapshotTables } = createSnapshotSpace();
     const sync = new SchemaSync(space);

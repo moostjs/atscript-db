@@ -349,9 +349,14 @@ export function computeColumnDiff(
     }
   }
 
-  // Exclude renamed old names from "removed"
+  // Exclude renamed old names from "removed" — and the fields inside a renamed
+  // object, which a document adapter lists by path: they moved with it.
+  const renamedPaths = [...renamedOldNames].map((name) => `${name}.`);
   const removed: TExistingColumn[] = existing.filter(
-    (c) => !desiredByName.has(c.name) && !renamedOldNames.has(c.name),
+    (c) =>
+      !desiredByName.has(c.name) &&
+      !renamedOldNames.has(c.name) &&
+      !renamedPaths.some((path) => c.name.startsWith(path)),
   );
 
   const diff: TColumnDiff = {

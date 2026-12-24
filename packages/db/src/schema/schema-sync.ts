@@ -396,6 +396,7 @@ const SKIPPED_LABELS: Record<TSyncSkippedWork, string> = {
   recreate: "drop-and-recreate",
   "table-options": "table-option change",
   "nullable-defaults": "nullable/default change",
+  "drop-columns": "column drop",
   derived: "derived-column rebuild",
   retype: "type change waiting for a removed table",
 };

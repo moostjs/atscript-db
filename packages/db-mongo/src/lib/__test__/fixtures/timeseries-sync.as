@@ -364,3 +364,33 @@ export interface TsExpiresRetyped {
     channel: string
     value: string
 }
+
+@db.table 'ts_sync'
+export interface TsPlainLess {
+    @meta.id
+    id: number.int
+    at: number.timestamp
+    sensorId: number.int
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsLess {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'drop'
+export interface TsRetypedDropped {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    value: string
+}
