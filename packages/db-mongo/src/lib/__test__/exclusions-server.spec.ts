@@ -2,7 +2,11 @@ import { DbSpace } from "@atscript/db";
 import type { MongoClient } from "mongodb";
 import { afterAll, beforeAll, describe } from "vite-plus/test";
 
-import { defineExclusionCases, PX_ROWS } from "../../../../db/test-kit/exclusion-cases";
+import {
+  defineExclusionCases,
+  defineListInclusionCases,
+  PX_ROWS,
+} from "../../../../db/test-kit/exclusion-cases";
 import { MongoAdapter } from "../mongo-adapter";
 import { prepareFixtures } from "./test-utils";
 
@@ -28,3 +32,5 @@ afterAll(async () => {
 });
 
 describe("[mongo] an exclusion $select", () => defineExclusionCases(() => table));
+
+describe("[mongo] an inclusion $select", () => defineListInclusionCases(() => table));

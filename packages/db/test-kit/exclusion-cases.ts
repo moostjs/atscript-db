@@ -94,3 +94,32 @@ export function defineExclusionCases(table: () => any): void {
     ]);
   });
 }
+
+const PICKED: Array<[paths: string[], first: object, second: object]> = [
+  [["lines.sku"], { lines: [{ sku: "a" }, { sku: "b" }] }, { lines: [] }],
+  [
+    ["lines.price", "lines.parts.name"],
+    { lines: [{ price: 1, parts: [{ name: "p" }, { name: "q" }] }, { price: 2 }] },
+    { lines: [] },
+  ],
+  [["address.city", "note"], { note: "n", address: { city: "c" } }, { address: { city: "d" } }],
+];
+
+/** What an inclusion keeps of a list: the field in each of its objects. Same fixture. */
+export function defineListInclusionCases(table: () => any): void {
+  it.each(PICKED)("keeps %j", async (paths, first, second) => {
+    const rows: any[] = await table().findMany({
+      filter: {},
+      controls: { $select: ["id", ...paths], $sort: { id: 1 } },
+    });
+    const shown = rows.map(({ _id, ...row }) =>
+      Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null)),
+    );
+    expect(shown).toEqual([
+      { id: 1, ...first },
+      { id: 2, ...second },
+    ]);
+    // The stored rows are untouched.
+    expect((await table().findOne({ filter: { id: 1 } })).lines).toEqual(PX_ROWS[0]!.lines);
+  });
+}

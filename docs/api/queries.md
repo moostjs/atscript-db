@@ -625,7 +625,7 @@ Or exclude fields with an object where `0` means exclude:
 controls: { $select: { password: 0, internalNotes: 0 } }
 ```
 
-A field inside an array, or on a relational adapter inside a `@db.json` column, cannot be left out on its own. When the value holds a sealed field (`@db.writeOnly`, `@db.encrypted`), excluding a field inside it (`{ "items.key": 0 }`) leaves out the whole column, on every adapter and in `$with` too.
+On a relational adapter, a field inside an array or a `@db.json` column cannot be left out on its own; MongoDB and the memory adapter leave it out of every object of the list. When the value holds a sealed field (`@db.writeOnly`, `@db.encrypted`), excluding a field inside it (`{ "items.key": 0 }`) leaves out the whole column, on every adapter and in `$with` too.
 
 When selecting a nested object parent, all its child fields are included:
 

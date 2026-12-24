@@ -311,7 +311,7 @@ export interface ProjectRowOptions {
  * - No projection (undefined / empty) → the whole row (cloned per `clone`).
  * - INCLUSION form (first entry is `1`) → a new object with only the selected
  *   paths PLUS `opts.pkFields`. Absent fields are omitted; a present-`null`
- *   (value === null) is kept.
+ *   (value === null) is kept. A path into a list selects in each of its objects.
  * - EXCLUSION form (first entry is `0`) → a clone with those paths removed, in
  *   every object of an array on the path. This
  *   branch ALWAYS clones (it must own a copy to drop paths without mutating the
@@ -346,6 +346,50 @@ function dropField(value: unknown, segments: readonly string[], at = 0): void {
 }
 
 /**
+ * What an inclusion of `segments` keeps of a list: its objects, each with only
+ * the selected field, as on MongoDB. `into` is what another path kept of it.
+ */
+function selectInList(
+  list: readonly unknown[],
+  segments: readonly string[],
+  at: number,
+  into?: Record<string, unknown>[],
+): Record<string, unknown>[] {
+  const key = segments[at]!;
+  return list.filter(isPlainObject).map((item, i) => {
+    const kept = into?.[i] ?? {};
+    const value = item[key];
+    if (at === segments.length - 1) {
+      if (value !== undefined) kept[key] = value;
+    } else if (Array.isArray(value)) {
+      kept[key] = selectInList(value, segments, at + 1, kept[key] as Record<string, unknown>[]);
+    } else if (isPlainObject(value)) {
+      const before = kept[key] as Record<string, unknown> | undefined;
+      kept[key] = selectInList([value], segments, at + 1, before && [before])[0];
+    }
+    return kept;
+  });
+}
+
+/** Adds to `out` what `segments` selects of the first list on its way through `row`, if any. */
+function selectThroughList(
+  out: Record<string, unknown>,
+  row: Record<string, unknown>,
+  segments: string[],
+): void {
+  let value: unknown = row;
+  let kept: unknown = out;
+  for (let at = 0; at < segments.length - 1 && isPlainObject(value); at++) {
+    value = value[segments[at]!];
+    kept = isPlainObject(kept) ? kept[segments[at]!] : undefined;
+    if (Array.isArray(value)) {
+      const list = selectInList(value, segments, at + 1, kept as Record<string, unknown>[]);
+      setSegments(out, segments.slice(0, at + 1), list);
+    }
+  }
+}
+
+/**
  * {@link projectRow} compiled for one projection: the projection map is read
  * and every dot-path split once, then applied to each row.
  */
@@ -368,7 +412,13 @@ export function compileProjection(
     for (const pk of opts?.pkFields ?? []) {
       paths.add(pk);
     }
-    const plan = [...paths].map((path) => ({ read: pathReader(path), segments: path.split(".") }));
+    const plan = [...paths]
+      .map((path) => ({ read: pathReader(path), segments: path.split(".") }))
+      // A path below another selected one adds nothing.
+      .filter(
+        ({ segments }) =>
+          !segments.some((_, i) => i > 0 && paths.has(segments.slice(0, i).join("."))),
+      );
     return (row) => {
       const out: Record<string, unknown> = {};
       for (const { read, segments } of plan) {
@@ -376,6 +426,8 @@ export function compileProjection(
         // Absent fields are omitted; present-`null` (value === null) is kept.
         if (value !== undefined) {
           setSegments(out, segments, value);
+        } else if (segments.length > 1) {
+          selectThroughList(out, row, segments);
         }
       }
       // `out` still references nested subtrees of the source row → deep-clone when

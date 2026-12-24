@@ -1,6 +1,10 @@
 import { beforeAll, describe } from "vite-plus/test";
 
-import { defineExclusionCases, PX_ROWS } from "../../../../db/test-kit/exclusion-cases";
+import {
+  defineExclusionCases,
+  defineListInclusionCases,
+  PX_ROWS,
+} from "../../../../db/test-kit/exclusion-cases";
 import { createAdapter } from "../index";
 import { prepareFixtures } from "./test-utils";
 
@@ -14,3 +18,5 @@ beforeAll(async () => {
 });
 
 describe("[memory] an exclusion $select", () => defineExclusionCases(() => table));
+
+describe("[memory] an inclusion $select", () => defineListInclusionCases(() => table));
