@@ -47,7 +47,11 @@ export interface SqlDialect {
    * (one row).
    */
   insertDefaults?(rows: number): string;
-  /** SQL literal for unlimited LIMIT (SQLite: '-1', MySQL: '18446744073709551615') */
+  /**
+   * SQL literal for unlimited LIMIT (SQLite: '-1', MySQL: '18446744073709551615'),
+   * rendered for a skip without a limit. A dialect that sets {@link paging}
+   * never uses it (any value will do, e.g. `""`).
+   */
   unlimitedLimit: string;
   /**
    * The row paging of a read — what follows its ORDER BY in
