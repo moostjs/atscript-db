@@ -5,6 +5,7 @@
 import type { UniqueryControls } from "@uniqu/core";
 
 import { selfOrAncestor } from "../shared/object";
+import { excludesEveryField } from "./uniqu-select";
 
 type TSelect = UniqueryControls["$select"];
 
@@ -65,7 +66,7 @@ export interface THostSelectPlan {
  * - an inclusion (array or `{ f: 1 }` map): the host fields it names; an input
  *   it already selects (itself or an ancestor) is neither added nor stripped;
  *   one left with nothing to read reads the preferred id, else the fallback
- *   field (stripped again) — every field only when the source has neither;
+ *   field (stripped again), and is refused (`INVALID_QUERY`) when the source has neither;
  * - an exclusion (`{ f: 0 }`): every host field it does not exclude; an input
  *   it excludes is read anyway and stripped.
  *
@@ -111,21 +112,14 @@ export function planHostSelect(
     const inputsOnly = added.filter((path) => !have.some((s) => s.startsWith(`${path}.`)));
     const list = [...real, ...added];
     if (list.length === 0) {
-      const standIn =
-        source.preferredId.length > 0
-          ? source.preferredId
-          : source.fallbackField === undefined
-            ? []
-            : [source.fallbackField];
+      const fallback = source.fallbackField;
+      // Never no `$select`: that reads the fields the caller may not see.
+      if (source.preferredId.length === 0 && fallback === undefined) throw excludesEveryField();
+      const standIn = source.preferredId.length > 0 ? source.preferredId : [fallback!];
       list.push(...standIn);
       inputsOnly.push(...standIn);
     }
-    const select =
-      list.length === 0
-        ? undefined
-        : Array.isArray(raw)
-          ? list
-          : Object.fromEntries(list.map((key) => [key, 1]));
+    const select = Array.isArray(raw) ? list : Object.fromEntries(list.map((key) => [key, 1]));
     return { select: select as TSelect | undefined, requested, inputsOnly };
   }
   // Exclusion: every host field but the excluded ones. An input the caller

@@ -603,8 +603,10 @@ describe("planHostSelect (browser-safe, @atscript/db/meta)", () => {
     expect(
       planHostSelect({ ...keyless, fallbackField: "title" }, ["ownerName"], hideOwnerId),
     ).toEqual({ select: ["title"], requested: [], inputsOnly: ["title"] });
-    // a source with neither reads every field
-    expect(planHostSelect(keyless, ["quote"]).select).toBeUndefined();
+    // a source with neither: refused, as reading every field would show hidden ones
+    for (const select of [["quote"], { quote: 1 }]) {
+      expect(() => planHostSelect(keyless, select)).toThrow("it excludes every field");
+    }
   });
 
   it("an exclusion requests every host field it keeps; an excluded input is read and stripped", () => {

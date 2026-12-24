@@ -28,6 +28,18 @@ export interface HfTicketRow extends HfTicket {
     ownerName?: string
 }
 
+// No primary key: a read of host fields alone has no id to stand in.
+@db.view 'hf_status_rows'
+@db.view.for HfTicket
+export interface HfStatusRow {
+    status: HfTicket.status
+
+    title: HfTicket.title
+
+    @db.compute.host 'status'
+    statusText?: string
+}
+
 // The table's read model: an AsDbController reads it and writes HfTicket.
 @db.view 'hf_ticket_model'
 @db.view.for HfTicket

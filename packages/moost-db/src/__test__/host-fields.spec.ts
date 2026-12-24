@@ -25,6 +25,7 @@ import type { HfTicketRow as THfTicketRow } from "./fixtures/host-fields.as";
 let HfTicket: any;
 let HfTicketRow: any;
 let HfTicketModel: any;
+let HfStatusRow: any;
 
 type TRow = THfTicketRow;
 
@@ -119,7 +120,8 @@ const propsOf = (meta: TMetaResponse) =>
 
 beforeAll(async () => {
   await prepareFixtures();
-  ({ HfTicket, HfTicketRow, HfTicketModel } = await import("./fixtures/host-fields.as"));
+  ({ HfTicket, HfTicketRow, HfTicketModel, HfStatusRow } =
+    await import("./fixtures/host-fields.as"));
 });
 
 describe("computeHost — boot", () => {
@@ -275,6 +277,24 @@ describe("computeHost — reads", () => {
     expect(selects().at(-1)).not.toContain("ownerName");
     expect(selects().at(-1)).not.toContain("ownerId");
     expect(row(rows)).toEqual({ id: 1, title: "one" });
+  });
+
+  it("a role that may see only a host field of a view without a key is refused, never given the other fields", async () => {
+    const space = createAdapter();
+    await space.getTable(HfTicket).insertMany(structuredClone(TICKETS) as never);
+    class Ctrl extends AsDbReadableController {
+      protected override hasField(path: string): boolean {
+        return path === "statusText";
+      }
+      protected override transformProjection(): any {
+        return { statusText: 1 };
+      }
+      protected computeHost(): void {}
+    }
+    const controller = new Ctrl(createMockApp(), space.getView(HfStatusRow) as any);
+    for (const read of [controller.query(""), controller.pages("")]) {
+      await expect(read).rejects.toMatchObject({ code: "INVALID_QUERY" });
+    }
   });
 
   it("is not called when the read serves no host field", async () => {
