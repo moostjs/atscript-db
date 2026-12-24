@@ -355,6 +355,25 @@ const result = await users.replaceOne({
 
 `replaceOne` also supports `$cas` on [versioned tables](/api/versioning) — same semantics as `updateOne`.
 
+#### Keeping fields {#keep-fields}
+
+`replaceOne` and `bulkReplace` accept `{ keep }`: the fields that keep their stored value when the row carries none for them. Use it when the caller may replace only a part of the row:
+
+```typescript
+// `ownerId` stays as stored, and so does `address.zip` next to the address fields
+// the row sends; every other field the row omits is reset
+await users.replaceOne(row, { keep: ["ownerId", "address.zip"] });
+```
+
+- **A value the row does carry is written**, a `null` included. Remove the values the caller may not write from the row first.
+- **A kept field may be left out even when its type requires it.** Everything else of the row is validated as in any replace.
+- **An object path keeps the whole object. A path inside it keeps that field** next to the fields the row sends for the object.
+- **An object the row leaves out is kept whole when any part of it is kept**, whatever its default or required fields. Send the object (`address: {}`) to reset its other fields.
+- **A value stored as one unit is kept whole**: a path inside an array, a `@db.json` or `@db.encrypted` object or a union of objects names that value.
+- The primary key, the version, `@db.onUpdate.*` fields, [create-only](/api/write-lifecycle) fields and navigation fields (or a path below one) follow their own rules and are ignored in the list. A name the table does not have is an `INVALID_QUERY` error.
+- A [write guard](#write-guards) finds the fields a row keeps in `ctx.keptFields(i)`. A value the guard sets for one is written.
+- An adapter that cannot keep a stored value refuses the call with `NOT_SUPPORTED` before it writes: use an update there. The five built-in adapters all can.
+
 ### Replace Many
 
 Replace every record matching a filter with the **same** payload — the filter-based sibling of `updateMany`. Unlike `replaceOne`, it does **not** null-fill: on every adapter it assigns the given columns on each matched row (a `$set`-style merge — SQL `UPDATE … SET`, MongoDB `updateMany` + `$set`, memory merge), so omitted optional fields keep their stored values. All required fields must still be provided (the payload is validated in `replace` mode); a versioned table bumps `version` on every matched row:
@@ -509,6 +528,7 @@ await orders.deleteOne(id, {
   };
   ```
 
+- `ctx.keptFields(i)` names the fields a replace leaves as stored although `rows[i]` carries no value for them: [`@db.writable.create`](/api/write-lifecycle) fields and those of the [`keep`](#keep-fields) option. The row as the write leaves it is `rows[i]` with these taken from `current(i)`. A foreign key that a [nested to-one object](/relations/deep-operations) of the row sets is not among them: the write replaces it. Empty on inserts and updates.
 - A delete guard's `ctx.filter` is the exact filter the delete targets ([primary key first](#id-resolution)).
 - A throw rolls the table's transaction back — including anything the guard itself wrote through other tables that joined it — and the same error propagates to the caller.
 - The guard runs for the root call only, never for the nested re-entries a deep write performs on related tables.

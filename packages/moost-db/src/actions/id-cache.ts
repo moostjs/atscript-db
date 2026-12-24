@@ -1,7 +1,7 @@
 import { ValidatorError } from "@atscript/typescript/utils";
 import { cached, defineWook, key, type EventContext } from "@wooksjs/event-core";
 
-import { boundTableKey, controllerOf, noTableError } from "./controller-access";
+import { controllerOf, controllerTable, getActionTable, noTableError } from "./controller-access";
 import { actionMaxIds, readCurrentActionMeta } from "./current-action";
 import { dbActionBodySlot } from "./input-form-cache";
 import { awaitActionPrepared } from "./prepare-request";
@@ -112,12 +112,10 @@ async function resolveValidatedId(
   validate: (body: unknown, src: IdValidationSource) => unknown,
 ): Promise<unknown> {
   await awaitActionPrepared(ctx);
-  const fromSlot = ctx.has(boundTableKey) ? ctx.get(boundTableKey) : undefined;
-  let source = fromSlot;
-  if (!source) {
-    const ctrl = controllerOf(ctx);
-    source = ctrl?.idSource ?? ctrl?.readable ?? ctrl?.table ?? null;
-  }
+  const table = getActionTable(ctx);
+  // The gate binds the controller's own table too: that one is asked through `idSource`.
+  const source =
+    (table === controllerTable(ctx) ? controllerOf(ctx)?.idSource : undefined) ?? table;
   if (!isIdValidationSource(source)) {
     throw noTableError(ctx);
   }

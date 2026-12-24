@@ -92,6 +92,7 @@ import {
   type TTargetRequest,
 } from "./actions/query-target";
 import {
+  ACTION_FIELDS,
   ACTION_OVERLAY,
   ACTION_SCOPE,
   ACTION_SCOPED,
@@ -407,7 +408,12 @@ interface TAugmentationPrep {
   scopeOverlay: Promise<FilterExpr | undefined> | null;
   /** `@DbActionsFrom` delegations whose verdicts join `$actions`. */
   delegations: readonly TDelegation[];
+  /** The fields each envelope is judged on. */
+  fieldsOf: ReadonlyMap<TDbActionEnvelope, ReadonlySet<string>>;
 }
+
+/** What {@link AsDbReadableController.actionFieldVisible} answered per envelope. */
+type TActionFields = ReadonlyMap<TDbActionEnvelope, ((path: string) => boolean) | undefined>;
 
 /** Controller classes already warned that `actionRowScope` has no row identity to match by. */
 const warnedNoIdentity = new WeakSet<Function>();
@@ -593,6 +599,8 @@ export class AsDbReadableController<
   private readonly _hasActionRowScope: boolean;
   /** @internal `true` when a subclass overrides {@link resolveRowIds} (every id-addressed endpoint calls it). */
   readonly [ROW_RESOLVES]: boolean;
+  /** `true` when a subclass overrides {@link actionFieldVisible}. */
+  private readonly _hasActionFields: boolean;
   /** `true` when the class declares `@DbActionsFrom`. */
   private readonly _hasDelegations: boolean;
   /** `transformProjection` is overridden (a delegation's id paths are checked against it). */
@@ -659,6 +667,7 @@ export class AsDbReadableController<
     this._hasRowOverlay =
       this.transformOne !== proto.transformOne || this.transformFilter !== proto.transformFilter;
     this._hasActionRowScope = this.actionRowScope !== proto.actionRowScope;
+    this._hasActionFields = this.actionFieldVisible !== proto.actionFieldVisible;
     this[ROW_RESOLVES] = this.resolveRowIds !== proto.resolveRowIds;
     this._hasProjectionHook = this.transformProjection !== proto.transformProjection;
     this._hasAllowedActions = this.allowedActions !== proto.allowedActions;
@@ -1986,6 +1995,23 @@ export class AsDbReadableController<
   }
 
   /**
+   * The fields the row-level action `actionName` may be judged on where a
+   * request lists actions (`$actions`, `GET /meta/actions/:id`): a predicate
+   * over field paths, ANDed with {@link hasField}; `undefined` = no further
+   * restriction (the default). One such request answers for several actions,
+   * while a permission layer may show each of them other fields: a hidden one
+   * of its `requiredFields` reaches the action's `disabled` rule as
+   * `undefined`, so neither the listing nor a reason tells its value, and an id
+   * naming the row by a hidden unique key does not list the action. On the
+   * action's own route {@link hasField} answers for that action alone.
+   */
+  protected actionFieldVisible(
+    _actionName: string,
+  ): ((path: string) => boolean) | undefined | Promise<((path: string) => boolean) | undefined> {
+    return undefined;
+  }
+
+  /**
    * The read scope a query target (an action request `{ query }`) resolves
    * under, on top of the action's row overlay — so "every
    * row matching the query" never reaches rows the caller cannot list. A
@@ -2383,7 +2409,9 @@ export class AsDbReadableController<
       if (kept.size > resolvedProjection.length) widenedSelect = resolvedProjection = [...kept];
       widenedSelect = this._widenSelectForActions(envelopes, resolvedProjection) ?? widenedSelect;
     }
-    return { envelopes, resolvedProjection, widenedSelect, scopeOverlay, delegations };
+    const visible = await this._actionFields(envelopes);
+    const fieldsOf = new Map(envelopes.map((e) => [e, this._listedFields(e, visible)]));
+    return { envelopes, resolvedProjection, widenedSelect, scopeOverlay, delegations, fieldsOf };
   }
 
   /**
@@ -2475,15 +2503,75 @@ export class AsDbReadableController<
    * request's field visibility) — memoized unless visibility is request-scoped.
    */
   private _gateFields(envelope: TDbActionEnvelope): ReadonlySet<string> {
-    const visibility = this.fieldVisibility;
     const required = requiredFieldsOf(envelope.raw);
-    if (visibility.scoped) return actionRowFields(this.readable, required, visibility.isVisible);
+    if (this.fieldVisibility.scoped) return this[ACTION_FIELDS](required);
     let fields = this._gateFieldsMemo.get(envelope);
     if (!fields) {
-      fields = actionRowFields(this.readable, required, undefined);
+      fields = this[ACTION_FIELDS](required);
       this._gateFieldsMemo.set(envelope, fields);
     }
     return fields;
+  }
+
+  /**
+   * @internal The columns an action's rows are loaded with (reached by the
+   * `@DbAction` interceptor too): its `requiredFields` under this request's
+   * field visibility, narrowed by `own` ({@link actionFieldVisible}).
+   */
+  [ACTION_FIELDS](requiredFields: readonly string[], own?: (path: string) => boolean): Set<string> {
+    const { scoped, isVisible } = this.fieldVisibility;
+    if (!scoped && !own) return actionRowFields(this.readable, requiredFields);
+    return actionRowFields(
+      this.readable,
+      requiredFields,
+      own ? (path) => isVisible(path) && own(path) : isVisible,
+      (path) => this._rowShape.columnsBelow(path),
+    );
+  }
+
+  /** {@link actionFieldVisible} of each envelope; `undefined` when not overridden (no call). */
+  private async _actionFields(
+    envelopes: readonly TDbActionEnvelope[],
+  ): Promise<TActionFields | undefined> {
+    if (!this._hasActionFields) return undefined;
+    const visible = await Promise.all(
+      envelopes.map(async (e) => this.actionFieldVisible(e.info.name)),
+    );
+    return new Map(envelopes.map((e, i) => [e, visible[i]]));
+  }
+
+  /** The fields `envelope` is judged on where it is listed: what its gate loads, narrowed by {@link actionFieldVisible}. */
+  private _listedFields(
+    envelope: TDbActionEnvelope,
+    visible: TActionFields | undefined,
+  ): ReadonlySet<string> {
+    const own = visible?.get(envelope);
+    return own
+      ? this[ACTION_FIELDS](requiredFieldsOf(envelope.raw), own)
+      : this._gateFields(envelope);
+  }
+
+  /**
+   * Whether `id` names `row` by a key `visible` shows — as calling the action
+   * with it would resolve. Asked of the database only when a hidden unique key
+   * is one the request itself could name the row by.
+   */
+  private async _namedBy(
+    id: unknown,
+    row: Record<string, unknown>,
+    visible: (path: string) => boolean,
+  ): Promise<boolean> {
+    const { isVisible } = this.fieldVisibility;
+    const own = this.readable.resolveIdFilter(id, {
+      isFieldVisible: (path) => isVisible(path) && visible(path),
+    });
+    if (!own) return false;
+    const key = filterKey(own);
+    const request = this.readable.resolveIdFilter(id, this._idOpts);
+    if (key !== undefined && request && key === filterKey(request)) return true;
+    const { ids } = candidateIds([row], this.readable.preferredId);
+    const source = this.readable as unknown as TRowsByIdSource;
+    return (await findRowsByIds(source, ids, own, []))[0] !== undefined;
   }
 
   /**
@@ -2958,9 +3046,10 @@ export class AsDbReadableController<
    * `select` without the `sealed` paths (see {@link _sealControls}), each as
    * the column that stores it ({@link _storedSeals}); an exclusion of them is
    * forced when there is no projection. When every requested path was sealed
-   * only the row's identity is read ({@link _idsOnly}). An inclusion naming a PARENT of a sealed path (`secret` over a
-   * write-only `secret.hash`) is replaced by the parent's unsealed columns, so
-   * a sealed descendant never rides along with it.
+   * only the row's identity is read ({@link _idsOnly}). An inclusion naming a
+   * PARENT of a sealed path (`secret` over a write-only `secret.hash`) is
+   * replaced by the parent's unsealed columns, so a sealed descendant never
+   * rides along with it.
    */
   private _sealSelect(
     select: UniqueryControls["$select"] | undefined,
@@ -3000,14 +3089,14 @@ export class AsDbReadableController<
       }
       return kept.length > 0
         ? (kept as UniqueryControls["$select"])
-        : this._idsOnly(readable, prefix);
+        : this._idsOnly(readable, prefix, writeOnly);
     }
     const entries = Object.entries(select as Record<string, 0 | 1>);
     if (entries.length > 0 && (entries[0][1] === 1 || (entries[0][1] as unknown) === true)) {
       const out: Record<string, 0 | 1> = {};
       for (const [k, v] of entries) for (const path of expand(k)) out[path] = v;
       if (Object.keys(out).length > 0) return out as UniqueryControls["$select"];
-      return this._idsOnly(readable, prefix);
+      return this._idsOnly(readable, prefix, writeOnly);
     }
     const out: Record<string, 0 | 1> = { ...(select as Record<string, 0 | 1>) };
     for (const f of this._storedSeals(readable, writeOnly)) out[f] = 0;
@@ -3045,14 +3134,20 @@ export class AsDbReadableController<
 
   /**
    * The `$select` of an inclusion that lost every path to the seal: the
-   * readable's identity fields (of a `$with` target, at `prefix`: the visible
-   * ones), or a 400 without any. Never more than was
+   * readable's identity fields (of a `$with` target, at `prefix`: the visible,
+   * unsealed ones), or a 400 without any. Never more than was
    * asked for: an empty inclusion reads every column, and an exclusion of the
    * sealed ones the columns a `transformProjection` overlay had left out.
    */
-  private _idsOnly(readable: AtscriptDbReadable<any>, prefix: string): UniqueryControls["$select"] {
+  private _idsOnly(
+    readable: AtscriptDbReadable<any>,
+    prefix: string,
+    sealed: ReadonlySet<string>,
+  ): UniqueryControls["$select"] {
     const ids = prefix
-      ? readable.primaryKeys.filter((id) => this._visibleAt(readable, prefix, id))
+      ? readable.primaryKeys.filter(
+          (id) => selfOrAncestor(id, sealed) === undefined && this._visibleAt(readable, prefix, id),
+        )
       : [...this._preferredIdSet];
     if (ids.length === 0) throw invalidQuery("$select", "it names no readable field");
     return ids as UniqueryControls["$select"];
@@ -3453,7 +3548,7 @@ export class AsDbReadableController<
         envelopes: prep.envelopes,
         rows,
         resolvedProjection: prep.resolvedProjection,
-        gateFields: (e) => this._gateFields(e),
+        gateFields: (e) => prep.fieldsOf.get(e)!,
         outOfScope,
         shape: this._rowShape,
       });
@@ -3650,7 +3745,8 @@ export class AsDbReadableController<
       this.rowOverlay(),
     ]);
     if (envelopes.length === 0) return ids.map(() => ({ actions: [] }));
-    const fieldsOf = envelopes.map((e) => this._gateFields(e));
+    const visible = await this._actionFields(envelopes);
+    const fieldsOf = envelopes.map((e) => this._listedFields(e, visible));
     const select = new Set<string>(this.readable.preferredId);
     for (const fields of fieldsOf) for (const f of fields) select.add(f);
     const source = this.readable as unknown as TRowsByIdSource;
@@ -4778,13 +4874,17 @@ export class AsDbReadableController<
     overlay: FilterExpr | undefined,
     names?: readonly string[],
   ): Promise<TDbAvailableActions> {
-    const envelopes = await (names ? this._envelopesNamed(names) : this._resolveAugmentEnvelopes());
+    let envelopes = await (names ? this._envelopesNamed(names) : this._resolveAugmentEnvelopes());
     if (!envelopes?.length) return { actions: [] };
+    const visible = await this._actionFields(envelopes);
     const idKeys = id !== null && typeof id === "object" ? Object.keys(id) : [];
-    const fieldsOf = envelopes.map((e) => {
-      const fields = this._gateFields(e);
-      return idKeys.every((k) => fields.has(k)) ? fields : new Set([...fields, ...idKeys]);
-    });
+    const judgedOn = (e: TDbActionEnvelope) => {
+      const fields = this._listedFields(e, visible);
+      const own = visible?.get(e);
+      const keys = own ? idKeys.filter(own) : idKeys;
+      return keys.every((k) => fields.has(k)) ? fields : new Set([...fields, ...keys]);
+    };
+    let fieldsOf = envelopes.map(judgedOn);
     const select = new Set<string>(this.readable.preferredId);
     for (const fields of fieldsOf) for (const f of fields) select.add(f);
     const row = (await this._findRow(id, overlay, { $select: [...select] })) as Record<
@@ -4792,6 +4892,17 @@ export class AsDbReadableController<
       unknown
     > | null;
     if (!row) return { actions: [] };
+    if (visible) {
+      const named = await Promise.all(
+        envelopes.map(async (e) => {
+          const own = visible.get(e);
+          return !own || (await this._namedBy(id, row, own));
+        }),
+      );
+      envelopes = envelopes.filter((_, i) => named[i]);
+      if (envelopes.length === 0) return { actions: [] };
+      fieldsOf = fieldsOf.filter((_, i) => named[i]);
+    }
     const masks = await this._scopeMasks(
       [row],
       envelopes.map((e) => e.info.name),

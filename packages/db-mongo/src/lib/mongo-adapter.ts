@@ -20,6 +20,7 @@ import {
   type TDbInsertManyResult,
   type TDbInsertIgnoreSlot,
   type TDbUpdateResult,
+  type TDbReplaceOptions,
   type TDbUpdateOptions,
   type TDbNativePatchItem,
   type TDbIsolationLevel,
@@ -1920,10 +1921,15 @@ export class MongoAdapter extends BaseDbAdapter {
     );
   }
 
+  override supportsReplaceKeep(): boolean {
+    return true;
+  }
+
   async replaceOne(
     filter: FilterExpr,
     data: Record<string, unknown>,
     expectedVersion?: number,
+    opts?: TDbReplaceOptions,
   ): Promise<TDbUpdateResult> {
     const mongoFilter = await this._buildCasFilter(filter, expectedVersion, "replaceOne");
     if (!mongoFilter) {
@@ -1933,14 +1939,14 @@ export class MongoAdapter extends BaseDbAdapter {
     if (data._id === null) delete data._id;
     const versionColumn = this._table.versionColumnPhysical;
     const counters = this._table.onUpdateIncPhysical;
-    const keep = this._table.insertOnlyPhysical;
+    const keep = [...this._table.insertOnlyPhysical, ...(opts?.keep ?? [])];
     this._log("replaceOne", mongoFilter, data);
     if (versionColumn !== undefined || counters.length > 0 || keep.length > 0) {
       // Mongo's plain replaceOne doesn't accept $inc, so use an aggregation
       // pipeline update via $replaceWith — the replacement document is rebuilt
       // with `version` set to `$<col> + 1` (and every `@db.onUpdate.inc`
       // counter likewise), evaluated atomically server-side. Insert-only
-      // fields (`number.timestamp.created`) keep `$<col>`.
+      // fields (`number.timestamp.created`) and `opts.keep` ones keep `$<col>`.
       // `$literal`: a stored value is data, never an expression (a string
       // starting with `$`, an object with `$`-keys).
       const replacement: Record<string, unknown> = {};
@@ -1948,8 +1954,8 @@ export class MongoAdapter extends BaseDbAdapter {
       for (const col of counters) {
         replacement[col] = incExpr(col, 1);
       }
-      for (const col of keep) {
-        replacement[col] = `$${col}`;
+      for (const [col, below] of byTopLevel(keep)) {
+        replacement[col] = below.length > 0 ? keptIn(data[col] as Document, col, below) : `$${col}`;
       }
       if (versionColumn !== undefined) {
         replacement[versionColumn] = { $add: [`$${versionColumn}`, 1] };
@@ -2662,4 +2668,30 @@ function buildMongoUpdatePipeline(
   for (const field in ops.mul) set[field] = mulExpr(field, ops.mul[field]!);
   if (versionColumn !== undefined) set[versionColumn] = incExpr(versionColumn, 1);
   return [{ $set: set }];
+}
+
+/** `paths` by their first segment, each with what follows it (none: the path is that segment). */
+function byTopLevel(paths: readonly string[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const path of paths) {
+    const dot = path.indexOf(".");
+    const top = dot === -1 ? path : path.slice(0, dot);
+    const below = out.get(top) ?? [];
+    if (dot !== -1) below.push(path.slice(dot + 1));
+    out.set(top, below);
+  }
+  return out;
+}
+
+/**
+ * The expression of the object a replace writes at `at`: `value` plus the
+ * stored values of the paths `keep` below it.
+ */
+function keptIn(value: Document, at: string, keep: readonly string[]): Document {
+  const kept: Document = {};
+  for (const [key, below] of byTopLevel(keep)) {
+    const path = `${at}.${key}`;
+    kept[key] = below.length > 0 ? keptIn(value[key], path, below) : `$${path}`;
+  }
+  return { $mergeObjects: [{ $literal: value }, kept] };
 }

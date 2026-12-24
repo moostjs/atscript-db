@@ -1045,6 +1045,8 @@ For a field written in one kind of write only (`@db.writable.create` / `.update`
 
 Patch preflight is **merge-aware**, mirroring the server's update validation exactly: a nested [`@db.patch.strategy 'merge'`](../api/update-patch#embedded-object-patches) block validates as a deep partial — absent required keys (e.g. server-stamped fields) pass, present keys are still type-checked — while non-merge nested objects keep full validation, since they are `$set` as a whole. Insert and replace always validate the full shape.
 
+A **replace** may leave out a field that `/meta` marks [`readOnly`](./crud#meta-read-only), even when its type requires it: the server fills it or keeps the stored value. An object may be left out when any leaf of it is marked: the server then keeps the stored object whole. One that is sent still needs its required writable leaves. `client.getValidator()` and `createClientValidator(meta)` know the marks; pass `metaFields: meta.fields` to a `ClientValidator` you build yourself.
+
 A form or patch builder decides the same way where it may send a partial object: `mergeStrategyPaths(type)` from `@atscript/db/validator` returns the dot-paths (no array indices) of the objects and arrays whose merge strategy applies — those a patch reaches by their own path, as [Where Merge Applies](/api/update-patch#where-merge-applies) describes. A patch may leave children out of an object only when its path is in the set; any other nested object is sent whole. On the client, pass the deserialized `/meta` type.
 
 ### Lenient writes (projected metas) {#lenient-writes}

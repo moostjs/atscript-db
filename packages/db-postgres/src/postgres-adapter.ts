@@ -45,6 +45,7 @@ import type {
   TDbInsertIgnoreOptions,
   TDbInsertResult,
   TDbUpdateResult,
+  TDbReplaceOptions,
   TDbUpdateOptions,
   TDbDeleteManyOptions,
   TDbWriteLimit,
@@ -1426,10 +1427,15 @@ export class PostgresAdapter extends BaseDbAdapter {
 
   // ── CRUD: Replace ─────────────────────────────────────────────────────────
 
+  override supportsReplaceKeep(): boolean {
+    return true;
+  }
+
   async replaceOne(
     filter: FilterExpr,
     data: Record<string, unknown>,
     expectedVersion?: number,
+    opts?: TDbReplaceOptions,
   ): Promise<TDbUpdateResult> {
     // Use UPDATE instead of DELETE+INSERT to avoid triggering CASCADE deletes.
     // Full replace: every column is assigned — omitted ones
@@ -1440,7 +1446,7 @@ export class PostgresAdapter extends BaseDbAdapter {
       data,
       this._replaceColumns(),
       this._table.versionColumnPhysical,
-      this._table.onUpdateIncPhysical,
+      [...this._table.onUpdateIncPhysical, ...(opts?.keep ?? [])],
     );
     // No `opts`: a replace touches every column, so it always bumps.
     return this.updateOne(filter, full, this._onUpdateIncOps(), expectedVersion);

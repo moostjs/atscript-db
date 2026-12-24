@@ -23,6 +23,9 @@ export const ACTION_SCOPE = Symbol.for("atscript-db.actionScope");
 /** `true` when the controller overrides `actionRowScope`. */
 export const ACTION_SCOPED = Symbol.for("atscript-db.actionScoped");
 
+/** The controller's internal answer to which fields an action's rows are loaded with. */
+export const ACTION_FIELDS = Symbol.for("atscript-db.actionFields");
+
 /** The controller's internal `resolveRowIds` call for an action's ids. */
 export const ROW_RESOLVE_IDS = Symbol.for("atscript-db.resolveRowIds");
 
@@ -31,8 +34,8 @@ export const ROW_RESOLVES = Symbol.for("atscript-db.rowResolves");
 
 /**
  * What the actions module applies to action ids / rows: the
- * controller's {@link ACTION_OVERLAY} / {@link ACTION_SCOPE} methods and
- * `fieldVisibility`, reached duck-typed like the rest of the controller
+ * controller's {@link ACTION_OVERLAY} / {@link ACTION_SCOPE} /
+ * {@link ACTION_FIELDS} methods, reached duck-typed like the rest of the controller
  * surface (see `id-cache.controllerTable`).
  */
 interface TScopedController {
@@ -44,7 +47,7 @@ interface TScopedController {
     ctx: TDbRowIdsContext,
   ) => Promise<TAppliedIds>;
   readonly [ROW_RESOLVES]?: boolean;
-  fieldVisibility?: { readonly scoped: boolean; readonly isVisible: (path: string) => boolean };
+  [ACTION_FIELDS]?: (requiredFields: readonly string[]) => Set<string>;
 }
 
 /** A table the scope check reads candidates from (`preferredId` / `primaryKeys` name them). */
@@ -119,14 +122,4 @@ export function withOverlay(
   overlay: FilterExpr | null | undefined,
 ): FilterExpr {
   return overlay ? ({ $and: [filter, overlay] } as FilterExpr) : filter;
-}
-
-/**
- * The controller's field visibility when request-scoped (`hasField`
- * overridden), else `undefined` — `requiredFields` it hides (a derived field
- * over a hidden source included) are never selected.
- */
-export function actionFieldVisibility(ctx: EventContext): ((path: string) => boolean) | undefined {
-  const visibility = ctx.get(scopedControllerSlot)?.fieldVisibility;
-  return visibility?.scoped ? visibility.isVisible : undefined;
 }

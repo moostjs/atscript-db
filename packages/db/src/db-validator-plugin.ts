@@ -40,6 +40,11 @@ export interface DbValidationContext {
    * `@meta.id` is accepted in `replace` mode.
    */
   keyless?: boolean;
+  /**
+   * Fields (dot-paths) a `replace` accepts absent whatever their type
+   * requires: the write keeps their stored values (`TWriteOptions.keep`).
+   */
+  kept?: ReadonlySet<string>;
   /** Precomputed nav field names — used to skip field-op validation inside TO/FROM/VIA/STORE relations. */
   navFields?: ReadonlySet<string>;
   /**
@@ -370,6 +375,9 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
     if (dbCtx.mode === "insert" && !writableIn(def.metadata, "insert")) {
       return true;
     }
+
+    // ── Replace: a field the write keeps as stored may be absent ────────────
+    if (value === undefined && dbCtx.kept?.has(ctx.path)) return true;
 
     // ── Insert/Replace: accept undefined for auto-generated/defaulted fields ─
     // A union / tuple member is not the field: its annotations (a

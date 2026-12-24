@@ -7,9 +7,9 @@ import { readCurrentActionMeta } from "./current-action";
 import { dbActionIdSlot, dbActionIdsSlot } from "./id-cache";
 import { dbActionQueryTargetSlot, dbActionStaleKey } from "./query-target";
 import {
+  ACTION_FIELDS,
   ACTION_SCOPE,
   ACTION_SCOPED,
-  actionFieldVisibility,
   applyActionScope,
   dbActionOverlaySlot,
   nonEmptyFilter,
@@ -47,7 +47,8 @@ export function asFetchTable(value: unknown): RowFetchTable | null {
  */
 export function seedActionFields(ctx: EventContext, table: RowFetchTable): Set<string> {
   const required = requiredFieldsOf(readCurrentActionMeta(ctx)?.opts);
-  return actionRowFields(table, required, actionFieldVisibility(ctx));
+  const ctrl = ctx.get(scopedControllerSlot);
+  return ctrl?.[ACTION_FIELDS]?.(required) ?? actionRowFields(table, required);
 }
 
 /**

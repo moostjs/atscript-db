@@ -369,8 +369,9 @@ export function replaceColumnsFor(
  * retains a value the caller left out. This is the SQL counterpart of the
  * whole-document replace the memory and MongoDB adapters do natively. The
  * version column is excluded (`buildUpdate` appends the OCC bump itself), and
- * so are `skip` columns (`@db.onUpdate.inc` counters — the statement
- * increments them). Returns a new object; `data` is not mutated.
+ * so are `skip` columns: the `@db.onUpdate.inc` counters (the statement
+ * increments them) and those of `TDbReplaceOptions.keep` (they stay as stored).
+ * Returns a new object; `data` is not mutated.
  */
 export function fillReplacePayload(
   data: Record<string, unknown>,

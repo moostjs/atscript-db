@@ -268,6 +268,20 @@ export class AsDbController<
    */
   protected checkWrite(_ctx: TDbWriteCheckContext): void | Promise<void> {}
 
+  /**
+   * The fields (dot-paths) the caller of a `PUT` may not write: a row
+   * {@link onWrite} returned without a value for one keeps the stored value,
+   * a required field included, instead of resetting it — the table's `keep`
+   * write option. For a permission layer whose `onWrite` drops such fields
+   * from the body; a value `onWrite` leaves in or adds is written. Called once
+   * per request, after `onWrite`. Default: none.
+   */
+  protected keptOnReplace(
+    _action: "replace" | "replaceMany",
+  ): readonly string[] | undefined | Promise<readonly string[] | undefined> {
+    return undefined;
+  }
+
   // ── Transactions ───────────────────────────────────────────────────────
 
   /**
@@ -317,6 +331,18 @@ export class AsDbController<
     if (guard) opts.guard = guard;
     if (check) (opts as TWriteOptions<any>).check = check;
     return isEmptyObject(opts as Record<string, unknown>) ? [] : [opts];
+  }
+
+  /** The table call's trailing options of a replace: {@link _writeArgs}, with {@link keptOnReplace}. */
+  private async _replaceArgs(
+    action: "replace" | "replaceMany",
+  ): Promise<[] | [TWriteOptions<any>]> {
+    // (a writable view's own fields are not the table's: a write never carries them)
+    const { readable, table } = this;
+    const keep = (await this.keptOnReplace(action))?.filter(
+      (path) => table.flatMap.has(path) || !readable.flatMap.has(path),
+    );
+    return keep?.length ? [{ ...this._writeArgs[0], keep }] : this._writeArgs;
   }
 
   /** Resolves a hook result: `undefined` aborts with `abortMessage`, an `Error` is thrown, anything else passes. */
@@ -557,14 +583,14 @@ export class AsDbController<
         Record<string, unknown>
       >;
       this._resolveBulkCas(rows, versionColumn);
-      return this.table.bulkReplace(rows as never, ...this._writeArgs);
+      return this.table.bulkReplace(rows as never, ...(await this._replaceArgs("replaceMany")));
     }
 
     const row = (await this._writeBody("replace", payload, false)) as Record<string, unknown>;
     const hadCas = this._resolveCas(row, versionColumn);
     const result = (await this.table.replaceOne(
       row as never,
-      ...this._writeArgs,
+      ...(await this._replaceArgs("replace")),
     )) as TDbUpdateResult;
     if (hadCas && result.matchedCount === 0) {
       throw await this._disambiguateMismatch(row, versionColumn!);

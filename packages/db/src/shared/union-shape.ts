@@ -59,6 +59,20 @@ export function storedObjectType(
 }
 
 /**
+ * Whether every adapter stores the fields of the object `type` holds one by
+ * one, so a write can change some of them and leave the others: a plain
+ * object, not one value like an array, a `@db.json` or `@db.encrypted` object,
+ * or a union of several object types.
+ */
+export function isStoredByField(type: TAtscriptAnnotatedType): boolean {
+  return (
+    !type.metadata.has("db.json") &&
+    !type.metadata.has("db.encrypted") &&
+    storedObjectType(type) !== undefined
+  );
+}
+
+/**
  * The `T` of a field typed `T | null` whose db annotations (`@db.default.now`
  * of `number.timestamp.created`) describe the field's column like those of a
  * field typed `T` — {@link soleUnionMember}, except for a reference to another

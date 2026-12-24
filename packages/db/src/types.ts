@@ -754,6 +754,16 @@ export interface TDbUpdateOptions {
   limit?: TDbWriteLimit;
 }
 
+/** Per-call options of an adapter `replaceOne`. */
+export interface TDbReplaceOptions {
+  /**
+   * Physical columns (document storage: dot-paths, renames applied) the
+   * replace must leave as stored. `data` holds no value for them. Sent only to
+   * an adapter whose {@link BaseDbAdapter.supportsReplaceKeep} is `true`.
+   */
+  keep?: readonly string[];
+}
+
 /**
  * One row patch of `BaseDbAdapter.nativePatchBatch`: what `nativePatch`
  * receives for that row.
@@ -1762,6 +1772,15 @@ export interface TDbWriteGuardContext<Row = Record<string, unknown>> {
    * equals the number of DISTINCT filters (a missing row counts as a miss).
    */
   filterFor(i: number): _FilterExpr | null;
+  /**
+   * The fields (dot-paths) a replace of `rows[i]` leaves as stored — the row
+   * it leaves behind holds the values of `current(i)` there: the insert-only
+   * ones (`@db.writable.create`, `number.timestamp.created`) and those of
+   * {@link TWriteOptions.keep} the row carries no value for. `[]` for every
+   * other write. A foreign key a nested to-one object of the row sets is not
+   * among them.
+   */
+  keptFields(i: number): readonly string[];
 }
 
 /**
@@ -1842,6 +1861,25 @@ export interface TWriteOptions<Row = Record<string, unknown>> extends TIdResolve
    * Never runs for the nested re-entries a deep write performs on related tables.
    */
   check?: TDbWriteCheck;
+  /**
+   * `replaceOne` / `bulkReplace` only: the fields (dot-paths) the caller has
+   * no say in. A row that carries no value for one keeps the stored value
+   * instead of resetting it, and may leave it out even when the type requires
+   * it — without reading the row, on every adapter. A value a row does carry
+   * is written: drop a client's own before the call.
+   *
+   * A field inside an object is kept on its own (`info.b`) next to the fields
+   * the row sends for that object; an object the row leaves out is kept whole.
+   * A field inside a value stored whole — an array, `@db.json`,
+   * `@db.encrypted`, a union of objects — keeps that value whole. The primary
+   * key, the version column, insert-only fields, the fields every replace
+   * stamps (`@db.onUpdate.*`) and relations follow their own rules whatever is
+   * listed.
+   *
+   * An adapter without support ({@link BaseDbAdapter.supportsReplaceKeep})
+   * refuses such a replace with `NOT_SUPPORTED`.
+   */
+  keep?: readonly string[];
 }
 
 /**
