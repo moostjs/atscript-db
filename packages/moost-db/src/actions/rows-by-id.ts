@@ -275,15 +275,24 @@ export function requiredFieldsOf(opts: unknown): readonly string[] {
  * Id columns (`preferredId`, else the primary key) plus `requiredFields` —
  * minus any `isVisible` hides (`hasField`, and a derived field over a
  * hidden source): a hidden column is never loaded, so a
- * `disabled` predicate sees it as `undefined`. What an action's gate loads.
+ * `disabled` predicate sees it as `undefined`. Of an object with a hidden
+ * part (`columnsBelow`: its columns) only the visible columns are. What an
+ * action's gate loads.
  */
 export function actionRowFields(
   table: { primaryKeys: readonly string[]; preferredId?: readonly string[] },
   requiredFields: readonly string[],
-  isVisible: ((path: string) => boolean) | undefined,
+  isVisible?: (path: string) => boolean,
+  columnsBelow?: (path: string) => readonly string[],
 ): Set<string> {
   const fields = new Set<string>(table.preferredId ?? table.primaryKeys);
-  for (const f of requiredFields) if (!isVisible || isVisible(f)) fields.add(f);
+  for (const f of requiredFields) {
+    if (isVisible && !isVisible(f)) continue;
+    const columns = isVisible && columnsBelow ? columnsBelow(f) : [];
+    const visible = isVisible ? columns.filter(isVisible) : columns;
+    if (visible.length === columns.length) fields.add(f);
+    else for (const column of visible) fields.add(column);
+  }
   return fields;
 }
 

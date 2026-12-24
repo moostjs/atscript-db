@@ -26,6 +26,7 @@ import type {
   TDbInsertManyResult,
   TDbInsertIgnoreSlot,
   TDbUpdateResult,
+  TDbReplaceOptions,
   TDbUpdateOptions,
   TDbDeleteResult,
   TDbIsolationLevel,
@@ -813,14 +814,27 @@ export class MemoryAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Carries the old row's insert-only values (`number.timestamp.created`)
-   * over to a full replace.
+   * Carries the old row's values a full replace leaves as stored over to it:
+   * the insert-only ones (`number.timestamp.created`) and `keep`'s
+   * (`TDbReplaceOptions.keep`, dot-paths).
    */
-  private _keepInsertOnly(target: Record<string, unknown>, oldRow: Record<string, unknown>): void {
+  private _keepStored(
+    target: Record<string, unknown>,
+    oldRow: Record<string, unknown>,
+    keep: readonly string[] = [],
+  ): void {
     for (const col of this._table.insertOnlyPhysical) {
       if (col in oldRow) target[col] = oldRow[col];
       else delete target[col];
     }
+    for (const path of keep) {
+      const value = getPath(oldRow, path);
+      if (value !== undefined) setPath(target, path, cloneValue(value));
+    }
+  }
+
+  override supportsReplaceKeep(): boolean {
+    return true;
   }
 
   /**
@@ -920,6 +934,7 @@ export class MemoryAdapter extends BaseDbAdapter {
     filter: FilterExpr,
     data: Record<string, unknown>,
     expectedVersion?: number,
+    opts?: TDbReplaceOptions,
   ): Promise<TDbUpdateResult> {
     this._assertWritable();
     const sets = containsRelationFilter(filter) ? await this._relationSets(filter) : undefined;
@@ -930,13 +945,14 @@ export class MemoryAdapter extends BaseDbAdapter {
     }
     const { key, row } = matched[0]!;
 
-    // FULL replace: `next` is the payload verbatim, so every field absent from
-    // `data` is dropped — only the version is derived, bumped from the old row's
-    // value (mirrors Mongo's `$replaceWith` with `version: $version + 1`).
+    // FULL replace: `next` is the payload verbatim, so a field absent from
+    // `data` is dropped, unless `_keepStored` carries it over. The version and
+    // the counters are bumped from the old row's values (mirrors Mongo's
+    // `$replaceWith` with `version: $version + 1`).
     const next = cloneValue(data);
     this._bumpVersion(next, row);
     this._bumpCounters(next, row);
-    this._keepInsertOnly(next, row);
+    this._keepStored(next, row, opts?.keep);
 
     const tuples = this._enforceUniqueIndexes(state, next, key);
     this._commitRow(state, key, row, next, tuples);

@@ -142,6 +142,9 @@ import { relGuardState } from "../query/relation-filter";
 
 import { parseDefaultLiteral, resolveDesignType } from "./db-readable";
 
+import { keptColumns, keptFieldsOf, planKeep } from "./replace-keep";
+import type { TKeepPlan } from "./replace-keep";
+
 export { resolveDesignType };
 
 /** `row` without the keys that are dotted paths; `row` itself when it has none. */
@@ -309,7 +312,12 @@ class WriteGuardContext<Row> implements TDbWriteGuardContext<Row> {
     readonly expectedVersions: ReadonlyArray<TDbVersion | undefined>,
     private readonly _table: AtscriptDbTable,
     private readonly _opts?: TIdResolveOptions,
+    private readonly _kept?: (row: Record<string, unknown>) => readonly string[],
   ) {}
+
+  keptFields(i: number): readonly string[] {
+    return this._kept?.(this.rows[i] as Record<string, unknown>) ?? [];
+  }
 
   filterFor(i: number): FilterExpr | null {
     const filters = (this._filters ??= []);
@@ -978,16 +986,19 @@ export class AtscriptDbTable<
    * about to write without a required foreign key — never a stored `null`
    * the type does not allow, nor the engine's own NOT NULL error. Runs on the
    * final rows (defaults and write guard applied). `filled`: the fields the
-   * write itself sets later (a nested child's link to its parent) or picks
-   * the rows by.
+   * write itself sets later (a nested child's link to its parent), picks
+   * the rows by, or keeps as stored.
    */
   private _assertRequiredFks(
     rows: ReadonlyArray<Record<string, unknown>>,
     mode: "insert" | "replace",
-    filled?: readonly string[],
+    filled?: Iterable<string>,
   ): void {
     let required = this._requiredFks(mode);
-    if (filled) required = required.filter(({ field }) => !filled.includes(field));
+    if (filled) {
+      const names = new Set(filled);
+      required = required.filter(({ field }) => !names.has(field));
+    }
     if (required.length === 0) return;
     for (let i = 0; i < rows.length; i++) {
       const missing = this._missingFks(rows[i]!, required);
@@ -1355,6 +1366,7 @@ export class AtscriptDbTable<
       checkDepthOverflow(payloads as Array<Record<string, unknown>>, maxDepth, this._meta);
     }
 
+    const keep = opts?.keep && this._keepPlan(opts.keep);
     const singleStatement = this._isSingleStatementWrite(payloads, depth, guard, check);
     return this._normalizeWrite(() =>
       this._inWriteTransaction(singleStatement, async () => {
@@ -1374,7 +1386,8 @@ export class AtscriptDbTable<
           return c;
         });
         this._gateUnwritable(items, "update", { keyed: opts ?? {} });
-        const makers = this._replaceDefaultMakers(now);
+        // (a kept field, or an object holding one, left out keeps its stored value, not its default)
+        const makers = this._replaceDefaultMakers(now).filter(([f]) => !keep?.optional.has(f));
         for (const item of items) {
           // Stamps after defaults: `@db.onUpdate.inc` counters (defaulted to 0
           // for inserts) leave the payload — the adapter increments them.
@@ -1385,7 +1398,11 @@ export class AtscriptDbTable<
         if (depth === 0) this._normalizeRows(items, "replace");
 
         const validator = this.getValidator("bulkReplace");
-        const ctx: DbValidationContext = { mode: "replace", navFields: this._meta.navFields };
+        const ctx: DbValidationContext = {
+          mode: "replace",
+          navFields: this._meta.navFields,
+          kept: keep?.optional,
+        };
         this._applyDepthCtx(ctx, depth, opts?.countToLevels);
         validateBatch(validator, items, ctx);
 
@@ -1397,12 +1414,13 @@ export class AtscriptDbTable<
             expectedVersions,
             this as AtscriptDbTable,
             opts,
+            (row) => [...this._meta.insertOnly, ...(keep ? this._keptOf(keep, row) : [])],
           );
           if (canNest) await this._gateCallerNestedTo(items, guardCtx, expectedVersions);
           await guard(guardCtx);
           validateBatch(validator, items, ctx);
         }
-        this._assertRequiredFks(items, "replace");
+        this._assertRequiredFks(items, "replace", keep?.paths);
 
         // Nav data for the FROM / VIA phases, from the rows as the guard left them.
         // No item carrying nav data → every nested phase is a no-op: skipped.
@@ -1475,10 +1493,13 @@ export class AtscriptDbTable<
             assertNoVersionWrites(data, versionColumn);
           }
           const prepared = this._prepareReplace(data);
+          const kept = keep ? keptColumns(this._meta, keptFieldsOf(keep, data)) : [];
+          if (!this._meta.nestedObjects) for (const column of kept) delete prepared[column];
           const result = await this.adapter.replaceOne(
             this._fieldMapper.translateFilter(rowFilters[i]!, this._meta),
             prepared,
             expectedVersions[i],
+            ...(kept.length > 0 ? [{ keep: kept }] : []),
           );
           modifiedCount += result.modifiedCount;
           matched[i] = result.matchedCount > 0;
@@ -2357,6 +2378,24 @@ export class AtscriptDbTable<
         this._prepareReplace(dataCopy),
       ),
     );
+  }
+
+  /** The {@link planKeep} of a replace's `keep` option — refused on an adapter that cannot keep a field. */
+  private _keepPlan(fields: readonly string[]): TKeepPlan | undefined {
+    const plan = planKeep(this._meta, fields);
+    if (plan && !this.adapter.supportsReplaceKeep()) {
+      throw notSupported(
+        `The ${this.adapter.constructor.name} adapter cannot leave fields of a replaced row as stored — use an update (PATCH) instead of a replace`,
+        "keep",
+      );
+    }
+    return plan;
+  }
+
+  /** {@link keptFieldsOf} of a row whose nested TO objects have not set their foreign keys yet. */
+  private _keptOf(keep: TKeepPlan, row: Record<string, unknown>): string[] {
+    const set = this._toRelations().filter(({ navField }) => isPlainObject(row[navField]));
+    return keptFieldsOf(keep, row).filter((path) => !set.some(({ fks }) => fks.includes(path)));
   }
 
   /** {@link TDbFieldMeta.insertOnly} columns, physical (see {@link _prepareReplace}). */

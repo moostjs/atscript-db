@@ -48,6 +48,12 @@ export interface ClientValidatorOptions {
    * `code` / `params`; ids missing from it keep the English message.
    */
   messages?: Readonly<Record<string, string>>;
+  /**
+   * `/meta`'s `fields`, which {@link createClientValidator} passes by default:
+   * a replace may leave out a field marked `readOnly` there even when its type
+   * requires it — the server fills it or keeps the stored value.
+   */
+  metaFields?: MetaResponse["fields"];
 }
 
 /**
@@ -61,6 +67,8 @@ export class ClientValidator {
   private _options = new Map<string, Partial<TValidatorOptions>>();
   private _lenientWrites: boolean;
   private _translate?: ReturnType<typeof messagesTranslator>;
+  /** The fields a replace may leave out — see {@link ClientValidatorOptions.metaFields}. */
+  private readonly _readOnly: ReadonlySet<string>;
 
   /**
    * Flat map of dotted field paths to their annotated types: a navigation
@@ -88,6 +96,7 @@ export class ClientValidator {
     const ctx = buildValidationContext(type);
     this.flatMap = ctx.flatMap;
     this.navFields = ctx.navFields;
+    this._readOnly = readOnlyPaths(opts?.metaFields ?? {});
   }
 
   /**
@@ -159,6 +168,7 @@ export class ClientValidator {
     const items = isArray ? data : [data];
     const validator = this._getValidator(mode);
     const ctx: DbValidationContext = { mode, flatMap: this.flatMap, navFields: this.navFields };
+    if (mode === "replace") ctx.kept = this._readOnly;
     for (let i = 0; i < items.length; i++) {
       if (!validator.validate(items[i], true, ctx)) {
         const prefix = isArray ? `[${i}]` : "";
@@ -218,8 +228,25 @@ export function createClientValidator(
   return new ClientValidator(type, {
     versionColumn: meta.versionColumn,
     messages: meta.type.$i18n,
+    metaFields: meta.fields,
     ...opts,
   });
+}
+
+/**
+ * The paths `/meta` marks `readOnly`, and the objects around them (`/meta`
+ * lists the leaves only): a replace that leaves such an object out keeps it whole.
+ */
+function readOnlyPaths(fields: MetaResponse["fields"]): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const [path, { readOnly }] of Object.entries(fields)) {
+    if (!readOnly) continue;
+    out.add(path);
+    for (let dot = path.indexOf("."); dot !== -1; dot = path.indexOf(".", dot + 1)) {
+      out.add(path.slice(0, dot));
+    }
+  }
+  return out;
 }
 
 /** An error entry at `path`, keeping its `code` / `params` (never `details`). */

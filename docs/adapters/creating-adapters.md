@@ -108,7 +108,7 @@ Use `this._resolveInsertedId(data, dbGeneratedId, generated?)` in your insert me
 
 - **`updateOne(filter, data)`** — Update a single record matching the filter. Returns `TDbUpdateResult` with `{ matchedCount, modifiedCount }`.
 - **`updateMany(filter, data)`** — Update all records matching the filter.
-- **`replaceOne(filter, data)`** — Full replacement of a single record (all columns overwritten).
+- **`replaceOne(filter, data, expectedVersion?, opts?)`** — Full replacement of a single record (all columns overwritten, except those in [`opts.keep`](#kept-columns)).
 - **`replaceMany(filter, data)`** — Full replacement of all matching records.
 
 #### Versioned tables {#versioned-tables}
@@ -138,6 +138,10 @@ The `expectedVersion` parameters are typed `TDbVersion` (`number | string`); an 
 #### Insert-only columns {#insert-only-columns}
 
 A top-level [`number.timestamp.created`](/api/crud#replace-one) field is written by the insert only. On **`replaceOne` and `replaceMany`** the core leaves these columns out of `data`, and a full replace must keep the stored value. SQL adapters that take the replace column list from `replaceColumnsFor` (`@atscript/db-sql-tools`) already skip them (`TDbFieldMeta.insertOnly`). A document store that rebuilds the row copies the columns in `this._table.insertOnlyPhysical` from the stored row (on MongoDB, `$<col>` in the `$replaceWith` document). [`@db.writable.create`](/api/write-lifecycle) fields — every column of a create-only object included — are in `TDbFieldMeta.insertOnly` and `insertOnlyPhysical` too, so an adapter that keeps the columns above keeps them as well.
+
+#### Kept columns {#kept-columns}
+
+A `replaceOne` whose caller passed [`keep`](/api/crud#keep-fields) receives the columns to leave as stored in the trailing `opts` argument (`TDbReplaceOptions.keep`). `data` never carries them. They are stored column names, or dot paths into a nested object on an adapter whose `supportsNestedObjects()` is `true`. SQL adapters add them to the columns `fillReplacePayload` skips; a document store copies them from the stored row, creating the object around one only when the stored row has a value there. Return `true` from [`supportsReplaceKeep()`](#supports-replace-keep) once `replaceOne` honours the option.
 
 ### Delete
 
@@ -180,6 +184,10 @@ Without `nativePatchMany`, the table reads the primary keys of the matched rows 
 For an adapter whose `supportsNativePatch()` is `true`, a `bulkUpdate` of several rows passes the patches of its rows, in input order, to the optional `nativePatchBatch(items)` when the call needs no per-row result: no row carries nested relation data and there is no `check`. A row whose patch writes nothing and carries no `$cas` is not patched: the table counts it with your `count`, so the rows before it go in one call and the rows after it in the next. Each item (`TDbNativePatchItem`) holds what `nativePatch` receives for its row: `filter`, `patch`, `ops?`, `expectedVersion?` and `opts?`. Apply the items in input order, each as `nativePatch` would and each with its own CAS check (a stale `expectedVersion` matches nothing), so a later item sees what an earlier one wrote — in one round trip where your engine allows (MongoDB: one ordered `bulkWrite` of `updateOne`s with the update pipeline of `nativePatch`; an item whose pipeline sets nothing is counted between two of them). Stop at the first error and throw it as `nativePatch` would (a unique-index violation is `CONFLICT`): the items before it stay written unless the caller's transaction rolls back. Return `{ matchedCount, modifiedCount }` summed over the items.
 
 Without `nativePatchBatch`, `bulkUpdate` calls your `nativePatch` once per row.
+
+### `supportsReplaceKeep()` {#supports-replace-keep}
+
+Return `true` when `replaceOne` leaves the columns in [`opts.keep`](#kept-columns) as stored. When `false`, a call whose `keep` names a field a replace could reset is refused with `NOT_SUPPORTED` before anything is written, also when every row carries a value for it. A `keep` naming only fields with their own rules (the key, the version, stamped and create-only fields, relations) is a plain replace. That includes an HTTP `PUT` of a controller whose [`keptOnReplace`](/http/customization#keptonreplace) names fields.
 
 ### `supportsNestedObjects()`
 

@@ -43,6 +43,7 @@ import type {
   TDbInsertIgnoreSlot,
   TDbInsertResult,
   TDbUpdateResult,
+  TDbReplaceOptions,
   TDbUpdateOptions,
   TDbDeleteManyOptions,
   TDbWriteLimit,
@@ -1125,10 +1126,15 @@ export class SqliteAdapter extends BaseDbAdapter {
 
   // ── CRUD: Replace ──────────────────────────────────────────────────────────
 
+  override supportsReplaceKeep(): boolean {
+    return true;
+  }
+
   async replaceOne(
     filter: FilterExpr,
     data: Record<string, unknown>,
     expectedVersion?: number,
+    opts?: TDbReplaceOptions,
   ): Promise<TDbUpdateResult> {
     const where = this._oneRowWhere(filter);
     const versionColumn = this._table.versionColumnPhysical;
@@ -1140,7 +1146,7 @@ export class SqliteAdapter extends BaseDbAdapter {
       data,
       replaceColumnsFor(this._table.fieldDescriptors, this.nativeDefaultFns()),
       versionColumn,
-      this._table.onUpdateIncPhysical,
+      [...this._table.onUpdateIncPhysical, ...(opts?.keep ?? [])],
     );
     const { sql, params } = buildUpdate(
       this.resolveTableName(),

@@ -45,6 +45,21 @@ export interface SnNote {
 
     @db.rel.to
     secret?: SnSecret
+
+    @db.rel.FK
+    carrierId?: SnCarrier.id
+
+    @db.rel.to
+    carrier?: SnCarrier
+}
+
+// (the spec seals `id` at runtime: the compiler refuses a write-only key)
+@db.table 'sn_carriers'
+export interface SnCarrier {
+    @meta.id
+    id: string
+
+    label: string
 }
 
 @db.view 'sn_view'

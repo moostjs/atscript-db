@@ -39,6 +39,7 @@ import type {
   TDbInsertIgnoreOptions,
   TDbInsertResult,
   TDbUpdateResult,
+  TDbReplaceOptions,
   TDbUpdateOptions,
   TDbDeleteManyOptions,
   TExistingColumn,
@@ -1926,10 +1927,15 @@ export class MysqlAdapter extends BaseDbAdapter {
 
   // ── CRUD: Replace ─────────────────────────────────────────────────────────
 
+  override supportsReplaceKeep(): boolean {
+    return true;
+  }
+
   async replaceOne(
     filter: FilterExpr,
     data: Record<string, unknown>,
     expectedVersion?: number,
+    opts?: TDbReplaceOptions,
   ): Promise<TDbUpdateResult> {
     // Use UPDATE instead of DELETE+INSERT to avoid triggering CASCADE deletes.
     // Full replace: every column is assigned — omitted ones
@@ -1938,12 +1944,10 @@ export class MysqlAdapter extends BaseDbAdapter {
     // instead of silently merging with the old row.
     const where = this._mutationWhere(filter);
     const versionColumn = this._table.versionColumnPhysical;
-    const full = fillReplacePayload(
-      data,
-      this._replaceColumns(),
-      versionColumn,
-      this._table.onUpdateIncPhysical,
-    );
+    const full = fillReplacePayload(data, this._replaceColumns(), versionColumn, [
+      ...this._table.onUpdateIncPhysical,
+      ...(opts?.keep ?? []),
+    ]);
     const { sql, params } = buildUpdate(
       this.resolveTableName(),
       full,

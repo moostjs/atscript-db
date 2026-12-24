@@ -56,6 +56,7 @@ import type {
   TDbInsertIgnoreSlot,
   TDbInsertIgnoreOptions,
   TDbUpdateResult,
+  TDbReplaceOptions,
   TDbUpdateOptions,
   TDbNativePatchItem,
   TDbDeleteManyOptions,
@@ -1893,12 +1894,26 @@ export abstract class BaseDbAdapter {
   supportsInsertIgnore(): boolean {
     return false;
   }
-  /** `expectedVersion` — a string on a version-token table ({@link supportsVersionTokens}). */
+  /**
+   * `expectedVersion` — a string on a version-token table ({@link supportsVersionTokens}).
+   * `opts.keep` — columns that keep their stored value, see {@link supportsReplaceKeep}.
+   */
   abstract replaceOne(
     filter: FilterExpr,
     data: Record<string, unknown>,
     expectedVersion?: TDbVersion,
+    opts?: TDbReplaceOptions,
   ): Promise<TDbUpdateResult>;
+
+  /**
+   * Whether {@link replaceOne} honours {@link TDbReplaceOptions.keep}. Default
+   * `false`: a replace with the `keep` write option is refused
+   * (`NOT_SUPPORTED`) rather than resetting the fields it names.
+   */
+  supportsReplaceKeep(): boolean {
+    return false;
+  }
+
   /**
    * `opts.keepVersion` — skip the version bump (and never combine with
    * `expectedVersion`); see {@link TDbUpdateOptions}. `expectedVersion` is a

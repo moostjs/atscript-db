@@ -7,6 +7,7 @@ import { current } from "@wooksjs/event-core";
 import { setControllerContext } from "moost";
 
 import { AsDbController } from "../as-db.controller";
+import { buildThinInterceptor } from "../actions/gate-interceptor";
 import { dbActionIdSlot } from "../actions/id-cache";
 // The core test adapter has no package entry — the one relative import that stays.
 import { MockAdapter } from "../../../db/src/__test__/test-utils";
@@ -336,6 +337,8 @@ describe("a unique key over a hidden field is not an identification", () => {
     const load = (body: string) =>
       runInActionCtx(body, async () => {
         setControllerContext(controller as never, "query", "/c/act");
+        // (the action's interceptor binds the controller's table first)
+        await buildThinInterceptor({}).before!(() => {});
         return outcome(() => current().get(dbActionIdSlot));
       });
     const hidden = await load('{"ids":{"code":"C-ALPHA"}}');

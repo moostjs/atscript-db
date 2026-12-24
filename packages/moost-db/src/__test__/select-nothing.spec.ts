@@ -23,7 +23,7 @@ const SECRETS = [
   "SECRETNOTE",
   "MASKEDNAME",
 ];
-type Model = "SnView" | "SnLog" | "SnSecret";
+type Model = "SnView" | "SnLog" | "SnSecret" | "SnNote";
 const spaces = {
   sqlite: () => createSqlite(":memory:"),
   memory: () => createMemory(),
@@ -33,6 +33,7 @@ let seq = 0;
 beforeAll(async () => {
   await prepareFixtures();
   fx = await import("./fixtures/select-nothing.as");
+  fx.SnCarrier.type.props.get("id").metadata.set("db.writeOnly", true);
 });
 
 async function boot(space: keyof typeof spaces, model: Model, mask: string[] = []) {
@@ -41,7 +42,8 @@ async function boot(space: keyof typeof spaces, model: Model, mask: string[] = [
   const secrets = db.getTable(fx.SnSecret);
   const log = db.getTable(fx.SnLog);
   const notes = db.getTable(fx.SnNote);
-  for (const table of [secrets, log, notes]) await table.ensureTable();
+  const carriers = db.getTable(fx.SnCarrier);
+  for (const table of [secrets, log, carriers, notes]) await table.ensureTable();
   await secrets.insertOne({
     id: 1,
     name: "MASKEDNAME",
@@ -49,10 +51,13 @@ async function boot(space: keyof typeof spaces, model: Model, mask: string[] = [
     address: { city: "Rome", zip: "SECRETZIP" },
     extra: { open: "yes" },
   } as never);
-  await notes.insertOne({ id: 1, text: "hello", token: "SECRETNOTE", secretId: 1 } as never);
+  await carriers.insertOne({ id: "SECRETKEY", label: "post" } as never);
+  const note = { id: 1, text: "hello", token: "SECRETNOTE", secretId: 1, carrierId: "SECRETKEY" };
+  await notes.insertOne(note as never);
   await log.insertOne({ line: "started", token: "SECRETTOKEN" } as never);
   const readable =
-    { SnLog: log, SnSecret: secrets, SnView: undefined }[model] ?? db.getView(fx.SnView);
+    { SnLog: log, SnSecret: secrets, SnNote: notes, SnView: undefined }[model] ??
+    db.getView(fx.SnView);
   if (model === "SnView") await (readable as any).dbAdapter.ensureTable?.();
   const prefix = `sn${++seq}`;
 
@@ -150,6 +155,17 @@ for (const space of ["sqlite", "memory"] as const) {
         status: 400,
         body: { errors: [{ path: "$select", message: "it names no readable field" }] },
       });
+    });
+
+    it("only the write-only key of a `$with` target asked for: a refusal, never the key", async () => {
+      const { get } = await boot(space, "SnNote");
+      expect(await get("/query?$select=text&$with=carrier($select=id)")).toMatchObject({
+        status: 400,
+        body: { errors: [{ message: "it names no readable field" }] },
+      });
+      const res = await get("/query?$select=text&$with=carrier($select=id,label)");
+      expect(res.status).toBe(200);
+      expect(res.body[0].carrier).toEqual({ label: "post" });
     });
 
     it("a mix of plain and excluded fields is refused without a preferred id too", async () => {

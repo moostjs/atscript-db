@@ -86,6 +86,7 @@ Adapters declare their capabilities via boolean flags on the `BaseDbAdapter` cla
 | `supportsNestedObjects`       | Stores nested objects natively                           | No  |   No   |  Yes  |  No   |  Yes   |
 | `supportsNativePatch`         | Has native array operations                              | No  |   No   |  Yes  |  No   |   No   |
 | `supportsNativeRelations`     | Joins relations in one query                             | No  |   No   |  Yes  |  No   |   No   |
+| `supportsReplaceKeep`         | A replace can keep stored fields                         | Yes |  Yes   |  Yes  |  Yes  |  Yes   |
 | `supportsRelationFilters`     | Renders `$some` / `$none` in reads and writes            | Yes |  Yes   |  Yes  |  Yes  |  Yes   |
 | `supportsNativeValueDefaults` | DDL carries static defaults (deprecated — not consulted) | Yes |  Yes   |  No   |  Yes  |   No   |
 | `supportsColumnModify`        | ALTER COLUMN type changes                                | Yes |   No   |  N/A  |  Yes  |  N/A   |

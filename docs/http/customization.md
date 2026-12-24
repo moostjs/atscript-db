@@ -28,8 +28,10 @@ All hooks are protected methods with sensible defaults (pass-through or no-op). 
 | `decorateRows(rows, ctx)`               | Both                                  | After every row read                            | Attach ad-hoc `$`-keys to rows                                    |
 | `resolveRowIds(ids, ctx)`               | Both (`"remove"` on `AsDbController`) | Before any id-addressed read, delete or action  | Map stale / alias ids to the row's current id                     |
 | `actionRowScope(action, ctx)`           | Both                                  | Action gate, `$actions` reads                   | Rows an action may run on (candidates in `ctx`)                   |
+| `actionFieldVisible(action)`            | Both                                  | `$actions` reads, `/meta/actions`               | Fields one listed action may be judged on                         |
 | `queryTargetScope(action)`              | Both                                  | Resolving a query target                        | Read scope "all matching rows" resolve under                      |
 | `onWrite(action, data)`                 | AsDbController                        | Before insert/replace/update                    | Transform or reject write data (untrusted body, outside any tx)   |
+| `keptOnReplace(action)`                 | AsDbController                        | On `PUT`                                        | Fields the replace keeps as stored                                |
 | `onRemove(id)`                          | AsDbController                        | Before delete                                   | Allow or prevent deletion                                         |
 | `guardWrite(ctx)`                       | AsDbController                        | Inside the table's tx, validated                | Validated-stage checks / enrichment                               |
 | `guardRemove(ctx)`                      | AsDbController                        | Inside the table's tx, id known                 | Validated-stage delete checks                                     |
@@ -293,6 +295,7 @@ The primary key and `preferredId` are always addressable — they are returned i
 It only rejects references. Pair it with:
 
 - [`transformProjection`](#transformprojection) to strip the hidden values from rows (a request without `$select` returns every column);
+- [`validateControls`](#validatecontrols) for related rows: a `$with` entry without a `$select` returns every column of the related row, also one `hasField("author.email")` hides. Give the entry a `$select` of the visible fields there, or hide the whole relation;
 - [`applyMetaOverlay`](./permissions) to prune `/meta`, which is cached and does not consult `hasField`.
 
 An overridden `hasField` also gates the database's **indexes**, which search inside the engine and would otherwise rank or match on a hidden column:
@@ -311,6 +314,21 @@ A computed `$select` alias cannot take the name of any field of the table, a hid
 `/meta` follows the same rule on its own: under an overridden `hasField` it leaves out of `searchIndexes` every index reading a hidden field, and turns `searchable` / `vectorSearchable` / `geoSearchable` off when the index a request naming none would use reads one (`searchable` stays on for the [`@db.column.searchable` fallback](./advanced#search-fallback) of a table without native search, while any of its fields is visible). The `crud.query` / `crud.pages` control lists drop what the gate would refuse: `index`, `fuzzy` and `rank` when no text index is visible (nor the fallback), `snippet` when no visible text index returns [excerpts](/search/snippets#visibility), `vector` and `threshold` when no vector index is, `search` when neither is; `crud.geo` goes when no geo index is visible. Tables without native search keep the substring fallback over visible fields. The protected `indexFieldPaths()` lists every text / vector / geo index with the logical field paths it reads and which one is the default — read it to describe an index differently. An integer member of an `@db.index.fulltext` is an index field like any other: an index reading a hidden integer member is refused exactly like one reading a hidden string. Text and vector entries come from the adapter's `getSearchIndexes()` (`fields`, `isDefault`); an index whose coverage the adapter cannot tell (a dynamic document-search mapping) lists every field.
 
 An index reading a [`@db.writeOnly`](./crud#write-only) field is answered and left out of `/meta` the same way for every caller, with or without a `hasField` override.
+
+### actionFieldVisible {#actionfieldvisible}
+
+`$actions=true` and [`GET /meta/actions/:id`](./actions#available-actions) judge several actions in one request. When the caller's permission on an action also decides which fields that action shows, return a predicate for it. The action's `disabled` rule, and the reason it gives, then see only the fields that both `hasField` and the predicate show:
+
+```typescript
+protected override async actionFieldVisible(action: string) {
+  const hidden = await hiddenFieldsOf(action); // your policy: field paths
+  return (path: string) => !hidden.some((f) => path === f || path.startsWith(`${f}.`));
+}
+```
+
+`undefined` (the default) leaves `hasField` to decide alone. An id that names a row by a unique key the predicate hides does not list that action. The action's own route judges the row by `hasField` in the action's own request.
+
+A value stored as one unit (an array, a `@db.json` object, a union of objects) reaches the rule whole when it is visible: hiding a path inside it (`payload.token`) does not take that part out. Hide the value itself (`payload`). The same holds for `hasField` on the action's own route.
 
 ### computeEmbedding {#computeembedding}
 
@@ -593,6 +611,23 @@ protected async onWrite(action: string, data: unknown) {
   return approved ? data : undefined
 }
 ```
+
+### keptOnReplace {#keptonreplace}
+
+A `PUT` resets every field the body leaves out. Return the fields it must keep as stored instead, typically those the caller may not write:
+
+```typescript
+protected override onWrite(action: TDbWriteAction, data: any) {
+  if (!isAdmin()) for (const row of [data].flat()) delete row.ownerId;
+  return data;
+}
+
+protected override keptOnReplace() {
+  return isAdmin() ? undefined : ["ownerId"];
+}
+```
+
+It is asked once per `PUT`, single or bulk, and passed to the table as [`keep`](/api/crud#keep-fields): a kept field may be missing from the body even when the model requires it, and **a value `onWrite` or a guard leaves in the row is written**, so remove the ones the caller sent. An object the body leaves out is kept whole when a part of it is named. A [writable view](./writable-views)'s own fields are ignored in the list. `undefined` or an empty list (the default) is a plain replace.
 
 ### onRemove {#onremove}
 

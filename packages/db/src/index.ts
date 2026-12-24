@@ -129,7 +129,7 @@ export {
 export { nestDottedWith } from "./shared/with-nesting";
 export { soleUnionMember } from "./shared/union-shape";
 // ── Stored object type, search member kind ───────────────────────────────────
-export { storedObjectType } from "./shared/union-shape";
+export { isStoredByField, storedObjectType } from "./shared/union-shape";
 export { searchMemberKind, searchPrefixBounds } from "./shared/search-fields";
 export type { TSearchMemberKind } from "./shared/search-fields";
 
@@ -231,6 +231,7 @@ export type {
   TInsertOneOptions,
   TDbUpdateResult,
   TDbUpdateOptions,
+  TDbReplaceOptions,
   TDbNativePatchItem,
   TDbWriteLimit,
   TDbDeleteManyOptions,
