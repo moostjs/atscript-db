@@ -36,7 +36,10 @@ export async function wrapNestedError<R>(navField: string, fn: () => Promise<R>)
       throw new ValidatorError(prefixErrorPaths(error.errors, navField));
     }
     if (error instanceof DbError) {
-      throw new DbError(error.code, prefixErrorPaths(error.errors, navField));
+      // The message is not always an entry's, and the cause is for the server's log.
+      const { code, errors, message, cause } = error;
+      const options = cause === undefined ? undefined : { cause };
+      throw new DbError(code, prefixErrorPaths(errors, navField), message, options);
     }
     throw error;
   }

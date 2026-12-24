@@ -2,6 +2,7 @@ import { describe, it, expect } from "vite-plus/test";
 
 import { BaseDbAdapter, DbError, aggregateFailure, isConflict, uniqueKeyTuple } from "../index";
 import { findRowsByKeys, keyString, rowMatchesKey } from "../shared/keys";
+import { wrapNestedError } from "../table/error-utils";
 
 describe("uniqueKeyTuple", () => {
   it("is undefined when any component is null / missing (NULL never collides)", () => {
@@ -45,6 +46,27 @@ describe("isConflict / aggregateFailure", () => {
     expect(err).toBeInstanceOf(AggregateError);
     expect(err.message).toBe("close failed: a; b");
     expect(err.errors).toHaveLength(2);
+  });
+});
+
+describe("wrapNestedError", () => {
+  const nested = (error: DbError) =>
+    wrapNestedError("lines", () => Promise.reject(error)).catch((e: unknown) => e as DbError);
+
+  it("keeps the message and the cause of an error without entries", async () => {
+    const cause = new Error("driver");
+    const err = await nested(new DbError("NOT_SUPPORTED", [], "PUT is not allowed", { cause }));
+    expect(err).toMatchObject({ code: "NOT_SUPPORTED", message: "PUT is not allowed", errors: [] });
+    expect(err.cause).toBe(cause);
+  });
+
+  it("keeps a message that is not an entry's and prefixes the entries", async () => {
+    const err = await nested(
+      new DbError("CONFLICT", [{ path: "sku", message: "taken" }], "The service refused the row"),
+    );
+    expect(err.message).toBe("The service refused the row");
+    expect(err.errors).toEqual([{ path: "lines.sku", message: "taken" }]);
+    expect("cause" in err).toBe(false);
   });
 });
 
