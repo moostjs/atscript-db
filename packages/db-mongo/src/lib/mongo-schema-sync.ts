@@ -34,7 +34,13 @@ import {
 } from "./mongo-types";
 import { hasAncestorIn, isArrayPath, joinPath } from "./path-utils";
 import { buildViewPipeline } from "./mongo-view-pipeline";
-import { isLiveSeries, liveSeriesOptions, recreateSeries, type TSeriesHost } from "./timeseries";
+import {
+  isLiveSeries,
+  liveSeriesOptions,
+  rowsCollection,
+  recreateSeries,
+  type TSeriesHost,
+} from "./timeseries";
 
 // ── Host interface ───────────────────────────────────────────────────────────
 
@@ -118,7 +124,9 @@ interface TRemoteMongoSearchIndex {
 // ── Table existence ──────────────────────────────────────────────────────────
 
 export async function tableExistsImpl(host: TMongoSchemaSyncHost): Promise<boolean> {
-  return host.collectionExists();
+  const { series, db, tableName } = host.seriesHost;
+  // (schema sync finishes a recreate that stopped: no table to create)
+  return series ? (await rowsCollection(db, tableName)) !== undefined : host.collectionExists();
 }
 
 // ── Table options ────────────────────────────────────────────────────────────
@@ -144,6 +152,9 @@ export async function getExistingTableOptionsImpl(
   host: TMongoSchemaSyncHost,
   tableName?: string,
 ): Promise<TExistingTableOption[]> {
+  if (host.seriesHost.series) {
+    return liveSeriesOptions(host.db, tableName ?? host._table.tableName);
+  }
   const cols = await host.db
     .listCollections({ name: tableName ?? host._table.tableName }, { nameOnly: false })
     .toArray();
@@ -151,9 +162,6 @@ export async function getExistingTableOptionsImpl(
     return [];
   }
   const collOpts = cols[0].options;
-  if (host.seriesHost.series) {
-    return liveSeriesOptions(collOpts);
-  }
   if (!collOpts?.capped) {
     return [];
   }

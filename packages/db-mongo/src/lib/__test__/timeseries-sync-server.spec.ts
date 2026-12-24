@@ -181,12 +181,14 @@ describe("a change that needs a new collection", () => {
     ["TsBase", "TsNewObjectKeyCopied", "key", "source", "sensorId"],
     ["TsBase", "TsNewTimeCopied", "time", "time", "at"],
     ["TsPlain", "TsNewKeyCopied", "key", "deviceId", "<old name>"],
-  ])("%s → %s: a new field as the %s is refused", async (from, to, what, field, old) => {
+  ])("%s → %s: a %s that no row has is refused", async (from, to, what, field, old) => {
     await seeded(from);
     const before = await stored();
     const entry = await sync(to);
     expect(entry.errors).toEqual([
-      expect.stringContaining(`The ${what} "${field}" of time series "ts_sync" is a new field`),
+      expect.stringContaining(
+        `The ${what} "${field}" of time series "ts_sync" is missing in stored`,
+      ),
     ]);
     expect(entry.errors[0]).toContain(`@db.column.renamed "${old}"`);
     expect(await stored()).toEqual(before);
@@ -221,6 +223,42 @@ describe("a change that needs a new collection", () => {
     await table("TsBase").insertMany(rows);
     expect((await sync("TsOtherKeyCopied")).errors ?? []).toEqual([]);
     expect(await all("TsOtherKeyCopied")).toMatchObject(rows);
+  });
+
+  it("a key that an earlier sync added is refused: the rows of before do not have it", async () => {
+    await seeded("TsBase");
+    expect((await sync("TsDeviceAdded")).errors ?? []).toEqual([]);
+    await table("TsDeviceAdded").insertOne({ ...rows[0], deviceId: 1 });
+    expect((await sync("TsNewKeyCopied")).errors).toEqual([
+      expect.stringMatching(
+        /key "deviceId" .* missing in stored rows — @db.column.renamed fills a field only in the sync/,
+      ),
+    ]);
+    expect(await db.collection("ts_sync").countDocuments({ sensorId: { $exists: true } })).toBe(
+      N + 1,
+    );
+    // (with the field in every row it is a key like any other)
+    await db.collection("ts_sync").deleteMany({ sensorId: { $exists: true } });
+    await table("TsDeviceAdded").insertMany(rows.map((r) => ({ ...r, deviceId: 1 })));
+    expect((await sync("TsNewKeyCopied")).errors ?? []).toEqual([]);
+    expect((await stored()).options.timeseries.metaField).toBe("deviceId");
+  });
+
+  it("a required field of an object key that rows do not have is refused", async () => {
+    const source = { site: "a", device: 1 };
+    const held = () => db.collection("ts_sync").countDocuments({ "source.site": "a" });
+    await sync("TsObjectKey");
+    await table("TsObjectKey").insertMany(rows.map((r) => ({ at: r.at, source, value: r.value })));
+    const refused = [expect.stringMatching(/key "source.place" .* missing in stored rows/)];
+    expect((await sync("TsObjectKeyPart")).errors).toEqual(refused);
+    // … also when it was optional first
+    expect((await sync("TsObjectKeyBoth")).errors ?? []).toEqual([]);
+    expect((await sync("TsObjectKeyPart")).errors).toEqual(refused);
+    expect(await held()).toBe(N);
+    // The object itself can be renamed
+    await sync("TsObjectKey");
+    expect((await sync("TsObjectKeyRenamed")).errors ?? []).toEqual([]);
+    expect(await db.collection("ts_sync").countDocuments({ "origin.site": "a" })).toBe(N);
   });
 
   it("takes no option along that safe mode leaves out", async () => {
@@ -434,6 +472,74 @@ describe("a recreate that stopped halfway", () => {
     expect(await stored("ts_sync__recreate")).toBeUndefined();
   });
 
+  /** The state after a recreate stopped between dropping the table and filling it again. */
+  async function stopped(model: string, stages: object[] = [], timeseries: object = series) {
+    await seeded(model);
+    const $out = { db: db.databaseName, coll: "ts_sync__recreate", timeseries };
+    await db
+      .collection("ts_sync")
+      .aggregate([...stages, { $out }])
+      .toArray();
+    await db.collection("ts_sync").drop();
+  }
+
+  it("the plan and the run tell that it is finished, also when nothing else changed", async () => {
+    await stopped("TsBase");
+    const opts = { safe: true };
+    const plan = await new SchemaSync(newSpace()).plan([fx.TsBase], opts);
+    expect(plan.status).toBe("changes-needed");
+    const run = await new SchemaSync(newSpace()).run([fx.TsBase], opts);
+    for (const entry of [...plan.entries, ...run.entries].filter((e) => e.name === "ts_sync")) {
+      expect([entry.status, entry.destructive, entry.skipped]).toEqual(["alter", false, []]);
+      expect(entry.optionChanges).toMatchObject([
+        { key: "collection", oldValue: expect.stringContaining("ts_sync__recreate") },
+      ]);
+    }
+    expect(await all("TsBase")).toMatchObject(rows);
+    expect((await new SchemaSync(newSpace()).run([fx.TsBase])).status).toBe("up-to-date");
+  });
+
+  it.each(["TsExpires", "TsFinerCopied"])(
+    "takes the expiry of %s as a change that loses rows, which safe mode leaves out",
+    async (model) => {
+      await stopped("TsBase");
+      const safe = await sync(model, { safe: true });
+      expect([safe.errors, safe.skipped, safe.pending]).toEqual([[], ["table-options"], true]);
+      expect(safe.print("result").join("\n")).toContain("rows older than 18000 days");
+      expect((await stored()).options.expireAfterSeconds).toBeUndefined();
+      expect(await all(model)).toMatchObject(rows);
+
+      await db.dropDatabase();
+      await stopped("TsBase");
+      const warned: string[] = [];
+      const warn = (text: string) => warned.push(text);
+      const schema = new SchemaSync(newSpace(), { ...NoopLogger, warn } as any);
+      await schema.plan([fx[model]]);
+      expect(warned.join("\n")).toContain("rows older than 18000 days");
+      expect((await schema.run([fx[model]])).status).toBe("synced");
+      expect(warned.filter((text) => text.includes("rows older than 18000 days"))).toHaveLength(2);
+      expect((await stored()).options.expireAfterSeconds).toBeDefined();
+      expect(await all(model)).toMatchObject(rows);
+    },
+  );
+
+  it("gets the expiry also when the same sync recreates the table for another reason", async () => {
+    await stopped("TsBase");
+    expect((await sync("TsExpiresRetyped")).recreated).toBe(true);
+    expect((await stored()).options.expireAfterSeconds).toBeDefined();
+    expect(await db.collection("ts_sync").countDocuments()).toBe(N);
+  });
+
+  it("whose rows have another key already needs the model of the recreate", async () => {
+    const rename = [{ $set: { device: "$sensorId" } }, { $unset: "sensorId" }];
+    await stopped("TsBase", rename, { ...series, metaField: "device" });
+    expect((await sync("TsBase", { force: true })).errors).toEqual([
+      `The key "sensorId" of time series "ts_sync" is missing in the rows of "ts_sync__recreate", left of a recreate that did not finish — run schema sync with the model of that recreate`,
+    ]);
+    expect(await stored()).toBeUndefined();
+    expect(await db.collection("ts_sync__recreate").countDocuments()).toBe(N);
+  });
+
   /** Leaves a copy of the table's rows, as a recreate stopped after its first or second half does. */
   const leaveCopy = () =>
     db
@@ -532,7 +638,13 @@ describe("a series lost since the last sync, its stored hash still matching", ()
   it("a missing one is created again", async () => {
     await seeded("TsBase");
     await db.collection("ts_sync").drop();
-    expect(await status()).toBe("synced");
+    const schema = new SchemaSync(newSpace());
+    const { entries } = await schema.plan([fx.TsBase]);
+    const run = await schema.run([fx.TsBase]);
+    expect(run.status).toBe("synced");
+    for (const entry of [...entries, ...run.entries].filter((e) => e.name === "ts_sync")) {
+      expect(entry.status).toBe("create");
+    }
     expect((await stored()).type).toBe("timeseries");
     expect(await status()).toBe("up-to-date");
   });

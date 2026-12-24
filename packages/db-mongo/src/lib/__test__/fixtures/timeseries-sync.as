@@ -274,3 +274,93 @@ export interface TsNewKeyDropped {
     channel: string
     value: number
 }
+
+// The later key, first as an ordinary field
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+export interface TsDeviceAdded {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    deviceId: number.int
+    channel: string
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsObjectKey {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    source: {
+        site: string
+        device: number.int
+        rack?: {
+            slot: number.int
+        }
+    }
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsObjectKeyPart {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    source: {
+        place: string
+        device: number.int
+        rack?: {
+            slot: number.int
+        }
+    }
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsObjectKeyBoth {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    source: {
+        site: string
+        place?: string
+        device: number.int
+        rack?: {
+            slot: number.int
+        }
+    }
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.sync.method 'recreate'
+export interface TsObjectKeyRenamed {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    @db.column.renamed 'source'
+    origin: {
+        site: string
+        device: number.int
+        rack?: {
+            slot: number.int
+        }
+    }
+    value: number
+}
+
+@db.table 'ts_sync'
+@db.mongo.timeseries 'minute'
+@db.mongo.timeseries.expireAfter 18000, 'day'
+@db.sync.method 'recreate'
+export interface TsExpiresRetyped {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    channel: string
+    value: string
+}
