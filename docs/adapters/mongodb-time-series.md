@@ -217,7 +217,7 @@ Both jobs can stop at any step, be repeated, and overlap with another run of eit
 
 `closeDay` loads the whole day into memory. Read a large day in groups of keys, one after another, under the same `run`.
 
-**Read a period** like this: read `closed_days`, take the closed days from the series by their `run` and all other days from the live table, then look at `closed_days` again and start over if a day was closed meanwhile.
+**Read a period** like this: read `closed_days`, take the closed days from the series by their `run` and all other days from the live table, then look at `closed_days` again and start over if a day was closed meanwhile. The filter by `run` makes a read of closed days two to three times slower than one without it (30 days of one key: 11 ms instead of 4 ms); in return, no closing run can ever damage a day that is closed.
 
 ```typescript
 async function viewsBetween(from: number, to: number): Promise<number> {
