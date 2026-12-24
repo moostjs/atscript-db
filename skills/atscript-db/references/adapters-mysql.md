@@ -28,7 +28,8 @@ const db2 = createAdapter("mysql://root:@localhost:3306/app", { connectionLimit:
 
 When `Mysql2Driver` creates the pool itself it sets:
 
-- `timezone: "+00:00"` — write/read in UTC.
+- `timezone: "+00:00"` — `Date` params are written as UTC. This is NOT the MySQL session zone:
+- Session zone other than UTC (server default zone; RDS = UTC) → server-filled times (`@db.default.now`, `@db.mysql.onUpdate`) read back shifted by the offset, a `TIMESTAMP` write in a DST gap hour fails; logged once as a warning. Fix: server `default-time-zone = '+00:00'`, or `utcSession: true` (2nd arg of `Mysql2Driver`, or an option of `createAdapter`; default `false`). Existing `TIMESTAMP` values the app wrote then read shifted → convert once first: `CONVERT_TZ(col, '+00:00', '<old zone>')` in a UTC session. `DATETIME` and numeric (`BIGINT`) times are not affected.
 - `supportBigNumbers: true`, `bigNumberStrings: false`.
 - `jsonStrings: true` (also enforced in the driver's `typeCast`) — `JSON` columns read as text (like MariaDB / SQLite) and parsed by atscript-db, so a JSON string value stays a string.
 - `typeCast`: `TIMESTAMP` / `DATETIME` → epoch ms `number` (via `utcDatetimeToEpochMs`). `DECIMAL` / `NEWDECIMAL` → exact text, whatever `decimalNumbers`.

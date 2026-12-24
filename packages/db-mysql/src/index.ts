@@ -26,15 +26,17 @@ export type {
  *
  * @param uri - MySQL connection URI (e.g., `mysql://root@localhost:3306/mydb`)
  * @param options - Additional pool options passed to mysql2. `strictMode: false`
- *   (not a pool option) opts out of the per-session `STRICT_TRANS_TABLES` ({@link Mysql2Driver});
+ *   (not a pool option) opts out of the per-session `STRICT_TRANS_TABLES` and `utcSession: true`
+ *   sets every session's time zone to UTC ({@link Mysql2Driver});
  *   `viewJoinPruning: false` (not a pool option) reads managed views by name
  *   ({@link TMysqlAdapterOptions}).
  * @returns A `DbSpace` that creates `MysqlAdapter` instances per table.
  */
 export function createAdapter(uri: string, options?: Record<string, unknown>): DbSpace {
-  const { strictMode, viewJoinPruning, ...pool } = options ?? {};
+  const { strictMode, utcSession, viewJoinPruning, ...pool } = options ?? {};
   const driver = new Mysql2Driver({ uri, ...pool } as any, {
     strictMode: strictMode as boolean | undefined,
+    utcSession: utcSession as boolean | undefined,
   });
   const adapterOptions = { viewJoinPruning: viewJoinPruning as boolean | undefined };
   return new DbSpace(() => new MysqlAdapter(driver, adapterOptions), {

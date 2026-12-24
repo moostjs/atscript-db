@@ -21,7 +21,7 @@ const createPool = vi.fn((_opts: unknown) => ({
 }));
 vi.mock("mysql2/promise", () => ({ default: { createPool }, createPool }));
 
-import { Mysql2Driver, ENSURE_STRICT_SQL } from "../mysql2-driver";
+import { Mysql2Driver, ENSURE_STRICT_SQL, UTC_SESSION_SQL } from "../mysql2-driver";
 
 /** The options the driver passes to the pools it creates, `typeCast` included. */
 const driverPoolOptions = async (): Promise<any> => {
@@ -78,6 +78,14 @@ describe("Mysql2Driver strictMode", () => {
     };
     new Mysql2Driver(pool as never);
     expect(open()).toEqual([ENSURE_STRICT_SQL]);
+  });
+
+  it("utcSession adds the time zone SET, with or without strictMode; off by default", async () => {
+    await new Mysql2Driver({ host: "h" }, { utcSession: true }).close();
+    expect(open()).toEqual([ENSURE_STRICT_SQL, UTC_SESSION_SQL]);
+    listeners.length = 0;
+    await new Mysql2Driver({ host: "h" }, { utcSession: true, strictMode: false }).close();
+    expect(open()).toEqual([UTC_SESSION_SQL]);
   });
 
   it("a connection opened before the driver is made strict once, on its first acquire", () => {

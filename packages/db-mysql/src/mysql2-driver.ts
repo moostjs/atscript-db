@@ -87,33 +87,47 @@ export interface TMysql2DriverOptions {
    * to keep the server's `sql_mode` untouched.
    */
   strictMode?: boolean;
+  /**
+   * Set the session `time_zone` of every pool connection to UTC (default
+   * `false`: the server's). The adapter writes and reads UTC text, so under
+   * another zone a time the SERVER fills in (`@db.default.now`,
+   * `@db.mysql.onUpdate`) reads back shifted by the zone's offset, and a time
+   * in the hour that a clock change skips is refused. The adapter warns once
+   * about such a session. `TIMESTAMP` values the app wrote under another zone
+   * read shifted once this is on: convert them first (docs, "Session time zone").
+   */
+  utcSession?: boolean;
 }
 
 /** Appends `STRICT_TRANS_TABLES` to the session `sql_mode` unless a strict mode is already set. */
 export const ENSURE_STRICT_SQL =
   "SET SESSION sql_mode = IF(FIND_IN_SET('STRICT_TRANS_TABLES', @@SESSION.sql_mode) OR FIND_IN_SET('STRICT_ALL_TABLES', @@SESSION.sql_mode), @@SESSION.sql_mode, CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), 'STRICT_TRANS_TABLES'))";
 
+/** Puts the session in the zone whose text the adapter writes and reads. */
+export const UTC_SESSION_SQL = "SET SESSION time_zone = '+00:00'";
+
 /**
- * Runs {@link ENSURE_STRICT_SQL} once on every connection of the pool: on
+ * Runs `statements` once on every connection of the pool: on
  * `connection` for the ones the pool opens, and on `acquire` for a connection
  * opened before the driver was constructed (a pre-used pool). The statement is
  * queued on the connection before the pool hands it out, so it precedes every
- * query; a failure leaves the server's mode in place.
+ * query; a failure leaves the server's setting in place.
  */
-function ensureStrict(pool: import("mysql2/promise").Pool): void {
+function initSessions(pool: import("mysql2/promise").Pool, statements: readonly string[]): void {
+  if (statements.length === 0) return;
   // the promise pool forwards `on` to the callback pool: the listener gets the raw connection
   type TRawConn = { query(sql: string, cb: () => void): unknown };
   const raw = pool as unknown as {
     on(event: "connection" | "acquire", listener: (conn: TRawConn) => void): void;
   };
   const seen = new WeakSet<TRawConn>();
-  const strict = (conn: TRawConn): void => {
+  const init = (conn: TRawConn): void => {
     if (seen.has(conn)) return;
     seen.add(conn);
-    conn.query(ENSURE_STRICT_SQL, () => {});
+    for (const sql of statements) conn.query(sql, () => {});
   };
-  raw.on("connection", strict);
-  raw.on("acquire", strict);
+  raw.on("connection", init);
+  raw.on("acquire", init);
 }
 
 /**
@@ -145,8 +159,9 @@ function ensureStrict(pool: import("mysql2/promise").Pool): void {
  *
  * Every new pool connection gets `STRICT_TRANS_TABLES` appended to its session
  * `sql_mode`; pass `{ strictMode: false }` as the second
- * argument to opt out. A pre-created `Pool` is covered too: connections it
- * opened earlier get the statement when they are first acquired through it.
+ * argument to opt out. `{ utcSession: true }` also sets its time zone to UTC.
+ * A pre-created `Pool` is covered too: connections it
+ * opened earlier get the statements when they are first acquired through it.
  *
  * A pre-created `Pool` reads rows the driver's way too (the `typeCast` and
  * `supportBigNumbers` go with every query); keep its
@@ -165,11 +180,14 @@ export class Mysql2Driver implements TMysqlDriver {
     poolOrConfig: string | import("mysql2/promise").Pool | import("mysql2/promise").PoolOptions,
     options: TMysql2DriverOptions = {},
   ) {
-    const strict = options.strictMode !== false;
+    const statements = [
+      ...(options.strictMode === false ? [] : [ENSURE_STRICT_SQL]),
+      ...(options.utcSession ? [UTC_SESSION_SQL] : []),
+    ];
     if (typeof poolOrConfig === "object" && "execute" in poolOrConfig) {
       // Pre-created pool instance
       this.pool = poolOrConfig as import("mysql2/promise").Pool;
-      if (strict) ensureStrict(this.pool);
+      initSessions(this.pool, statements);
     } else {
       // Dynamic import to keep mysql2 optional and support both CJS and ESM
       this.poolInit = import("mysql2/promise").then((mysql) => {
@@ -192,7 +210,7 @@ export class Mysql2Driver implements TMysqlDriver {
             typeCast: atscriptTypeCast,
           });
         }
-        if (strict) ensureStrict(this.pool);
+        initSessions(this.pool, statements);
         return this.pool;
       });
     }

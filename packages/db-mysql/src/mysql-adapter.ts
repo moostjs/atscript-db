@@ -253,8 +253,8 @@ function epochSource(field: TDbFieldMeta, existingType: string): { fromText: boo
   return fromText || NUMERIC_SQL_TYPE.test(existingType) ? { fromText } : undefined;
 }
 
-/** Drivers whose session `sql_mode` was already checked for strictness (see `_warnNonStrictMode`). */
-const nonStrictChecked = new WeakSet<TMysqlDriver>();
+/** Drivers whose session was already checked (see `_warnSessionSettings`). */
+const sessionChecked = new WeakSet<TMysqlDriver>();
 
 /**
  * Zones `CONVERT_TZ` is known to handle, per driver (adapters are per table
@@ -1100,6 +1100,7 @@ export class MysqlAdapter extends BaseDbAdapter {
   // ── CRUD: Insert ──────────────────────────────────────────────────────────
 
   async insertOne(data: Record<string, unknown>): Promise<TDbInsertResult> {
+    if (!sessionChecked.has(this.driver)) await this._warnSessionSettings();
     const { sql, params } = this._insertSql.build(this.resolveTableName(), data);
     this._log(sql, params);
     const result = await this._wrapConstraintError(() => this._exec().run(sql, params));
@@ -1107,6 +1108,7 @@ export class MysqlAdapter extends BaseDbAdapter {
   }
 
   async insertMany(data: Array<Record<string, unknown>>): Promise<TDbInsertManyResult> {
+    if (!sessionChecked.has(this.driver)) await this._warnSessionSettings();
     if (data.length === 0) {
       return { insertedCount: 0, insertedIds: [] };
     }
@@ -1277,23 +1279,51 @@ export class MysqlAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Warns ONCE per driver when the session `sql_mode` is not strict: writes
+   * Warns ONCE per driver about session settings the adapter does not expect:
+   * a non-strict `sql_mode` and a time zone other than UTC. Only probes when
+   * the adapter has a logger.
+   */
+  private async _warnSessionSettings(): Promise<void> {
+    if (this.logger === NoopLogger || sessionChecked.has(this.driver)) return;
+    sessionChecked.add(this.driver);
+    try {
+      await this._warnNonStrictMode();
+      await this._warnNonUtcSession();
+    } catch {
+      sessionChecked.delete(this.driver);
+    }
+  }
+
+  /**
+   * A session zone other than UTC: what the server fills in (`CURRENT_TIMESTAMP`)
+   * is then not the UTC text a read takes it for. Asked for a day in winter and
+   * one in summer, as a zone may agree with UTC in one of them.
+   */
+  private async _warnNonUtcSession(): Promise<void> {
+    const row = await this._exec().get(
+      "SELECT @@SESSION.time_zone AS zone, UNIX_TIMESTAMP('2020-01-01') AS winter, UNIX_TIMESTAMP('2020-07-01') AS summer",
+      [],
+    );
+    if (!row || (Number(row.winter) === 1_577_836_800 && Number(row.summer) === 1_593_561_600)) {
+      return;
+    }
+    this.logger.warn(
+      `MySQL session time zone is not UTC (${String(row.zone)}): times the server fills in (@db.default.now, @db.mysql.onUpdate) read back shifted by its offset, and a time in the hour a clock change skips is refused. Set the server's default zone to UTC or pass { utcSession: true } to the driver; TIMESTAMP values already stored must be converted first`,
+    );
+  }
+
+  /**
+   * Warns when the session `sql_mode` is not strict: writes
    * (insert-ignore included) assume `STRICT_TRANS_TABLES` / `STRICT_ALL_TABLES`
    * (the MySQL 8 default); a non-strict mode coerces a NOT NULL violation to the
-   * column default instead of failing. Only probes when the adapter has a logger.
+   * column default instead of failing.
    */
   private async _warnNonStrictMode(): Promise<void> {
-    if (this.logger === NoopLogger || nonStrictChecked.has(this.driver)) return;
-    nonStrictChecked.add(this.driver);
-    try {
-      const mode = await this._sessionSqlMode();
-      if (mode !== undefined && !/STRICT_(TRANS|ALL)_TABLES/.test(mode)) {
-        this.logger.warn(
-          `MySQL session sql_mode lacks STRICT_TRANS_TABLES / STRICT_ALL_TABLES (${mode}): writes assume a strict mode and a non-strict server silently coerces NOT NULL violations`,
-        );
-      }
-    } catch {
-      nonStrictChecked.delete(this.driver);
+    const mode = await this._sessionSqlMode();
+    if (mode !== undefined && !/STRICT_(TRANS|ALL)_TABLES/.test(mode)) {
+      this.logger.warn(
+        `MySQL session sql_mode lacks STRICT_TRANS_TABLES / STRICT_ALL_TABLES (${mode}): writes assume a strict mode and a non-strict server silently coerces NOT NULL violations`,
+      );
     }
   }
 
@@ -1414,7 +1444,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     opts?: TDbInsertIgnoreOptions,
   ): Promise<TDbInsertIgnoreSlot[]> {
     if (data.length === 0) return [];
-    await this._warnNonStrictMode();
+    await this._warnSessionSettings();
     const { columns, batches } = chunkInsertRows(data);
     const inTx = this._txConnection() !== undefined;
     const mode: TIgnoreMode = {
@@ -2018,7 +2048,7 @@ export class MysqlAdapter extends BaseDbAdapter {
   // ── Schema ────────────────────────────────────────────────────────────────
 
   async prepareTypeMapper(): Promise<void> {
-    await this._warnNonStrictMode();
+    await this._warnSessionSettings();
     if (this._supportsVector === undefined && this._vectorFields.size > 0) {
       await this._detectVectorSupport();
     }

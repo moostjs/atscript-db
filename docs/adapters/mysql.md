@@ -92,6 +92,32 @@ const driver = new Mysql2Driver("mysql://root:pass@localhost:3306/mydb", { stric
 
 For a `Pool` you create yourself the driver adds the statement to connections the pool opens after the driver is constructed, and to a connection it opened earlier the first time that connection is acquired — so a pool warmed before the driver existed ends up uniformly strict. A custom `TMysqlDriver` is not touched — set the mode in your own connection init.
 
+### Session time zone {#session-time-zone}
+
+The adapter writes and reads the times of `TIMESTAMP` and `DATETIME` columns as UTC text, so the MySQL session should be in UTC. Amazon RDS is by default; a server you install takes the zone of its machine. In a session of another zone
+
+- a time the server fills in (`@db.default.now`, `@db.mysql.onUpdate`) reads back shifted by the zone's offset;
+- writing a time to a `TIMESTAMP` column fails when it falls in the hour a clock change skips.
+
+The adapter logs one warning when it finds such a session. Set the server's default zone to UTC (`default-time-zone = '+00:00'`), or let the driver set it for its own connections:
+
+```typescript
+const driver = new Mysql2Driver("mysql://root:pass@localhost:3306/mydb", { utcSession: true });
+// createAdapter(uri, { utcSession: true, ...poolOptions }) does the same
+```
+
+It is off by default because it changes how existing `TIMESTAMP` values read: MySQL converts them with the session's zone, so a time your app wrote in a session of another zone reads shifted afterwards, while one the server filled in reads right. Before you turn it on for a table with data, convert the `TIMESTAMP` columns your app has written, once, in a UTC session:
+
+```sql
+SET time_zone = '+00:00';
+-- the zone the sessions had; a name such as 'America/New_York' needs MySQL's time zone tables
+UPDATE orders SET paidAt = CONVERT_TZ(paidAt, '+00:00', '-05:00');
+```
+
+If the table has a column with `@db.mysql.onUpdate`, assign that column in the same statement too, or MySQL sets it to the current time. `DATETIME` columns and times stored as numbers (a `number.timestamp` field without `@db.default.now` or a column type) do not depend on the session.
+
+A custom `TMysqlDriver` is not touched — set the zone in your own connection init.
+
 ### Convenience Helper
 
 For quick setup, use the `createAdapter` shortcut that creates both the driver and `DbSpace` in one call:
@@ -405,7 +431,7 @@ Under `explicit_defaults_for_timestamp = OFF` a required `TIMESTAMP` column with
 
 - **`TIMESTAMP` / `DATETIME` → `number`** (epoch milliseconds). Reads parse the UTC datetime string back to a number, fractional seconds included; writes accept epoch ms and emit `'YYYY-MM-DD HH:MM:SS'`, plus `.fff` on a column with fractional seconds (see below).
 - **`DECIMAL` / `NEWDECIMAL` → their exact text** (whatever a pool's `decimalNumbers`). See [Exact numbers](#exact-numbers).
-- **`timezone: '+00:00'`** is set on the pool so all timestamp operations are UTC.
+- **`timezone: '+00:00'`** is set on the pool: mysql2 writes a `Date` parameter as UTC. The zone of the MySQL session is another setting, see [Session time zone](#session-time-zone).
 - **`jsonStrings: true`** (and the same in the `typeCast`) — `JSON` columns come back as text, as on MariaDB, and atscript-db parses them, so a JSON value that is a string stays a string. The read does not make mysql2 print its `JSON column … is interpreted as BINARY` console warning for JSON read through a view column or a JSON expression.
 - **`supportBigNumbers: true`**, **`bigNumberStrings: false`** — `BIGINT` values within `Number.MAX_SAFE_INTEGER` come back as `number`; out-of-range values come back as **`string`** (preserves full precision without truncation). Counts and ids stay numbers, and a `long` field reads as its text either way. For exact 64-bit values in your model, declare `long` rather than a `number`.
 
