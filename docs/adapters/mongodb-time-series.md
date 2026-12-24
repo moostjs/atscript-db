@@ -73,8 +73,11 @@ Rows are inserted, read and deleted by filter. Any other write throws `DbError("
 | `deleteMany(filter)`                                                                       | `deleteOne`: a row has no id                                                                     |
 | find, count, [aggregates, calendar buckets](/api/aggregation), `$with`, relational filters | inserts with `onConflict: "ignore"`, `returning` or `check`                                      |
 | views over the table                                                                       | a nested write that touches its rows, and any write inside `withTransaction`                     |
+|                                                                                            | `deleteMany` with `limit` (code `INVALID_QUERY`)                                                 |
 
-`sum` and `avg` of the time are refused with `INVALID_QUERY`; use `min`, `max`, `first`, `last` or a calendar bucket.
+Rows are read without MongoDB's `_id`, so the rows of one series can be inserted into another as they are.
+
+`sum` and `avg` of the time are refused with `INVALID_QUERY`; use `min`, `max`, `first`, `last` or a calendar bucket. When every row sits on midnight UTC, group by the time field itself (`$groupBy: ["day"]`): a daily bucket gives the same groups, slower.
 
 `insertMany` runs outside a transaction and is **not atomic**: when it fails, some rows may be stored. Delete the window you were writing and insert it again.
 
@@ -90,18 +93,25 @@ The guard of a series runs before the insert and **outside any transaction**: wh
 
 ## The collection {#collection}
 
-[Schema sync](/sync/) creates the collection with its options. In a process that never ran sync, the first write creates it. If an ordinary collection, or a series over another time or key, already has the name, the write fails and tells you to run schema sync.
+[Schema sync](/sync/) creates the collection with its options. In a process that never ran sync, the first write creates it. If an ordinary collection, or a series over another time or key, already has the name, reads and writes fail and tell you to run schema sync. A missing collection reads as empty. A process looks only until it has found the series: stop it before you drop the collection by hand.
+
+Schema sync looks at the collection of a series on every run, also when the model has not changed: a missing one is created, and for another one the error says what to do.
 
 Schema sync changes a series like this:
 
 | Change                                                                                                                             | How                                                                      |
 | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `expireAfter`, a coarser step                                                                                                      | In place                                                                 |
-| A new field without a default                                                                                                      | Nothing to do                                                            |
+| A new field without a default                                                                                                      | Nothing to do; declare it optional, as old rows never get a value        |
 | A finer step, another time or key, an ordinary table that becomes a series, a renamed or removed field, a new field with a default | Needs a new collection: an error, unless the table has `@db.sync.method` |
 | Renaming the table, a series that becomes an ordinary table                                                                        | Always an error. Declare a new table and copy the rows                   |
+| A new field as the time or the key                                                                                                 | Always an error: no stored row has it. See below                         |
 
-With `@db.sync.method 'recreate'` the rows are copied on the server into `<name>__recreate`, then into the new collection. The old one is dropped only when the first copy is complete, so a failed copy changes nothing. Both copies need free disk space. With `@db.sync.method 'drop'` a changed option starts an empty collection.
+If the time or the key only has a new name, declare it with `@db.column.renamed`: then the rows keep their values.
+
+A shorter or a new `expireAfter` makes MongoDB delete the rows that are too old, starting within a minute. The plan and the run warn with the number of days, and [safe mode](/sync/#safe-mode) leaves the change out.
+
+With `@db.sync.method 'recreate'` the rows are copied on the server into `<name>__recreate`, then into the new collection. The old one is dropped only when the first copy is complete, so a failed copy changes nothing. Both copies need free disk space. With `@db.sync.method 'drop'` a changed option starts an empty collection. Safe mode refuses a copy when the same sync also changes an option that it leaves out.
 
 ::: danger Stop the application first
 Stop all processes that use the table before such a sync, and start them again after it. While the rows are copied back, a read finds an empty table and reports no error. A row that is inserted while the rows are copied can be lost although the insert succeeded, or leave the rows split between the table and `<name>__recreate`.
@@ -109,11 +119,12 @@ Stop all processes that use the table before such a sync, and start them again a
 
 #### A run that was interrupted {#interrupted-recreate}
 
-Run schema sync again, with the same model: do not go back to an older one before it has finished, as sync then has nothing to do and the table stays empty while its rows are in the copy. If only `<name>__recreate` is left, the run finishes the work. If both collections exist, the plan and the run report an error and change nothing, because only you can tell whether rows were written in between:
+Run schema sync again, with the same model: an older one does not undo what the copy changed in the rows. If only `<name>__recreate` is left, the run finishes the work. If both collections exist, the plan and the run report an error and change nothing, because only you can tell whether rows were written in between:
 
 | The error says                            | What to do                                                                                                                                                                                        |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `<name>` has every row of the copy        | Drop `<name>__recreate` and run sync again. The table is either still the old one, which is then copied again, or already complete                                                                |
+| `<name>` is an ordinary collection        | A write created it during the recreate, and the copy holds the rows of the series. Move the rows of `<name>` elsewhere, drop `<name>`, run sync again, then insert those rows                     |
 | Some rows of the copy are not in `<name>` | Rows were written during the recreate, or were deleted from the table or expired since. Copy those that still belong there into `<name>` by hand, then drop `<name>__recreate` and run sync again |
 
 The index that MongoDB creates on the key and the time stays as it is.
@@ -142,22 +153,56 @@ export interface ClosedDay {
 }
 ```
 
-1. Delete the day, then insert its rows in batches:
+Close one day like this:
 
-   ```typescript
-   await days.deleteMany({ day });
-   for (const batch of batches) await days.insertMany(batch);
-   ```
-
+0. If the day is already in `closed_days`, go straight to step 5: its live rows may be partly removed, so nothing may be copied from them again.
+1. Delete the day, then insert its rows in batches of about 5,000, sorted by the key: MongoDB stores neighbouring rows of one key together, so it writes less.
 2. Compare the number of rows and the totals with the live table. This also finds a batch that was inserted twice. On a difference, throw and start again at step 1.
 3. Insert the day into `closed_days`.
-4. Read closed days from the series and all others from the live table.
-5. Remove the live rows only after step 3.
+4. From here on, read the day from the series, and days that are not closed from the live table.
+5. Remove the live rows of the day.
 
-A failed run is simply repeated.
+```typescript
+// pages: the live table, days: the series, closed: closed_days
+async function closeDay(day: number) {
+  if (!(await closed.findOne({ filter: { day } }))) {
+    await days.deleteMany({ day });
+    const live = await pages.findMany({ filter: { day }, controls: { $sort: { siteId: 1 } } });
+    // Only the fields of the series: a live row also has its id
+    const rows = live.map(({ day, siteId, page, views }) => ({ day, siteId, page, views }));
+    for (let i = 0; i < rows.length; i += 5000) await days.insertMany(rows.slice(i, i + 5000));
+
+    const [from] = await pages.aggregate({
+      filter: { day },
+      controls: {
+        $groupBy: [],
+        $select: [
+          { $fn: "count", $field: "*", $as: "rows" },
+          { $fn: "sum", $field: "views", $as: "views" },
+        ],
+      },
+    });
+    const [to] = await days.aggregate({
+      filter: { day },
+      controls: {
+        $groupBy: [],
+        $select: [
+          { $fn: "count", $field: "*", $as: "rows" },
+          { $fn: "sum", $field: "views", $as: "views" },
+        ],
+      },
+    });
+    if (from.rows !== to.rows || from.views !== to.views) throw new Error("Copy incomplete");
+    await closed.insertOne({ day });
+  }
+  await pages.deleteMany({ day });
+}
+```
+
+A run that fails at any step is simply repeated. Step 0 makes that safe: before the day is marked, every live row is still there; after it, only step 5 is left.
 
 ::: warning Only one run at a time
-Nothing in the collection is unique, so two runs at the same moment store every row twice without an error. Hold a job lock while you close a period.
+Nothing in the collection is unique, so two runs at the same moment store every row twice. The inserts give no error; step 2 finds it. Hold a job lock while you close a period.
 :::
 
 ### Calendar days {#calendar-days}
