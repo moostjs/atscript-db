@@ -27,3 +27,11 @@ export interface OuEvent {
         at: number.timestamp
     }
 }
+
+@db.table 'ou_legacy'
+@db.mysql.charset "utf8"
+@db.mysql.collate "utf8_unicode_ci"
+export interface OuLegacy {
+    @meta.id
+    id: number
+}
