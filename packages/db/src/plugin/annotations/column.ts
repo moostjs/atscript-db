@@ -570,7 +570,7 @@ export const dbColumnAnnotations: TAnnotationsTree = {
           "optional when the path can be absent (a missing leaf reads as `null`). A value " +
           "written to it is dropped; `$inc` / `$dec` / `$mul` on it are rejected.\n\n" +
           "Storage per adapter, schema sync and the compatible annotations: " +
-          "https://atscript.dev/db/api/storage#derived-columns",
+          "https://db.atscript.dev/api/storage#derived-columns",
         "@db.table 'orders'",
         "export interface Order {",
         "  @meta.id",

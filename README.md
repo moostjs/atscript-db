@@ -36,7 +36,7 @@
 
 ## Documentation
 
-See the full documentation at [atscript.dev/db](https://atscript.dev/db/guide/quick-start).
+See the full documentation at [db.atscript.dev](https://db.atscript.dev/guide/quick-start).
 
 ## Development
 
