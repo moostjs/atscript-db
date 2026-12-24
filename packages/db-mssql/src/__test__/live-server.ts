@@ -1,0 +1,91 @@
+import { liveServer } from "../../../db/test-kit/live-server";
+import { MssqlDriver } from "../driver/mssql-driver";
+
+/**
+ * The live SQL Server the `*.live.spec.ts` suites run against: an admin
+ * connection from `ATSCRIPT_MSSQL_TEST_URL` (or `MSSQL_URI`), or — with
+ * `ATSCRIPT_MSSQL_LANE=2022` — from `ATSCRIPT_MSSQL2022_TEST_URL`, else a
+ * local server. Each suite creates and drops its own database(s). Helpers
+ * never throw a driver error as is, and never print the URL — see
+ * `liveServer`.
+ */
+export const mssqlServer = liveServer(
+  process.env.ATSCRIPT_MSSQL_LANE === "2022"
+    ? ["ATSCRIPT_MSSQL2022_TEST_URL"]
+    : ["ATSCRIPT_MSSQL_TEST_URL", "MSSQL_URI"],
+  "mssql://sa:Atscript_test1@127.0.0.1:14331?encrypt=true&trustServerCertificate=true",
+);
+
+/** `database`'s connection URL on the live server. */
+export const mssqlDbUrl = (database: string): string => mssqlServer.dbUrl(database);
+
+const quiet = { warn: () => undefined };
+
+/** `fn` over a fresh admin driver on `master`. @throws a redacted `Error` */
+async function withAdmin<R>(
+  fn: (driver: MssqlDriver) => Promise<R>,
+  connectTimeoutMs = 15_000,
+): Promise<R> {
+  try {
+    const url = new URL(mssqlServer.dbUrl("master"));
+    // a short connect timeout only for the reachability probe — a slow (remote)
+    // server must not make a setup statement fail
+    url.searchParams.set("connectTimeout", String(connectTimeoutMs));
+    const driver = new MssqlDriver(url.toString(), { logger: quiet });
+    try {
+      return await fn(driver);
+    } finally {
+      await driver.close().catch(() => undefined);
+    }
+  } catch (error) {
+    throw mssqlServer.error("SQL Server admin statement failed", error);
+  }
+}
+
+/** Runs admin statements, answering whether they succeeded. */
+export function mssqlAdmin(...statements: string[]): Promise<boolean> {
+  return withAdmin(async (driver) => {
+    for (const sql of statements) await driver.exec(sql);
+  }).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** Whether the live server answers; suites `describe.skipIf(!reachable)`. */
+export function mssqlReachable(): Promise<boolean> {
+  return withAdmin((driver) => driver.get("SELECT 1 AS one"), 5000).then(
+    () => true,
+    () => false,
+  );
+}
+
+function databaseName(database: string): string {
+  if (!/^\w+$/.test(database)) throw new Error(`Bad test database name "${database}"`);
+  return database;
+}
+
+/** Drops `database` when it exists (closing its connections); best effort. */
+export async function dropMssqlDatabase(database: string): Promise<void> {
+  const db = databaseName(database);
+  await mssqlAdmin(
+    `IF DB_ID(N'${db}') IS NOT NULL BEGIN ALTER DATABASE [${db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [${db}] END`,
+  );
+}
+
+/**
+ * A fresh, empty `database` (dropped first) with READ_COMMITTED_SNAPSHOT ON;
+ * its connection URL.
+ * @throws a redacted `Error` when it cannot be created
+ */
+export async function recreateMssqlDatabase(database: string): Promise<string> {
+  const db = databaseName(database);
+  await dropMssqlDatabase(db);
+  await withAdmin(async (driver) => {
+    await driver.exec(`CREATE DATABASE [${db}]`);
+    await driver.exec(
+      `ALTER DATABASE [${db}] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE`,
+    );
+  });
+  return mssqlDbUrl(db);
+}

@@ -26,6 +26,8 @@
       "@atscript/db-mongo/*": ["./packages/db-mongo/src/*"],
       "@atscript/db-mysql": ["./packages/db-mysql/src"],
       "@atscript/db-mysql/*": ["./packages/db-mysql/src/*"],
+      "@atscript/db-mssql": ["./packages/db-mssql/src"],
+      "@atscript/db-mssql/*": ["./packages/db-mssql/src/*"],
       "@atscript/db-postgres": ["./packages/db-postgres/src"],
       "@atscript/db-postgres/*": ["./packages/db-postgres/src/*"],
       "@atscript/db-sqlite": ["./packages/db-sqlite/src"],

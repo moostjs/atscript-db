@@ -1,0 +1,90 @@
+/** The error classes node-mssql throws, by their `name`. */
+const MSSQL_ERROR_NAMES = new Set([
+  "RequestError",
+  "TransactionError",
+  "ConnectionError",
+  "PreparedStatementError",
+  "MSSQLError",
+]);
+
+/** "Could not create constraint or index. See previous errors." — the reason is the error before it. */
+const SEE_PREVIOUS_ERRORS = 1750;
+
+/** What node-mssql's errors carry. */
+interface TMssqlErrorLike extends Error {
+  /** SQL Server's error number (a server error only). */
+  number?: number;
+  state?: number;
+  class?: number;
+  /** node-mssql's code: `EREQUEST`, `EABORT`, `ETIMEOUT`, `ESOCKET`, … */
+  code?: string;
+  /** The server's earlier errors of the same statement. */
+  precedingErrors?: TMssqlErrorLike[];
+  /** Of a `TransactionError` `EABORT`: the error that made the server end the transaction. */
+  originalError?: unknown;
+}
+
+/**
+ * A SQL Server driver failure in one shape: the server's error `number`,
+ * `state` and `class` (absent for a client-side failure such as a timeout or
+ * a lost socket), node-mssql's `code`, the message, and node-mssql's error
+ * as `cause`.
+ */
+export class MssqlDriverError extends Error {
+  name = "MssqlDriverError";
+  /** SQL Server's error number (2627, 547, 1205, …). */
+  readonly number?: number;
+  readonly state?: number;
+  readonly class?: number;
+  /** node-mssql's code (`EREQUEST`, `EABORT`, `ETIMEOUT`, `ESOCKET`, …). */
+  readonly code?: string;
+
+  constructor(
+    message: string,
+    fields: { number?: number; state?: number; class?: number; code?: string },
+    cause?: unknown,
+  ) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.number = fields.number;
+    this.state = fields.state;
+    this.class = fields.class;
+    this.code = fields.code;
+  }
+}
+
+/**
+ * `error` as a {@link MssqlDriverError} when node-mssql threw it, else as is
+ * (an already normalised error, a `DbError`, a bug).
+ *
+ * - "See previous errors" (1750, a failed CREATE of a constraint or index)
+ *   reports the first preceding error instead: 1776, 1778, 1753, 1757, 1785…
+ * - A transaction the server ended (`EABORT` / `ENOTBEGUN` after a deadlock
+ *   or a batch-aborting error) reports the error that ended it, so a
+ *   deadlock stays error 1205.
+ */
+export function toDriverError(error: unknown): unknown {
+  if (!(error instanceof Error) || !MSSQL_ERROR_NAMES.has(error.name)) return error;
+  const err = error as TMssqlErrorLike;
+  let source = err;
+  if ((err.code === "EABORT" || err.code === "ENOTBEGUN") && isServerError(err.originalError)) {
+    source = err.originalError;
+  }
+  if (source.number === SEE_PREVIOUS_ERRORS && source.precedingErrors?.[0]) {
+    source = source.precedingErrors[0];
+  }
+  return new MssqlDriverError(
+    source.message,
+    { number: source.number, state: source.state, class: source.class, code: err.code },
+    error,
+  );
+}
+
+function isServerError(error: unknown): error is TMssqlErrorLike {
+  return error instanceof Error && typeof (error as TMssqlErrorLike).number === "number";
+}
+
+/** SQL Server's error number of `error`, when it has one. */
+export function errorNumber(error: unknown): number | undefined {
+  const n = error && typeof error === "object" ? (error as { number?: unknown }).number : undefined;
+  return typeof n === "number" ? n : undefined;
+}

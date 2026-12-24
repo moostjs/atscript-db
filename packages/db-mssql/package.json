@@ -1,0 +1,84 @@
+{
+  "name": "@atscript/db-mssql",
+  "version": "0.1.247",
+  "private": true,
+  "description": "Microsoft SQL Server adapter for @atscript/db with mssql (tedious) driver support.",
+  "keywords": [
+    "atscript",
+    "database",
+    "mssql",
+    "sql-server"
+  ],
+  "homepage": "https://github.com/moostjs/atscript-db/tree/main/packages/db-mssql#readme",
+  "bugs": {
+    "url": "https://github.com/moostjs/atscript-db/issues"
+  },
+  "license": "MIT",
+  "author": "Artem Maltsev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/moostjs/atscript-db.git",
+    "directory": "packages/db-mssql"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "main": "dist/index.mjs",
+  "types": "dist/index.d.mts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./plugin": {
+      "import": {
+        "types": "./dist/plugin.d.mts",
+        "default": "./dist/plugin.mjs"
+      },
+      "require": {
+        "types": "./dist/plugin.d.cts",
+        "default": "./dist/plugin.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepare": "asc -f dts",
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "test": "vp test",
+    "check": "vp check"
+  },
+  "dependencies": {
+    "@atscript/db-sql-tools": "workspace:^"
+  },
+  "devDependencies": {
+    "@atscript/core": "catalog:",
+    "@atscript/typescript": "catalog:",
+    "@uniqu/core": "catalog:",
+    "mssql": "^12.8.9",
+    "unplugin-atscript": "catalog:"
+  },
+  "peerDependencies": {
+    "@atscript/core": "catalog:",
+    "@atscript/db": "workspace:^",
+    "@atscript/typescript": "catalog:",
+    "@uniqu/core": "catalog:",
+    "mssql": ">=12"
+  },
+  "peerDependenciesMeta": {
+    "mssql": {
+      "optional": true
+    }
+  }
+}
