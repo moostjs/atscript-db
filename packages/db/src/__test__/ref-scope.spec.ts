@@ -47,6 +47,19 @@ describe("ref-inherited annotation scoping", () => {
     expect(table.uniqueProps.has("code")).toBe(false);
   });
 
+  it("lists the `ref` of a field whose type is a union or an array", async () => {
+    const { RefUnion, RefUnionSource } = await import("./fixtures/ref-scope.as");
+    const { flatMap } = new AtscriptDbTable(RefUnion as any, new MockAdapter());
+    for (const field of ["region", "note", "tags"]) {
+      const { ref } = flatMap.get(field)!;
+      expect(ref?.field, field).toBe(field);
+      expect(ref!.type(), field).toBe(RefUnionSource);
+    }
+    expect(flatMap.get("own")!.ref).toBeUndefined();
+    // the value member's, not the union's own
+    expect(flatMap.get("nullable")!.ref).toBeUndefined();
+  });
+
   it("does not materialize a phantom index from a two-hop ref through a dict interface", () => {
     const table = new AtscriptDbTable(RefTwoHop, new MockAdapter());
     const names = [...table.indexes.values()].map((i) => i.name);

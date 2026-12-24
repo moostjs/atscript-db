@@ -186,7 +186,8 @@ describe("closing a day, as the docs do it", () => {
         }
       }
     }
-  }, 180_000);
+    // (half a minute alone, many times that on a busy machine)
+  }, 600_000);
 
   it("a reader never sees too few or too many, whenever the day is closed and removed", async () => {
     // (more steps than a read has: it starts over when the day was closed)

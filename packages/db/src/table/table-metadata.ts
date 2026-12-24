@@ -794,6 +794,11 @@ export class TableMetadata {
       },
     });
     this._dropMemberMetadata(collected);
+    // The flat entry of a union / array prop is built by the flatten, without the prop's `ref`.
+    for (const { path, type: fieldType, member } of collected) {
+      const flat = this.flatMap.get(path);
+      if (!member && fieldType.ref && flat && !flat.ref) flat.ref = fieldType.ref;
+    }
 
     // Phase 2: Scan the fields into metadata maps. A field a view inherits
     // from its entry table (`extends`), and everything below it, is scanned

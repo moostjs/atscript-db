@@ -42,3 +42,31 @@ export interface RefTwoHop {
     @db.index.unique 'by_local'
     code: RefDict.code
 }
+
+@db.table 'ref_union_sources'
+export interface RefUnionSource {
+    @meta.id
+    _id: string
+
+    region: 'north' | 'south'
+
+    note: string | null
+
+    tags: string[]
+}
+
+@db.table 'ref_unions'
+export interface RefUnion {
+    @meta.id
+    _id: string
+
+    region: RefUnionSource.region
+
+    note?: RefUnionSource.note
+
+    tags: RefUnionSource.tags
+
+    own: 'a' | 'b'
+
+    nullable: RefUnionSource._id | null
+}
