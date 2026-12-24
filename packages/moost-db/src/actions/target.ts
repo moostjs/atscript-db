@@ -151,15 +151,17 @@ class TargetBase {
 
   /**
    * {@link errorEntry} of `error`, logged ({@link logServerFault}, 5xx only)
-   * once per distinct answer of this run: rows failed by the same store
+   * once per distinct error of this run: rows failed by the same store
    * outage — one error object or a fresh one per row — then perhaps the
    * run's abort, log one line. The request answers a summary, so nothing
-   * else logs it. Only the answer's key is kept, never the error.
+   * else logs it. Only a key of its text is kept, never the error.
    */
   protected failureOf(error: unknown): TErrorFailure {
     const failure = errorEntry(error);
     if (failure.status >= 500) {
-      const key = JSON.stringify([failure.status, failure.code ?? null, failure.reason]);
+      // (the answer can be neutral where the errors differ)
+      const text = error instanceof Error ? error.message : failure.reason;
+      const key = JSON.stringify([failure.status, failure.code ?? null, text]);
       if (!this.loggedFaults.has(key)) {
         this.loggedFaults.add(key);
         logServerFault(this.ctx, error, failure.status);

@@ -27,7 +27,7 @@ type TCode =
  * the template of an entry code names params: moost-db answers a `DbError`'s
  * own code without any.
  */
-export const DB_ERROR_MESSAGES = Object.freeze({
+export const DB_ERROR_MESSAGES = /* @__PURE__ */ Object.freeze({
   // ── Entries of a refused write ──
   /** A unique key or the primary key already holds the value. `{ index, fields }`. */
   UNIQUE: "Value must be unique",
