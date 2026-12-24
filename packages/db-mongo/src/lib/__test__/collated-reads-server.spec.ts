@@ -380,6 +380,18 @@ describe("[mongo] every field compares by its own collation, whatever else is in
       spy.mockRestore();
     }
   });
+
+  it("the pattern of a list is no reason to walk the index of its field", async () => {
+    const { collection } = items.getAdapter();
+    await collection.createIndex({ sz: 1 }, { name: "by_size" });
+    const find = vi.spyOn(collection, "find");
+    await items.findMany({ filter: { color: "RED", size: { $in: ["acme", "x"] } } });
+    const [filter, options] = find.mock.calls.at(-1)! as [Row, Row];
+    find.mockRestore();
+    const plan = await collection.find(filter, options).explain("queryPlanner");
+    await collection.dropIndex("by_size");
+    expect(JSON.stringify(plan.queryPlanner)).not.toContain("by_size");
+  });
 });
 
 describe("[mongo] a view compares collated columns like its table", () => {

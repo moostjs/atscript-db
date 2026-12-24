@@ -388,6 +388,10 @@ A plain read of a table with `@db.column.collate` fields passes a query-level `c
 
 Every field still compares by **its own** collation, whatever else the filter names. MongoDB applies the passed collation to every string of the operation, so `$eq`, `$ne`, `$in` and `$nin` on a string of a field without a collation also get an exact regular expression: `{ tenant: 'acme', color: 'red' }` never returns a row of `'ACME'`. The same keeps a `'nocase'` field accent-sensitive next to a `'unicode'` one. Only order follows the operation: a string range (`$gt`, `$gte`, `$lt`, `$lte`) and `$sort` on a byte-wise field ignore case (and accents) in such a read, so don't scope rows by a string range there.
 
+::: warning Short text ids in Atlas searches
+The server compares `_id` under the passed collation too. An Atlas text or vector search whose filter names a collated field fails when two of its hits have string `_id`s that differ only by case or accents (`'aB3'` and `'Ab3'`). Declare such a key as another `@meta.id` field next to an ObjectId `_id`.
+:::
+
 Three kinds of read can't take one collation for the whole operation:
 
 - a read with [relational predicates](#relational-predicates): it would govern every `$lookup` as well, joining `'T1'` to `'t1'` and making the related table's byte-wise fields case-insensitive;

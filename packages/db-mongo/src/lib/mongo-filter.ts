@@ -229,7 +229,9 @@ function equals(field: string, value: unknown): Filter<any> {
 /** `field` equals one of `values` ({@link equals}). */
 function among(field: string, values: readonly unknown[]): Filter<any> {
   const inParts = values.filter((v) => !(v instanceof BSONRegExp) && holdsPattern(v));
-  const whole = { [field]: { $in: values.filter((v) => !inParts.includes(v)) } };
+  // (negated twice, which the planner does not take index bounds from: as `$in`, the long pattern
+  // would be a reason to walk the whole index of the field, testing it on every key)
+  const whole = { $nor: [{ [field]: { $nin: values.filter((v) => !inParts.includes(v)) } }] };
   return inParts.length === 0 ? whole : { $or: [whole, ...inParts.map((v) => equals(field, v))] };
 }
 
