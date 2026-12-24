@@ -27,11 +27,12 @@ async function copy(): Promise<void> {
   <section class="slant">
     <div class="inner split">
       <SectionHead
-        title="Your AI already speaks it."
-        line="One command teaches it models, queries and sync."
-        more="https://skills.sh"
-        about="agent skills"
-      />
+        title="Teach your AI assistant Atscript DB."
+        line="One command gives Claude Code, Cursor, Windsurf or Codex the instructions for writing Atscript DB code."
+      >
+        <a href="https://skills.sh">What are agent skills?</a>
+        <a href="/llms.txt" target="_self">The docs as llms.txt</a>
+      </SectionHead>
       <div>
         <div class="command night">
           <code><i aria-hidden="true">$</i> npx skills add <b>moostjs/atscript-db</b></code>

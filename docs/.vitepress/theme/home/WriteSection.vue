@@ -7,16 +7,16 @@ import SectionHead from "./SectionHead.vue";
     <div class="inner">
       <SectionHead
         title="Writes you can trust."
-        line="Versions, encryption and transactions are built in."
+        line="Mark a field to encrypt it, or to refuse changes that are based on old data. In a transaction, everything is saved or nothing is."
         more="/api/versioning"
         about="versions"
       />
       <div class="kinds show">
         <article>
-          <h3>No lost update</h3>
+          <h3>No overwritten changes</h3>
           <div class="picture two">
             <p class="ok"><b>Mira</b>edits version 0<em>✓ now version 1</em></p>
-            <p class="no"><b>Jonas</b>edits version 0<em>✗ not written</em></p>
+            <p class="no"><b>Jonas</b>also edits version 0<em>✗ refused: outdated</em></p>
           </div>
           <code>@db.column.version, $cas</code>
         </article>
@@ -35,8 +35,8 @@ import SectionHead from "./SectionHead.vue";
           <div class="picture steps">
             <p class="gone">insert row 2</p>
             <p class="gone">insert row 3</p>
-            <p class="no">row 3 again<em>✗ CONFLICT</em></p>
-            <p class="ok">nothing written</p>
+            <p class="no">insert row 3 again<em>✗ CONFLICT</em></p>
+            <p class="ok">all undone, nothing written</p>
           </div>
           <code>withTransaction()</code>
         </article>

@@ -14,8 +14,8 @@ const ROWS = [
   <section>
     <div class="inner">
       <SectionHead
-        title="Sync, not migrate."
-        line="A rename keeps its data. Safe mode drops no column."
+        title="No migration files to write."
+        line="One command compares your model with the database and changes the tables. A renamed column keeps its data, and safe mode never drops a column."
         more="/sync/"
         about="schema sync"
       />

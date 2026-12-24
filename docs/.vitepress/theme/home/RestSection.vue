@@ -6,11 +6,11 @@ import OrderController from "./snippets/controller.md";
 const ENDPOINTS = [
   ["GET", "/pages", "page by page"],
   ["GET", "/one/:id", "one row"],
-  ["GET", "/meta", "the model"],
-  ["POST", "", "insert"],
-  ["PUT", "", "replace"],
-  ["PATCH", "", "change"],
-  ["DELETE", "/:id", "delete"],
+  ["GET", "/meta", "fields and labels"],
+  ["POST", "", "insert rows"],
+  ["PUT", "", "replace rows"],
+  ["PATCH", "", "change some fields"],
+  ["DELETE", "/:id", "delete one row"],
 ];
 </script>
 
@@ -18,8 +18,8 @@ const ENDPOINTS = [
   <section>
     <div class="inner">
       <SectionHead
-        title="Every table, a REST API."
-        line="One class serves reading, writing, filters and pages."
+        title="A REST API for every table."
+        line="One short class gives you endpoints to read, filter, insert, change and delete rows. The client for the browser knows your types."
         more="/http/"
         about="the HTTP API"
       />
@@ -30,11 +30,16 @@ const ENDPOINTS = [
             <OrderController />
           </div>
           <div class="sheet night">
-            <p class="file">In the browser, typed</p>
+            <p class="file">In the browser, with your types</p>
             <RestClient />
           </div>
           <ul>
-            <li v-for="extra in ['Permissions', 'Actions', 'Hooks']" :key="extra">{{ extra }}</li>
+            <li
+              v-for="extra in ['Permissions', 'Your own actions', 'Hooks for your own logic']"
+              :key="extra"
+            >
+              {{ extra }}
+            </li>
           </ul>
         </div>
         <div class="routes">

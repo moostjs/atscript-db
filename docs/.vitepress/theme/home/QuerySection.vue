@@ -17,7 +17,7 @@ const ROWS = [
     <div class="inner">
       <SectionHead
         title="One query, four databases."
-        line="Pick a database and see what it really receives."
+        line="Write the query once in TypeScript. Atscript&nbsp;DB turns it into SQL or a MongoDB command. Pick a database to see what it receives."
         more="/api/queries"
         about="queries"
       />
@@ -52,7 +52,7 @@ const ROWS = [
         </div>
         <table>
           <caption>
-            You get, from each of them
+            You get the same rows from each of them
           </caption>
           <thead>
             <tr>

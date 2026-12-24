@@ -10,8 +10,8 @@ import StartLinks from "./StartLinks.vue";
         <p class="name">Atscript DB</p>
         <h1>Your model is your database.</h1>
         <p class="line">
-          <span>Tables, queries, relations, sync and REST</span>
-          <span>{{ " " }}from one <code>.as</code> file.</span>
+          Describe your data in an <code>.as</code> file. Atscript&nbsp;DB makes the tables in
+          PostgreSQL, MySQL, SQLite or MongoDB, with typed queries and a REST API.
         </p>
         <StartLinks />
       </div>
@@ -71,6 +71,7 @@ h1 {
   letter-spacing: -0.03em;
 }
 .line {
+  max-width: 32em;
   margin: 16px 0 0;
   color: var(--vp-c-text-2);
   font-size: 20px;
@@ -188,11 +189,6 @@ h1 {
 @media (prefers-reduced-motion: reduce) {
   .lines {
     animation: none;
-  }
-}
-@media (min-width: 560px) {
-  .line span {
-    display: block;
   }
 }
 @media (min-width: 860px) {

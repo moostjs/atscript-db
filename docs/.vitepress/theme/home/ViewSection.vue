@@ -15,7 +15,7 @@ const ROWS = [
     <div class="inner">
       <SectionHead
         title="Views without SQL."
-        line="Joins, filters and totals, written in the model."
+        line="A view is a stored query that you read like a table. Describe its joins, filters and totals in the model, and sync creates it."
         more="/views/"
         about="views"
       />

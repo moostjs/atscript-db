@@ -23,14 +23,17 @@ const PLACE = ["PostgreSQL + PostGIS", "MySQL", "SQLite", "MongoDB"];
   <section>
     <div class="inner">
       <SectionHead
-        title="Find by word, meaning, place."
-        line="One annotation on a field declares its search."
+        title="Search by word, meaning or distance."
+        line="Mark a field in the model, and your database can search it: for words, for a similar meaning, or for what is nearby."
         more="/search/"
         about="search"
       />
       <div class="kinds show">
         <article class="word">
-          <h3>Text</h3>
+          <div>
+            <h3>Text search</h3>
+            <p>Finds the words you type.</p>
+          </div>
           <p class="asked">wind</p>
           <div class="picture">
             <p><b>Ridge tent</b>Two people, stands in strong <mark>wind</mark></p>
@@ -40,7 +43,10 @@ const PLACE = ["PostgreSQL + PostGIS", "MySQL", "SQLite", "MongoDB"];
           </ul>
         </article>
         <article class="meaning">
-          <h3>Vector</h3>
+          <div>
+            <h3>Vector search</h3>
+            <p>Finds similar meaning, from your embeddings.</p>
+          </div>
           <p class="asked">keep warm while sleeping</p>
           <div class="picture">
             <p v-for="[name, score] in NEAREST" :key="name">
@@ -52,8 +58,11 @@ const PLACE = ["PostgreSQL + PostGIS", "MySQL", "SQLite", "MongoDB"];
           </ul>
         </article>
         <article class="place">
-          <h3>Geo</h3>
-          <p class="asked">within 5 km</p>
+          <div>
+            <h3>Geo search</h3>
+            <p>Finds what is nearby, by distance in km.</p>
+          </div>
+          <p class="asked">shops within 5 km</p>
           <div class="picture">
             <svg
               viewBox="-6.6 -5.1 13.2 10.2"
@@ -113,6 +122,11 @@ h3 {
 }
 article p {
   margin: 0;
+}
+h3 + p {
+  margin-top: 6px;
+  font-size: 15.5px;
+  line-height: 1.45;
 }
 /* The search box */
 .asked {

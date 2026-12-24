@@ -10,8 +10,8 @@ const STEPS = ["BEGIN", "customers", "orders", "products", "items", "COMMIT"];
   <section class="slant night">
     <div class="inner">
       <SectionHead
-        title="One call, the whole tree."
-        line="Write it nested and read it nested. The keys fill themselves in."
+        title="Save related records in one call."
+        line="Insert an order together with its customer and its items. Atscript&nbsp;DB fills in the keys that connect them, all in one transaction."
         more="/relations/deep-operations"
         about="nested writes"
       />
@@ -32,6 +32,7 @@ const STEPS = ["BEGIN", "customers", "orders", "products", "items", "COMMIT"];
           </div>
         </div>
       </div>
+      <p class="caption">What the database does, step by step:</p>
       <ol>
         <li v-for="step in STEPS" :key="step" :class="step">{{ step }}</li>
       </ol>
@@ -145,11 +146,16 @@ const STEPS = ["BEGIN", "customers", "orders", "products", "items", "COMMIT"];
   border-radius: 0 8px 0 0;
 }
 /* The transaction */
+.caption {
+  margin: 36px 0 0;
+  color: var(--vp-c-text-2);
+  font-size: 15px;
+}
 ol {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 30px;
-  margin: 40px 0 0;
+  margin: 12px 0 0;
   padding: 0;
   list-style: none;
 }
