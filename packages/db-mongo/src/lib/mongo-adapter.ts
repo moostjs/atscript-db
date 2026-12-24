@@ -49,6 +49,7 @@ import {
   holdsSeriesTime,
   defaultFulltextIndex,
   containsRelationFilter,
+  forEachResolvedRelation,
   resolveDesignType,
   exactKindOf,
   jsonValueAncestor,
@@ -158,6 +159,7 @@ import {
   needsNewSeries,
   rowLosingSeriesOptions,
   seriesCreateOptions,
+  seriesExists,
   seriesOptionsOf,
   seriesSyncRefusals,
   seriesTimeFormat,
@@ -299,8 +301,10 @@ export class MongoAdapter extends BaseDbAdapter {
 
   /** The time series this collection is (`@db.mongo.timeseries`), by document field. */
   protected _series?: TSeriesOptions;
-  /** This process's check that the series exists, made by its first write ({@link _seriesReady}). */
-  private _seriesCheck?: Promise<void>;
+  /** Set once this process has found the series on the server, or created it. */
+  private _seriesSeen = false;
+  /** The first writes of this process share one creation ({@link _seriesReady}). */
+  private _seriesCreation?: Promise<void>;
 
   /** Whether the schema explicitly defines _id (via @db.mongo.collection or manual _id field). */
   protected _hasExplicitId = false;
@@ -451,6 +455,7 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   override async aggregate(query: DbQuery): Promise<Array<Record<string, unknown>>> {
+    await this.beforeRead(query.filter);
     const { query: safe, restore } = withSafeNames(query);
     const rows = await this._aggregate(safe);
     restore?.(rows);
@@ -1437,15 +1442,19 @@ export class MongoAdapter extends BaseDbAdapter {
     return type === "search_text" || type === "dynamic_text";
   }
   override async search(text: string, query: DbQuery, indexName?: string) {
+    await this.beforeRead(query.filter);
     return searchImpl(this as any as TMongoSearchHost, text, query, indexName);
   }
   override async searchWithCount(text: string, query: DbQuery, indexName?: string) {
+    await this.beforeRead(query.filter);
     return searchWithCountImpl(this as any as TMongoSearchHost, text, query, indexName);
   }
   override async vectorSearch(vector: number[], query: DbQuery, indexName?: string) {
+    await this.beforeRead(query.filter);
     return vectorSearchImpl(this as any as TMongoSearchHost, vector, query, indexName);
   }
   override async vectorSearchWithCount(vector: number[], query: DbQuery, indexName?: string) {
+    await this.beforeRead(query.filter);
     return vectorSearchWithCountImpl(this as any as TMongoSearchHost, vector, query, indexName);
   }
 
@@ -1455,9 +1464,11 @@ export class MongoAdapter extends BaseDbAdapter {
     return true;
   }
   override async geoSearch(point: [number, number], query: DbQuery, indexName?: string) {
+    await this.beforeRead(query.filter);
     return geoSearchImpl(this as any as TMongoGeoHost, point, query, indexName);
   }
   override async geoSearchWithCount(point: [number, number], query: DbQuery, indexName?: string) {
+    await this.beforeRead(query.filter);
     return geoSearchWithCountImpl(this as any as TMongoGeoHost, point, query, indexName);
   }
 
@@ -1479,6 +1490,7 @@ export class MongoAdapter extends BaseDbAdapter {
       const [data, count] = await Promise.all([this.findMany(query), this.count(query)]);
       return { data, count };
     }
+    await this.beforeRead(query.filter);
     const pipeline: Document[] = [
       ...mongoFilterStages(query.filter, this._predicateFilterOpts),
       {
@@ -1540,15 +1552,54 @@ export class MongoAdapter extends BaseDbAdapter {
    * the first insert.
    */
   private _seriesReady(): Promise<void> | undefined {
-    if (!this._series) return undefined;
-    return (this._seriesCheck ??= ensureSeriesCollection(
+    if (!this._series || this._seriesSeen) return undefined;
+    return (this._seriesCreation ??= ensureSeriesCollection(
       this.seriesHost,
       this.collectionCreateOptions(),
       "write",
-    ).catch((error: unknown) => {
-      this._seriesCheck = undefined;
-      throw error;
-    }));
+    )
+      .then(() => {
+        this._seriesSeen = true;
+      })
+      .finally(() => {
+        this._seriesCreation = undefined;
+      }));
+  }
+
+  /**
+   * @internal Before a read, once per process for each time series it touches (this
+   * table, a view's sources, the tables its filter looks up): the collection
+   * under the name is that series. A missing one is not remembered — it reads
+   * as empty, and a write of another kind may still create it.
+   */
+  beforeRead(filter?: FilterExpr): Promise<unknown> | undefined {
+    const unseen = new Set<MongoAdapter>();
+    this._addUnseenSeries(unseen);
+    if (containsRelationFilter(filter)) {
+      forEachResolvedRelation(filter, ({ target, junction }) => {
+        for (const adapter of [target.adapter, junction?.adapter]) {
+          if (adapter instanceof MongoAdapter) adapter._addUnseenSeries(unseen);
+        }
+      });
+    }
+    if (unseen.size === 0) return undefined;
+    return Promise.all(
+      [...unseen].map(async (adapter) => {
+        if (await seriesExists(adapter.seriesHost)) adapter._seriesSeen = true;
+      }),
+    );
+  }
+
+  private _addUnseenSeries(into: Set<MongoAdapter>): void {
+    // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- trigger lazy init (onAfterFlatten)
+    this._table.flatMap;
+    if (this._series) {
+      if (!this._seriesSeen) into.add(this);
+    } else if (this._table.isView) {
+      for (const { dbAdapter } of (this._table as unknown as AtscriptDbView).sources()) {
+        if (dbAdapter instanceof MongoAdapter) dbAdapter._addUnseenSeries(into);
+      }
+    }
   }
 
   /** `createCollection` options for this table (`@db.mongo.capped` size/max, `@db.mongo.timeseries`). */
@@ -1599,7 +1650,10 @@ export class MongoAdapter extends BaseDbAdapter {
    * every `_id`-based write re-checks — so a document that stopped matching
    * it in between is not written.
    */
-  private _predicateWritePlan(filter: FilterExpr): { pipeline: Document[]; pre?: Filter<any> } {
+  private async _predicateWritePlan(
+    filter: FilterExpr,
+  ): Promise<{ pipeline: Document[]; pre?: Filter<any> }> {
+    await this.beforeRead(filter);
     const plan = buildMongoQuery(filter, this._predicateFilterOpts);
     return { pipeline: planStages(plan), pre: plan.pre };
   }
@@ -1612,7 +1666,7 @@ export class MongoAdapter extends BaseDbAdapter {
 
   /** Single-document write over a predicate filter: the first match's `_id` filter (`undefined`: none). */
   private async _predicateWriteFilterOne(filter: FilterExpr): Promise<Filter<any> | undefined> {
-    const { pipeline, pre } = this._predicateWritePlan(filter);
+    const { pipeline, pre } = await this._predicateWritePlan(filter);
     pipeline.push({ $limit: 1 }, { $project: { _id: 1 } });
     this._log("aggregate (write id)", pipeline);
     const [doc] = await wrapInvalidQuery(() => this.aggregatePipeline(pipeline).toArray());
@@ -1639,7 +1693,7 @@ export class MongoAdapter extends BaseDbAdapter {
     if (!containsRelationFilter(filter)) {
       return write(buildMongoFilter(filter));
     }
-    const { pipeline, pre } = this._predicateWritePlan(filter);
+    const { pipeline, pre } = await this._predicateWritePlan(filter);
     pipeline.push({ $project: { _id: 1 } }, { $sort: { _id: 1 } });
     this._log("aggregate (write ids)", pipeline);
     // The blocking `$sort` may exceed the in-memory sort limit on large
@@ -1912,6 +1966,7 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   async findOne(query: DbQuery): Promise<Record<string, unknown> | null> {
+    await this.beforeRead(query.filter);
     const pruned = this._prunedFind(query, "findOne", 1);
     if (pruned) {
       const [row] = await pruned;
@@ -1936,6 +1991,7 @@ export class MongoAdapter extends BaseDbAdapter {
   async findMany(query: DbQuery): Promise<Array<Record<string, unknown>>> {
     // (`limit(0)` would mean "no limit")
     if (query.controls?.$limit === 0) return [];
+    await this.beforeRead(query.filter);
     const pruned = this._prunedFind(query, "findMany");
     if (pruned) return pruned;
     if (containsRelationFilter(query.filter) || hasNullsPlacement(query.controls)) {
@@ -1953,6 +2009,7 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   async count(query: DbQuery): Promise<number> {
+    await this.beforeRead(query.filter);
     // Predicates need `$lookup` — counted in a pipeline (`countDocuments` takes a
     // filter only); so is a pruned view read.
     const stages = () => [
@@ -2131,7 +2188,7 @@ export class MongoAdapter extends BaseDbAdapter {
 
   clearCollectionCache(): void {
     this._collection = undefined;
-    this._seriesCheck = undefined;
+    this._seriesSeen = false;
   }
 
   async tableExists(): Promise<boolean> {

@@ -179,6 +179,10 @@ export async function loadRelationsImpl(
   if (relMeta.length === 0) {
     return;
   }
+  for (const { target, read } of relMeta) {
+    const adapter = target.getAdapter() as { beforeRead?(filter?: FilterExpr): unknown };
+    await adapter.beforeRead?.(read.translated.filter);
+  }
 
   // If PKs are available in the rows, run $lookup aggregation pipeline
   const pkMatchFilter = buildPKMatchFilter(rows, primaryKeys);

@@ -12,6 +12,7 @@ export interface IoSite {
 export interface IoSensor {
     @meta.id
     id: number.int
+    @db.index.fulltext
     name: string
     @db.rel.FK
     siteId?: IoSite.id

@@ -480,10 +480,9 @@ describe("pipeline composition on the server", () => {
 describe("unknown time zone on the server", () => {
   it("a zone the server's tz database lacks → BUCKET_TZ_UNAVAILABLE (row and count paths)", async () => {
     await seed([{}]);
-    const adapter = new MongoAdapter(db, client);
     // Bypass the core's canonical-name check: the adapter must still turn the
     // server's error into a typed one.
-    Object.defineProperty(adapter, "collection", { get: () => raw });
+    const adapter = table.dbAdapter as MongoAdapter;
     const b = {
       alias: "b",
       field: "openedAt",

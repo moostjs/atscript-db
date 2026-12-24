@@ -269,6 +269,81 @@ describe("aggregates", () => {
   });
 });
 
+describe("a series that is not there", () => {
+  const SERIES = { timeseries: { timeField: "at", metaField: "channel" } };
+  const lookingUp = { filter: { readings: { $some: { value: 1 } } }, controls: {} };
+  const inRelation = { filter: {}, controls: { $with: [{ name: "readings" }] } };
+  const reads: Array<[string, (space: DbSpace) => Promise<unknown>]> = [
+    ["findMany", (s) => on(s).findMany({ filter: {}, controls: {} })],
+    ["findOne", (s) => on(s).findOne({ filter: {}, controls: {} })],
+    ["count", (s) => on(s).count({ filter: {}, controls: {} })],
+    ["findManyWithCount", (s) => on(s).findManyWithCount({ filter: {}, controls: {} })],
+    [
+      "aggregate",
+      (s) => on(s).aggregate({ filter: {}, controls: { $select: [fn("count", "*", "n")] } }),
+    ],
+    ["$with", (s) => on(s, "IoSensor").findMany(inRelation)],
+    ["$some", (s) => on(s, "IoSensor").findMany(lookingUp)],
+    ["search", (s) => on(s, "IoSensor").search("s", lookingUp)],
+    ["a view", (s) => on(s, "IoReadingRow").findMany({ filter: {}, controls: {} })],
+    ["a view of a view", (s) => on(s, "IoSpanEnd").findMany({ filter: {}, controls: {} })],
+  ];
+
+  it.each(reads)("%s refuses another collection under the name", async (name, read) => {
+    const db = client.db(`ts_wrong_${name.replace(/\W/g, "")}`);
+    const space = () => new DbSpace(() => new MongoAdapter(db, client));
+    await (space().getTable(fx.IoSensor) as any).insertOne({ id: 1, name: "s" });
+    await db.collection("io_sensors").createIndex({ name: "text" });
+    // Missing: nothing is found, and nothing remembered
+    const early = space();
+    await read(early);
+    for (const [options, is] of [
+      [{}, "an ordinary collection"],
+      [SERIES, 'a time series over "at" by "channel"'],
+    ] as const) {
+      await db.createCollection("io_readings", options);
+      for (const s of [early, space()]) {
+        await expect(read(s)).rejects.toThrow(
+          `Collection "io_readings" is ${is}, the model declares a time series over "at" by "sensorId" — run schema sync`,
+        );
+      }
+      await db.collection("io_readings").drop();
+    }
+    // The first write creates it; from there on it is not looked at again
+    await on(early).insertOne({ at: T0, sensorId: 1, channel: "a", value: 1 });
+    await read(early);
+  });
+
+  it("a write to another table does not take its rows by the wrong collection", async () => {
+    const db = client.db("ts_wrong_writes");
+    const sensors = on(new DbSpace(() => new MongoAdapter(db, client)), "IoSensor");
+    await sensors.insertOne({ id: 1, name: "s" });
+    await db.collection("io_readings").insertOne({ at: T0, sensorId: 1, channel: "a", value: 1 });
+    const silent = { readings: { $none: { at: { $gte: T0 } } } };
+    for (const write of [
+      () => sensors.deleteMany(silent),
+      () => sensors.updateMany(silent, { name: "x" }),
+    ]) {
+      await expect(write()).rejects.toThrow(/"io_readings" is an ordinary collection/);
+    }
+    expect(await sensors.count({ filter: { name: "s" }, controls: {} })).toBe(1);
+  });
+
+  it("is looked up once per process when it is there", async () => {
+    let asked = 0;
+    const db = new Proxy(client.db("ts_reads"), {
+      get(target, prop) {
+        if (prop === "listCollections") asked++;
+        const value = Reflect.get(target, prop, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const space = new DbSpace(() => new MongoAdapter(db, client));
+    for (const [, read] of reads) await read(space);
+    expect(asked).toBe(1);
+  });
+});
+
 describe("views over a series", () => {
   const view = (type: string, controls: object, filter: object = {}) =>
     on(mongo, type).findMany({ filter, controls });

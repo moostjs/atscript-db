@@ -553,6 +553,14 @@ export class AtscriptDbView<
     return this._readPlanner.plan(needed);
   }
 
+  /** The tables and views this managed view reads, of its DbSpace. */
+  sources(): readonly AtscriptDbReadable<any, any, any, any, any, any, any>[] {
+    if (this.isExternal) return [];
+    const { entryType, joins } = this.viewPlan;
+    const types = [entryType(), ...joins.map((join) => join.targetType())];
+    return types.flatMap((type) => this._resolve(viewSourceOf(type).type) ?? []);
+  }
+
   /** A readable of this view's DbSpace for `type` (`undefined` without a resolver). */
   private _resolve(
     type: TAtscriptAnnotatedType,
