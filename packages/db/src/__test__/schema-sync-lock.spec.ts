@@ -465,7 +465,11 @@ describe("SchemaSync.run locking", () => {
     expect(lockRow()).toBeNull();
   });
 
-  it("a non-forced run that waited answers synced-by-peer when the peer stored the hash", async () => {
+  it.each([
+    ["the peer stored the hash", "", false, "synced-by-peer"],
+    ["the peer left work out, both in safe mode", " safe", true, "synced-by-peer"],
+    ["the peer left work out in safe mode, this one is without", " safe", false, "synced"],
+  ])("a non-forced run that waited: %s", async (_, mark, safe, status) => {
     const s = setup();
     const first = await s.sync.run([UsersTable]);
     // Stored hash is stale while the peer holds the lock ...
@@ -474,11 +478,11 @@ describe("SchemaSync.run locking", () => {
     s.putLock({ lockedBy: "peer", lockedAt: Date.now(), expiresAt: Date.now() + 30_000 });
     // ... then the peer finishes: hash written, lock released.
     setTimeout(() => {
-      version.value = first.schemaHash;
+      version.value = first.schemaHash + mark;
       s.dropLock();
     }, 30);
-    const result = await s.sync.run([UsersTable], { pollIntervalMs: 5 });
-    expect(result.status).toBe("synced-by-peer");
+    const result = await s.sync.run([UsersTable], { pollIntervalMs: 5, safe });
+    expect(result.status).toBe(status);
   });
 
   it("a waiter that loses the freed lock to another waiter waits again", async () => {

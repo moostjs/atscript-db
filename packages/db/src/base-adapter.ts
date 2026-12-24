@@ -2087,9 +2087,10 @@ export abstract class BaseDbAdapter {
    * Schema sync asks on every run, and does not take the table for up to date
    * then although the stored schema hash matches. For a kind of table that the
    * database replaces by an ordinary one when a write comes before the table
-   * is created. Default: not asked.
+   * is created. `safe`: a difference that safe mode leaves out does not count.
+   * Default: not asked.
    */
-  isTableDrifted?(): Promise<boolean>;
+  isTableDrifted?(safe: boolean): Promise<boolean>;
 
   /**
    * Checks whether the table/collection already exists in the database.

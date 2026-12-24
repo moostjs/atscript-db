@@ -274,6 +274,7 @@ interface SyncEntry {
     | "recreate"
     | "table-options"
     | "nullable-defaults"
+    | "foreign-keys"
     | "drop-columns"
     | "derived"
     | "retype"
@@ -298,7 +299,7 @@ interface SyncEntry {
 }
 ```
 
-Entries come back in **execution order** — tables parents-first, then views, then drops children-first — identically from `plan()` and `run()`. Safe mode is reported identically as well: a skipped primary-key rebuild is `pkChange: { from, to, rebuild: false }` in both (printed `! PK … — skipped (safe mode)`, not destructive). What each `skipped` value means and why a `pending` entry withholds its snapshot and the schema hash is covered in [Safe Mode](./index.md#safe-mode).
+Entries come back in **execution order** — tables parents-first, then views, then drops children-first — identically from `plan()` and `run()`. Safe mode is reported identically as well: a skipped primary-key rebuild is `pkChange: { from, to, rebuild: false }` in both (printed `! PK … — skipped (safe mode)`, not destructive). What each `skipped` value means and when a `pending` entry is applied is covered in [Safe Mode](./index.md#safe-mode).
 
 ## Plan-Then-Decide Pattern
 

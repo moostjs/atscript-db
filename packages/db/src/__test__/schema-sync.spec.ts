@@ -2113,7 +2113,7 @@ describe("table option drift detection", () => {
     // Adapter's dropTable was NOT called
     expect(adapters.every((a) => !a.dropped)).toBe(true);
     expect(warned.join("\n")).toContain(
-      'Safe mode: "users" — table-option change skipped, snapshot and hash withheld',
+      'Safe mode: "users" — table-option change skipped; the next run without safe',
     );
 
     // Pending: the hash is withheld, so the next run without safe — no
@@ -2587,7 +2587,7 @@ describe("Snapshot-based diffing (Path B)", () => {
       ]);
       expect(entry.print(mode).join("\n")).toContain("! legacy_field — drop — skipped (safe mode)");
     }
-    expect(lines.join("\n")).toContain("column drop skipped, snapshot and hash withheld");
+    expect(lines.join("\n")).toContain("column drop skipped; the next run without safe");
     expect(adapter.columnsDropped).toEqual([]);
 
     const result = await sync.run([UsersTable]);
@@ -3260,7 +3260,7 @@ describe("SchemaSync — pre-flight refusals (no DDL)", () => {
     const snapshot = JSON.parse(controlValueOf("table_snapshot:pf_tokens")!);
     expect(snapshot.fields.find((f: any) => f.physicalName === "id").isPrimaryKey).toBe(true);
     expect(warned.join("\n")).toContain(
-      'Safe mode: "pf_tokens" — primary-key rebuild skipped, snapshot and hash withheld',
+      'Safe mode: "pf_tokens" — primary-key rebuild skipped; the next run without safe',
     );
     sharedDdl = [];
 
@@ -4217,7 +4217,7 @@ describe("SchemaSync — early drops (a table the run drops never blocks it)", (
       "number",
     );
     expect(warned.join("\n")).toContain(
-      'Safe mode: "ed_parents" — drop-and-recreate skipped, snapshot and hash withheld',
+      'Safe mode: "ed_parents" — table recreate skipped; the next run without safe',
     );
 
     // The next run without safe — no force — drops the child first and recreates
@@ -4324,7 +4324,7 @@ describe("SchemaSync — safe mode keeps nullable/default DDL pending", () => {
     expect(entry.pending).toBe(true);
     expect(entry.print("result").join("\n")).toContain(skippedLine);
     expect(warned.join("\n")).toContain(
-      'Safe mode: "sp_notes" — nullable/default change skipped, snapshot and hash withheld',
+      'Safe mode: "sp_notes" — nullable/default change skipped; the next run without safe',
     );
     // Pending: the V1 snapshot and hash stay
     expect(controlValueOf("schema_version")).not.toBe(result.schemaHash);

@@ -63,7 +63,7 @@ export function defineRetainedRetypeCases(kit: TRetainedRetypeKit): void {
     expect(await select("rr_children", ["id", "parentCode"])).toEqual([{ id: 1, parentCode: "7" }]);
     expect(await foreignKeys("rr_children")).toHaveLength(1);
 
-    // pending → the hash was withheld: the next run without safe applies it
+    // pending: the next run without safe applies it
     const next = await sync.run([fx().RrParentV2]);
     expect(next.status).toBe("synced");
     expect(next.entries.map((e) => [e.name, e.status])).toEqual([

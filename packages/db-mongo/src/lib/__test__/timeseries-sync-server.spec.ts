@@ -567,8 +567,7 @@ describe("a recreate that stopped halfway", () => {
       (await new SchemaSync(newSpace()).run([fx.TsExpires], { safe })).status;
     const expiry = async () => (await stored()).options.expireAfterSeconds;
     expect([await run(true), await expiry()]).toEqual(["synced", undefined]);
-    // (the hash of this model is stored since before the recreate)
-    expect([await run(true), await expiry()]).toEqual(["synced", undefined]);
+    expect([await run(true), await expiry()]).toEqual(["up-to-date", undefined]);
     expect(await run(false)).toBe("synced");
     expect(await expiry()).toBeDefined();
     expect(await run(false)).toBe("up-to-date");
@@ -715,8 +714,8 @@ describe("a removed field in safe mode", () => {
     async (from, to) => {
       await seeded(from);
       const left = () => db.collection("ts_sync").countDocuments({ channel: { $exists: true } });
-      for (let boot = 0; boot < 2; boot++) {
-        const safe = await sync(to, { safe: true });
+      for (const force of [false, true]) {
+        const safe = await sync(to, { safe: true, force });
         expect([safe.skipped, safe.columnsToDrop, safe.destructive]).toEqual([
           ["drop-columns"],
           ["channel"],

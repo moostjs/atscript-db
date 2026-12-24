@@ -167,9 +167,8 @@ export interface TSyncOptions {
   /**
    * Safe mode — skip destructive operations (column/table drops, `'drop'`
    * recreates, table-option changes that recreate the table or lose rows, key rebuilds, nullable /
-   * default DDL). Skipped work is pending (`entry.skipped`): the table's
-   * snapshot and the hash are withheld until a run without `safe` applies
-   * it. Default: false.
+   * default DDL). Skipped work is pending (`entry.skipped`): a later safe
+   * run is up to date, the next run without `safe` applies it. Default: false.
    */
   safe?: boolean;
   /**
@@ -393,7 +392,8 @@ function withRefusals(init: TSyncEntryInit, msgs: string[] | undefined): SyncEnt
 /** Human label of each kind of skipped work, for the safe-mode warning. */
 const SKIPPED_LABELS: Record<TSyncSkippedWork, string> = {
   "pk-rebuild": "primary-key rebuild",
-  recreate: "drop-and-recreate",
+  recreate: "table recreate",
+  "foreign-keys": "foreign-key change",
   "table-options": "table-option change",
   "nullable-defaults": "nullable/default change",
   "drop-columns": "column drop",
@@ -528,6 +528,15 @@ function withSteps(
 ): TSyncResult {
   return steps.length === 0 ? result : { ...result, dataSteps: report };
 }
+
+/**
+ * What a safe run stores when it left work out: the schema is synced for the
+ * next safe run, but not for one without `safe`.
+ */
+const safeHash = (hash: string) => `${hash} safe`;
+
+const isSynced = (stored: string | null, hash: string, safe: boolean) =>
+  stored === hash || (safe && stored === safeHash(hash));
 
 export class SchemaSync {
   private readonly store: SyncStore;
@@ -748,6 +757,7 @@ export class SchemaSync {
       waitTimeoutMs: number;
       pollIntervalMs: number;
       force: boolean;
+      safe: boolean;
       /** Whether the peer's run left nothing else to do (pending data steps). */
       peerDone?: () => Promise<boolean>;
     },
@@ -760,7 +770,7 @@ export class SchemaSync {
       }
       if (
         !opts.force &&
-        (await this.store.readHash()) === hash &&
+        isSynced(await this.store.readHash(), hash, opts.safe) &&
         (!opts.peerDone || (await opts.peerDone()))
       ) {
         return "synced-by-peer";
@@ -921,7 +931,7 @@ export class SchemaSync {
     // Quick check — skip if hash matches (and no data step is pending)
     if (!force) {
       const storedHash = await this.store.readHash();
-      if (storedHash === hash && !(await this.anyDrifted(resolved))) {
+      if (isSynced(storedHash, hash, safe) && !(await this.anyDrifted(resolved, safe))) {
         const pending = await this.pendingDataSteps(steps);
         if (pending.length === 0) {
           await this.backfillTrackedSchemas(resolved, podId, lockTtlMs);
@@ -937,8 +947,10 @@ export class SchemaSync {
       waitTimeoutMs,
       pollIntervalMs,
       force,
+      safe,
       peerDone: async () =>
-        (await this.pendingDataSteps(steps)).length === 0 && !(await this.anyDrifted(resolved)),
+        (await this.pendingDataSteps(steps)).length === 0 &&
+        !(await this.anyDrifted(resolved, safe)),
     });
     if (lock === "synced-by-peer") {
       // `peerDone` confirmed the peer recorded every step
@@ -953,11 +965,11 @@ export class SchemaSync {
       // records a step. And the double-check of the hash.
       const [todo, storedHash] = await Promise.all([
         this.pendingDataSteps(steps),
-        force ? undefined : this.store.readHash(),
+        force ? null : this.store.readHash(),
       ]);
       const report: TStepsReport = { ran: [], pending: todo.map((step) => step.id) };
 
-      if (storedHash === hash && !(await this.anyDrifted(resolved))) {
+      if (isSynced(storedHash, hash, safe) && !(await this.anyDrifted(resolved, safe))) {
         await this.applyDataSteps(todo, podId, heartbeat.getAbortReason, report).catch(
           rethrowStepError,
         );
@@ -1010,8 +1022,8 @@ export class SchemaSync {
   }
 
   /** Whether a matching hash says too little about a table: see `BaseDbAdapter.isTableDrifted`. */
-  private async anyDrifted({ tables }: TResolvedInventory): Promise<boolean> {
-    const found = await Promise.all(tables.map(async (t) => t.dbAdapter.isTableDrifted?.()));
+  private async anyDrifted({ tables }: TResolvedInventory, safe: boolean): Promise<boolean> {
+    const found = await Promise.all(tables.map(async (t) => t.dbAdapter.isTableDrifted?.(safe)));
     return found.includes(true);
   }
 
@@ -2146,21 +2158,34 @@ export class SchemaSync {
       if (e.status !== "error" && e.skipped.length > 0) {
         const work = e.skipped.map((k) => SKIPPED_LABELS[k]).join(", ");
         this.logger.warn?.(
-          `[schema-sync] Safe mode: "${e.name}" — ${work} skipped, snapshot and hash withheld; the next run without safe applies it`,
+          `[schema-sync] Safe mode: "${e.name}" — ${work} skipped; the next run without safe applies it`,
         );
       }
     }
-    const pendingNames = new Set(entries.filter((e) => e.pending).map((e) => e.name));
+    const pending = new Map(entries.filter((e) => e.pending).map((e) => [e.name, e]));
     for (const readable of allReadables) {
-      if (pendingNames.has(readable.tableName)) {
-        continue;
+      const entry = pending.get(readable.tableName);
+      // With only columns left to drop everything else is done, so it is
+      // recorded; the snapshot keeps those columns until they are dropped.
+      const onlyDrops = entry?.status === "alter" && entry.skipped.join() === "drop-columns";
+      let kept: TTableSnapshot["fields"] = [];
+      if (entry && !readable.isView && (onlyDrops || entry.renamedFrom)) {
+        const old = await this.store.readTableSnapshot(entry.renamedFrom ?? entry.name);
+        if (onlyDrops) {
+          kept = old?.fields.filter((f) => entry.columnsToDrop.includes(f.physicalName)) ?? [];
+        } else if (old) {
+          // The table has its new name already: its snapshot moves with it
+          await this.store.writeTableSnapshot(entry.name, { ...old, tableName: entry.name });
+        }
       }
+      if (entry && !onlyDrops) continue;
       const adapter = readable.dbAdapter;
       const tm = adapter.typeMapper?.bind(adapter);
       const opts = adapter.getDesiredTableOptions?.();
       const snapshot = readable.isView
         ? computeViewSnapshot(readable as AtscriptDbView)
         : computeTableSnapshot(readable, tm, opts);
+      if (kept.length > 0) (snapshot as TTableSnapshot).fields.push(...kept);
       await this.store.writeTableSnapshot(readable.tableName, snapshot);
     }
 
@@ -2190,13 +2215,15 @@ export class SchemaSync {
       [...retained, ...stillUnderOldName.values()],
     );
 
-    // Persist the schema hash only when nothing is pending — an error entry
-    // or skipped work means the DB does not match the desired schema, and a
-    // stored hash would make the next boot skip the retry as "up-to-date".
-    // (Skipped DROPs differ: everything desired exists, the leftovers stay
-    // tracked, and a safe boot must not re-plan forever.)
-    if (pendingNames.size === 0) {
-      await this.store.writeHash(hash);
+    // Persist the schema hash only when nothing failed — an error entry means
+    // the DB does not match the desired schema, and a stored hash would make
+    // the next boot skip the retry as "up-to-date". Work safe mode skipped
+    // marks it ({@link safeHash}): the next run without `safe` applies it, a
+    // safe boot must not re-plan forever, and going back to the model of
+    // before syncs again. (Skipped DROPs need no mark: everything desired
+    // exists, and the leftovers stay tracked.)
+    if (![...pending.values()].some((e) => e.status === "error")) {
+      await this.store.writeHash(pending.size === 0 ? hash : safeHash(hash));
     }
 
     return {
@@ -2341,7 +2368,11 @@ export class SchemaSync {
     // Quick check — skip if hash matches
     if (!force) {
       const storedHash = await this.store.readHash();
-      if (storedHash === hash && !pending?.length && !(await this.anyDrifted(resolved))) {
+      if (
+        isSynced(storedHash, hash, safe) &&
+        !pending?.length &&
+        !(await this.anyDrifted(resolved, safe))
+      ) {
         return withPending({ status: "up-to-date", schemaHash: hash, entries });
       }
     }

@@ -607,9 +607,9 @@ destructiveOptionKeys(): ReadonlySet<string> {
 
 Optional. For the changes in `changed` after which the database deletes rows by itself (a shorter expiry), return a map from the option key to a sentence that names the rows. Schema sync still applies such a change with `applyTableOptions()`, warns with the sentence in the plan and the run, and leaves the change out in safe mode.
 
-#### `isTableDrifted()`
+#### `isTableDrifted(safe)`
 
-Optional. Whether the stored table is no longer what was synced: nothing, or something else, stands under its name, or one of its options differs. Schema sync asks it on every run and does not report `up-to-date` then, although the schema hash matches. Implement it only for a kind of table that the database replaces by an ordinary one when a write comes first.
+Optional. Whether the stored table is no longer what was synced: nothing, or something else, stands under its name, or one of its options differs. Schema sync asks it on every run and does not report `up-to-date` then, although the schema hash matches. In a `safe` run, a difference that safe mode leaves out does not count. Implement it only for a kind of table that the database replaces by an ordinary one when a write comes first.
 
 #### `syncRefusals(changes)`
 

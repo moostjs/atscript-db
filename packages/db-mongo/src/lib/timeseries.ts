@@ -164,15 +164,21 @@ export async function seriesExists({ db, tableName, series }: TSeriesHost): Prom
 /**
  * Whether the collection is not what the model says although it was synced:
  * something else than the series, or nothing, is under its name, or it has
- * another expiry — a recreate that an older model finished in safe mode leaves
- * the expiry off. A matching schema hash tells none of this.
+ * another expiry. A matching schema hash tells none of this. An expiry that
+ * loses rows is not for a `safe` run to set.
  */
-export async function isSeriesDrifted({ db, tableName, series }: TSeriesHost): Promise<boolean> {
+export async function isSeriesDrifted(
+  { db, tableName, series }: TSeriesHost,
+  safe: boolean,
+): Promise<boolean> {
   if (!series) return false;
   const live = await liveCollection(db, tableName);
   if (!live || otherThanSeries(live, series) !== undefined) return true;
-  const [is, wanted] = [live.options?.expireAfterSeconds, series.expireAfter].map(expiryValue);
-  return is !== wanted;
+  const [oldValue, newValue] = [live.options?.expireAfterSeconds, series.expireAfter].map(
+    expiryValue,
+  );
+  const change = { key: "timeseries.expireAfter", oldValue, newValue };
+  return oldValue !== newValue && !(safe && rowLosingSeriesOptions(series, [change]).size > 0);
 }
 
 /**
