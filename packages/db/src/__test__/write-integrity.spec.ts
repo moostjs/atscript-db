@@ -675,10 +675,32 @@ describe("batched nested plans + pinned write targets", () => {
     };
     await expect(
       projects.updateOne({ id: 1, title: "changed", notes: { $update: [{ id: 1, body: "x" }] } }),
-    ).rejects.toMatchObject({ code: "CONFLICT", errors: [{ path: "notes" }] });
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      errors: [{ path: "notes", message: expect.stringContaining("nothing was written, retry") }],
+    });
     expect(h.log.at(-1)).toBe("rollback");
     expect(note(1)).toMatchObject({ body: "n1" });
     expect(h.rows("wi_projects").find((p) => p.id === 1)).toMatchObject({ title: "p1" });
+  });
+
+  it("… without a transaction: the message does not promise that nothing was written", async () => {
+    // WHY: the parent IS written then; "nothing was written, retry" would be a lie.
+    h = createSpace(false);
+    seedGraph(h);
+    projects = h.table(WiProject);
+    let moved = false;
+    h.trace.afterRead = (table) => {
+      if (table !== "wi_notes" || moved) return;
+      moved = true;
+      h.store.get("wi_notes")!.find((r) => r.id === 1)!.projectId = 2;
+    };
+    const error = await projects
+      .updateOne({ id: 1, title: "changed", notes: { $update: [{ id: 1, body: "x" }] } })
+      .catch((e: DbError) => e);
+    expect(error).toMatchObject({ code: "CONFLICT" });
+    expect(error.errors[0].message).toContain("a part may have been written");
+    expect(h.rows("wi_projects").find((p) => p.id === 1)).toMatchObject({ title: "changed" });
   });
 
   it("$replace deletes only the parent's own orphans", async () => {

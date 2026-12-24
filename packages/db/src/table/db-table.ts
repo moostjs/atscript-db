@@ -428,11 +428,15 @@ function countTrue(flags: readonly boolean[]): number {
 /**
  * A write item matched nothing although its row was relied upon — a replace
  * whose nested TO rows were already written, or a nested child re-parented
- * since the plan. The row changed meanwhile; thrown to roll back.
+ * since the plan. The row changed meanwhile; thrown to roll back — without a
+ * transaction, what came before it in the write stays.
  */
-function concurrentChange(): DbError {
+function concurrentChange(adapter: BaseDbAdapter): DbError {
+  const outcome = adapter.isInTransaction()
+    ? "nothing was written, retry"
+    : "a part may have been written, read it again before a retry";
   return new DbError("CONFLICT", [
-    { path: "", message: "The record changed during the write — nothing was written, retry" },
+    { path: "", message: `The record changed during the write — ${outcome}` },
   ]);
 }
 
@@ -1522,7 +1526,7 @@ export class AtscriptDbTable<
           modifiedCount += result.modifiedCount;
           matched[i] = result.matchedCount > 0;
           if (!matched[i] && (toApplied[i] || _ownedBy?.strict?.[i])) {
-            throw concurrentChange();
+            throw concurrentChange(this.adapter);
           }
         }
 
@@ -1790,7 +1794,7 @@ export class AtscriptDbTable<
           if (expectedVersion === undefined && this._writesNothing(data)) {
             await flushBatch(); // the lookup sees the patches before it
             matched[i] = (await this.adapter.count({ filter: translatedFilter, controls: {} })) > 0;
-            if (!matched[i] && _ownedBy?.strict?.[i]) throw concurrentChange();
+            if (!matched[i] && _ownedBy?.strict?.[i]) throw concurrentChange(this.adapter);
             continue;
           }
 
@@ -1868,7 +1872,7 @@ export class AtscriptDbTable<
           }
           modifiedCount += result.modifiedCount;
           matched[i] = result.matchedCount > 0;
-          if (!matched[i] && _ownedBy?.strict?.[i]) throw concurrentChange();
+          if (!matched[i] && _ownedBy?.strict?.[i]) throw concurrentChange(this.adapter);
         }
         await flushBatch();
 
