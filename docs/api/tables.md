@@ -337,6 +337,117 @@ export interface TeamMember {
 
 These annotations are consumed during [Schema Sync](/sync/) and can be removed after the migration has been applied to all environments.
 
+## What the Generated Class Tells TypeScript {#generated-class}
+
+The `.d.ts` that Atscript writes for a table or a view (`@db.table`, `@db.view`, `@db.view.for`) has extra static members. They are how `$select`, `$sort`, filters and `$with` are checked while you type. They exist only in the `.d.ts`, not at run time: read them as types.
+
+```atscript
+@db.table 'tasks'
+export interface Task {
+    @meta.id
+    id: number
+
+    title: string
+
+    place?: {
+        city: string
+    }
+
+    @db.rel.FK
+    ownerId: User.id
+
+    @db.rel.to
+    owner?: User
+
+    @db.rel.from
+    notes: Note[]
+
+    @db.column.version
+    version: number
+}
+```
+
+The class generated for it declares:
+
+```typescript
+static __flat: {
+  "id": number
+  "title": string
+  "place"?: never // an object: address its fields
+  "place.city"?: string | null
+  "ownerId": number
+  "owner"?: never // a relation: its fields are in User
+  "notes": never
+  "version": number
+}
+static __navProps: {
+  "owner"?: typeof User
+  "notes": (typeof Note)[]
+}
+static __pk: number
+static __version: "version"
+```
+
+In your own code use the helper types of `@atscript/db` instead of the members:
+
+```typescript
+import type { NavPropsOf, OwnPropsOf, PrimaryKeyOf } from "@atscript/db";
+import type { Task } from "./schema/task.as";
+
+// The paths of the table: "title", "place", "place.city", … but not "owner"
+type TaskField = keyof OwnPropsOf<typeof Task>;
+
+// What findById() takes
+type TaskId = PrimaryKeyOf<typeof Task>;
+
+// A row of the related table
+type TaskNote = InstanceType<NavPropsOf<typeof Task>["notes"][number]>;
+```
+
+| Member       | Helper         | Holds                                                                                                                                                                                                                             |
+| ------------ | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `__flat`     | `FlatOf`       | Every path with dots and its value type. Objects and relations are `never`, a `@db.json` field is `string`, and an optional path is `<type> \| null`, because a filter may ask for `null`                                              |
+| `__ownProps` | `OwnPropsOf`   | The same without the relations                                                                                                                                                                                                    |
+| `__navProps` | `NavPropsOf`   | Each relation (`@db.rel.to`, `.from`, `.via`, `.store`) with the class of its table; an array for a to-many relation. An entry is the class: `InstanceType` gives the row type                                                      |
+| `__pk`       | `PrimaryKeyOf` | The type of the `@meta.id` field, or an object when the key has several fields. The types of fields with a unique index of their own are added, because `findById()` takes those values too                                       |
+| `__version`  | `VersionKeyOf` | The name of the [`@db.column.version`](/api/versioning) field                                                                                                                                                                     |
+| `__dim`, `__measure` |      | The names of the fields with [`@db.column.dimension` or `@db.column.measure`](/api/aggregation#dimensions-and-measures-strict-mode)                                                                                              |
+| `__write`    | `WriteOf`      | On a [writable view](/views/writable-views#typing): the class of its table, which types the writes. `WriteOf` is exported by [`@atscript/db-client`](/http/client#write-model)                                                     |
+
+- A member is written only when a field has the annotation. Fields from `extends` and annotations from `annotate` blocks count, in any file of the build.
+- The fields of a related table are not paths of this table: `owner.name` is not a filter, `$select` or `$sort` path of `Task`. Filter with [`$some` / `$none`](/api/queries#relational-filters) on the relation, or load it with [`$with`](/relations/loading).
+- A type that contains itself is listed down to where it repeats. The repeated property is `never`, with nothing below it.
+
+### Types that cannot be listed {#recursive-merges}
+
+A table needs a finite list of paths. When its type runs in a circle through two or more different merges (`A & B`), the compiler refuses the table: `flattening this type reaches mutually recursive merges; split it with named types`.
+
+```atscript
+interface Extra {
+    note?: string
+}
+
+interface Post {
+    title: string
+    author?: Author & Extra
+}
+
+interface Author {
+    name: string
+    latest?: Post & Extra
+}
+
+@db.table 'feeds'
+export interface Feed { // refused
+    @meta.id
+    id: string
+
+    top?: Post
+}
+```
+
+Give the merges names, `type AuthorX = Author & Extra` and `type PostX = Post & Extra`, and write `author?: AuthorX` and `latest?: PostX`. Or take the merge out of the circle. A merge that leads only back to itself is fine, and relations (`@db.rel.*`) are not followed: the related table is checked as a table of its own.
+
 ## Next Steps
 
 - [Storage & Nested Objects](/api/storage) — how nested objects and arrays are stored

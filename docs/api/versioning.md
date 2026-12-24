@@ -271,7 +271,7 @@ Unlike a counter, a token is a string the store moves on its own: it is compared
 - A write without `$cas`, and a delete, are the adapter's business (for example an unconditional request to the store). Limitation: no conditional delete.
 - The modifier is not part of the schema snapshot: adding it changes no schema hash.
 
-## `withOptimisticRetry` — The Retry Helper
+## `withOptimisticRetry` — The Retry Helper {#withoptimisticretry-the-retry-helper}
 
 Raw CAS works, but every consumer writing a retry loop is friction. `withOptimisticRetry` covers the 90% case:
 

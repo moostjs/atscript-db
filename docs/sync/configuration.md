@@ -109,7 +109,28 @@ db: {
 }
 ```
 
-When omitted, sync compiles all `.as` files matching the root config's patterns and extracts types with `@db.table` or `@db.view` annotations.
+When omitted, sync compiles all `.as` files matching the root config's patterns and takes the exported types with `@db.table`, `@db.view` or `@db.view.for`.
+
+## Models from Packages {#packaged-models}
+
+Your app may register models that the CLI does not see, such as `syncSchema(db, [...appModels, PackagedModel])`. Declare them with `models`, at the top level of the config, so that `asc db sync` plans from the same set:
+
+```typescript
+export default defineConfig({
+  // ...
+  models: () => import("some-package/models"),
+});
+```
+
+The callback returns an array of models, a module namespace, or any nesting of the two. Every export with `@db.table`, `@db.view` or `@db.view.for` joins the inventory, each model once. The CLI prints `Loaded N packaged model(s) from config.models`. When the callback throws, the command prints the error and exits with `1`.
+
+The callback runs in Node, so the package must offer JavaScript. For a package that ships only its `.as` files, re-export the model from an `.as` file of your project instead:
+
+```atscript
+import { PackagedModel } from 'some-package/models'
+
+export annotate PackagedModel {}
+```
 
 ## Environment-Based Config
 

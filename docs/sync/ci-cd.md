@@ -53,17 +53,19 @@ Atscript does not generate rollback DDL. Destructive operations (column drops, t
 
 ## Dry-Run in CI Pipeline
 
-Run `asc db sync --dry-run` as a CI check to detect unexpected schema changes early:
+Run `asc db sync --check` as a CI step to fail the job when the database does not match the models:
 
 ```yaml
 # GitHub Actions example
 - name: Schema sync check
-  run: npx asc db sync --dry-run
+  run: npx asc db sync --check --format markdown --out schema-plan.md
   env:
     DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
 ```
 
-The command exits with code 0 whether or not changes are detected. To fail the pipeline on pending changes, use the [programmatic API](./programmatic):
+It exits with `0` when the schema is up to date, `1` when changes are needed and `2` when some of them are destructive, so a pipeline can ask for a manual approval only for `2`. The plan in `schema-plan.md` can go into a comment on the pull request. See [`--check`](./cli#check) and [`--format`](./cli#format). `--dry-run` shows the same plan but exits with `0` when changes are needed.
+
+For a rule of your own, use the [programmatic API](./programmatic):
 
 ```typescript
 import { SchemaSync } from "@atscript/db/sync";

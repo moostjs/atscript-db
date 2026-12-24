@@ -284,6 +284,7 @@ const httpSidebar = [
       { text: "Setup", link: "/http/" },
       { text: "CRUD Endpoints", link: "/http/crud" },
       { text: "URL Query Syntax", link: "/http/query-syntax" },
+      { text: "The /meta Contract", link: "/http/meta-contract" },
       { text: "Relations & Search", link: "/http/advanced" },
       { text: "Customization", link: "/http/customization" },
       { text: "Actions", link: "/http/actions" },
