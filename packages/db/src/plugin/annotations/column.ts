@@ -343,8 +343,36 @@ function validateWritable(token: Token, doc: AtscriptDoc, key: string): TMessage
     fail(
       `${tag} cannot mark a number.timestamp.created field — the server stamps it on create and no update changes it; use neither`,
     );
+  } else if (key === UPDATE_ONLY_KEY && errors.length === 0 && neverFilled(token, field, doc)) {
+    const id = field.id ?? "field";
+    errors.push({
+      message: `Field "${id}" is empty until an update sets it: an insert never writes a ${tag} field, and a SQL column that must hold a value refuses it. Make it optional (${id}?: …) or give it a @db.default`,
+      severity: 2,
+      range: token.range,
+    });
   }
   return errors;
+}
+
+/** What fills a column the insert leaves out. */
+const FILLED_ON_INSERT: ReadonlyArray<[annotation: string, why: string]> = [
+  "db.default",
+  "db.default.increment",
+  "db.default.uuid",
+  "db.default.now",
+  "db.default.store",
+  "db.onUpdate.now",
+  "db.column.derived",
+].map((name) => [name, ""]);
+
+/** Whether a field takes no `null` and nothing fills it when an insert leaves it out. */
+function neverFilled(token: Token, field: SemanticNode, doc: AtscriptDoc): boolean {
+  if (field.has("optional")) return false;
+  const def = field.getDefinition();
+  const type = def && isRef(def) ? doc.unwindRef(def)?.def : def;
+  if (!type) return false;
+  if (isGroup(type) && type.op === "|" && type.unwrap().some(isNullMember)) return false;
+  return validateIncompatible(token, "", FILLED_ON_INSERT, doc).length === 0;
 }
 
 /** Whether a field is a `number.timestamp.created` (the runtime's `insertOnly` stamp). */
@@ -1075,7 +1103,8 @@ export const dbColumnAnnotations: TAnnotationsTree = {
           "dropped (a `@db.default*` still fills the column) — or is refused with " +
           '`FIELD_NOT_WRITABLE` (HTTP 400) when the space is created with `unwritable: "reject"`. ' +
           "An insert's `null` is no value: dropped, never refused. An insert never requires " +
-          "it. Patches and replaces write it as usual." +
+          "it. Patches and replaces write it as usual. Until then the field is empty: make it " +
+          "optional or give it a `@db.default*` (the compiler warns)." +
           "\n\n**Constraints:** a top-level field of the table; not the primary key, the version " +
           "column, a `number.timestamp.created`, `@db.onUpdate.inc`, `@db.column.derived`, " +
           "navigation or view field; not together with `@db.writable.create`.",

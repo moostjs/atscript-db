@@ -267,6 +267,21 @@ export interface V {
     ]);
   });
 
+  // WHY: an insert leaves the column out, and a SQL database refuses the row (NOT NULL): a 500 for every insert.
+  it("warns about an update-only field that nothing fills on insert", async () => {
+    expect(await diagnostics(table("  @db.writable.update\n  reason: string"))).toEqual([
+      expect.stringMatching(/^Field "reason" is empty until an update sets it: .*reason\?: /),
+    ]);
+    for (const field of [
+      "reason?: string",
+      "reason: string | null",
+      "@db.default ''\n  reason: string",
+      "at: number.timestamp.updated",
+    ]) {
+      expect(await diagnostics(table(`  @db.writable.update\n  ${field}`)), field).toEqual([]);
+    }
+  });
+
   // WHY: a nested entry of an annotate block lands below the top level — refused like a flag written there, for @db.onUpdate.inc too.
   it("refuses a nested entry of an annotate block", async () => {
     const nested = "must sit on a top-level field of the table";
@@ -287,9 +302,10 @@ export interface V {
   // WHY: only a chained entry is nested — a block over an `annotate … as` copy names top-level fields, and their other rules still fire.
   it("accept a top-level entry of a block over an annotate … as copy", async () => {
     const t = `${table("  code: string\n  n: number.int\n  address: { street: string }")}\nexport annotate T as U {}\n`;
-    for (const flag of ["create", "update"]) {
-      expect(await diagnostics(`${t}annotate U {\n  @db.writable.${flag}\n  code\n}`)).toEqual([]);
-    }
+    expect(await diagnostics(`${t}annotate U {\n  @db.writable.create\n  code\n}`)).toEqual([]);
+    expect(await diagnostics(`${t}annotate U {\n  @db.writable.update\n  code\n}`)).toEqual([
+      expect.stringContaining('Field "code" is empty until an update sets it'),
+    ]);
     expect(await diagnostics(`${t}annotate U {\n  @db.onUpdate.inc\n  n\n}`)).toEqual([]);
     expect(
       await diagnostics(

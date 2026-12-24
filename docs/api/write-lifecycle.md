@@ -89,6 +89,8 @@ The compiler checks where the flags go:
 | Not on a `number.timestamp.created` field; `@db.writable.update` not on a `@db.onUpdate.inc` counter                                                    | The caller never writes it — use neither |
 | Not on a `@db.column.derived` field, a navigation field or a view's own field                                                                           | They are never written                   |
 
+A `@db.writable.update` field that takes no `null` and has no `@db.default*` is a compiler **warning**: the insert leaves the column out, and a SQL database refuses the row. Make the field optional or give it a default.
+
 There is no bare `@db.writable`: a field without a flag is already written both ways. A type used as a nested object that carries a flag (an interface `Address` with a create-only field, used as `address: Address`) is refused when the table is built.
 
 Like other `@db.*` field annotations, the flags do not travel across [field refs](/adapters/annotations#annotations-never-travel-across-field-refs): `code: Order.code` in another type does not inherit them. A field inherited through `extends` or an `annotate … as` copy keeps them; remove one there with `@annotate.reset`:
