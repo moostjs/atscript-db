@@ -46,7 +46,7 @@ import {
   useDbActionRows,
 } from "./row-cache";
 import { dbActionOverlaySlot, scopedControllerSlot } from "./row-scope";
-import { dedupeIdentities, identityKey } from "./rows-by-id";
+import { dedupeIdentities, identityKey, valueAt } from "./rows-by-id";
 import { dbActionAbortedKey, dbActionTargetKey, type TDbActionTarget } from "./target";
 
 /** Internal: a source controller's batch `$actions` verdicts for delegated ids. */
@@ -362,15 +362,6 @@ function deriveIdMap(
     out[field] = candidates[0].viewPath;
   }
   return out;
-}
-
-/** The value at a dot `path` of `row`. */
-function valueAt(row: Record<string, unknown>, path: string): unknown {
-  // A flat key spelled like the path (`{ "ticket.id": 1 }`) wins over walking.
-  if (!path.includes(".") || Object.hasOwn(row, path)) return row[path];
-  let v: unknown = row;
-  for (const part of path.split(".")) v = (v as Record<string, unknown> | null | undefined)?.[part];
-  return v;
 }
 
 /**

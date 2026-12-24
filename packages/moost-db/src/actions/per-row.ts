@@ -13,7 +13,11 @@ import type { TDbActionDisabledVerdict } from "./types";
  * })
  * ```
  */
-export const perRow =
-  <TRow>(fn: (row: TRow) => TDbActionDisabledVerdict) =>
-  (rows: TRow[]): TDbActionDisabledVerdict[] =>
-    rows.map(fn);
+export const perRow = <TRow>(
+  fn: (row: TRow) => TDbActionDisabledVerdict,
+): ((rows: TRow[]) => TDbActionDisabledVerdict[]) => {
+  const rule = (rows: TRow[]) => rows.map((row) => fn(row));
+  // `/meta` publishes the rule's source text: that of `fn`, which `rule` only names.
+  rule.toString = () => `(rows) => rows.map((row) => (${fn.toString()})(row))`;
+  return rule;
+};
