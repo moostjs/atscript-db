@@ -38,6 +38,9 @@ export interface HfStatusRow {
 
     @db.compute.host 'status'
     statusText?: string
+
+    @db.compute.host
+    note?: string
 }
 
 // The table's read model: an AsDbController reads it and writes HfTicket.

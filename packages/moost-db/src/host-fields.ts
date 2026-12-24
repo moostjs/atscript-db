@@ -74,9 +74,13 @@ export function withoutHostFields(
   const guard = planHostSelect(source, select, NONE_VISIBLE);
   // `guard.select === select`: no host field named
   if (guard.select === select) return select === plan.select ? plan : { ...plan, select };
+  // A stand-in is no field the transform kept: nothing is computed from it.
+  const fromIds = (key: string) =>
+    source.hostComputedFields.get(key)!.every((input) => source.preferredId.includes(input));
   return {
     ...plan,
     select: guard.select,
+    requested: guard.inputsOnly.length > 0 ? plan.requested.filter(fromIds) : plan.requested,
     inputsOnly: [...plan.inputsOnly, ...guard.inputsOnly],
   };
 }

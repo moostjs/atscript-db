@@ -297,6 +297,27 @@ describe("computeHost — reads", () => {
     }
   });
 
+  it("a host field is never computed from the stand-in that is read for a projection without real fields", async () => {
+    const space = createAdapter();
+    await space.getTable(HfTicket).insertMany(structuredClone(TICKETS) as never);
+    class Ctrl extends AsDbReadableController {
+      protected override transformProjection(): any {
+        return { note: 1 };
+      }
+      protected computeHost(rows: any[], ctx: any): void {
+        for (const r of rows) {
+          if (ctx.fields.has("note")) r.note = "free";
+          if (ctx.fields.has("statusText")) r.statusText = `from ${r.status}`;
+        }
+      }
+    }
+    const controller = new Ctrl(createMockApp(), space.getView(HfStatusRow) as any);
+    for (const url of ["", "?$select=statusText", "?$select=note,statusText"]) {
+      expect(JSON.stringify(await controller.query(url)), url).not.toContain("from ");
+    }
+    expect(row(await controller.query(""))).toEqual({ note: "free" });
+  });
+
   it("is not called when the read serves no host field", async () => {
     const { controller, calls } = await bind();
     const rows = await controller.query("?$select=title");
