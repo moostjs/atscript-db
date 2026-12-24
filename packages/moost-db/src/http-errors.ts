@@ -73,6 +73,15 @@ import type { TCapabilityVerdict } from "./meta/field-capabilities";
  * - `STORE_TIMEOUT` — the 504 of a store that did not answer in time;
  * - `STORE_THROTTLED` — the 429 of a store that refused the call for its
  *   rate limits (`Retry-After` when the entry names `retryAfter` seconds).
+ *
+ * The codes of an action request, on the body only, no `params`:
+ *
+ * - `TARGET_INVALID` / `TARGET_TOO_LARGE` / `TARGET_CHANGED` — a refused
+ *   query target (see `ActionTargetError`);
+ * - `ACTION_TABLE_NOT_BOUND` — the 500 of an action whose controller names no
+ *   table: a fault of the server's code.
+ *
+ * The other codes of a `DbError` are the core's: `DB_ERROR_MESSAGES`.
  */
 export const MOOST_DB_MESSAGES = {
   NOT_FOUND: "Not found",
@@ -99,6 +108,10 @@ export const MOOST_DB_MESSAGES = {
   STORE_FAILED: "The data store failed to answer",
   STORE_TIMEOUT: "The data store did not answer in time",
   STORE_THROTTLED: "The data store is busy — try again later",
+  TARGET_INVALID: "The query cannot select the rows of this action",
+  TARGET_TOO_LARGE: "The query matches too many rows",
+  TARGET_CHANGED: "The query now matches a different number of rows",
+  ACTION_TABLE_NOT_BOUND: "Internal server error",
 } as const;
 
 /** A code of {@link MOOST_DB_MESSAGES}. */

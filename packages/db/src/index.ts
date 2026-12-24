@@ -53,6 +53,7 @@ export type { WithOptimisticRetryOptions } from "./with-optimistic-retry";
 export {
   createDbValidatorPlugin,
   DB_VALIDATOR_MESSAGES,
+  DB_ERROR_MESSAGES,
   buildDbValidator,
   dbValidatorOptions,
   normalizeWritePayload,
@@ -80,6 +81,7 @@ export {
 export type {
   DbValidationContext,
   TDbValidatorErrorCode,
+  TDbErrorMessageCode,
   ValidatorMode,
   ValidationContext,
   TDbFieldOp,

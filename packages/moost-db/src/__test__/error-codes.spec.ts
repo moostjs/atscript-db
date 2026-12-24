@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-extraneous-class -- decorated test containers */
 import { describe, it, expect, beforeAll, vi } from "vite-plus/test";
+import { DB_ERROR_MESSAGES } from "@atscript/db";
 import { createAdapter } from "@atscript/db-memory";
 import { Get } from "@moostjs/event-http";
 import { Inherit, formatMessage, getMoostInfact, setTranslator } from "moost";
@@ -125,6 +126,17 @@ describe("coded error envelopes", () => {
     const res = await send("GET", `/${prefix}/vector`);
     expectCoded(res, 400, "NOT_SUPPORTED", undefined, "");
     expect(res.body.message).toBe("Vector search not supported by this adapter");
+  });
+
+  it("a refused write: the DbError's code on top, the constraint's on its entry", async () => {
+    const taken = await send("POST", `/${prefix}`, { id: 1, title: "b", version: 1 });
+    expect(taken.status).toBe(409);
+    expect(taken.body).toMatchObject({ code: "CONFLICT", errors: [{ code: "UNIQUE" }] });
+    expect(taken.body.errors[0].message).toBe(DB_ERROR_MESSAGES.UNIQUE);
+
+    const orphan = await send("POST", `/${prefix}`, { id: 2, title: "b", version: 1, ownerId: 9 });
+    expect(orphan.status).toBe(400);
+    expect(orphan.body).toMatchObject({ code: "FK_VIOLATION", errors: [{ code: "FK_MISSING" }] });
   });
 
   it("EXPECTED_OBJECT", async () => {

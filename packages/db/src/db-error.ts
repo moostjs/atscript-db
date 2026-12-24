@@ -1,3 +1,4 @@
+import { DB_ERROR_MESSAGES } from "./db-error-messages";
 import type { TDbVersion } from "./ops";
 
 export type DbErrorCode =
@@ -332,12 +333,7 @@ export function fieldNotWritableEntry(
 
 /** @internal The error every handle of a closed `DbSpace` throws. */
 export function spaceClosedError(): DbError {
-  return new DbError("SPACE_CLOSED", [
-    {
-      path: "",
-      message: "The DbSpace is closed; table and view handles can no longer be used",
-    },
-  ]);
+  return new DbError("SPACE_CLOSED", [{ path: "", message: DB_ERROR_MESSAGES.SPACE_CLOSED }]);
 }
 
 /**
@@ -449,7 +445,7 @@ export function unknownWithRelation(name: string): DbError {
  */
 export function aggregateExpressionsNotSupported(): DbError {
   return new DbError("AGG_EXPR_NOT_SUPPORTED", [
-    { path: "$select", message: "Aggregate expressions are not supported by this adapter" },
+    { path: "$select", message: DB_ERROR_MESSAGES.AGG_EXPR_NOT_SUPPORTED },
   ]);
 }
 

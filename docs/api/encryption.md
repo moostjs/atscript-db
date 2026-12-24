@@ -97,7 +97,7 @@ aes1$<keyId>$<iv>$<tag>$<ciphertext>
 - The plaintext is JSON-serialized before encryption, so round-trips are type-exact (`"42"` and `42` stay distinguishable).
 - Column types: `TEXT` on SQLite/PostgreSQL/MySQL, plain string on MongoDB. Declared-type column sizing does not apply — ciphertext length depends on the plaintext.
 
-Reads, list queries, search results, and relation loads all decrypt transparently. A tampered or corrupted value fails with `ENC_DECRYPT_FAILED` (carrying table/field/keyId — never partial plaintext); an envelope referencing a key missing from the registry fails the same way, naming the keyId.
+Reads, list queries, search results, and relation loads all decrypt transparently. A tampered or corrupted value fails with `ENC_DECRYPT_FAILED` (carrying table/field/keyId — never partial plaintext); an envelope referencing a key missing from the registry fails the same way, naming the keyId. Over HTTP these errors, `ENC_CONFIG_MISSING` and `ENC_NOT_ENCRYPTED` are a 500 with a neutral text; table, field and keyId are in the server log only.
 
 ## What's Not Allowed
 

@@ -16,6 +16,7 @@ import {
 } from "@uniqu/core";
 
 import { DbError, invalidQuery, notSupported } from "./db-error";
+import { DB_ERROR_MESSAGES } from "./db-error-messages";
 import { BASE_AGGREGATE_FNS } from "./query/aggregate-fns";
 import { compositeKey, slicePerGroup } from "./rel/relation-helpers";
 import { fkColumns, fkKey } from "./schema/fk-diff";
@@ -1784,7 +1785,7 @@ export abstract class BaseDbAdapter {
     _indexName?: string,
   ): Promise<Array<Record<string, unknown>>> {
     throw new DbError("GEO_NOT_SUPPORTED", [
-      { path: "", message: "Geo search not supported by this adapter" },
+      { path: "", message: DB_ERROR_MESSAGES.GEO_NOT_SUPPORTED },
     ]);
   }
 
@@ -1801,7 +1802,7 @@ export abstract class BaseDbAdapter {
     _indexName?: string,
   ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
     throw new DbError("GEO_NOT_SUPPORTED", [
-      { path: "", message: "Geo search not supported by this adapter" },
+      { path: "", message: DB_ERROR_MESSAGES.GEO_NOT_SUPPORTED },
     ]);
   }
 

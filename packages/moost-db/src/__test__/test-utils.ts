@@ -1,11 +1,14 @@
 import path from "path";
 
 import { expect, vi } from "vite-plus/test";
+import { DB_ERROR_MESSAGES, DB_VALIDATOR_MESSAGES } from "@atscript/db";
 import { prepareFixtures as prepare } from "@atscript/typescript/test-utils";
+import { VALIDATOR_MESSAGES } from "@atscript/typescript/utils";
 import dbPlugin from "@atscript/db/plugin";
 import { HttpError, MoostHttp } from "@moostjs/event-http";
-import { Moost } from "moost";
+import { formatMessage, Moost } from "moost";
 
+import { MOOST_DB_MESSAGES } from "../http-errors";
 import { validationErrorTransform } from "../validation-interceptor";
 
 /**
@@ -19,9 +22,32 @@ export type THttpSend = (
   headers?: Record<string, string>,
 ) => Promise<{ status: number; body: any; headers: Record<string, string> }>;
 
+/** The exported catalogues an app tests its translations against. */
+export const CATALOGUES: Readonly<Record<string, string>> = {
+  ...VALIDATOR_MESSAGES,
+  ...DB_VALIDATOR_MESSAGES,
+  ...DB_ERROR_MESSAGES,
+  ...MOOST_DB_MESSAGES,
+};
+
+/**
+ * Every code of an error answer must be in a catalogue, and its template must
+ * be filled by the params sent beside it. `CUSTOM` marks an app's own text.
+ */
+function expectCatalogued(body: any): void {
+  if (!body || typeof body !== "object") return;
+  const coded = [body, ...(Array.isArray(body.errors) ? body.errors : [])];
+  for (const { code, params } of coded) {
+    if (code === undefined || code === "CUSTOM") continue;
+    const text = Object.hasOwn(CATALOGUES, code) && formatMessage(CATALOGUES[code]!, params);
+    expect(text || "no template", `the template of ${code}`).not.toMatch(/^no template$|\{\w+\}/);
+  }
+}
+
 /**
  * Boots a real Moost HTTP app around `controllers` and returns a JSON
  * `send(method, path, body?, headers?)` (paths are absolute, e.g. `/prefix/query`).
+ * `send` fails on an error code that is in no catalogue ({@link CATALOGUES}).
  */
 export async function bootHttp(...controllers: Function[]): Promise<THttpSend> {
   const app = new Moost();
@@ -36,6 +62,7 @@ export async function bootHttp(...controllers: Function[]): Promise<THttpSend> {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res!.text();
+    if (res!.status >= 400 && text) expectCatalogued(JSON.parse(text));
     const head: Record<string, string> = {};
     res!.headers.forEach((v, k) => {
       if (k !== "date") head[k] = v;

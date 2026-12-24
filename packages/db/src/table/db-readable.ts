@@ -33,6 +33,7 @@ import { isAggregateExpr, isAggregateOfExpr, isBucketExpr, resolveAlias } from "
 
 import type { BaseDbAdapter } from "../base-adapter";
 import { DbError, invalidQuery, notSupported, spaceClosedError } from "../db-error";
+import { DB_ERROR_MESSAGES } from "../db-error-messages";
 import type { TGenericLogger } from "../logger";
 import { NoopLogger } from "../logger";
 import type {
@@ -2140,7 +2141,7 @@ export class AtscriptDbReadable<
       throw new DbError("AGG_NESTED_NOT_SUPPORTED", [
         {
           path: "$from",
-          message: "Two-level aggregates ($from) are not supported by this adapter",
+          message: DB_ERROR_MESSAGES.AGG_NESTED_NOT_SUPPORTED,
         },
       ]);
     }

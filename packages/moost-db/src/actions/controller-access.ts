@@ -2,6 +2,7 @@ import { key, type EventContext } from "@wooksjs/event-core";
 import { HttpError } from "@moostjs/event-http";
 import { getControllerContext } from "moost";
 
+import { MOOST_DB_MESSAGES } from "../http-errors";
 import { readCurrentActionMeta } from "./current-action";
 import type { IdValidationSource } from "./id-validation";
 import { WARN_PREFIX } from "./keys";
@@ -47,7 +48,7 @@ export function noTableError(ctx: EventContext): HttpError {
   }
   return new HttpError(500, {
     statusCode: 500,
-    message: "Internal server error",
+    message: MOOST_DB_MESSAGES.ACTION_TABLE_NOT_BOUND,
     code: "ACTION_TABLE_NOT_BOUND",
   });
 }

@@ -9,6 +9,7 @@ import {
 } from "@uniqu/core";
 
 import { DbError, aggregateExpressionsNotSupported, invalidQuery } from "../db-error";
+import { DB_ERROR_MESSAGES } from "../db-error-messages";
 import type { BaseDbAdapter } from "../base-adapter";
 import { resolveAlias } from "../agg";
 import {
@@ -1442,7 +1443,7 @@ export function guardNestedOuter(
   const buckets = resolution.outer.buckets;
   if (buckets.length > 0 && adapter.calendarBucketUnits().size === 0) {
     throw new DbError("BUCKET_NOT_SUPPORTED", [
-      { path: "$select", message: "Calendar buckets are not supported by this adapter" },
+      { path: "$select", message: DB_ERROR_MESSAGES.BUCKET_NOT_SUPPORTED },
     ]);
   }
   guardBucketUnits(adapter, buckets);

@@ -1,4 +1,4 @@
-import { DbError } from "@atscript/db";
+import { DB_ERROR_MESSAGES, DbError } from "@atscript/db";
 import { httpKind, type HttpError } from "@moostjs/event-http";
 import { tryGetCurrent, type EventContext } from "@wooksjs/event-core";
 import { defineInterceptor, Intercept, TInterceptorPriority } from "moost";
@@ -14,6 +14,8 @@ const dbErrorCodeToStatus: Record<string, number> = {
   // touchMany: a key's row is stale or missing — the caller's view is out of
   // date, the same verdict a `$cas` mismatch gets.
   CAS_MISMATCH: 409,
+  // The row kept changing until the retries of the write were used up.
+  CAS_EXHAUSTED: 409,
   // SQLite transaction-gate waiter timed out (`transactionWaitTimeoutMs`) —
   // the store is busy, not the request malformed.
   TX_WAIT_TIMEOUT: 503,
@@ -38,6 +40,18 @@ const dbErrorCodeToStatus: Record<string, number> = {
   STORE_FAILED: 502,
   STORE_TIMEOUT: 504,
   STORE_THROTTLED: 429,
+};
+
+/**
+ * Faults of the server's data or settings: a 500 with a neutral text. What is wrong, and in
+ * which table, field or key, is for the log.
+ */
+const SERVER_FAULT_MESSAGES: Record<string, string> = {
+  SCHEMA_MISMATCH: MOOST_DB_MESSAGES.SCHEMA_MISMATCH,
+  ENC_CONFIG_MISSING: DB_ERROR_MESSAGES.ENC_CONFIG_MISSING,
+  ENC_KEY_INVALID: DB_ERROR_MESSAGES.ENC_KEY_INVALID,
+  ENC_NOT_ENCRYPTED: DB_ERROR_MESSAGES.ENC_NOT_ENCRYPTED,
+  ENC_DECRYPT_FAILED: DB_ERROR_MESSAGES.ENC_DECRYPT_FAILED,
 };
 
 /**
@@ -82,10 +96,10 @@ export function dbErrorToHttp(error: DbError): HttpError {
   if (error.code === "INVALID_QUERY" && first?.code === "ISOLATION_MISMATCH") {
     return errorEnvelope(500, error.message, errors, first.code, first.params);
   }
-  // What is stored in the table's place, and under which name, is for the log.
-  if (error.code === "SCHEMA_MISMATCH") {
-    const message = MOOST_DB_MESSAGES.SCHEMA_MISMATCH;
-    return errorEnvelope(500, message, [{ path: "", message, code: error.code }], error.code);
+  const fault = SERVER_FAULT_MESSAGES[error.code];
+  if (fault !== undefined) {
+    const entry = { path: "", message: fault, code: error.code };
+    return errorEnvelope(500, fault, [entry], error.code);
   }
   // The message of an `INSERT_ONLY` error also names the call to make instead,
   // which HTTP does not offer; its entry does not.

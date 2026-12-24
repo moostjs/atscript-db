@@ -6,6 +6,7 @@ import {
   walkFilter,
 } from "@uniqu/core";
 import {
+  DB_ERROR_MESSAGES,
   DbError,
   aggregateColumns,
   exactKindOf,
@@ -135,7 +136,7 @@ function aggFnSql(
       throw new DbError("AGG_FIELD_LIST_NOT_SUPPORTED", [
         {
           path: "$select",
-          message: "countDistinct over several fields is not supported by this adapter",
+          message: DB_ERROR_MESSAGES.AGG_FIELD_LIST_NOT_SUPPORTED,
         },
       ]);
     }
@@ -197,7 +198,7 @@ function conditionsOf(
   if (entries.length === 0) return undefined;
   if (!dialect.conditionalAggregate) {
     throw new DbError("AGG_WHERE_NOT_SUPPORTED", [
-      { path: "$select", message: "Conditional aggregates are not supported by this adapter" },
+      { path: "$select", message: DB_ERROR_MESSAGES.AGG_WHERE_NOT_SUPPORTED },
     ]);
   }
   const whenOf = new Map<string, string>();
@@ -228,7 +229,7 @@ const WEEK_START_SET: ReadonlySet<string> = new Set(WEEK_STARTS);
 function bucketSql(dialect: SqlDialect, bucket: TResolvedBucket): string {
   if (!dialect.calendarBucket) {
     throw new DbError("BUCKET_NOT_SUPPORTED", [
-      { path: "$select", message: "Calendar buckets are not supported by this adapter" },
+      { path: "$select", message: DB_ERROR_MESSAGES.BUCKET_NOT_SUPPORTED },
     ]);
   }
   const { unit, weekStart, weekStartIso } = bucket;

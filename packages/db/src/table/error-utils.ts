@@ -1,6 +1,7 @@
 import { ValidatorError } from "@atscript/typescript/utils";
 
 import { DbError, type TDbConstraintHint, type TDbErrorEntry } from "../db-error";
+import { DB_ERROR_MESSAGES } from "../db-error-messages";
 import type { TDbForeignKey } from "../types";
 import { tableIndexName } from "../shared/index-name";
 import type { TableMetadata } from "./table-metadata";
@@ -205,11 +206,11 @@ function uniqueEntries(
   if (fields.length === 0) {
     // Unresolved: the engine's key name is all there is.
     const params = hint.name ? { index: hint.name } : {};
-    return [{ path: "", message: "Value must be unique", code: "UNIQUE", params, details: raw }];
+    return [{ path: "", message: DB_ERROR_MESSAGES.UNIQUE, code: "UNIQUE", params, details: raw }];
   }
   const message =
     fields.length === 1
-      ? "Value must be unique"
+      ? DB_ERROR_MESSAGES.UNIQUE
       : `The combination of "${fields.join('", "')}" must be unique`;
   const params = { ...(resolved?.index ? { index: resolved.index } : {}), fields: [...fields] };
   return fields.map((path) => ({ path, message, code: "UNIQUE", params, details: raw }));
@@ -261,7 +262,7 @@ function fkEntries(
     const fields = columns.map((c) => logicalPath(meta, c));
     return fields.map((path) => ({
       path,
-      message: "References a non-existent record",
+      message: DB_ERROR_MESSAGES.FK_MISSING,
       code: "FK_MISSING",
       params: { fields },
       details: raw,
@@ -271,5 +272,5 @@ function fkEntries(
   const all = fks.flatMap((fk) => fkMissingEntries(fk.fields, fk.targetTable, raw, fks.length > 1));
   return all.length > 0
     ? all
-    : [{ path: "", message: "References a non-existent record", code: "FK_MISSING", details: raw }];
+    : [{ path: "", message: DB_ERROR_MESSAGES.FK_MISSING, code: "FK_MISSING", details: raw }];
 }

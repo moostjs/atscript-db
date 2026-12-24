@@ -1,6 +1,8 @@
 export { createDbValidatorPlugin } from "./db-validator-plugin";
 export { DB_VALIDATOR_MESSAGES } from "./db-validator-messages";
 export type { TDbValidatorErrorCode } from "./db-validator-messages";
+export { DB_ERROR_MESSAGES } from "./db-error-messages";
+export type { TDbErrorMessageCode } from "./db-error-messages";
 export { buildValidationContext } from "./db-validator-plugin";
 export type { DbValidationContext, ValidationContext } from "./db-validator-plugin";
 export { isDbFieldOp } from "./ops";
