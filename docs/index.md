@@ -1,15 +1,13 @@
 ---
 layout: home
-
-hero2:
-  text: "Your schema is your entire backend"
-  tagline: "Tables, relations, views, sync, and REST — from a single .as file. No ORM configuration. No migration files. No boilerplate."
-
-actions:
-  - theme: brand
-    text: Quick Start
-    link: /guide/quick-start
-  - theme: alt
-    text: View on GitHub
-    link: https://github.com/moostjs/atscript-db
+markdownStyles: false
+title: "Atscript DB: your model is your database"
+titleTemplate: false
+description: Tables, typed queries, relations, views, schema sync and a REST API from one .as model, on PostgreSQL, MySQL, SQLite and MongoDB.
 ---
+
+<script setup>
+import HomePage from './.vitepress/theme/home/HomePage.vue'
+</script>
+
+<HomePage />

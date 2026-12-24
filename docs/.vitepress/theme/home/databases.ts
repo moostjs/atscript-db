@@ -1,0 +1,20 @@
+import mongodb from "../icons/mongodb.svg";
+import mysql from "../icons/mysql.svg";
+import postgres from "../icons/postgres.svg";
+import sqlite from "../icons/sqlite.svg";
+
+export interface Database {
+  id: string;
+  name: string;
+  /** One colour, used as a mask. */
+  logo: string;
+  /** Dark enough for white text. */
+  color: string;
+}
+
+export const DATABASES: Database[] = [
+  { id: "pg", name: "PostgreSQL", logo: postgres, color: "#336791" },
+  { id: "mysql", name: "MySQL", logo: mysql, color: "#00718a" },
+  { id: "sqlite", name: "SQLite", logo: sqlite, color: "#0c6fb3" },
+  { id: "mongo", name: "MongoDB", logo: mongodb, color: "#0b7a3a" },
+];

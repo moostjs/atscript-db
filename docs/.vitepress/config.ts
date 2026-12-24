@@ -1,6 +1,8 @@
 import { defineConfig } from "vitepress";
 import llmstxtPlugin from "vitepress-plugin-llmstxt";
 
+import { annotationClass } from "./annotation-class";
+
 const atscriptGrammar = {
   name: "atscript",
   scopeName: "source.atscript",
@@ -337,6 +339,7 @@ export default defineConfig({
   markdown: {
     theme: { light: "github-light", dark: "github-dark" },
     lineNumbers: true,
+    codeTransformers: [annotationClass],
     languages: ["typescript", "javascript", "json", "bash", atscriptGrammar as any],
   },
 

@@ -1,7 +1,6 @@
 import type { Theme } from "vitepress";
 import DefaultTheme from "vitepress/theme";
 import { nextTick } from "vue";
-import HomeLayout from "./HomeLayout.vue";
 
 import "./style.css";
 
@@ -23,7 +22,6 @@ function colorizeAtscriptAnnotations() {
 
 export default {
   extends: DefaultTheme,
-  Layout: HomeLayout,
   enhanceApp({ app: _app }) {
     // Register global mixins for atscript annotation coloring
   },
