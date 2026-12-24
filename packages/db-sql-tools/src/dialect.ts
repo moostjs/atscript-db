@@ -75,6 +75,14 @@ export interface SqlDialect {
    */
   emptyOrderBy?: string;
   /**
+   * The frame clause of an ordered `FIRST_VALUE` window (the `first` / `last`
+   * aggregates), appended inside `OVER (…)` after the ORDER BY list, for an
+   * engine whose default `RANGE` frame cannot take every ORDER BY key (T-SQL:
+   * `" ROWS UNBOUNDED PRECEDING"` — `RANGE` fails on an `NVARCHAR(MAX)` key;
+   * `ROWS` reads the same first value). Omitted: the default frame.
+   */
+  orderedWindowFrame?: string;
+  /**
    * The table hint of a locking read, rendered right after the table name in
    * FROM (T-SQL: `" WITH (UPDLOCK, ROWLOCK)"`) instead of the trailing
    * {@link readLockSql} clause. Only a plain table source carries it (a lock
@@ -332,6 +340,8 @@ export interface SqlDialect {
 /**
  * Replaces positional `?` placeholders with dialect-specific numbered placeholders
  * (e.g. `$1, $2, ...` for PostgreSQL). No-op when `dialect.paramPlaceholder` is not set.
+ * Needs only `paramPlaceholder`, so a driver can number a statement without a
+ * full dialect (SQL Server: `?` → `@p1, @p2, ...`).
  *
  * Only a `?` in plain SQL text is a placeholder: one inside a string literal
  * (`'…'`, `E'…'`, `$tag$…$tag$`), a quoted identifier (`"…"`) or a comment
@@ -342,7 +352,10 @@ export interface SqlDialect {
  * operator that contains `?` (`@?` → `@??`, `?#` → `??#`, `?-` → `??-`).
  * Block comments nest, as in PostgreSQL.
  */
-export function finalizeParams(dialect: SqlDialect, fragment: TSqlFragment): TSqlFragment {
+export function finalizeParams(
+  dialect: Pick<SqlDialect, "paramPlaceholder">,
+  fragment: TSqlFragment,
+): TSqlFragment {
   const placeholder = dialect.paramPlaceholder;
   if (!placeholder) {
     return fragment;

@@ -441,7 +441,8 @@ function rowColumns(controls: DbControls): string[] {
  * conditional aggregate (rendered by the filter compiler, so a condition
  * means what the same filter means) and one
  * `FIRST_VALUE(col) OVER (PARTITION BY <group keys> ORDER BY <rowOrder>)`
- * column per `first` / `last` entry (`last` over the reversed order). Each
+ * column per `first` / `last` entry (`last` over the reversed order;
+ * `SqlDialect.orderedWindowFrame` follows the ORDER BY list). Each
  * group then reads its representative row's value as an aggregate (constant
  * within the group). The WHERE moves inside unchanged.
  *
@@ -487,6 +488,7 @@ function aggSource(
         ),
       )
       .join(", ");
+  const frame = dialect.orderedWindowFrame ?? "";
   const flagParams: unknown[] = [];
   const columns = [
     ...rowColumns(controls).map((column) => dialect.quoteIdentifier(column)),
@@ -500,7 +502,7 @@ function aggSource(
     }),
     ...firstLast.map((fl, i) => {
       const col = dialect.quoteIdentifier(firstLastColumn(i));
-      return `FIRST_VALUE(${dialect.quoteIdentifier(fl.column)}) OVER (${partition}ORDER BY ${order(fl.fn === "last")}) AS ${col}`;
+      return `FIRST_VALUE(${dialect.quoteIdentifier(fl.column)}) OVER (${partition}ORDER BY ${order(fl.fn === "last")}${frame}) AS ${col}`;
     }),
   ];
   return {

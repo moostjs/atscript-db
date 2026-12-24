@@ -222,8 +222,7 @@ export function buildSelect(
   defaultOrder?: TSqlFragment,
   extraColumns?: string,
 ): TSqlFragment {
-  const projection = buildProjection(dialect, controls?.$select);
-  const cols = extraColumns ? `${projection}, ${extraColumns}` : projection;
+  const cols = selectList(dialect, controls?.$select, extraColumns);
   const lockHint = lock && typeof table === "string" ? dialect.readLockHint?.(lock) : undefined;
   let sql = `SELECT ${fromSourceHint(table)}${cols} FROM ${fromSourceSql(dialect, table)}${lockHint ?? ""} WHERE ${where.sql}`;
   const params = [...where.params];
@@ -247,6 +246,16 @@ export function buildSelect(
   if (lock && lockHint === undefined) sql += readLockSql(lock);
 
   return finalizeParams(dialect, { sql, params });
+}
+
+/** The SELECT list of a read: the projection, then the verbatim `extraColumns`. */
+function selectList(
+  dialect: SqlDialect,
+  select: UniquSelect | undefined,
+  extraColumns: string | undefined,
+): string {
+  const projection = buildProjection(dialect, select);
+  return extraColumns ? `${projection}, ${extraColumns}` : projection;
 }
 
 /**
@@ -305,8 +314,10 @@ export const PARTITION_ROW_NUMBER_ALIAS = "__atscript_rn";
  * <$sort>)` window (without a `$sort`: `SqlDialect.emptyOrderBy`) in a
  * derived table, filtered on the row number. The rows
  * of each partition come out in `$sort` order (partitions interleave); every
- * row carries {@link PARTITION_ROW_NUMBER_ALIAS}. Window functions need
- * SQLite ≥ 3.25, MySQL ≥ 8.0 or MariaDB ≥ 10.2.
+ * row carries {@link PARTITION_ROW_NUMBER_ALIAS}. `extraColumns` are
+ * parameter-free SELECT-list items appended verbatim after the projection, as
+ * in {@link buildSelect}. Window functions need SQLite ≥ 3.25, MySQL ≥ 8.0 or
+ * MariaDB ≥ 10.2.
  */
 export function buildPartitionedSelect(
   dialect: SqlDialect,
@@ -314,14 +325,16 @@ export function buildPartitionedSelect(
   where: TSqlFragment,
   controls: DbControls,
   partitionBy: readonly string[],
+  extraColumns?: string,
 ): TSqlFragment {
+  const cols = selectList(dialect, controls.$select, extraColumns);
   const rn = dialect.quoteIdentifier(PARTITION_ROW_NUMBER_ALIAS);
   const orderBy = orderByList(dialect, controls.$sort, controls.$nulls);
   const window =
     `PARTITION BY ${partitionBy.map((col) => dialect.quoteIdentifier(col)).join(", ")}` +
     (orderBy ? ` ORDER BY ${orderBy}` : (dialect.emptyOrderBy ?? ""));
   const inner =
-    `SELECT ${fromSourceHint(table)}${buildProjection(dialect, controls.$select)}, ROW_NUMBER() OVER (${window}) AS ${rn}` +
+    `SELECT ${fromSourceHint(table)}${cols}, ROW_NUMBER() OVER (${window}) AS ${rn}` +
     ` FROM ${fromSourceSql(dialect, table)} WHERE ${where.sql}`;
   const skip = (controls.$skip as number | undefined) ?? 0;
   const limit = controls.$limit as number | undefined;
