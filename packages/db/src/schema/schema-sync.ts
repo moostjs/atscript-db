@@ -23,7 +23,6 @@ import {
   computeTableSnapshot,
   computeViewSnapshot,
   computeSchemaHash,
-  snapshotToExistingColumns,
   snapshotToExistingTableOptions,
   viewSnapshotSources,
 } from "./schema-hash";
@@ -34,6 +33,7 @@ import { computeForeignKeyDiff, fkColumns, hasForeignKeyChanges, fkKey } from ".
 import { computeTableOptionDiff } from "./table-option-diff";
 import { topoOrder, reachable, stableTopo, type TDependencyEdge } from "./dependency-order";
 import { SyncStore, type TTrackedObject } from "./sync-store";
+import { movedTo, type TUnfinishedRename } from "./unfinished";
 import { quoteList, SyncEntry, type TSyncEntryInit, type TSyncSkippedWork } from "./sync-entry";
 import {
   executeSyncTable,
@@ -62,6 +62,8 @@ import {
   mergeLiveForeignKeyChanges,
   plannedIndexOptions,
   columnDiffOptions,
+  modelRenames,
+  snapshotDiff,
   deferRetainedRetypes,
   type TDeferredConstraints,
   type TSyncExecutorDeps,
@@ -272,6 +274,8 @@ interface TDiscovery {
   allReadables: AtscriptDbReadable[];
   hash: string;
   trackedNames: Set<string>;
+  /** The renames unfinished runs recorded. */
+  renames: readonly TUnfinishedRename[];
   viewPlans: Map<string, TViewSyncPlan>;
   /** Parallel to `views`. */
   viewEntries: SyncEntry[];
@@ -538,6 +542,63 @@ const safeHash = (hash: string) => `${hash} safe`;
 const isSynced = (stored: string | null, hash: string, safe: boolean) =>
   stored === hash || (safe && stored === safeHash(hash));
 
+/**
+ * The tables that are in the database under another name, by their name in
+ * the model: `@db.table.renamed` over a tracked old name, or a rename that an
+ * unfinished run did for a model this one does not follow.
+ */
+function pendingTableRenames(
+  tables: readonly AtscriptDbReadable[],
+  allReadables: readonly AtscriptDbReadable[],
+  trackedNames: ReadonlySet<string>,
+  renames: readonly TUnfinishedRename[],
+): Map<string, string> {
+  const wanted = new Set(allReadables.map((r) => r.tableName));
+  const tableRenames = renames.filter((r) => r.table === undefined);
+  const moved = (name?: string) =>
+    movedTo(
+      name,
+      tableRenames,
+      (n) => trackedNames.has(n),
+      (n) => wanted.has(n),
+    );
+  const out = new Map<string, string>();
+  for (const { tableName, renamedFrom } of tables) {
+    // Tracked under its name: any rename ran, the old name is another table's
+    if (trackedNames.has(tableName)) continue;
+    const oldName =
+      renamedFrom && trackedNames.has(renamedFrom)
+        ? renamedFrom
+        : (moved(tableName) ?? moved(renamedFrom));
+    if (oldName) out.set(tableName, oldName);
+  }
+  return out;
+}
+
+/**
+ * The renames to keep on record until a run finishes: the recorded ones, then
+ * those of `d`. A repeated one moves to the end, so the order says where a
+ * name is now.
+ */
+function unfinishedRenames(d: TDiscovery): TUnfinishedRename[] {
+  let renames = [...d.renames];
+  const add = ({ from, to, table }: TUnfinishedRename) => {
+    renames = renames.filter((r) => r.from !== from || r.to !== to || r.table !== table);
+    renames.push({ from, to, table });
+  };
+  for (const { name, pendingRename, diff, planEntry, readable } of d.tables) {
+    // An entry the plan errored issues no DDL
+    if (planEntry.status === "error") continue;
+    if (pendingRename) add({ from: pendingRename, to: name });
+    for (const { oldName, field } of diff?.renamed ?? []) {
+      // Not renamed inside the elements of a list
+      if (readable.getMetadata().insideArray(field.path)) continue;
+      add({ from: oldName, to: field.physicalName, table: name });
+    }
+  }
+  return renames;
+}
+
 export class SchemaSync {
   private readonly store: SyncStore;
   private logger: TGenericLogger;
@@ -660,10 +721,14 @@ export class SchemaSync {
   private detectRemoved(
     currentReadables: AtscriptDbReadable[],
     previous: TTrackedObject[],
+    renamedTables: ReadonlyMap<string, string>,
   ): TTrackedObject[] {
     const currentSet = new Set(currentReadables.map((t) => t.tableName));
     // Build set of old names that are being renamed (not dropped)
-    const renameFromSet = new Set(currentReadables.map((r) => r.renamedFrom).filter(Boolean));
+    const renameFromSet = new Set<string | undefined>([
+      ...currentReadables.map((r) => r.renamedFrom),
+      ...renamedTables.values(),
+    ]);
     return previous.filter(
       (entry) =>
         !currentSet.has(entry.name) && !renameFromSet.has(entry.name) && entry.viewType !== "E",
@@ -1032,9 +1097,13 @@ export class SchemaSync {
   private async discover(resolved: TResolvedInventory, safe: boolean): Promise<TDiscovery> {
     const { tables, views: inventoryViews, externalViews, hash } = resolved;
     const allReadables = [...tables, ...inventoryViews, ...externalViews];
-    const previouslyTracked = await this.store.readTrackedList();
+    const [previouslyTracked, renames] = await Promise.all([
+      this.store.readTrackedList(),
+      this.store.readUnfinishedRenames(),
+    ]);
     const trackedNames = new Set(previouslyTracked.map((e) => e.name));
-    const removedTracked = this.detectRemoved(allReadables, previouslyTracked);
+    const pendingRenames = pendingTableRenames(tables, allReadables, trackedNames, renames);
+    const removedTracked = this.detectRemoved(allReadables, previouslyTracked, pendingRenames);
     // A drop-and-recreate's inbound FKs matter only when a removed table
     // could block it (safe mode drops nothing early); a key rebuild's are
     // always probed (pre-flight checks retargeting).
@@ -1043,7 +1112,12 @@ export class SchemaSync {
     // Every read below is pure introspection — each phase runs in parallel,
     // results keep inventory order.
     const tableFacts = await Promise.all(
-      tables.map((r) => this.discoverTable(r, trackedNames, probeRecreateInbound, safe)),
+      tables.map((r) =>
+        this.discoverTable(r, pendingRenames.get(r.tableName), renames, {
+          probeRecreateInbound,
+          safe,
+        }),
+      ),
     );
     const tableNames = new Set(tableFacts.map((t) => t.name));
     const tableByName = new Map(tableFacts.map((t) => [t.name, t]));
@@ -1289,6 +1363,7 @@ export class SchemaSync {
       allReadables,
       hash,
       trackedNames,
+      renames,
       viewPlans,
       viewEntries,
       viewSources,
@@ -1316,9 +1391,9 @@ export class SchemaSync {
    */
   private async discoverTable(
     readable: AtscriptDbReadable,
-    trackedNames: Set<string>,
-    probeRecreateInbound: boolean,
-    safe: boolean,
+    pendingRename: string | undefined,
+    unfinished: readonly TUnfinishedRename[],
+    { probeRecreateInbound, safe }: { probeRecreateInbound: boolean; safe: boolean },
   ): Promise<TTableFacts> {
     const adapter = readable.dbAdapter;
     const name = readable.tableName;
@@ -1328,18 +1403,12 @@ export class SchemaSync {
       syncMethod: readable.syncMethod,
     };
 
-    // Detect pending rename
-    const renamedFrom = readable.renamedFrom;
-    // (tracked under its new name too: the rename ran, the old name is another table's)
-    const pendingRename =
-      renamedFrom && trackedNames.has(renamedFrom) && !trackedNames.has(name)
-        ? renamedFrom
-        : undefined;
     if (pendingRename) {
       init.renamedFrom = pendingRename;
       init.status = "alter";
     }
     const dbName = pendingRename ?? name;
+    const renames = unfinished.filter((r) => r.table === name || r.table === dbName);
 
     // Read stored snapshot once — used by Path B column diff and FK diff
     const storedSnapshot = await this.store.readTableSnapshot(dbName);
@@ -1349,6 +1418,7 @@ export class SchemaSync {
       pendingRename,
       dbName,
       storedSnapshot,
+      renames,
       fkDiff: storedSnapshot
         ? computeForeignKeyDiff(readable.foreignKeys, storedSnapshot.foreignKeys)
         : undefined,
@@ -1375,7 +1445,7 @@ export class SchemaSync {
           readable.columnDescriptors,
           facts.existing,
           typeMapper,
-          columnDiffOptions(adapter, storedSnapshot),
+          columnDiffOptions(adapter, storedSnapshot, renames),
         );
         this.populatePlanFromDiff(facts.diff, init, readable, safe);
         // Values of the ≤ 0.1.154 union layout
@@ -1402,13 +1472,7 @@ export class SchemaSync {
         init.status = "create";
         init.columnsToAdd = [...readable.columnDescriptors];
       } else if (storedSnapshot) {
-        const existing = snapshotToExistingColumns(storedSnapshot, readable);
-        facts.diff = computeColumnDiff(
-          readable.columnDescriptors,
-          existing,
-          this.resolveTypeMapper(adapter),
-          columnDiffOptions(adapter, storedSnapshot),
-        );
+        facts.diff = snapshotDiff(facts, storedSnapshot, this.resolveTypeMapper(adapter));
         this.populatePlanFromDiff(facts.diff, init, readable, safe);
       }
     } else if (adapter.tableExists) {
@@ -1881,6 +1945,8 @@ export class SchemaSync {
     early: TEarlySteps,
   ): Promise<TSyncResult> {
     const { hash, allReadables } = d;
+    await this.store.markUnfinished(hash, unfinishedRenames(d));
+    this.assertLockHeld(getAbortReason);
     const deps = this.buildExecutorDeps();
     const entries: SyncEntry[] = [];
     /** Removed entries that were NOT dropped — they stay tracked (I2). */
@@ -2163,22 +2229,19 @@ export class SchemaSync {
       }
     }
     const pending = new Map(entries.filter((e) => e.pending).map((e) => [e.name, e]));
+    /** The tables and views whose snapshot is the model's. */
+    const stored = new Set<string>();
     for (const readable of allReadables) {
       const entry = pending.get(readable.tableName);
       // With only columns left to drop everything else is done, so it is
       // recorded; the snapshot keeps those columns until they are dropped.
       const onlyDrops = entry?.status === "alter" && entry.skipped.join() === "drop-columns";
       let kept: TTableSnapshot["fields"] = [];
-      if (entry && !readable.isView && (onlyDrops || entry.renamedFrom)) {
-        const old = await this.store.readTableSnapshot(entry.renamedFrom ?? entry.name);
-        if (onlyDrops) {
-          kept = old?.fields.filter((f) => entry.columnsToDrop.includes(f.physicalName)) ?? [];
-        } else if (old) {
-          // The table has its new name already: its snapshot moves with it
-          await this.store.writeTableSnapshot(entry.name, { ...old, tableName: entry.name });
-        }
-      }
       if (entry && !onlyDrops) continue;
+      if (entry && !readable.isView) {
+        const old = await this.store.readTableSnapshot(entry.name);
+        kept = old?.fields.filter((f) => entry.columnsToDrop.includes(f.physicalName)) ?? [];
+      }
       const adapter = readable.dbAdapter;
       const tm = adapter.typeMapper?.bind(adapter);
       const opts = adapter.getDesiredTableOptions?.();
@@ -2187,6 +2250,7 @@ export class SchemaSync {
         : computeTableSnapshot(readable, tm, opts);
       if (kept.length > 0) (snapshot as TTableSnapshot).fields.push(...kept);
       await this.store.writeTableSnapshot(readable.tableName, snapshot);
+      stored.add(readable.tableName);
     }
 
     // Clean up snapshots for dropped tables/views (retained ones keep theirs)
@@ -2199,12 +2263,9 @@ export class SchemaSync {
     // when another table or view has taken the name
     const currentNames = new Set(allReadables.map((r) => r.tableName));
     for (const readable of allReadables) {
-      if (
-        readable.renamedFrom &&
-        !stillUnderOldName.has(readable.tableName) &&
-        !currentNames.has(readable.renamedFrom)
-      ) {
-        await this.store.deleteTableSnapshot(readable.renamedFrom);
+      const oldName = d.tableByName.get(readable.tableName)?.pendingRename ?? readable.renamedFrom;
+      if (oldName && !stillUnderOldName.has(readable.tableName) && !currentNames.has(oldName)) {
+        await this.store.deleteTableSnapshot(oldName);
       }
     }
 
@@ -2217,13 +2278,16 @@ export class SchemaSync {
 
     // Persist the schema hash only when nothing failed — an error entry means
     // the DB does not match the desired schema, and a stored hash would make
-    // the next boot skip the retry as "up-to-date". Work safe mode skipped
+    // the next boot skip the retry as "up-to-date"; the mark set before the
+    // DDL stays, so the model of before syncs again as well. Work safe mode skipped
     // marks it ({@link safeHash}): the next run without `safe` applies it, a
     // safe boot must not re-plan forever, and going back to the model of
     // before syncs again. (Skipped DROPs need no mark: everything desired
     // exists, and the leftovers stay tracked.)
-    if (![...pending.values()].some((e) => e.status === "error")) {
-      await this.store.writeHash(pending.size === 0 ? hash : safeHash(hash));
+    if ([...pending.values()].some((e) => e.status === "error")) {
+      await this.store.markRenamesDone(stored);
+    } else {
+      await this.store.markFinished(pending.size === 0 ? hash : safeHash(hash));
     }
 
     return {
@@ -2407,7 +2471,7 @@ export class SchemaSync {
     const name = readable.tableName;
     const adapter = readable.dbAdapter;
     init.columnsToAdd = diff.added;
-    init.columnsToRename = diff.renamed.map((r) => ({ from: r.oldName, to: r.field.physicalName }));
+    init.columnsToRename = modelRenames(diff, readable);
     init.typeChanges = describeTypeChanges(diff);
     Object.assign(init, describeNullableDefaults(diff));
     init.derivedChanges = describeDerivedChanges(diff);
@@ -2523,6 +2587,7 @@ export class SchemaSync {
     return {
       logger: this.logger,
       resolveTypeMapper: this.resolveTypeMapper.bind(this),
+      tableRenamed: this.store.moveTable.bind(this.store),
     };
   }
 }

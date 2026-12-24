@@ -29,13 +29,16 @@ beforeAll(prepareFixtures);
 
 let table: any;
 let adapter: MongoAdapter;
-let mockCol: { updateMany: ReturnType<typeof vi.fn> };
+let mockCol: Record<"updateMany" | "listIndexes", ReturnType<typeof vi.fn>>;
 
 beforeEach(async () => {
   const { ArraysCollection } = await import("./fixtures/arrays-collection.as");
   table = mongo.getTable(ArraysCollection);
   adapter = mongo.getAdapter(ArraysCollection) as unknown as MongoAdapter;
-  mockCol = { updateMany: vi.fn().mockResolvedValue({ matchedCount: 0, modifiedCount: 0 }) };
+  mockCol = {
+    updateMany: vi.fn().mockResolvedValue({ matchedCount: 0, modifiedCount: 0 }),
+    listIndexes: vi.fn(() => ({ toArray: () => Promise.resolve([]) })),
+  };
   vi.spyOn(adapter, "collection", "get").mockReturnValue(mockCol as any);
 });
 

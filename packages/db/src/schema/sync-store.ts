@@ -4,6 +4,7 @@ import { AtscriptDbView } from "../table/db-view";
 import type { AtscriptDbReadable } from "../table/db-readable";
 import type { DbSpace } from "../table/db-space";
 import type { TTableSnapshot, TViewSnapshot } from "./schema-hash";
+import type { TUnfinishedRename } from "./unfinished";
 
 /**
  * One object of the tracked list. `schema` — its `@db.schema` (present only
@@ -15,6 +16,8 @@ export interface TTrackedObject {
   viewType?: "V" | "M" | "E";
   schema?: string;
 }
+
+const UNFINISHED_RENAMES = "unfinished_renames";
 
 // ── SyncStore ────────────────────────────────────────────────────────────
 
@@ -158,6 +161,58 @@ export class SyncStore {
 
   async writeHash(hash: string): Promise<void> {
     await this.writeControlValue("schema_version", hash);
+  }
+
+  // ── Unfinished runs ───────────────────────────────────────────────────
+
+  /** The renames of the runs since the last one that finished. */
+  async readUnfinishedRenames(): Promise<TUnfinishedRename[]> {
+    const value = await this.readControlValue(UNFINISHED_RENAMES);
+    return value ? JSON.parse(value) : [];
+  }
+
+  /**
+   * Called before the first DDL. A run that fails or dies half-way leaves a
+   * database that matches neither model, so the stored hash stops matching
+   * any, and `renames` tells the next run, of whatever model, where the values
+   * of a renamed column or table are.
+   */
+  async markUnfinished(hash: string, renames: readonly TUnfinishedRename[]): Promise<void> {
+    if (renames.length > 0) {
+      await this.writeControlValue(UNFINISHED_RENAMES, JSON.stringify(renames));
+    }
+    await this.writeHash(`${hash} unfinished`);
+  }
+
+  /** `table`'s snapshot was written with the new names: its renames ran. */
+  async markRenamesDone(tables: ReadonlySet<string>): Promise<void> {
+    const renames = await this.readUnfinishedRenames();
+    const due = renames.filter((r) => r.table !== undefined && !r.done && tables.has(r.table));
+    if (due.length === 0) return;
+    for (const r of due) r.done = true;
+    await this.writeControlValue(UNFINISHED_RENAMES, JSON.stringify(renames));
+  }
+
+  /** The table `from` is `to` now: tracked under it, with its snapshot and its columns' renames. */
+  async moveTable(from: string, to: string): Promise<void> {
+    const snapshot = await this.readTableSnapshot(from);
+    if (snapshot) await this.writeTableSnapshot(to, { ...snapshot, tableName: to });
+    const tracked = await this.readTrackedList();
+    const moved = tracked.map((e) => (e.name === from ? { ...e, name: to } : e));
+    await this.writeControlValue("synced_tables", JSON.stringify(moved));
+    const renames = await this.readUnfinishedRenames();
+    const columns = renames.filter((r) => r.table === from);
+    if (columns.length === 0) return;
+    for (const r of columns) r.table = to;
+    await this.writeControlValue(UNFINISHED_RENAMES, JSON.stringify(renames));
+  }
+
+  /** Called when a run left no error: stores its hash and forgets the renames. */
+  async markFinished(hash: string): Promise<void> {
+    await this.writeHash(hash);
+    if ((await this.readControlValue(UNFINISHED_RENAMES)) !== null) {
+      await this.controlTable!.deleteOne(UNFINISHED_RENAMES as any);
+    }
   }
 
   // ── Table snapshot storage ────────────────────────────────────────────

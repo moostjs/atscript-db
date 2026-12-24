@@ -362,7 +362,9 @@ describe("SchemaSync — views over views", () => {
       ],
     });
     expect(viewDdl()).toEqual([]);
-    expect(rows.get("__atscript_control")!.some((r) => r._id === "schema_version")).toBe(false);
+    expect(rows.get("__atscript_control")!.find((r) => r._id === "schema_version")!.value).toMatch(
+      / unfinished$/,
+    );
 
     // Fixed upstream: the retry creates the whole chain
     failing.clear();

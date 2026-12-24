@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll } from "vite-plus/test";
 
-import { DbSpace } from "../index";
+import { DbSpace, type FilterExpr } from "../index";
 import { SchemaSync, type TDataStep } from "../sync";
 import type { TDbObjectKind } from "../types";
 
@@ -29,6 +29,11 @@ class FlakyDdlAdapter extends MockAdapter {
   static ddlFails = false;
   async getObjectKind(): Promise<TDbObjectKind | undefined> {
     return undefined;
+  }
+  override async replaceOne(filter: FilterExpr, data: Record<string, unknown>) {
+    await this.deleteOne(filter);
+    await this.insertOne(data);
+    return { matchedCount: 1, modifiedCount: 1 };
   }
   override async ensureTable(): Promise<void> {
     if (FlakyDdlAdapter.ddlFails && this._table.tableName !== "__atscript_control") {

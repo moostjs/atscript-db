@@ -180,13 +180,23 @@ Atscript schema sync is **forward-only** — there is no built-in down-migration
 
 **Destructive changes** require planning:
 
-| Change              | Rollback Approach                      |
-| ------------------- | -------------------------------------- |
-| Add column          | Safe — old code ignores it             |
-| Drop column         | Restore from backup or re-add manually |
-| Rename column/table | Apply reverse rename annotation        |
-| Type change         | Depends on data compatibility          |
-| Drop table          | Restore from backup                    |
+| Change              | Rollback Approach                                                                 |
+| ------------------- | --------------------------------------------------------------------------------- |
+| Add column          | Safe — old code ignores it; a sync of the old version without `--safe` drops it   |
+| Drop column         | Restore from backup or re-add manually                                            |
+| Rename column/table | Apply reverse rename annotation (not after a [failed sync](#after-a-failed-sync)) |
+| Type change         | Depends on data compatibility                                                     |
+| Drop table          | Restore from backup                                                               |
+
+### After a sync that failed half-way {#after-a-failed-sync}
+
+A run that ends as `failed`, or whose process dies, may have changed part of the database. No model counts as synced then, so the next sync runs whichever version you start:
+
+- **The same version again** — it goes on where the run stopped.
+- **The previous version** — a column or table that the failed run renamed gets its old name back, with its values. This is the one case that needs no reverse rename annotation. As after any rollback, a run without `--safe` drops the columns that only the newer version has. The expression of a [derived column](./what-gets-synced#derived-columns) that the failed run changed is not changed back, and on SQLite neither is a foreign key it dropped: get the new version through in that case.
+- **Another version** — a field with `@db.column.renamed` for the old name takes the values along, also when the failed run had moved them to a name this version does not have.
+
+Once a sync succeeds, its renames are final.
 
 ::: danger
 Always back up your database before applying destructive schema changes in production. `--safe` mode prevents accidental destructive changes from reaching production.

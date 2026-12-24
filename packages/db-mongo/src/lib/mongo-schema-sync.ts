@@ -345,7 +345,8 @@ export async function syncColumnsImpl(
   // operators; fields crossing an array boundary need a separate aggregation-
   // pipeline update. Fall back to a flat $rename for non-array paths and skip
   // (with a log) anything that would cross an array — Mongo would reject it.
-  const renameSpec: Record<string, string> = {};
+  // In order: schema sync repeats the renames of an unfinished run first.
+  const renames: Array<[from: string, to: string]> = [];
   for (const r of diff.renamed) {
     if (pathCrossesArray(host._table.flatMap, r.field.path)) {
       host._log(
@@ -357,7 +358,7 @@ export async function syncColumnsImpl(
       );
       continue;
     }
-    renameSpec[r.oldName] = r.field.physicalName;
+    renames.push([r.oldName, r.field.physicalName]);
     renamed.push(r.field.physicalName);
   }
   const backfills = diff.added
@@ -370,7 +371,7 @@ export async function syncColumnsImpl(
     const orElse = (path: string, value: unknown, other: unknown) => ({
       $cond: [{ $eq: [{ $type: `$${path}` }, "missing"] }, other, value],
     });
-    const stages: Document[] = Object.entries(renameSpec).flatMap(([from, to]) => [
+    const stages: Document[] = renames.flatMap(([from, to]) => [
       { $set: { [to]: orElse(from, `$${from}`, `$${to}`) } },
       { $unset: from },
     ]);
@@ -382,7 +383,15 @@ export async function syncColumnsImpl(
     return { added: diff.added.map((f) => f.physicalName), renamed };
   }
   if (renamed.length > 0) {
-    await host.collection.updateMany({}, { $rename: renameSpec }, host._getSessionOpts());
+    // Without the indexes over the old names (`syncIndexes` builds the new
+    // ones): a unique one refuses the second row that no longer has the field.
+    await dropIndexesForColumnsImpl(
+      host,
+      renames.map(([from]) => from),
+    );
+    for (const spec of renameSteps(renames)) {
+      await host.collection.updateMany({}, { $rename: spec }, host._getSessionOpts());
+    }
   }
 
   // Adds — see defaultBackfill. (A derived field never appears here: it
@@ -394,6 +403,21 @@ export async function syncColumnsImpl(
   for (const field of diff.added) added.push(field.physicalName);
 
   return { added, renamed };
+}
+
+/** `$rename` documents to run one after the other: one names a field only once. */
+function renameSteps(renames: ReadonlyArray<[from: string, to: string]>): Record<string, string>[] {
+  const steps: Record<string, string>[] = [];
+  let names = new Set<string>();
+  for (const [from, to] of renames) {
+    if (steps.length === 0 || names.has(from) || names.has(to)) {
+      steps.push({});
+      names = new Set();
+    }
+    steps.at(-1)![from] = to;
+    names.add(from).add(to);
+  }
+  return steps;
 }
 
 /**

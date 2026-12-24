@@ -17,6 +17,7 @@ import type {
   TForeignKeyChange,
 } from "../types";
 import type { SyncStore } from "./sync-store";
+import { renamedPath, type TUnfinishedRename } from "./unfinished";
 import {
   SyncEntry,
   type TSyncDerivedChange,
@@ -50,6 +51,8 @@ import {
 export interface TSyncExecutorDeps {
   logger: TGenericLogger;
   resolveTypeMapper: (adapter: BaseDbAdapter) => (f: TDbFieldMeta) => string;
+  /** Records a table rename that ran, at once: the run may still stop anywhere. */
+  tableRenamed: (from: string, to: string) => Promise<void>;
 }
 
 /**
@@ -65,6 +68,8 @@ export interface TTableFacts {
   /** The name the table has in the database right now. */
   dbName: string;
   storedSnapshot: TTableSnapshot | null;
+  /** Its column renames that unfinished runs recorded. */
+  renames: readonly TUnfinishedRename[];
   /** FK diff against the stored snapshot (absent without a snapshot). */
   fkDiff?: TForeignKeyDiff;
   /**
@@ -317,6 +322,7 @@ export async function executeSyncTable(
       await adapter.renameTable(facts.pendingRename);
       init.renamedFrom = facts.pendingRename;
       init.status = "alter";
+      await deps.tableRenamed(facts.pendingRename, name);
     }
 
     phase = "Column sync";
@@ -336,7 +342,7 @@ export async function executeSyncTable(
             readable.columnDescriptors,
             existing,
             adapter.typeMapper?.bind(adapter),
-            columnDiffOptions(adapter, storedSnapshot),
+            columnDiffOptions(adapter, storedSnapshot, facts.renames),
           );
         // Values of the ≤ 0.1.154 union layout move first — before any
         // recreate, type change or drop could lose the old column.
@@ -363,7 +369,7 @@ export async function executeSyncTable(
           );
         }
         if (fkChangeRecreates(facts) && !fkSkipped) {
-          await recreateKeepingRenames(adapter, diff, init);
+          await recreateKeepingRenames(readable, diff, init);
           if (diff.removed.length > 0) init.columnsDropped = diff.removed.map((c) => c.name);
           if (diff.primaryKeyChanged) {
             // The recreated table already carries the new key.
@@ -402,13 +408,7 @@ export async function executeSyncTable(
         }
       } else {
         const diff =
-          facts.diff ??
-          computeColumnDiff(
-            readable.columnDescriptors,
-            snapshotToExistingColumns(storedSnapshot, readable),
-            deps.resolveTypeMapper(adapter),
-            columnDiffOptions(adapter, storedSnapshot),
-          );
+          facts.diff ?? snapshotDiff(facts, storedSnapshot, deps.resolveTypeMapper(adapter));
         await applyColumnDiff(adapter, readable, diff, init, safe, deps.logger, ensureOpts);
       }
     } else {
@@ -750,12 +750,60 @@ export function describeDerivedChanges(diff: TColumnDiff): TSyncDerivedChange[] 
 export function columnDiffOptions(
   adapter: BaseDbAdapter,
   snapshot: TTableSnapshot | null | undefined,
+  renames?: readonly TUnfinishedRename[],
 ): TColumnDiffOptions {
   return {
     snapshot,
+    renames,
     nativeDefaultFns: adapter.nativeDefaultFns(),
     reportedDefault: adapter.reportedDefault?.bind(adapter),
   };
+}
+
+/**
+ * The column diff of an adapter without introspection: `snapshot` says what
+ * the table was after the last sync that finished it. The renames of runs
+ * that did not come first, in their order, as nobody knows which rows have
+ * which name; a rename leaves the rows it is done for as they are.
+ */
+export function snapshotDiff(
+  { readable, renames }: Pick<TTableFacts, "readable" | "renames">,
+  snapshot: TTableSnapshot,
+  typeMapper: (field: TDbFieldMeta) => string,
+): TColumnDiff {
+  const due = renames.filter((r) => !r.done);
+  const diff = computeColumnDiff(
+    readable.columnDescriptors,
+    snapshotToExistingColumns(snapshot, readable).map((c) => ({
+      ...c,
+      name: renamedPath(c.name, due),
+    })),
+    typeMapper,
+    columnDiffOptions(readable.dbAdapter, snapshot, renames),
+  );
+  const again = due.map(({ from, to }) => ({
+    field:
+      readable.columnDescriptors.find((f) => f.physicalName === to) ??
+      ({ path: to, physicalName: to } as TDbFieldMeta),
+    oldName: from,
+  }));
+  return { ...diff, renamed: [...again, ...diff.renamed] };
+}
+
+/** Those of the columns `names` that the model has, each once. */
+function ownColumns(readable: AtscriptDbReadable, names?: string[]): string[] | undefined {
+  const own = new Set(readable.columnDescriptors.map((f) => f.physicalName));
+  return names && [...new Set(names)].filter((name) => own.has(name));
+}
+
+/** The renames of `diff` to a name the model has — not one that only repeats an unfinished run's. */
+export function modelRenames(
+  diff: TColumnDiff,
+  readable: AtscriptDbReadable,
+): Array<{ from: string; to: string }> {
+  return diff.renamed
+    .filter((r) => readable.columnDescriptors.includes(r.field))
+    .map((r) => ({ from: r.oldName, to: r.field.physicalName }));
 }
 
 /** The plan-shaped summary of one type change (an `entry.typeChanges` item). */
@@ -1299,10 +1347,11 @@ async function dropAndRecreate(
  * the old name their values would not be copied.
  */
 async function recreateKeepingRenames(
-  adapter: BaseDbAdapter,
+  readable: AtscriptDbReadable,
   diff: TColumnDiff,
   init: TSyncEntryInit,
 ): Promise<void> {
+  const adapter = readable.dbAdapter;
   if (diff.renamed.length > 0 && adapter.syncColumns) {
     const { renamed } = await adapter.syncColumns({
       added: [],
@@ -1313,7 +1362,7 @@ async function recreateKeepingRenames(
       defaultChanged: [],
       conflicts: [],
     });
-    init.columnsRenamed = renamed;
+    init.columnsRenamed = ownColumns(readable, renamed);
   }
   await adapter.recreateTable!();
   init.recreated = true;
@@ -1368,7 +1417,7 @@ async function applyColumnDiff(
         await dropAndRecreate(adapter, init, name, ensureOpts);
       }
     } else if (strategy === "recreate") {
-      await recreateKeepingRenames(adapter, diff, init);
+      await recreateKeepingRenames(readable, diff, init);
     } else if (strategy === "modify") {
       // Adapter can handle type changes in-place (e.g. MySQL MODIFY COLUMN)
       // Defer to the single syncColumns call below
@@ -1398,7 +1447,7 @@ async function applyColumnDiff(
         needsSyncColumns = true;
         init.status = "alter";
       } else if (needsDdlForNullableDefaults(adapter)) {
-        await recreateKeepingRenames(adapter, diff, init);
+        await recreateKeepingRenames(readable, diff, init);
       } else {
         // Schema-less adapter — just mark as alter; snapshot will be updated
         init.status = "alter";
@@ -1435,7 +1484,7 @@ async function applyColumnDiff(
   ) {
     const syncResult = await adapter.syncColumns(diff);
     init.columnsAdded = [...(init.columnsAdded ?? []), ...syncResult.added];
-    init.columnsRenamed = syncResult.renamed;
+    init.columnsRenamed = ownColumns(readable, syncResult.renamed);
     if (syncResult.added.length > 0 || (syncResult.renamed?.length ?? 0) > 0 || needsSyncColumns) {
       init.status = "alter";
     }

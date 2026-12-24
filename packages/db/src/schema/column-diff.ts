@@ -7,6 +7,7 @@ import type {
 } from "../types";
 import { serializeDefaultValue, type TFieldSnapshot, type TTableSnapshot } from "./schema-hash";
 import { fkKey } from "./fk-diff";
+import { movedTo, type TUnfinishedRename } from "./unfinished";
 import { stableJson } from "../shared/object";
 import { compareExact, exactKey } from "../shared/exact";
 
@@ -219,6 +220,8 @@ export interface TColumnDiffOptions {
    * kind or type drift is seen.
    */
   snapshot?: TTableSnapshot | null;
+  /** Column renames of runs that did not finish — see {@link movedTo}. */
+  renames?: readonly TUnfinishedRename[];
   /** The adapter's `nativeDefaultFns()`: a column missing such a default drifts. */
   nativeDefaultFns?: ReadonlySet<TDbDefaultFn>;
   /** The adapter's `reportedDefault` hook: a live default equal to it is unchanged. */
@@ -248,7 +251,21 @@ export function computeColumnDiff(
     ? new Map(opts.snapshot.fields.map((f) => [f.physicalName, f]))
     : undefined;
   const derivedChanged: NonNullable<TColumnDiff["derivedChanged"]> = [];
-  const desiredByName = new Map<string, TDbFieldMeta>();
+  const desiredByName = new Map(
+    desired.filter((f) => !f.ignored).map((f) => [f.physicalName, f] as const),
+  );
+  /** The existing column a field's values are in under another name. */
+  const oldNameOf = ({ physicalName, renamedFrom }: TDbFieldMeta): string | undefined => {
+    if (renamedFrom && existingByName.has(renamedFrom)) return renamedFrom;
+    const moved = (name?: string) =>
+      movedTo(
+        name,
+        opts?.renames,
+        (n) => existingByName.has(n),
+        (n) => desiredByName.has(n),
+      );
+    return moved(physicalName) ?? moved(renamedFrom);
+  };
   const renamedOldNames = new Set<string>();
 
   const added: TDbFieldMeta[] = [];
@@ -278,7 +295,6 @@ export function computeColumnDiff(
     if (field.ignored) {
       continue;
     }
-    desiredByName.set(field.physicalName, field);
 
     const existingCol = existingByName.get(field.physicalName);
     if (existingCol) {
@@ -337,13 +353,16 @@ export function computeColumnDiff(
           });
         }
       }
-    } else if (field.renamedFrom && existingByName.has(field.renamedFrom)) {
+      continue;
+    }
+    const oldName = oldNameOf(field);
+    if (oldName !== undefined) {
       // Column exists under old name → rename. A derived column that also
       // changed its expression (or kind) is rebuilt after the rename, under
       // its new name — the rename alone would keep the old expression.
-      renamed.push({ field, oldName: field.renamedFrom });
-      renamedOldNames.add(field.renamedFrom);
-      checkDerived(field, existingByName.get(field.renamedFrom)!, field.renamedFrom);
+      renamed.push({ field, oldName });
+      renamedOldNames.add(oldName);
+      checkDerived(field, existingByName.get(oldName)!, oldName);
     } else {
       added.push(field);
     }

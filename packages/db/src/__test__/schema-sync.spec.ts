@@ -1751,8 +1751,8 @@ describe("SchemaSync — type change detection", () => {
     expect(entry.errors[0]).toContain("createdAt");
     expect(entry.recreated).toBe(false);
     expect(entry.pending).toBe(true);
-    // Withheld: the sentinels are untouched
-    expect(controlValueOf("schema_version")).toBe("stale");
+    // Withheld: the run is marked unfinished, no snapshot written
+    expect(controlValueOf("schema_version")).toBe(`${result.schemaHash} unfinished`);
     expect(controlValueOf("table_snapshot:users")).toBeUndefined();
   });
 
@@ -1822,8 +1822,8 @@ describe("SchemaSync — type change detection", () => {
     expect(entry.optionChanges).toEqual([]);
     expect(entry.recreated).toBe(false);
     expect(entry.pending).toBe(true);
-    // Withheld: the sentinels are untouched; the table was neither dropped nor recreated
-    expect(controlValueOf("schema_version")).toBe("stale");
+    // Withheld: the run is marked unfinished; the table was neither dropped nor recreated
+    expect(controlValueOf("schema_version")).toBe(`${result.schemaHash} unfinished`);
     expect(controlValueOf("table_snapshot:users")).toBeUndefined();
     expect(sharedDdl.filter((d) => /^(dropTable|ensureTable) /.test(d))).toEqual([]);
   });
@@ -1867,9 +1867,9 @@ describe("SchemaSync — type change detection", () => {
     expect(entry.fkRemoved).toEqual([]);
     expect(entry.recreated).toBe(false);
     expect(entry.pending).toBe(true);
-    // Withheld: the sentinels are untouched (the stripped snapshot was not
+    // Withheld: the run is marked unfinished (the stripped snapshot was not
     // re-written); no FK DDL touched pf_links
-    expect(controlValueOf("schema_version")).toBe("stale");
+    expect(controlValueOf("schema_version")).toBe(`${result.schemaHash} unfinished`);
     expect(JSON.parse(controlValueOf("table_snapshot:pf_links")!).foreignKeys).toEqual([]);
     expect(sharedDdl.filter((d) => /^(syncForeignKeys|dropForeignKeys) pf_links/.test(d))).toEqual(
       [],
@@ -4420,14 +4420,14 @@ describe("SchemaSync — a DDL failure inside a table becomes an error entry (0.
       );
     }
     sharedDdl = [];
-    return { space, sync, hashBefore: controlValueOf("schema_version") };
+    return { space, sync };
   }
 
   const snapshotOf = (name: string) => JSON.parse(controlValueOf(`table_snapshot:${name}`)!);
 
   it("syncColumns throwing on B: A and C are altered and persisted, B is an error entry, the hash is withheld", async () => {
     failingTable = "sf_beta";
-    const { sync, hashBefore } = await syncedWithPendingColumns();
+    const { sync } = await syncedWithPendingColumns();
     const { logger, lines: logged } = captureLogger("error");
 
     const result = await sync.run([Sf.SfAlpha, Sf.SfBetaV2, Sf.SfGamma], { force: true, logger });
@@ -4467,8 +4467,8 @@ describe("SchemaSync — a DDL failure inside a table becomes an error entry (0.
     expect(snapshotOf("sf_gamma").fields.some((f: any) => f.physicalName === "extra")).toBe(true);
     expect(snapshotOf("sf_beta").fields.some((f: any) => f.physicalName === "note")).toBe(false);
     expect(snapshotOf("sf_beta").foreignKeys).toHaveLength(1);
-    expect(controlValueOf("schema_version")).toBe(hashBefore);
-    expect(controlValueOf("schema_version")).not.toBe(result.schemaHash);
+    // … and neither model counts as synced
+    expect(controlValueOf("schema_version")).toBe(`${result.schemaHash} unfinished`);
     expect(JSON.parse(controlValueOf("synced_tables")!).map((t: any) => t.name)).toEqual([
       "sf_alpha",
       "sf_beta",
@@ -4536,7 +4536,7 @@ describe("SchemaSync — a DDL failure inside a table becomes an error entry (0.
     expect(result.entries[1].viewType).toBe("V");
     expect(controlValueOf("table_snapshot:users")).toBeDefined();
     expect(controlValueOf("table_snapshot:active_users")).toBeUndefined();
-    expect(controlValueOf("schema_version")).toBeUndefined();
+    expect(controlValueOf("schema_version")).toBe(`${result.schemaHash} unfinished`);
   });
 });
 
@@ -4759,7 +4759,7 @@ describe("SchemaSync — a pending rename that did not run stays tracked under t
       expect(trackedNames()).toEqual(["old_users"]);
       expect(controlValueOf("table_snapshot:old_users")).toBeDefined();
       expect(controlValueOf("table_snapshot:app_users")).toBeUndefined();
-      expect(controlValueOf("schema_version")).toBeUndefined();
+      expect(controlValueOf("schema_version")).toBe(`${result.schemaHash} unfinished`);
       expect(
         logged.filter((l) => l.startsWith("[schema-sync] Rename failed on app_users")),
       ).toHaveLength(attempt);
@@ -4792,7 +4792,7 @@ describe("SchemaSync — a pending rename that did not run stays tracked under t
       expect(sharedTables.has("old_users")).toBe(true);
       expect(trackedNames()).toEqual(["old_users"]);
       expect(controlValueOf("table_snapshot:old_users")).toBeDefined();
-      expect(controlValueOf("schema_version")).toBeUndefined();
+      expect(controlValueOf("schema_version")).toBe(`${result.schemaHash} unfinished`);
     }
   });
 });

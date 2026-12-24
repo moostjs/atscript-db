@@ -103,7 +103,7 @@ export interface User {
 }
 ```
 
-Sync executes `ALTER TABLE users RENAME COLUMN email_address TO email`, preserving the existing data.
+Sync executes `ALTER TABLE users RENAME COLUMN email_address TO email`, preserving the existing data. If the run fails after the rename, the next sync still finds the values, also when it is one of the previous version: see [After a sync that failed half-way](./ci-cd#after-a-failed-sync).
 
 The annotation does not rename an object field that a SQL adapter flattens into `__` columns: sync adds the new columns empty and drops the old ones, so copy the values before a run without `--safe`. MongoDB renames an object with everything in it; a nested field that the model loses in the same sync stays in the documents.
 

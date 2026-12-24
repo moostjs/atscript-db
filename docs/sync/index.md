@@ -34,7 +34,7 @@ On every run, schema sync hashes the full compiled schema and compares against t
 
 The only DDL that runs before pre-flight is `CREATE TABLE IF NOT EXISTS __atscript_control` — sync's own bookkeeping table.
 
-The `__atscript_control` table is created and maintained automatically — you never need to touch it. It stores the current schema hash, the lock entry, the tracked-table list, and per-table snapshots used for diffing on snapshot-based adapters.
+The `__atscript_control` table is created and maintained automatically — you never need to touch it. It stores the current schema hash, the lock entry, the tracked-table list, the renames of a run that did not finish, and per-table snapshots used for diffing on snapshot-based adapters.
 
 ::: tip
 Because the hash check skips all introspection and DDL when nothing has changed, repeated syncs (on every deployment, every cold start, every CI run) are essentially free.
