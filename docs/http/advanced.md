@@ -472,7 +472,7 @@ The table must opt in with [`@db.depth.limit`](/relations/deep-operations#depth-
 **Example — insert a project with tasks:**
 
 ```bash
-curl -X POST http://localhost:3000/projects/ \
+curl -X POST http://localhost:3000/projects \
   -H "Content-Type: application/json" \
   -d '{
     "title": "New Project",

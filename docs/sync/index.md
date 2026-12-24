@@ -1,5 +1,6 @@
 ---
 outline: deep
+description: How asc db sync compares .as models with the live database, what it changes, and what safe mode leaves alone.
 ---
 
 # How Schema Sync Works

@@ -1,5 +1,6 @@
 ---
 outline: deep
+description: Serve a table or a view as a REST API with one Moost controller class.
 ---
 
 # HTTP Setup
@@ -38,7 +39,7 @@ pnpm add @atscript/db-mongo mongodb           # MongoDB
 Create a `.as` file with `@db.*` annotations:
 
 ```atscript
-// schema/todo.as
+// src/schema/todo.as
 @db.table 'todos'
 export interface Todo {
     @meta.id
@@ -62,23 +63,27 @@ export interface Todo {
 ### 2. Create DbSpace and Table
 
 ```typescript
+// src/db.ts
 import { DbSpace } from "@atscript/db";
 import { BetterSqlite3Driver, SqliteAdapter } from "@atscript/db-sqlite";
 import { Todo } from "./schema/todo.as";
 
 const driver = new BetterSqlite3Driver("./todos.db");
-const dbSpace = new DbSpace(() => new SqliteAdapter(driver));
-const todosTable = dbSpace.getTable(Todo);
+export const dbSpace = new DbSpace(() => new SqliteAdapter(driver));
+export const todosTable = dbSpace.getTable(Todo);
 ```
+
+Create the table with `npx asc db sync`, with `connection: "./todos.db"` in the [config](/guide/setup#configuration-file).
 
 ### 3. Create the Controller
 
 Extend `AsDbController` and apply the `@TableController` decorator:
 
 ```typescript
+// src/controllers/todo.controller.ts
 import { AsDbController, TableController } from "@atscript/moost-db";
-import { Todo } from "./schema/todo.as";
-import { todosTable } from "./db";
+import { Todo } from "../schema/todo.as";
+import { todosTable } from "../db";
 
 @TableController(todosTable)
 export class TodoController extends AsDbController<typeof Todo> {}
@@ -89,6 +94,7 @@ That single line gives you a complete CRUD API — no endpoint methods to write.
 ### 4. Register in Moost App
 
 ```typescript
+// src/main.ts
 import { Moost } from "moost";
 import { MoostHttp } from "@moostjs/event-http";
 import { TodoController } from "./controllers/todo.controller";
@@ -101,15 +107,19 @@ await app.init();
 
 ### 5. Try It
 
+Build and start it as in the [Quick Start](/guide/quick-start#_6-use-in-your-application): `npx vite build --ssr src/main.ts`, then `node dist/main.js`.
+
 ```bash
 # Insert a record
-curl -X POST http://localhost:3000/todos/ \
+curl -X POST http://localhost:3000/todos \
   -H "Content-Type: application/json" \
   -d '{"title": "Buy milk", "priority": "high"}'
 
 # List all records
 curl http://localhost:3000/todos/query
 ```
+
+Write to the path of the controller without a slash at the end: `/todos/` answers `404`.
 
 ## Controller Types
 

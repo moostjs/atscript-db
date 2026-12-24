@@ -1,5 +1,6 @@
 ---
 outline: deep
+description: What Atscript DB does with an .as model - tables, relations, views, typed queries, schema sync and REST - and which packages it consists of.
 ---
 
 # Database Layer
@@ -48,7 +49,7 @@ The DB layer is organized in three tiers:
 | Layer                             | Role                                                             | Example                                            |
 | --------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------- |
 | **Annotations** (`@db.*`)         | Declare schema, indexes, relations, and views inside `.as` files | `@db.table`, `@db.rel.to`, `@db.view`              |
-| **Table API** (`AtscriptDbTable`) | Type-safe CRUD, relation loading, query translation, schema sync | `table.find()`, `table.insert()`                   |
+| **Table API** (`AtscriptDbTable`) | Type-safe CRUD, relation loading, query translation, schema sync | `table.findMany()`, `table.insertOne()`            |
 | **Adapters** (`BaseDbAdapter`)    | Database-specific drivers that implement the adapter interface   | `SqliteAdapter`, `PostgresAdapter`, `MongoAdapter` |
 
 Your application code talks to the Table API. The adapter handles SQL generation, document mapping, or whatever your database needs — you never write driver-level code directly.
@@ -65,6 +66,7 @@ Your application code talks to the Table API. The adapter handles SQL generation
 | `@atscript/db-mysql`    | MySQL adapter                                                      |
 | `@atscript/db-memory`   | In-memory adapter (no driver) for runtime-owned surfaces and tests |
 | `@atscript/moost-db`    | REST API controller for the [Moost](https://moost.org) framework   |
+| `@atscript/db-client`   | Typed HTTP client for these REST APIs, for browser and server      |
 
 ::: tip Used in production
 [**Aooth**](https://aooth.moost.org) — auth + RBAC for the Moost / atscript ecosystem — uses `@atscript/db` for credential storage and session tokens. Ships ready-to-use `.as` models you can extend with your own application fields.
@@ -75,7 +77,7 @@ Your application code talks to the Table API. The adapter handles SQL generation
 - **[Relations](/relations/)** — TO (foreign key), FROM (reverse 1:N), and VIA (M:N junction table) with explicit `$with` loading
 - **[Views](/views/)** — managed, materialized, and external views defined with `@db.view` annotations
 - **[Text search](/search/)** — full-text search across indexed fields
-- **[Vector search](/search/vector-search)** — similarity search with pgvector and MongoDB Atlas
+- **[Vector search](/search/vector-search)** — similarity search with pgvector, sqlite-vec and MongoDB Atlas
 - **[Grouped queries](/api/aggregation)** — `$groupBy` with count / sum / avg / min / max, and [calendar buckets](/api/calendar-buckets) that group timestamps by hour, day, week, month, quarter or year in any time zone
 - **Array patch operators** — `$insert`, `$remove`, `$update`, `$upsert`, and `$replace` work across all adapters
 - **[Schema sync](/sync/)** — CLI-driven migrations with FNV-1a drift detection, column renames, and distributed locking

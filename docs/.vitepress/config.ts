@@ -3,6 +3,9 @@ import llmstxtPlugin from "vitepress-plugin-llmstxt";
 
 import { annotationClass } from "./annotation-class";
 
+const DESCRIPTION =
+  "Tables, typed queries, relations, views, schema sync and a REST API from one .as model, on PostgreSQL, MySQL, SQLite and MongoDB.";
+
 const atscriptGrammar = {
   name: "atscript",
   scopeName: "source.atscript",
@@ -302,12 +305,18 @@ export default defineConfig({
   transformHead: ({ pageData }) => {
     if (pageData.isNotFound) return [];
     const path = pageData.relativePath.replace(/(^|\/)index\.md$/, "$1").replace(/\.md$/, "");
-    return [["link", { rel: "canonical", href: `https://db.atscript.dev/${path}` }]];
+    const url = `https://db.atscript.dev/${path}`;
+    // (what a link to the page shows elsewhere)
+    return [
+      ["link", { rel: "canonical", href: url }],
+      ["meta", { property: "og:url", content: url }],
+      ["meta", { property: "og:title", content: pageData.title || "Atscript DB" }],
+      ["meta", { property: "og:description", content: pageData.description || DESCRIPTION }],
+    ];
   },
 
   title: "Atscript DB",
-  description:
-    "Database adapters and query layer for Atscript — define your models once, get type-safe CRUD for any database",
+  description: DESCRIPTION,
   lang: "en-US",
   lastUpdated: true,
   cleanUrls: true,
@@ -324,15 +333,7 @@ export default defineConfig({
     ["link", { rel: "icon", href: "/logo.svg" }],
     ["meta", { name: "theme-color", content: "#471AEC" }],
     ["meta", { property: "og:type", content: "website" }],
-    ["meta", { property: "og:title", content: "Atscript DB" }],
-    [
-      "meta",
-      {
-        property: "og:description",
-        content:
-          "Database adapters and query layer for Atscript — define your models once, get type-safe CRUD for any database",
-      },
-    ],
+    ["meta", { property: "og:site_name", content: "Atscript DB" }],
     ["script", { async: "", src: "https://scripts.simpleanalyticscdn.com/latest.js" }],
   ],
 
@@ -350,16 +351,18 @@ export default defineConfig({
     nav: [
       { text: "Guide", link: "/guide/quick-start" },
       { text: "Adapters", link: "/adapters/" },
-      { text: "API & Schema", link: "/api/tables" },
-      { text: "Schema Sync", link: "/sync/" },
-      { text: "HTTP API", link: "/http/" },
+      { text: "API", link: "/api/tables" },
+      { text: "Sync", link: "/sync/" },
+      { text: "HTTP", link: "/http/" },
       {
         text: "Ecosystem",
         items: [
           { text: "Atscript", link: "https://atscript.dev" },
           { text: "Atscript UI", link: "https://ui.atscript.dev" },
+          { text: "Atscript for Java", link: "https://java.atscript.dev" },
           { text: "Atscript OData", link: "https://odata.atscript.dev" },
           { text: "Moost", link: "https://moost.org" },
+          { text: "Aooth", link: "https://aooth.moost.org" },
         ],
       },
     ],

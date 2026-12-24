@@ -1,5 +1,6 @@
 ---
 outline: deep
+description: PostgreSQL, SQLite, MongoDB, MySQL and memory compared - search, relations, transactions, views and schema changes.
 ---
 
 # Adapter Overview

@@ -1,5 +1,6 @@
 ---
 outline: deep
+description: Install Atscript DB, register the plugin, configure an adapter and create a DbSpace.
 ---
 
 # Setup
@@ -7,7 +8,7 @@ outline: deep
 This page is the canonical setup reference for Atscript's DB layer. It covers package installation, plugin registration, adapter configuration, and how to create a `DbSpace` — the entry point for all database operations.
 
 ::: warning Runtime build setup required
-Application code that imports compiled `.as` files (`import { User } from "./schema/user.as"`) needs [`unplugin-atscript`](https://atscript.dev/packages/typescript/build-setup) wired into your bundler / dev server (Vite, Webpack, Rollup, esbuild, Node loader, etc.). The CLI generates type declarations only — the runtime code is produced by the plugin.
+Application code that imports compiled `.as` files (`import { User } from "./schema/user.as"`) needs [`unplugin-atscript`](https://atscript.dev/packages/typescript/build-setup) wired into your bundler or dev server (Vite, Webpack, Rollup, esbuild, etc.). With `format: "dts"`, as in the config below, the CLI generates type declarations only — the runtime code is produced by the plugin.
 :::
 
 ## Installing Packages
