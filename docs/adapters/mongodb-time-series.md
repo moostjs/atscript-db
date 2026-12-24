@@ -93,9 +93,9 @@ The guard of a series runs before the insert and **outside any transaction**: wh
 
 ## The collection {#collection}
 
-[Schema sync](/sync/) creates the collection with its options. In a process that never ran sync, the first write creates it. If an ordinary collection, or a series over another time or key, already has the name, reads and writes fail and tell you to run schema sync. A missing collection reads as empty. A process looks only until it has found the series: stop it before you drop the collection by hand.
+[Schema sync](/sync/) creates the collection with its options. In a process that never ran sync, the first write creates it. If an ordinary collection, or a series over another time or key, already has the name, reads and writes fail with `DbError("SCHEMA_MISMATCH")`, which tells you to run schema sync. A missing collection reads as empty. A process looks only until it has found the series: stop it before you drop the collection by hand. The database user needs the right to list collections.
 
-Schema sync looks at the collection of a series on every run, also when the model has not changed: a missing one is created, a recreate that stopped is finished, and for another collection the error says what to do.
+Schema sync looks at the collection of a series on every run, also when the model has not changed: a missing one is created, a recreate that stopped is finished, an expiry that differs is set, and for another collection the error says what to do.
 
 Schema sync changes a series like this:
 
@@ -119,7 +119,7 @@ Stop all processes that use the table before such a sync, and start them again a
 
 #### A run that was interrupted {#interrupted-recreate}
 
-Run schema sync again, with the same model: an older one does not undo what the copy changed in the rows, and is refused when the rows have its time or key under a new name. If only `<name>__recreate` is left, the run finishes the work, and the plan lists it. The expiry is then set like a new one: with a warning, and not in safe mode. If both collections exist, the plan and the run report an error and change nothing, because only you can tell whether rows were written in between:
+If only the application was stopped, wait until the server has ended the copy: it goes on without the application. Then run schema sync again, with the same model: an older one does not undo what the copy changed in the rows, and is refused when the rows have its time or key under a new name. If only `<name>__recreate` is left, the run finishes the work, and the plan lists it. The expiry is then set like a new one: with a warning, and not in safe mode. If both collections exist, the plan and the run report an error and change nothing, because only you can tell whether rows were written in between:
 
 | The error says                            | What to do                                                                                                                                                                                        |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -131,7 +131,7 @@ The index that MongoDB creates on the key and the time stays as it is.
 
 ## Recipe: closing a period {#closing-a-period}
 
-Counts of today still change; those of last month do not. Keep the live rows in an ordinary table and move each finished day into the series.
+Counts of today still change; those of last month do not. Keep the live rows in an ordinary table and move each finished day into the series. Two separate jobs do it: one closes a day, the other removes its live rows.
 
 ```atscript
 @db.table 'page_count_days'
@@ -144,68 +144,98 @@ export interface PageCountDay {
 
     page: string
     views: number.int
+    run: string
 }
 
 @db.table 'closed_days'
 export interface ClosedDay {
     @meta.id
     day: number.timestamp
+    run: string
 }
 ```
 
+Every closing run writes its rows under an id of its own, `run`, and `closed_days` names the one run whose rows count. A run never touches the rows of another one, so nothing it does late can damage a day that is closed.
+
 Close a day only when nothing writes to it any more: a row that is written while or after the day is closed is deleted without being copied.
 
-Close one day like this:
+**Close a day:**
 
-0. If the day is already in `closed_days`, go straight to step 5: its live rows may be partly removed, so nothing may be copied from them again.
-1. Delete the day, then insert its rows in batches of about 5,000, sorted by the key: MongoDB stores neighbouring rows of one key together, so it writes less.
-2. Compare the number of rows and the totals with the live table. This also finds a batch that was inserted twice. On a difference, throw and start again at step 1.
-3. Insert the day into `closed_days`.
-4. From here on, read the day from the series, and days that are not closed from the live table.
-5. Remove the live rows of the day.
+1. If the day is in `closed_days`, there is nothing to do.
+2. Insert its live rows with a new `run`, sorted by the key, in batches of about 5,000: MongoDB stores neighbouring rows of one key together, so it writes less.
+3. Compare the number of rows and the totals of this run with the live table. On a difference, throw.
+4. Insert the day and the run into `closed_days`. If another run was faster, its rows count. Only one can win because the key is unique, and it is after [schema sync](/sync/) has run.
+
+**Remove the live rows**, in a job of its own, for days that are closed:
+
+1. Delete the rows of all other runs of the day from the series.
+2. Delete the live rows of the day.
 
 ```typescript
 // pages: the live table, days: the series, closed: closed_days
 async function closeDay(day: number) {
-  if (!(await closed.findOne({ filter: { day } }))) {
-    await days.deleteMany({ day });
-    const live = await pages.findMany({ filter: { day }, controls: { $sort: { siteId: 1 } } });
-    // Only the fields of the series: a live row also has its id
-    const rows = live.map(({ day, siteId, page, views }) => ({ day, siteId, page, views }));
-    for (let i = 0; i < rows.length; i += 5000) await days.insertMany(rows.slice(i, i + 5000));
+  if (await closed.findOne({ filter: { day } })) return;
+  const run = crypto.randomUUID();
+  const live = await pages.findMany({ filter: { day }, controls: { $sort: { siteId: 1 } } });
+  // Only the fields of the series: a live row also has its id
+  const rows = live.map(({ day, siteId, page, views }) => ({ day, siteId, page, views, run }));
+  for (let i = 0; i < rows.length; i += 5000) await days.insertMany(rows.slice(i, i + 5000));
 
-    const [from] = await pages.aggregate({
-      filter: { day },
-      controls: {
-        $groupBy: [],
-        $select: [
-          { $fn: "count", $field: "*", $as: "rows" },
-          { $fn: "sum", $field: "views", $as: "views" },
-        ],
-      },
-    });
-    const [to] = await days.aggregate({
-      filter: { day },
-      controls: {
-        $groupBy: [],
-        $select: [
-          { $fn: "count", $field: "*", $as: "rows" },
-          { $fn: "sum", $field: "views", $as: "views" },
-        ],
-      },
-    });
-    if (from.rows !== to.rows || from.views !== to.views) throw new Error("Copy incomplete");
-    await closed.insertOne({ day });
-  }
+  const [from] = await pages.aggregate({
+    filter: { day },
+    controls: {
+      $groupBy: [],
+      $select: [
+        { $fn: "count", $field: "*", $as: "rows" },
+        { $fn: "sum", $field: "views", $as: "views" },
+      ],
+    },
+  });
+  const [to] = await days.aggregate({
+    filter: { day, run },
+    controls: {
+      $groupBy: [],
+      $select: [
+        { $fn: "count", $field: "*", $as: "rows" },
+        { $fn: "sum", $field: "views", $as: "views" },
+      ],
+    },
+  });
+  if (from.rows !== to.rows || from.views !== to.views) throw new Error("Copy incomplete");
+  await closed.insertOne({ day, run }, { onConflict: "ignore" });
+}
+
+async function removeLiveRows(day: number) {
+  const mark = await closed.findOne({ filter: { day } });
+  if (!mark) return;
+  await days.deleteMany({ day, run: { $ne: mark.run } });
   await pages.deleteMany({ day });
 }
 ```
 
-A run that fails at any step is simply repeated. Step 0 makes that safe: before the day is marked, every live row is still there; after it, only step 5 is left.
+Both jobs can stop at any step, be repeated, and overlap with another run of either kind. A closing run that stopped, or that was late, leaves rows nobody reads; the next `removeLiveRows` for that day deletes them, so let it run again for the days closed lately.
 
-::: warning Only one run at a time
-Nothing in the collection is unique, so two runs at the same moment store every row twice. The inserts give no error; step 2 finds it. Hold a job lock while you close a period.
-:::
+`closeDay` loads the whole day into memory. Read a large day in groups of keys, one after another, under the same `run`.
+
+**Read a period** like this: read `closed_days`, take the closed days from the series by their `run` and all other days from the live table, then look at `closed_days` again and start over if a day was closed meanwhile.
+
+```typescript
+async function viewsBetween(from: number, to: number): Promise<number> {
+  const day = { $gte: from, $lt: to };
+  const marks = await closed.findMany({ filter: { day }, controls: {} });
+  const [stored] = await days.aggregate({
+    filter: { day, run: { $in: marks.map((mark) => mark.run) } },
+    controls: { $groupBy: [], $select: [{ $fn: "sum", $field: "views", $as: "views" }] },
+  });
+  const [live] = await pages.aggregate({
+    filter: { day: { ...day, $nin: marks.map((mark) => mark.day) } },
+    controls: { $groupBy: [], $select: [{ $fn: "sum", $field: "views", $as: "views" }] },
+  });
+  const closedNow = await closed.count({ filter: { day }, controls: {} });
+  if (closedNow !== marks.length) return viewsBetween(from, to);
+  return (stored.views ?? 0) + (live.views ?? 0);
+}
+```
 
 ### Calendar days {#calendar-days}
 
