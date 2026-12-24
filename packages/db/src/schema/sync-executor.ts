@@ -385,8 +385,8 @@ export async function executeSyncTable(
       }
     } else if (adapter.syncColumns) {
       // Path B: Snapshot-based diffing (MongoDB)
-      if (!storedSnapshot) {
-        // First sync or no prior snapshot — just ensure table exists
+      if (!storedSnapshot || facts.planEntry.status === "create") {
+        // First sync, no prior snapshot or no table — just ensure table exists
         const existed = adapter.tableExists ? await adapter.tableExists() : false;
         await adapter.ensureTable(ensureOpts);
         if (!existed) {

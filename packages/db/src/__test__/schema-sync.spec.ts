@@ -2471,6 +2471,19 @@ describe("Snapshot-based diffing (Path B)", () => {
     expect(entry!.status).toBe("in-sync");
   });
 
+  it("a table that was dropped since its snapshot is created, in the plan and the run", async () => {
+    const { space } = createSnapshotSpace();
+    const sync = new SchemaSync(space);
+    await sync.run([UsersTable], { force: true });
+    await (space.get(UsersTable).dbAdapter as SnapshotMockAdapter).dropTable();
+    const plan = await sync.plan([UsersTable], { force: true });
+    const result = await sync.run([UsersTable], { force: true });
+    for (const { entries } of [plan, result]) {
+      expect(entries.find((e) => e.name === "users")!.status).toBe("create");
+    }
+    expect((await sync.run([UsersTable], { force: true })).entries[0].status).toBe("in-sync");
+  });
+
   it("detects column add via snapshot diff", async () => {
     const { space, tables: snapshotTables } = createSnapshotSpace();
     const sync = new SchemaSync(space);

@@ -1381,15 +1381,14 @@ export class SchemaSync {
       }
     } else if (adapter.syncColumns) {
       // Path B: Snapshot-based diffing (MongoDB) — reuses storedSnapshot from above
-      if (!storedSnapshot) {
-        if (!pendingRename) {
-          const exists = adapter.tableExists ? await adapter.tableExists() : false;
-          if (!exists) {
-            init.status = "create";
-            init.columnsToAdd = [...readable.columnDescriptors];
-          }
-        }
-      } else {
+      // (a table with a snapshot may have been dropped since)
+      const exists =
+        pendingRename !== undefined ||
+        (adapter.tableExists ? await adapter.tableExists() : !!storedSnapshot);
+      if (!exists) {
+        init.status = "create";
+        init.columnsToAdd = [...readable.columnDescriptors];
+      } else if (storedSnapshot) {
         const existing = snapshotToExistingColumns(storedSnapshot, readable);
         facts.diff = computeColumnDiff(
           readable.columnDescriptors,
