@@ -92,30 +92,35 @@ export function fieldCompareExpr(op: string, x: unknown, y: unknown): Document {
  * - `matches` is rejected.
  *
  * `literalOf` gives a literal compared with `ref` its
- * storage form — a `Decimal128` against a decimal or long source.
+ * storage form — a `Decimal128` against a decimal or long source, a date
+ * against the time of a time series; `operandOf` renders a field compared with
+ * another field (default: its path).
  */
 export function queryNodeToExpr(
   node: AtscriptQueryNode,
   pathOf: TViewExprPathOf,
   literalOf?: (ref: AtscriptQueryFieldRef, value: unknown) => unknown,
+  operandOf: (ref: AtscriptQueryFieldRef) => unknown = pathOf,
 ): Document {
   if ("$and" in node) {
     return {
       $and: (node as { $and: AtscriptQueryNode[] }).$and.map((n) =>
-        queryNodeToExpr(n, pathOf, literalOf),
+        queryNodeToExpr(n, pathOf, literalOf, operandOf),
       ),
     };
   }
   if ("$or" in node) {
     return {
       $or: (node as { $or: AtscriptQueryNode[] }).$or.map((n) =>
-        queryNodeToExpr(n, pathOf, literalOf),
+        queryNodeToExpr(n, pathOf, literalOf, operandOf),
       ),
     };
   }
   if ("$not" in node) {
     return {
-      $not: [queryNodeToExpr((node as { $not: AtscriptQueryNode }).$not, pathOf, literalOf)],
+      $not: [
+        queryNodeToExpr((node as { $not: AtscriptQueryNode }).$not, pathOf, literalOf, operandOf),
+      ],
     };
   }
 
@@ -150,7 +155,7 @@ export function queryNodeToExpr(
   }
 
   if (isFieldRef(comp.right)) {
-    return fieldCompareExpr(op, x, pathOf(comp.right));
+    return fieldCompareExpr(op, operandOf(comp.left), operandOf(comp.right));
   }
 
   if (comp.right === null || comp.right === undefined) {

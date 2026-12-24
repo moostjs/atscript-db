@@ -23,6 +23,7 @@ import { exactLiteral } from "./mongo-exact";
 import { buildMongoFilter } from "./mongo-filter";
 import { JOINED_PREFIX } from "./mongo-types";
 import { exprToMongo, orNull, queryNodeToExpr } from "./mongo-view-expr";
+import { seriesTimeDate } from "./timeseries";
 
 /** Where a joined table's document lands (`$lookup.as`, then unwound). */
 function joinedAs(table: string): string {
@@ -48,6 +49,10 @@ function joinedAs(table: string): string {
  * `Decimal128`. An unconditional `sum` over no (non-null) value is null, as
  * in SQL — a conditional one stays 0 (SQL's `COALESCE(…, 0)`).
  *
+ * The time of a time series stays the date it is stored as (the view's field
+ * formatters read it as a number): a literal compared with it is a date, and
+ * where it meets another field it is read as a number.
+ *
  * All field paths are PHYSICAL document paths (`@db.column` renames), joined
  * tables live under `__joined_<scope>` — the physical collection, or the
  * `@db.alias` type name for an aliased join (`__joined_Manager`), whose
@@ -70,10 +75,13 @@ export function buildViewPipeline(
   // one inside a JSON value: stored as written)
   const literalOf = (ref: AtscriptQueryFieldRef, value: unknown): unknown => {
     const { source } = view.resolveRefSource(ref);
+    if (source.timeSeriesTime) return seriesTimeLiteral(value, ref.field);
     return !source.inJsonValue && exactKindOf(source.designType)
       ? exactLiteral(value, ref.field)
       : value;
   };
+  const isTime = (ref: AtscriptQueryFieldRef) =>
+    view.resolveRefSource(ref).source.timeSeriesTime === true;
 
   // Path prefix of each table's fields in the pipeline document: `""` for
   // the entry, `__joined_<table>.` once a join has run
@@ -88,7 +96,7 @@ export function buildViewPipeline(
   };
 
   for (const join of plan.joins) {
-    pipeline.push(buildLookup(view, join, prefixes, literalOf));
+    pipeline.push(buildLookup(view, join, prefixes, literalOf, isTime));
     pipeline.push({
       $unwind: {
         path: `$${joinedAs(join.scope)}`,
@@ -100,7 +108,7 @@ export function buildViewPipeline(
 
   // $match for view filter (query-operator semantics: `!=` also matches null / missing)
   if (plan.filter) {
-    pipeline.push({ $match: viewMatch(plan.filter, pathOf, literalOf) });
+    pipeline.push({ $match: viewMatch(plan.filter, pathOf, literalOf, isTime) });
   }
 
   /** A column's source field as an aggregation operand. */
@@ -158,7 +166,12 @@ export function buildViewPipeline(
         project[col.viewColumn] = `$${col.viewColumn}`;
       } else if (col.aggFn) {
         const predicate = col.aggFilter
-          ? queryNodeToExpr(col.aggFilter, (ref) => `$${pathOf(ref)}`, literalOf)
+          ? queryNodeToExpr(
+              col.aggFilter,
+              (ref) => `$${pathOf(ref)}`,
+              literalOf,
+              (ref) => fieldOperand(`$${pathOf(ref)}`, isTime(ref)),
+            )
           : undefined;
         // `'*'` is count's only (validated where the mapping is built). A sum
         // / average of a decimal or long is a `Decimal128` (exact).
@@ -207,6 +220,17 @@ export function buildViewPipeline(
   return pipeline;
 }
 
+/** A literal compared with the time of a time series, as the date it is stored as. */
+function seriesTimeLiteral(value: unknown, path: string): unknown {
+  if (Array.isArray(value)) return value.map((item) => seriesTimeLiteral(item, path));
+  return value === null || value === undefined ? value : seriesTimeDate(value, path);
+}
+
+/** A field compared with another one: the time of a time series as a number, like any other time. */
+function fieldOperand(path: string, isTime: boolean): unknown {
+  return isTime ? { $toLong: path } : path;
+}
+
 /**
  * The declared part of the object at `path`: the fields of `pick`, at every
  * level. Any other stored value (null, missing) as it is.
@@ -228,7 +252,8 @@ function pickExpr(path: string, pick: TViewPick): Document {
  * a single `=` between a field of the joined table and a field of an outer
  * table (the entry or an earlier join), with the joined field REQUIRED — the
  * simple form matches a null / missing local value to null / missing foreign
- * values, which a required foreign field can never hold. It is kept (rather
+ * values, which a required foreign field can never hold — and both sides
+ * stored alike (a time series' time is a date, any other time a number). It is kept (rather
  * than always using the pipeline form) because it can use an index on the
  * foreign field on every MongoDB version; the pipeline form's `$expr` match
  * can't before MongoDB 5.0. Everything else uses the pipeline form (`let` +
@@ -239,6 +264,7 @@ function buildLookup(
   join: TViewJoin,
   outer: ReadonlyMap<string, string>,
   literalOf: (ref: AtscriptQueryFieldRef, value: unknown) => unknown,
+  isTime: (ref: AtscriptQueryFieldRef) => boolean,
 ): Document {
   const scope = join.scope;
   const as = joinedAs(scope);
@@ -272,7 +298,9 @@ function buildLookup(
     return `$$${varName}`;
   };
 
-  const expr = queryNodeToExpr(join.condition, pathOf, literalOf);
+  const expr = queryNodeToExpr(join.condition, pathOf, literalOf, (ref) =>
+    fieldOperand(pathOf(ref), isTime(ref)),
+  );
   const pipeline: Document[] = [{ $match: { $expr: expr } }];
   if (join.first) {
     // The first matching row by the ordering (primary key last); BSON order
@@ -329,7 +357,7 @@ function simpleJoinFields(
   const foreign = target.source;
   const foreignRequired =
     !foreign.optional && foreign.designType !== "union" && foreign.designType !== "unknown";
-  if (!foreignRequired) return undefined;
+  if (!foreignRequired || foreign.timeSeriesTime !== local.source.timeSeriesTime) return undefined;
 
   return { localField: localPrefix + local.source.column, foreignField: foreign.column };
 }
@@ -340,14 +368,28 @@ function simpleJoinFields(
  * `buildMongoFilter`), so operators mean what they mean in queries (`exists`
  * = holds a value, `matches` takes `/re/flags`); a field-to-field comparison
  * becomes `$expr`. `literalOf` gives a literal compared with a `Decimal128` /
- * `Long` its `Decimal128` form.
+ * `Long` its `Decimal128` form; `isTime` tells the refs holding the time of a
+ * time series.
  */
 function viewMatch(
   node: AtscriptQueryNode,
   pathOf: (ref: AtscriptQueryFieldRef) => string,
   literalOf: (ref: AtscriptQueryFieldRef, value: unknown) => unknown,
+  isTime: (ref: AtscriptQueryFieldRef) => boolean,
 ) {
-  return buildMongoFilter(translateQueryTree(node, pathOf, literalOf), { fieldOperands: true });
+  const times = new Set<string>();
+  const filter = translateQueryTree(
+    node,
+    (ref) => {
+      const path = pathOf(ref);
+      if (isTime(ref)) times.add(path);
+      return path;
+    },
+    literalOf,
+  );
+  return buildMongoFilter(filter, {
+    fieldOperands: (path) => fieldOperand(`$${path}`, times.has(path)),
+  });
 }
 
 /**
@@ -370,6 +412,11 @@ function havingMatch(
       // Aggregates and computed columns are top-level after `$group`
       return col.aggFn || col.expr !== undefined ? col.viewColumn : `_id.${col.viewColumn}`;
     },
-    (ref, value) => (colOf(ref)?.exact ? exactLiteral(value, ref.field) : value),
+    (ref, value) => {
+      const col = colOf(ref);
+      if (col?.timeSeriesTime) return seriesTimeLiteral(value, ref.field);
+      return col?.exact ? exactLiteral(value, ref.field) : value;
+    },
+    (ref) => colOf(ref)?.timeSeriesTime === true,
   );
 }

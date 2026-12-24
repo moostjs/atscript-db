@@ -1407,6 +1407,65 @@ describe("SchemaSync — table rename with table options", () => {
   });
 });
 
+// ── Changes an adapter refuses ──────────────────────────────────────────
+
+/** Drops for a smaller `capped` only, and refuses what `refused` says. */
+class RefusingAdapter extends RenamingOptionsAdapter {
+  static refused: string[] = [];
+  static asked: unknown[] = [];
+
+  override destructiveOptionKeys(
+    changed: Array<{ key: string; oldValue: string; newValue: string }> = [],
+  ): ReadonlySet<string> {
+    return new Set(changed.filter((c) => +c.newValue < +c.oldValue).map((c) => c.key));
+  }
+  override async syncRefusals(changes: object): Promise<string[]> {
+    RefusingAdapter.asked.push(changes);
+    return RefusingAdapter.refused;
+  }
+}
+
+describe("SchemaSync — syncRefusals", () => {
+  function setup(live: string, refused: string[]): SchemaSync {
+    sharedOptions = new Map([["old_users", [{ key: "capped", value: live }]]]);
+    RefusingAdapter.refused = refused;
+    RefusingAdapter.asked = [];
+    const space = createSpaceOf(() => new RefusingAdapter());
+    sharedTables.set("__atscript_control", [
+      { _id: "synced_tables", value: JSON.stringify([{ name: "old_users", isView: false }]) },
+    ]);
+    const adapter = space.get(RenamedTable).dbAdapter as RefusingAdapter;
+    adapter.setExistingColumnsForTable("old_users", oldUsersColumns());
+    sharedTables.set("old_users", []);
+    return new SchemaSync(space);
+  }
+
+  it("makes them the table's errors in the plan and the run, and issues no DDL", async () => {
+    const sync = setup("1000", ["cannot be done"]);
+    const planned = (await sync.plan([RenamedTable], { force: true })).entries[0]!;
+    expect([planned.status, planned.errors]).toEqual(["error", ["cannot be done"]]);
+    sharedDdl = [];
+    const result = await sync.run([RenamedTable], { force: true, onError: "silent" });
+    const entry = result.entries.find((e) => e.name === "app_users")!;
+    expect([entry.status, entry.errors]).toEqual(["error", ["cannot be done"]]);
+    expect(entry.pending).toBe(true);
+    expect(sharedDdl.filter((ddl) => ddl.includes("app_users"))).toEqual([]);
+    expect(RefusingAdapter.asked[0]).toMatchObject({
+      options: { changed: [{ key: "capped", oldValue: "1000", newValue: "2000" }] },
+      renamedFrom: "old_users",
+      safe: false,
+    });
+  });
+
+  it.each([
+    ["1000", false],
+    ["3000", true],
+  ])("lets the direction of an option change decide: %s → 2000", async (live, destructive) => {
+    const planned = (await setup(live, []).plan([RenamedTable], { force: true })).entries[0]!;
+    expect(planned.optionChanges[0]).toMatchObject({ destructive });
+  });
+});
+
 // ── View rename ─────────────────────────────────────────────────────────
 
 describe("SchemaSync — view rename", () => {
@@ -2054,7 +2113,7 @@ describe("table option drift detection", () => {
     // Adapter's dropTable was NOT called
     expect(adapters.every((a) => !a.dropped)).toBe(true);
     expect(warned.join("\n")).toContain(
-      'Safe mode: "users" — table-option recreate skipped, snapshot and hash withheld',
+      'Safe mode: "users" — table-option change skipped, snapshot and hash withheld',
     );
 
     // Pending: the hash is withheld, so the next run without safe — no
@@ -2078,6 +2137,140 @@ describe("table option drift detection", () => {
     const entry = plan.entries.find((e) => e.name === "users");
     expect(entry).toBeDefined();
     expect(entry!.status).toBe("in-sync");
+  });
+});
+
+/** Three live options: `comment` changes in place, `size` by a recreate, and a lower `days` loses rows. */
+class LiveOptionsAdapter extends SchemalessAdapter {
+  live!: Map<string, string>;
+  desired!: Record<string, string>;
+  applied!: string[];
+  replaced!: { now: boolean };
+
+  override getDesiredTableOptions(): TExistingTableOption[] {
+    if (this._table.tableName !== "users") return [];
+    return Object.entries(this.desired).map(([key, value]) => ({ key, value }));
+  }
+  override async getExistingTableOptions(): Promise<TExistingTableOption[]> {
+    return [...this.live].map(([key, value]) => ({ key, value }));
+  }
+  override destructiveOptionKeys(): ReadonlySet<string> {
+    return new Set(["size"]);
+  }
+  override rowLosingOptions(changed: TExistingOptionChange[]): ReadonlyMap<string, string> {
+    const lost = changed.filter((c) => c.key === "days" && +c.newValue < +c.oldValue);
+    return new Map(lost.map((c) => [c.key, `rows older than ${c.newValue} days are deleted`]));
+  }
+  override async applyTableOptions(changes: TExistingOptionChange[]): Promise<void> {
+    for (const { key, newValue } of changes) {
+      this.applied.push(key);
+      this.live.set(key, newValue);
+    }
+  }
+  override async isTableDrifted(): Promise<boolean> {
+    return this.replaced.now && this._table.tableName === "users";
+  }
+  async dropTable(): Promise<void> {
+    this.tables.delete(this._table.tableName);
+    this.collections.delete(this._table.tableName);
+    for (const [key, value] of Object.entries(this.desired)) this.live.set(key, value);
+  }
+}
+type TExistingOptionChange = {
+  key: string;
+  oldValue: string;
+  newValue: string;
+  destructive: boolean;
+};
+
+describe("table options in safe mode", () => {
+  async function synced(desired: Record<string, string>) {
+    const live = new Map([
+      ["comment", "a"],
+      ["size", "1"],
+      ["days", "30"],
+    ]);
+    const shared = {
+      tables: new Map<string, Array<Record<string, unknown>>>(),
+      collections: new Set<string>(),
+      live,
+      desired: Object.fromEntries(live),
+      applied: [] as string[],
+      replaced: { now: false },
+    };
+    const space = new DbSpace(() => Object.assign(new LiveOptionsAdapter(), shared));
+    const { logger, lines } = captureLogger("warn");
+    const sync = new SchemaSync(space, logger);
+    await sync.run([UsersTable]);
+    expect((await sync.run([UsersTable])).status).toBe("up-to-date");
+    // The model changes (the options are part of the hash)
+    Object.assign(shared.desired, desired);
+    const users = (entries: SyncEntry[]) => entries.find((e) => e.name === "users")!;
+    const run = async (safe: boolean) => {
+      const plan = await sync.plan([UsersTable], { safe });
+      const result = await sync.run([UsersTable], { safe });
+      return { result, planned: users(plan.entries), entry: users(result.entries) };
+    };
+    return { ...shared, lines, run, sync, users };
+  }
+
+  it("applies a change made in place, and has nothing to do after it", async () => {
+    const { live, run, sync } = await synced({ comment: "b" });
+    const { planned, entry } = await run(true);
+    expect(live.get("comment")).toBe("b");
+    for (const e of [planned, entry]) {
+      expect(e.status).toBe("alter");
+      expect(e.skipped).toEqual([]);
+      expect(e.optionChanges).toMatchObject([{ key: "comment", newValue: "b" }]);
+    }
+    expect((await sync.run([UsersTable])).status).toBe("up-to-date");
+  });
+
+  it("applies it next to one that recreates the table, which stays pending", async () => {
+    const { live, run } = await synced({ comment: "b", size: "2" });
+    const { planned, entry } = await run(true);
+    expect(Object.fromEntries(live)).toMatchObject({ comment: "b", size: "1" });
+    expect([planned.skipped, entry.skipped]).toEqual([["table-options"], ["table-options"]]);
+    const after = await run(false);
+    expect(after.entry.recreated).toBe(true);
+    expect(live.get("size")).toBe("2");
+  });
+
+  it("leaves out a change that loses rows, and says so; without safe it is made in place", async () => {
+    const { live, applied, run, lines, sync } = await synced({ days: "7" });
+    const lost = "30 → 7 — rows older than 7 days are deleted";
+    const { planned, entry } = await run(true);
+    expect(live.get("days")).toBe("30");
+    for (const e of [planned, entry]) {
+      expect([e.skipped, e.pending, e.destructive]).toEqual([["table-options"], true, false]);
+    }
+    expect(planned.print("plan").join("\n")).toContain(`! option days: ${lost} — skipped (safe`);
+    expect(entry.print("result").join("\n")).toContain(`! option days: ${lost} — skipped (safe`);
+
+    lines.length = 0;
+    const plain = await run(false);
+    expect(live.get("days")).toBe("7");
+    expect(applied).toEqual(["days"]);
+    for (const e of [plain.planned, plain.entry]) {
+      expect([e.recreated, e.skipped, e.destructive]).toEqual([false, [], true]);
+    }
+    expect(plain.planned.print("plan").join("\n")).toContain(`! option days: ${lost}`);
+    // the plan and the run each warn
+    expect(lines.filter((l) => l.includes("rows older than 7 days are deleted"))).toHaveLength(2);
+    expect((await sync.run([UsersTable])).status).toBe("up-to-date");
+  });
+
+  it("looks at a table that is not the model's although the hash matches", async () => {
+    const { live, replaced, run, sync } = await synced({});
+    live.set("size", "0");
+    expect((await sync.run([UsersTable])).status).toBe("up-to-date");
+    replaced.now = true;
+    const { result, planned, entry } = await run(false);
+    expect(result.status).toBe("synced");
+    expect((await sync.plan([UsersTable])).status).toBe("changes-needed");
+    expect([planned.recreated, entry.recreated]).toEqual([true, true]);
+    replaced.now = false;
+    expect((await sync.run([UsersTable])).status).toBe("up-to-date");
   });
 });
 
@@ -2278,6 +2471,19 @@ describe("Snapshot-based diffing (Path B)", () => {
     expect(entry!.status).toBe("in-sync");
   });
 
+  it("a table that was dropped since its snapshot is created, in the plan and the run", async () => {
+    const { space } = createSnapshotSpace();
+    const sync = new SchemaSync(space);
+    await sync.run([UsersTable], { force: true });
+    await (space.get(UsersTable).dbAdapter as SnapshotMockAdapter).dropTable();
+    const plan = await sync.plan([UsersTable], { force: true });
+    const result = await sync.run([UsersTable], { force: true });
+    for (const { entries } of [plan, result]) {
+      expect(entries.find((e) => e.name === "users")!.status).toBe("create");
+    }
+    expect((await sync.run([UsersTable], { force: true })).entries[0].status).toBe("in-sync");
+  });
+
   it("detects column add via snapshot diff", async () => {
     const { space, tables: snapshotTables } = createSnapshotSpace();
     const sync = new SchemaSync(space);
@@ -2339,6 +2545,56 @@ describe("Snapshot-based diffing (Path B)", () => {
 
     const adapter = space.get(UsersTable).dbAdapter as SnapshotMockAdapter;
     expect(adapter.columnsDropped).toContain("legacy_field");
+  });
+
+  it("safe mode leaves a removed column pending: reported in plan and run, the next plain run drops it", async () => {
+    const { space, tables: snapshotTables } = createSnapshotSpace();
+    const sync = new SchemaSync(space);
+
+    // First sync
+    await sync.run([UsersTable], { force: true });
+
+    // Add an extra field to stored snapshot — simulates a column that was removed from schema
+    const controlRows = snapshotTables.get("__atscript_control")!;
+    const snapshotRow = controlRows.find((r) => r._id === "table_snapshot:users")!;
+    const snapshot = JSON.parse(snapshotRow.value as string);
+    snapshot.fields.push({
+      physicalName: "legacy_field",
+      designType: "string",
+      optional: true,
+      isPrimaryKey: false,
+      storage: "column",
+    });
+    snapshotRow.value = JSON.stringify(snapshot);
+    const hashRow = controlRows.find((r) => r._id === "schema_version");
+    if (hashRow) {
+      hashRow.value = "stale_hash";
+    }
+
+    const adapter = space.get(UsersTable).dbAdapter as SnapshotMockAdapter;
+    const { logger, lines } = captureLogger("warn");
+    const plan = await sync.plan([UsersTable], { safe: true });
+    const safe = await sync.run([UsersTable], { safe: true, logger });
+    for (const [mode, { entries }] of [
+      ["plan", plan],
+      ["result", safe],
+    ] as const) {
+      const entry = entries.find((e) => e.name === "users")!;
+      expect([entry.status, entry.skipped, entry.destructive]).toEqual([
+        "alter",
+        ["drop-columns"],
+        false,
+      ]);
+      expect(entry.print(mode).join("\n")).toContain("! legacy_field — drop — skipped (safe mode)");
+    }
+    expect(lines.join("\n")).toContain("column drop skipped, snapshot and hash withheld");
+    expect(adapter.columnsDropped).toEqual([]);
+
+    const result = await sync.run([UsersTable]);
+    expect(result.entries.find((e) => e.name === "users")!.columnsDropped).toEqual([
+      "legacy_field",
+    ]);
+    expect((await sync.run([UsersTable])).status).toBe("up-to-date");
   });
 
   it("detects column rename via snapshot diff", async () => {

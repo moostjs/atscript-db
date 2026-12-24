@@ -48,6 +48,8 @@ export type TSyncSkippedWork =
   | "recreate"
   | "table-options"
   | "nullable-defaults"
+  /** The columns of fields the model no longer has ({@link SyncEntry.columnsToDrop}). */
+  | "drop-columns"
   /** A derived column's drop + add (kind / expression / type change). */
   | "derived"
   /**
@@ -101,6 +103,11 @@ export function derivedChangeLabel(change: TSyncDerivedChange): string {
     return change.derived ? "regular → derived" : "derived → regular";
   }
   return change.reason === "expression" ? "expression changed" : "type changed";
+}
+
+/** Whether safe mode leaves a table-option change out: it recreates the table, or rows are lost by it. */
+export function isSkippedBySafeMode(change: TTableOptionDiff["changed"][number]): boolean {
+  return change.destructive || change.losesRows !== undefined;
 }
 
 export interface TSyncEntryInit {
@@ -322,7 +329,7 @@ export class SyncEntry {
       return this.viewType !== "V" && this.viewType !== "E";
     }
     return (
-      this.columnsToDrop.length > 0 ||
+      (this.columnsToDrop.length > 0 && !this.skipped.includes("drop-columns")) ||
       this.typeChanges.some((tc) => !isPendingTypeChange(tc, this.skipped)) ||
       this.recreated ||
       // A primary-key rebuild recreates the table on SQLite and rewrites the
@@ -332,7 +339,7 @@ export class SyncEntry {
       // expression / type change only recomputes.
       (this.derivedChanges.some((dc) => dc.reason === "kind") &&
         !this.skipped.includes("derived")) ||
-      (this.optionChanges.some((c) => c.destructive) && !this.skipped.includes("table-options"))
+      (this.optionChanges.some(isSkippedBySafeMode) && !this.skipped.includes("table-options"))
     );
   }
 
@@ -421,6 +428,16 @@ export class SyncEntry {
     });
   }
 
+  /** `- col — drop`, or `! col — drop — skipped (safe mode)` when pending. */
+  private printColumnsToDrop(c: TSyncColors): string[] {
+    const skipped = this.skipped.includes("drop-columns");
+    return this.columnsToDrop.map((col) =>
+      skipped
+        ? `      ${c.yellow(`! ${col} — drop — skipped (safe mode)`)}`
+        : `      ${c.red(`- ${col} — drop`)}`,
+    );
+  }
+
   /** `~ addr → addr__street, addr__zip — copy JSON values` / `~ extra — text values as JSON`. */
   private printJsonMigration(c: TSyncColors, mode: "plan" | "result"): string[] {
     const copy = mode === "plan" ? "copy JSON values" : "JSON values copied";
@@ -450,19 +467,21 @@ export class SyncEntry {
   /**
    * Plan: `~ option k: a → b`, or `! option k: a → b — requires recreation`
    * for a destructive change. Result: `~ option k: a → b` for an applied
-   * change. Both: `! option k: a → b — skipped (safe mode)` when pending.
+   * change. Both: `! option k: a → b — skipped (safe mode)` when pending. A
+   * change that loses rows says so in all of them (`losesRows`).
    */
   private printOptionChanges(c: TSyncColors, mode: "plan" | "result"): string[] {
     const skipped = this.skipped.includes("table-options");
     return this.optionChanges.map((oc) => {
-      if (oc.destructive && skipped) {
-        return `      ${c.red("!")} ${c.cyan(`option ${oc.key}`)}: ${oc.oldValue} → ${oc.newValue} — skipped (safe mode)`;
+      const lost = oc.losesRows ? ` — ${oc.losesRows}` : "";
+      if (skipped && isSkippedBySafeMode(oc)) {
+        return `      ${c.red("!")} ${c.cyan(`option ${oc.key}`)}: ${oc.oldValue} → ${oc.newValue}${lost} — skipped (safe mode)`;
       }
       if (mode === "result") {
-        return `      ${c.cyan(`~ option ${oc.key}: ${oc.oldValue} → ${oc.newValue}`)}`;
+        return `      ${c.cyan(`~ option ${oc.key}: ${oc.oldValue} → ${oc.newValue}${lost}`)}`;
       }
-      const tag = oc.destructive ? c.red("!") : c.yellow("~");
-      const action = oc.destructive ? " — requires recreation" : "";
+      const tag = isSkippedBySafeMode(oc) ? c.red("!") : c.yellow("~");
+      const action = (oc.destructive ? " — requires recreation" : "") + lost;
       return `      ${tag} ${c.cyan(`option ${oc.key}`)}: ${oc.oldValue} → ${oc.newValue}${action}`;
     });
   }
@@ -565,7 +584,7 @@ export class SyncEntry {
         ...this.printNullableDefaults(c),
         ...this.printDerivedChanges(c, "plan"),
         ...this.printPkChange(c, "plan"),
-        ...this.columnsToDrop.map((col) => `      ${c.red(`- ${col} — drop`)}`),
+        ...this.printColumnsToDrop(c),
         ...this.printOptionChanges(c, "plan"),
         ...this.printForeignKeys(c, "plan"),
         ...this.printIndexChanges(c, "plan"),
@@ -639,6 +658,7 @@ export class SyncEntry {
         ...this.printNullableDefaults(c),
         ...this.printDerivedChanges(c, "result"),
         ...this.columnsDropped.map((col) => `      ${c.red(`- ${col} — dropped`)}`),
+        ...(this.skipped.includes("drop-columns") ? this.printColumnsToDrop(c) : []),
         ...this.printOptionChanges(c, "result"),
         ...this.printForeignKeys(c, "result"),
         ...this.printIndexChanges(c, "result"),

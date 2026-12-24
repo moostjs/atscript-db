@@ -19,7 +19,14 @@ Computes the SUM of a numeric source column:
 totalAmount: number
 ```
 
-The field argument is the **source column name** from the entry table. The annotated field must be `number` or `decimal`.
+The field argument is the **source column name** from the entry table; a name the table does not declare is a compile error. To aggregate a field of a [joined table](./aggregation-views#multi-table-aggregation-views), declare the view field with that field's type:
+
+```atscript
+@db.agg.sum "amount"
+refunded?: Refund.amount   // SUM(refunds.amount)
+```
+
+The annotated field must be `number` or `decimal`.
 
 ### `@db.agg.avg`
 

@@ -42,6 +42,7 @@ import type {
   TValueFormatterPair,
   TDbObjectKind,
   TEnsureTableOptions,
+  TSyncChanges,
   TPrimaryKeyChange,
   TSyncIndexesOptions,
   TIndexChange,
@@ -2072,10 +2073,38 @@ export abstract class BaseDbAdapter {
   applyTableOptions?(changes: TTableOptionDiff["changed"]): Promise<void>;
 
   /**
-   * Returns the set of option keys where a value change requires table recreation.
+   * Returns the set of option keys where a value change requires table recreation —
+   * for an option whose direction of change decides, read it from `changed`.
    * Default: empty (all changes are non-destructive).
    */
-  destructiveOptionKeys?(): ReadonlySet<string>;
+  destructiveOptionKeys?(changed: TTableOptionDiff["changed"]): ReadonlySet<string>;
+
+  /**
+   * The changes among `changed` after which the database deletes rows by
+   * itself, each with a sentence saying which (a shorter expiry: "rows older
+   * than 30 days are deleted"). Schema sync warns with it in the plan and the
+   * run, and safe mode leaves the change out. Independent of
+   * {@link destructiveOptionKeys}: such a change is still made in place.
+   * Default: none.
+   */
+  rowLosingOptions?(changed: TTableOptionDiff["changed"]): ReadonlyMap<string, string>;
+
+  /**
+   * Why the changes schema sync found cannot be made to this table, one text
+   * each: `plan()` and `run()` report them as the table's errors and issue no
+   * DDL for it. Called for every table that exists. Default: none.
+   */
+  syncRefusals?(changes: TSyncChanges): Promise<string[]>;
+
+  /**
+   * Whether the stored table is no longer what was synced: nothing, or
+   * something else, stands under its name, or one of its options differs.
+   * Schema sync asks on every run, and does not take the table for up to date
+   * then although the stored schema hash matches. For a kind of table that the
+   * database replaces by an ordinary one when a write comes before the table
+   * is created. Default: not asked.
+   */
+  isTableDrifted?(): Promise<boolean>;
 
   /**
    * Checks whether the table/collection already exists in the database.

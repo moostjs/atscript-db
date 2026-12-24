@@ -3,8 +3,8 @@ import { isAnnotationSpec, type AnnotationSpec, type TAnnotationsTree } from "@a
 
 import { annotations } from "../../plugin/annotations";
 
-// Every prop-level @db.mongo.* annotation is structural (Atlas Search field
-// mappings) and must not be inherited by fields referencing the annotated
+// Every prop-level @db.mongo.* annotation but the time mark is structural (Atlas
+// Search field mappings, a series key) and must not be inherited by fields referencing the annotated
 // field — a new spec that forgets passedWhenReferred: false silently
 // reintroduces the ref-inheritance leak for this adapter.
 describe("mongo annotation tree ref scoping", () => {
@@ -20,13 +20,14 @@ describe("mongo annotation tree ref scoping", () => {
     return specs;
   }
 
-  it("declares every prop-level annotation with passedWhenReferred: false", () => {
+  it("declares every prop-level annotation but the time mark with passedWhenReferred: false", () => {
     const missing = collectPropSpecs(annotations, "mongo")
       .filter(
         ([, spec]) =>
           spec.config.nodeType?.includes("prop") && spec.config.passedWhenReferred !== false,
       )
       .map(([path]) => path);
-    expect(missing).toEqual([]);
+    // (the time of a time series travels with the type: `at: Reading.at`)
+    expect(missing).toEqual(["mongo.timeseries.time"]);
   });
 });

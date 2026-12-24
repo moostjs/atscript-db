@@ -3,7 +3,7 @@ import { httpKind, type HttpError } from "@moostjs/event-http";
 import { tryGetCurrent, type EventContext } from "@wooksjs/event-core";
 import { defineInterceptor, Intercept, TInterceptorPriority } from "moost";
 
-import { errorEnvelope, validatorErrorToHttp } from "./http-errors";
+import { errorEnvelope, MOOST_DB_MESSAGES, validatorErrorToHttp } from "./http-errors";
 import { logServerFault } from "./server-fault";
 
 export { badRequest, errorEnvelope } from "./http-errors";
@@ -55,6 +55,7 @@ const ENTRY_CODE_FALLBACK: ReadonlySet<string> = new Set([
   // A field-level 400 like a validation error: each entry
   // names its field (`path`, `params.field`) and the write (`params.write`)
   "FIELD_NOT_WRITABLE",
+  "INSERT_ONLY",
 ]);
 
 /**
@@ -81,7 +82,15 @@ export function dbErrorToHttp(error: DbError): HttpError {
   if (error.code === "INVALID_QUERY" && first?.code === "ISOLATION_MISMATCH") {
     return errorEnvelope(500, error.message, errors, first.code, first.params);
   }
-  return errorEnvelope(dbErrorCodeToStatus[error.code] ?? 400, error.message, errors, error.code);
+  // What is stored in the table's place, and under which name, is for the log.
+  if (error.code === "SCHEMA_MISMATCH") {
+    const message = MOOST_DB_MESSAGES.SCHEMA_MISMATCH;
+    return errorEnvelope(500, message, [{ path: "", message, code: error.code }], error.code);
+  }
+  // The message of an `INSERT_ONLY` error also names the call to make instead,
+  // which HTTP does not offer; its entry does not.
+  const message = error.code === "INSERT_ONLY" && first ? first.message : error.message;
+  return errorEnvelope(dbErrorCodeToStatus[error.code] ?? 400, message, errors, error.code);
 }
 
 function transformValidationError(error: unknown, reply: (response: unknown) => void) {

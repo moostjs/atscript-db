@@ -1058,6 +1058,12 @@ export interface TDbFieldMeta {
    */
   viewSourceField?: TDbFieldMeta;
   /**
+   * The time field of a `@db.mongo.timeseries` table. MongoDB stores it as a
+   * date; the value is epoch milliseconds everywhere else. Set on the table's
+   * field only — of a view column, read {@link viewSourceField}.
+   */
+  timeSeriesTime?: true;
+  /**
    * `@db.encrypted` — the value is AES-256-GCM encrypted by the core layer
    * before reaching the adapter. Adapters must map the column to an unbounded
    * text type and veto filtering/sorting (`canFilterField`/`canSortField`).
@@ -1350,7 +1356,27 @@ export interface TTableOptionDiff {
     newValue: string;
     /** Whether applying this change requires dropping and recreating the table. */
     destructive: boolean;
+    /**
+     * The rows the database deletes by itself once the change is made (a
+     * shorter expiry), as a sentence. Schema sync warns with it, and safe mode
+     * leaves the change out.
+     */
+    losesRows?: string;
   }>;
+}
+
+/** What schema sync is about to change on a table that exists (`BaseDbAdapter.syncRefusals`). */
+export interface TSyncChanges {
+  /** The column changes; absent when the adapter's columns are not compared. */
+  diff?: TColumnDiff;
+  /** The table-option changes, `destructive` ones marked. */
+  options?: TTableOptionDiff | null;
+  /** The table's current name when this sync renames it. */
+  renamedFrom?: string;
+  /** `@db.sync.method` of the table. */
+  syncMethod?: "drop" | "recreate";
+  /** Safe mode: removed columns stay. */
+  safe: boolean;
 }
 
 // ── Metadata Overrides ───────────────────────────────────────────────────

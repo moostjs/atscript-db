@@ -93,11 +93,39 @@ Capped collections:
 | ------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `@db.mongo.capped` | `size: number, max?: number` | Creates a capped collection at `ensureTable()`. `size` = bytes. Resize = destructive option change → `@db.sync.method 'recreate'` (keeps docs) or `'drop'`. Recreate: temp collection with new options ← `$merge` → atomic `renameCollection(dropTarget)`; failure = original untouched, temp dropped. |
 
+## Time series
+
+MongoDB 7.0+. Rows written once, read by key and time.
+
+```atscript
+@db.table 'readings'
+@db.mongo.timeseries 'minute'
+@db.mongo.timeseries.expireAfter 90, 'day'
+export interface Reading {
+    at: mongo.timeseries.time
+    @db.mongo.timeseries.key
+    sensorId: number.int
+    value: number
+}
+```
+
+- **Allowed:** `insertOne`, `insertMany` (no transaction, not atomic), every read, `deleteMany(filter)`. **Everything else → `DbError("INSERT_ONLY")`** (400) on EVERY adapter: update / replace / bulk / `touchMany`, `deleteOne`, inserts with `onConflict: "ignore"` / `returning` / `check`, nested writes of its rows, any write in `withTransaction`. `deleteMany` with `limit` → `INVALID_QUERY`.
+- Rows come without `_id`: rows of one series can be inserted into another as read; rows of an ordinary table must be mapped to the series' fields.
+- **No primary key:** no `@meta.id` / `@db.mongo.collection`, unique / fulltext / geo / vector / search index, version column, cascading `@db.rel.onDelete` (compile errors). No tie-break in paging: sort by fields that are unique together.
+- **Time = epoch ms** everywhere in the API (whole, within ±8.64e15, else `INVALID_QUERY`). `sum` / `avg` of it → `INVALID_QUERY`.
+- **Key:** what you read by, with many rows each. A per-row-unique key makes the collection many times larger (compile warning).
+- **HTTP:** `/meta` `crud` has `insert` only; PATCH / PUT / DELETE → 400 `INSERT_ONLY`. An overridden `checkWrite` makes inserts fail: check `ctx.rows` in `guardWrite` (runs OUTSIDE a transaction for a series — its own writes stay if the insert fails) and answer `false` from `usesCheckWrite()` when `this.table.timeSeries`.
+- **Creation:** by schema sync, else by the first write of the process. An ordinary collection, or a series over another time / key, under the name → reads and writes throw `DbError("SCHEMA_MISMATCH")` (`run schema sync`; HTTP 500, neutral text); a missing one reads as empty. A process checks only until it has found the series: stop it before dropping the collection by hand. Sync checks this even when the hash matches.
+- **Sync:** `expireAfter` and a coarser step in place; a finer step, another time / key, an ordinary table becoming a series, renamed / removed / defaulted fields → error unless `@db.sync.method` (`'recreate'` copies the rows via `<name>__recreate`; STOP every process using the table first — acknowledged rows can be lost, reads find an empty table). Interrupted: run sync again with the SAME model (an older one does not undo the changes in the rows); it finishes when only `<name>__recreate` is left (listed in the plan; an expiry is then set with a warning, not in safe mode). Both exist → error in plan and run saying whether the table has every row of the copy (drop `<name>__recreate`, rerun) or not (written meanwhile, or deleted / expired since: copy by hand those that still belong there first). `<name>` an ordinary collection made by a writer → move its rows, drop IT, rerun, insert them. Renaming a series → always an error; so is a time / key field (or a required field of an object key) that some stored row lacks, also when an earlier sync added it — declare `@db.column.renamed` in the sync that adds it, if it is the old one (top-level fields only). A shorter or new `expireAfter` deletes old rows within a minute: warned in plan and run, skipped in safe mode. A new field should be optional: old rows never get a value.
+- **Closing a day** (live table → series), only when nothing writes to that day any more (a later row is deleted uncopied). Two jobs, each may stop, repeat and overlap. Series rows and `closed_days { day (@meta.id), run }` carry a `run` id. CLOSE: day in `closed_days` → done; insert the mapped live rows under a NEW `run`, sorted by the key, about 5,000 per batch; compare counts and totals of that `run` with the live table, throw on a difference; `closed.insertOne({ day, run }, { onConflict: "ignore" })`. REMOVE (separate job, closed days only): `days.deleteMany({ day, run: { $ne: mark.run } })`, then `pages.deleteMany({ day })`. NEVER delete-and-rewrite a day in the closing run: a late run would destroy a closed day. READ: marks → closed days from the series with `run: { $in: marks' runs }`, other days live, then read the marks again and start over if one was added.
+- Store calendar days as UTC midnight and bucket them in UTC; when every row sits on midnight UTC, group by the time field itself (faster).
+
 ## Primitives
 
-| Primitive        | Constraint                               |
-| ---------------- | ---------------------------------------- |
-| `mongo.objectId` | `string` matching `/^[a-fA-F0-9]{24}$/`. |
+| Primitive               | Constraint                                                                                      |
+| ----------------------- | ----------------------------------------------------------------------------------------------- |
+| `mongo.objectId`        | `string` matching `/^[a-fA-F0-9]{24}$/`.                                                        |
+| `mongo.timeseries.time` | `number.timestamp` marked as the time of a time series; epoch ms in the API, a date in storage. |
 
 The Mongo plugin provides only `mongo.objectId`. Vector fields use the core `db.vector` primitive (from `dbPlugin()`), not a Mongo-specific one.
 
@@ -202,4 +230,4 @@ First-row joins + computed columns: a first-row join always uses the pipeline `$
 - **Physical path = `documentPath` everywhere:** `fd.physicalName`, index fields, filters, patches, `$inc` / `$mul` for `profile.bio` under `@db.column 'prof'` → `prof.bio`.
 - Referential actions (`@db.rel.onDelete 'cascade'` etc.) are application-level; concurrent writes can race.
 - Managed full-text `text` indexes are mutually exclusive per collection — use Atlas Search for multi-index scenarios.
-- `ensureTable()` is a no-op unless `@db.mongo.capped` is set (then `createCollection` with capped options).
+- `ensureTable()` creates the collection with its options (`@db.mongo.capped`, `@db.mongo.timeseries`).

@@ -34,6 +34,14 @@ import {
 } from "./mongo-types";
 import { hasAncestorIn, isArrayPath, joinPath } from "./path-utils";
 import { buildViewPipeline } from "./mongo-view-pipeline";
+import {
+  isLiveSeries,
+  liveSeriesOptions,
+  rowsCollection,
+  dropSeriesCopy,
+  recreateSeries,
+  type TSeriesHost,
+} from "./timeseries";
 
 // ── Host interface ───────────────────────────────────────────────────────────
 
@@ -77,6 +85,7 @@ export interface TMongoSchemaSyncHost {
   ensureCollectionExists(): Promise<void>;
   collectionCreateOptions(): Record<string, unknown>;
   clearCollectionCache(): void;
+  readonly seriesHost: TSeriesHost;
 }
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -116,7 +125,9 @@ interface TRemoteMongoSearchIndex {
 // ── Table existence ──────────────────────────────────────────────────────────
 
 export async function tableExistsImpl(host: TMongoSchemaSyncHost): Promise<boolean> {
-  return host.collectionExists();
+  const { series, db, tableName } = host.seriesHost;
+  // (schema sync finishes a recreate that stopped: no table to create)
+  return series ? (await rowsCollection(db, tableName)) !== undefined : host.collectionExists();
 }
 
 // ── Table options ────────────────────────────────────────────────────────────
@@ -142,6 +153,9 @@ export async function getExistingTableOptionsImpl(
   host: TMongoSchemaSyncHost,
   tableName?: string,
 ): Promise<TExistingTableOption[]> {
+  if (host.seriesHost.series) {
+    return liveSeriesOptions(host.db, tableName ?? host._table.tableName);
+  }
   const cols = await host.db
     .listCollections({ name: tableName ?? host._table.tableName }, { nameOnly: false })
     .toArray();
@@ -194,6 +208,8 @@ export async function countKeyViolationsImpl(
   fields: readonly string[],
   tableName?: string,
 ): Promise<number> {
+  // (a table that gives up its key asks nothing of the rows)
+  if (fields.length === 0) return 0;
   const key = Object.fromEntries(fields.map((f, i) => [`k${i}`, `$${f}`]));
   const [result] = await host.db
     .collection(tableName ?? host.resolveTableName(false))
@@ -250,6 +266,7 @@ async function ensureView(host: TMongoSchemaSyncHost, view: AtscriptDbView): Pro
 // ── Drop / rename / recreate ─────────────────────────────────────────────────
 
 export async function dropTableImpl(host: TMongoSchemaSyncHost): Promise<void> {
+  await dropSeriesCopy(host.db, host._table.tableName);
   host._log("drop", host._table.tableName);
   await host.collection.drop();
   host.clearCollectionCache();
@@ -272,6 +289,7 @@ export async function dropTableByNameImpl(
   tableName: string,
 ): Promise<void> {
   host._log("dropByName", tableName);
+  await dropSeriesCopy(host.db, tableName);
   try {
     await host.db.collection(tableName).drop();
   } catch {
@@ -280,6 +298,10 @@ export async function dropTableByNameImpl(
 }
 
 export async function recreateTableImpl(host: TMongoSchemaSyncHost): Promise<void> {
+  if (host.seriesHost.series) {
+    await recreateSeries(host.seriesHost);
+    return;
+  }
   const tableName = host._table.tableName;
   host._log("recreateTable", tableName);
   const tempName = `${tableName}__tmp_${Date.now()}`;
@@ -325,7 +347,7 @@ export async function syncColumnsImpl(
   // (with a log) anything that would cross an array — Mongo would reject it.
   const renameSpec: Record<string, string> = {};
   for (const r of diff.renamed) {
-    if (pathCrossesArray(host, r.field.path)) {
+    if (pathCrossesArray(host._table.flatMap, r.field.path)) {
       host._log(
         "syncColumns: skipping $rename for array-element field",
         r.oldName,
@@ -338,6 +360,27 @@ export async function syncColumnsImpl(
     renameSpec[r.oldName] = r.field.physicalName;
     renamed.push(r.field.physicalName);
   }
+  const backfills = diff.added
+    .map((field) => ({ field, value: resolveSyncDefault(host, field) }))
+    .filter(({ value }) => value !== undefined);
+  if ((renamed.length > 0 || backfills.length > 0) && (await isLiveSeries(host.seriesHost))) {
+    // The rows of a series are changed in a copy only. Each stage leaves a row
+    // it has nothing to do for as it is: rows may have the new names already
+    // (new code wrote them, or an earlier run stopped after the copy).
+    const orElse = (path: string, value: unknown, other: unknown) => ({
+      $cond: [{ $eq: [{ $type: `$${path}` }, "missing"] }, other, value],
+    });
+    const stages: Document[] = Object.entries(renameSpec).flatMap(([from, to]) => [
+      { $set: { [to]: orElse(from, `$${from}`, `$${to}`) } },
+      { $unset: from },
+    ]);
+    for (const { field, value } of backfills) {
+      const path = host._table.getMetadata().documentPath(field.path);
+      stages.push({ $set: { [path]: orElse(path, `$${path}`, { $literal: value }) } });
+    }
+    await recreateSeries(host.seriesHost, stages);
+    return { added: diff.added.map((f) => f.physicalName), renamed };
+  }
   if (renamed.length > 0) {
     await host.collection.updateMany({}, { $rename: renameSpec }, host._getSessionOpts());
   }
@@ -345,13 +388,10 @@ export async function syncColumnsImpl(
   // Adds — see defaultBackfill. (A derived field never appears here: it
   // stores nothing on a document adapter and schema sync leaves it out of
   // the diff — `TableMetadata.columnDescriptors`.)
-  for (const field of diff.added) {
-    const value = resolveSyncDefault(host, field);
-    if (value !== undefined) {
-      await defaultBackfill(host, field.path, value);
-    }
-    added.push(field.physicalName);
+  for (const { field, value } of backfills) {
+    await defaultBackfill(host, field.path, value);
   }
+  for (const field of diff.added) added.push(field.physicalName);
 
   return { added, renamed };
 }
@@ -406,6 +446,10 @@ export async function dropColumnsImpl(
   // stays are untouched (the parent isn't in the set), so $[] handling still applies.
   const dropped = new Set(columns);
   const minimal = columns.filter((col) => !hasAncestorIn(col, dropped));
+  if (await isLiveSeries(host.seriesHost)) {
+    await recreateSeries(host.seriesHost, [{ $unset: minimal }]);
+    return;
+  }
   const unsetSpec: Record<string, ""> = {};
   for (const col of minimal) {
     // The dropped leaf is gone from flatMap, but its array ancestors usually
@@ -471,7 +515,10 @@ function positionalSegments(
 }
 
 /** Returns true if any non-leaf segment of the path is typed as an array. */
-function pathCrossesArray(host: TMongoSchemaSyncHost, logicalPath: string): boolean {
+export function pathCrossesArray(
+  flatMap: TMongoSchemaSyncHost["_table"]["flatMap"],
+  logicalPath: string,
+): boolean {
   const segments = logicalPath.split(".");
   if (segments.length < 2) {
     return false;
@@ -479,7 +526,7 @@ function pathCrossesArray(host: TMongoSchemaSyncHost, logicalPath: string): bool
   let prefix = "";
   for (let i = 0; i < segments.length - 1; i++) {
     prefix = joinPath(prefix, segments[i]!);
-    if (isArrayPath(host._table.flatMap, prefix)) {
+    if (isArrayPath(flatMap, prefix)) {
       return true;
     }
   }

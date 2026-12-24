@@ -1,4 +1,4 @@
-import { compareExact, deletePath } from "@atscript/db";
+import { compareExact, deletePath, isPlainObject } from "@atscript/db";
 import type { NullsPlacement } from "@uniqu/core";
 
 import { cloneValue } from "./memory-clone";
@@ -109,7 +109,7 @@ function setSegments(target: Record<string, unknown>, segments: string[], value:
   current[segments[segments.length - 1]!] = value;
 }
 
-/** Dot-path deleter used by exclusion projection — the core's `deletePath`. */
+/** Dot-path deleter over plain objects — the core's `deletePath`. */
 export { deletePath };
 
 /**
@@ -312,7 +312,8 @@ export interface ProjectRowOptions {
  * - INCLUSION form (first entry is `1`) → a new object with only the selected
  *   paths PLUS `opts.pkFields`. Absent fields are omitted; a present-`null`
  *   (value === null) is kept.
- * - EXCLUSION form (first entry is `0`) → a clone with those paths removed. This
+ * - EXCLUSION form (first entry is `0`) → a clone with those paths removed, in
+ *   every object of an array on the path. This
  *   branch ALWAYS clones (it must own a copy to drop paths without mutating the
  *   input), so `clone: false` is a no-op here.
  *
@@ -328,6 +329,20 @@ export function projectRow(
   opts?: ProjectRowOptions,
 ): Record<string, unknown> {
   return compileProjection(projection, opts)(row);
+}
+
+/**
+ * Removes the field at `segments` — from every object of an array on the way,
+ * as an exclusion does on MongoDB. Any other value has no such field.
+ */
+function dropField(value: unknown, segments: readonly string[], at = 0): void {
+  if (Array.isArray(value)) {
+    for (const item of value) dropField(item, segments, at);
+  } else if (isPlainObject(value)) {
+    const key = segments[at]!;
+    if (at === segments.length - 1) delete value[key];
+    else dropField(value[key], segments, at + 1);
+  }
 }
 
 /**
@@ -375,7 +390,7 @@ export function compileProjection(
   return (row) => {
     const out = cloneValue(row);
     for (const segments of dropped) {
-      deletePath(out, segments);
+      dropField(out, segments);
     }
     return out;
   };

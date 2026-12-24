@@ -39,14 +39,18 @@ import {
   type TSyncColumnResult,
   type TDbCollation,
   type TExistingTableOption,
+  type TSyncChanges,
+  type TTableOptionDiff,
   type TMetadataOverrides,
   type TableMetadata,
   type TDbFieldMeta,
   type TDbIndexField,
   type TFieldOps,
   computeInsights,
+  holdsSeriesTime,
   defaultFulltextIndex,
   containsRelationFilter,
+  forEachResolvedRelation,
   resolveDesignType,
   exactKindOf,
   jsonValueAncestor,
@@ -71,7 +75,7 @@ import type {
 import { ObjectId } from "mongodb";
 import type { AggregateFn, BucketUnit } from "@uniqu/core";
 import type { TViewCapability } from "@atscript/db";
-import { dedupeProjection } from "./projection-dedupe";
+import { readProjection } from "./projection-dedupe";
 import { withSafeNames } from "./mongo-agg-names";
 import { exactLiteral, exactToStorage, isBsonNumber } from "./mongo-exact";
 import { hasNullsPlacement, sortStages } from "./mongo-sort";
@@ -143,11 +147,27 @@ import {
   getExistingTableOptionsImpl,
   getObjectKindImpl,
   hasRowsImpl,
+  pathCrossesArray,
   countKeyViolationsImpl,
   DESTRUCTIVE_OPTION_KEYS,
 } from "./mongo-schema-sync";
 import { validateMongoIdPlugin } from "./validate-plugins";
 import { transactionSupport } from "./mongo-transaction-support";
+import {
+  applySeriesOptions,
+  desiredSeriesOptions,
+  ensureSeriesCollection,
+  isSeriesDrifted,
+  needsNewSeries,
+  rowLosingSeriesOptions,
+  seriesCreateOptions,
+  seriesExists,
+  seriesOptionsOf,
+  seriesSyncRefusals,
+  seriesTimeFormat,
+  type TSeriesHost,
+  type TSeriesOptions,
+} from "./timeseries";
 
 // Public mongo-types surface. `mongoIndexKey`/`INDEX_PREFIX` let raw-`mongodb`-driver
 // consumers resolve the physical index name schema-sync provisions
@@ -281,6 +301,13 @@ export class MongoAdapter extends BaseDbAdapter {
   /** Capped collection options from @db.mongo.capped. */
   protected _cappedOptions?: { size: number; max?: number };
 
+  /** The time series this collection is (`@db.mongo.timeseries`), by document field. */
+  protected _series?: TSeriesOptions;
+  /** Set once this process has found the series on the server, or created it. */
+  private _seriesSeen = false;
+  /** The first writes of this process share one creation ({@link _seriesReady}). */
+  private _seriesCreation?: Promise<void>;
+
   /** Whether the schema explicitly defines _id (via @db.mongo.collection or manual _id field). */
   protected _hasExplicitId = false;
 
@@ -339,7 +366,7 @@ export class MongoAdapter extends BaseDbAdapter {
    * Transaction support is read from the server, not the connection mode: a
    * `directConnection=true` client to a replica-set primary runs real
    * transactions; a standalone `mongod` (or an adapter without a client)
-   * runs `fn` without one.
+   * runs `fn` without one, inside a pass-through scope (`inTransactionScope()`).
    *
    * `opts.isolation`: a MongoDB transaction reads one
    * snapshot, which satisfies `'read committed'` and `'repeatable read'`;
@@ -361,7 +388,7 @@ export class MongoAdapter extends BaseDbAdapter {
           `Isolation '${isolation}' needs a MongoDB transaction — ${reason}`,
         );
       }
-      return fn();
+      return this._runInTransactionContext(undefined, fn);
     };
     if (!this._client) {
       return passThrough("the adapter was created without a MongoClient");
@@ -430,6 +457,7 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   override async aggregate(query: DbQuery): Promise<Array<Record<string, unknown>>> {
+    await this.beforeRead(query.filter);
     const { query: safe, restore } = withSafeNames(query);
     const rows = await this._aggregate(safe);
     restore?.(rows);
@@ -670,6 +698,10 @@ export class MongoAdapter extends BaseDbAdapter {
    * (`mongo-exact.ts`), at any depth of plain nested objects — reads
    * need no decoding (the core turns either into its text).
    *
+   * Stores the time of a `@db.mongo.timeseries` table as a date
+   * (`timeseries.ts`), and reads it back as epoch milliseconds — through a
+   * view column over it too.
+   *
    * Never a leaf inside a JSON value (an array, a `@db.json` field) or an
    * encrypted one: that value is stored as written, so a filter on the leaf
    * compares what is stored.
@@ -681,6 +713,9 @@ export class MongoAdapter extends BaseDbAdapter {
     const kind = exactKindOf(field.designType);
     if (kind) {
       return exactToStorage(kind, field.path);
+    }
+    if (holdsSeriesTime(field)) {
+      return seriesTimeFormat(field.path);
     }
     if (field.isGeoPoint) {
       return {
@@ -1188,7 +1223,8 @@ export class MongoAdapter extends BaseDbAdapter {
     const effectiveUnique = uniqueFields.filter(
       (f) => meta.primaryKeys.length <= 1 || !meta.primaryKeys.includes(f),
     );
-    effectiveUnique.push("_id");
+    // No index serves the `_id` of a time series: it names no row there.
+    if (!meta.timeSeries) effectiveUnique.push("_id");
     return {
       injectFields: [
         {
@@ -1211,6 +1247,13 @@ export class MongoAdapter extends BaseDbAdapter {
     const meta = this._table.getMetadata();
     for (const field of this._pendingUniqueFields) {
       this._addMongoIndexField("unique", "__pk", meta.documentPath(field));
+    }
+    if (meta.timeSeries) {
+      this._series = seriesOptionsOf(
+        meta.timeSeries,
+        this._table.type.metadata as unknown as ReadonlyMap<string, unknown>,
+        (field) => meta.documentPath(field),
+      );
     }
 
     // Apply deferred search-field mappings now that flatMap is complete and
@@ -1435,15 +1478,19 @@ export class MongoAdapter extends BaseDbAdapter {
     return type === "search_text" || type === "dynamic_text";
   }
   override async search(text: string, query: DbQuery, indexName?: string) {
+    await this.beforeRead(query.filter);
     return searchImpl(this as any as TMongoSearchHost, text, query, indexName);
   }
   override async searchWithCount(text: string, query: DbQuery, indexName?: string) {
+    await this.beforeRead(query.filter);
     return searchWithCountImpl(this as any as TMongoSearchHost, text, query, indexName);
   }
   override async vectorSearch(vector: number[], query: DbQuery, indexName?: string) {
+    await this.beforeRead(query.filter);
     return vectorSearchImpl(this as any as TMongoSearchHost, vector, query, indexName);
   }
   override async vectorSearchWithCount(vector: number[], query: DbQuery, indexName?: string) {
+    await this.beforeRead(query.filter);
     return vectorSearchWithCountImpl(this as any as TMongoSearchHost, vector, query, indexName);
   }
 
@@ -1453,9 +1500,11 @@ export class MongoAdapter extends BaseDbAdapter {
     return true;
   }
   override async geoSearch(point: [number, number], query: DbQuery, indexName?: string) {
+    await this.beforeRead(query.filter);
     return geoSearchImpl(this as any as TMongoGeoHost, point, query, indexName);
   }
   override async geoSearchWithCount(point: [number, number], query: DbQuery, indexName?: string) {
+    await this.beforeRead(query.filter);
     return geoSearchWithCountImpl(this as any as TMongoGeoHost, point, query, indexName);
   }
 
@@ -1477,9 +1526,15 @@ export class MongoAdapter extends BaseDbAdapter {
       const [data, count] = await Promise.all([this.findMany(query), this.count(query)]);
       return { data, count };
     }
+    await this.beforeRead(query.filter);
     const pipeline: Document[] = [
       ...mongoFilterStages(query.filter, this._filterOpts(query)),
-      { $facet: { data: pageStages(query.controls), meta: [{ $count: "count" }] } },
+      {
+        $facet: {
+          data: pageStages(query.controls, this._series !== undefined),
+          meta: [{ $count: "count" }],
+        },
+      },
     ];
 
     const pruned = this._viewRead(query, "rows", pipeline);
@@ -1504,6 +1559,10 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   async ensureCollectionExists(): Promise<void> {
+    if (this._series) {
+      await ensureSeriesCollection(this.seriesHost, this.collectionCreateOptions(), "sync");
+      return;
+    }
     const exists = await this.collectionExists();
     if (!exists) {
       this._log("createCollection", this._table.tableName);
@@ -1511,7 +1570,75 @@ export class MongoAdapter extends BaseDbAdapter {
     }
   }
 
-  /** `createCollection` options for this table (`@db.mongo.capped` size/max). */
+  /** This table as the time series functions see it (`timeseries.ts`). */
+  get seriesHost(): TSeriesHost {
+    // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- trigger lazy init (onAfterFlatten)
+    this._table.flatMap;
+    return {
+      db: this.db,
+      tableName: this._table.tableName,
+      series: this._series,
+      log: (...args) => this._log(...args),
+    };
+  }
+
+  /**
+   * Before a write to a time series, once per process: the collection exists
+   * and is this series. MongoDB would otherwise make an ordinary collection of
+   * the first insert.
+   */
+  private _seriesReady(): Promise<void> | undefined {
+    if (!this._series || this._seriesSeen) return undefined;
+    return (this._seriesCreation ??= ensureSeriesCollection(
+      this.seriesHost,
+      this.collectionCreateOptions(),
+      "write",
+    )
+      .then(() => {
+        this._seriesSeen = true;
+      })
+      .finally(() => {
+        this._seriesCreation = undefined;
+      }));
+  }
+
+  /**
+   * @internal Before a read, once per process for each time series it touches (this
+   * table, a view's sources, the tables its filter looks up): the collection
+   * under the name is that series. A missing one is not remembered — it reads
+   * as empty, and a write of another kind may still create it.
+   */
+  beforeRead(filter?: FilterExpr): Promise<unknown> | undefined {
+    const unseen = new Set<MongoAdapter>();
+    this._addUnseenSeries(unseen);
+    if (containsRelationFilter(filter)) {
+      forEachResolvedRelation(filter, ({ target, junction }) => {
+        for (const adapter of [target.adapter, junction?.adapter]) {
+          if (adapter instanceof MongoAdapter) adapter._addUnseenSeries(unseen);
+        }
+      });
+    }
+    if (unseen.size === 0) return undefined;
+    return Promise.all(
+      [...unseen].map(async (adapter) => {
+        if (await seriesExists(adapter.seriesHost)) adapter._seriesSeen = true;
+      }),
+    );
+  }
+
+  private _addUnseenSeries(into: Set<MongoAdapter>): void {
+    // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- trigger lazy init (onAfterFlatten)
+    this._table.flatMap;
+    if (this._series) {
+      if (!this._seriesSeen) into.add(this);
+    } else if (this._table.isView) {
+      for (const { dbAdapter } of (this._table as unknown as AtscriptDbView).sources()) {
+        if (dbAdapter instanceof MongoAdapter) dbAdapter._addUnseenSeries(into);
+      }
+    }
+  }
+
+  /** `createCollection` options for this table (`@db.mongo.capped` size/max, `@db.mongo.timeseries`). */
   collectionCreateOptions(): Record<string, unknown> {
     const opts: Record<string, unknown> = {
       comment: "Created by Atscript Mongo Adapter",
@@ -1523,6 +1650,7 @@ export class MongoAdapter extends BaseDbAdapter {
         opts.max = this._cappedOptions.max;
       }
     }
+    if (this._series) Object.assign(opts, seriesCreateOptions(this._series));
     return opts;
   }
 
@@ -1558,7 +1686,10 @@ export class MongoAdapter extends BaseDbAdapter {
    * every `_id`-based write re-checks — so a document that stopped matching
    * it in between is not written.
    */
-  private _predicateWritePlan(filter: FilterExpr): { pipeline: Document[]; pre?: Filter<any> } {
+  private async _predicateWritePlan(
+    filter: FilterExpr,
+  ): Promise<{ pipeline: Document[]; pre?: Filter<any> }> {
+    await this.beforeRead(filter);
     const plan = buildMongoQuery(filter, this._perFieldOpts);
     return { pipeline: planStages(plan), pre: plan.pre };
   }
@@ -1571,7 +1702,7 @@ export class MongoAdapter extends BaseDbAdapter {
 
   /** Single-document write over a predicate filter: the first match's `_id` filter (`undefined`: none). */
   private async _predicateWriteFilterOne(filter: FilterExpr): Promise<Filter<any> | undefined> {
-    const { pipeline, pre } = this._predicateWritePlan(filter);
+    const { pipeline, pre } = await this._predicateWritePlan(filter);
     pipeline.push({ $limit: 1 }, { $project: { _id: 1 } });
     this._log("aggregate (write id)", pipeline);
     const [doc] = await wrapInvalidQuery(() => this.aggregatePipeline(pipeline).toArray());
@@ -1598,7 +1729,7 @@ export class MongoAdapter extends BaseDbAdapter {
     if (!containsRelationFilter(filter)) {
       return write(buildMongoFilter(filter));
     }
-    const { pipeline, pre } = this._predicateWritePlan(filter);
+    const { pipeline, pre } = await this._predicateWritePlan(filter);
     pipeline.push({ $project: { _id: 1 } }, { $sort: { _id: 1 } });
     this._log("aggregate (write ids)", pipeline);
     // The blocking `$sort` may exceed the in-memory sort limit on large
@@ -1696,6 +1827,7 @@ export class MongoAdapter extends BaseDbAdapter {
   // ── CRUD implementation ──────────────────────────────────────────────────
 
   async insertOne(data: Record<string, unknown>): Promise<TDbInsertResult> {
+    await this._seriesReady();
     // §4.6 — Mongo has no DDL DEFAULT; the adapter fills in version=0 at insert
     // time when missing so OCC stays consistent with the SQL adapters.
     const versionColumn = this._table.versionColumnPhysical;
@@ -1721,6 +1853,7 @@ export class MongoAdapter extends BaseDbAdapter {
   async insertMany(data: Array<Record<string, unknown>>): Promise<TDbInsertManyResult> {
     // (the driver refuses an empty batch)
     if (data.length === 0) return { insertedCount: 0, insertedIds: [] };
+    await this._seriesReady();
     await this._prepareInsertBatch(data);
 
     this._log("insertMany", `${data.length} docs`);
@@ -1869,6 +2002,7 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   async findOne(query: DbQuery): Promise<Record<string, unknown> | null> {
+    await this.beforeRead(query.filter);
     const pruned = this._prunedFind(query, "findOne", 1);
     if (pruned) {
       const [row] = await pruned;
@@ -1892,6 +2026,7 @@ export class MongoAdapter extends BaseDbAdapter {
   async findMany(query: DbQuery): Promise<Array<Record<string, unknown>>> {
     // (`limit(0)` would mean "no limit")
     if (query.controls?.$limit === 0) return [];
+    await this.beforeRead(query.filter);
     const pruned = this._prunedFind(query, "findMany");
     if (pruned) return pruned;
     if (containsRelationFilter(query.filter) || hasNullsPlacement(query.controls)) {
@@ -1907,6 +2042,7 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   async count(query: DbQuery): Promise<number> {
+    await this.beforeRead(query.filter);
     // Predicates need `$lookup` — counted in a pipeline (`countDocuments` takes a
     // filter only); so is a pruned view read.
     const stages = () => [
@@ -2073,6 +2209,7 @@ export class MongoAdapter extends BaseDbAdapter {
   }
 
   async deleteMany(filter: FilterExpr): Promise<TDbDeleteResult> {
+    await this._seriesReady();
     let deletedCount = 0;
     await this._forEachMatching(filter, async (mongoFilter) => {
       this._log("deleteMany", mongoFilter);
@@ -2088,6 +2225,7 @@ export class MongoAdapter extends BaseDbAdapter {
 
   clearCollectionCache(): void {
     this._collection = undefined;
+    this._seriesSeen = false;
   }
 
   async tableExists(): Promise<boolean> {
@@ -2145,13 +2283,32 @@ export class MongoAdapter extends BaseDbAdapter {
     return dropTableByNameImpl(this as any as TMongoSchemaSyncHost, tableName);
   }
   override getDesiredTableOptions(): TExistingTableOption[] {
-    return getDesiredTableOptionsImpl(this._cappedOptions);
+    return this._series
+      ? desiredSeriesOptions(this._series)
+      : getDesiredTableOptionsImpl(this._cappedOptions);
   }
   override async getExistingTableOptions(tableName?: string): Promise<TExistingTableOption[]> {
     return getExistingTableOptionsImpl(this as any as TMongoSchemaSyncHost, tableName);
   }
-  override destructiveOptionKeys(): ReadonlySet<string> {
-    return DESTRUCTIVE_OPTION_KEYS;
+  override destructiveOptionKeys(changed: TTableOptionDiff["changed"]): ReadonlySet<string> {
+    return this._series
+      ? new Set(changed.filter(needsNewSeries).map((c) => c.key))
+      : DESTRUCTIVE_OPTION_KEYS;
+  }
+  override async applyTableOptions(changes: TTableOptionDiff["changed"]): Promise<void> {
+    if (this._series) await applySeriesOptions(this.seriesHost, changes);
+  }
+  override rowLosingOptions(changed: TTableOptionDiff["changed"]): ReadonlyMap<string, string> {
+    return this._series ? rowLosingSeriesOptions(this._series, changed) : new Map();
+  }
+  override async isTableDrifted(): Promise<boolean> {
+    return isSeriesDrifted(this.seriesHost);
+  }
+  override async syncRefusals(changes: TSyncChanges): Promise<string[]> {
+    const { columnDescriptors, flatMap } = this._table;
+    return seriesSyncRefusals(this.seriesHost, changes, columnDescriptors, (path) =>
+      pathCrossesArray(flatMap, path),
+    );
   }
 
   /**
@@ -2368,7 +2525,7 @@ export class MongoAdapter extends BaseDbAdapter {
     const controls = limit ? { ...query.controls, $limit: limit } : query.controls;
     const pruned = this._viewRead(query, "rows", () => [
       ...mongoFilterStages(query.filter, this._filterOpts(query)),
-      ...pageStages(controls),
+      ...pageStages(controls, this._series !== undefined),
     ]);
     return (
       pruned &&
@@ -2392,7 +2549,7 @@ export class MongoAdapter extends BaseDbAdapter {
     const controls = limit ? { ...query.controls, $limit: limit } : query.controls;
     const pipeline = [
       ...mongoFilterStages(query.filter, this._filterOpts(query)),
-      ...pageStages(controls),
+      ...pageStages(controls, this._series !== undefined),
     ];
     this._log(`aggregate (${label})`, pipeline);
     const opts = {
@@ -2405,6 +2562,8 @@ export class MongoAdapter extends BaseDbAdapter {
 
   private _buildFindOptions(controls?: DbQuery["controls"]) {
     const opts: Record<string, any> = {};
+    const projection = readProjection(controls, this._series !== undefined);
+    if (projection) opts.projection = projection;
     if (!controls) {
       return opts;
     }
@@ -2417,10 +2576,6 @@ export class MongoAdapter extends BaseDbAdapter {
     }
     if (controls.$skip) {
       opts.skip = controls.$skip;
-    }
-    if (controls.$select) {
-      const projection = controls.$select.asProjection;
-      if (projection) opts.projection = dedupeProjection(projection);
     }
     return opts;
   }
@@ -2599,9 +2754,11 @@ function placedSortOptions(controls: DbQuery["controls"]): AggregateOptions | un
  * `$nulls` placement adds its flags before the `$sort` and drops them after
  * `$limit` — see {@link sortStages}).
  */
-function pageStages(controls: DbQuery["controls"]): Document[] {
+function pageStages(controls: DbQuery["controls"], series: boolean): Document[] {
+  const projection = readProjection(controls, series);
+  const project = projection ? [{ $project: projection }] : [];
   if (!controls) {
-    return [];
+    return project;
   }
   const { stages, cleanup } = sortStages(controls);
   if (controls.$skip) {
@@ -2611,11 +2768,7 @@ function pageStages(controls: DbQuery["controls"]): Document[] {
     stages.push(limitStage(controls.$limit));
   }
   if (cleanup) stages.push(cleanup);
-  if (controls.$select) {
-    const projection = controls.$select.asProjection;
-    if (projection) stages.push({ $project: dedupeProjection(projection) });
-  }
-  return stages;
+  return [...stages, ...project];
 }
 
 /**

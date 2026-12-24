@@ -163,4 +163,19 @@ describe("@db.mysql.engine / @db.mysql.charset", () => {
       { key: "charset", value: "utf8mb3" },
     ]);
   });
+
+  it.each([
+    ["OuLegacy", "utf8mb3_unicode_ci"],
+    ["OuLegacy", "utf8_unicode_ci"],
+    ["OuEvent", "utf8_general_ci"],
+  ])("%s: utf8 and utf8mb3 are one charset (live collation %s)", async (model, live) => {
+    const driver = createMockDriver({
+      get: [["INFORMATION_SCHEMA.TABLES", { ENGINE: "InnoDB", TABLE_COLLATION: live }]],
+    });
+    const adapter = new MysqlAdapter(driver);
+    void new AtscriptDbTable(fx[model], adapter).fieldDescriptors; // builds the metadata
+    expect(await adapter.getExistingTableOptions()).toEqual(
+      expect.arrayContaining(adapter.getDesiredTableOptions()),
+    );
+  });
 });

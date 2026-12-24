@@ -140,6 +140,9 @@ These annotations are available when the MongoDB plugin is registered. They exte
 | ----------------------------------------------------------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `@db.mongo.collection`                                                                                      | Interface | Mark as MongoDB collection, auto-inject `_id`                                                                                    |
 | `@db.mongo.capped size, max?`                                                                               | Interface | Capped collection with size limit                                                                                                |
+| `@db.mongo.timeseries step?`                                                                                | Interface | [Time series collection](./mongodb-time-series)                                                                                  |
+| `@db.mongo.timeseries.expireAfter n, unit`                                                                  | Interface | How long a time series keeps a row                                                                                               |
+| `@db.mongo.timeseries.key`                                                                                  | Field     | The key of a time series: what its rows are read by                                                                              |
 | `@db.mongo.search.dynamic analyzer?, fuzzy?`                                                                | Interface | Dynamic Atlas Search index                                                                                                       |
 | `@db.mongo.search.static analyzer?, fuzzy?, indexName?, strategy?`                                          | Interface | Named static Atlas Search index. Repeatable. `indexName?` defaults to `"DEFAULT"`. `strategy?`: `compound`/`autocomplete`/`text` |
 | `@db.mongo.search.text analyzer?, indexName?`                                                               | Field     | Include field in a search index as a **word-matched** field. Repeatable. `indexName?` defaults to `"DEFAULT"`                    |
@@ -169,6 +172,10 @@ In application code the value is always the hex **string** — the adapter maps 
 - **Reads** — natively stored `ObjectId` values are returned as hex strings, matching the declared type.
 
 Non-hex strings and existing `ObjectId` instances pass through untouched. Fields nested inside embedded objects are stored verbatim (as strings) — the mapping applies to top-level columns only.
+
+### `mongo.timeseries.time`
+
+The time field of a [time series](./mongodb-time-series): a `number.timestamp` in the API, a date in storage.
 
 ### `db.vector`
 
@@ -746,6 +753,10 @@ The first argument is the maximum size in bytes (10 MB above), and the optional 
 ::: warning
 Capped collections do not support document deletion or updates that increase document size. They are append-only by design.
 :::
+
+## Time Series Collections
+
+`@db.mongo.timeseries` stores a table whose rows are written once, many per key over time, as a time series collection. Its rows are inserted, read and deleted by filter; every other write is refused with `INSERT_ONLY`. See [MongoDB Time Series](./mongodb-time-series).
 
 ## Transactions
 

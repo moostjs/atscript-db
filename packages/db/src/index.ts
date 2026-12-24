@@ -22,6 +22,8 @@ export {
 } from "./shared/exact";
 export type { TExactKind } from "./shared/exact";
 export { aliasKinds, fieldKind } from "./query/aggregate-fns";
+export { holdsSeriesTime } from "./shared/time-series";
+export type { TDbTimeSeries } from "./shared/time-series";
 export type { TAliasKind } from "./query/aggregate-fns";
 export type { TNestedFormatter } from "./table/table-metadata";
 export { RelationalFieldMapper } from "./strategies/relational-field-mapper";
@@ -281,6 +283,7 @@ export type {
   TReferencingForeignKey,
   TDbObjectKind,
   TEnsureTableOptions,
+  TSyncChanges,
   TSyncIndexesOptions,
   TIndexChange,
   TForeignKeyChange,

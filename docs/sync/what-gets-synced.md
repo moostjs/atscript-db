@@ -348,7 +348,7 @@ Table-level options are adapter-specific settings detected by `computeTableOptio
 
 Table option changes fall into two categories:
 
-- **Non-destructive** — applied in-place via `ALTER TABLE` (e.g., changing MySQL engine or charset). These are safe and do not affect data.
+- **Non-destructive** — applied in-place via `ALTER TABLE` (MySQL engine, charset and collation). These lose no rows, and `--safe` mode applies them too. A change of the engine makes MySQL rebuild the whole table, which takes time on a large one. The exception is a change after which the database deletes rows by itself (a shorter or new [time series expiry](/adapters/mongodb-time-series#collection)): it is applied in place, but the plan and the run warn about it, `optionChanges[].losesRows` holds the reason, and `--safe` mode skips it.
 - **Destructive** — require the table to be recreated (e.g., changing MongoDB capped collection size). With `@db.sync.method 'recreate'`, data is preserved via server-side copy; with `'drop'` (or no method), the table is dropped and recreated and data is lost. See [Structural Changes](#structural-changes). Like a type change under `'drop'`, a drop-and-recreate for a destructive option change is covered by the [execution order](/sync/#how-it-works): removed tables that still reference the table are dropped right before it. In `--safe` mode the recreate is skipped and pending (`entry.skipped` includes `'table-options'`; the table's snapshot and the hash are withheld until a run without `--safe`).
 
 ### MySQL
@@ -356,6 +356,8 @@ Table option changes fall into two categories:
 MySQL tracks engine, charset, and collation as table options. Non-destructive changes (e.g., switching from InnoDB to MyISAM) are applied via `ALTER TABLE`. Destructive changes require table recreation.
 
 ### MongoDB
+
+MongoDB changes the expiry and a coarser step of a [time series](/adapters/mongodb-time-series#collection) in place. Any other change of a series needs a new collection and is an error unless the table has `@db.sync.method`.
 
 MongoDB tracks capped collection parameters (size, max documents). Since these cannot be modified in place, changes require recreation. With `@db.sync.method 'recreate'`, **data is preserved**: a temporary collection is created with the new options, the documents are copied into it server-side via `$merge`, and it replaces the original in one atomic rename, so a failed step leaves the original untouched. With `@db.sync.method 'drop'`, data is lost (the collection is dropped and recreated empty).
 

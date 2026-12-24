@@ -24,7 +24,7 @@ import {
   limitStage,
   mongoFilterStages,
 } from "./mongo-filter";
-import { dedupeProjection } from "./projection-dedupe";
+import { readProjection } from "./projection-dedupe";
 import { sortStages } from "./mongo-sort";
 import { boundedBatch, mongoCollationOf } from "./mongo-types";
 
@@ -178,6 +178,10 @@ export async function loadRelationsImpl(
   }
   if (relMeta.length === 0) {
     return;
+  }
+  for (const { target, read } of relMeta) {
+    const adapter = target.getAdapter() as { beforeRead?(filter?: FilterExpr): unknown };
+    await adapter.beforeRead?.(read.translated.filter);
   }
 
   // If PKs are available in the rows, run $lookup aggregation pipeline
@@ -520,9 +524,9 @@ function buildLookupInnerPipeline(
 
   // Array, inclusion-map and exclusion-map forms — the same projection the
   // top-level `$select` renders (`UniquSelect.asProjection`), physical.
-  const projection = translated.controls?.$select?.asProjection;
-  if (projection) {
-    const project = dedupeProjection(projection);
+  const series = target.getMetadata().timeSeries !== undefined;
+  const project = readProjection(translated.controls, series);
+  if (project) {
     // An inclusion reads `_id` only when asked for.
     const includes = Object.values(project).some(
       (flag) => (flag as unknown) === true || flag === 1,

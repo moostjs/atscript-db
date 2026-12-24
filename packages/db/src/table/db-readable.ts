@@ -134,6 +134,7 @@ import { geoIndexNotFoundMessage, searchIndexNotFound } from "../shared/index-me
 import { canonicalLong } from "../shared/exact";
 import { deletePath, isEmptyObject, selfOrAncestor } from "../shared/object";
 import { rowMatchesKey } from "../shared/keys";
+import type { TDbTimeSeries } from "../shared/time-series";
 import { storedValuesFilter } from "../query/normalize-filter";
 import { unionValueMembers } from "../shared/union-shape";
 import { acceptsFilterValue } from "../query/filter-values";
@@ -1015,6 +1016,15 @@ export class AtscriptDbReadable<
   public get versionColumn(): string | undefined {
     this._ensureBuilt();
     return this._meta.versionField;
+  }
+
+  /**
+   * The time series this table is (`@db.mongo.timeseries`), or `undefined`:
+   * its rows are inserted, read and deleted by filter, on every adapter.
+   */
+  public get timeSeries(): TDbTimeSeries | undefined {
+    this._ensureBuilt();
+    return this._meta.timeSeries;
   }
 
   /**

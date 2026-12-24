@@ -153,9 +153,7 @@ export class AsDbController<
       this.guardWrite !== proto.guardWrite
         ? (ctx: TDbWriteGuardContext<DataType>) => this.guardWrite(ctx)
         : undefined,
-      this.checkWrite !== proto.checkWrite
-        ? (ctx: TDbWriteCheckContext) => this.checkWrite(ctx)
-        : undefined,
+      this.usesCheckWrite() ? (ctx: TDbWriteCheckContext) => this.checkWrite(ctx) : undefined,
     );
     // A client's payload may not reach related rows unless the table opts in
     // (`@db.depth.limit`), a `@db.rel.to` object's row included.
@@ -170,11 +168,17 @@ export class AsDbController<
   }
 
   protected override buildCrud(): TCrudPermissions {
+    const source = rowSourceOf(this.readable);
+    // Rows of a time series are inserted; no request names, changes or removes one.
+    if (source.timeSeries) {
+      const { one: _one, ...reads } = super.buildCrud();
+      return { ...reads, insert: [] };
+    }
     return {
       ...super.buildCrud(),
       // `insert` lists the POST controls: `onConflict` (`?$onConflict=ignore`)
       // when the adapter implements `insertManyIgnore`.
-      insert: rowSourceOf(this.readable).dbAdapter?.supportsInsertIgnore() ? ["onConflict"] : [],
+      insert: source.dbAdapter?.supportsInsertIgnore() ? ["onConflict"] : [],
       update: [],
       replace: [],
       remove: [],
@@ -280,6 +284,18 @@ export class AsDbController<
     _action: "replace" | "replaceMany",
   ): readonly string[] | undefined | Promise<readonly string[] | undefined> {
     return undefined;
+  }
+
+  /**
+   * Whether the table's writes run {@link checkWrite} — by default, when it is
+   * overridden. A time series ({@link table}`.timeSeries`) cannot read a
+   * written row back and refuses such a write, so a base class that overrides
+   * `checkWrite` for every table answers `false` there — only if it checks
+   * the submitted rows before the write ({@link guardWrite}). Asked once, when
+   * the controller is created.
+   */
+  protected usesCheckWrite(): boolean {
+    return this.checkWrite !== (AsDbController.prototype as AsDbController).checkWrite;
   }
 
   // ── Transactions ───────────────────────────────────────────────────────
@@ -649,7 +665,8 @@ export class AsDbController<
   @Delete("")
   async removeComposite(@Query() query: Record<string, string>): Promise<unknown> {
     await this.parseRequest("remove");
-    const idObj = this.extractIdShape(query);
+    // No query names a row of a time series: the table's own refusal answers.
+    const idObj = this.table.timeSeries ? query : this.extractIdShape(query);
     if (idObj instanceof HttpError) {
       throw idObj;
     }

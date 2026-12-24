@@ -98,7 +98,7 @@ describe("[mongo] primary-key change that removes the old key field", () => {
     const safe = await new SchemaSync(space).run([fx.EnrollmentAfter], { force: true, safe: true });
     for (const e of [entryOf(plan), entryOf(safe)]) {
       expect(e.pkChange).toEqual({ ...pkChange, rebuild: false });
-      expect(e.skipped).toEqual(["pk-rebuild"]);
+      expect(e.skipped).toEqual(["pk-rebuild", "drop-columns"]);
       // The kept `__pk` index is no index work — in the plan either
       expect(e.indexChanges.filter((ic: { name: string }) => ic.name.endsWith("__pk"))).toEqual([]);
     }

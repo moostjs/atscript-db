@@ -11,6 +11,7 @@ import {
   aggregateColumns,
   evaluateExpr,
   exactKindOf,
+  holdsSeriesTime,
   type DbControls,
   type DbQuery,
   type FilterExpr,
@@ -183,9 +184,12 @@ function naiveFirstDay(b: TResolvedBucket): Document {
  * missing and non-numeric sources (BSON orders null/missing below numbers and
  * strings/objects above them) into ONE null group — a bare field path would
  * group a missing source under `_id: {}`, apart from `_id: { k: null }`.
+ *
+ * `seriesTime`: the source is the time of a time series, a date in storage —
+ * read as its milliseconds first, as a date never falls between two numbers.
  */
-export function bucketExpression(b: TResolvedBucket): Document {
-  const source = `$${b.field}`;
+export function bucketExpression(b: TResolvedBucket, seriesTime = false): Document {
+  const source = seriesTime ? { $toLong: `$${b.field}` } : `$${b.field}`;
   // `$toDate` rejects a 32-bit int — how drivers store an epoch-ms before
   // 1970-01-25 — so the (guarded, hence numeric) source goes through `$toLong`.
   const date = { $toDate: { $toLong: source } };
@@ -244,6 +248,11 @@ function sourceCollation(
   return inner ? outputCollation(inner, collation) : collation;
 }
 
+/** Whether a computed column of this level reads the time of a time series, a date in storage. */
+function readsSeriesTime(controls: DbControls, column: string): boolean {
+  return holdsSeriesTime(controls.$select?.sources.get(column));
+}
+
 /**
  * The `$group._id` of a level from its `$groupBy`. `groupKeys` maps each
  * `$groupBy` key (a field path or a calendar-bucket alias) to its `_id`
@@ -270,7 +279,9 @@ function groupIdOf(controls: DbControls): {
   for (const [index, key] of groupBy.entries()) {
     const idKey = `k${index}`;
     const bucket = controls.$select?.bucketByAlias(key);
-    groupId[idKey] = bucket ? bucketExpression(bucket) : orNull(`$${key}`);
+    groupId[idKey] = bucket
+      ? bucketExpression(bucket, readsSeriesTime(controls, bucket.field))
+      : orNull(`$${key}`);
     groupKeys.push([key, idKey]);
   }
   return { groupId, groupKeys };
@@ -317,6 +328,11 @@ function buildGroupedStages(
     pipeline.push(...rowOrderStages(rowOrder));
   }
 
+  // A `min` / `max` / `first` / `last` of a series' time is a number from here
+  // on, like every other alias (`$having`, expressions, an outer level)
+  const aliasValue = (alias: string, column: unknown): unknown =>
+    readsSeriesTime(controls, column as string) ? asDouble(alias) : 1;
+
   // Build $group accumulators and $project in a single pass over groupBy + aggregates
   const project: Document = { _id: 0 };
   for (const [field, idKey] of groupKeys) {
@@ -335,7 +351,9 @@ function buildGroupedStages(
         ? distinctCountExpr(`$${alias}`)
         : expr.$fn === "sum"
           ? nullWhenEmpty(groupStage, alias, sourceOperand(expr, controls.$select), where)
-          : 1;
+          : expr.$fn === "count"
+            ? 1
+            : aliasValue(alias, expr.$field);
   }
   for (const e of controls.$select?.exprAggregates ?? []) {
     // sum / avg / min / max over a per-row expression: IEEE double, NULL / ÷0 → null
@@ -346,7 +364,7 @@ function buildGroupedStages(
   }
   for (const fl of firstLast) {
     groupStage[fl.alias] = { [`$${fl.fn}`]: orNull(`$${fl.column}`) };
-    project[fl.alias] = 1;
+    project[fl.alias] = aliasValue(fl.alias, fl.column);
   }
   pipeline.push({ $group: groupStage });
   pipeline.push({ $project: project });

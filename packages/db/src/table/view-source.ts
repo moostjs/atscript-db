@@ -14,6 +14,7 @@ import { isUnstored, stopAtUnstored } from "../shared/nav-relation";
 import { SEALS, isSealed } from "../shared/seals";
 import { inheritedFields, viewEntryType } from "../shared/view-entry";
 import { mapItems } from "../shared/object";
+import { timeSeriesOf } from "../shared/time-series";
 import { pathPresence } from "../shared/union-shape";
 import { resolveDesignType } from "./db-readable";
 import {
@@ -65,6 +66,11 @@ export interface TViewSource {
    * optional, or it reads inside a JSON-stored value.
    */
   optional: boolean;
+  /**
+   * Set when the path holds the time of a `@db.mongo.timeseries` table, which
+   * MongoDB stores as a date (see `TDbFieldMeta.timeSeriesTime`).
+   */
+  timeSeriesTime?: true;
 }
 
 /**
@@ -454,14 +460,14 @@ export function sourceFieldMetadata(
  * The table field whose values view column `path` holds — the column it
  * reads, or the `min` / `max` over it — followed through views over views
  * ({@link viewFieldSource}'s rules at each hop): its path on the table and
- * its flattened node there. `undefined` for a column with values of its own
+ * its flattened node there (`table`: that table's type). `undefined` for a column with values of its own
  * (`count`, `countDistinct`, `sum`, `avg`, `@db.compute`), an external view's
  * column, and a path its source does not declare.
  */
 export function viewColumnSource(
   viewType: TAtscriptAnnotatedType,
   path: string,
-): { path: string; node: TAtscriptAnnotatedType } | undefined {
+): { path: string; node: TAtscriptAnnotatedType; table: TAtscriptAnnotatedType } | undefined {
   let type = viewType;
   let sourcePath = path;
   const seen = new Set<TAtscriptAnnotatedType>();
@@ -481,7 +487,16 @@ export function viewColumnSource(
     sourcePath = [source.sourcePath, ...rest].join(".");
   }
   const node = sourceIndex(type).flatMap.get(sourcePath);
-  return node && { path: sourcePath, node };
+  return node && { path: sourcePath, node, table: type };
+}
+
+/**
+ * Whether `path` of `type` (a table or a view) holds the time of a
+ * `@db.mongo.timeseries` table — its own time field, or through views over it.
+ */
+function readsSeriesTime(type: TAtscriptAnnotatedType, path: string): boolean {
+  const source = viewColumnSource(type, path);
+  return source !== undefined && timeSeriesOf(source.table)?.time === source.path;
 }
 
 /**
@@ -546,12 +561,16 @@ export function resolveViewSource(
   const designType = resolveDesignType(node);
 
   const inJsonValue = jsonRoot === undefined ? {} : { inJsonValue: true as const };
+  const seriesTime = readsSeriesTime(sourceType, logicalPath)
+    ? { timeSeriesTime: true as const }
+    : {};
   if (nestedObjects) {
     return {
       column: documentPath(idx.documentColumnMap, logicalPath),
       designType,
       optional,
       ...inJsonValue,
+      ...seriesTime,
     };
   }
 
@@ -588,5 +607,6 @@ export function resolveViewSource(
     ),
     designType,
     optional,
+    ...seriesTime,
   };
 }

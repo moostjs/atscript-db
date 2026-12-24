@@ -445,6 +445,7 @@ describe("MongoAdapter — calendar bucket capability and time zone errors", () 
     "aggregate() maps the error on the row and count paths ($count: %s)",
     async (count) => {
       const adapter = new MongoAdapter(db);
+      adapter.registerReadable({ flatMap: new Map(), isView: false } as never);
       const aggregate = vi.fn(() => ({
         toArray: async () => {
           throw unknownZone();

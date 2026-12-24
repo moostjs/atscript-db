@@ -915,13 +915,14 @@ export class MysqlAdapter extends BaseDbAdapter {
     // Extract charset from collation (e.g., utf8mb4_unicode_ci → utf8mb4)
     const charset = row.TABLE_COLLATION?.split("_")[0] ?? "utf8mb4";
 
-    // Engine, character set and collation names are case-insensitive: a
-    // model's `"innodb"` matches the server's `InnoDB` (no ALTER, which
-    // would rebuild the table).
+    // Engine, character set and collation names are case-insensitive, and
+    // `utf8` is another name of `utf8mb3`: a model's `"innodb"` matches the
+    // server's `InnoDB` (no ALTER, which would rebuild the table).
+    const canonical = (name: string) => name.toLowerCase().replace(/^utf8(?=_|$)/, "utf8mb3");
     const desired = new Map(this.getDesiredTableOptions().map((o) => [o.key, o.value]));
     const asDesired = (key: string, value: string) => {
       const want = desired.get(key);
-      return want !== undefined && want.toLowerCase() === value.toLowerCase() ? want : value;
+      return want !== undefined && canonical(want) === canonical(value) ? want : value;
     };
     return [
       { key: "engine", value: asDesired("engine", row.ENGINE ?? "InnoDB") },

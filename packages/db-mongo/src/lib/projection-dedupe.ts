@@ -1,4 +1,21 @@
+import type { DbControls } from "@atscript/db";
+
 import { hasAncestorIn } from "./path-utils";
+
+/**
+ * The projection of a read's `$select`, or `undefined` for whole documents.
+ * `series`: the rows of a time series come without the `_id` that every
+ * document has, unless it is selected by name — no model declares it, it
+ * names no row there, and a row with it could not be inserted again.
+ */
+export function readProjection(
+  controls: DbControls | undefined,
+  series: boolean,
+): Record<string, 0 | 1> | undefined {
+  const selected = controls?.$select?.asProjection;
+  const projection = selected && dedupeProjection(selected);
+  return series && projection?._id !== 1 ? { ...projection, _id: 0 } : projection;
+}
 
 // Drops descendant include keys when their parent is already included: Mongo's
 // $project rejects {parent: 1, "parent.leaf": 1} with error 31249, and the

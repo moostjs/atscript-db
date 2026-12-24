@@ -13,6 +13,7 @@ import type {
 } from "../types";
 import type { TableMetadata } from "../table/table-metadata";
 import { insertedIdPart, keyString, pkTupleKey, sameKey } from "../shared/keys";
+import { insertOnlyError } from "../shared/time-series";
 import { isExistingTarget, VIA_ENTRY_OPS, viaEntryWrite } from "../shared/via-entry";
 import { resolveRelationTargetTable, tableNameOf } from "./relation-helpers";
 import { wrapNestedError } from "../table/error-utils";
@@ -1011,6 +1012,7 @@ export async function planNestedFromVia(
     }
     if (relation.direction === "from") {
       const from = resolveFromRelation(host, relation);
+      if (from) assertNotInsertOnly(host, navField, relation, from.targetTable, originals, mode);
       childUpdateOnly ||= !!from && from.targetTable.getMetadata().updateOnly.size > 0;
       if (!from?.remoteFK || from.remoteFK.fields.length !== 1) {
         continue;
@@ -1030,6 +1032,7 @@ export async function planNestedFromVia(
     }
     const via = resolveViaRelation(host, relation, navField);
     if (!via) continue;
+    assertNotInsertOnly(host, navField, relation, via.targetTable, originals, mode);
     // VIA — only the patch operators are restricted to linked targets.
     if (mode === "patch") {
       await checkViaLinks(via, originals, parentPKField, navField);
@@ -1086,6 +1089,29 @@ function assertInsertLinkable(set: TNestedLevelSet): void {
   ]);
 }
 
+/**
+ * A nested write runs in one transaction, which an insert-only table
+ * (`@db.mongo.timeseries`) takes no part in — as the related table or as a
+ * VIA relation's junction: `INSERT_ONLY` at the navigation, before any write.
+ * An empty list asks an insert for nothing; a replace would delete rows.
+ */
+function assertNotInsertOnly(
+  host: TNestedWriterHost,
+  navField: string,
+  relation: TDbRelation,
+  table: TWritableTable,
+  originals: Array<Record<string, unknown>>,
+  mode: TNestedPreflight["mode"],
+): void {
+  if (mode === "insert" && !hasNavData(originals, navField)) return;
+  const junction = relation.viaType && host._writeTableResolver?.(relation.viaType());
+  for (const written of [table, junction]) {
+    if (written?.getMetadata().timeSeries) {
+      throw insertOnlyError(writableTableName(written), "nested", navField);
+    }
+  }
+}
+
 /** The object entries of an operator list. */
 function records(entries: unknown[] | undefined): Array<Record<string, unknown>> {
   return (entries ?? []).filter(
@@ -1120,6 +1146,7 @@ function nestedLevelSets(
           ? from?.targetTable
           : requireViaRelation(host, relation, navField, originals)?.targetTable;
     if (!table) continue;
+    assertNotInsertOnly(host, navField, relation, table, originals, mode);
     const set: TNestedLevelSet = {
       navField,
       direction,
