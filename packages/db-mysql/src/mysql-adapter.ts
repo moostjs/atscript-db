@@ -121,6 +121,7 @@ import {
   buildAggregateCount,
   defaultValueForType,
   geoPointToMysqlInternal,
+  EPOCH_MS_NOW_PRINTED,
   isMysqlTimestampColumn,
   mysqlTemporalFsp,
   mysqlBytesPerChar,
@@ -1308,7 +1309,7 @@ export class MysqlAdapter extends BaseDbAdapter {
       return;
     }
     this.logger.warn(
-      `MySQL session time zone is not UTC (${String(row.zone)}): times the server fills in (@db.default.now, @db.mysql.onUpdate) read back shifted by its offset, and a time in the hour a clock change skips is refused. Set the server's default zone to UTC or pass { utcSession: true } to the driver; TIMESTAMP values already stored must be converted first`,
+      `MySQL session time zone is not UTC (${String(row.zone)}): times the server fills in (@db.default.now, @db.mysql.onUpdate) read back shifted by its offset, and a time in the hour a clock change skips is refused. Set the server's default zone to UTC or pass { utcSession: true } to the driver; TIMESTAMP values the app wrote must be converted first: see "Session time zone" in the MySQL adapter docs`,
     );
   }
 
@@ -3860,7 +3861,7 @@ function normalizeMysqlDefault(value: string | null, extra?: string | null): str
   }
   const lower = v.toLowerCase();
   // DEFAULT CURRENT_TIMESTAMP / current_timestamp() / CURRENT_TIMESTAMP(3) → fn:now
-  if (/^current_timestamp(?:\(\d?\))?$/.test(lower)) {
+  if (/^current_timestamp(?:\(\d?\))?$/.test(lower) || EPOCH_MS_NOW_PRINTED.test(lower)) {
     return "fn:now";
   }
   // DEFAULT uuid() — MySQL 8.0 stores as "uuid()"

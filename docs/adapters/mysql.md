@@ -99,22 +99,39 @@ The adapter writes and reads the times of `TIMESTAMP` and `DATETIME` columns as 
 - a time the server fills in (`@db.default.now`, `@db.mysql.onUpdate`) reads back shifted by the zone's offset;
 - writing a time to a `TIMESTAMP` column fails when it falls in the hour a clock change skips.
 
-The adapter logs one warning when it finds such a session. Set the server's default zone to UTC (`default-time-zone = '+00:00'`), or let the driver set it for its own connections:
+When the `DbSpace` has a logger, the adapter logs one warning about such a session, at the first insert or schema sync. Set the server's default zone to UTC (`default-time-zone = '+00:00'`), or let the driver set it for its own connections:
 
 ```typescript
 const driver = new Mysql2Driver("mysql://root:pass@localhost:3306/mydb", { utcSession: true });
 // createAdapter(uri, { utcSession: true, ...poolOptions }) does the same
 ```
 
-It is off by default because it changes how existing `TIMESTAMP` values read: MySQL converts them with the session's zone, so a time your app wrote in a session of another zone reads shifted afterwards, while one the server filled in reads right. Before you turn it on for a table with data, convert the `TIMESTAMP` columns your app has written, once, in a UTC session:
+`utcSession` is off by default, because a table that already has data needs a look first.
+
+#### Existing data
+
+A change of the session zone, on the server or with `utcSession`, changes how some stored times read. It depends on the column and on who wrote the value:
+
+| Column                                          | Written by atscript-db (your app's value)                        | Filled in by MySQL                                              |
+| ----------------------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------- |
+| `TIMESTAMP`                                     | reads shifted from now on: `CONVERT_TZ(col, '+00:00', '<zone>')` | was shifted, reads right: leave it                              |
+| `DATETIME`                                      | reads right: leave it                                            | was shifted and stays so: `CONVERT_TZ(col, '<zone>', '+00:00')` |
+| a number (`number.timestamp` without a default) | reads right                                                      | reads right                                                     |
+
+`<zone>` is the zone the sessions had. One column can hold both kinds of value:
+
+- `number.timestamp.updated`: MySQL fills it on insert, atscript-db writes it on every update. Convert only rows that have been updated, for example those where it differs from a `createdAt` of the same precision that MySQL filled in.
+- a field with `@db.default.now` that your app sometimes sets itself: only your app can tell the rows apart.
+
+Try the conversion with a `SELECT` before you update anything, and keep a backup. **`CONVERT_TZ` returns `NULL`, without an error, for a zone name the server does not know** (a server without MySQL's time zone tables knows none), so an `UPDATE` without the last line below would empty the column:
 
 ```sql
 SET time_zone = '+00:00';
--- the zone the sessions had; a name such as 'America/New_York' needs MySQL's time zone tables
-UPDATE orders SET paidAt = CONVERT_TZ(paidAt, '+00:00', '-05:00');
+UPDATE orders SET paidAt = CONVERT_TZ(paidAt, '+00:00', 'America/New_York')
+WHERE CONVERT_TZ(paidAt, '+00:00', 'America/New_York') IS NOT NULL;
 ```
 
-If the table has a column with `@db.mysql.onUpdate`, assign that column in the same statement too, or MySQL sets it to the current time. `DATETIME` columns and times stored as numbers (a `number.timestamp` field without `@db.default.now` or a column type) do not depend on the session.
+An offset such as `'-05:00'` needs no tables, but is right only for a zone without clock changes. If the table has a column with `@db.mysql.onUpdate`, add `touchedAt = touchedAt` for it to the `SET`, or MySQL sets it to the current time.
 
 A custom `TMysqlDriver` is not touched — set the zone in your own connection init.
 
@@ -466,7 +483,7 @@ createdAt: number.timestamp
 seenAt?: number
 ```
 
-A `number` field whose `@db.mysql.type` is `TIMESTAMP(n)` / `DATETIME(n)` (with or without `@db.default.now`) is written as a UTC datetime string with `n` fractional digits (up to milliseconds) and read back as epoch ms with its milliseconds. `DEFAULT` and `ON UPDATE` render as `CURRENT_TIMESTAMP(n)`, which MySQL requires for such a column — `@db.mysql.onUpdate "CURRENT_TIMESTAMP"` included; `"CURRENT_TIMESTAMP(3)"` may also be written out. A `@db.mysql.type` that is not a date type (say `BIGINT`) keeps the number as is, `@db.default.now` included.
+A `number` field whose `@db.mysql.type` is `TIMESTAMP(n)` / `DATETIME(n)` (with or without `@db.default.now`) is written as a UTC datetime string with `n` fractional digits (up to milliseconds) and read back as epoch ms with its milliseconds. `DEFAULT` and `ON UPDATE` render as `CURRENT_TIMESTAMP(n)`, which MySQL requires for such a column — `@db.mysql.onUpdate "CURRENT_TIMESTAMP"` included; `"CURRENT_TIMESTAMP(3)"` may also be written out. A `@db.mysql.type` that is not a date type (say `BIGINT`) keeps the number as is; with `@db.default.now` its default is the current time in epoch milliseconds (an expression default, MySQL 8.0.13 or later).
 
 A view column over such a column — or its `@db.agg.min` / `@db.agg.max` — is one too ([it has the source column's storage](/views/#what-a-field-reads)): filters bind the UTC datetime string at the source column's precision and calendar buckets use its native form.
 
@@ -576,7 +593,7 @@ A value of the request that MySQL refuses is `DbError("INVALID_QUERY")` (HTTP 40
 - **Locking reads:** `{ lock: 'update' | 'share', wait? }` renders `FOR UPDATE` / `FOR SHARE` [`NOWAIT` / `SKIP LOCKED`] (MySQL 8). A NOWAIT failure (errno 3572) throws a retryable `LOCK_TIMEOUT` on the read. `withTransaction(fn, { isolation })` runs `SET TRANSACTION ISOLATION LEVEL …` before `START TRANSACTION`. See [Locking reads](/api/transactions#locking-reads).
 - **A generated id that collides is an error, not a conflict.** A duplicate on `PRIMARY` for a row that carried no primary key (a generated id, for instance an exhausted `AUTO_INCREMENT`) is rethrown as `CONFLICT`; it is never silently skipped. Duplicates of an explicit key or a unique index are the ignorable ones.
 - **`NO_AUTO_VALUE_ON_ZERO`.** When the session `sql_mode` contains it, an explicit `0` / `"0"` primary key is a value, not a request for a generated id. The adapter reads `sql_mode` once per call (only when a row carries such a `0`), on the same connection as the inserts.
-- **Strict `sql_mode` is assumed.** Ignore mode — like every write of this adapter — assumes `STRICT_TRANS_TABLES` (the MySQL 8 default) or `STRICT_ALL_TABLES`: a non-strict mode silently coerces a `NOT NULL` violation to the column default instead of failing. `Mysql2Driver` makes every session strict by default ([Strict mode per session](#strict-mode)), so the assumption holds. Only when you opt out with `strictMode: false` (or use another driver) and the adapter has a logger does it warn once per driver — at the first schema operation or insert-ignore — if the session `sql_mode` lacks a strict mode.
+- **Strict `sql_mode` is assumed.** Ignore mode — like every write of this adapter — assumes `STRICT_TRANS_TABLES` (the MySQL 8 default) or `STRICT_ALL_TABLES`: a non-strict mode silently coerces a `NOT NULL` violation to the column default instead of failing. `Mysql2Driver` makes every session strict by default ([Strict mode per session](#strict-mode)), so the assumption holds. Only when you opt out with `strictMode: false` (or use another driver) and the adapter has a logger does it warn once per driver — at the first insert or schema sync — if the session `sql_mode` lacks a strict mode.
 
 ## Limitations
 

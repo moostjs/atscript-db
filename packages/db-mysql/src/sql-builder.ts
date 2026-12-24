@@ -364,7 +364,9 @@ export function buildColumnDefinition(
     if (field.defaultValue.fn === "uuid") {
       def += " DEFAULT (UUID())";
     } else if (field.defaultValue.fn === "now") {
-      def += ` DEFAULT ${currentTimestampFor(sqlType)}`;
+      // A number kept in a column of another type (`@db.mysql.type "BIGINT"`) holds epoch ms.
+      const isEpoch = field.designType === "number" && !TEMPORAL_TYPE.test(sqlType);
+      def += ` DEFAULT ${isEpoch ? EPOCH_MS_NOW : currentTimestampFor(sqlType)}`;
     }
   } else if (
     ctx.purpose === "add" &&
@@ -597,6 +599,13 @@ function mysqlJsonExtract(quotedCol: string, path: readonly string[], type: TVie
 
 /** A `TIMESTAMP` / `DATETIME` column type, with its optional fractional-seconds precision. */
 const TEMPORAL_TYPE = /^\s*(?:TIMESTAMP|DATETIME)\s*(?:\(\s*(\d)\s*\))?\s*$/i;
+
+/** The current time as epoch ms, as a column's expression default. */
+const EPOCH_MS_NOW = "(CAST(UNIX_TIMESTAMP(NOW(3)) * 1000 AS SIGNED))";
+
+/** {@link EPOCH_MS_NOW} as a server prints it back (lower case, parentheses of its own). */
+export const EPOCH_MS_NOW_PRINTED =
+  /^cast\(\(?unix_timestamp\((?:now|current_timestamp)\(3\)\) \* 1000\)? as signed(?: integer)?\)$/;
 
 /**
  * `CURRENT_TIMESTAMP` at the precision of the TIMESTAMP / DATETIME column

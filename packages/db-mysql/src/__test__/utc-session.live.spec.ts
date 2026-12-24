@@ -60,11 +60,13 @@ describe.skipIf(!reachable)("[mysql live] a session time zone other than UTC", (
     return { space, table: space.getTable(fx.UsItem) as any, zoneWarnings };
   }
 
+  const hoursFromNow = (at: number) => Math.round((at - Date.now()) / 3_600_000) + 0;
+
   /** Inserts a row and says how far (hours) its server-filled time is from now. */
   async function insertedOffset(table: any, id: number): Promise<number> {
     await table.insertOne({ id });
     const { createdAt } = await table.findById(id);
-    return Math.round((createdAt - Date.now()) / 3_600_000) + 0;
+    return hoursFromNow(createdAt);
   }
 
   it("utcSession: server-filled times are right, nothing is warned", async () => {
@@ -105,6 +107,19 @@ describe.skipIf(!reachable)("[mysql live] a session time zone other than UTC", (
     }
   });
 
+  it("a default of a BIGINT column is the epoch in ms, whatever the zone; a second sync changes nothing", async () => {
+    const { space, table } = await openTable("-05:00");
+    try {
+      await table.insertOne({ id: 7 });
+      const { filledEpochAt } = await table.findById(7);
+      expect(Math.abs(filledEpochAt - Date.now())).toBeLessThan(60_000);
+      const plan = await new SchemaSync(space).plan([fx.UsItem], { force: true });
+      expect(plan.entries.find((e) => e.name === "us_items")?.status).toBe("in-sync");
+    } finally {
+      await space.close();
+    }
+  });
+
   it("times stored before utcSession read right after the documented conversion", async () => {
     const at = Date.UTC(2026, 5, 1, 12);
     const before = await openTable("-05:00");
@@ -118,9 +133,21 @@ describe.skipIf(!reachable)("[mysql live] a session time zone other than UTC", (
         wallAt: at,
         plainAt: at,
       });
+      const filled = await after.table.findById(2);
+      expect(hoursFromNow(filled.createdAt)).toBe(0); // filled by the server: right now
+      expect(hoursFromNow(filled.filledWallAt)).toBe(-5); // …but a DATETIME stays shifted
       const driver = (after.table.getAdapter() as any).driver as Mysql2Driver;
       await driver.run(
         "UPDATE us_items SET writtenAt = CONVERT_TZ(writtenAt, '+00:00', '-05:00') WHERE id = 6",
+      );
+      expect((await after.table.findById(6)).writtenAt).toBe(at);
+      await driver.run(
+        "UPDATE us_items SET filledWallAt = CONVERT_TZ(filledWallAt, '-05:00', '+00:00') WHERE id = 2",
+      );
+      expect(hoursFromNow((await after.table.findById(2)).filledWallAt)).toBe(0);
+      // An unknown zone name gives NULL: the guard keeps the value.
+      await driver.run(
+        "UPDATE us_items SET writtenAt = CONVERT_TZ(writtenAt, '+00:00', 'No/Zone') WHERE id = 6 AND CONVERT_TZ(writtenAt, '+00:00', 'No/Zone') IS NOT NULL",
       );
       expect((await after.table.findById(6)).writtenAt).toBe(at);
     } finally {

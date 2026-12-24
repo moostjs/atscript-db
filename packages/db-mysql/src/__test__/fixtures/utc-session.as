@@ -15,4 +15,12 @@ export interface UsItem {
     wallAt?: number.timestamp
 
     plainAt?: number.timestamp
+
+    @db.mysql.type 'DATETIME(3)'
+    @db.default.now
+    filledWallAt?: number.timestamp
+
+    @db.mysql.type 'BIGINT'
+    @db.default.now
+    filledEpochAt?: number.timestamp
 }
