@@ -82,7 +82,10 @@ export function dbErrorToHttp(error: DbError): HttpError {
   if (error.code === "INVALID_QUERY" && first?.code === "ISOLATION_MISMATCH") {
     return errorEnvelope(500, error.message, errors, first.code, first.params);
   }
-  return errorEnvelope(dbErrorCodeToStatus[error.code] ?? 400, error.message, errors, error.code);
+  // The message of an `INSERT_ONLY` error also names the call to make instead,
+  // which HTTP does not offer; its entry does not.
+  const message = error.code === "INSERT_ONLY" && first ? first.message : error.message;
+  return errorEnvelope(dbErrorCodeToStatus[error.code] ?? 400, message, errors, error.code);
 }
 
 function transformValidationError(error: unknown, reply: (response: unknown) => void) {

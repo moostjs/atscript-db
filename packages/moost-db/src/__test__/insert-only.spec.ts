@@ -106,6 +106,8 @@ describe("an insert-only table over HTTP", () => {
       code: "INSERT_ONLY",
       errors: [{ code: "INSERT_ONLY", message: expect.stringContaining("insert-only") }],
     });
+    // (what the same call in code is told to do instead)
+    expect(JSON.stringify(res.body)).not.toMatch(/deleteMany|by filter/);
     expect(await readings.count({ filter: {} })).toBe(before);
   });
 
