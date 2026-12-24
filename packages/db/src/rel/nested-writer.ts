@@ -1549,7 +1549,7 @@ export async function batchPatchNestedFrom(
           ...keyFilter(child as Record<string, unknown>, childPKs),
           [fkField]: parentPK,
         }));
-        await targetTable.deleteMany(orFilter(removeFilters));
+        await wrapNestedError(navField, () => targetTable.deleteMany(orFilter(removeFilters)));
       }
 
       // $update
@@ -1767,7 +1767,8 @@ function requireKeys(
  * FROM half of {@link planNestedFromVia}: ONE read of every keyed child the
  * batch names; a child that exists under a different parent (or none) →
  * `CONFLICT`. Keys that match no row pass (the usual "nothing matched"
- * semantics apply). Returns the keys of the children found under their parent.
+ * semantics apply), except a `$update` / `$remove` key that itself names
+ * another parent (the foreign key is part of the child's key). Returns the keys of the children found under their parent.
  */
 async function checkFromOwnership(
   targetTable: TWritableTable,
@@ -1810,6 +1811,7 @@ async function checkFromOwnership(
         );
       }
       requireKeys(ops.remove, childPKs, navField, "$remove");
+      claim(ops.remove, parentPK, "$remove");
     }
   }
 
@@ -1824,16 +1826,19 @@ async function checkFromOwnership(
     childPKs,
     select,
   );
+  const fkInKey = childPKs.includes(fkField);
   for (const { parentPK, child, op } of claims) {
     const row = stored.get(child);
-    if (!row) continue;
-    const key = pkTupleKey(child, childPKs);
+    const named = op === "$update" || op === "$remove";
+    // Neither may reach the child that has the parent's key in place of the one sent.
+    if (!row && !(fkInKey && named && !sameKey(child[fkField], parentPK))) continue;
     if (
-      !sameKey(row[fkField], parentPK) &&
-      !(
-        typeof parentPK === "string" &&
-        (await storedWith(targetTable, keyFilter(child, childPKs), fkField, parentPK))
-      )
+      !row ||
+      (!sameKey(row[fkField], parentPK) &&
+        !(
+          typeof parentPK === "string" &&
+          (await storedWith(targetTable, keyFilter(child, childPKs), fkField, parentPK))
+        ))
     ) {
       const label = childPKs.map((pk) => keyString(child[pk])).join(", ");
       throw new DbError("CONFLICT", [
@@ -1843,7 +1848,7 @@ async function checkFromOwnership(
         },
       ]);
     }
-    owned.add(key);
+    if (op !== "$remove") owned.add(pkTupleKey(child, childPKs));
   }
   return owned;
 }
@@ -2034,7 +2039,7 @@ async function fromReplace(
     }
   }
   if (orphanFilters.length > 0) {
-    await targetTable.deleteMany(orFilter(orphanFilters));
+    await wrapNestedError(navField, () => targetTable.deleteMany(orFilter(orphanFilters)));
   }
 
   if (toReplace.length > 0) {

@@ -177,4 +177,41 @@ describe("ownership of children keyed by the parent's key", () => {
       { orderCode: "o2", lineNo: 1, qty: 2 },
     ]);
   });
+
+  it("a $remove naming another order's line (composite key) is refused, both lines stay", async () => {
+    await t(fx.WfUser).insertOne({ id: "u1" });
+    await t(fx.WfOrder).insertOne({ code: "o1", ownerId: "u1", lines: [{ lineNo: 1, qty: 1 }] });
+    await t(fx.WfOrder).insertOne({ code: "o2", ownerId: "u1", lines: [{ lineNo: 1, qty: 2 }] });
+    const error = await caught(
+      t(fx.WfOrder).updateOne({
+        code: "o2",
+        lines: { $remove: [{ orderCode: "o1", lineNo: 1 }] },
+      }),
+    );
+    expect(error.code).toBe("CONFLICT");
+    expect(byKey(await all(fx.WfLine), "orderCode")).toMatchObject([
+      { orderCode: "o1", lineNo: 1, qty: 1 },
+      { orderCode: "o2", lineNo: 1, qty: 2 },
+    ]);
+  });
+
+  it.each(["$update", "$remove"])(
+    "%s: an entry whose key names another order is refused also when no such line is stored",
+    async (op) => {
+      await t(fx.WfUser).insertOne({ id: "u1" });
+      await t(fx.WfOrder).insertOne({ code: "o1", ownerId: "u1", lines: [{ lineNo: 1, qty: 1 }] });
+      await t(fx.WfOrder).insertOne({ code: "o2", ownerId: "u1", lines: [{ lineNo: 1, qty: 2 }] });
+      const error = await caught(
+        t(fx.WfOrder).updateOne({
+          code: "o2",
+          lines: { [op]: [{ orderCode: "o3", lineNo: 1, qty: 9 }] },
+        }),
+      );
+      expect(error.code).toBe("CONFLICT");
+      expect(byKey(await all(fx.WfLine), "orderCode")).toMatchObject([
+        { orderCode: "o1", lineNo: 1, qty: 1 },
+        { orderCode: "o2", lineNo: 1, qty: 2 },
+      ]);
+    },
+  );
 });
