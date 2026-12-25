@@ -88,7 +88,10 @@ function outputClause(target: TMssqlInsertTarget): string {
  * A generated-identity `insert` (its {@link outputClause}) reading back the
  * keys it inserted: `DECLARE @keys TABLE (<key columns>); <insert>; SELECT
  * <key columns> FROM @keys`. An OUTPUT without INTO is refused on a table
- * with an enabled trigger (334), so every one goes INTO.
+ * with an enabled trigger (334), so every one goes INTO. Under an INSTEAD OF
+ * INSERT trigger, OUTPUT reports the rows as the INSERT would have written
+ * them: their identity is 0 (`insertedId: 0`), and the rows the trigger
+ * stores, if it does, have other ids.
  */
 function withKeys(target: TMssqlInsertTarget, insert: TSqlFragment): TSqlFragment {
   const declared = target.keys.map((k) => `${qi(k.column)} ${k.type}`).join(", ");
