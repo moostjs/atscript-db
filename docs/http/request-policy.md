@@ -142,7 +142,24 @@ export function toHttpError(error: unknown) {
 }
 ```
 
-In a Moost controller of your own you need neither: put [`@UseValidationErrorTransform()`](./errors#own-endpoints) on it.
+Neither of them writes to the log. A `5xx` answer hides what the database said (as does the `409` of a [refusing trigger](./errors#rule-violation)), so log the original error in the interceptor that answers:
+
+```ts
+import { inspect } from "node:util";
+import { defineErrorInterceptor, useLogger } from "moost";
+import { toHttpError } from "./to-http-error"; // the function above
+
+export const answerDbErrors = defineErrorInterceptor((error, reply) => {
+  const http = toHttpError(error);
+  if (!http) return;
+  if (http.body.statusCode >= 500) useLogger("db").error(inspect(error)); // with its cause
+  reply(http);
+});
+```
+
+The original error is also the `cause` of the returned one. It is never sent to the client.
+
+In a Moost controller of your own you need none of this: put [`@UseValidationErrorTransform()`](./errors#own-endpoints) on it.
 
 ## Next steps
 

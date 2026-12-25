@@ -3,7 +3,7 @@ import { httpKind, type HttpError } from "@moostjs/event-http";
 import { tryGetCurrent, type EventContext } from "@wooksjs/event-core";
 import { defineInterceptor, Intercept, TInterceptorPriority } from "moost";
 
-import { errorEnvelope, MOOST_DB_MESSAGES, validatorErrorToHttp } from "./http-errors";
+import { errorEnvelope, MOOST_DB_MESSAGES, validatorErrorToHttp, withCause } from "./http-errors";
 import { logServerFault } from "./server-fault";
 
 export { badRequest, errorEnvelope } from "./http-errors";
@@ -80,11 +80,15 @@ const ENTRY_CODE_FALLBACK: ReadonlySet<string> = new Set([
 /**
  * The HTTP answer of a `DbError` — what a request gets when the core throws it.
  * A permission layer answering "like the core would" builds the same `DbError`
- * and returns this, so the two answers cannot drift apart. Pure: the
- * `Retry-After` header of a `STORE_THROTTLED` 429 is set by
- * the validation interceptor, not here.
+ * and returns this, so the two answers cannot drift apart. `error` is the
+ * answer's `cause`. Pure: the validation interceptor logs a server fault and
+ * sets the `Retry-After` header of a `STORE_THROTTLED` 429, not this function.
  */
 export function dbErrorToHttp(error: DbError): HttpError {
+  return withCause(dbErrorEnvelope(error), error);
+}
+
+function dbErrorEnvelope(error: DbError): HttpError {
   // The engine text an entry keeps in `details` stays server-side.
   const fallback = ENTRY_CODE_FALLBACK.has(error.code) ? error.code : undefined;
   const errors = error.errors.map(({ path, message, code = fallback, params }) => ({

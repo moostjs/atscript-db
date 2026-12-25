@@ -1,8 +1,20 @@
-import { describe, it, expect, beforeAll, beforeEach, afterEach } from "vite-plus/test";
+import { inspect } from "node:util";
+
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vite-plus/test";
 import { DbError } from "@atscript/db";
 import { ValidatorError } from "@atscript/typescript/utils";
 import { createAdapter } from "@atscript/db-memory";
-import { clearGlobalWooks, getMoostInfact, setTranslator } from "moost";
+import { Get, MoostHttp } from "@moostjs/event-http";
+import {
+  clearGlobalWooks,
+  Controller,
+  defineErrorInterceptor,
+  getMoostInfact,
+  Intercept,
+  Moost,
+  setTranslator,
+  useLogger,
+} from "moost";
 
 import { AsDbController } from "../as-db.controller";
 import { TableController } from "../decorators";
@@ -108,6 +120,68 @@ describe("dbErrorToHttp", () => {
       .body as any;
     expect(body.errors[0].code).toBeUndefined();
   });
+});
+
+describe("the cause of a mapped error", () => {
+  const engine = new Error("connect ECONNREFUSED 10.0.0.7");
+  const entry = { path: "", message: "The data store failed" };
+  const store = new DbError("STORE_FAILED", [entry], undefined, { cause: engine });
+  const validation = new ValidatorError([{ path: "name", message: "Required" }]);
+
+  it("is the original error", () => {
+    const refused = new DbError("RULE_VIOLATION", [entry]);
+    const nested = new DbError("INVALID_QUERY", [{ ...entry, code: "ISOLATION_MISMATCH" }]);
+    for (const error of [store, refused, nested]) {
+      expect(dbErrorToHttp(error).cause).toBe(error);
+    }
+    expect(validatorErrorToHttp(validation)?.cause).toBe(validation);
+  });
+
+  it("is not part of the error's JSON", () => {
+    const http = dbErrorToHttp(store);
+    expect(Object.keys(http)).not.toContain("cause");
+    expect(JSON.stringify([http, http.body])).not.toContain("ECONNREFUSED");
+  });
+
+  it.each(["application/json", "text/html", "text/plain"])(
+    "is for the app's log and its transformErrorBody, not for the client: %s",
+    async (accept) => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      const seen: unknown[] = [];
+      const mapErrors = defineErrorInterceptor((error, reply) => {
+        if (!(error instanceof DbError)) return;
+        const http = dbErrorToHttp(error);
+        if (http.body.statusCode >= 500) useLogger("db").error(inspect(error));
+        reply(http);
+      });
+      @Controller("own")
+      @Intercept(mapErrors)
+      class Own {
+        @Get("fail")
+        fail() {
+          throw store;
+        }
+      }
+      const http = new MoostHttp({
+        transformErrorBody: (body, error) => {
+          seen.push(error.cause);
+          return body;
+        },
+      });
+      const app = new Moost();
+      app.adapter(http);
+      await app.registerControllers(Own).init();
+      const res = (await http.request("/own/fail", { headers: { accept } }))!;
+      expect(res.status).toBe(502);
+      const text = await res.text();
+      expect(text).toContain("The data store failed");
+      expect(text).not.toContain("ECONNREFUSED");
+      expect(seen).toEqual([store]);
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(String(logged.mock.calls[0]![0])).toContain("ECONNREFUSED");
+      logged.mockRestore();
+    },
+  );
 });
 
 describe("validatorErrorToHttp", () => {
