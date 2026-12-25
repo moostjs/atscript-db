@@ -37,6 +37,10 @@ export interface TMockDriverOptions {
   run?: (sql: string, params?: unknown[]) => Partial<TMssqlRunResult> | undefined;
   /** Canned `all` / `get` rows by SQL substring — first match wins. */
   all?: Array<[substring: string, rows: unknown[]]>;
+  /** The error an `exec` statement fails with, if any. */
+  execError?: (sql: string) => Error | undefined;
+  /** Rows of an `all` / `get` by SQL and params, asked before {@link all}; `undefined` passes on. */
+  answer?: (sql: string, params?: unknown[]) => unknown[] | undefined;
   /** Server facts of `serverInfo()`. */
   info?: Partial<TMssqlServerInfo>;
 }
@@ -55,7 +59,8 @@ export function createMockDriver(options: TMockDriverOptions = {}): TMockDriver 
   const begun: Array<TDbIsolationLevel | undefined> = [];
   let commits = 0;
   let rollbacks = 0;
-  const pick = (sql: string) => options.all?.find(([s]) => sql.includes(s))?.[1];
+  const pick = (sql: string, params?: unknown[]) =>
+    options.answer?.(sql, params) ?? options.all?.find(([s]) => sql.includes(s))?.[1];
 
   const executor = (via: CapturedCall["via"]): TMssqlExecutor => ({
     async run(sql, params) {
@@ -64,14 +69,16 @@ export function createMockDriver(options: TMockDriverOptions = {}): TMockDriver 
     },
     async all<T>(sql: string, params?: unknown[]): Promise<T[]> {
       calls.push({ via, method: "all", sql, params });
-      return (pick(sql) ?? []) as T[];
+      return (pick(sql, params) ?? []) as T[];
     },
     async get<T>(sql: string, params?: unknown[]): Promise<T | null> {
       calls.push({ via, method: "get", sql, params });
-      return ((pick(sql) ?? [])[0] ?? null) as T | null;
+      return ((pick(sql, params) ?? [])[0] ?? null) as T | null;
     },
     async exec(sql) {
       calls.push({ via, method: "exec", sql });
+      const error = options.execError?.(sql);
+      if (error) throw error;
     },
   });
 

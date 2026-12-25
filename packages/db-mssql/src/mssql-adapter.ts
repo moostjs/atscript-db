@@ -3,6 +3,7 @@ import type {
   DbQuery,
   DbSpace,
   FilterExpr,
+  TColumnDiff,
   TDbDefaultFn,
   TDbDeleteManyOptions,
   TDbDeleteResult,
@@ -11,12 +12,18 @@ import type {
   TDbInsertManyResult,
   TDbInsertResult,
   TDbIsolationLevel,
+  TDbObjectKind,
   TDbReplaceOptions,
   TDbUpdateOptions,
   TDbUpdateResult,
   TEnsureTableOptions,
+  TExistingColumn,
   TFieldOps,
+  TForeignKeyChange,
   TIndexChange,
+  TPrimaryKeyChange,
+  TReferencingForeignKey,
+  TSyncColumnResult,
   TTransactionOptions,
   TValueFormatterPair,
 } from "@atscript/db";
@@ -46,13 +53,21 @@ import {
   indexFilterDefinition,
 } from "./ddl";
 import { decimalReads, restoreDecimals } from "./decimal-read";
-import { mssqlDialect, quoteTableName } from "./dialect";
+import { mssqlDialect, qi, quoteTableName } from "./dialect";
 import { mapWriteError, mssqlContention } from "./errors";
 import { buildWhere, decimalOperandPlaceholder, plainDecimal } from "./filter-builder";
 import { defaultFill, planInsertMany, planInsertOne, sortByIdentity, without } from "./insert";
 import type { TMssqlInsertStatement, TMssqlInsertTarget } from "./insert";
 import { geoPointFormatter } from "./point-value";
 import { assertReadLock } from "./read-lock";
+import * as columns from "./sync/columns";
+import { run } from "./sync/context";
+import type { TMssqlSyncContext } from "./sync/context";
+import * as foreignKeys from "./sync/foreign-keys";
+import { fitKeyLengths, widenKeyLengths } from "./sync/key-length";
+import * as objects from "./sync/objects";
+import { rebuildPrimaryKey } from "./sync/primary-key";
+import { recreateTable } from "./sync/recreate";
 import { isTextType, mssqlCollation, mssqlTypeFromField } from "./type-mapper";
 import type {
   TMssqlAdapterOptions,
@@ -291,7 +306,22 @@ export class MssqlAdapter extends BaseDbAdapter {
   /** A member of a plain or unique index, or a field a foreign key references. */
   private _isKeyed(field: TDbFieldMeta): boolean {
     if (!this._table) return false;
-    if (this._indexMembers().has(field.physicalName)) return true;
+    return this._indexMembers().has(field.physicalName) || this._isForeignKeyTarget(field);
+  }
+
+  /**
+   * The physical columns a unique index never filters on, so the index
+   * allows one empty value there: the derived columns (a filtered index
+   * cannot name a computed column, rule 20).
+   */
+  private _unfilteredMembers(): ReadonlySet<string> {
+    return new Set(
+      this._table.fieldDescriptors.filter((f) => f.derived).map((f) => f.physicalName),
+    );
+  }
+
+  /** Whether a foreign key (of any table in the space) references `field`. */
+  private _isForeignKeyTarget(field: TDbFieldMeta): boolean {
     return (
       this._space?.getReferencedFields(this._table.tableName, this._table.schema).has(field.path) ??
       false
@@ -624,12 +654,12 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   /**
    * Creates the table when it does not exist (and its `@db.schema`), with
-   * its primary key, defaults and foreign keys (`NO ACTION`); the indexes
-   * come from {@link syncIndexes}.
+   * its primary key, defaults, derived (persisted computed) columns and
+   * foreign keys (`NO ACTION`); the indexes come from {@link syncIndexes}.
    *
    * @throws for a view; for an increment field other than the primary key's
-   *   one part (one IDENTITY per table); for a `@db.column.derived` field;
-   *   for a foreign key to a unique field that may be empty
+   *   one part (one IDENTITY per table); for a foreign key to a unique field
+   *   that may be empty
    */
   async ensureTable(opts?: TEnsureTableOptions): Promise<void> {
     const name = this._table.tableName;
@@ -696,19 +726,17 @@ export class MssqlAdapter extends BaseDbAdapter {
    * Plain and unique indexes. A unique index over fields that may be empty
    * is filtered (`WHERE "a" IS NOT NULL …`), so many rows may leave them
    * empty — except a derived member, which a filtered index cannot name.
-   * A member that becomes required or optional rebuilds the index.
+   * A member that becomes required or optional rebuilds the index. Rule 3's
+   * key length moves with the indexes: a text member without a length is
+   * narrowed to `NVARCHAR(255)` right before its index is created, and
+   * widened back to `NVARCHAR(MAX)` once no index is left over it.
    */
   protected override async _syncIndexes(dryRun: boolean): Promise<TIndexChange[]> {
+    const ctx = this._syncContext();
     const quoted = this._quotedTable();
-    const derived = new Set(
-      this._table.fieldDescriptors.filter((f) => f.derived).map((f) => f.physicalName),
-    );
+    const unfiltered = ctx.table!.unfiltered;
     const exec = this._exec();
-    const run = async (sql: string): Promise<void> => {
-      this._log(sql);
-      await exec.exec(sql);
-    };
-    return this.syncIndexesWithDiff({
+    const changes = await this.syncIndexesWithDiff({
       dryRun,
       skipIndex: (index) => (index.type === "plain" || index.type === "unique" ? undefined : null),
       listExisting: async () =>
@@ -717,10 +745,147 @@ export class MssqlAdapter extends BaseDbAdapter {
             quoted,
           ]),
         ),
-      renderDesiredDefinition: (index) => indexFilterDefinition(index, derived),
-      createIndex: (index, name) => run(createIndexSql(quoted, index, name, derived)),
-      dropIndex: (name) => run(dropIndexSql(quoted, name)),
+      renderDesiredDefinition: (index) => indexFilterDefinition(index, unfiltered),
+      createIndex: async (index, name) => {
+        await fitKeyLengths(ctx, index);
+        await run(ctx, createIndexSql(quoted, index, name, unfiltered));
+      },
+      dropIndex: (name) => run(ctx, dropIndexSql(quoted, name)),
     });
+    if (!dryRun) await widenKeyLengths(ctx);
+    return changes;
+  }
+
+  // ── Schema sync ─────────────────────────────────────────────────────────
+
+  /** `ALTER COLUMN` changes a column's type in place (its dependants lifted and restored). */
+  override supportsColumnModify = true;
+
+  /** What the `sync/*` steps need of this adapter; the table part only when one is bound. */
+  private _syncContext(): TMssqlSyncContext {
+    const table = this._table;
+    const schema = table?.schema;
+    return {
+      exec: () => this._exec(),
+      transaction: (fn) => this.withTransaction(fn),
+      log: (sql) => this._log(sql),
+      logger: this.logger,
+      qualify: (name, inSchema = schema) => (inSchema ? `${qi(inSchema)}.${qi(name)}` : qi(name)),
+      table: table && {
+        name: table.tableName,
+        schema,
+        quoted: this._quotedTable(),
+        readable: table,
+        identity: this._identity,
+        typeMapper: (field) => this.typeMapper(field),
+        unfiltered: this._unfilteredMembers(),
+      },
+    };
+  }
+
+  /**
+   * The live columns: type, nullability, key membership, default (in the
+   * model's form: `fn:now`, an unquoted string, `fn:increment` for the
+   * IDENTITY), computed (`generated`). A text column whose length rule 3
+   * alone decides reports the model's type while it is `NVARCHAR(255)` or
+   * `NVARCHAR(MAX)`: index sync owns that length.
+   */
+  async getExistingColumns(): Promise<TExistingColumn[]> {
+    return columns.existingColumns(this._syncContext(), this._quotedTable());
+  }
+
+  /** {@link getExistingColumns} of `tableName` (in the bound table's schema). */
+  async getExistingColumnsForTable(tableName: string): Promise<TExistingColumn[]> {
+    const ctx = this._syncContext();
+    return columns.existingColumns(ctx, ctx.qualify(tableName));
+  }
+
+  /**
+   * Renames, adds, backfills, type / nullability / default changes in one
+   * transaction (see `sync/columns.ts`).
+   *
+   * @throws for an increment field other than the primary key's one part
+   */
+  async syncColumns(diff: TColumnDiff): Promise<TSyncColumnResult> {
+    this._assertIncrements();
+    return columns.syncColumns(this._syncContext(), diff);
+  }
+
+  async dropColumns(names: string[]): Promise<void> {
+    await columns.dropColumns(this._syncContext(), names);
+  }
+
+  async dropIndexesForColumns(names: string[]): Promise<void> {
+    await columns.dropIndexesForColumns(this._syncContext(), names);
+  }
+
+  /** Rebuilds the table under a temporary name and swaps it in, in one transaction. */
+  async recreateTable(): Promise<void> {
+    await recreateTable(this._syncContext());
+  }
+
+  async rebuildPrimaryKey(change: TPrimaryKeyChange): Promise<void> {
+    await rebuildPrimaryKey(this._syncContext(), change);
+  }
+
+  async countKeyViolations(cols: readonly string[], tableName?: string): Promise<number> {
+    return objects.countKeyViolations(this._syncContext(), cols, tableName);
+  }
+
+  override async hasRows(tableName?: string): Promise<boolean> {
+    return objects.hasRows(this._syncContext(), tableName);
+  }
+
+  async dropTable(): Promise<void> {
+    await objects.dropTable(this._syncContext());
+  }
+
+  override async dropTableByName(tableName: string, schema?: string): Promise<void> {
+    await objects.dropTableByName(this._syncContext(), tableName, schema);
+  }
+
+  /** The foreign keys among the tables first (a cycle), then the tables, in one transaction. */
+  override async dropTablesByName(
+    tableNames: string[],
+    schemas?: ReadonlyArray<string | undefined>,
+  ): Promise<void> {
+    await objects.dropTablesByName(this._syncContext(), tableNames, schemas);
+  }
+
+  override async dropViewByName(viewName: string, schema?: string): Promise<void> {
+    await objects.dropViewByName(this._syncContext(), viewName, schema);
+  }
+
+  /** `sp_rename`, with the `PK_` / `DF_` / `FK_` constraints named after the table. */
+  async renameTable(oldName: string): Promise<void> {
+    await objects.renameTable(this._syncContext(), oldName);
+  }
+
+  async getObjectKind(name: string, schema?: string): Promise<TDbObjectKind | undefined> {
+    return objects.getObjectKind(this._syncContext(), name, schema);
+  }
+
+  async getReferencingForeignKeys(
+    tableName: string,
+    schema?: string,
+  ): Promise<TReferencingForeignKey[]> {
+    return objects.getReferencingForeignKeys(this._syncContext(), tableName, schema);
+  }
+
+  async syncForeignKeys(): Promise<TForeignKeyChange[]> {
+    return this.syncForeignKeysWithDiff(
+      foreignKeys.foreignKeyDiffOptions(this._syncContext(), false),
+    );
+  }
+
+  async planForeignKeys(): Promise<TForeignKeyChange[]> {
+    return this.syncForeignKeysWithDiff(
+      foreignKeys.foreignKeyDiffOptions(this._syncContext(), true),
+    );
+  }
+
+  async dropForeignKeys(fkFieldKeys: string[]): Promise<void> {
+    await foreignKeys.dropForeignKeys(this._syncContext(), fkFieldKeys);
   }
 }
 

@@ -1,11 +1,13 @@
 import { DbError } from "@atscript/db";
 import {
   arithOverflowError,
+  jsonDollarPath,
   numericOutOfRangeError,
   parseRegexString,
   tryRegexToLike,
 } from "@atscript/db-sql-tools";
 import type { SqlDialect, TSqlFragment } from "@atscript/db-sql-tools";
+import type { TViewJsonType } from "@atscript/db";
 
 import { errorNumber } from "./driver/driver-error";
 import { readLockHint } from "./read-lock";
@@ -57,6 +59,37 @@ export function mssqlRegex(quotedCol: string, value: unknown): TSqlFragment {
     ? "'i'"
     : `IIF(LEFT(${quotedCol}, 0) + N'A' = LEFT(${quotedCol}, 0) + N'a', 'i', 'c')`;
   return { sql: `REGEXP_LIKE(${quotedCol}, ?, ${flag})`, params: [pattern] };
+}
+
+/**
+ * Typed read of a JSON leaf (`SqlDialect.jsonExtract`): what a derived
+ * column computes (and, from Phase 3, a view field over a JSON leaf). Lax:
+ * `JSON_VALUE` gives the leaf as text — NULL for a missing path, JSON
+ * `null`, an object or an array, and a string leaf over 4,000 characters —
+ * converted to the declared type. SQL Server 2022 cannot tell the JSON
+ * string `"5"` from the number `5` in a scalar expression, so a leaf of
+ * another JSON type converts (`"5"` → 5, `5` → `'5'`, `"true"` → 1) instead
+ * of reading NULL. Rows Atscript DB writes are validated, so their leaves
+ * always have the declared type. Deterministic, so a persisted computed
+ * column over it can be indexed.
+ */
+export function mssqlJsonExtract(
+  quotedCol: string,
+  path: readonly string[],
+  type: TViewJsonType,
+): string {
+  const leaf = `JSON_VALUE(${quotedCol}, ${jsonDollarPath(path, mssqlStringLiteral)})`;
+  switch (type) {
+    case "number": {
+      return `TRY_CAST(${leaf} AS FLOAT)`;
+    }
+    case "boolean": {
+      return `CASE ${leaf} WHEN 'true' THEN CAST(1 AS BIT) WHEN 'false' THEN CAST(0 AS BIT) END`;
+    }
+    default: {
+      return leaf;
+    }
+  }
 }
 
 /**
@@ -161,6 +194,7 @@ export const mssqlDialect: SqlDialect = {
     };
   },
   integerText: (expr) => `CAST(CAST(${expr} AS BIGINT) AS NVARCHAR(20))`,
+  jsonExtract: mssqlJsonExtract,
   predicateValue: (predicate) => `CASE WHEN ${predicate} THEN 1 ELSE 0 END`,
   mapQueryError: mapMssqlQueryError,
   createViewPrefix: "CREATE OR ALTER VIEW",

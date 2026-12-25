@@ -1,9 +1,27 @@
 import type { TDbCollation, TDbFieldMeta } from "@atscript/db";
 
 import { MSSQL_COLLATION_RE } from "./annotation-values";
+import { canonicalTypeText } from "./sync/live-type";
 
 /** The longest `NVARCHAR(n)`; a longer `@expect.maxLength` is `NVARCHAR(MAX)`. */
 const NVARCHAR_MAX_LENGTH = 4000;
+
+/** Unbounded text: a text field without a length that is not keyed (rule 3). */
+export const MAX_TEXT_TYPE = "NVARCHAR(MAX)";
+
+/**
+ * Keyed text without a length of its own (rule 3): an index member, a
+ * foreign-key target, a primary-key part, a field with a default —
+ * `NVARCHAR(MAX)` cannot be an index key.
+ */
+export const KEY_TEXT_TYPE = "NVARCHAR(255)";
+
+/**
+ * A `@db.column.derived` text column without a length of its own: rule 3's
+ * key length for now (open question 2 of the Phase 2 design: `NVARCHAR(4000)`,
+ * `JSON_VALUE`'s own width, would cut nothing).
+ */
+export const DERIVED_TEXT_TYPE = KEY_TEXT_TYPE;
 
 /** A text type: `NVARCHAR(…)`, `VARCHAR(…)`, `NCHAR(…)`, `CHAR(…)` — what takes a COLLATE clause. */
 export function isTextType(sqlType: string): boolean {
@@ -15,15 +33,17 @@ export function isTextType(sqlType: string): boolean {
  *
  * - A foreign key's column has its target's type (`keyed`), whose type,
  *   length and collation SQL Server requires to match.
- * - `@db.mssql.type` is used verbatim.
+ * - `@db.mssql.type` is used as written, in the spelling introspection reads
+ *   (`canonicalTypeText`: upper case, no spaces, synonyms resolved).
  * - `number`: `DECIMAL(p,s)` with `@db.column.precision`, `BIGINT` for an
  *   increment, a timestamp or `@db.default.now` (epoch milliseconds), sized
  *   integers by their tags, else `FLOAT`.
  * - `string`: `NCHAR(1)` for a `char`, `NVARCHAR(n)` with
  *   `@expect.maxLength` (≤ 4000, else `NVARCHAR(MAX)`), `NCHAR(36)` for a
- *   uuid default, `NVARCHAR(255)` when keyed — a primary key, a default, a
- *   derived column, or `keyed` (an index member or a foreign-key target):
- *   `NVARCHAR(MAX)` cannot be an index key — else `NVARCHAR(MAX)`.
+ *   uuid default, {@link DERIVED_TEXT_TYPE} for a derived column,
+ *   {@link KEY_TEXT_TYPE} when keyed — a primary key, a default, or `keyed`
+ *   (an index member or a foreign-key target): `NVARCHAR(MAX)` cannot be an
+ *   index key — else `NVARCHAR(MAX)`.
  * - `decimal` `DECIMAL(10,2)` unless `@db.column.precision`, `long`
  *   `BIGINT`, `boolean` `BIT`, `db.geoPoint` `GEOGRAPHY`; JSON, objects and
  *   arrays `NVARCHAR(MAX)`.
@@ -40,7 +60,7 @@ export function mssqlTypeFromField(field: TDbFieldMeta, keyed = false): string {
 
   const override = metadata?.get("db.mssql.type") as string | undefined;
   if (override) {
-    return override;
+    return canonicalTypeText(override);
   }
 
   if (field.isGeoPoint && !field.encrypted) {
@@ -86,16 +106,19 @@ export function mssqlTypeFromField(field: TDbFieldMeta, keyed = false): string {
       if (defaultFn === "uuid") {
         return "NCHAR(36)";
       }
-      return keyLength || field.derived ? "NVARCHAR(255)" : "NVARCHAR(MAX)";
+      if (field.derived) {
+        return DERIVED_TEXT_TYPE;
+      }
+      return keyLength ? KEY_TEXT_TYPE : MAX_TEXT_TYPE;
     }
     case "json":
     case "object":
     case "array": {
-      return "NVARCHAR(MAX)";
+      return MAX_TEXT_TYPE;
     }
     default: {
       // a union of primitives: text
-      return keyLength ? "NVARCHAR(255)" : "NVARCHAR(MAX)";
+      return keyLength ? KEY_TEXT_TYPE : MAX_TEXT_TYPE;
     }
   }
 }

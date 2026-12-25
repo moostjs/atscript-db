@@ -4,6 +4,7 @@ import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import { defaultValueToSqlLiteral, foreignKeySql } from "@atscript/db-sql-tools";
 
 import { mssqlStringLiteral, qi } from "./dialect";
+import { derivedColumnSql } from "./sync/derived";
 import { mssqlCollateClause } from "./type-mapper";
 
 // ── names ───────────────────────────────────────────────────────────────────
@@ -86,11 +87,13 @@ export interface TMssqlCreateTableContext {
 /**
  * `IF OBJECT_ID(…) IS NULL CREATE TABLE …` of a table: one column per stored
  * field (`NULL` / `NOT NULL` always explicit, a named `DF_` default, the
- * IDENTITY), a named primary key, and a named foreign key per reference —
- * always `NO ACTION`: Atscript DB runs cascades and set-null itself.
+ * IDENTITY), a persisted computed column per `@db.column.derived` field
+ * (`derivedColumnSql`), a named primary key, and a named foreign key per
+ * reference — always `NO ACTION`: Atscript DB runs cascades and set-null
+ * itself.
  *
- * @throws for a `@db.column.derived` field, and for a foreign key to a
- *   unique field that may be empty (see {@link assertReferenceable})
+ * @throws for a foreign key to a unique field that may be empty (see
+ *   {@link assertReferenceable})
  */
 export function buildCreateTable(
   quotedTable: string,
@@ -103,9 +106,8 @@ export function buildCreateTable(
   for (const field of fields) {
     if (field.ignored) continue;
     if (field.derived) {
-      throw new Error(
-        `"${ctx.name}.${field.path}": the SQL Server adapter does not support @db.column.derived columns`,
-      );
+      defs.push(derivedColumnSql(field, ctx.typeMapper(field)));
+      continue;
     }
     defs.push(columnDefinition(field, ctx));
     if (field.isPrimaryKey) keys.push(qi(field.physicalName));
@@ -124,8 +126,14 @@ export function buildCreateTable(
   );
 }
 
-/** `"col" TYPE[ COLLATE c][ IDENTITY(start, 1)] NULL|NOT NULL[ CONSTRAINT "DF_…" DEFAULT (expr)]`. */
-function columnDefinition(field: TDbFieldMeta, ctx: TMssqlCreateTableContext): string {
+/**
+ * `"col" TYPE[ COLLATE c][ IDENTITY(start, 1)] NULL|NOT NULL[ CONSTRAINT "DF_…" DEFAULT (expr)]`:
+ * a stored column in `CREATE TABLE` and `ALTER TABLE … ADD`.
+ */
+export function columnDefinition(
+  field: TDbFieldMeta,
+  ctx: Pick<TMssqlCreateTableContext, "name" | "typeMapper" | "identity">,
+): string {
   const column = field.physicalName;
   const type = ctx.typeMapper(field);
   let def = `${qi(column)} ${type}${mssqlCollateClause(field, type)}`;
@@ -139,19 +147,22 @@ function columnDefinition(field: TDbFieldMeta, ctx: TMssqlCreateTableContext): s
   return def;
 }
 
-/** `CONSTRAINT "FK_…" FOREIGN KEY (…) REFERENCES … (…) ON DELETE NO ACTION ON UPDATE NO ACTION`. */
-function foreignKeyDefinition(table: string, fk: TDbForeignKey): string {
+/**
+ * `CONSTRAINT "FK_<table>_<cols>" FOREIGN KEY (…) REFERENCES … (…) ON DELETE NO ACTION ON UPDATE NO ACTION`.
+ * @param table - the table's name without its schema
+ */
+export function foreignKeyDefinition(table: string, fk: TDbForeignKey): string {
   const name = fkName(table, fkColumns(fk).fields);
   const noAction: TDbForeignKey = { ...fk, onDelete: "noAction", onUpdate: "noAction" };
   return `CONSTRAINT ${qi(name)} ${foreignKeySql(qi, noAction)}`;
 }
 
 /**
- * Refuses a foreign key to a unique field that may be empty: its unique
- * index is filtered (many rows may leave it empty), and SQL Server cannot
- * reference a filtered index. A primary key is never filtered.
+ * Refuses a foreign key to a unique field that may be empty (rule 8): its
+ * unique index is filtered (many rows may leave it empty), and SQL Server
+ * cannot reference a filtered index. A primary key is never filtered.
  */
-function assertReferenceable(fk: TDbForeignKey): void {
+export function assertReferenceable(fk: TDbForeignKey): void {
   const target = fk.targetTypeRef?.();
   if (!target) return;
   for (const field of fk.targetFields) {
@@ -218,30 +229,30 @@ export function groupIndexRows(
 
 /**
  * The members of a unique index its filter names: those that may be empty,
- * except derived ones (a filtered index cannot name a computed column). A
- * plain index has no filter.
+ * except the `unfiltered` ones (derived columns: a filtered index cannot
+ * name a computed column). A plain index has no filter.
  */
-function filteredMembers(index: TDbIndex, derived: ReadonlySet<string>): string[] {
+function filteredMembers(index: TDbIndex, unfiltered: ReadonlySet<string>): string[] {
   if (index.type !== "unique") return [];
-  return index.fields.filter((f) => f.optional && !derived.has(f.name)).map((f) => f.name);
+  return index.fields.filter((f) => f.optional && !unfiltered.has(f.name)).map((f) => f.name);
 }
 
 /**
  * `CREATE [UNIQUE ]INDEX "name" ON t ("a"[ DESC], …)[ WHERE "a" IS NOT NULL AND …]`.
  * A unique index leaves out the rows where a member that may be empty is
- * NULL, so many rows may leave it empty. `derived`: the physical names of
- * derived columns.
+ * NULL, so many rows may leave it empty. `unfiltered`: the physical columns
+ * never filtered on (derived columns: a filtered index cannot name one).
  */
 export function createIndexSql(
   quotedTable: string,
   index: TDbIndex,
   name: string,
-  derived: ReadonlySet<string>,
+  unfiltered: ReadonlySet<string>,
 ): string {
   const cols = index.fields
     .map((f) => `${qi(f.name)}${f.sort === "desc" ? " DESC" : ""}`)
     .join(", ");
-  const members = filteredMembers(index, derived);
+  const members = filteredMembers(index, unfiltered);
   const where =
     members.length > 0 ? ` WHERE ${members.map((m) => `${qi(m)} IS NOT NULL`).join(" AND ")}` : "";
   const unique = index.type === "unique" ? "UNIQUE " : "";
@@ -253,8 +264,8 @@ export function createIndexSql(
  * prints it back (`([a] IS NOT NULL AND [b] IS NOT NULL)`), `""` for none:
  * a member that becomes required or optional rebuilds the index.
  */
-export function indexFilterDefinition(index: TDbIndex, derived: ReadonlySet<string>): string {
-  const members = filteredMembers(index, derived);
+export function indexFilterDefinition(index: TDbIndex, unfiltered: ReadonlySet<string>): string {
+  const members = filteredMembers(index, unfiltered);
   if (members.length === 0) return "";
   return `(${members.map((m) => `[${m.replace(/]/g, "]]")}] IS NOT NULL`).join(" AND ")})`;
 }

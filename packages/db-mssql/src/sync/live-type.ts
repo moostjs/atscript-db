@@ -1,0 +1,150 @@
+/**
+ * Live column facts in the spelling the adapter's DDL writes, so schema sync
+ * compares like with like: the column type (`liveTypeText`), a default
+ * constraint's definition (`modelDefault`), and a `@db.mssql.type` override
+ * (`canonicalTypeText`). Pure.
+ */
+
+/** The `sys.columns` / `sys.types` facts of one column that make its type. */
+export interface TLiveTypeRow {
+  /** `sys.types.name` (an alias type's own name). */
+  type: string;
+  /** `TYPE_NAME(system_type_id)`: the built-in type under an alias type. */
+  baseType: string;
+  /** `sys.types.is_user_defined`. */
+  udt: boolean | number;
+  /** `sys.types.is_assembly_type` (a CLR type: `geography`, `hierarchyid`, …). */
+  clr: boolean | number;
+  /** Bytes; -1 for MAX. */
+  maxLength: number;
+  precision: number;
+  scale: number;
+}
+
+/**
+ * The type text of a live column, as `mssqlTypeFromField` spells it:
+ * `NVARCHAR(255)` / `NVARCHAR(MAX)`, `NCHAR(36)`, `VARCHAR(n)`, `DECIMAL(p,s)`,
+ * `DATETIME2(s)`, `FLOAT` (`REAL` for a 4-byte float), and the upper-cased
+ * name otherwise (`BIGINT`, `BIT`, `GEOGRAPHY`). An alias type reports its
+ * built-in type.
+ */
+export function liveTypeText(row: TLiveTypeRow): string {
+  const alias = Boolean(row.udt) && !row.clr;
+  const name = (alias ? row.baseType : row.type).toUpperCase();
+  const size = (n: number) => (row.maxLength === -1 ? "MAX" : String(n));
+  switch (name) {
+    case "NVARCHAR":
+    case "NCHAR": {
+      return `${name}(${size(row.maxLength / 2)})`;
+    }
+    case "VARCHAR":
+    case "CHAR":
+    case "VARBINARY":
+    case "BINARY": {
+      return `${name}(${size(row.maxLength)})`;
+    }
+    case "DECIMAL":
+    case "NUMERIC": {
+      return `${name}(${row.precision},${row.scale})`;
+    }
+    case "DATETIME2":
+    case "DATETIMEOFFSET":
+    case "TIME": {
+      return `${name}(${row.scale})`;
+    }
+    default: {
+      return name;
+    }
+  }
+}
+
+/** `FLOAT(n)`: `REAL` up to 24 bits of mantissa, else `FLOAT` (53). */
+function floatType(bits: number): string {
+  return bits <= 24 ? "REAL" : "FLOAT";
+}
+
+/**
+ * A `@db.mssql.type` override in {@link liveTypeText}'s spelling: upper case,
+ * no whitespace, `FLOAT(53)` → `FLOAT`, `FLOAT(1…24)` → `REAL`, `INTEGER` →
+ * `INT`, `DEC(` → `DECIMAL(`, `DOUBLE PRECISION` → `FLOAT`. An override must
+ * carry its size (`NVARCHAR(100)`, `DECIMAL(18,4)`): the server's defaults
+ * are not filled in.
+ */
+export function canonicalTypeText(text: string): string {
+  const upper = text
+    .toUpperCase()
+    .replace(/^\s*DOUBLE\s+PRECISION\s*$/, "FLOAT")
+    .replace(/\s+/g, "");
+  if (upper === "INTEGER") return "INT";
+  const float = /^FLOAT\((\d+)\)$/.exec(upper);
+  if (float) return floatType(Number(float[1]));
+  return upper.replace(/^DEC\(/, "DECIMAL(");
+}
+
+/** The default text of `@db.default.now` as the server stores it (spaces, brackets, case removed). */
+const NOW_DEFINITION = "datediff_big(millisecond,'19700101',sysutcdatetime())";
+
+/** The default text of `@db.default.uuid` as the server stores it (spaces, brackets, case removed). */
+const UUID_DEFINITION = "lower(convert(nchar(36),newid()))";
+
+/** A numeric literal as the server prints one (`-5`, `12.50`, `1.0e+021`, `9007199254740993.`). */
+const NUMERIC_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/** The index of the `)` that closes the `(` at `open`, skipping string literals; -1 when none. */
+function closingParen(text: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "'") {
+      // skip the literal ('' is a quote inside it)
+      i++;
+      while (i < text.length && !(text[i] === "'" && text[i + 1] !== "'")) {
+        i += text[i] === "'" ? 2 : 1;
+      }
+    } else if (ch === "(") {
+      depth++;
+    } else if (ch === ")" && --depth === 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/** `text` without the parentheses that enclose all of it (`((1))` → `1`). */
+function stripOuterParens(text: string): string {
+  let t = text.trim();
+  while (t.startsWith("(") && closingParen(t, 0) === t.length - 1) {
+    t = t.slice(1, -1).trim();
+  }
+  return t;
+}
+
+/** The text of one string literal (`N'it''s'` → `it's`), or `undefined` when `text` is not exactly one. */
+function unquote(text: string): string | undefined {
+  const m = /^N?'((?:[^']|'')*)'$/s.exec(text);
+  return m ? m[1]!.replace(/''/g, "'") : undefined;
+}
+
+/**
+ * A live default as schema sync compares it with the model's
+ * (`serializeDefaultValue`): `fn:increment` for an IDENTITY column,
+ * `undefined` without a default constraint, `fn:now` / `fn:uuid` for the
+ * adapter's function defaults, a string literal unquoted, a numeric literal
+ * without a leading `+` or trailing `.` (`((12.50))` → `12.50`); any other
+ * text as it is, so it shows as a default change.
+ *
+ * @param definition - `sys.default_constraints.definition`, `null` for none
+ * @param identity - the column is an IDENTITY
+ */
+export function modelDefault(definition: string | null, identity: boolean): string | undefined {
+  if (identity) return "fn:increment";
+  if (definition === null) return undefined;
+  const text = stripOuterParens(definition);
+  const fn = text.replace(/[\s[\]]/g, "").toLowerCase();
+  if (fn === NOW_DEFINITION) return "fn:now";
+  if (fn === UUID_DEFINITION) return "fn:uuid";
+  const literal = unquote(text);
+  if (literal !== undefined) return literal;
+  if (NUMERIC_RE.test(text)) return text.replace(/^\+/, "").replace(/\.$/, "");
+  return text;
+}

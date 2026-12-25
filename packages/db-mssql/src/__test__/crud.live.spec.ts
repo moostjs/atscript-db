@@ -93,9 +93,13 @@ describe.skipIf(!reachable)("[mssql live] CRUD", () => {
     });
 
     it("refuses a foreign key to a unique field that may be empty, with its own message", async () => {
-      const result = await new SchemaSync(space).run([fx.MsRefTarget, fx.MsRefSource], {
-        force: true,
-      });
+      // (the whole inventory: a table left out of a run is dropped)
+      const result = await new SchemaSync(space).run(
+        [...tables(), fx.MsRefTarget, fx.MsRefSource],
+        {
+          force: true,
+        },
+      );
       expect(JSON.stringify(result)).toContain(
         `SQL Server cannot reference \\"ms_ref_targets.code\\"`,
       );

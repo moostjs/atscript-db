@@ -137,6 +137,22 @@ const unique = (fields: Array<[string, boolean]>): TDbIndex => ({
   fields: fields.map(([name, optional]) => ({ name, sort: "asc", optional })),
 });
 
+/** A live column row (`sys.columns` + `sys.types`) of the given type. */
+const col = (name: string, type: string, maxLength = 0) => ({
+  name,
+  type,
+  baseType: type,
+  udt: false,
+  clr: false,
+  maxLength,
+  precision: 0,
+  scale: 0,
+  nullable: true,
+  identity: false,
+  computed: false,
+  pk: 0,
+});
+
 describe("indexes", () => {
   it("filters a unique index on its members that may be empty, not on a derived one", () => {
     const index = unique([
@@ -188,6 +204,11 @@ describe("indexes", () => {
     const driver = createMockDriver({
       all: [
         [
+          // the live columns (the key-length steps read them): already keyed
+          "sys.default_constraints",
+          [col("sku", "nvarchar", 510), col("code", "nvarchar", 510), col("rank", "int")],
+        ],
+        [
           "sys.indexes",
           [
             // sku became required: its filter must go
@@ -204,7 +225,7 @@ describe("indexes", () => {
     expect(list.sql).toContain(`WHERE i.object_id = OBJECT_ID(?) AND i.is_primary_key = 0`);
     expect(list.sql).toContain(`LIKE N'atscript\\_\\_%' ESCAPE '\\'`);
     expect(list.params).toEqual([`"ms_items"`]);
-    const ddl = driver.calls.slice(1).map((c) => c.sql);
+    const ddl = driver.calls.filter((c) => c.method === "exec").map((c) => c.sql);
     expect(ddl).toEqual(
       expect.arrayContaining([
         `DROP INDEX "atscript__unique__ms_items_sku" ON "ms_items"`,
