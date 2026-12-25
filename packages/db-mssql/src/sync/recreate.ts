@@ -50,7 +50,8 @@ function reseedSql(old: string, tmp: string): string {
  * Recreates the bound table losslessly:
  * 0. reads what somebody added to it by hand (`readOwnObjects`: triggers,
  *    CHECK constraints, the indexes and unique constraints that are not the
- *    adapter's), refusing first what a new table would not have;
+ *    adapter's, change tracking), refusing first what a new table would not
+ *    have;
  * 1. drops the foreign keys of other tables referencing it;
  * 2. creates the model's table under a temporary name (its self-references
  *    left out: `syncForeignKeys` adds them after; a column whose field

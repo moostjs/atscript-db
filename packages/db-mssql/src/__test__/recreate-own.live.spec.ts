@@ -12,9 +12,10 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
 // A rebuild ('recreate') keeps what somebody added to the table by hand:
 // triggers (enabled, disabled, first for its event, one created with
 // QUOTED_IDENTIFIER OFF), CHECK constraints (trusted, untrusted, disabled),
-// indexes and a unique constraint, made again on the new table in the
-// rebuild's transaction. One that does not fit stops the rebuild and leaves
-// the table as it was; a table under a security policy is refused.
+// indexes and a unique constraint, change tracking, made again on the new
+// table in the rebuild's transaction. One that does not fit stops the
+// rebuild and leaves the table as it was; a table under a security policy,
+// or with a masked column, is refused.
 
 const DB = "atscript_sk_recreate_own";
 const T = `"ro_s"."ro_items"`;
@@ -71,6 +72,15 @@ const codeType = async () =>
       [T],
     )
   )?.t;
+
+/** Change tracking of the table: `TRACK_COLUMNS_UPDATED`, `undefined` when off. */
+const tracking = async () =>
+  (
+    await driver.get<{ columns: boolean }>(
+      `SELECT is_track_columns_updated_on AS "columns" FROM sys.change_tracking_tables WHERE object_id = OBJECT_ID(?)`,
+      [T],
+    )
+  )?.columns;
 
 const rowCount = async () =>
   (await driver.get<{ n: number }>(`SELECT COUNT(*) AS "n" FROM ${T}`))!.n;
@@ -170,6 +180,10 @@ describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand
     await driver.exec(`CREATE INDEX ix_ro_name ON ${T} (name DESC) INCLUDE (qty) WHERE qty > 0`);
     await driver.exec(`ALTER TABLE ${T} ADD CONSTRAINT uq_ro_name UNIQUE (name)`);
     await driver.exec(`CREATE UNIQUE INDEX ux_ro_qty ON ${T} (qty, id) WITH (IGNORE_DUP_KEY = ON)`);
+    await driver.exec(
+      `ALTER DATABASE [${DB}] SET CHANGE_TRACKING = ON (CHANGE_RETENTION = 1 DAYS, AUTO_CLEANUP = ON)`,
+    );
+    await driver.exec(`ALTER TABLE ${T} ENABLE CHANGE_TRACKING WITH (TRACK_COLUMNS_UPDATED = ON)`);
   });
 
   afterAll(async () => {
@@ -179,6 +193,7 @@ describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand
 
   it("makes the triggers, CHECKs and indexes again on the new table, as they were", async () => {
     expect(await ownObjects()).toEqual(OWN);
+    expect(await tracking()).toBe(true);
     const before = await objectId();
     const result = await sync("RoItemV2");
     expect([result.status, errors(result), result.entries[0]!.recreated]).toEqual([
@@ -191,6 +206,7 @@ describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand
     expect(await rowCount()).toBe(3);
     expect(await leftovers()).toEqual([]);
     expect(await ownObjects()).toEqual(OWN);
+    expect(await tracking()).toBe(true);
     // they work
     await expect(
       driver.exec(`INSERT INTO ${T} ("id", "name", "qty") VALUES (9, N'z', 1)`),
@@ -238,7 +254,7 @@ describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand
     await unchanged();
   });
 
-  it("a table under a security policy is refused, unchanged", async () => {
+  it("a table under a security policy, or with a masked column, is refused, unchanged", async () => {
     await driver.exec(
       `EXEC(N'CREATE FUNCTION ro_s.ro_visible(@id INT) RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT 1 AS ok WHERE @id > 0')`,
     );
@@ -255,14 +271,28 @@ describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand
     expect(await codeType()).toBe("float");
     expect(await leftovers()).toEqual([]);
 
-    // without it, the rebuild goes on
     await driver.exec(`DROP SECURITY POLICY ro_s.ro_policy`);
+
+    // a masked column
+    await driver.exec(
+      `ALTER TABLE ${T} ALTER COLUMN "note" ADD MASKED WITH (FUNCTION = 'default()')`,
+    );
+    const masked = await sync("RoItemV3");
+    expect(masked.status).toBe("failed");
+    expect(errors(masked)).toContain(
+      `"ro_items" has the masked columns "note" (dynamic data masking), which a new table would not have`,
+    );
+    expect(await objectId()).toBe(before);
+    await driver.exec(`ALTER TABLE ${T} ALTER COLUMN "note" DROP MASKED`);
+
+    // without them, the rebuild goes on
     const done = await sync("RoItemV3");
     expect([done.status, errors(done)]).toEqual(["synced", ""]);
     expect(await codeType()).toBe("nvarchar");
     expect(await rowCount()).toBe(3);
     expect(await triggers()).toEqual(OWN_TRIGGERS);
     expect(await indexes()).toEqual(OWN_INDEXES);
+    expect(await tracking()).toBe(true);
     await expectInSync(space, [fx.RoItemV3]);
   });
 });

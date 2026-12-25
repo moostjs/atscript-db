@@ -8,23 +8,27 @@
  * naming the trigger and the table as they are now: a rename leaves the
  * text as it was written), with the QUOTED_IDENTIFIER / ANSI_NULLS it was
  * created with, disabled again and in its first / last place; a CHECK as
- * trusted, untrusted or disabled as it was. One that does not fit the new
- * table (it names a column the model dropped, or a column's new type can't
- * take it) fails the rebuild and names it; the transaction leaves the
- * table as it was.
+ * trusted, untrusted or disabled as it was; change tracking with its
+ * TRACK_COLUMNS_UPDATED. One that does not fit the new table (it names a
+ * column the model dropped, or a column's new type can't take it) fails
+ * the rebuild and names it; the transaction leaves the table as it was.
  *
  * Refused before anything changes, naming the object:
  * - a table under a security policy (row-level security): a new table is
  *   under none;
+ * - masked columns (dynamic data masking): a new table has no masks, and
+ *   the copy of a login without UNMASK would store the masked values;
+ * - change data capture: the capture instance goes with the old table,
+ *   and enabling it again needs `sp_cdc_enable_table` and its msdb jobs;
  * - a trigger whose text can't be read (encrypted, CLR);
  * - an index of a kind this can't make again (XML, spatial, columnstore, …);
  * - a full-text index that is not the adapter's: SQL Server makes none
  *   inside a transaction (574).
  *
  * Left out: foreign keys and defaults (sync brings them in line with the
- * model); grants, extended properties, statistics and index options other
- * than IGNORE_DUP_KEY (fill factor, compression, filegroup) are not
- * carried.
+ * model); grants, extended properties, sensitivity classifications,
+ * statistics and index options other than IGNORE_DUP_KEY (fill factor,
+ * compression, filegroup) are not carried.
  */
 import { MANAGED_INDEX } from "../ddl";
 import { mssqlStringLiteral, qi } from "../dialect";
@@ -36,14 +40,25 @@ import type { TMssqlSyncContext } from "./context";
 /** An object of the table's own and the statements that make it again on the new table. */
 export interface TOwnObject {
   /** What messages call it. */
-  kind: "trigger" | "CHECK constraint" | "index" | "unique constraint";
-  name: string;
+  kind: "trigger" | "CHECK constraint" | "index" | "unique constraint" | "change tracking";
+  /** (None for a setting of the table.) */
+  name?: string;
   sql: string[];
 }
 
 const POLICIES_SQL =
   `SELECT DISTINCT OBJECT_SCHEMA_NAME(p.object_id) AS "schema", OBJECT_NAME(p.object_id) AS "name" ` +
   `FROM sys.security_predicates p WHERE p.target_object_id = OBJECT_ID(?)`;
+
+const MASKED_SQL =
+  `SELECT mc.name AS "name" FROM sys.masked_columns mc ` +
+  `WHERE mc.object_id = OBJECT_ID(?) ORDER BY mc.column_id`;
+
+/** Change data capture, and change tracking (`trackColumnsUpdated` NULL: off). */
+const TRACKING_SQL =
+  `SELECT t.is_tracked_by_cdc AS "cdc", ct.is_track_columns_updated_on AS "trackColumnsUpdated" ` +
+  `FROM sys.tables t LEFT JOIN sys.change_tracking_tables ct ON ct.object_id = t.object_id ` +
+  `WHERE t.object_id = OBJECT_ID(?)`;
 
 /** The DML triggers: text and settings (`NULL` text: encrypted or CLR), and their first / last events (`First INSERT,Last DELETE`). */
 const TRIGGERS_SQL =
@@ -117,19 +132,22 @@ const bracket = (name: string): string => `[${name.replace(/]/g, "]]")}]`;
 const IDENT = String.raw`(?:\[(?:[^\]]|\]\])*\]|"(?:[^"]|"")*"|[^\s.;()\[\]"]+)`;
 const NAME = String.raw`${IDENT}(?:\s*\.\s*${IDENT})*`;
 
+/** Blanks and comments: what may stand between the words of a trigger's head. */
+const GAP = String.raw`(?:\s|--[^\n]*\n|/\*[\s\S]*?\*/)`;
+
 /**
  * The head of a trigger's text, after blanks and comments: `CREATE TRIGGER
  * <name> ON <table>` (the server keeps `CREATE OR ALTER` as `CREATE   `).
  */
 const TRIGGER_HEAD = new RegExp(
-  String.raw`^((?:\s|--[^\n]*\n|/\*[\s\S]*?\*/)*CREATE\s+(?:OR\s+ALTER\s+)?TRIGGER\s+)${NAME}(\s+ON\s+)${NAME}`,
+  String.raw`^(${GAP}*CREATE${GAP}+(?:OR${GAP}+ALTER${GAP}+)?TRIGGER${GAP}+)${NAME}(${GAP}+ON${GAP}+)${NAME}`,
   "i",
 );
 
 /**
  * The bound table's own objects ({@link TOwnObject}), in the order they are
  * made again: indexes and unique constraints (the foreign keys of other
- * tables may use them), CHECK constraints, triggers.
+ * tables may use them), CHECK constraints, triggers, change tracking.
  *
  * @throws naming what a rebuild can't carry (see the module): before any change
  */
@@ -146,6 +164,21 @@ export async function readOwnObjects(ctx: TMssqlSyncContext): Promise<TOwnObject
     const names = policies.map((p) => `"${p.schema}.${p.name}"`).join(", ");
     throw new Error(
       `"${table.name}" is under the security policy ${names} (row-level security), which a new table would not be. Change the columns by hand, or take the table out of the policy, sync, and add it back.`,
+    );
+  }
+  const masked = await ctx.exec().all<{ name: string }>(MASKED_SQL, [q]);
+  if (masked.length > 0) {
+    const names = masked.map((c) => `"${c.name}"`).join(", ");
+    throw new Error(
+      `"${table.name}" has the masked columns ${names} (dynamic data masking), which a new table would not have, and a copy by a login without UNMASK would store the masked values. Remove the masks, sync, and add them back.`,
+    );
+  }
+  const tracking = await ctx
+    .exec()
+    .get<{ cdc: TFlag; trackColumnsUpdated: TFlag | null }>(TRACKING_SQL, [q]);
+  if (tracking?.cdc) {
+    throw new Error(
+      `"${table.name}" is tracked by change data capture, whose capture instance a rebuild would drop (enabling it again needs sp_cdc_enable_table and its msdb jobs). Disable it for the table, sync, and enable it again.`,
     );
   }
   const fullText = await readLiveFullText(ctx, q);
@@ -190,6 +223,15 @@ export async function readOwnObjects(ctx: TMssqlSyncContext): Promise<TOwnObject
       );
     }
     own.push({ kind: "trigger", name: trigger.name, sql: triggerSql(table.name, trigger) });
+  }
+
+  if (tracking?.trackColumnsUpdated != null) {
+    own.push({
+      kind: "change tracking",
+      sql: [
+        `ALTER TABLE ${q} ENABLE CHANGE_TRACKING WITH (TRACK_COLUMNS_UPDATED = ${onOff(tracking.trackColumnsUpdated)})`,
+      ],
+    });
   }
   return own;
 }
@@ -267,7 +309,7 @@ export async function restoreOwnObjects(
       for (const statement of sql) await run(ctx, statement);
     } catch (error) {
       throw new Error(
-        `The ${kind} "${name}" of "${table.name}" is not in the model and does not fit the new table: ${(error as Error).message.replace(/\.$/, "")}. Drop it, then sync again.`,
+        `The ${kind}${name === undefined ? "" : ` "${name}"`} of "${table.name}" is not in the model and does not fit the new table: ${(error as Error).message.replace(/\.$/, "")}. Drop it, then sync again.`,
         { cause: error },
       );
     }

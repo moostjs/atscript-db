@@ -166,7 +166,19 @@ describe("recreateTable", () => {
           ansiNulls: 1,
           order: null,
         },
+        // renamed, a comment in its head
+        {
+          schema: "dbo",
+          name: "tr_now",
+          definition:
+            "CREATE TRIGGER dbo.tr_was /* audit */ ON dbo.rc_nodes AFTER INSERT AS PRINT 1",
+          disabled: 0,
+          quotedIdentifier: 1,
+          ansiNulls: 1,
+          order: null,
+        },
       ],
+      "sys.change_tracking_tables": [{ cdc: 0, trackColumnsUpdated: 1 }],
     });
     await adapter.recreateTable();
     const ddl = ddlOf(driver.calls);
@@ -185,6 +197,8 @@ describe("recreateTable", () => {
       `EXEC sp_settriggerorder @triggername = N'[dbo].[tr_keep]', @order = N'Last', @stmttype = N'INSERT'`,
       `DISABLE TRIGGER [dbo].[tr_keep] ON [dbo].[rc_nodes]`,
       `EXEC sp_executesql N'SET QUOTED_IDENTIFIER OFF; SET ANSI_NULLS ON; EXEC sp_executesql @text', N'@text NVARCHAR(MAX)', @text = N'/* x */ CREATE   TRIGGER [dbo].[tr_old] ON [dbo].[rc_nodes] AFTER UPDATE AS PRINT "x"'`,
+      `EXEC sp_executesql N'CREATE TRIGGER [dbo].[tr_now] /* audit */ ON [dbo].[rc_nodes] AFTER INSERT AS PRINT 1'`,
+      `ALTER TABLE "rc_nodes" ENABLE CHANGE_TRACKING WITH (TRACK_COLUMNS_UPDATED = ON)`,
     ]);
     expect(driver.commits()).toBe(1);
   });
@@ -220,6 +234,16 @@ describe("recreateTable", () => {
       "a security policy",
       { "sys.security_predicates": [{ schema: "dbo", name: "pol" }] },
       `"rc_nodes" is under the security policy "dbo.pol" (row-level security), which a new table would not be. Change the columns by hand, or take the table out of the policy, sync, and add it back.`,
+    ],
+    [
+      "masked columns",
+      { "sys.masked_columns": [{ name: "label" }, { name: "parentId" }] },
+      `"rc_nodes" has the masked columns "label", "parentId" (dynamic data masking), which a new table would not have, and a copy by a login without UNMASK would store the masked values. Remove the masks, sync, and add them back.`,
+    ],
+    [
+      "change data capture",
+      { "sys.change_tracking_tables": [{ cdc: 1, trackColumnsUpdated: null }] },
+      `"rc_nodes" is tracked by change data capture, whose capture instance a rebuild would drop (enabling it again needs sp_cdc_enable_table and its msdb jobs). Disable it for the table, sync, and enable it again.`,
     ],
     [
       "an encrypted trigger",
