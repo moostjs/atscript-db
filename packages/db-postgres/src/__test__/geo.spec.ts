@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from "vite-plus/test";
+import { describe, it, expect, beforeAll, vi } from "vite-plus/test";
 import { AtscriptDbTable } from "@atscript/db";
 
 import { PostgresAdapter } from "../postgres-adapter";
@@ -64,6 +64,17 @@ describe("[postgres] geo support", () => {
     );
     const create = driver.calls.find((c) => c.sql.includes("CREATE TABLE"));
     expect(create!.sql).toContain('"geo" geography(Point,4326)');
+  });
+
+  // WHY: "not available" alone hides that the server has PostGIS and refuses to load it.
+  it("the warning without PostGIS carries the reason of the server", async () => {
+    const warn = vi.fn();
+    const adapter = new PostgresAdapter(withoutPostgis(createMockDriver()));
+    const logger = { error() {}, warn, log() {}, info() {}, debug() {} };
+    await new AtscriptDbTable(GeoPlace, adapter, logger).ensureTable();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('The server says: extension "postgis" is not available'),
+    );
   });
 
   it("falls back to JSONB (and disables geo search) without PostGIS", async () => {

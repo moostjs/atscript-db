@@ -3140,10 +3140,10 @@ export class PostgresAdapter extends BaseDbAdapter {
       this._supportsGeo = true;
       // Columns are learned anew: one probed as JSONB before stays JSONB
       // until sync migrates it — `_geoSchemaChanged` runs on that DDL.
-    } catch {
+    } catch (error) {
       this._supportsGeo = false;
       this.logger.warn(
-        "[postgres] PostGIS extension not available — db.geoPoint fields are stored as JSONB (no geo search).",
+        `[postgres] PostGIS extension not available — db.geoPoint fields are stored as JSONB (no geo search). The server says: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
     return this._supportsGeo;
