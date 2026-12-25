@@ -1,7 +1,14 @@
 import { current, type EventContext } from "@wooksjs/event-core";
-import { defineBeforeInterceptor, defineInterceptor, type TInterceptorDef } from "moost";
+import {
+  defineBeforeInterceptor,
+  defineInterceptor,
+  getControllerContext,
+  type TInterceptorDef,
+} from "moost";
 
+import { getAtscriptDbMate } from "../mate";
 import { ActionDisabledError } from "./action-disabled-error";
+import { actionMetaOf } from "./current-action";
 import {
   boundTableKey,
   controllerTable,
@@ -11,7 +18,12 @@ import {
   requestIdOf,
 } from "./id-cache";
 import { dbActionPreScopeSlot, dbActionRowSlot, dbActionRowsSlot } from "./row-cache";
-import { ACTION_GATE_PRIORITY, awaitActionPrepared } from "./prepare-request";
+import { scanParamLevel } from "./param-level";
+import {
+  ACTION_GATE_PRIORITY,
+  actionPrepareInterceptor,
+  awaitActionPrepared,
+} from "./prepare-request";
 import {
   dbActionQueryTargetSlot,
   dbActionSkippedKey,
@@ -26,7 +38,7 @@ import {
   setStreamedTarget,
 } from "./target";
 import type { TDbActionDisabledVerdict, TOnDisabledRows } from "./types";
-import { judgeRow, judgeRows, useVerdictReason, verdictReason } from "./verdict";
+import { disabledRuleOf, judgeRow, judgeRows, useVerdictReason, verdictReason } from "./verdict";
 
 // Bound-table controller wins over opts.table (spec contract).
 function injectBoundTable(fallback: unknown): void {
@@ -244,32 +256,64 @@ export interface TargetInterceptorOpts {
 }
 
 /**
- * Interceptor of a `@DbActionTarget()` handler: runs
+ * Gate of a `@DbActionTarget()` handler: runs
  * `prepareRequest`, the row overlay, then resolves the target — `{ ids }`
  * validated, `{ query }` resolved (phase 1; a dry run replies `{ matched }`
  * and a query matching no row its empty summary here, without the handler).
- * Its rows are gated batch by batch while the handler iterates them. A
- * handler failing after it received a batch answers the partial summary
- * with `aborted` (the batch it was on and every row not reached in
- * `failed`) instead of the bare error.
+ * Its rows are gated batch by batch while the handler iterates them.
  */
 export function buildTargetInterceptor(opts: TargetInterceptorOpts): TInterceptorDef {
   const { action, disabled, table } = opts;
-  return defineInterceptor(
-    {
-      async before(reply) {
-        const ctx = current();
-        await awaitActionPrepared(ctx);
-        injectBoundTable(table);
-        const { target, dryRun } = await setStreamedTarget(ctx, action, disabled);
-        if (dryRun) reply({ matched: target.matched });
-        else if (target.kind === "query" && target.matched === 0) reply(target.summary());
-      },
-      error(error, reply) {
-        const summary = abortStreamedTarget(current(), error);
-        if (summary) reply(summary);
-      },
-    },
-    ACTION_GATE_PRIORITY,
-  );
+  return defineBeforeInterceptor(async (reply) => {
+    const ctx = current();
+    await awaitActionPrepared(ctx);
+    injectBoundTable(table);
+    const { target, dryRun } = await setStreamedTarget(ctx, action, disabled);
+    if (dryRun) reply({ matched: target.matched });
+    else if (target.kind === "query" && target.matched === 0) reply(target.summary());
+  }, ACTION_GATE_PRIORITY);
 }
+
+/** The gate the current action needs: by the level of its parameters and its options. */
+function currentGate(): TInterceptorDef | undefined {
+  const cc = getControllerContext<object>();
+  if (!cc?.instance || !cc.method) return undefined;
+  const ctor = cc.instance.constructor;
+  const meta = actionMetaOf(ctor, cc.method);
+  if (!meta) return undefined;
+  const { level, hasTarget, hasRowParam } = scanParamLevel(
+    getAtscriptDbMate().read(ctor, cc.method)?.params ?? [],
+  );
+  const { name: action, opts } = meta;
+  const { table, onDisabledRows = "reject" } = opts;
+  const disabled = disabledRuleOf(opts);
+  if (level === "table") {
+    if (hasRowParam) return buildThinInterceptor({ table });
+    // Only an `AsReadableController` has a `prepareRequest`.
+    return "parseRequest" in cc.instance ? actionPrepareInterceptor : undefined;
+  }
+  if (hasTarget) return buildTargetInterceptor({ action, disabled, table });
+  return disabled
+    ? buildGateInterceptor({ action, level, disabled, onDisabledRows, table })
+    : buildThinInterceptor({ table, scope: { action, level, onDisabledRows } });
+}
+
+/**
+ * The interceptor of every `@DbAction`. It decides at the request, not at decoration: only then
+ * are the parameters and options an override takes from its base known. And it is ONE object, so
+ * moost runs it once where a base and its override both carry it.
+ *
+ * A `@DbActionTarget()` handler failing after it received a batch answers the partial summary
+ * with `aborted` (the batch it was on and every row not reached in `failed`) instead of the bare
+ * error.
+ */
+export const actionInterceptor: TInterceptorDef = defineInterceptor(
+  {
+    before: (reply) => currentGate()?.before?.(reply),
+    error(error, reply) {
+      const summary = abortStreamedTarget(current(), error);
+      if (summary) reply(summary);
+    },
+  },
+  ACTION_GATE_PRIORITY,
+);

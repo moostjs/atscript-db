@@ -278,6 +278,11 @@ export function fakeOverview(ctor: Function, handlers: FakeHandler[]): unknown {
     if (h.label) methodMeta.label = h.label;
     sharedMethodMeta.set(h.method, methodMeta);
   }
+  // The decorators would have written it: discovery reads the action off the class.
+  const mate = getMoostMate();
+  for (const [method, meta] of sharedMethodMeta) {
+    mate.decorate((() => meta) as never)(ctor.prototype, method);
+  }
   const handlerEntries = handlers.map((h) => ({
     meta: sharedMethodMeta.get(h.method),
     method: h.method,
