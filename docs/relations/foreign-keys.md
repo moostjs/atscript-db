@@ -37,7 +37,7 @@ await items.insertOne({ quantity: 1, orderId: 99, productId: 1 });
 // References a non-existent record in "orders"
 ```
 
-SQLite, PostgreSQL and MySQL check this themselves. On MongoDB and in memory, Atscript DB checks it before the write.
+SQLite, PostgreSQL and MySQL check this themselves. On MongoDB and in memory, Atscript DB checks it before the write, so there a [field operation](/api/update-patch) (`$inc`, `$dec`, `$mul`) on a key is refused with `NOT_SUPPORTED`: its result is not known before the write.
 
 What happens to the items when you delete the order is up to you: see [Delete and Update Rules](/relations/referential-actions). To load the order of an item, add a [relation field](/relations/navigation).
 

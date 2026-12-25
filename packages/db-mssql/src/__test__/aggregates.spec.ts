@@ -240,6 +240,37 @@ describe("aggregate()", () => {
     expect(await having({ q: { $gt: 2 } })).toBe(' HAVING SUM(CAST("qty" AS FLOAT)) > ?');
   });
 
+  it("$having on a pick of a text column holding numbers binds a number as its text, as its filter does", async () => {
+    const { table, last } = bind();
+    const having = async ($having: object) => {
+      await table.aggregate({
+        filter: { mixed: { $gte: 5 } },
+        controls: {
+          $groupBy: ["region"],
+          $select: [
+            "region",
+            { $fn: "max", $field: "mixed", $as: "m" },
+            { $fn: "min", $field: "mixed", $as: "lo" },
+            { $fn: "count", $field: "mixed", $as: "n" },
+          ],
+          $having,
+        },
+      } as never);
+      const { sql, params } = last();
+      return { having: sql.slice(sql.indexOf(" HAVING ")), params };
+    };
+    expect(await having({ m: { $gte: 5 }, lo: 2.5 })).toEqual({
+      having: ' HAVING MAX("mixed") >= ? AND MIN("mixed") = ?',
+      params: ["5", "5", "2.5"],
+    });
+    expect(
+      await having({ $or: [{ m: { $in: [1, "x"] } }, { $not: { lo: { $lt: 0 } } }], n: 3 }),
+    ).toEqual({
+      having: ' HAVING (MAX("mixed") IN (?, ?) OR NOT (MIN("mixed") < ?)) AND COUNT("mixed") = ?',
+      params: ["5", "1", "x", "0", 3],
+    });
+  });
+
   it("a two-level aggregate: exact aliases of both levels, the outer key read as text", async () => {
     const { table, last } = bind();
     await table.aggregate({

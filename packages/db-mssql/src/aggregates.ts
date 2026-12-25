@@ -1,4 +1,4 @@
-import { exactKindOf } from "@atscript/db";
+import { exactKindOf, isPlainObject } from "@atscript/db";
 import type { DbControls, TDbFieldMeta, UniquSelect } from "@atscript/db";
 import { resolveAlias } from "@atscript/db/agg";
 import type { TDbAggregateFn } from "@atscript/db/agg";
@@ -121,24 +121,36 @@ export function mssqlCountDistinctColumns(columns: readonly string[], when?: str
   return `COUNT(DISTINCT CASE WHEN ${guard} THEN JSON_ARRAY(${columns.join(", ")}) END)`;
 }
 
+/** The aggregates whose value is one of its column's own. */
+const PICK_FNS = new Set(["min", "max", "first", "last"]);
+
+/**
+ * The aliases of one level's aggregates over a field (`first` / `last`
+ * included) that `keep` accepts, each with its source field.
+ */
+function aliasSources(
+  select: UniquSelect | undefined,
+  keep: (fn: string, field: TDbFieldMeta) => boolean,
+): Map<string, TDbFieldMeta> {
+  const out = new Map<string, TDbFieldMeta>();
+  if (!select) return out;
+  const add = (fn: string, alias: string, column: string) => {
+    const field = select.sources.get(column);
+    if (field && keep(fn, field)) out.set(alias, field);
+  };
+  for (const expr of select.aggregates ?? []) {
+    if (typeof expr.$field === "string") add(expr.$fn, resolveAlias(expr), expr.$field);
+  }
+  for (const fl of select.firstLast ?? []) add(fl.fn, fl.alias, fl.column);
+  return out;
+}
+
 /**
  * The aliases of one level's `sum`, `avg`, `min`, `max`, `first` and `last`
  * entries over a `decimal` or `long` source, each with that source's field.
  */
 function exactAliasSources(select: UniquSelect | undefined): Map<string, TDbFieldMeta> {
-  const out = new Map<string, TDbFieldMeta>();
-  if (!select) return out;
-  const add = (alias: string, column: string) => {
-    const field = select.sources.get(column);
-    if (field && exactKindOf(field.designType)) out.set(alias, field);
-  };
-  for (const expr of select.aggregates ?? []) {
-    if (typeof expr.$field === "string" && exactFn(expr.$fn)) {
-      add(resolveAlias(expr), expr.$field);
-    }
-  }
-  for (const fl of select.firstLast ?? []) add(fl.alias, fl.column);
-  return out;
+  return aliasSources(select, (fn, field) => exactFn(fn) && !!exactKindOf(field.designType));
 }
 
 /**
@@ -175,4 +187,67 @@ export function exactGroupKeys(
     innerColumns.set(alias, mssqlTypeFromField(field.viewSourceField ?? field));
   }
   return pickColumns(innerColumns, controls.$select?.asArray);
+}
+
+/** The operators whose operand is compared with the values (each `$in` / `$nin` item). */
+const COMPARE_OPS = new Set(["$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin"]);
+
+/** A `$having` entry (a bare value or an operator map) with `format` applied to each comparand. */
+function formatEntry(value: unknown, format: (value: unknown) => unknown): unknown {
+  if (!isPlainObject(value)) return format(value);
+  const out: Record<string, unknown> = {};
+  for (const [op, operand] of Object.entries(value)) {
+    if (!COMPARE_OPS.has(op)) out[op] = operand;
+    else out[op] = Array.isArray(operand) ? operand.map(format) : format(operand);
+  }
+  return out;
+}
+
+/** `having` with each entry of a key in `formats` formatted by it; `$and` / `$or` / `$not` walked. */
+function formatComparands(
+  having: unknown,
+  formats: ReadonlyMap<string, (value: unknown) => unknown>,
+): unknown {
+  if (!isPlainObject(having)) return having;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(having)) {
+    if (key === "$and" || key === "$or") {
+      out[key] = (value as unknown[]).map((f) => formatComparands(f, formats));
+    } else if (key === "$not") {
+      out[key] = formatComparands(value, formats);
+    } else {
+      const format = formats.get(key);
+      out[key] = format ? formatEntry(value, format) : value;
+    }
+  }
+  return out;
+}
+
+/**
+ * `controls` with every `$having` comparand of a `min` / `max` / `first` /
+ * `last` alias — of either level, the inner ones read as columns outside —
+ * written by its column's `toStorage` (`MssqlAdapter.formatValue`), as a row
+ * filter on that column writes it. A text column that holds other values
+ * too (a union of primitives) so compares a number as its text, as its
+ * filter does: bound as a number, SQL Server would convert the column's text
+ * instead (error 245 on a value that is no number).
+ */
+export function pickComparands(
+  controls: DbControls,
+  toStorage: (field: TDbFieldMeta) => ((value: unknown) => unknown) | undefined,
+): DbControls {
+  if (!controls.$having && !controls.$from?.$having) return controls;
+  const formats = new Map<string, (value: unknown) => unknown>();
+  for (const select of [controls.$from?.$select, controls.$select]) {
+    for (const [alias, field] of aliasSources(select, (fn) => PICK_FNS.has(fn))) {
+      const format = toStorage(field);
+      if (format) formats.set(alias, format);
+    }
+  }
+  if (formats.size === 0) return controls;
+  const rewrite = (having: unknown) => formatComparands(having, formats) as DbControls["$having"];
+  const out = { ...controls };
+  if (out.$having) out.$having = rewrite(out.$having);
+  if (out.$from?.$having) out.$from = { ...out.$from, $having: rewrite(out.$from.$having) };
+  return out;
 }

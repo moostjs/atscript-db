@@ -127,6 +127,27 @@ describe.skipIf(!reachable)("[mssql live] driver", () => {
     ]);
   });
 
+  it("a column name a result repeats has one value, typed by its column", async () => {
+    const at = new Date(Date.UTC(2026, 11, 25, 9, 30, 0, 250));
+    const row = await driver.get(
+      `SELECT CAST(? AS BIGINT) AS "x", CAST(? AS BIGINT) AS "x", ` +
+        `CAST(? AS DECIMAL(10, 2)) AS "d", CAST(? AS DATETIME2(3)) AS "dt", ` +
+        `CAST(? AS VARBINARY(8)) AS "bin", CAST(? AS BIGINT) AS "big"`,
+      [7, 7, 12.5, at, Buffer.from([1, 2]), 9_007_199_254_740_993n],
+    );
+    expect(row).toEqual({
+      x: 7,
+      d: 12.5,
+      dt: at,
+      bin: Buffer.from([1, 2]),
+      big: "9007199254740993",
+    });
+    // as pg and mysql2: the last one's value
+    expect(await driver.all(`SELECT "id", "v" AS "id" FROM "k" WHERE "id" = 1`)).toEqual([
+      { id: 0 },
+    ]);
+  });
+
   it("a NULL param converts to any column type, also in a multi-row list", async () => {
     const { affectedRows } = await driver.run(
       `INSERT INTO "vals" ("s", "i", "b", "f", "bit", "dt") VALUES (?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?)`,

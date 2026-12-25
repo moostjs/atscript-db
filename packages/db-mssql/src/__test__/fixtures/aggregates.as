@@ -40,6 +40,9 @@ export interface AgOrder {
     @db.column.collate 'binary'
     code?: string
 
+    // NVARCHAR(MAX) holding numbers and text: a number compares as its text
+    mixed?: string | number
+
     @db.json
     doc?: {
         tag?: string

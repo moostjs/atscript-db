@@ -69,7 +69,7 @@ import {
 } from "@atscript/db-sql-tools";
 import type { TFilterVisitorOptions, TSqlFragment, TSqlWriteLimit } from "@atscript/db-sql-tools";
 
-import { exactAliases, exactGroupKeys } from "./aggregates";
+import { exactAliases, exactGroupKeys, pickComparands } from "./aggregates";
 import { boundedWrite, writeBound } from "./bounded-write";
 import { ensureBucketZones } from "./calendar/bucket";
 import {
@@ -317,12 +317,22 @@ export class MssqlAdapter extends BaseDbAdapter {
   }
 
   /**
-   * SQL Server enforces the foreign keys, but they are created `NO ACTION`:
-   * it refuses many cascades (every self-reference, every table reachable by
-   * two paths), so Atscript DB runs cascades and set-null itself.
+   * The foreign keys are created `NO ACTION`: SQL Server refuses many
+   * cascades (every self-reference, every table reachable by two paths), so
+   * Atscript DB runs cascades and set-null itself (rule 9).
    */
   override supportsNativeForeignKeys(): boolean {
     return false;
+  }
+
+  /**
+   * SQL Server checks the foreign keys (error 547), as PostgreSQL and MySQL
+   * do: a key naming no row is `FK_VIOLATION`, the delete of a referenced
+   * row `CONFLICT` (`FK_RESTRICT`) — Atscript DB reads no parent before a
+   * write and leaves restrict / no action to the server.
+   */
+  override enforcesForeignKeyExistence(): boolean {
+    return true;
   }
 
   /** `$some` / `$none` as correlated `[NOT] EXISTS`, in reads and writes alike. */
@@ -645,12 +655,17 @@ export class MssqlAdapter extends BaseDbAdapter {
    * A grouped read (`aggregates.ts`): `decimal` and `long` sums, averages and
    * picks leave the server as exact text, and so do decimal group keys (an
    * extra text column swapped in after the read); `$having` comparands of
-   * those aliases bind through a DECIMAL cast. `$limit: 0` reads nothing,
-   * after the bucket zones are checked. A `$search` groups the rows the
-   * text search matches (its predicate only: no relevance order).
+   * those aliases bind through a DECIMAL cast, and those of a pick (`min`,
+   * `max`, `first`, `last`) as its column's filter writes them
+   * (`pickComparands`). `$limit: 0` reads nothing, after the bucket zones
+   * are checked. A `$search` groups the rows the text search matches (its
+   * predicate only: no relevance order).
    */
   async aggregate(query: DbQuery): Promise<Array<Record<string, unknown>>> {
-    const controls = query.controls;
+    const controls = pickComparands(query.controls, (field) => {
+      const format = this.formatValue(field);
+      return typeof format === "function" ? format : format?.toStorage;
+    });
     // Zones first: an unknown zone is a 501 even when no row is asked for (rule 15)
     await ensureBucketZones(controls, this.driver, (sql, params) => {
       this._log(sql, params);

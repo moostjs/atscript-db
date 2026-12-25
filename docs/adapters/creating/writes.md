@@ -158,7 +158,7 @@ async deleteMany(filter: FilterExpr, opts?: TDbDeleteManyOptions) {
 
 Return `{ deletedCount }`. If a foreign key forbids the delete, throw [`FK_VIOLATION`](./errors#constraints).
 
-[Delete rules](/relations/referential-actions) such as `cascade` are carried out by the table, with a read and a write per related table. If your database does this itself, return `true` from `supportsNativeForeignKeys()`: then the table neither cascades nor checks foreign keys before a write.
+[Delete rules](/relations/referential-actions) such as `cascade` are carried out by the table, with a read and a write per related table. If your database does this itself, return `true` from `supportsNativeForeignKeys()`: then the table neither cascades nor checks foreign keys before a write. If it checks the foreign keys but leaves the actions to the table, return `true` from `enforcesForeignKeyExistence()` instead: see [Without foreign keys in the database](./sync-indexes#app-level).
 
 ## Next steps
 

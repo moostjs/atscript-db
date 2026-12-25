@@ -13,7 +13,7 @@ import { MssqlDriverError, toDriverError } from "./driver-error";
 import { bindParams, numberPlaceholders } from "./params";
 import type { TMssqlParamTarget, TMssqlTypes } from "./params";
 import { isMssqlUrl, parseMssqlUrl } from "./url";
-import { normalizeRows } from "./values";
+import { rowObjects } from "./values";
 import type { TMssqlRecordset } from "./values";
 
 // ── node-mssql, structurally ────────────────────────────────────────────────
@@ -29,6 +29,8 @@ interface TMssqlModule extends TMssqlTypes {
 
 /** A node-mssql `Request`. */
 interface TMssqlRequest extends TMssqlParamTarget {
+  /** Rows as value arrays, the columns in order on `recordset.columns`. */
+  arrayRowMode?: boolean;
   query(sql: string): Promise<{ recordset?: TMssqlRecordset; rowsAffected?: number[] }>;
 }
 
@@ -59,7 +61,8 @@ async function loadMssql(): Promise<TMssqlModule> {
  * Runs `sql` on `request` through `sp_executesql` (node-mssql's `query()`,
  * never a raw batch: a `SET` in a batch would stay on the pooled session).
  * With `params` its `?` placeholders are numbered and bound with their
- * types; without, it runs as written (DDL).
+ * types; without, it runs as written (DDL). The rows are read in array
+ * row mode and made objects by {@link rowObjects}.
  */
 async function execute(
   request: TMssqlRequest,
@@ -72,6 +75,7 @@ async function execute(
     text = numberPlaceholders(sql, params);
     bindParams(request, types, params);
   }
+  request.arrayRowMode = true;
   let result: Awaited<ReturnType<TMssqlRequest["query"]>>;
   try {
     result = await request.query(text);
@@ -80,7 +84,7 @@ async function execute(
   }
   let affectedRows = 0;
   for (const n of result.rowsAffected ?? []) affectedRows += n;
-  return { affectedRows, rows: result.recordset ? normalizeRows(result.recordset) : [] };
+  return { affectedRows, rows: result.recordset ? rowObjects(result.recordset) : [] };
 }
 
 // ── session facts ───────────────────────────────────────────────────────────
@@ -210,7 +214,8 @@ interface TReady {
  *
  * Every statement runs through `sp_executesql`, with `?` placeholders
  * numbered `@p1…` and every parameter bound with an explicit type. A BIGINT
- * reads as a number while it is a safe integer, as text beyond.
+ * reads as a number while it is a safe integer, as text beyond. A column
+ * name a result repeats has one value, as on pg and mysql2.
  *
  * Requires `mssql` to be installed:
  * ```bash

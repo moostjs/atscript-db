@@ -19,8 +19,10 @@ export type TCascadePin = FilterExpr[] | undefined;
 
 /**
  * Strategy for referential integrity enforcement.
- * Two implementations: {@link NativeIntegrity} (DB handles FK constraints)
- * and `ApplicationIntegrity` (generic layer validates + cascades).
+ * Three implementations: {@link NativeIntegrity} (DB handles FK constraints),
+ * `ApplicationIntegrity` (generic layer validates + cascades) and
+ * `ApplicationCascadeIntegrity` (DB checks the references, generic layer
+ * cascades).
  */
 export abstract class IntegrityStrategy {
   abstract validateForeignKeys(

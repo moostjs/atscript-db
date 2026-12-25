@@ -36,6 +36,9 @@ const orders = () => table(fx.AgOrder);
 const run = (controls: object, filter: object = {}) =>
   orders().aggregate({ filter, controls }) as Promise<Array<Record<string, any>>>;
 const insert = (rows: object[]) => orders().insertMany(rows);
+/** `rows` in the text order of their `key`. */
+const byKey = (rows: Array<Record<string, any>>, key: string) =>
+  rows.toSorted((a, b) => String(a[key]).localeCompare(String(b[key])));
 
 describe.skipIf(!reachable)("[mssql live] aggregates", () => {
   beforeAll(async () => {
@@ -313,6 +316,53 @@ describe.skipIf(!reachable)("[mssql live] aggregates", () => {
           },
         }),
       ).toEqual([{ region: "a", t: "3.75" }]);
+    });
+
+    it("a key grouped twice is one value per row, as on the other engines", async () => {
+      await insert([
+        { id: 1, region: "a", price: "1.50" },
+        { id: 2, region: "b", price: "2" },
+      ]);
+      expect(byKey(await run({ $groupBy: ["id", "id"] }), "id")).toEqual([{ id: 1 }, { id: 2 }]);
+      expect(
+        byKey(
+          await run({
+            $groupBy: ["price", "price"],
+            $select: ["price", "price", { $fn: "count", $field: "*", $as: "n" }],
+          }),
+          "price",
+        ),
+      ).toEqual([
+        { price: "1.50", n: 1 },
+        { price: "2.00", n: 1 },
+      ]);
+    });
+
+    it("$having on a pick of a text column holding numbers compares a number as text, as its filter does", async () => {
+      await insert([
+        { id: 1, region: "a", mixed: "text" },
+        { id: 2, region: "a", mixed: 7 },
+        { id: 3, region: "b", mixed: 3 },
+        { id: 4, region: "c", mixed: 70 },
+      ]);
+      // the filter compares as text: '70' >= '5', 'text' >= '5'
+      expect(
+        byKey(await orders().findMany({ filter: { mixed: { $gte: 5 } } }), "id").map((r) => r.id),
+      ).toEqual([1, 2, 4]);
+      const grouped = await run({
+        $groupBy: ["region"],
+        $select: ["region", { $fn: "max", $field: "mixed", $as: "m" }],
+        $having: { m: { $gte: 5 } },
+      });
+      expect(byKey(grouped, "region").map((r) => r.region)).toEqual(["a", "c"]);
+      expect(
+        await run({
+          $groupBy: ["region"],
+          $select: ["region", { $fn: "max", $field: "mixed", $as: "m" }],
+          $having: { m: { $in: [3, 70] } },
+          $count: true,
+        }),
+      ).toEqual([{ count: 2 }]);
     });
 
     it("a double overflow in an expression is 400 Arithmetic overflow", async () => {

@@ -3,7 +3,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { FilterExpr } from "@uniqu/core";
 
 import { type BaseDbAdapter } from "../base-adapter";
-import { DbError } from "../db-error";
+import { DbError, notSupported } from "../db-error";
+import { isDbFieldOp } from "../ops";
 import { fkMissingEntries, fkRestrictEntry } from "../table/error-utils";
 import { UniquSelect } from "../query/uniqu-select";
 import type { TableMetadata } from "../table/table-metadata";
@@ -49,7 +50,9 @@ export class ApplicationIntegrity extends IntegrityStrategy {
    * Collects the distinct keys across items, batches them into target-table
    * lookups, and throws FK_VIOLATION if any references are missing. An item
    * with a null or absent key part (a patch that does not name the key)
-   * references nothing.
+   * references nothing. A field operation (`$inc` / `$dec` / `$mul`) on a
+   * key is refused (`NOT_SUPPORTED`, at the key's path): its result is not
+   * known without reading the row.
    */
   async validateForeignKeys(
     items: Array<Record<string, unknown>>,
@@ -145,7 +148,7 @@ export class ApplicationIntegrity extends IntegrityStrategy {
       ]);
     }
 
-    const targets = cascadeResolver(tableName);
+    const targets = this.references(cascadeResolver(tableName));
     if (targets.length === 0) {
       return undefined;
     }
@@ -226,10 +229,11 @@ export class ApplicationIntegrity extends IntegrityStrategy {
 
     try {
       await cascadeStorage.run({ visited, depth }, async () => {
-        // Pass 1: RESTRICT pre-check — block the delete before any side effects.
-        // One count at a time, like the FK checks (see validateForeignKeys).
+        // Pass 1: the children that refuse the delete (`refuses`) block it
+        // before any side effects. One count at a time, like the FK checks
+        // (see validateForeignKeys).
         for (const target of targets) {
-          if (!blocksDelete(target, records)) {
+          if (!this.refuses(target, records)) {
             continue;
           }
           const childFilter = this.buildCascadeChildFilter(records, target.fk);
@@ -237,14 +241,16 @@ export class ApplicationIntegrity extends IntegrityStrategy {
             continue;
           }
           let count = await target.count(childFilter);
-          if (count > 0 && target.fk.onDelete === "setDefault") {
-            // A child another key of it cascades goes with the delete.
-            const cascaded = targets
-              .filter((t) => t.childTable === target.childTable && t.fk.onDelete === "cascade")
-              .map((t) => this.buildCascadeChildFilter(records, t.fk))
-              .filter((f) => f !== undefined);
-            if (cascaded.length > 0) {
-              count -= await target.count({ $and: [childFilter, { $or: cascaded }] });
+          if (count > 0) {
+            // A child the delete removes anyway refuses nothing.
+            const removed = this.removedAnyway(
+              target,
+              targets,
+              records,
+              tableName === target.childTable ? pkFields : undefined,
+            );
+            if (removed.length > 0) {
+              count -= await target.count({ $and: [childFilter, { $or: removed }] });
             }
           }
           if (count > 0) {
@@ -305,7 +311,48 @@ export class ApplicationIntegrity extends IntegrityStrategy {
    */
   needsCascade(cascadeResolver: TCascadeResolver | undefined, tableName?: string): boolean {
     if (!cascadeResolver) return false;
-    return tableName === undefined || cascadeResolver(tableName).length > 0;
+    return tableName === undefined || this.references(cascadeResolver(tableName)).length > 0;
+  }
+
+  // ── Mode hooks ───────────────────────────────────────────────────────────
+
+  /** The references a delete acts on: those with an `onDelete` action. */
+  protected references(targets: TCascadeTarget[]): TCascadeTarget[] {
+    return targets.filter((t) => t.fk.onDelete !== undefined);
+  }
+
+  /**
+   * Whether children of `target` refuse the delete of `records`: `restrict`,
+   * or a `setDefault` whose default is a record being deleted.
+   */
+  protected refuses(target: TCascadeTarget, records: Array<Record<string, unknown>>): boolean {
+    return blocksDelete(target, records);
+  }
+
+  /**
+   * Filters of the children of `target` that the delete of `records` removes
+   * anyway, so they refuse nothing: for a `setDefault` key, those another key
+   * of the child cascades. `selfKeys`: the primary key of a self-reference.
+   */
+  protected removedAnyway(
+    target: TCascadeTarget,
+    targets: TCascadeTarget[],
+    records: Array<Record<string, unknown>>,
+    _selfKeys?: string[],
+  ): Array<Record<string, unknown>> {
+    return target.fk.onDelete === "setDefault" ? this.cascaded(target, targets, records) : [];
+  }
+
+  /** Filters of the children of `target` that another key of theirs cascades with `records`. */
+  protected cascaded(
+    target: TCascadeTarget,
+    targets: TCascadeTarget[],
+    records: Array<Record<string, unknown>>,
+  ): Array<Record<string, unknown>> {
+    return targets
+      .filter((t) => t.childTable === target.childTable && t.fk.onDelete === "cascade")
+      .map((t) => this.buildCascadeChildFilter(records, t.fk))
+      .filter((f) => f !== undefined);
   }
 
   // ── Private helpers ──────────────────────────────────────────────────────
@@ -327,7 +374,7 @@ export class ApplicationIntegrity extends IntegrityStrategy {
    * Builds a filter for child records whose FK matches the deleted parent's
    * PK values — the stored ones, compared as stored (`storedValuesFilter`).
    */
-  private buildCascadeChildFilter(
+  protected buildCascadeChildFilter(
     parentRecords: Array<Record<string, unknown>>,
     fk: Pick<TDbForeignKey, "fields" | "targetFields">,
   ): Record<string, unknown> | undefined {
@@ -370,6 +417,75 @@ export class ApplicationIntegrity extends IntegrityStrategy {
 }
 
 /**
+ * Integrity strategy for adapters whose database checks foreign keys but
+ * leaves their `onDelete` actions to Atscript DB
+ * (`enforcesForeignKeyExistence()` without `supportsNativeForeignKeys()`,
+ * e.g. SQL Server): the database refuses a key naming no row
+ * (`FK_VIOLATION`) and the delete of a referenced row (`CONFLICT`,
+ * `FK_RESTRICT`), as with native foreign keys; the generic layer runs
+ * `cascade`, `setNull` and `setDefault` before the delete, in its
+ * transaction. Before any of them it counts the children the database will
+ * refuse — through every other key (`restrict`, `noAction` or none), checked
+ * at the end of the DELETE — so a delete they refuse changes nothing (a
+ * caller's transaction it joins has no savepoint to undo the cascades).
+ */
+export class ApplicationCascadeIntegrity extends ApplicationIntegrity {
+  /** No look-up: the database checks the references on the write. */
+  override async validateForeignKeys(): Promise<void> {
+    // No-op: the database refuses a key naming no row
+  }
+
+  /**
+   * Only a `cascade`, `setNull` or `setDefault` reference needs the pass: a
+   * table referenced only by keys without one is one DELETE, which the
+   * database refuses while a child exists.
+   */
+  override needsCascade(
+    cascadeResolver: TCascadeResolver | undefined,
+    tableName?: string,
+  ): boolean {
+    if (!cascadeResolver) return false;
+    return tableName === undefined || cascadeResolver(tableName).some(({ fk }) => runs(fk));
+  }
+
+  /** Every reference: the database refuses one without an action too (NO ACTION). */
+  protected override references(targets: TCascadeTarget[]): TCascadeTarget[] {
+    return targets;
+  }
+
+  /** Every key the core does not run refuses, as a `setDefault` naming a deleted record does. */
+  protected override refuses(
+    target: TCascadeTarget,
+    records: Array<Record<string, unknown>>,
+  ): boolean {
+    return !runs(target.fk) || super.refuses(target, records);
+  }
+
+  /**
+   * The database checks at the end of the DELETE: a child another key of it
+   * cascades, or — a self-reference — one of the deleted rows, is gone by then.
+   */
+  protected override removedAnyway(
+    target: TCascadeTarget,
+    targets: TCascadeTarget[],
+    records: Array<Record<string, unknown>>,
+    selfKeys?: string[],
+  ): Array<Record<string, unknown>> {
+    const removed = this.cascaded(target, targets, records);
+    const rows =
+      selfKeys &&
+      this.buildCascadeChildFilter(records, { fields: selfKeys, targetFields: selfKeys });
+    if (rows) removed.push(rows);
+    return removed;
+  }
+}
+
+/** Whether Atscript DB runs `fk`'s `onDelete` action: `cascade`, `setNull` or `setDefault`. */
+function runs(fk: TDbForeignKey): boolean {
+  return fk.onDelete === "cascade" || fk.onDelete === "setNull" || fk.onDelete === "setDefault";
+}
+
+/**
  * Whether children of `target` block the delete of `records`: `restrict`, or
  * a `setDefault` whose default is a record being deleted.
  */
@@ -389,12 +505,29 @@ interface TKeyLookup {
   keys: unknown[];
 }
 
+/**
+ * `item`'s value of foreign-key field `field`.
+ * @throws `NOT_SUPPORTED` at `field` for a field operation, whose result
+ *   cannot be checked without reading the row
+ */
+function keyValue(item: Record<string, unknown>, field: string): unknown {
+  const value = fieldValue(item, field);
+  if (isDbFieldOp(value)) {
+    throw notSupported(
+      `Field operations ($inc/$dec/$mul) are not supported on foreign key "${field}": ` +
+        `its reference is checked before the write, which cannot know the result — set the value instead`,
+      field,
+    );
+  }
+  return value;
+}
+
 /** The lookup of a single-field foreign key: `{ target: { $in } }`. */
 function keyLookup(items: Array<Record<string, unknown>>, fk: TDbForeignKey): TKeyLookup[] {
   const field = fk.fields[0]!;
   const values = new Set<unknown>();
   for (const item of items) {
-    const value = fieldValue(item, field);
+    const value = keyValue(item, field);
     if (value !== null && value !== undefined) values.add(value);
   }
   if (values.size === 0) return [];
@@ -406,7 +539,7 @@ function keyLookup(items: Array<Record<string, unknown>>, fk: TDbForeignKey): TK
 function tupleLookups(items: Array<Record<string, unknown>>, fk: TDbForeignKey): TKeyLookup[] {
   const tuples = new Map<string, unknown[]>();
   for (const item of items) {
-    const tuple = fk.fields.map((field) => fieldValue(item, field));
+    const tuple = fk.fields.map((field) => keyValue(item, field));
     if (tuple.some((value) => value === null || value === undefined)) continue;
     tuples.set(JSON.stringify(tuple.map(keyString)), tuple);
   }

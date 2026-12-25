@@ -1583,7 +1583,10 @@ export type TWriteTableResolver = (
  * Returned by the cascade resolver.
  */
 export interface TCascadeTarget {
-  /** FK on the child table that references the parent being deleted. */
+  /**
+   * FK on the child table that references the parent being deleted; a key
+   * without an `onDelete` action has `onDelete` undefined.
+   */
   fk: TDbForeignKey;
   /** Name of the child table that holds this FK. */
   childTable: string;
@@ -1601,8 +1604,9 @@ export interface TCascadeTarget {
 }
 
 /**
- * Callback that finds all child tables with FKs pointing to a given parent table.
- * Used by AtscriptDbTable to implement application-level cascade deletes.
+ * Callback that finds all child tables with FKs pointing to a given parent
+ * table — every key, with or without an `onDelete` action. Used by
+ * AtscriptDbTable to implement application-level cascade deletes.
  */
 export type TCascadeResolver = (tableName: string) => TCascadeTarget[];
 
