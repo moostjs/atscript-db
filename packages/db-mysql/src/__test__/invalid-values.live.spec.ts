@@ -83,9 +83,11 @@ describe.skipIf(!reachable)("[mysql live] values the server judges", () => {
       await expect(items().updateOne({ id: 1, seenAt })).rejects.toMatchObject(refused);
       await expect(items().insertOne({ id: 9, seenAt })).rejects.toMatchObject(refused);
     }
-    await expect(items().findMany({ filter: { seenAt: { $lt: 2 ** 53 } } })).rejects.toMatchObject(
-      refused,
-    );
+    for (const op of ["$lt", "$ne"]) {
+      await expect(
+        items().findMany({ filter: { seenAt: { [op]: 2 ** 53 } } }),
+      ).rejects.toMatchObject(refused);
+    }
     // a date column is no number to add to
     await expect(items().updateOne({ id: 1, seenAt: { $inc: 2 } })).rejects.toMatchObject(refused);
     // a comparison past 2038 is an ordinary one

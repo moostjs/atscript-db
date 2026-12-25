@@ -93,6 +93,8 @@ export interface SqlDialect {
    * is refused on views). Omitted: the trailing `FOR UPDATE` / `FOR SHARE` …
    */
   readLockHint?(lock: TDbReadLock): string;
+  /** The words of a shared row lock in {@link readLockSql}. Omitted: `FOR SHARE`. */
+  shareLock?: string;
   /**
    * Renders a string as an SQL string literal inlined into SQL text (view
    * predicates, JSON paths, defaults): `sqlStringLiteral` (quotes doubled),

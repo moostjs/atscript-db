@@ -48,7 +48,15 @@ function bucket(unit: BucketUnit, extra: Partial<TResolvedBucket> = {}): TResolv
 
 const U_DOUBLE = `(CAST('1970-01-01 00:00:00' AS DATETIME) + INTERVAL FLOOR("openedAt" / 1000) SECOND)`;
 const GUARD_DOUBLE = `"openedAt" >= 86400000 AND "openedAt" < 32503680000000`;
-const L = `DATE(CONVERT_TZ(${U_DOUBLE}, '+00:00', 'Europe/Berlin'))`;
+/** The wall time: `CONVERT_TZ` on MySQL; on MariaDB the offset, taken at the end of 2037 at the latest. */
+const wall = (u: string, zone = "Europe/Berlin") => {
+  const at = `LEAST(${u}, CAST('2037-12-31 00:00:00' AS DATETIME))`;
+  return (
+    `/*!80003 CONVERT_TZ(${u}, '+00:00', '${zone}') */ ` +
+    `/*M! (${u} + INTERVAL TIMESTAMPDIFF(SECOND, ${at}, CONVERT_TZ(${at}, '+00:00', '${zone}')) SECOND) */`
+  );
+};
+const L = `DATE(${wall(U_DOUBLE)})`;
 const wrap = (first: string, guard = GUARD_DOUBLE) =>
   `CASE WHEN ${guard} THEN DATE_FORMAT(${first}, '%Y-%m-%d') END`;
 
@@ -101,7 +109,7 @@ describe("mysqlCalendarBucket", () => {
   // truncation), so +05:30 / +05:45 zones turn hours at :30 / :15 UTC.
   it("hour: DATE_FORMAT of the converted wall time", () => {
     expect(mysqlCalendarBucket(`"openedAt"`, bucket("hour", { tz: "Asia/Kolkata" }))).toBe(
-      `CASE WHEN ${GUARD_DOUBLE} THEN DATE_FORMAT(CONVERT_TZ(${U_DOUBLE}, '+00:00', 'Asia/Kolkata'), '%Y-%m-%dT%H:00') END`,
+      `CASE WHEN ${GUARD_DOUBLE} THEN DATE_FORMAT(${wall(U_DOUBLE, "Asia/Kolkata")}, '%Y-%m-%dT%H:00') END`,
     );
     expect(mysqlCalendarBucket(`"openedAt"`, bucket("hour", { tz: "UTC" }))).toBe(
       `CASE WHEN ${GUARD_DOUBLE} THEN DATE_FORMAT(${U_DOUBLE}, '%Y-%m-%dT%H:00') END`,
@@ -110,7 +118,7 @@ describe("mysqlCalendarBucket", () => {
     expect(
       mysqlCalendarBucket(`"createdAt"`, bucket("hour", { field: "createdAt", fd: timestampFd })),
     ).toBe(
-      `CASE WHEN ${U} >= '1970-01-02 00:00:00' THEN DATE_FORMAT(CONVERT_TZ(${U}, '+00:00', 'Europe/Berlin'), '%Y-%m-%dT%H:00') END`,
+      `CASE WHEN ${U} >= '1970-01-02 00:00:00' THEN DATE_FORMAT(${wall(U)}, '%Y-%m-%dT%H:00') END`,
     );
   });
 
@@ -128,7 +136,7 @@ describe("mysqlCalendarBucket", () => {
   it("native TIMESTAMP: the session rendering of the column, guarded on it (no UNIX_TIMESTAMP / FROM_UNIXTIME)", () => {
     const b = bucket("month", { field: "createdAt", fd: timestampFd });
     const U = `CAST("createdAt" AS DATETIME)`;
-    const local = `DATE(CONVERT_TZ(${U}, '+00:00', 'Europe/Berlin'))`;
+    const local = `DATE(${wall(U)})`;
     expect(mysqlCalendarBucket(`"createdAt"`, b)).toBe(
       wrap(
         `DATE_SUB(${local}, INTERVAL DAYOFMONTH(${local}) - 1 DAY)`,
@@ -206,7 +214,8 @@ describe("MysqlAdapter calendar buckets", () => {
     expect(driver.calls.map((c) => c.method)).toEqual(["get", "all"]);
     expect(driver.calls[0].sql).toBe(
       "SELECT CONVERT_TZ('2040-06-01 12:00:00', '+00:00', ?) IS NULL AS missing, " +
-        "TIMESTAMPDIFF(MINUTE, '2040-06-01 12:00:00', CONVERT_TZ('2040-06-01 12:00:00', '+00:00', '+01:00')) AS shift",
+        "/*!80003 TIMESTAMPDIFF(MINUTE, '2040-06-01 12:00:00', CONVERT_TZ('2040-06-01 12:00:00', '+00:00', '+01:00')) */ " +
+        "/*M! 60 */ AS shift",
     );
     expect(driver.calls[0].params).toEqual(["Europe/Berlin"]);
     const expr = mysqlCalendarBucket("`openedAt`", bucket("day", { alias: "day" }));

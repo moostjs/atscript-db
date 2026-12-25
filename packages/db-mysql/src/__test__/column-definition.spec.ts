@@ -124,7 +124,7 @@ describe("buildColumnDefinition", () => {
       ],
       [
         field({ physicalName: "geo", type: mysqlType("POINT SRID 4326") }),
-        "`geo` POINT SRID 4326 NOT NULL DEFAULT (ST_SRID(POINT(0, 0), 4326))",
+        "`geo` POINT /*!80003 SRID 4326 */ /*M! REF_SYSTEM_ID=4326 */ NOT NULL DEFAULT (X'E6100000010100000000000000000000000000000000000000')",
       ],
     ];
     for (const [f, expected] of cases) {
@@ -255,7 +255,9 @@ describe("mysqlTypeDefault", () => {
   it("is type-aware", () => {
     const f = field({ physicalName: "x" });
     expect(mysqlTypeDefault("JSON", f)).toBe("('{}')");
-    expect(mysqlTypeDefault("POINT SRID 4326", f)).toBe("(ST_SRID(POINT(0, 0), 4326))");
+    expect(mysqlTypeDefault("POINT SRID 4326", f)).toBe(
+      "(X'E6100000010100000000000000000000000000000000000000')",
+    );
     expect(mysqlTypeDefault("TIMESTAMP", f)).toBe("CURRENT_TIMESTAMP");
     // a fractional-seconds column needs CURRENT_TIMESTAMP at its own precision (ER 1067 otherwise)
     expect(mysqlTypeDefault("DATETIME(3)", f)).toBe("CURRENT_TIMESTAMP(3)");

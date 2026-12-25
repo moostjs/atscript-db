@@ -70,6 +70,7 @@ describe("[mysql] contention errors", () => {
     [1213, "DEADLOCK"],
     [1205, "LOCK_TIMEOUT"],
     [3572, "LOCK_TIMEOUT"],
+    [1020, "SERIALIZATION_FAILURE"],
   ])("errno %i raised at COMMIT is the retryable %s", async (errno, mapped) => {
     const raw = mysqlError(errno);
     const { driver, adapter } = setup({

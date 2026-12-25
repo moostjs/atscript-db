@@ -11,7 +11,12 @@ import {
 import { MysqlAdapter } from "../mysql-adapter";
 import { Mysql2Driver } from "../mysql2-driver";
 import { prepareFixtures } from "./test-utils";
-import { mysqlReachable, recreateMysqlDatabase, dropMysqlDatabase } from "./live-server";
+import {
+  mysqlReachable,
+  mysqlIsMariaDb,
+  recreateMysqlDatabase,
+  dropMysqlDatabase,
+} from "./live-server";
 
 // Live DDL against a real server is slow under the parallel workspace run.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
@@ -29,6 +34,8 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 const DB = "r15_views_prune";
 
 const reachable = await mysqlReachable();
+/** MariaDB leaves out unused LEFT JOINs itself and has no MERGE hint: other plans */
+const mariaDb = reachable && (await mysqlIsMariaDb());
 
 /** Records every read statement (and its params). */
 class RecordingDriver extends Mysql2Driver {
@@ -105,7 +112,7 @@ describe.skipIf(!reachable)("[mysql live] view read pruning", () => {
       expect((await explainTables(sql, params)).toSorted()).toEqual(["vp_orders", "vp_statuses"]);
     });
 
-    it("the stored view probes every join", async () => {
+    it.skipIf(mariaDb)("the stored view probes every join", async () => {
       const { sql, params } = await lastRead(() => plain.getView(fx.VpOrderView as never).count());
       expect(sql).toBe("SELECT COUNT(*) as cnt FROM `vp_order_view` WHERE 1=1");
       expect((await explainTables(sql, params)).length).toBeGreaterThanOrEqual(7);
@@ -124,7 +131,7 @@ describe.skipIf(!reachable)("[mysql live] view read pruning", () => {
       expect(tables).not.toContain("vp_products");
     });
 
-    it("the MERGE hint keeps merging with derived_merge=off", async () => {
+    it.skipIf(mariaDb)("the MERGE hint keeps merging with derived_merge=off", async () => {
       const { sql, params } = await lastRead(() =>
         orderView().findMany({
           filter: {},
@@ -138,77 +145,88 @@ describe.skipIf(!reachable)("[mysql live] view read pruning", () => {
       expect(byName.some((t) => t.startsWith("<derived"))).toBe(true);
     });
 
-    it("per-partition pages and grouped counts hint their inner query block", async () => {
-      const query = {
-        filter: {},
-        controls: { $select: new UniquSelect(["id", "status"]), $sort: { id: 1 }, $limit: 2 },
-      } as unknown as DbQuery;
-      const { sql, params } = await lastRead(() =>
-        pruned.getAdapter(fx.VpOrderView).findManyPerPartition(query, ["status"]),
-      );
-      expect(sql).toContain("/*+ MERGE(`vp_order_view`) */");
-      const tables = await explainTables(sql, params, true);
-      // the window's own derived table is expected; the view's definition is merged into it
-      expect(tables.filter((t) => t.startsWith("<derived"))).toHaveLength(1);
-      expect(tables).toContain("vp_orders");
-      const rows = await pruned.getAdapter(fx.VpOrderView).findManyPerPartition(query, ["status"]);
-      const same = await plain.getAdapter(fx.VpOrderView).findManyPerPartition(query, ["status"]);
-      expect(rows).toEqual(same);
-
-      const grouped = await lastRead(() =>
-        orderView().aggregate({
+    it.skipIf(mariaDb)(
+      "per-partition pages and grouped counts hint their inner query block",
+      async () => {
+        const query = {
           filter: {},
-          controls: {
-            $groupBy: ["regionName"],
-            $select: ["regionName", { $fn: "count", $field: "*", $as: "n" }],
-            $count: true,
-          },
-        }),
-      );
-      const groupedTables = await explainTables(grouped.sql, grouped.params, true);
-      expect(groupedTables.filter((t) => t.startsWith("<derived"))).toHaveLength(1);
-      expect(groupedTables).not.toContain("vp_products");
-    });
+          controls: { $select: new UniquSelect(["id", "status"]), $sort: { id: 1 }, $limit: 2 },
+        } as unknown as DbQuery;
+        const { sql, params } = await lastRead(() =>
+          pruned.getAdapter(fx.VpOrderView).findManyPerPartition(query, ["status"]),
+        );
+        expect(sql).toContain("/*+ MERGE(`vp_order_view`) */");
+        const tables = await explainTables(sql, params, true);
+        // the window's own derived table is expected; the view's definition is merged into it
+        expect(tables.filter((t) => t.startsWith("<derived"))).toHaveLength(1);
+        expect(tables).toContain("vp_orders");
+        const rows = await pruned
+          .getAdapter(fx.VpOrderView)
+          .findManyPerPartition(query, ["status"]);
+        const same = await plain.getAdapter(fx.VpOrderView).findManyPerPartition(query, ["status"]);
+        expect(rows).toEqual(same);
+
+        const grouped = await lastRead(() =>
+          orderView().aggregate({
+            filter: {},
+            controls: {
+              $groupBy: ["regionName"],
+              $select: ["regionName", { $fn: "count", $field: "*", $as: "n" }],
+              $count: true,
+            },
+          }),
+        );
+        const groupedTables = await explainTables(grouped.sql, grouped.params, true);
+        expect(groupedTables.filter((t) => t.startsWith("<derived"))).toHaveLength(1);
+        expect(groupedTables).not.toContain("vp_products");
+      },
+    );
   });
 
   describe("plans × NULL placement", () => {
-    it("a placed sort key renders the IS NULL key and still merges under derived_merge=off", async () => {
-      const { sql, params } = await lastRead(() =>
-        pruned.getView(fx.VpOrderIdView as never).findMany({
-          filter: {},
-          controls: {
-            $select: ["id"],
-            $sort: { regionName: 1 },
-            $nulls: { regionName: "last" },
-            $limit: 5,
-          },
-        } as never),
-      );
-      expect(sql).toContain("/*+ MERGE(`vp_order_id_view`) */");
-      expect(sql).toContain("ORDER BY (`regionName` IS NULL) ASC, `regionName` ASC, `id` ASC");
-      const tables = await explainTables(sql, params, true);
-      expect(tables.some((t) => t.startsWith("<derived"))).toBe(false);
-      expect(tables).toContain("vp_regions");
-      expect(tables).not.toContain("VpShipRegion");
-    });
+    it.skipIf(mariaDb)(
+      "a placed sort key renders the IS NULL key and still merges under derived_merge=off",
+      async () => {
+        const { sql, params } = await lastRead(() =>
+          pruned.getView(fx.VpOrderIdView as never).findMany({
+            filter: {},
+            controls: {
+              $select: ["id"],
+              $sort: { regionName: 1 },
+              $nulls: { regionName: "last" },
+              $limit: 5,
+            },
+          } as never),
+        );
+        expect(sql).toContain("/*+ MERGE(`vp_order_id_view`) */");
+        expect(sql).toContain("ORDER BY (`regionName` IS NULL) ASC, `regionName` ASC, `id` ASC");
+        const tables = await explainTables(sql, params, true);
+        expect(tables.some((t) => t.startsWith("<derived"))).toBe(false);
+        expect(tables).toContain("vp_regions");
+        expect(tables).not.toContain("VpShipRegion");
+      },
+    );
 
-    it("a grouped placed sort tests the group key inside the merged definition", async () => {
-      const { sql, params } = await lastRead(() =>
-        pruned.getView(fx.VpOrderIdView as never).aggregate({
-          filter: {},
-          controls: {
-            $groupBy: ["shipRegion"],
-            $select: ["shipRegion", { $fn: "count", $field: "*", $as: "n" }],
-            $sort: { shipRegion: -1 },
-            $nulls: { shipRegion: "first" },
-          },
-        }),
-      );
-      expect(sql).toContain("(`shipRegion` IS NULL) DESC, `shipRegion` DESC");
-      const tables = await explainTables(sql, params, true);
-      expect(tables.some((t) => t.startsWith("<derived"))).toBe(false);
-      expect(tables).not.toContain("vp_customers");
-    });
+    it.skipIf(mariaDb)(
+      "a grouped placed sort tests the group key inside the merged definition",
+      async () => {
+        const { sql, params } = await lastRead(() =>
+          pruned.getView(fx.VpOrderIdView as never).aggregate({
+            filter: {},
+            controls: {
+              $groupBy: ["shipRegion"],
+              $select: ["shipRegion", { $fn: "count", $field: "*", $as: "n" }],
+              $sort: { shipRegion: -1 },
+              $nulls: { shipRegion: "first" },
+            },
+          }),
+        );
+        expect(sql).toContain("(`shipRegion` IS NULL) DESC, `shipRegion` DESC");
+        const tables = await explainTables(sql, params, true);
+        expect(tables.some((t) => t.startsWith("<derived"))).toBe(false);
+        expect(tables).not.toContain("vp_customers");
+      },
+    );
   });
 
   defineViewPruneCases("MySQL", () => ({ fx, pruned, plain }));

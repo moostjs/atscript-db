@@ -37,7 +37,9 @@ describe("MysqlAdapter — locking reads", () => {
     });
     const selects = connSql().filter((s) => s.startsWith("SELECT"));
     expect(selects[0]).toMatch(/ LIMIT \? FOR UPDATE$/);
-    expect(selects[1]).toMatch(/ ORDER BY `id` ASC FOR SHARE SKIP LOCKED$/);
+    expect(selects[1]).toMatch(
+      / ORDER BY `id` ASC \/\*!80001 FOR SHARE \*\/ \/\*M! LOCK IN SHARE MODE \*\/ SKIP LOCKED$/,
+    );
     expect(selects[2]).toMatch(/ LIMIT \? FOR UPDATE NOWAIT$/);
   });
 

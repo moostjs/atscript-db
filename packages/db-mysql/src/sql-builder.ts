@@ -180,11 +180,19 @@ export interface TMysqlColumnDefinition {
 const TEXT_BLOB_RE = /^(TINY|MEDIUM|LONG)?(TEXT|BLOB)\b/i;
 
 /** Spatial types (`POINT SRID 4326`, `GEOMETRY`, `MULTI*`, …). */
-const GEOMETRY_RE =
+export const GEOMETRY_RE =
   /^(GEOMETRY|POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION)\b/i;
 
+/**
+ * A column type as DDL. `SRID n` is MySQL's, MariaDB writes `REF_SYSTEM_ID=n`:
+ * MySQL runs what is in `/*!80003 … *\/`, MariaDB what is in `/*M! … *\/`.
+ */
+export function mysqlTypeSql(sqlType: string): string {
+  return sqlType.replace(/\bSRID (\d+)/i, "/*!80003 SRID $1 */ /*M! REF_SYSTEM_ID=$1 */");
+}
+
 /** TEXT/BLOB/JSON/GEOMETRY families only accept the expression form `DEFAULT (expr)` (MySQL ≥ 8.0.13). */
-function needsExpressionDefault(sqlType: string): boolean {
+export function needsExpressionDefault(sqlType: string): boolean {
   return TEXT_BLOB_RE.test(sqlType) || /^JSON\b/i.test(sqlType) || GEOMETRY_RE.test(sqlType);
 }
 
@@ -217,7 +225,7 @@ export function mysqlTypeDefault(sqlType: string, field: TDbFieldMeta): string {
     return `(${emptyValueLiteral({ ...field, storage: "json" })})`;
   }
   if (GEOMETRY_RE.test(type)) {
-    return "(ST_SRID(POINT(0, 0), 4326))";
+    return "(X'E6100000010100000000000000000000000000000000000000')"; // POINT(0, 0), SRID 4326
   }
   if (/^(TIMESTAMP|DATETIME)/.test(type)) {
     return currentTimestampFor(type);
@@ -338,12 +346,12 @@ export function buildColumnDefinition(
   const sqlType = ctx.typeMapper?.(field) ?? mysqlTypeFromField(field);
   const { charsetClause, collateClause } = mysqlColumnCharsetClauses(field, sqlType, ctx);
   if (field.derived) {
-    const def = `${qi(field.physicalName)} ${sqlType}${charsetClause}${collateClause} GENERATED ALWAYS AS (${derivedColumnExpr(mysqlDialect, field)}) VIRTUAL`;
+    const def = `${qi(field.physicalName)} ${mysqlTypeSql(sqlType)}${charsetClause}${collateClause} GENERATED ALWAYS AS (${derivedColumnExpr(mysqlDialect, field)}) VIRTUAL`;
     return { def, inventedDefault: false };
   }
   const increment = ctx.purpose !== "add" && (ctx.incrementFields?.has(field.path) ?? false);
   // CHARACTER SET is part of the data type: right after it
-  let def = `${qi(field.physicalName)} ${sqlType}${charsetClause}`;
+  let def = `${qi(field.physicalName)} ${mysqlTypeSql(sqlType)}${charsetClause}`;
 
   if (increment) {
     def += " AUTO_INCREMENT";
@@ -468,6 +476,10 @@ export function quoteTableName(name: string): string {
 
 // ── MySQL dialect ───────────────────────────────────────────────────────────
 
+/** A time the server refuses; for a number added to one MariaDB says "Truncated incorrect DOUBLE value". */
+const BAD_TIME =
+  /^(?:Incorrect (?:datetime|timestamp|date) value|Truncated incorrect DOUBLE value: '\d{4}-\d\d-\d\d )/i;
+
 export const mysqlDialect: SqlDialect = {
   quoteIdentifier(name: string) {
     return qi(name);
@@ -491,6 +503,9 @@ export const mysqlDialect: SqlDialect = {
     }
     return typeof value === "boolean" ? (value ? 1 : 0) : value;
   },
+  // MariaDB has no FOR SHARE, MySQL no NOWAIT / SKIP LOCKED after the older words; each skips the
+  // comment of the other
+  shareLock: "/*!80001 FOR SHARE */ /*M! LOCK IN SHARE MODE */",
   regex(quotedCol: string, value: unknown): TSqlFragment {
     // Flags are ignored — MySQL REGEXP case-sensitivity is determined by column collation
     const { pattern } = parseRegexString(value);
@@ -518,8 +533,7 @@ export const mysqlDialect: SqlDialect = {
         : typeof err?.code === "string" && err.code.startsWith("ER_REGEXP")
           ? "Invalid pattern ($regex)"
           : // 1292 a write, 1525 a comparison: a time a TIMESTAMP / DATETIME cannot hold
-            (err?.errno === 1292 || err?.errno === 1525) &&
-              /^Incorrect (?:datetime|timestamp|date) value/i.test(err.sqlMessage ?? "")
+            (err?.errno === 1292 || err?.errno === 1525) && BAD_TIME.test(err.sqlMessage ?? "")
             ? "Invalid date or time"
             : undefined;
     return invalid === undefined
@@ -658,6 +672,17 @@ const MYSQL_BUCKET_MAX = new Date(BUCKET_MAX_INSTANT).toISOString().slice(0, 19)
 const MYSQL_EPOCH = "CAST('1970-01-01 00:00:00' AS DATETIME)";
 
 /**
+ * The wall time of `utc` in `zone` (both SQL). `CONVERT_TZ` of MariaDB ends in 2038 and returns
+ * a later time unchanged: there the offset is taken at the end of 2037 at the latest, which is
+ * the one MySQL applies from then on (time zone tables end in 2037).
+ */
+function localTime(utc: string, zone: string): string {
+  const at = `LEAST(${utc}, CAST('2037-12-31 00:00:00' AS DATETIME))`;
+  const offset = `TIMESTAMPDIFF(SECOND, ${at}, CONVERT_TZ(${at}, '+00:00', ${zone}))`;
+  return `/*!80003 CONVERT_TZ(${utc}, '+00:00', ${zone}) */ /*M! (${utc} + INTERVAL ${offset} SECOND) */`;
+}
+
+/**
  * Calendar-bucket label: TEXT `'YYYY-MM-DD'` — the local date of the
  * bucket's first day in `b.tz` — or, for `hour`, `'YYYY-MM-DDTHH:00'` — the
  * local wall-clock hour — or NULL for a NULL source or one outside
@@ -699,7 +724,7 @@ export function mysqlCalendarBucket(quotedCol: string, b: TResolvedBucket): stri
     utc = `(${MYSQL_EPOCH} + INTERVAL FLOOR(${quotedCol} / 1000) SECOND)`;
     inRange = `${quotedCol} >= ${BUCKET_MIN_INSTANT} AND ${quotedCol} < ${BUCKET_MAX_INSTANT}`;
   }
-  const wall = b.tz === "UTC" ? utc : `CONVERT_TZ(${utc}, '+00:00', ${sqlTimeZoneLiteral(b.tz)})`;
+  const wall = b.tz === "UTC" ? utc : localTime(utc, sqlTimeZoneLiteral(b.tz));
   const local = `DATE(${wall})`;
   let value: string;
   let format = "%Y-%m-%d";
@@ -745,7 +770,8 @@ export function mysqlCalendarBucket(quotedCol: string, b: TResolvedBucket): stri
  */
 export function mysqlGeoDistanceExpr(quotedCol: string, point: [number, number]): TSqlFragment {
   return {
-    sql: `ST_Distance_Sphere(${quotedCol}, ST_SRID(POINT(?, ?), 4326))`,
+    // MariaDB has no ST_SRID(point, srid) and compares points of any SRID
+    sql: `ST_Distance_Sphere(${quotedCol}, /*!80003 ST_SRID( */ POINT(?, ?) /*!80003 , 4326) */)`,
     params: [point[0], point[1]],
   };
 }

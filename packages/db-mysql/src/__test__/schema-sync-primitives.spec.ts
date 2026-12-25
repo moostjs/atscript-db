@@ -543,7 +543,7 @@ describe("MysqlAdapter.syncColumns — one definition renderer", () => {
       "ALTER TABLE `pf_stamped` ALTER COLUMN `note` DROP DEFAULT",
       "ALTER TABLE `pf_stamped` ADD COLUMN `settings` JSON NOT NULL DEFAULT ('{}')",
       "ALTER TABLE `pf_stamped` ALTER COLUMN `settings` DROP DEFAULT",
-      "ALTER TABLE `pf_stamped` ADD COLUMN `location` POINT SRID 4326 NOT NULL DEFAULT (ST_SRID(POINT(0, 0), 4326))",
+      "ALTER TABLE `pf_stamped` ADD COLUMN `location` POINT /*!80003 SRID 4326 */ /*M! REF_SYSTEM_ID=4326 */ NOT NULL DEFAULT (X'E6100000010100000000000000000000000000000000000000')",
       "ALTER TABLE `pf_stamped` ALTER COLUMN `location` DROP DEFAULT",
     ]);
   });

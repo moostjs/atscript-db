@@ -133,8 +133,11 @@ import {
   mysqlGeoDistanceExpr,
   mysqlGeoValueToPoint,
   mysqlIndexPrefix,
+  GEOMETRY_RE,
   mysqlTypeDefault,
   mysqlTypeFromField,
+  mysqlTypeSql,
+  needsExpressionDefault,
   qi,
   quoteTableName,
   mysqlDialect,
@@ -194,6 +197,12 @@ export function utcDatetimeToEpochMs(value: unknown): unknown {
  */
 export function epochMsToUtcDatetime(ms: number, fsp = 0): string {
   const d = new Date(ms);
+  // MariaDB compares with a text that is no date without an error, and the rows are wrong
+  if (!(d.getUTCFullYear() <= 9999)) {
+    throw new DbError("INVALID_QUERY", [
+      { path: "", message: `Invalid date or time: ${ms} is after the year 9999` },
+    ]);
+  }
   const text = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}:${String(d.getUTCSeconds()).padStart(2, "0")}`;
   return fsp > 0
     ? `${text}.${String(d.getUTCMilliseconds()).padStart(3, "0").slice(0, Math.min(fsp, 3))}`
@@ -207,7 +216,8 @@ export function epochMsToUtcDatetime(ms: number, fsp = 0): string {
  * for: `missing` — the named zone (bound as `?`) converts to NULL, i.e. the
  * time zone tables are not loaded or lack it; `shift` — a fixed `+01:00`
  * conversion after 2038 is not applied (0 instead of 60 minutes), i.e. the
- * server's `CONVERT_TZ` range ends in 2038 (before 8.0.28, or 32-bit).
+ * server's `CONVERT_TZ` range ends in 2038 (before 8.0.28, or 32-bit). Not asked on
+ * MariaDB, where the bucket's SQL does without that range.
  *
  * The range half deliberately uses a fixed offset, not the named zone: MySQL
  * tz tables hold no transitions after 2037, so a zone such as `Europe/London`
@@ -216,7 +226,8 @@ export function epochMsToUtcDatetime(ms: number, fsp = 0): string {
  */
 const TZ_PROBE_SQL =
   "SELECT CONVERT_TZ('2040-06-01 12:00:00', '+00:00', ?) IS NULL AS missing, " +
-  "TIMESTAMPDIFF(MINUTE, '2040-06-01 12:00:00', CONVERT_TZ('2040-06-01 12:00:00', '+00:00', '+01:00')) AS shift";
+  "/*!80003 TIMESTAMPDIFF(MINUTE, '2040-06-01 12:00:00', CONVERT_TZ('2040-06-01 12:00:00', '+00:00', '+01:00')) */ " +
+  "/*M! 60 */ AS shift";
 
 const isZero = (v: unknown) => v === 0 || v === "0" || v === 0n;
 
@@ -287,12 +298,15 @@ const endedTx = new WeakSet<object>();
 
 /**
  * ER_LOCK_DEADLOCK rolled the whole transaction back; ER_LOCK_WAIT_TIMEOUT /
- * ER_LOCK_NOWAIT (3572, a `NOWAIT` locking read) failed the statement.
+ * ER_LOCK_NOWAIT (3572, a `NOWAIT` locking read) failed the statement. ER_CHECKREAD (1020):
+ * MariaDB with `innodb_snapshot_isolation` rolled the transaction back over a row that
+ * another one changed after its snapshot.
  */
 const MYSQL_CONTENTION_CODES: Record<number, DbErrorCode | undefined> = {
   1213: "DEADLOCK",
   1205: "LOCK_TIMEOUT",
   3572: "LOCK_TIMEOUT",
+  1020: "SERIALIZATION_FAILURE",
 };
 
 /**
@@ -2348,10 +2362,12 @@ export class MysqlAdapter extends BaseDbAdapter {
 
   /**
    * INFORMATION_SCHEMA reports a 4-byte character (an emoji) of a literal
-   * default as `?` — the column stores it intact.
+   * default as `?` — the column stores it intact. In an expression default
+   * MariaDB reports a `?` per byte, MySQL the character.
    */
-  override reportedDefault(desired: string): string {
-    return desired.replace(/[\u{10000}-\u{10FFFF}]/gu, "?");
+  override reportedDefault(desired: string, field: TDbFieldMeta): string {
+    const mark = needsExpressionDefault(this.typeMapper(field)) ? "????" : "?";
+    return desired.replace(/[\u{10000}-\u{10FFFF}]/gu, mark);
   }
 
   async getExistingColumns(): Promise<TExistingColumn[]> {
@@ -2379,9 +2395,11 @@ export class MysqlAdapter extends BaseDbAdapter {
       COLLATION_NAME: string | null;
       SRS_ID: number | null;
       EXTRA: string | null;
+      IS_MARIADB: number | null;
       IS_PK: number | boolean | null;
     }>(
-      `SELECT c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE, c.COLUMN_DEFAULT, c.COLLATION_NAME, c.SRS_ID, c.EXTRA,
+      `SELECT c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE, c.COLUMN_DEFAULT, c.COLLATION_NAME, c.EXTRA,
+              /*!80003 c.SRS_ID */ /*M! NULL */ AS SRS_ID, ${IS_MARIADB},
               (k.COLUMN_NAME IS NOT NULL) AS IS_PK
        FROM INFORMATION_SCHEMA.COLUMNS c
        LEFT JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE k
@@ -2391,18 +2409,19 @@ export class MysqlAdapter extends BaseDbAdapter {
        ORDER BY c.ORDINAL_POSITION`,
       [tableName, this._schema],
     );
+    const mariaDbTypes = rows[0]?.IS_MARIADB
+      ? await this._mariaDbTypes(exec, tableName, rows)
+      : undefined;
     return rows.map((r) => {
+      const type = mariaDbTypes?.get(r.COLUMN_NAME) ?? r.COLUMN_TYPE.toUpperCase();
       const column: TExistingColumn = {
         name: r.COLUMN_NAME,
         // Geometry columns report SRID separately (COLUMN_TYPE is just "point") —
         // fold it back in to match `mysqlTypeFromField` ("POINT SRID 4326").
-        type:
-          r.SRS_ID == null
-            ? r.COLUMN_TYPE.toUpperCase()
-            : `${r.COLUMN_TYPE.toUpperCase()} SRID ${r.SRS_ID}`,
+        type: r.SRS_ID == null ? type : `${type} SRID ${r.SRS_ID}`,
         notnull: r.IS_NULLABLE === "NO",
         pk: Boolean(Number(r.IS_PK ?? 0)),
-        dflt_value: normalizeMysqlDefault(r.COLUMN_DEFAULT, r.EXTRA),
+        dflt_value: normalizeMysqlDefault(r.COLUMN_DEFAULT, r.EXTRA, r.IS_MARIADB),
         collation: r.COLLATION_NAME ?? undefined,
       };
       // `VIRTUAL GENERATED` / `STORED GENERATED` (MySQL and MariaDB) — not
@@ -2412,6 +2431,44 @@ export class MysqlAdapter extends BaseDbAdapter {
       }
       return column;
     });
+  }
+
+  /**
+   * Column → type in the words of the DDL, where MariaDB's `COLUMN_TYPE` differs: a display
+   * width (`int(11)`), `JSON`, which is `LONGTEXT CHECK (json_valid(col))` there, and the SRID
+   * of a geometry column.
+   */
+  private async _mariaDbTypes(
+    exec: Pick<TMysqlDriver, "all">,
+    tableName: string,
+    columns: ReadonlyArray<{ COLUMN_NAME: string; COLUMN_TYPE: string }>,
+  ): Promise<Map<string, string>> {
+    const types = new Map<string, string>();
+    const table = [tableName, this._schema];
+    const checks = await exec.all<{ CHECK_CLAUSE: string }>(
+      `SELECT CHECK_CLAUSE FROM INFORMATION_SCHEMA.CHECK_CONSTRAINTS
+       WHERE TABLE_NAME = ? AND CONSTRAINT_SCHEMA = COALESCE(?, DATABASE())`,
+      table,
+    );
+    const clauses = new Set(checks.map((c) => c.CHECK_CLAUSE));
+    for (const { COLUMN_NAME: name, COLUMN_TYPE: type } of columns) {
+      if (clauses.has(`json_valid(${qi(name)})`)) types.set(name, "JSON");
+      // TINYINT(1) is a boolean on MySQL too
+      else if (type !== "tinyint(1)") {
+        types.set(name, type.toUpperCase().replace(/^(\w*INT|YEAR)\(\d+\)/, "$1"));
+      }
+    }
+    if (columns.some((c) => GEOMETRY_RE.test(c.COLUMN_TYPE))) {
+      const srids = await exec.all<{ name: string; srid: number }>(
+        `SELECT G_GEOMETRY_COLUMN AS name, SRID AS srid FROM INFORMATION_SCHEMA.GEOMETRY_COLUMNS
+         WHERE G_TABLE_NAME = ? AND G_TABLE_SCHEMA = COALESCE(?, DATABASE())`,
+        table,
+      );
+      for (const { name, srid } of srids) {
+        if (Number(srid) !== 0) types.set(name, `${types.get(name)} SRID ${srid}`);
+      }
+    }
+    return types;
   }
 
   override columnCollation(field: TDbFieldMeta): string | undefined {
@@ -2785,10 +2842,11 @@ export class MysqlAdapter extends BaseDbAdapter {
             IS_NULLABLE: string;
             COLUMN_DEFAULT: string | null;
             EXTRA: string | null;
+            IS_MARIADB: number | null;
             FKS: number | string;
           }>(
             `SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, COLLATION_NAME,
-                    IS_NULLABLE, COLUMN_DEFAULT, EXTRA,
+                    IS_NULLABLE, COLUMN_DEFAULT, EXTRA, ${IS_MARIADB},
                     (SELECT COUNT(*) FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE k
                       WHERE k.REFERENCED_TABLE_NAME IS NOT NULL
                         AND ((k.TABLE_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME AND k.COLUMN_NAME = c.COLUMN_NAME)
@@ -2834,9 +2892,12 @@ export class MysqlAdapter extends BaseDbAdapter {
           b &&
           fkTypeKey({ ...a, collation }) === fkTypeKey({ ...b, collation })
         ) {
-          const literal = /DEFAULT_GENERATED/i.test(row.EXTRA ?? "")
-            ? `(${row.COLUMN_DEFAULT})`
-            : `'${(row.COLUMN_DEFAULT ?? "").replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
+          // MariaDB reports a default as the SQL that sets it
+          const literal = row.IS_MARIADB
+            ? row.COLUMN_DEFAULT
+            : /DEFAULT_GENERATED/i.test(row.EXTRA ?? "")
+              ? `(${row.COLUMN_DEFAULT})`
+              : `'${(row.COLUMN_DEFAULT ?? "").replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
           followers.set(
             columnKey(end),
             `ALTER TABLE ${qi(end.schema)}.${qi(end.table)} MODIFY COLUMN ${qi(end.column)} ${row.COLUMN_TYPE} COLLATE ${collation}` +
@@ -3027,15 +3088,18 @@ export class MysqlAdapter extends BaseDbAdapter {
   /**
    * Refuses a rebuild of a table with triggers or CHECK constraints: they are
    * not in the model and would go with the old table, and MySQL cannot roll
-   * back when one does not fit the new one.
+   * back when one does not fit the new one. The `json_valid` CHECK is MariaDB's
+   * own: `JSON` is `LONGTEXT CHECK (json_valid(col))` there.
    */
   private async _refuseOwnRules(conn: TMysqlExecutor): Promise<void> {
     const own = await conn.all<{ kind: string; name: string }>(
       `SELECT 'trigger' AS kind, TRIGGER_NAME AS name FROM INFORMATION_SCHEMA.TRIGGERS
        WHERE EVENT_OBJECT_TABLE = ? AND EVENT_OBJECT_SCHEMA = COALESCE(?, DATABASE())
        UNION ALL
-       SELECT 'constraint', CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
-       WHERE CONSTRAINT_TYPE = 'CHECK' AND TABLE_NAME = ? AND TABLE_SCHEMA = COALESCE(?, DATABASE())`,
+       SELECT 'constraint', CONSTRAINT_NAME
+       FROM /*!80003 INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE CONSTRAINT_TYPE = 'CHECK' */
+            /*M! INFORMATION_SCHEMA.CHECK_CONSTRAINTS WHERE CHECK_CLAUSE NOT LIKE 'json_valid(\`%\`)' */
+         AND TABLE_NAME = ? AND CONSTRAINT_SCHEMA = COALESCE(?, DATABASE())`,
       [this._table.tableName, this._schema, this._table.tableName, this._schema],
     );
     if (own.length === 0) return;
@@ -3643,7 +3707,8 @@ export class MysqlAdapter extends BaseDbAdapter {
 
   /**
    * Detects native VECTOR type support by inspecting the server version.
-   * MySQL 9.0+ supports the VECTOR column type natively.
+   * MySQL 9.0+ supports the VECTOR column type natively; MariaDB (`11.8.2-MariaDB`) has
+   * vector functions of its own and stores vectors as JSON.
    * Caches the result for the lifetime of this adapter instance.
    */
   private async _detectVectorSupport(): Promise<boolean> {
@@ -3655,7 +3720,7 @@ export class MysqlAdapter extends BaseDbAdapter {
       if (row?.v) {
         // VERSION() returns e.g. '9.0.1', '8.4.3', '8.0.mysql_aurora.3.07.1'
         const major = Number.parseInt(row.v, 10);
-        this._supportsVector = !Number.isNaN(major) && major >= 9;
+        this._supportsVector = major >= 9 && !/mariadb/i.test(row.v);
       } else {
         this._supportsVector = false;
       }
@@ -3962,9 +4027,11 @@ export class MysqlAdapter extends BaseDbAdapter {
     const col = qi(field.physicalName);
     const tmp = qi(`${field.physicalName}__geo_mig`);
     const quotedTable = quoteTableName(tableName);
+    const ordinate = (i: number) => `CAST(JSON_UNQUOTE(JSON_EXTRACT(${col}, '$[${i}]')) AS DOUBLE)`;
+    // The internal format of a geometry: its SRID (4 bytes, little-endian), then the WKB
     const steps = [
-      `ALTER TABLE ${quotedTable} ADD COLUMN ${tmp} POINT SRID 4326 NULL`,
-      `UPDATE ${quotedTable} SET ${tmp} = ST_SRID(POINT(CAST(${col}->>'$[0]' AS DOUBLE), CAST(${col}->>'$[1]' AS DOUBLE)), 4326) WHERE ${col} IS NOT NULL`,
+      `ALTER TABLE ${quotedTable} ADD COLUMN ${tmp} ${mysqlTypeSql("POINT SRID 4326")} NULL`,
+      `UPDATE ${quotedTable} SET ${tmp} = CONCAT(X'E6100000', ST_AsWKB(POINT(${ordinate(0)}, ${ordinate(1)}))) WHERE ${col} IS NOT NULL`,
       `ALTER TABLE ${quotedTable} DROP COLUMN ${col}`,
       `ALTER TABLE ${quotedTable} RENAME COLUMN ${tmp} TO ${col}`,
       ...(field.optional || field.isPrimaryKey
@@ -3995,13 +4062,20 @@ export class MysqlAdapter extends BaseDbAdapter {
  * introducer, escaped once more as a whole (`_utf8mb4\'it\\\'s\'` for
  * `'it''s'`). It is unwrapped to the literal's value. The value is compared type-aware by
  * `sameDefaultValue` (core), so `1` / `0.00` need no rewriting here.
+ *
+ * MariaDB reports every default as the SQL that sets it: `NULL` for none, a
+ * text as a quoted literal (`'it''s'`), anything else as an expression.
  */
-function normalizeMysqlDefault(value: string | null, extra?: string | null): string | undefined {
-  if (value === null) {
+function normalizeMysqlDefault(
+  value: string | null,
+  extra?: string | null,
+  mariaDb?: number | null,
+): string | undefined {
+  if (value === null || (mariaDb && value === "NULL")) {
     return undefined;
   }
   let v = value;
-  const expression = /\bDEFAULT_GENERATED\b/i.test(extra ?? "");
+  const expression = mariaDb || /\bDEFAULT_GENERATED\b/i.test(extra ?? "");
   if (expression) {
     while (v.startsWith("(") && v.endsWith(")")) {
       v = v.slice(1, -1).trim();
@@ -4019,7 +4093,7 @@ function normalizeMysqlDefault(value: string | null, extra?: string | null): str
   if (expression) {
     // The printed expression's UTF-8 bytes come back read as Latin-1
     // (`ü` → `Ã¼`) — decoded back when that is what they are.
-    v = decodeLatin1Utf8(v);
+    if (!mariaDb) v = decodeLatin1Utf8(v);
     // The printed expression is escaped once more as a whole:
     // `_utf8mb4\'it\\\'s\'` is the literal `_utf8mb4'it\'s'`.
     const printed = /^(?:_\w+)?\\'/.test(v) ? v.replace(/\\([\s\S])/g, "$1") : v;
@@ -4030,6 +4104,12 @@ function normalizeMysqlDefault(value: string | null, extra?: string | null): str
   // MySQL INFORMATION_SCHEMA returns 'it''s active' for DEFAULT 'it''s active'
   return unquoteSqlStringLiteral(v) ?? v;
 }
+
+/**
+ * Whether the server is MariaDB, as a SELECT item (1 / NULL): MySQL runs what is in
+ * `/*!80003 … *\/`, MariaDB what is in `/*M! … *\/`, and each skips the other.
+ */
+const IS_MARIADB = "/*!80003 NULL */ /*M! 1 */ AS IS_MARIADB";
 
 /** `value`'s code units (all ≤ U+00FF) as bytes, decoded as UTF-8 — `value` unchanged otherwise. */
 function decodeLatin1Utf8(value: string): string {

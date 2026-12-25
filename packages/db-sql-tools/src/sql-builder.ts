@@ -243,7 +243,7 @@ export function buildSelect(
     params,
   );
 
-  if (lock && lockHint === undefined) sql += readLockSql(lock);
+  if (lock && lockHint === undefined) sql += readLockSql(lock, dialect.shareLock);
 
   return finalizeParams(dialect, { sql, params });
 }
@@ -261,12 +261,12 @@ function selectList(
 /**
  * The row-locking clause of a locking read — `" FOR UPDATE"`,
  * `" FOR SHARE NOWAIT"`, `" FOR UPDATE SKIP LOCKED"`, … (PostgreSQL and
- * MySQL 8 share the syntax); `""` without a lock. Goes after `LIMIT` /
- * `OFFSET`.
+ * MySQL 8 share the syntax; `share` — a dialect's own words for `FOR SHARE`);
+ * `""` without a lock. Goes after `LIMIT` / `OFFSET`.
  */
-export function readLockSql(lock: TDbReadLock | undefined): string {
+export function readLockSql(lock: TDbReadLock | undefined, share = "FOR SHARE"): string {
   if (!lock) return "";
-  const mode = lock.mode === "share" ? " FOR SHARE" : " FOR UPDATE";
+  const mode = lock.mode === "share" ? ` ${share}` : " FOR UPDATE";
   if (lock.wait === "nowait") return `${mode} NOWAIT`;
   if (lock.wait === "skipLocked") return `${mode} SKIP LOCKED`;
   return mode;
