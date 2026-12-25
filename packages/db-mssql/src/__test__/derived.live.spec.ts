@@ -4,7 +4,7 @@ import { SchemaSync } from "@atscript/db/sync";
 
 import type { MssqlDriver } from "../driver/mssql-driver";
 import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
-import { expectInSync, expectSynced, prepareFixtures } from "./test-utils";
+import { caught, expectInSync, expectSynced, prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
 
@@ -13,7 +13,9 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
 // added to a populated one, rebuilt on a path or type change, renamed, turned
 // into a stored column and back, dropped; the JSON column they read renamed.
 // A unique derived field that may be empty allows one empty value (rule 20).
-// JSON leaves are read by their JSON type on 2025, lax on 2022 (rule 23).
+// JSON leaves are read by their JSON type on 2025, lax on 2022 (rule 23);
+// derived text is NVARCHAR(4000) (rule 24): a column still 255 wide is
+// rebuilt, an indexed value over 1,700 bytes is refused when written.
 
 const DB = "atscript_p2_derived";
 
@@ -121,6 +123,51 @@ describe.skipIf(!reachable)("[mssql live] derived columns", () => {
     );
     expect(row.region).toBe("r10");
     await table(fx.DvOrder).deleteOne(10);
+  });
+
+  // WHY: rule 24 — at NVARCHAR(255) SQL Server's TRY_CAST cut a longer leaf silently.
+  it("rule 24: derived text holds 4,000 characters; an indexed one over 1,700 bytes is refused", async () => {
+    const orders = table(fx.DvOrder);
+    const long = "x".repeat(4000);
+    await orders.insertOne({
+      id: 11,
+      status: "new",
+      payload: { customer: { id: "c11", vip: false, tier: long }, total: 1 },
+      meta: { region: "r11" },
+    });
+    expect((await orders.findOne({ filter: { id: 11 }, controls: {} })).tier).toBe(long);
+    // `customerId` is indexed: 900 characters are 1,800 bytes (rule 21)
+    const refused = await caught(
+      orders.insertOne({
+        id: 12,
+        status: "new",
+        payload: { customer: { id: "y".repeat(900), vip: false }, total: 1 },
+        meta: { region: "r12" },
+      }),
+    );
+    expect(refused.code).toBe("INVALID_QUERY");
+    expect(refused.errors[0]!.message).toBe("Value too long for a key");
+    await orders.deleteOne(11);
+  });
+
+  it("rule 24: a derived text column still 255 wide is rebuilt 4,000 wide", async () => {
+    await driver.exec(`ALTER TABLE "dv_orders" DROP COLUMN "tier"`);
+    await driver.exec(
+      `ALTER TABLE "dv_orders" ADD "tier" AS (TRY_CAST(JSON_VALUE("payload", N'$."customer"."tier"') AS NVARCHAR(255)) COLLATE Latin1_General_100_CI_AS_SC) PERSISTED`,
+    );
+    await syncTo([fx.DvOrder]);
+    const col = await driver.get<{ len: number; def: string }>(
+      `SELECT c.max_length AS "len", cc.definition AS "def" FROM sys.columns c ` +
+        `JOIN sys.computed_columns cc ON cc.object_id = c.object_id AND cc.column_id = c.column_id ` +
+        `WHERE c.object_id = OBJECT_ID(N'dv_orders') AND c.name = N'tier'`,
+    );
+    expect(col?.len).toBe(8000);
+    // (made with the server's JSON read: typed on 2025)
+    const typed = (await driver.serverInfo()).compatibilityLevel >= 170;
+    expect(col?.def.includes("WITH ARRAY WRAPPER")).toBe(typed);
+    expect((await table(fx.DvOrder).findOne({ filter: { id: 1 }, controls: {} })).tier).toBe(
+      "Gold",
+    );
   });
 
   it("adds, rebuilds, renames, swaps the kind of and drops a derived column on a populated table", async () => {

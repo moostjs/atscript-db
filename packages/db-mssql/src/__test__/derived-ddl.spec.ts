@@ -69,8 +69,8 @@ describe("derived columns", () => {
   });
 
   it("is a persisted computed column of exactly the mapped type", () => {
-    expect(derivedColumnSql(derived("string", ["c", "id"]), "NVARCHAR(255)", mssqlDialect)).toBe(
-      `"d" AS (TRY_CAST(JSON_VALUE("doc", N'$."c"."id"') AS NVARCHAR(255))) PERSISTED`,
+    expect(derivedColumnSql(derived("string", ["c", "id"]), "NVARCHAR(4000)", mssqlDialect)).toBe(
+      `"d" AS (TRY_CAST(JSON_VALUE("doc", N'$."c"."id"') AS NVARCHAR(4000))) PERSISTED`,
     );
     expect(derivedColumnSql(derived("number", ["n"]), "INT", mssqlDialect)).toBe(
       `"d" AS (TRY_CAST(TRY_CAST(JSON_VALUE("doc", N'$."n"') AS FLOAT) AS INT)) PERSISTED`,
@@ -82,7 +82,7 @@ describe("derived columns", () => {
 
   it("quotes path keys in the literal", () => {
     expect(
-      derivedColumnSql(derived("string", ["it's", "a b"]), "NVARCHAR(255)", mssqlDialect),
+      derivedColumnSql(derived("string", ["it's", "a b"]), "NVARCHAR(4000)", mssqlDialect),
     ).toContain(`JSON_VALUE("doc", N'$."it''s"."a b"')`);
   });
 
@@ -91,7 +91,7 @@ describe("derived columns", () => {
     await table.ensureTable();
     const create = driver.calls.map((c) => c.sql).find((s) => s.includes("CREATE TABLE"))!;
     expect(create).toContain(
-      `"customerId" AS (TRY_CAST(JSON_VALUE("payload", N'$."customer"."id"') AS NVARCHAR(255))) PERSISTED`,
+      `"customerId" AS (TRY_CAST(JSON_VALUE("payload", N'$."customer"."id"') AS NVARCHAR(4000))) PERSISTED`,
     );
     expect(create).toContain(
       `"vip" AS (TRY_CAST(CASE JSON_VALUE("payload", N'$."customer"."vip"') WHEN 'true' THEN CAST(1 AS BIT) WHEN 'false' THEN CAST(0 AS BIT) END AS BIT)) PERSISTED`,
@@ -100,10 +100,10 @@ describe("derived columns", () => {
       `"amount" AS (TRY_CAST(TRY_CAST(JSON_VALUE("payload", N'$."total"') AS FLOAT) AS FLOAT)) PERSISTED`,
     );
     expect(create).toContain(
-      `"region_code" AS (TRY_CAST(JSON_VALUE("meta_json", N'$."region"') AS NVARCHAR(255))) PERSISTED`,
+      `"region_code" AS (TRY_CAST(JSON_VALUE("meta_json", N'$."region"') AS NVARCHAR(4000))) PERSISTED`,
     );
     expect(create).toContain(
-      `"tier" AS (TRY_CAST(JSON_VALUE("payload", N'$."customer"."tier"') AS NVARCHAR(255)) COLLATE Latin1_General_100_CI_AS_SC) PERSISTED`,
+      `"tier" AS (TRY_CAST(JSON_VALUE("payload", N'$."customer"."tier"') AS NVARCHAR(4000)) COLLATE Latin1_General_100_CI_AS_SC) PERSISTED`,
     );
     expect(create).not.toMatch(/PERSISTED (NULL|NOT NULL|CONSTRAINT)/);
   });
@@ -115,6 +115,15 @@ describe("derived columns", () => {
     const vip = mssqlJsonExtract(`"payload"`, ["customer", "vip"], "boolean", true);
     expect(create).toContain(`"vip" AS (TRY_CAST(${vip} AS BIT)) PERSISTED`);
     expect(create).toContain("WITH ARRAY WRAPPER");
+  });
+
+  // WHY: rule 24 — a derived text column was NVARCHAR(255), and SQL Server's TRY_CAST cut a
+  // longer leaf silently; 4,000 is what JSON_VALUE reads at most.
+  it("maps a derived text field without a length to NVARCHAR(4000)", () => {
+    const { adapter, table } = bindTable(fx.DvOrder);
+    const field = (path: string) => table.fieldDescriptors.find((f: any) => f.path === path)!;
+    expect(adapter.typeMapper(field("customerId"))).toBe("NVARCHAR(4000)");
+    expect(adapter.typeMapper(field("region"))).toBe("NVARCHAR(4000)");
   });
 
   it("never filters a unique index on an optional derived member (rule 20)", () => {

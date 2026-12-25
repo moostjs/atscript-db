@@ -13,7 +13,8 @@ import { mssqlCollateClause } from "../type-mapper";
  *   typed or lax: `ddlDialect`, rule 23).
  * - `TRY_CAST` gives the column exactly the type the model maps the field to,
  *   which introspection then reads back; a value that does not fit reads
- *   NULL, a text leaf longer than the column is cut.
+ *   NULL, a text leaf longer than a declared length is cut (without one the
+ *   column is `NVARCHAR(4000)`, as wide as `JSON_VALUE` reads: rule 24).
  * - `PERSISTED`: a FLOAT computed column is imprecise and can be indexed only
  *   when persisted. The expression is deterministic, so every derived column
  *   can be indexed.

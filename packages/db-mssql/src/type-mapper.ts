@@ -17,11 +17,11 @@ export const MAX_TEXT_TYPE = "NVARCHAR(MAX)";
 export const KEY_TEXT_TYPE = "NVARCHAR(255)";
 
 /**
- * A `@db.column.derived` text column without a length of its own: rule 3's
- * key length for now (open question 2 of the Phase 2 design: `NVARCHAR(4000)`,
- * `JSON_VALUE`'s own width, would cut nothing).
+ * A `@db.column.derived` text column without a length of its own (rule 24):
+ * as wide as the `JSON_VALUE` it reads, so no value is cut. Indexed, a value
+ * over 1,700 bytes is refused when its row is written (rule 21).
  */
-export const DERIVED_TEXT_TYPE = KEY_TEXT_TYPE;
+export const DERIVED_TEXT_TYPE = "NVARCHAR(4000)";
 
 /** A text type: `NVARCHAR(…)`, `VARCHAR(…)`, `NCHAR(…)`, `CHAR(…)` — what takes a COLLATE clause. */
 export function isTextType(sqlType: string): boolean {

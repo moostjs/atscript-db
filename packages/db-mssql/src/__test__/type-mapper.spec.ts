@@ -100,7 +100,7 @@ describe("mssqlTypeFromField", () => {
     ["string + uuid", field("string", { default: fn("uuid") }), "NCHAR(36)"],
     ["string primary key", field("string", { pk: true }), "NVARCHAR(255)"],
     ["string with a default", field("string", { default: value("x") }), "NVARCHAR(255)"],
-    ["derived string", field("string", { derived: true }), "NVARCHAR(255)"],
+    ["derived string (rule 24)", field("string", { derived: true }), "NVARCHAR(4000)"],
     ["string", field("string"), "NVARCHAR(MAX)"],
     ["json", field("json"), "NVARCHAR(MAX)"],
     ["object", field("object"), "NVARCHAR(MAX)"],

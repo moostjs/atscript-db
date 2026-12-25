@@ -9,9 +9,9 @@ import { bindTable, prepareFixtures } from "./test-utils";
 import { catalogAnswer, ddlOf } from "./sync-catalog";
 import type { TMockCatalog } from "./sync-catalog";
 
-/** A derived text column over `src` at `path` as the mock server (compatibility level 170) gets it: typed (rule 23). */
+/** A derived text column over `src` at `path` as the mock server (compatibility level 170) gets it: typed (rule 23), 4,000 wide (rule 24). */
 const derivedText = (column: string, src: string, path: string[]) =>
-  `"${column}" AS (TRY_CAST(${mssqlJsonExtract(`"${src}"`, path, "string", true)} AS NVARCHAR(255))) PERSISTED`;
+  `"${column}" AS (TRY_CAST(${mssqlJsonExtract(`"${src}"`, path, "string", true)} AS NVARCHAR(4000))) PERSISTED`;
 
 let ss: Record<string, any>;
 let dv: Record<string, any>;
