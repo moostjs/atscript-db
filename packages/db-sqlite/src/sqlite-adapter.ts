@@ -1488,15 +1488,12 @@ export class SqliteAdapter extends BaseDbAdapter {
     }
   }
 
+  /**
+   * With foreign keys off: `DROP TABLE` would apply the delete rule of the
+   * tables that refer to this one to their rows.
+   */
   async dropTable(): Promise<void> {
-    return this._stmt(() => {
-      const tableName = this.resolveTableName();
-      this._dropAllFtsTables(tableName);
-      this._dropAllVecTables(tableName);
-      const ddl = `DROP TABLE IF EXISTS "${esc(tableName)}"`;
-      this._log(ddl);
-      this.driver.exec(ddl);
-    });
+    return this.dropTablesByName([this.resolveTableName()]);
   }
 
   async copyFromJsonColumn(source: string, targets: readonly TJsonCopyTarget[]): Promise<void> {
@@ -1597,8 +1594,8 @@ export class SqliteAdapter extends BaseDbAdapter {
    * Drops a group of mutually referencing tables with FK enforcement off for
    * the duration (`PRAGMA foreign_keys` is a no-op inside a transaction, so
    * the exclusive connection hold — not a `BEGIN` — keeps another context's
-   * transaction from overlapping it). Safe because schema sync only passes
-   * groups whose referrers are all inside the group.
+   * transaction from overlapping it). Schema sync passes groups whose referrers
+   * are all inside the group, and a table it creates again ({@link dropTable}).
    */
   override async dropTablesByName(tableNames: string[]): Promise<void> {
     return this._withExclusiveConnection(async () => {

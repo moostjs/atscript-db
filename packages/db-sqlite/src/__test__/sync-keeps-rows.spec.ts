@@ -50,3 +50,18 @@ it("a table that sync manages stays tracked when a later sync of it fails", asyn
   expect((await sync(["SkCustomers", "SkOther"], { force: true })).status).toBe("failed");
   expect(tracked()).toEqual(["sk_customers", "sk_other"]);
 });
+
+// WHY: DROP TABLE applies the delete rule of the tables that refer to it: the orders were deleted
+// and the keys of the invoices emptied, and the plan said nothing of either.
+it("'drop' empties the table of the model only", async () => {
+  const children = ["SkOrders", "SkInvoices"];
+  await sync(["SkCustomers", ...children]);
+  driver.exec("INSERT INTO sk_customers (id, name, zip) VALUES (1, 'Ann', '1000')");
+  driver.exec('INSERT INTO sk_orders (id, "customerId") VALUES (10, 1)');
+  driver.exec('INSERT INTO sk_invoices (id, "payerId") VALUES (20, 1)');
+  expect((await sync(["SkCustomersDropped", ...children])).status).toBe("synced");
+  expect(rows("sk_customers")).toEqual([]);
+  expect(rows("sk_orders")).toEqual([{ id: 10, customerId: 1 }]);
+  expect(rows("sk_invoices")).toEqual([{ id: 20, payerId: 1 }]);
+  expect(driver.get("PRAGMA foreign_keys")).toEqual({ foreign_keys: 1 });
+});
