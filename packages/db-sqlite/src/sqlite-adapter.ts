@@ -1410,20 +1410,10 @@ export class SqliteAdapter extends BaseDbAdapter {
             this._log(copySql);
             this.driver.exec(copySql);
 
-            // SQLite keeps a text that is no number in a number column
-            for (const { name, type } of existing) {
-              const field = fieldsByName.get(name);
-              if (type !== "TEXT" || !field || field.designType === "boolean") continue;
-              if (!["REAL", "INTEGER"].includes(this.typeMapper(field))) continue;
-              const bad = this.driver.get<{ v: unknown }>(
-                `SELECT "${esc(name)}" AS v FROM "${esc(tempName)}" WHERE typeof("${esc(name)}") = 'text' LIMIT 1`,
-              );
-              if (bad) {
-                throw new Error(
-                  `column "${name}" of "${tableName}" becomes a number, but holds ${JSON.stringify(bad.v)}`,
-                );
-              }
-            }
+            this._checkNumbers(
+              tempName,
+              existing.filter((c) => c.type === "TEXT").map((c) => fieldsByName.get(c.name)),
+            );
           }
 
           this._keepSequence(tableName, tempName);
@@ -1457,6 +1447,23 @@ export class SqliteAdapter extends BaseDbAdapter {
         this.driver.exec("PRAGMA foreign_keys = ON");
       }
     });
+  }
+
+  /** Fails when a number column of `fields` holds a text: SQLite keeps one that is no number. */
+  private _checkNumbers(table: string, fields: Array<TDbFieldMeta | undefined>): void {
+    for (const field of fields) {
+      if (!field || field.designType === "boolean") continue;
+      if (!["REAL", "INTEGER"].includes(this.typeMapper(field))) continue;
+      const name = field.physicalName;
+      const bad = this.driver.get<{ v: unknown }>(
+        `SELECT "${esc(name)}" AS v FROM "${esc(table)}" WHERE typeof("${esc(name)}") = 'text' LIMIT 1`,
+      );
+      if (bad) {
+        throw new Error(
+          `column "${name}" of "${this.resolveTableName()}" becomes a number, but holds ${JSON.stringify(bad.v)}`,
+        );
+      }
+    }
   }
 
   /**
@@ -1497,10 +1504,16 @@ export class SqliteAdapter extends BaseDbAdapter {
   }
 
   async copyFromJsonColumn(source: string, targets: readonly TJsonCopyTarget[]): Promise<void> {
-    return this._stmt(() => {
-      const sql = buildJsonColumnCopy(sqliteDialect, this.resolveTableName(), source, targets);
+    // One transaction: a value that does not fit leaves the targets empty, for the next sync
+    return this.withTransaction(async () => {
+      const tableName = this.resolveTableName();
+      const sql = buildJsonColumnCopy(sqliteDialect, tableName, source, targets);
       this._log(sql);
       this.driver.exec(sql);
+      this._checkNumbers(
+        tableName,
+        targets.map((t) => t.field),
+      );
     });
   }
 

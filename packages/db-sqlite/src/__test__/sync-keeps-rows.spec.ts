@@ -65,3 +65,27 @@ it("'drop' empties the table of the model only", async () => {
   expect(rows("sk_invoices")).toEqual([{ id: 20, payerId: 1 }]);
   expect(driver.get("PRAGMA foreign_keys")).toEqual({ foreign_keys: 1 });
 });
+
+// WHY: SQLite keeps a text in a number column: the sync passed, the JSON column was gone, and the
+// number read back as a text.
+it("a JSON column that holds no number for a number column fails the table and stays", async () => {
+  await sync(["SkPlacesJson"]);
+  const old = space().getTable(fx.SkPlacesJson) as any;
+  await old.insertMany([
+    { id: 1, addr: { city: "Rome", zip: "100" } },
+    { id: 2, addr: { city: "Oslo", zip: "N-2" } },
+  ]);
+  const failed = await sync(["SkPlaces"]);
+  expect(failed.status).toBe("failed");
+  expect(failed.entries[0].errors.join()).toContain(
+    'column "addr__zip" of "sk_places" becomes a number, but holds "N-2"',
+  );
+  expect(await old.findById(2)).toEqual({ id: 2, addr: { city: "Oslo", zip: "N-2" } });
+
+  await old.updateOne({ id: 2, addr: { city: "Oslo", zip: "2" } });
+  expect((await sync(["SkPlaces"])).status).toBe("synced");
+  expect(await (space().getTable(fx.SkPlaces) as any).findMany({})).toEqual([
+    { id: 1, addr: { city: "Rome", zip: 100 } },
+    { id: 2, addr: { city: "Oslo", zip: 2 } },
+  ]);
+});

@@ -49,3 +49,20 @@ export interface SkOther {
     @meta.id
     id: number
 }
+
+@db.table 'sk_places'
+export interface SkPlacesJson {
+    @meta.id
+    id: number
+
+    @db.json
+    addr: { city: string, zip: string }
+}
+
+@db.table 'sk_places'
+export interface SkPlaces {
+    @meta.id
+    id: number
+
+    addr: { city: string, zip: number }
+}
