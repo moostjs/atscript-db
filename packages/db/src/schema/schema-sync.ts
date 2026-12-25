@@ -1514,20 +1514,21 @@ export class SchemaSync {
     // Detect table option drift (e.g. MySQL engine/charset, MongoDB capped) —
     // diffed once, under the table's current name (the old name of a pending
     // rename, as the columns above); the executor applies this diff.
-    if (init.status !== "create") {
-      facts.optionDiff = await this.diffTableOptions(readable, pendingRename);
-      const optionDiff = facts.optionDiff;
-      const refusals = await adapter.syncRefusals?.({
-        diff: facts.diff,
-        options: optionDiff,
-        renamedFrom: pendingRename,
-        syncMethod: readable.syncMethod,
-        safe,
-      });
-      if (refusals && refusals.length > 0) {
-        init.status = "error";
-        init.errors = [...(init.errors ?? []), ...refusals];
-      }
+    const exists = init.status !== "create";
+    if (exists) facts.optionDiff = await this.diffTableOptions(readable, pendingRename);
+    const refusals = await adapter.syncRefusals?.({
+      diff: facts.diff,
+      options: facts.optionDiff,
+      renamedFrom: pendingRename,
+      syncMethod: readable.syncMethod,
+      safe,
+    });
+    if (refusals && refusals.length > 0) {
+      init.status = "error";
+      init.errors = [...(init.errors ?? []), ...refusals];
+    }
+    if (exists) {
+      const { optionDiff } = facts;
       const rebuild =
         safe || refusals?.length ? undefined : optionDiff?.changed.find((c) => c.destructive);
       if (rebuild && !readable.syncMethod && (await adapter.hasRows(dbName)) !== false) {

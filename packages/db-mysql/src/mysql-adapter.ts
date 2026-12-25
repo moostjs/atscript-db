@@ -3225,6 +3225,17 @@ export class MysqlAdapter extends BaseDbAdapter {
 
   // ── FK sync ───────────────────────────────────────────────────────────────
 
+  override async syncRefusals(): Promise<string[]> {
+    return [...this._table.foreignKeys.values()].flatMap((fk) =>
+      (["onDelete", "onUpdate"] as const)
+        .filter((rule) => fk[rule] === "setDefault")
+        .map(
+          (rule) =>
+            `@db.rel.${rule} 'setDefault' of "${fk.fields.join(", ")}": MySQL (InnoDB) has no SET DEFAULT and would refuse every change of the row it references. Use 'setNull', 'cascade' or 'restrict'.`,
+        ),
+    );
+  }
+
   async syncForeignKeys(): Promise<TForeignKeyChange[]> {
     return this._syncForeignKeys(false);
   }

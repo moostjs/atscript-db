@@ -1397,7 +1397,7 @@ export interface TTableOptionDiff {
   }>;
 }
 
-/** What schema sync is about to change on a table that exists (`BaseDbAdapter.syncRefusals`). */
+/** What schema sync is about to change on a table, nothing on a new one (`BaseDbAdapter.syncRefusals`). */
 export interface TSyncChanges {
   /** The column changes; absent when the adapter's columns are not compared. */
   diff?: TColumnDiff;

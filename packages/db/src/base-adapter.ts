@@ -2093,7 +2093,7 @@ export abstract class BaseDbAdapter {
   /**
    * Why the changes schema sync found cannot be made to this table, one text
    * each: `plan()` and `run()` report them as the table's errors and issue no
-   * DDL for it. Called for every table that exists. Default: none.
+   * DDL for it. Called for every table, a new one without changes. Default: none.
    */
   syncRefusals?(changes: TSyncChanges): Promise<string[]>;
 

@@ -1470,6 +1470,19 @@ describe("SchemaSync — syncRefusals", () => {
     });
   });
 
+  it("asks for a new table too, and does not create a refused one", async () => {
+    const sync = setup("1000", ["cannot be done"]);
+    sharedTables.delete("old_users");
+    sharedTables.set("__atscript_control", []);
+    expect((await sync.plan([RenamedTable], { force: true })).entries[0]).toMatchObject({
+      status: "error",
+      errors: ["cannot be done"],
+    });
+    sharedDdl = [];
+    await sync.run([RenamedTable], { force: true, onError: "silent" });
+    expect(sharedDdl.filter((ddl) => ddl.includes("app_users"))).toEqual([]);
+  });
+
   it.each([
     ["1000", false],
     ["3000", true],
