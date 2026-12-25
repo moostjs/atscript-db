@@ -81,12 +81,13 @@ export function takenFields(error: unknown): string[] {
 
 A trigger or a `CHECK` that you added to the database refuses a write with `RULE_VIOLATION`:
 
-| Database   | Refused by                                                                                       |
-| ---------- | ------------------------------------------------------------------------------------------------ |
-| PostgreSQL | `CHECK`, and `RAISE EXCEPTION '…'` without an `ERRCODE`                                          |
-| MySQL      | `CHECK`, and `SIGNAL SQLSTATE '45000'`                                                           |
-| SQLite     | `CHECK`, and `RAISE(ABORT, '…')`. `RAISE(ROLLBACK, …)` ends the whole transaction: do not use it |
-| MongoDB    | the [validator](https://www.mongodb.com/docs/manual/core/schema-validation/) of the collection   |
+| Database   | Refused by                                                                                                                                                                                                  |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL | `CHECK`, and `RAISE EXCEPTION '…'` without an `ERRCODE`                                                                                                                                                     |
+| MySQL      | `CHECK`, and `SIGNAL SQLSTATE '45000'`                                                                                                                                                                      |
+| SQL Server | `CHECK`, and `THROW 50000, '…', 1` in a trigger, which also [ends the whole transaction](/adapters/mssql-transactions#ended). `RAISERROR` without `ROLLBACK TRANSACTION` keeps the row: do not use it alone |
+| SQLite     | `CHECK`, and `RAISE(ABORT, '…')`. `RAISE(ROLLBACK, …)` ends the whole transaction: do not use it                                                                                                            |
+| MongoDB    | the [validator](https://www.mongodb.com/docs/manual/core/schema-validation/) of the collection                                                                                                              |
 
 `error.message` is the text of the database, and `error.cause` is the error of the driver. For a `CHECK`, `errors[0].params.constraint` is its name.
 
