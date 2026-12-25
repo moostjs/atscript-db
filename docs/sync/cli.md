@@ -67,7 +67,7 @@ A new required field fills the rows that exist with an empty value, and the plan
 | `--force`      | runs although the models have not changed, for example to repair a [change by hand](./keys-and-indexes#by-hand) |
 | `--check`      | shows the plan, and answers with the [exit code](#check)                                                        |
 | `-f, --format` | writes the plan as `json` or `markdown`, and applies nothing                                                    |
-| `--out`        | the file for `--format`. **Without `--format` it is ignored, and the command syncs**                            |
+| `--out`        | the file for `--format`. Without `--format` it is an error, and nothing is synced                               |
 | `-c, --config` | another configuration file                                                                                      |
 
 ## Preview {#preview}
@@ -86,16 +86,14 @@ npx asc db sync --check
 
 | Exit code | Meaning                                                              |
 | --------- | -------------------------------------------------------------------- |
-| `0`       | the database fits the models, **or no model was found**              |
-| `1`       | changes are needed, or something is wrong                            |
+| `0`       | the database fits the models                                         |
+| `1`       | changes are needed, or something is wrong, or no model was found     |
 | `2`       | changes are needed, and some of them are [destructive](#destructive) |
 
 - `--check` never changes anything. `--dry-run` shows the same plan, but ends with `0`.
 - After a run with `--safe`, `--check` ends with `1` or `2` as long as something is left out. `--check --safe` does too.
 
-::: warning A check without models passes
-If the patterns in the [configuration](./configuration#scoping-sync-to-specific-files) match no file, the command prints `Nothing to sync.` and ends with `0`. Make sure once that the check prints `Found … type(s)`.
-:::
+If the patterns in the [configuration](./configuration#scoping-sync-to-specific-files) match no file, every form of the command says so and ends with `1`.
 
 ## The plan as a document {#format}
 

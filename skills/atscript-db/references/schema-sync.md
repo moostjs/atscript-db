@@ -83,12 +83,12 @@ Skipped work on a table: next run without `safe`. A removed table: the next run 
 
 `atscript.config`: `db: { adapter, connection, options?, include?, exclude? }`; `connection` = address text or a function (may be async), also for MySQL. `db` may be a function returning a `DbSpace` (needed for encryption keys). The adapter package must export `createAdapter(connection, options)`.
 
-| Option                                  |                                                                                                    |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `--dry-run`                             | plan, exit 0; 1 when the plan has an error                                                         |
-| `--check`                               | plan, exit 0 / 1 = changes or errors / 2 = destructive changes. **0 also when no model was found** |
-| `--yes`, `--safe`, `--force`, `-c`      | no question / safe mode / also without model changes / other config                                |
-| `--format json\|markdown`, `--out file` | writes the plan, applies nothing. `--out` WITHOUT `--format` is ignored and the command syncs      |
+| Option                                  |                                                                                                |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `--dry-run`                             | plan, exit 0; 1 when the plan has an error                                                     |
+| `--check`                               | plan, exit 0 / 1 = changes or errors / 2 = destructive changes. 1 also when no model was found |
+| `--yes`, `--safe`, `--force`, `-c`      | no question / safe mode / also without model changes / other config                            |
+| `--format json\|markdown`, `--out file` | writes the plan, applies nothing. `--out` without `--format` is refused                        |
 
 - Every form, also `--dry-run` and `--check`, needs the right to CREATE TABLE (it keeps `__atscript_control`).
 - `include` / `exclude` count from `rootDir`; an excluded file = a dropped table.

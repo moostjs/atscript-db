@@ -35,7 +35,7 @@ export default defineConfig({
 });
 ```
 
-- `include` / `exclude` patterns count from `rootDir`: with `rootDir: "src"` write `schema/**/*.as`, not `src/schema/**/*.as`. A pattern that matches nothing syncs nothing and exits 0.
+- `include` / `exclude` patterns count from `rootDir`: with `rootDir: "src"` write `schema/**/*.as`, not `src/schema/**/*.as`. A pattern that matches nothing exits 1: no models found.
 - Annotations of one database need its plugin: `PostgresPlugin()` from `@atscript/db-postgres/plugin` (`@db.pg.*`), `MysqlPlugin()` from `@atscript/db-mysql/plugin` (`@db.mysql.*`), `MongoPlugin()` from `@atscript/db-mongo/plugin` (`@db.mongo.*`, `mongo.objectId`).
 - The `…/plugin` entries and `@atscript/db/shared` load the compiler: import them in the config and build scripts only, never in server code.
 

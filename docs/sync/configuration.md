@@ -74,7 +74,7 @@ db: {
 ```
 
 ::: danger Two mistakes with `include` and `exclude`
-- **The patterns count from `rootDir`.** With `rootDir: "src"`, the pattern `src/db/**/*.as` matches nothing. The command prints `Nothing to sync.` and ends with exit code 0, as if all was well.
+- **The patterns count from `rootDir`.** With `rootDir: "src"`, the pattern `src/db/**/*.as` matches nothing. The command says that it found no model and ends with exit code 1.
 - **A file that you exclude is a table that you delete.** If `orders` was synced before and you exclude its file, the plan says `- orders — drop table`.
 :::
 
