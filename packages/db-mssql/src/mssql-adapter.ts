@@ -69,7 +69,7 @@ import {
 } from "@atscript/db-sql-tools";
 import type { TFilterVisitorOptions, TSqlFragment, TSqlWriteLimit } from "@atscript/db-sql-tools";
 
-import { exactAliases, exactGroupKeys } from "./aggregates";
+import { exactAliases, exactGroupKeys, pickComparands } from "./aggregates";
 import { boundedWrite, writeBound } from "./bounded-write";
 import { ensureBucketZones } from "./calendar/bucket";
 import {
@@ -645,12 +645,17 @@ export class MssqlAdapter extends BaseDbAdapter {
    * A grouped read (`aggregates.ts`): `decimal` and `long` sums, averages and
    * picks leave the server as exact text, and so do decimal group keys (an
    * extra text column swapped in after the read); `$having` comparands of
-   * those aliases bind through a DECIMAL cast. `$limit: 0` reads nothing,
-   * after the bucket zones are checked. A `$search` groups the rows the
-   * text search matches (its predicate only: no relevance order).
+   * those aliases bind through a DECIMAL cast, and those of a pick (`min`,
+   * `max`, `first`, `last`) as its column's filter writes them
+   * (`pickComparands`). `$limit: 0` reads nothing, after the bucket zones
+   * are checked. A `$search` groups the rows the text search matches (its
+   * predicate only: no relevance order).
    */
   async aggregate(query: DbQuery): Promise<Array<Record<string, unknown>>> {
-    const controls = query.controls;
+    const controls = pickComparands(query.controls, (field) => {
+      const format = this.formatValue(field);
+      return typeof format === "function" ? format : format?.toStorage;
+    });
     // Zones first: an unknown zone is a 501 even when no row is asked for (rule 15)
     await ensureBucketZones(controls, this.driver, (sql, params) => {
       this._log(sql, params);

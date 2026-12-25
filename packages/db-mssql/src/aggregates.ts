@@ -121,23 +121,39 @@ export function mssqlCountDistinctColumns(columns: readonly string[], when?: str
   return `COUNT(DISTINCT CASE WHEN ${guard} THEN JSON_ARRAY(${columns.join(", ")}) END)`;
 }
 
+/** Whether aggregate `fn`'s value is one of its column's own: `min` / `max` (`first` / `last` are picks too). */
+function pickFn(fn: string): boolean {
+  return fn === "min" || fn === "max";
+}
+
+/**
+ * The aliases of one level's aggregates over a field whose `$fn` passes
+ * `fns`, and of its `first` / `last` picks, each with its source field.
+ */
+function aliasSources(
+  select: UniquSelect | undefined,
+  fns: (fn: string) => boolean,
+): Map<string, TDbFieldMeta> {
+  const out = new Map<string, TDbFieldMeta>();
+  if (!select) return out;
+  const add = (alias: string, column: string) => {
+    const field = select.sources.get(column);
+    if (field) out.set(alias, field);
+  };
+  for (const expr of select.aggregates ?? []) {
+    if (typeof expr.$field === "string" && fns(expr.$fn)) add(resolveAlias(expr), expr.$field);
+  }
+  for (const fl of select.firstLast ?? []) add(fl.alias, fl.column);
+  return out;
+}
+
 /**
  * The aliases of one level's `sum`, `avg`, `min`, `max`, `first` and `last`
  * entries over a `decimal` or `long` source, each with that source's field.
  */
 function exactAliasSources(select: UniquSelect | undefined): Map<string, TDbFieldMeta> {
-  const out = new Map<string, TDbFieldMeta>();
-  if (!select) return out;
-  const add = (alias: string, column: string) => {
-    const field = select.sources.get(column);
-    if (field && exactKindOf(field.designType)) out.set(alias, field);
-  };
-  for (const expr of select.aggregates ?? []) {
-    if (typeof expr.$field === "string" && exactFn(expr.$fn)) {
-      add(resolveAlias(expr), expr.$field);
-    }
-  }
-  for (const fl of select.firstLast ?? []) add(fl.alias, fl.column);
+  const out = aliasSources(select, exactFn);
+  for (const [alias, field] of out) if (!exactKindOf(field.designType)) out.delete(alias);
   return out;
 }
 
@@ -175,4 +191,71 @@ export function exactGroupKeys(
     innerColumns.set(alias, mssqlTypeFromField(field.viewSourceField ?? field));
   }
   return pickColumns(innerColumns, controls.$select?.asArray);
+}
+
+/** The operators whose operand is compared with the values (each `$in` / `$nin` item). */
+const COMPARE_OPS = new Set(["$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin"]);
+
+/** `having` with `format` of a key applied to each of that key's comparands; `$and` / `$or` / `$not` walked. */
+function formatComparands(
+  having: unknown,
+  formats: ReadonlyMap<string, (value: unknown) => unknown>,
+): unknown {
+  if (typeof having !== "object" || having === null || Array.isArray(having)) return having;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(having)) {
+    const format = formats.get(key);
+    if (key === "$and" || key === "$or") {
+      out[key] = Array.isArray(value) ? value.map((f) => formatComparands(f, formats)) : value;
+    } else if (key === "$not") {
+      out[key] = formatComparands(value, formats);
+    } else if (!format) {
+      out[key] = value;
+    } else if (typeof value !== "object" || value === null || value instanceof Date) {
+      out[key] = format(value);
+    } else {
+      const ops: Record<string, unknown> = {};
+      for (const [op, operand] of Object.entries(value)) {
+        ops[op] = !COMPARE_OPS.has(op)
+          ? operand
+          : Array.isArray(operand)
+            ? operand.map(format)
+            : format(operand);
+      }
+      out[key] = ops;
+    }
+  }
+  return out;
+}
+
+/**
+ * `controls` with every `$having` comparand of a `min` / `max` / `first` /
+ * `last` alias — of either level, the inner ones read as columns outside —
+ * written by its column's `toStorage` (`MssqlAdapter.formatValue`), as a row
+ * filter on that column writes it. A text column that holds other values
+ * too (a union of primitives) so compares a number as its text, as its
+ * filter does: bound as a number, SQL Server would convert the column's text
+ * instead (error 245 on a value that is no number).
+ */
+export function pickComparands(
+  controls: DbControls,
+  toStorage: (field: TDbFieldMeta) => ((value: unknown) => unknown) | undefined,
+): DbControls {
+  const formats = new Map<string, (value: unknown) => unknown>();
+  for (const select of [controls.$from?.$select, controls.$select]) {
+    for (const [alias, field] of aliasSources(select, pickFn)) {
+      const format = toStorage(field);
+      if (format) formats.set(alias, format);
+    }
+  }
+  if (formats.size === 0) return controls;
+  const out = { ...controls };
+  if (out.$having) out.$having = formatComparands(out.$having, formats) as DbControls["$having"];
+  if (out.$from?.$having) {
+    out.$from = {
+      ...out.$from,
+      $having: formatComparands(out.$from.$having, formats) as DbControls["$having"],
+    };
+  }
+  return out;
 }
