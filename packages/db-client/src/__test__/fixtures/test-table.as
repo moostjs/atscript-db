@@ -137,3 +137,16 @@ export interface StoreKeyedOrder {
 
   customer: string
 }
+
+// A limit with a text of the app's own next to one without (client-validation-error.spec.ts).
+@db.table 'priced_rows'
+export interface PricedRow {
+    @meta.id
+    id: number
+
+    @expect.min 500, 'At least five euros'
+    price: number
+
+    @expect.min 1
+    quantity: number
+}

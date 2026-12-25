@@ -1,8 +1,10 @@
+import { serializeAnnotatedType, type TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import { describe, it, expect } from "vite-plus/test";
 
 import * as main from "../index";
 import * as validatorEntry from "../validator";
 import { ClientError } from "../client-error";
+import type { MetaResponse } from "../types";
 
 // Since 0.1.165 the preflight's `ClientValidationError` is a `ClientError`
 // (status 400, body `{ message, statusCode: 400, errors }`, `preflight: true`)
@@ -37,5 +39,27 @@ describe("ClientValidationError", () => {
       { path: "b", message: "y" },
     ]);
     expect(error.message).toBe("Validation failed with 2 errors");
+  });
+
+  it("marks a text of the app's own, so that nobody words it anew by its code", async () => {
+    const { PricedRow } = (await import("./fixtures/test-table.as")) as Record<string, unknown>;
+    const type = serializeAnnotatedType(PricedRow as TAtscriptAnnotatedType);
+    const validator = validatorEntry.createClientValidator({
+      primaryKeys: ["id"],
+      preferredId: ["id"],
+      relations: [],
+      fields: {},
+      type,
+    } as unknown as MetaResponse);
+    let error: InstanceType<typeof validatorEntry.ClientValidationError> | undefined;
+    try {
+      validator.validate({ id: 1, price: 50, quantity: 0 }, "insert");
+    } catch (caught) {
+      error = caught as typeof error;
+    }
+    const [price, quantity] = error!.errors;
+    expect(price).toMatchObject({ path: "price", message: "At least five euros", custom: true });
+    expect(quantity).toMatchObject({ path: "quantity", code: "MIN" });
+    expect(quantity).not.toHaveProperty("custom");
   });
 });

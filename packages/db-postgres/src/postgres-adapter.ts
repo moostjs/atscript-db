@@ -11,6 +11,7 @@ import {
   ruleViolation,
   createChangeRecorder,
   isColumnTypeChanged,
+  isRetryableDbError,
   vectorIndexNotFound,
   fkKey,
   describeFulltext,
@@ -141,7 +142,7 @@ import {
 import type { TPgConnection, TPgDriver, TPostgresAdapterOptions } from "./types";
 
 /** The statement surface the adapter runs CRUD through (pool or transaction connection). */
-type TPgExecutor = Pick<TPgDriver, "run" | "all" | "get" | "exec">;
+type TPgExecutor = Pick<TPgConnection, "run" | "all" | "get" | "exec">;
 
 /** The key columns of a conflict-ignoring insert (see `PostgresAdapter._ignorePlan`). */
 interface TPgIgnorePlan {
@@ -296,6 +297,10 @@ const PG_CONTENTION_CODES: Record<string, DbErrorCode | undefined> = {
 
 /** Connections whose COMMIT failed: the transaction is over, no ROLLBACK may follow. */
 const endedTx = new WeakSet<object>();
+/** The last error of a statement per connection: why PostgreSQL answers a COMMIT with ROLLBACK. */
+const statementError = new WeakMap<object, unknown>();
+/** Every statement after the one that failed: says nothing about the cause. */
+const IN_FAILED_TRANSACTION = "25P02";
 
 /**
  * `error` as the retryable `DbError` of its contention SQLSTATE (deadlock,
@@ -634,9 +639,10 @@ export class PostgresAdapter extends BaseDbAdapter {
 
   protected override async _commitTransaction(state: unknown): Promise<void> {
     const conn = state as TPgConnection;
+    let answer: { command?: string } | void;
     try {
       this._log("COMMIT");
-      await conn.exec("COMMIT");
+      answer = await conn.exec("COMMIT");
     } catch (error) {
       // A server-reported COMMIT failure ended the transaction (the server rolled
       // it back): the released connection must not see the caller's ROLLBACK.
@@ -647,6 +653,15 @@ export class PostgresAdapter extends BaseDbAdapter {
       throw mapRuleViolation(error) ?? mapContention(error);
     }
     conn.release();
+    if (answer?.command === "ROLLBACK") {
+      endedTx.add(conn);
+      const cause = statementError.get(conn);
+      if (isRetryableDbError(cause)) throw cause;
+      throw new Error(
+        "The transaction was not stored: an error in it was caught, and PostgreSQL undoes the whole transaction after an error. Catch it outside of withTransaction()",
+        { cause },
+      );
+    }
   }
 
   protected override async _rollbackTransaction(state: unknown): Promise<void> {
@@ -714,7 +729,11 @@ export class PostgresAdapter extends BaseDbAdapter {
     // statement — a plain read in a SERIALIZABLE transaction included —
     // surfaces as the retryable `DbError`, not the raw driver error.
     const contention = (error: unknown): never => {
-      throw mapContention(error);
+      const mapped = mapContention(error);
+      if ((error as { code?: unknown } | undefined)?.code !== IN_FAILED_TRANSACTION) {
+        statementError.set(exec, mapped);
+      }
+      throw mapped;
     };
     return {
       run: (sql, params) => prep(sql, params, (p) => exec.run(sql, p)).catch(contention),

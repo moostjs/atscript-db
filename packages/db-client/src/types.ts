@@ -238,6 +238,8 @@ export interface ServerErrorEntry {
   code?: string;
   /** Values the message names, for translating it. */
   params?: Record<string, unknown>;
+  /** The message is the app's own text (`@expect.min 5, 'At least five'`): show it, do not word it anew by `code`. */
+  custom?: boolean;
   details?: unknown[];
 }
 
