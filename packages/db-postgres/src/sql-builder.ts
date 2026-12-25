@@ -28,6 +28,7 @@ import {
   refActionToSql,
   defaultValueForType as _defaultValueForType,
   emptyValueLiteral,
+  isFillValue,
   defaultValueToSqlLiteral as _defaultValueToSqlLiteral,
   derivedColumnExpr,
   finalizeParams,
@@ -40,7 +41,7 @@ import {
 import { BUCKET_MAX_INSTANT, BUCKET_MIN_INSTANT } from "@uniqu/core";
 
 // Re-export shared utilities for consumers that import from this package
-export { sqlStringLiteral, refActionToSql, finalizeParams };
+export { sqlStringLiteral, refActionToSql, finalizeParams, isFillValue };
 
 /**
  * PostgreSQL-aware default value for a given design type.

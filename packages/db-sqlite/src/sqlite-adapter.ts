@@ -114,6 +114,7 @@ import {
   buildUpdate,
   autoIncrementKey,
   emptyValueLiteral,
+  isFillValue,
   defaultValueToSqlLiteral,
   esc,
   haversineDistanceExpr,
@@ -1661,17 +1662,15 @@ export class SqliteAdapter extends BaseDbAdapter {
           // The default `syncColumns` had to give an added NOT NULL column stays in the DDL. The
           // model has none, and dropping it would rebuild the table.
           const field = fields.get(r.name);
+          const dflt = normalizeSqliteDefault(r.dflt_value);
           const invented =
-            r.notnull === 1 &&
-            field !== undefined &&
-            !field.defaultValue &&
-            r.dflt_value === emptyValueLiteral(field);
+            r.notnull === 1 && dflt !== undefined && field && isFillValue(field, dflt);
           const column: TExistingColumn = {
             name: r.name,
             type: r.type,
             notnull: r.notnull === 1,
             pk: r.pk > 0,
-            dflt_value: invented ? undefined : normalizeSqliteDefault(r.dflt_value),
+            dflt_value: invented ? undefined : dflt,
           };
           if (r.hidden === 2 || r.hidden === 3) {
             column.generated = true;

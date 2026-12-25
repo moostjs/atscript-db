@@ -78,6 +78,7 @@ export {
   foreignKeySql,
   defaultValueForType,
   emptyValueLiteral,
+  isFillValue,
   defaultValueToSqlLiteral,
   queryOpToSql,
   queryNodeToSql,
