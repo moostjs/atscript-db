@@ -47,7 +47,7 @@ describe.skipIf(!reachable)("[mssql live] round trips", () => {
     await prepareFixtures();
     fx = await import("./fixtures/round-trips.as");
     ({ driver, space } = await openMssqlSpace(DB));
-    const result = await new SchemaSync(space).run([fx.RtValue], { force: true });
+    const result = await new SchemaSync(space).run([fx.RtValue, fx.RtMoney], { force: true });
     expect(result.status).toBe("synced");
     values = space.getTable(fx.RtValue);
   });
@@ -147,5 +147,34 @@ describe.skipIf(!reachable)("[mssql live] round trips", () => {
     expect(
       await values.count({ filter: { huge: { $gt: "9007199254740992" } } }),
     ).toBeGreaterThanOrEqual(2);
+  });
+
+  it("reads a MONEY / SMALLMONEY decimal with all 4 decimals; an ignored decimal leaves reads alone", async () => {
+    const money = space.getTable(fx.RtMoney) as any;
+    await money.insertMany([
+      { id: 1, amount: "12.3456", small: "-214748.3648", price: "1.5", shadow: "9.99" },
+      { id: 2, amount: "-922337203685477.5808", small: "0.0001" },
+      { id: 3, amount: "922337203685477.5807" },
+    ]);
+    const rows = await money.findMany({ filter: {}, controls: { $sort: { id: 1 } } });
+    expect(rows).toEqual([
+      { id: 1, amount: "12.3456", small: "-214748.3648", price: "1.50" },
+      { id: 2, amount: "-922337203685477.5808", small: "0.0001", price: null },
+      { id: 3, amount: "922337203685477.5807", small: null, price: null },
+    ]);
+    expect(await money.findById(1)).toMatchObject({ amount: "12.3456" });
+    expect(await money.count({ filter: { amount: { $gt: "12.3455", $lt: "12.3457" } } })).toBe(1);
+  });
+
+  it("takes a decimal comparand in exponent notation", async () => {
+    const money = space.getTable(fx.RtMoney) as any;
+    const ids = async (filter: Record<string, unknown>) =>
+      (await money.findMany({ filter, controls: { $sort: { id: 1 } } })).map((r: any) => r.id);
+    expect(await ids({ price: { $gt: "1e-3" } })).toEqual([1]);
+    expect(await ids({ price: "1.5E0" })).toEqual([1]);
+    expect(await ids({ small: { $lte: "1E-4" } })).toEqual([1, 2]);
+    expect(await ids({ amount: { $in: ["1.23456e1", "9.223372036854775807E14"] } })).toEqual([
+      1, 3,
+    ]);
   });
 });

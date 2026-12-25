@@ -36,6 +36,8 @@ export interface TMssqlExecutor {
  * pooled session never leaves READ COMMITTED.
  */
 export interface TMssqlTransaction extends TMssqlExecutor {
+  /** The level its statements run at. */
+  readonly isolation: TDbIsolationLevel;
   /** Committed, rolled back, or ended by the server (deadlock victim, batch-aborting error). */
   readonly ended: boolean;
   commit(): Promise<void>;

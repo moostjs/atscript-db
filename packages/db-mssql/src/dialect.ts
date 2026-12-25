@@ -1,5 +1,4 @@
 import { DbError } from "@atscript/db";
-import type { TDbReadLock } from "@atscript/db";
 import {
   arithOverflowError,
   numericOutOfRangeError,
@@ -9,6 +8,7 @@ import {
 import type { SqlDialect, TSqlFragment } from "@atscript/db-sql-tools";
 
 import { errorNumber } from "./driver/driver-error";
+import { readLockHint } from "./read-lock";
 
 /** Double-quotes an identifier (`"` doubled); QUOTED_IDENTIFIER is ON on every session. */
 export function qi(name: string): string {
@@ -115,14 +115,6 @@ export function mapMssqlQueryError(error: unknown, arithmetic: boolean): Error |
         : undefined;
     }
   }
-}
-
-/** The table hint of a locking read: update locks, or REPEATABLEREAD share locks, per row. */
-function readLockHint(lock: TDbReadLock): string {
-  const hints = lock.mode === "share" ? ["REPEATABLEREAD", "ROWLOCK"] : ["UPDLOCK", "ROWLOCK"];
-  if (lock.wait === "nowait") hints.push("NOWAIT");
-  if (lock.wait === "skipLocked") hints.push("READPAST");
-  return ` WITH (${hints.join(", ")})`;
 }
 
 /**

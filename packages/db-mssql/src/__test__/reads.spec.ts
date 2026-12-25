@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from "vite-plus/test";
 import { UniquSelect } from "@atscript/db";
 
-import { decimalReads, restoreDecimals } from "../decimal-read";
+import { decimalReads, decimalTextSql, restoreDecimals } from "../decimal-read";
 import { bindTable, prepareFixtures } from "./test-utils";
 
 let fx: Record<string, any>;
@@ -13,7 +13,10 @@ beforeAll(async () => {
 
 describe("decimal reads", () => {
   it("cast every decimal column without a projection, the selected ones with one", () => {
-    const columns = new Set(["price", "big"]);
+    const columns = new Map([
+      ["price", "DECIMAL(10,2)"],
+      ["big", "DECIMAL(38,18)"],
+    ]);
     expect(decimalReads(columns)).toEqual({
       extra: `CONVERT(VARCHAR(48), "price") AS "__as_d0", CONVERT(VARCHAR(48), "big") AS "__as_d1"`,
       aliases: [
@@ -25,14 +28,45 @@ describe("decimal reads", () => {
       ["__as_d0", "big"],
     ]);
     expect(decimalReads(columns, new UniquSelect(["id"]))).toBeUndefined();
-    expect(decimalReads(new Set())).toBeUndefined();
+    expect(decimalReads(new Map())).toBeUndefined();
+  });
+
+  it("a MONEY / SMALLMONEY column is read with all 4 decimals (style 2)", () => {
+    expect(decimalTextSql("m", "MONEY")).toBe(`CONVERT(VARCHAR(48), "m", 2)`);
+    expect(decimalTextSql("m", " smallmoney ")).toBe(`CONVERT(VARCHAR(48), "m", 2)`);
+    expect(decimalTextSql("d", "NUMERIC(20,4)")).toBe(`CONVERT(VARCHAR(48), "d")`);
   });
 
   it("swap the exact text in and drop the extra columns", () => {
     const rows = [{ id: 1, price: 12.5, __as_d0: "12.50" }];
-    expect(restoreDecimals(rows, decimalReads(new Set(["price"])))).toEqual([
+    expect(restoreDecimals(rows, decimalReads(new Map([["price", "DECIMAL(10,2)"]])))).toEqual([
       { id: 1, price: "12.50" },
     ]);
+  });
+
+  it("a table reads its MONEY decimals exactly and never an ignored decimal (it has no column)", async () => {
+    const rt = await import("./fixtures/round-trips.as");
+    const { driver, adapter } = bindTable(rt.RtMoney);
+    await adapter.findMany({ filter: {}, controls: {} });
+    expect(driver.calls[0]!.sql).toBe(
+      `SELECT *, CONVERT(VARCHAR(48), "amount", 2) AS "__as_d0", CONVERT(VARCHAR(48), "small", 2) AS "__as_d1", CONVERT(VARCHAR(48), "price") AS "__as_d2" FROM "rt_money" WHERE 1=1`,
+    );
+  });
+});
+
+describe("decimal comparands", () => {
+  it("one in exponent notation binds in plain digits, cast at its scale", async () => {
+    const { driver, table } = bindTable(fx.MsItem);
+    await table.findMany({
+      filter: { price: { $gt: "1e-3", $lt: "1.5E+2" }, id: { $in: [1] } },
+      controls: {},
+    });
+    expect(driver.calls[0]).toMatchObject({
+      sql: expect.stringContaining(
+        `"price" > CAST(? AS DECIMAL(38, 3)) AND "price" < CAST(? AS DECIMAL(38, 0))`,
+      ),
+      params: ["0.001", "150", 1],
+    });
   });
 });
 

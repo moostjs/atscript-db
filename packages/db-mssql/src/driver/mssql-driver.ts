@@ -333,7 +333,7 @@ class MssqlTransaction implements TMssqlTransaction {
   constructor(
     private readonly _tx: TMssqlNativeTransaction,
     private readonly _types: TMssqlTypes,
-    isolation: TDbIsolationLevel,
+    readonly isolation: TDbIsolationLevel,
   ) {
     this._prefix = ISOLATION_PREFIX[isolation];
     _tx.on("rollback", (aborted) => {

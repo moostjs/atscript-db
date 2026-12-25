@@ -91,7 +91,7 @@ describe("capabilities", () => {
       nulls: true,
       keep: true,
       defaults: ["increment", "now"],
-      readLocks: false,
+      readLocks: true,
       ignore: false,
       views: 0,
       vector: false,

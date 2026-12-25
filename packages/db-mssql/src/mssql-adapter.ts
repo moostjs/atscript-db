@@ -48,10 +48,11 @@ import {
 import { decimalReads, restoreDecimals } from "./decimal-read";
 import { mssqlDialect, quoteTableName } from "./dialect";
 import { mapWriteError, mssqlContention } from "./errors";
-import { buildWhere, decimalOperandPlaceholder } from "./filter-builder";
+import { buildWhere, decimalOperandPlaceholder, plainDecimal } from "./filter-builder";
 import { defaultFill, planInsertMany, planInsertOne, sortByIdentity, without } from "./insert";
 import type { TMssqlInsertStatement, TMssqlInsertTarget } from "./insert";
 import { geoPointFormatter } from "./point-value";
+import { assertReadLock } from "./read-lock";
 import { isTextType, mssqlCollation, mssqlTypeFromField } from "./type-mapper";
 import type {
   TMssqlAdapterOptions,
@@ -121,8 +122,8 @@ export class MssqlAdapter extends BaseDbAdapter {
   private _identity?: { column: string; start: number };
   /** Physical primary-key columns. */
   private _pkCols: string[] = [];
-  /** Physical names of the exact `decimal` columns (read as text, compared through a cast). */
-  private _decimalColumns = new Set<string>();
+  /** The exact `decimal` columns (read as text, compared through a cast): physical name → SQL type. */
+  private _decimalColumns = new Map<string, string>();
   /** The options of {@link _where}: the decimal comparand casts, when the table has decimals. */
   private _whereOpts?: TFilterVisitorOptions;
 
@@ -167,9 +168,14 @@ export class MssqlAdapter extends BaseDbAdapter {
     await (state as TMssqlTransaction).rollback();
   }
 
+  /** The open transaction of this driver. */
+  private _transaction(): TMssqlTransaction | undefined {
+    return this._getTransactionState() as TMssqlTransaction | undefined;
+  }
+
   /** The open transaction of this driver, else the driver; contention mapped. */
   private _exec(): TMssqlExecutor {
-    const tx = this._getTransactionState() as TMssqlTransaction | undefined;
+    const tx = this._transaction();
     if (!tx) return (this._poolExec ??= contentionExec(this.driver));
     let exec = this._txExecs.get(tx);
     if (!exec) this._txExecs.set(tx, (exec = contentionExec(tx)));
@@ -189,6 +195,16 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   override isolationLevels(): ReadonlySet<TDbIsolationLevel> {
     return ALL_ISOLATION_LEVELS;
+  }
+
+  /**
+   * Locking reads: a table hint (`readLockHint`) — `WITH (XLOCK, ROWLOCK)`,
+   * share `WITH (REPEATABLEREAD, ROWLOCK)`, `NOWAIT` / `READPAST` added. A
+   * locking read is a current read, under READ_COMMITTED_SNAPSHOT too.
+   * `skipLocked` is refused in a SERIALIZABLE transaction.
+   */
+  override supportsReadLocks(): boolean {
+    return true;
   }
 
   /** `WITH "_w" AS (SELECT TOP (n) … ORDER BY …) UPDATE / DELETE "_w"`. */
@@ -248,10 +264,12 @@ export class MssqlAdapter extends BaseDbAdapter {
       column: key.physicalName,
       start: (key.defaultValue as { start?: number }).start ?? 1,
     };
-    this._decimalColumns = new Set(
+    this._decimalColumns = new Map(
       fields
-        .filter((f) => f.designType === "decimal" && !f.encrypted && f.storage !== "json")
-        .map((f) => f.physicalName),
+        .filter(
+          (f) => f.designType === "decimal" && !f.ignored && !f.encrypted && f.storage !== "json",
+        )
+        .map((f) => [f.physicalName, mssqlTypeFromField(f)]),
     );
     this._whereOpts =
       this._decimalColumns.size > 0
@@ -296,13 +314,15 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   /**
    * - a `db.geoPoint`: WKT text in, `[lng, lat]` out (`geoPointFormatter`);
+   * - a `decimal`: a comparand in exponent notation is written out in plain
+   *   digits (`plainDecimal`); it is read through a text cast;
    * - a text column that holds other values too (a union of primitives, a
    *   `@db.mssql.type` text override): a number, bigint or boolean is written
    *   and compared as its text (`"3.14159265358979"`, `"true"`). The server's
    *   own conversion would keep 6 significant digits of a float, and a
    *   number next to text in one multi-row insert fails;
-   * - nothing else: a `decimal` is read through a text cast, a `long` binds
-   *   as text and converts exactly, a BIT reads as a boolean.
+   * - nothing else: a `long` binds as text and converts exactly, a BIT reads
+   *   as a boolean.
    */
   override formatValue(
     field: TDbFieldMeta,
@@ -310,6 +330,7 @@ export class MssqlAdapter extends BaseDbAdapter {
     if (field.encrypted) return undefined;
     if (field.isGeoPoint) return geoPointFormatter;
     if (field.storage === "json" || field.designType === "string") return undefined;
+    if (field.designType === "decimal") return plainDecimal;
     return isTextType(mssqlTypeFromField(field)) ? textValue : undefined;
   }
 
@@ -366,9 +387,11 @@ export class MssqlAdapter extends BaseDbAdapter {
     return rows[0] ?? null;
   }
 
+  /** A locking read (`query.lock`) hints the table (`readLockHint`). */
   async findMany(query: DbQuery): Promise<Array<Record<string, unknown>>> {
+    if (query.lock) assertReadLock(query.lock, this._transaction()?.isolation);
     return this._read(query, (table, where, extra) =>
-      buildSelect(mssqlDialect, table, where, query.controls, undefined, undefined, extra),
+      buildSelect(mssqlDialect, table, where, query.controls, query.lock, undefined, extra),
     );
   }
 

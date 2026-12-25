@@ -86,6 +86,7 @@ export function createMockDriver(options: TMockDriverOptions = {}): TMockDriver 
       let ended = false;
       return {
         ...executor("tx"),
+        isolation: isolation ?? "read committed",
         get ended() {
           return ended;
         },

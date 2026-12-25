@@ -58,3 +58,23 @@ export interface RtValue {
         y?: number
     }
 }
+
+// Decimals stored as MONEY / SMALLMONEY (read with all 4 decimals), and one
+// the table ignores (no column, so no read of it)
+@db.table 'rt_money'
+export interface RtMoney {
+    @meta.id
+    id: number.int
+
+    @db.mssql.type 'MONEY'
+    amount?: decimal
+
+    @db.mssql.type 'SMALLMONEY'
+    small?: decimal
+
+    @db.column.precision 10, 2
+    price?: decimal
+
+    @db.ignore
+    shadow?: decimal
+}

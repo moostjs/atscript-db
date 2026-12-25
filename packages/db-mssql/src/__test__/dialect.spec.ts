@@ -160,9 +160,9 @@ describe("mssqlRegex", () => {
 
 describe("readLockHint", () => {
   it("renders the table hint of each lock", () => {
-    expect(d.readLockHint!({ mode: "update", wait: "block" })).toBe(" WITH (UPDLOCK, ROWLOCK)");
+    expect(d.readLockHint!({ mode: "update", wait: "block" })).toBe(" WITH (XLOCK, ROWLOCK)");
     expect(d.readLockHint!({ mode: "update", wait: "nowait" })).toBe(
-      " WITH (UPDLOCK, ROWLOCK, NOWAIT)",
+      " WITH (XLOCK, ROWLOCK, NOWAIT)",
     );
     expect(d.readLockHint!({ mode: "share", wait: "skipLocked" })).toBe(
       " WITH (REPEATABLEREAD, ROWLOCK, READPAST)",

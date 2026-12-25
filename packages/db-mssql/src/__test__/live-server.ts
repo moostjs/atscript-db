@@ -79,32 +79,35 @@ export async function dropMssqlDatabase(database: string): Promise<void> {
 }
 
 /**
- * A fresh, empty `database` (dropped first) with READ_COMMITTED_SNAPSHOT ON;
- * its connection URL.
+ * A fresh, empty `database` (dropped first) with READ_COMMITTED_SNAPSHOT ON
+ * (`rcsi: false`: OFF, SQL Server's locking READ COMMITTED); its connection
+ * URL.
  * @throws a redacted `Error` when it cannot be created
  */
-export async function recreateMssqlDatabase(database: string): Promise<string> {
+export async function recreateMssqlDatabase(database: string, rcsi = true): Promise<string> {
   const db = databaseName(database);
   await dropMssqlDatabase(db);
   await withAdmin(async (driver) => {
     await driver.exec(`CREATE DATABASE [${db}]`);
     await driver.exec(
-      `ALTER DATABASE [${db}] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE`,
+      `ALTER DATABASE [${db}] SET READ_COMMITTED_SNAPSHOT ${rcsi ? "ON" : "OFF"} WITH ROLLBACK IMMEDIATE`,
     );
   });
   return mssqlServer.dbUrl(db);
 }
 
 /**
- * A fresh `database` ({@link recreateMssqlDatabase}) and a `DbSpace` of
- * `MssqlAdapter`s over a {@link quiet} driver on it (`pool`: its pool
- * options); closing the space closes the driver.
+ * A fresh `database` ({@link recreateMssqlDatabase}, `rcsi` as there) and a
+ * `DbSpace` of `MssqlAdapter`s over a {@link quiet} driver on it (`pool`:
+ * its pool options); closing the space closes the driver.
  */
 export async function openMssqlSpace(
   database: string,
   pool?: TMssqlDriverOptions["pool"],
+  rcsi = true,
 ): Promise<{ driver: MssqlDriver; space: DbSpace }> {
-  const driver = new MssqlDriver(await recreateMssqlDatabase(database), { logger: quiet, pool });
+  const url = await recreateMssqlDatabase(database, rcsi);
+  const driver = new MssqlDriver(url, { logger: quiet, pool });
   const space = new DbSpace(() => new MssqlAdapter(driver), { onClose: () => driver.close() });
   return { driver, space };
 }
