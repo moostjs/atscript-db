@@ -149,7 +149,7 @@ Digits only (`-18`, `18a`, `007` find nothing); set `@expect.min` / `.max` for c
 `@db.amount.currency 'EUR'` or `.ref 'currencyField'` on a `decimal`; `@db.amount.minor 'EUR'` or `.ref 'currencyField'` on `number.int` / `long` when the number counts the smallest unit (`1999` = 19.99); `@db.unit 'kg'` or `.ref 'unitField'` on `number` / `decimal` / `long`. `.ref` names a text field of the same interface (`db.currencyCode` = 2–10 capitals / digits).
 
 - A total over a `.ref` field needs that field in `$groupBy` (`INVALID_QUERY`; `count` is free).
-- `@db.amount.minor`: storage, filters, totals, validation and HTTP all use the stored integer; only a UI moves the point. Digits come from ISO 4217 (`EUR` 2, `JPY` 0, `KWD` 3); a code outside of it needs them: `@db.amount.minor 'BTC', 8`. Read it with `amountOf(metadata)` and `currencyDigits(code)` from `@atscript/db/meta`, never the digits from `Intl` (engines differ).
+- `@db.amount.minor`: storage, filters, totals, validation and HTTP all use the stored integer; only a UI moves the point (yours has to: atscript-ui shows the stored integer). Digits come from ISO 4217 (`EUR` 2, `JPY` 0, `KWD` 3); a code outside of it needs them: `@db.amount.minor 'BTC', 8`. Read it with `amountOf(metadata)` and `currencyDigits(code)` from `@atscript/db/meta`, never the digits from `Intl` (engines differ).
 - HTTP adds the currency / unit field to a `$select` (not inside `$with`: name both).
 
 ## Ref-inheritance rule

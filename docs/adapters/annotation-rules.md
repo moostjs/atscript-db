@@ -42,9 +42,9 @@ export interface Order {
 | `@expect.*`                                                                                                       | annotations of the interface, such as `@db.table` and `@db.http.path`                                                                                                                                                                                 |
 | `@db.amount.currency 'EUR'`, `@db.amount.minor 'EUR'`, `@db.unit 'kg'`                                            | all other `@db.*` annotations of the field: indexes, defaults, column names, `@db.json`, `@db.encrypted`, `@db.ignore`, relations, search. Also `@db.amount.currency.ref`, `@db.amount.minor.ref` and `@db.unit.ref`, which name a field next to them |
 
-So if the orders need an index on `customerEmail`, or if it must not be empty, write that there. This is the same for a reference to a reference, and for the fields of a [view](/views/define).
+So if the orders need an index on `customerEmail`, or if it must not be empty, write that there. This is the same for a reference to a reference, and for the fields of a [view](/views/define). The rules of the language: [What comes along](https://atscript.dev/packages/typescript/type-paths#what-comes-along).
 
-**`extends` is different.** An interface that extends another one gets all fields with all their annotations. The table annotations of the parent do not come along:
+**`extends` is different.** An interface that [extends another one](https://atscript.dev/packages/typescript/combine-types#extend-an-interface) gets all fields with all their annotations. The table annotations of the parent do not come along:
 
 ```atscript
 import { Customer } from './shop'
@@ -59,7 +59,7 @@ export interface VipCustomer extends Customer {
 
 ## Forms {#forms}
 
-A form is an interface without `@db.table`, often made of references. Two annotations say how a form sends a change, so the form has to repeat them:
+A form is an interface without `@db.table`, often made of references. Two annotations say how a form sends a change, so the form has to [repeat them](https://ui.atscript.dev/forms/patch-rules#by-reference):
 
 ```atscript
 @db.table 'suppliers'
