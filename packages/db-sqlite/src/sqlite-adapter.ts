@@ -2389,12 +2389,6 @@ export class SqliteAdapter extends BaseDbAdapter {
 
   // ── Vector search ─────────────────────────────────────────────────────────
 
-  // vec0 only filters natively on partition keys; residual filters and the
-  // threshold are applied after the KNN window, so over-fetch candidates to
-  // refill page slots that post-filtering drops. Approximate count carries
-  // the same caveat (mirrors pgvector).
-  private static readonly _RESIDUAL_OVERFETCH = 4;
-
   override async vectorSearch(
     vector: number[],
     query: DbQuery,
@@ -2583,8 +2577,9 @@ export class SqliteAdapter extends BaseDbAdapter {
         },
       ]);
     }
-    const overfetch = hasResidual || hasThreshold ? SqliteAdapter._RESIDUAL_OVERFETCH : 1;
-    const k = Math.min((limit + skip) * overfetch, VEC0_MAX_K);
+    // vec0 filters by its partition keys only. What the rest of the filter drops comes off the
+    // nearest `k` rows, so a page could end short of rows the count promises: read them all.
+    const k = hasResidual ? VEC0_MAX_K : limit + skip;
 
     const tableName = this.resolveTableName();
     const vecTable = this._vecTableName(vec.indexName);
