@@ -1515,6 +1515,14 @@ export class SchemaSync {
         init.status = "error";
         init.errors = [...(init.errors ?? []), ...refusals];
       }
+      const rebuild = safe ? undefined : optionDiff?.changed.find((c) => c.destructive);
+      if (rebuild && !readable.syncMethod && (await adapter.hasRows(dbName)) !== false) {
+        init.status = "error";
+        init.errors = [
+          ...(init.errors ?? []),
+          `Table option "${rebuild.key}" of ${name} changes (${rebuild.oldValue} → ${rebuild.newValue}), which needs a new table. Add @db.sync.method "recreate" (keeps the rows) or "drop" (loses them), or migrate manually.`,
+        ];
+      }
       // An error entry issues no DDL (the executor skips its option block and
       // returns before FK sync), so the plan reports no option or FK work on
       // it either — the facts stay for pre-flight.

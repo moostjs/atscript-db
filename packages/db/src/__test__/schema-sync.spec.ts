@@ -1405,6 +1405,19 @@ describe("SchemaSync — table rename with table options", () => {
     expect(ddlIndex("dropTable app_users")).toBe(-1);
     expect((await sync.run([RenamedTable])).status).toBe("up-to-date");
   });
+
+  // WHY: without a method the table was dropped and made again, empty, and the run said "synced".
+  it("destructive option drift on a table with rows needs a @db.sync.method", async () => {
+    const { sync } = createRenamingSpace([{ key: "capped", value: "1000" }]);
+    sharedTables.set("old_users", [{ id: 1 }]);
+    sharedDdl = [];
+    const result = await sync.run([RenamedTable], { force: true, onError: "silent" });
+    const entry = result.entries.find((e) => e.name === "app_users")!;
+    expect(entry.status).toBe("error");
+    expect(entry.errors.join()).toContain('Table option "capped" of app_users changes');
+    expect(ddlIndex("dropTable app_users")).toBe(-1);
+    expect(ddlIndex("dropTable old_users")).toBe(-1);
+  });
 });
 
 // ── Changes an adapter refuses ──────────────────────────────────────────
