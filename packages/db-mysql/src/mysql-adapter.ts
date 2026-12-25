@@ -2454,13 +2454,22 @@ export class MysqlAdapter extends BaseDbAdapter {
           // empty, filled, then declared
           const bare = { ...field, optional: true, defaultValue: undefined };
           const col = qi(field.physicalName);
-          for (const sql of [
+          const run = async (change: string) => {
+            this._log(change);
+            await conn.exec(change);
+          };
+          await run(
             `ALTER TABLE ${quotedTable} ADD COLUMN ${buildColumnDefinition(bare, this._columnCtx("add")).def}`,
-            `UPDATE ${quotedTable} SET ${col} = UUID()`,
-            `ALTER TABLE ${quotedTable} MODIFY COLUMN ${buildColumnDefinition(field, this._columnCtx("modify")).def}`,
-          ]) {
-            this._log(sql);
-            await conn.exec(sql);
+          );
+          try {
+            await run(`UPDATE ${quotedTable} SET ${col} = UUID()`);
+            await run(
+              `ALTER TABLE ${quotedTable} MODIFY COLUMN ${buildColumnDefinition(field, this._columnCtx("modify")).def}`,
+            );
+          } catch (error) {
+            // The next run would take a column that stays, empty, as done
+            await run(`ALTER TABLE ${quotedTable} DROP COLUMN ${col}`).catch(() => undefined);
+            throw error;
           }
           added.push(field.physicalName);
           continue;
