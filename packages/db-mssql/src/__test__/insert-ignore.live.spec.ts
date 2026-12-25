@@ -217,7 +217,7 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
     // the first NULL code goes in, the others collide with it
     expect(reported[0]).toMatchObject({ insertedCount: 1, inserted: [0], conflicts: [1, 2] });
     expect(await wide.count()).toBe(1);
-    expect(Object.keys(await idsBySku(auto)).sort()).toEqual(["x1", "x2"]);
+    expect(Object.keys(await idsBySku(auto)).toSorted()).toEqual(["x1", "x2"]);
   });
 
   it("an all-new batch is ONE statement", async () => {
