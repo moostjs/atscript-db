@@ -1,0 +1,271 @@
+import { describe, it, expect, beforeAll, afterAll, vi } from "vite-plus/test";
+import type { DbSpace } from "@atscript/db";
+import { SchemaSync } from "@atscript/db/sync";
+
+import type { MssqlDriver } from "../driver/mssql-driver";
+import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
+import { expectInSync, prepareFixtures } from "./test-utils";
+
+vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
+
+// A rebuild ('recreate') keeps what somebody added to the table by hand:
+// triggers (enabled, disabled, first for its event, one created with
+// QUOTED_IDENTIFIER OFF), CHECK constraints (trusted, untrusted, disabled),
+// indexes and a unique constraint, made again on the new table in the
+// rebuild's transaction. One that does not fit stops the rebuild and leaves
+// the table as it was; a table under a security policy is refused.
+
+const DB = "atscript_sk_recreate_own";
+const T = `"ro_s"."ro_items"`;
+
+const reachable = await mssqlReachable();
+
+let fx: Record<string, any>;
+let driver: MssqlDriver;
+let space: DbSpace;
+
+const sync = (type: string) => new SchemaSync(space).run([fx[type]], { onError: "silent" });
+const errors = (result: { entries: Array<{ errors: string[] }> }) =>
+  result.entries.flatMap((e) => e.errors).join("\n");
+
+/** The table's `object_id`: the same one after a rebuild that did not happen. */
+const objectId = async () =>
+  (await driver.get<{ id: number }>(`SELECT OBJECT_ID(?) AS "id"`, [T]))!.id;
+
+const triggers = () =>
+  driver.all(
+    `SELECT tr.name AS "name", tr.is_disabled AS "disabled", m.uses_quoted_identifier AS "quotedIdentifier", ` +
+      `CAST(CASE WHEN EXISTS (SELECT 1 FROM sys.trigger_events te WHERE te.object_id = tr.object_id AND te.is_first = 1) THEN 1 ELSE 0 END AS BIT) AS "first" ` +
+      `FROM sys.triggers tr JOIN sys.sql_modules m ON m.object_id = tr.object_id ` +
+      `WHERE tr.parent_id = OBJECT_ID(?) ORDER BY tr.name`,
+    [T],
+  );
+
+const checks = () =>
+  driver.all(
+    `SELECT name AS "name", definition AS "definition", is_not_trusted AS "untrusted", is_disabled AS "disabled" ` +
+      `FROM sys.check_constraints WHERE parent_object_id = OBJECT_ID(?) ORDER BY name`,
+    [T],
+  );
+
+const columnsOf = (flag: string) =>
+  `(SELECT STRING_AGG(CONCAT(c.name, CASE ic.is_descending_key WHEN 1 THEN ' DESC' ELSE '' END), ', ') ` +
+  `WITHIN GROUP (ORDER BY ic.key_ordinal, ic.index_column_id) FROM sys.index_columns ic ` +
+  `JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id ` +
+  `WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ${flag})`;
+
+const indexes = () =>
+  driver.all(
+    `SELECT i.name AS "name", i.is_unique AS "unique", i.is_unique_constraint AS "constraint", ` +
+      `i.ignore_dup_key AS "ignoreDupKey", i.filter_definition AS "filter", ` +
+      `${columnsOf("ic.key_ordinal > 0")} AS "keys", ${columnsOf("ic.is_included_column = 1")} AS "included" ` +
+      `FROM sys.indexes i WHERE i.object_id = OBJECT_ID(?) AND i.type > 0 AND i.is_primary_key = 0 ORDER BY i.name`,
+    [T],
+  );
+
+const codeType = async () =>
+  (
+    await driver.get<{ t: string }>(
+      `SELECT TYPE_NAME(c.system_type_id) AS "t" FROM sys.columns c WHERE c.object_id = OBJECT_ID(?) AND c.name = N'code'`,
+      [T],
+    )
+  )?.t;
+
+const rowCount = async () =>
+  (await driver.get<{ n: number }>(`SELECT COUNT(*) AS "n" FROM ${T}`))!.n;
+
+/** Tables left from a rebuild. */
+const leftovers = async () =>
+  (
+    await driver.all<{ name: string }>(
+      `SELECT name AS "name" FROM sys.tables WHERE name LIKE N'ro\\_items\\_\\_tmp%' ESCAPE '\\'`,
+    )
+  ).map((r) => r.name);
+
+/** `sql` run as a batch created with QUOTED_IDENTIFIER OFF. */
+const quotedOff = (sql: string) =>
+  `EXEC sp_executesql N'SET QUOTED_IDENTIFIER OFF; EXEC sp_executesql @text', N'@text NVARCHAR(MAX)', @text = N'${sql.replace(/'/g, "''")}'`;
+
+const OWN_TRIGGERS = [
+  { name: "ro_keep", disabled: true, quotedIdentifier: true, first: false },
+  { name: "ro_no_insert", disabled: false, quotedIdentifier: true, first: true },
+  { name: "ro_quoted", disabled: false, quotedIdentifier: false, first: false },
+];
+
+const OWN_CHECKS = [
+  { name: "ck_ro_name", definition: "([name]<>N'')", untrusted: true, disabled: false },
+  { name: "ck_ro_qty", definition: "([qty]>=(0))", untrusted: false, disabled: false },
+  { name: "ck_ro_qty_cap", definition: "([qty]<(1000))", untrusted: true, disabled: true },
+];
+
+const OWN_INDEXES = [
+  {
+    name: "ix_ro_name",
+    unique: false,
+    constraint: false,
+    ignoreDupKey: false,
+    filter: "([qty]>(0))",
+    keys: "name DESC",
+    included: "qty",
+  },
+  {
+    name: "uq_ro_name",
+    unique: true,
+    constraint: true,
+    ignoreDupKey: false,
+    filter: null,
+    keys: "name",
+    included: null,
+  },
+  {
+    name: "ux_ro_qty",
+    unique: true,
+    constraint: false,
+    ignoreDupKey: true,
+    filter: null,
+    keys: "qty, id",
+    included: null,
+  },
+];
+
+describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand", () => {
+  beforeAll(async () => {
+    await prepareFixtures();
+    fx = await import("./fixtures/recreate-own.as");
+    ({ driver, space } = await openMssqlSpace(DB));
+    expect((await sync("RoItemV1")).status).toBe("synced");
+    await driver.exec(
+      `INSERT INTO ${T} ("id", "name", "qty", "note", "code") VALUES (1, N'a', 1, N'x', 1), (2, N'b', 2, NULL, 2), (3, N'c', 0, N'y', NULL)`,
+    );
+    // refuses every INSERT: fired by the copy, it would stop the rebuild
+    await driver.exec(
+      `CREATE TRIGGER ro_s.ro_no_insert ON ro_s.ro_items AFTER INSERT AS BEGIN THROW 50000, 'no inserts', 1; END`,
+    );
+    // renamed: its text keeps the name it was made with
+    await driver.exec(
+      `CREATE TRIGGER ro_s.ro_keep_was ON ro_s.ro_items AFTER DELETE AS BEGIN THROW 50000, 'rows stay', 1; END`,
+    );
+    await driver.exec(`EXEC sp_rename N'ro_s.ro_keep_was', N'ro_keep'`);
+    // "-" is a string only with QUOTED_IDENTIFIER OFF
+    await driver.exec(
+      quotedOff(
+        `CREATE TRIGGER ro_s.ro_quoted ON ro_s.ro_items AFTER UPDATE AS BEGIN IF EXISTS (SELECT 1 FROM inserted WHERE name = "-") THROW 50000, "no dash", 1; END`,
+      ),
+    );
+    await driver.exec(
+      `EXEC sp_settriggerorder @triggername = N'ro_s.ro_no_insert', @order = N'First', @stmttype = N'INSERT'`,
+    );
+    await driver.exec(`DISABLE TRIGGER ro_s.ro_keep ON ro_s.ro_items`);
+    await driver.exec(`ALTER TABLE ${T} ADD CONSTRAINT ck_ro_qty CHECK (qty >= 0)`);
+    await driver.exec(
+      `ALTER TABLE ${T} WITH NOCHECK ADD CONSTRAINT ck_ro_name CHECK (name <> N'')`,
+    );
+    await driver.exec(`ALTER TABLE ${T} ADD CONSTRAINT ck_ro_qty_cap CHECK (qty < 1000)`);
+    await driver.exec(`ALTER TABLE ${T} NOCHECK CONSTRAINT ck_ro_qty_cap`);
+    await driver.exec(`CREATE INDEX ix_ro_name ON ${T} (name DESC) INCLUDE (qty) WHERE qty > 0`);
+    await driver.exec(`ALTER TABLE ${T} ADD CONSTRAINT uq_ro_name UNIQUE (name)`);
+    await driver.exec(`CREATE UNIQUE INDEX ux_ro_qty ON ${T} (qty, id) WITH (IGNORE_DUP_KEY = ON)`);
+  });
+
+  afterAll(async () => {
+    await space?.close();
+    await dropMssqlDatabase(DB);
+  });
+
+  it("makes the triggers, CHECKs and indexes again on the new table, as they were", async () => {
+    expect([await triggers(), await checks(), await indexes()]).toEqual([
+      OWN_TRIGGERS,
+      OWN_CHECKS,
+      OWN_INDEXES,
+    ]);
+    const before = await objectId();
+    const result = await sync("RoItemV2");
+    expect([result.status, errors(result), result.entries[0]!.recreated]).toEqual([
+      "synced",
+      "",
+      true,
+    ]);
+    expect(await objectId()).not.toBe(before);
+    expect(await codeType()).toBe("float");
+    expect(await rowCount()).toBe(3);
+    expect(await leftovers()).toEqual([]);
+    expect([await triggers(), await checks(), await indexes()]).toEqual([
+      OWN_TRIGGERS,
+      OWN_CHECKS,
+      OWN_INDEXES,
+    ]);
+    // they work
+    await expect(
+      driver.exec(`INSERT INTO ${T} ("id", "name", "qty") VALUES (9, N'z', 1)`),
+    ).rejects.toThrow("no inserts");
+    await expect(driver.exec(`UPDATE ${T} SET "name" = N'-' WHERE "id" = 1`)).rejects.toThrow(
+      "no dash",
+    );
+    await expect(driver.exec(`UPDATE ${T} SET "qty" = -1 WHERE "id" = 1`)).rejects.toThrow(
+      /ck_ro_qty/,
+    );
+    await expectInSync(space, [fx.RoItemV2]);
+  });
+
+  it("an object that does not fit stops the rebuild and leaves the table as it was", async () => {
+    const before = await objectId();
+    const unchanged = async () => {
+      expect(await objectId()).toBe(before);
+      expect(await codeType()).toBe("float");
+      expect(await rowCount()).toBe(3);
+      expect(await leftovers()).toEqual([]);
+      expect(await triggers()).toEqual(OWN_TRIGGERS);
+    };
+
+    // an index over the column the model drops
+    await driver.exec(`CREATE INDEX ix_ro_note ON ${T} (note)`);
+    let result = await sync("RoItemV3");
+    expect(result.status).toBe("failed");
+    expect(errors(result)).toContain(
+      `The index "ix_ro_note" of "ro_items" is not in the model and does not fit the new table`,
+    );
+    await unchanged();
+    expect((await indexes()).map((i: any) => i.name)).toContain("ix_ro_note");
+    await driver.exec(`DROP INDEX ix_ro_note ON ${T}`);
+
+    // a trigger that reads it
+    await driver.exec(
+      `CREATE TRIGGER ro_s.ro_note ON ro_s.ro_items AFTER UPDATE AS BEGIN DECLARE @n NVARCHAR(50); SELECT @n = note FROM inserted; END`,
+    );
+    result = await sync("RoItemV3");
+    expect(result.status).toBe("failed");
+    expect(errors(result)).toMatch(
+      /The trigger "ro_note" of "ro_items" is not in the model and does not fit the new table: .*note/,
+    );
+    await driver.exec(`DROP TRIGGER ro_s.ro_note`);
+    await unchanged();
+  });
+
+  it("a table under a security policy is refused, unchanged", async () => {
+    await driver.exec(
+      `EXEC(N'CREATE FUNCTION ro_s.ro_visible(@id INT) RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT 1 AS ok WHERE @id > 0')`,
+    );
+    await driver.exec(
+      `CREATE SECURITY POLICY ro_s.ro_policy ADD FILTER PREDICATE ro_s.ro_visible(id) ON ro_s.ro_items WITH (STATE = ON)`,
+    );
+    const before = await objectId();
+    const result = await sync("RoItemV3");
+    expect(result.status).toBe("failed");
+    expect(errors(result)).toContain(
+      `"ro_items" is under the security policy "ro_s.ro_policy" (row-level security), which a new table would not be`,
+    );
+    expect(await objectId()).toBe(before);
+    expect(await codeType()).toBe("float");
+    expect(await leftovers()).toEqual([]);
+
+    // without it, the rebuild goes on
+    await driver.exec(`DROP SECURITY POLICY ro_s.ro_policy`);
+    const done = await sync("RoItemV3");
+    expect([done.status, errors(done)]).toEqual(["synced", ""]);
+    expect(await codeType()).toBe("nvarchar");
+    expect(await rowCount()).toBe(3);
+    expect(await triggers()).toEqual(OWN_TRIGGERS);
+    expect(await indexes()).toEqual(OWN_INDEXES);
+    await expectInSync(space, [fx.RoItemV3]);
+  });
+});

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from "vite-plus/test";
 
-import { bindTable, prepareFixtures } from "./test-utils";
+import { bindTable, prepareFixtures, serverError } from "./test-utils";
 import { catalogAnswer, ddlOf } from "./sync-catalog";
 
 let fx: Record<string, any>;
@@ -16,6 +16,22 @@ afterEach(() => {
 
 const NOW = 1_700_000_000_000;
 const TMP = `rc_projects__tmp_${NOW.toString(36)}`;
+
+/** `RcNode`'s live table, with `own` answering the reads of its own objects (by a substring of their SQL). */
+const nodeTable = (own: Record<string, unknown[]>) =>
+  bindTable(fx.RcNode, {
+    answer: (sql, params) =>
+      Object.entries(own).find(([part]) => sql.includes(part))?.[1] ??
+      catalogAnswer({
+        columns: {
+          '"rc_nodes"': [
+            { name: "id", type: "int", pk: true },
+            { name: "parentId", type: "int", nullable: true },
+            { name: "label", type: "nvarchar", len: -1, nullable: true },
+          ],
+        },
+      })(sql, params),
+  });
 
 describe("recreateTable", () => {
   it("rebuilds under a temporary name in one transaction and swaps it in", async () => {
@@ -78,6 +94,203 @@ describe("recreateTable", () => {
       `EXEC sp_rename N'"DF_${TMP}_status"', N'DF_rc_projects_status', N'OBJECT'`,
       `ALTER TABLE "dbo"."rc_tasks" ADD CONSTRAINT "FK_rc_tasks_projectId" FOREIGN KEY ("projectId") REFERENCES "rc_projects" ("id") ON DELETE NO ACTION ON UPDATE NO ACTION`,
     ]);
+  });
+
+  it("makes the triggers, CHECKs and indexes added by hand again after the swap", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const index = { type: 2, typeDesc: "NONCLUSTERED", constraint: 0, ignoreDupKey: 0 };
+    const { driver, adapter } = nodeTable({
+      "i.is_unique_constraint": [
+        {
+          ...index,
+          name: "ix_label",
+          unique: 0,
+          disabled: 0,
+          filter: "([id]>(0))",
+          col: "label",
+          desc: 1,
+          included: 0,
+        },
+        {
+          ...index,
+          name: "ix_label",
+          unique: 0,
+          disabled: 0,
+          filter: "([id]>(0))",
+          col: "id",
+          desc: 0,
+          included: 1,
+        },
+        {
+          ...index,
+          name: "uq_label",
+          unique: 1,
+          constraint: 1,
+          disabled: 0,
+          filter: null,
+          col: "parentId",
+          desc: 0,
+          included: 0,
+        },
+        {
+          ...index,
+          name: "ix_off",
+          type: 1,
+          unique: 1,
+          disabled: 1,
+          ignoreDupKey: 1,
+          filter: null,
+          col: "id",
+          desc: 0,
+          included: 0,
+        },
+      ],
+      "sys.check_constraints": [
+        {
+          name: "ck_id",
+          definition: "([id]>(0))",
+          disabled: 0,
+          untrusted: 0,
+          notForReplication: 0,
+        },
+        {
+          name: "ck_off",
+          definition: "([id]<(9))",
+          disabled: 1,
+          untrusted: 1,
+          notForReplication: 1,
+        },
+      ],
+      "sys.triggers": [
+        {
+          schema: "dbo",
+          name: "tr_keep",
+          definition: "CREATE TRIGGER tr_keep ON rc_nodes AFTER DELETE AS THROW 50000, 'no', 1",
+          disabled: 1,
+          quotedIdentifier: 1,
+          ansiNulls: 1,
+          order: "First DELETE,Last INSERT",
+        },
+        // made before a rename of the table (its text keeps the old name)
+        {
+          schema: "dbo",
+          name: "tr_old",
+          definition:
+            '/* x */ CREATE   TRIGGER dbo.tr_old ON dbo.old_nodes AFTER UPDATE AS PRINT "x"',
+          disabled: 0,
+          quotedIdentifier: 0,
+          ansiNulls: 1,
+          order: null,
+        },
+      ],
+    });
+    await adapter.recreateTable();
+    const ddl = ddlOf(driver.calls);
+    const at = ddl.indexOf(`EXEC sp_rename N'"rc_nodes__tmp_${NOW.toString(36)}"', N'rc_nodes'`);
+    expect(at).toBeGreaterThan(0);
+    expect(ddl.slice(at + 1)).toEqual([
+      `CREATE INDEX "ix_label" ON "rc_nodes" ("label" DESC) INCLUDE ("id") WHERE ([id]>(0))`,
+      `ALTER TABLE "rc_nodes" ADD CONSTRAINT "uq_label" UNIQUE ("parentId")`,
+      `CREATE UNIQUE CLUSTERED INDEX "ix_off" ON "rc_nodes" ("id") WITH (IGNORE_DUP_KEY = ON)`,
+      `ALTER INDEX "ix_off" ON "rc_nodes" DISABLE`,
+      `ALTER TABLE "rc_nodes" WITH CHECK ADD CONSTRAINT "ck_id" CHECK ([id]>(0))`,
+      `ALTER TABLE "rc_nodes" WITH NOCHECK ADD CONSTRAINT "ck_off" CHECK NOT FOR REPLICATION ([id]<(9))`,
+      `ALTER TABLE "rc_nodes" NOCHECK CONSTRAINT "ck_off"`,
+      `EXEC sp_executesql N'CREATE TRIGGER [dbo].[tr_keep] ON [dbo].[rc_nodes] AFTER DELETE AS THROW 50000, ''no'', 1'`,
+      `EXEC sp_settriggerorder @triggername = N'[dbo].[tr_keep]', @order = N'First', @stmttype = N'DELETE'`,
+      `EXEC sp_settriggerorder @triggername = N'[dbo].[tr_keep]', @order = N'Last', @stmttype = N'INSERT'`,
+      `DISABLE TRIGGER [dbo].[tr_keep] ON [dbo].[rc_nodes]`,
+      `EXEC sp_executesql N'SET QUOTED_IDENTIFIER OFF; SET ANSI_NULLS ON; EXEC sp_executesql @text', N'@text NVARCHAR(MAX)', @text = N'/* x */ CREATE   TRIGGER [dbo].[tr_old] ON [dbo].[rc_nodes] AFTER UPDATE AS PRINT "x"'`,
+    ]);
+    expect(driver.commits()).toBe(1);
+  });
+
+  it("names the object that does not fit the new table, and rolls the rebuild back", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const { driver, adapter } = bindTable(fx.RcNode, {
+      answer: (sql, params) =>
+        sql.includes("sys.check_constraints")
+          ? [
+              {
+                name: "ck_gone",
+                definition: "([gone]>(0))",
+                disabled: 0,
+                untrusted: 0,
+                notForReplication: 0,
+              },
+            ]
+          : catalogAnswer({ columns: { '"rc_nodes"': [{ name: "id", type: "int", pk: true }] } })(
+              sql,
+              params,
+            ),
+      execError: (sql) =>
+        sql.includes("ck_gone") ? serverError(207, "Invalid column name 'gone'.") : undefined,
+    });
+    await expect(adapter.recreateTable()).rejects.toThrow(
+      `The CHECK constraint "ck_gone" of "rc_nodes" is not in the model and does not fit the new table: Invalid column name 'gone'. Drop it, then sync again.`,
+    );
+    expect(driver.rollbacks()).toBe(1);
+    expect(driver.commits()).toBe(0);
+  });
+
+  it.each([
+    [
+      "a security policy",
+      { "sys.security_predicates": [{ schema: "dbo", name: "pol" }] },
+      `"rc_nodes" is under the security policy "dbo.pol" (row-level security), which a new table would not be. Change the columns by hand, or take the table out of the policy, sync, and add it back.`,
+    ],
+    [
+      "an encrypted trigger",
+      {
+        "sys.triggers": [
+          {
+            schema: "dbo",
+            name: "tr_secret",
+            definition: null,
+            disabled: 0,
+            quotedIdentifier: null,
+            ansiNulls: null,
+            order: null,
+          },
+        ],
+      },
+      `The trigger "tr_secret" of "rc_nodes" is not in the model, and its text can't be read (an encrypted or CLR trigger), so a rebuilt table would not have it. Drop it, sync, and create it again.`,
+    ],
+    [
+      "an XML index",
+      {
+        "i.is_unique_constraint": [
+          {
+            name: "ix_xml",
+            type: 3,
+            typeDesc: "XML",
+            unique: 0,
+            constraint: 0,
+            ignoreDupKey: 0,
+            disabled: 0,
+            filter: null,
+            col: "label",
+            desc: 0,
+            included: 0,
+          },
+        ],
+      },
+      `The XML index "ix_xml" of "rc_nodes" is not in the model, and a rebuild can't make one again, so a rebuilt table would not have it. Drop it, sync, and create it again.`,
+    ],
+    [
+      "a full-text index of another catalog",
+      {
+        "sys.fulltext_indexes": [
+          { catalog: "docs", stoplist: 0, col: "label", lang: 1033, key: "id" },
+        ],
+      },
+      `The full-text index (catalog "docs") of "rc_nodes" is not in the model, and SQL Server makes no full-text index inside the rebuild's transaction, so a rebuilt table would not have it. Drop it, sync, and create it again.`,
+    ],
+  ])("refuses %s before any change", async (_, own, message) => {
+    const { driver, adapter } = nodeTable(own);
+    await expect(adapter.recreateTable()).rejects.toThrow(message);
+    expect(ddlOf(driver.calls)).toEqual([]);
+    expect(driver.rollbacks()).toBe(1);
   });
 
   it("leaves a self-reference out of the new table and needs no IDENTITY_INSERT without an identity", async () => {
