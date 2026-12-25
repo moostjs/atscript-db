@@ -39,6 +39,16 @@ declare global {
     "normalize.uppercase": boolean
     "emit.jsonSchema": boolean
     "emit.compiledValidator": boolean
+    "db.mongo.collection": boolean
+    "db.mongo.capped": { size: number, max?: number }
+    "db.mongo.timeseries": string | true
+    "db.mongo.timeseries.expireAfter": { value: number, unit: string }
+    "db.mongo.timeseries.time": boolean
+    "db.mongo.timeseries.key": boolean
+    "db.mongo.search.dynamic": { analyzer?: string, fuzzy?: number }
+    "db.mongo.search.static": ({ analyzer?: string, fuzzy?: number, indexName?: string, strategy?: string })[]
+    "db.mongo.search.text": ({ analyzer?: string, indexName?: string })[]
+    "db.mongo.search.autocomplete": ({ indexName?: string, tokenization?: string, minGrams?: number, maxGrams?: number, foldDiacritics?: boolean, analyzer?: string })[]
     "db.patch.strategy": string
     "db.table": string | true
     "db.table.filterable": string | true
@@ -116,17 +126,7 @@ declare global {
     "db.amount.currency.ref": string
     "db.unit": string
     "db.unit.ref": string
-    "db.mongo.collection": boolean
-    "db.mongo.capped": { size: number, max?: number }
-    "db.mongo.timeseries": string | true
-    "db.mongo.timeseries.expireAfter": { value: number, unit: string }
-    "db.mongo.timeseries.time": boolean
-    "db.mongo.timeseries.key": boolean
-    "db.mongo.search.dynamic": { analyzer?: string, fuzzy?: number }
-    "db.mongo.search.static": ({ analyzer?: string, fuzzy?: number, indexName?: string, strategy?: string })[]
-    "db.mongo.search.text": ({ analyzer?: string, indexName?: string })[]
-    "db.mongo.search.autocomplete": ({ indexName?: string, tokenization?: string, minGrams?: number, maxGrams?: number, foldDiacritics?: boolean, analyzer?: string })[]
   }
-  type AtscriptPrimitiveTags = "never" | "string" | "email" | "phone" | "date" | "isoDate" | "uuid" | "url" | "ipv4" | "ipv6" | "ip" | "char" | "required" | "trimmed" | "number" | "positive" | "negative" | "single" | "double" | "int" | "int8" | "int16" | "int32" | "int64" | "uint8" | "byte" | "uint16" | "port" | "uint32" | "uint64" | "timestamp" | "created" | "updated" | "decimal" | "long" | "boolean" | "true" | "false" | "null" | "void" | "undefined" | "unknown" | "phantom" | "db" | "vector" | "geoPoint" | "currencyCode" | "mongo" | "objectId" | "timeseries" | "time"
+  type AtscriptPrimitiveTags = "never" | "string" | "email" | "phone" | "date" | "isoDate" | "uuid" | "url" | "ipv4" | "ipv6" | "ip" | "char" | "required" | "trimmed" | "number" | "positive" | "negative" | "single" | "double" | "int" | "int8" | "int16" | "int32" | "int64" | "uint8" | "byte" | "uint16" | "port" | "uint32" | "uint64" | "timestamp" | "created" | "updated" | "decimal" | "long" | "boolean" | "true" | "false" | "null" | "void" | "undefined" | "unknown" | "phantom" | "mongo" | "objectId" | "timeseries" | "time" | "db" | "vector" | "geoPoint" | "currencyCode"
 }
 // prettier-ignore-end

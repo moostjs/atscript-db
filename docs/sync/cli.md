@@ -89,10 +89,10 @@ Fails a CI job when the database does not match the models. It never applies any
 npx asc db sync --check
 ```
 
-| Exit code | Meaning                                                                             |
-| --------- | ----------------------------------------------------------------------------------- |
-| `0`       | The schema is up to date                                                            |
-| `1`       | Changes are needed, or the plan has errors or [refusals](#refused-runs)             |
+| Exit code | Meaning                                                                               |
+| --------- | ------------------------------------------------------------------------------------- |
+| `0`       | The schema is up to date                                                              |
+| `1`       | Changes are needed, or the plan has errors or [refusals](#refused-runs)               |
 | `2`       | The changes needed include destructive ones (dropped columns or tables, type changes) |
 
 `--dry-run` is the preview for people: it exits with `0` when changes are needed. `--check` is the gate for CI.
@@ -114,11 +114,11 @@ npx asc db sync --check --format json --out plan.json
 
 With `--out` the console output stays as it is. The JSON document has:
 
-| Key                                                   | Meaning                                                                                                                                                                                                       |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `status`, `schemaHash`                                | The status of the plan and the hash of the models                                                                                                                                                             |
-| `destructive`, `hasChanges`, `hasErrors`, `refused` | Flags over all entries                                                                                                                                                                                        |
-| `entries[]`                                           | One object per table or view with every field of `SyncEntry` (column, type and foreign-key changes, `pkChange`, `skipped`, `dependsOn`, `dropGroup`, `refused`), plus `kind` (`"table"` or `"view"`), `destructive`, `hasChanges`, `hasErrors` and `pending` |
+| Key                                                 | Meaning                                                                                                                                                                                                                                                      |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `status`, `schemaHash`                              | The status of the plan and the hash of the models                                                                                                                                                                                                            |
+| `destructive`, `hasChanges`, `hasErrors`, `refused` | Flags over all entries                                                                                                                                                                                                                                       |
+| `entries[]`                                         | One object per table or view with every field of `SyncEntry` (column, type and foreign-key changes, `pkChange`, `skipped`, `dependsOn`, `dropGroup`, `refused`), plus `kind` (`"table"` or `"view"`), `destructive`, `hasChanges`, `hasErrors` and `pending` |
 
 ## Output Format
 
@@ -261,11 +261,11 @@ An external view that failed its check is the exception. When it is the only fai
 
 ### Exit Codes
 
-| Code | Meaning                                                                                                                                                                                      |
-| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Code | Meaning                                                                                                                                                                                                    |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `0`  | The sync completed (with work skipped by `--safe` too), the schema was up to date, `--dry-run` or `--format` showed a plan without errors, you answered no to the question, or there are no models to sync |
-| `1`  | Errors in the models or in the plan, a refused or failed run, no answer on stdin, no `db` config, an adapter that cannot be loaded, a failed connection; with `--check`: changes are needed     |
-| `2`  | Only with `--check`: destructive changes are needed                                                                                                                                          |
+| `1`  | Errors in the models or in the plan, a refused or failed run, no answer on stdin, no `db` config, an adapter that cannot be loaded, a failed connection; with `--check`: changes are needed                |
+| `2`  | Only with `--check`: destructive changes are needed                                                                                                                                                        |
 
 `asc` exposes `--help` and `--version` from the underlying `@atscript/typescript` CLI; both exit with `0`.
 
