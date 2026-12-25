@@ -926,6 +926,11 @@ export function classifyQueryPath(
   if (source.hostComputed?.has(path)) {
     return { kind: "host" };
   }
+  // (a document adapter lists the fields inside it as leaves)
+  const encryptedParent = findAncestorInSet(path, source.encryptedFields);
+  if (encryptedParent !== undefined) {
+    return { kind: "encryptedDescendant", parent: encryptedParent };
+  }
   if (source.leaves.has(path)) {
     return { kind: "leaf" };
   }
@@ -935,10 +940,6 @@ export function classifyQueryPath(
   const jsonParent = findAncestorInSet(path, source.jsonParents);
   if (jsonParent !== undefined) {
     return { kind: "jsonDescendant", parent: jsonParent };
-  }
-  const encryptedParent = findAncestorInSet(path, source.encryptedFields);
-  if (encryptedParent !== undefined) {
-    return { kind: "encryptedDescendant", parent: encryptedParent };
   }
   return { kind: "unknown" };
 }

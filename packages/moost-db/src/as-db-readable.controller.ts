@@ -721,9 +721,12 @@ export class AsDbReadableController<
   private _collectInvertibleFields(): string[] {
     const out: string[] = [];
     const nav = FieldCapabilityIndex.navPathsOf(this.readable);
+    const encrypted = new Set<string>();
     for (const fd of this.readable.fieldDescriptors) {
       if (fd.ignored) continue;
       if (selfOrAncestor(fd.path, nav) !== undefined) continue;
+      if (selfOrAncestor(fd.path, encrypted) !== undefined) continue;
+      if (fd.encrypted) encrypted.add(fd.path);
       out.push(fd.path);
     }
     return out;
@@ -3200,19 +3203,19 @@ export class AsDbReadableController<
   /**
    * The own fields of `readable` a read takes one by one, once per readable:
    * its columns, or on a document adapter the leaves outside arrays (an array
-   * counts as one).
+   * counts as one, an encrypted object too).
    */
   private _columnsOf(readable: AtscriptDbReadable<any>): ReadonlySet<string> {
     let columns = this._targetColumns.get(readable);
     if (!columns) {
       const nav = FieldCapabilityIndex.navPathsOf(readable);
-      const arrays = new Set<string>();
+      const whole = new Set<string>();
       const parents = new Set<string>();
       const paths: string[] = [];
-      for (const { path, ignored, designType } of readable.fieldDescriptors) {
+      for (const { path, ignored, designType, encrypted } of readable.fieldDescriptors) {
         if (ignored || selfOrAncestor(path, nav) !== undefined) continue;
-        if (selfOrAncestor(path, arrays) !== undefined) continue;
-        if (designType === "array") arrays.add(path);
+        if (selfOrAncestor(path, whole) !== undefined) continue;
+        if (designType === "array" || encrypted) whole.add(path);
         paths.push(path);
         for (let at = path.indexOf("."); at >= 0; at = path.indexOf(".", at + 1)) {
           parents.add(path.slice(0, at));

@@ -374,6 +374,27 @@ describe("guardPaths — relational adapter", () => {
 });
 
 describe("guardPaths — nested-object adapter", () => {
+  it("an object stored whole is no sort key, and a part of an encrypted one no $select", async () => {
+    const { table } = nestedTable();
+    for (const controls of [{ $sort: { contact: 1 } }, { $sort: { wrap: -1 } }]) {
+      await expect(table.findMany({ controls } as never)).rejects.toMatchObject({
+        errors: [{ code: "FIELD_NESTED_OBJECT" }],
+      });
+    }
+    const part = { controls: { $select: ["id", "credentials.user"] } };
+    await expect(table.findMany(part as never)).rejects.toMatchObject({
+      errors: [
+        {
+          code: "FIELD_ENCRYPTED",
+          message: expect.stringContaining('select "credentials" instead'),
+        },
+      ],
+    });
+    // (left out, it takes the whole object along: a controller leaves out sealed fields so)
+    await table.findMany({ controls: { $select: { "credentials.pwd": 0 } } } as never);
+    await table.findMany({ controls: { $select: ["id", "credentials"] } } as never);
+  });
+
   it("JSON descendants and array-of-object descendants are physical: filter / $sort / $select pass", async () => {
     const { table, adapter } = nestedTable();
     await table.findMany(
@@ -417,8 +438,6 @@ describe("guardPaths — nested-object adapter", () => {
     );
     const n = await rejection(table.findMany(q({ nope: 1 })));
     expect(n.errors[0]!.message).toBe('Unknown field "nope"');
-    // Encrypted descendants stay descriptors here → selectable (decrypted on read).
-    await table.findMany(q({}, { $select: ["credentials.user"] }));
   });
 });
 
