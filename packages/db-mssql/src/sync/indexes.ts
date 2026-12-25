@@ -1,11 +1,12 @@
 /**
- * Index sync's DDL for one plain or unique index (`MssqlAdapter._syncIndexes`):
- * a new index, or a drifted one replaced in place.
+ * The DDL of one managed plain or unique index: a new one, or a drifted one
+ * replaced in place (`MssqlAdapter._syncIndexes`); also an index a column
+ * change lifted (`restoreDependants`).
  */
 import { fkKey } from "@atscript/db";
 import type { TDbIndex } from "@atscript/db";
 
-import { createIndexSql, indexFilterDefinition } from "../ddl";
+import { createIndexSql, filteredMembers } from "../ddl";
 import { errorNumber } from "../driver/driver-error";
 import { readReferencingForeignKeys } from "./catalog";
 import { dropConstraintSql } from "./column-ddl";
@@ -40,7 +41,7 @@ export async function putIndex(
       return;
     }
     await ctx.transaction(async () => {
-      if (indexFilterDefinition(index, table.unfiltered) !== "") {
+      if (filteredMembers(index, table.unfiltered).length > 0) {
         await dropForeignKeysOn(ctx, table, index);
       }
       await run(ctx, `${sql} WITH (DROP_EXISTING = ON)`);

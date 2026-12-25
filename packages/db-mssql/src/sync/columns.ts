@@ -15,6 +15,7 @@ import {
   fkName,
   isIncrement,
   isNullableField,
+  isPlainOrUnique,
 } from "../ddl";
 import { MAX_TEXT_TYPE, mssqlCollateClause } from "../type-mapper";
 import { readColumns, readColumnsByName, readForeignKeys, readManagedIndexesOver } from "./catalog";
@@ -180,7 +181,7 @@ export async function structuralColumns(
     .map((a) => a.col.name);
   names.push(...diff.renamed.filter((r) => r.field.derived).map((r) => r.oldName));
   for (const index of table.readable.indexes.values()) {
-    if (index.type !== "plain" && index.type !== "unique") continue;
+    if (!isPlainOrUnique(index)) continue;
     for (const { name } of index.fields) {
       const field = modelField(table, name);
       const col = named.get(name);
@@ -226,7 +227,7 @@ export async function syncColumns(
     const derivedAdds: string[] = [];
     for (const field of [...diff.added, ...renames.readds]) {
       if (field.derived) {
-        derivedAdds.push(derivedColumnSql(field, table.typeMapper(field), table.dialect));
+        derivedAdds.push(derivedColumnSql(field, table));
       } else {
         await run(ctx, addColumnSql(table, field));
       }

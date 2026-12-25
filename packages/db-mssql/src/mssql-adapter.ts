@@ -81,6 +81,7 @@ import {
   indexFilterDefinition,
   indexPart,
   isIncrement,
+  isPlainOrUnique,
 } from "./ddl";
 import { decimalReads, pickColumns, restoreDecimals, textReads } from "./decimal-read";
 import { ddlDialect, mssqlDialect, qi, quoteTableName } from "./dialect";
@@ -440,7 +441,7 @@ export class MssqlAdapter extends BaseDbAdapter {
     if (this._indexMembersMemo?.src !== src) {
       const names = new Set<string>();
       for (const index of src.values()) {
-        if (index.type !== "plain" && index.type !== "unique") continue;
+        if (!isPlainOrUnique(index)) continue;
         for (const f of index.fields) names.add(f.name);
       }
       this._indexMembersMemo = { src, names };
@@ -1287,14 +1288,9 @@ export class MssqlAdapter extends BaseDbAdapter {
     const ctx = this._syncContext();
     const { quoted, unfiltered } = ctx.table!;
     const exec = this._exec();
-    // the diff drops a drifted index, then creates it: the drop waits for
-    // the create, which replaces the index
-    const kept = new Set(
-      [...this._table.indexes.values()]
-        .filter((index) => index.type === "plain" || index.type === "unique")
-        .map((index) => index.key),
-    );
-    const replacing = new Set<string>();
+    // an index the model keeps is never dropped: created while one of its
+    // name is live (it drifted), it replaces that one in one statement
+    const live = new Set<string>();
     let failure: unknown;
     const failed = (error: unknown): [] => {
       failure ??= error;
@@ -1302,20 +1298,23 @@ export class MssqlAdapter extends BaseDbAdapter {
     };
     const changes = await this.syncIndexesWithDiff({
       dryRun,
-      skipIndex: (index) => (index.type === "plain" || index.type === "unique" ? undefined : null),
-      listExisting: async () =>
-        groupIndexRows(
+      skipIndex: (index) => (isPlainOrUnique(index) ? undefined : null),
+      listExisting: async () => {
+        const indexes = groupIndexRows(
           await exec.all<{ name: string; col: string; desc: boolean; filter: string | null }>(
             LIST_INDEXES_SQL,
             [quoted],
           ),
-        ),
+        );
+        for (const { name } of indexes) live.add(name);
+        return indexes;
+      },
       renderDesiredDefinition: (index) => indexFilterDefinition(index, unfiltered),
       renderDesiredColumn: (_index, f) => indexPart(f.name, f.sort === "desc"),
-      createIndex: (index, name) => putIndex(ctx, index, name, replacing.delete(name)),
+      createIndex: (index, name) => putIndex(ctx, index, name, live.has(name)),
       dropIndex: async (name) => {
-        if (kept.has(name)) replacing.add(name);
-        else await run(ctx, dropIndexSql(quoted, name));
+        if (isPlainOrUnique(this._table.indexes.get(name))) return; // (see `live`)
+        await run(ctx, dropIndexSql(quoted, name));
       },
     }).catch(failed);
     // (also when an index failed: a column whose last index went is widened)

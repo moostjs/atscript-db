@@ -1,9 +1,9 @@
 import { fkColumns } from "@atscript/db";
 import type { TDbFieldMeta, TDbForeignKey, TDbIndex } from "@atscript/db";
 import { defaultValueToSqlLiteral, foreignKeySql } from "@atscript/db-sql-tools";
-import type { SqlDialect } from "@atscript/db-sql-tools";
 
 import { NOW_MS_SQL, UUID_SQL, mssqlStringLiteral, qi } from "./dialect";
+import type { TMssqlSyncTable } from "./sync/context";
 import { derivedColumnSql } from "./sync/derived";
 import { mssqlCollateClause } from "./type-mapper";
 
@@ -76,14 +76,13 @@ export function columnDefaultSql(field: TDbFieldMeta): string | undefined {
 
 // ── CREATE TABLE ────────────────────────────────────────────────────────────
 
-/** What {@link buildCreateTable} needs besides the fields. */
-export interface TMssqlCreateTableContext {
+/**
+ * What {@link buildCreateTable} needs besides the fields: the column types
+ * and the dialect of the derived columns, as a sync's table has them.
+ */
+export interface TMssqlCreateTableContext extends Pick<TMssqlSyncTable, "typeMapper" | "dialect"> {
   /** The table's name, without its schema (constraint names are built from it). */
   name: string;
-  /** The column type of a field (the adapter's `typeMapper`). */
-  typeMapper(field: TDbFieldMeta): string;
-  /** The dialect derived columns are created with (`ddlDialect`). */
-  dialect: SqlDialect;
   /** The physical IDENTITY column and its first value. */
   identity?: { column: string; start: number };
   /** Tables whose foreign keys are left out (members of a foreign-key cycle). */
@@ -111,7 +110,7 @@ export function buildCreateTable(
   for (const field of fields) {
     if (field.ignored) continue;
     if (field.derived) {
-      defs.push(derivedColumnSql(field, ctx.typeMapper(field), ctx.dialect));
+      defs.push(derivedColumnSql(field, ctx));
       continue;
     }
     defs.push(columnDefinition(field, ctx));
@@ -223,13 +222,18 @@ export function groupIndexRows(
   return [...byName.values()];
 }
 
+/** A plain or unique index: what {@link createIndexSql} builds (the full-text index has its own sync). */
+export function isPlainOrUnique(index: TDbIndex | undefined): index is TDbIndex {
+  return index?.type === "plain" || index?.type === "unique";
+}
+
 /**
  * The members of a unique index its filter names: those that may be empty,
  * except the `unfiltered` ones (a derived column: a filtered index cannot
  * name a computed column; a foreign key's target: a foreign key cannot use
  * a filtered index). A plain index has no filter.
  */
-function filteredMembers(index: TDbIndex, unfiltered: ReadonlySet<string>): string[] {
+export function filteredMembers(index: TDbIndex, unfiltered: ReadonlySet<string>): string[] {
   if (index.type !== "unique") return [];
   return index.fields.filter((f) => f.optional && !unfiltered.has(f.name)).map((f) => f.name);
 }

@@ -27,6 +27,10 @@ const derived = (type: "string" | "number" | "boolean", path: string[]): TDbFiel
     type: { type: { tags: new Set() }, metadata: new Map() },
   }) as unknown as TDbFieldMeta;
 
+/** `derivedColumnSql` of `field` in a table that maps it to `sqlType`, read lax. */
+const columnSql = (field: TDbFieldMeta, sqlType: string): string =>
+  derivedColumnSql(field, { typeMapper: () => sqlType, dialect: mssqlDialect });
+
 describe("derived columns", () => {
   it("reads a JSON leaf laxly, typed by the leaf", () => {
     expect(mssqlJsonExtract(`"doc"`, ["a", "b"], "string")).toBe(`JSON_VALUE("doc", N'$."a"."b"')`);
@@ -69,21 +73,21 @@ describe("derived columns", () => {
   });
 
   it("is a persisted computed column of exactly the mapped type", () => {
-    expect(derivedColumnSql(derived("string", ["c", "id"]), "NVARCHAR(4000)", mssqlDialect)).toBe(
+    expect(columnSql(derived("string", ["c", "id"]), "NVARCHAR(4000)")).toBe(
       `"d" AS (TRY_CAST(JSON_VALUE("doc", N'$."c"."id"') AS NVARCHAR(4000))) PERSISTED`,
     );
-    expect(derivedColumnSql(derived("number", ["n"]), "INT", mssqlDialect)).toBe(
+    expect(columnSql(derived("number", ["n"]), "INT")).toBe(
       `"d" AS (TRY_CAST(TRY_CAST(JSON_VALUE("doc", N'$."n"') AS FLOAT) AS INT)) PERSISTED`,
     );
-    expect(derivedColumnSql(derived("boolean", ["v"]), "BIT", mssqlDialect)).toBe(
+    expect(columnSql(derived("boolean", ["v"]), "BIT")).toBe(
       `"d" AS (TRY_CAST(CASE JSON_VALUE("doc", N'$."v"') WHEN 'true' THEN CAST(1 AS BIT) WHEN 'false' THEN CAST(0 AS BIT) END AS BIT)) PERSISTED`,
     );
   });
 
   it("quotes path keys in the literal", () => {
-    expect(
-      derivedColumnSql(derived("string", ["it's", "a b"]), "NVARCHAR(4000)", mssqlDialect),
-    ).toContain(`JSON_VALUE("doc", N'$."it''s"."a b"')`);
+    expect(columnSql(derived("string", ["it's", "a b"]), "NVARCHAR(4000)")).toContain(
+      `JSON_VALUE("doc", N'$."it''s"."a b"')`,
+    );
   });
 
   it("renders the computed columns in CREATE TABLE, with no NULL / NOT NULL or default", async () => {

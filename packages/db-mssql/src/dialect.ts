@@ -91,10 +91,12 @@ export function mssqlJsonExtract(
       : [quotedCol, jsonDollarPath(path, mssqlStringLiteral)];
   const leaf = `JSON_VALUE(${src}, ${at})`;
   const json = `JSON_QUERY(${src}, ${at} WITH ARRAY WRAPPER)`;
+  /** `value`, typed: only where the leaf's JSON text passes `test`. */
+  const ofType = (test: string, value: string) =>
+    typed ? `CASE WHEN ${test} THEN ${value} END` : value;
   switch (type) {
     case "number": {
-      const value = `TRY_CAST(${leaf} AS FLOAT)`;
-      return typed ? `CASE WHEN SUBSTRING(${json}, 2, 1) LIKE N'[-0-9]' THEN ${value} END` : value;
+      return ofType(`SUBSTRING(${json}, 2, 1) LIKE N'[-0-9]'`, `TRY_CAST(${leaf} AS FLOAT)`);
     }
     case "boolean": {
       return typed
@@ -102,7 +104,7 @@ export function mssqlJsonExtract(
         : `CASE ${leaf} WHEN 'true' THEN CAST(1 AS BIT) WHEN 'false' THEN CAST(0 AS BIT) END`;
     }
     default: {
-      return typed ? `CASE WHEN LEFT(${json}, 2) = N'["' THEN ${leaf} END` : leaf;
+      return ofType(`LEFT(${json}, 2) = N'["'`, leaf);
     }
   }
 }

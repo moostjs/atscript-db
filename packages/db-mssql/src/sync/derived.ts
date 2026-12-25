@@ -1,16 +1,17 @@
 import type { TDbFieldMeta } from "@atscript/db";
 import { derivedColumnExpr } from "@atscript/db-sql-tools";
-import type { SqlDialect } from "@atscript/db-sql-tools";
 
 import { qi } from "../dialect";
 import { mssqlCollateClause } from "../type-mapper";
+import type { TMssqlSyncTable } from "./context";
 
 /**
  * The persisted computed column of a `@db.column.derived` field:
- * `"c" AS (TRY_CAST(<JSON leaf> AS <sqlType>)[ COLLATE c]) PERSISTED`.
+ * `"c" AS (TRY_CAST(<JSON leaf> AS <sqlType>)[ COLLATE c]) PERSISTED`, its
+ * `sqlType` the table's `typeMapper` gives.
  *
- * - The leaf is `dialect`'s `jsonExtract` (`JSON_VALUE` and a conversion,
- *   typed or lax: `ddlDialect`, rule 23).
+ * - The leaf is the table's `dialect`'s `jsonExtract` (`JSON_VALUE` and a
+ *   conversion, typed or lax: `ddlDialect`, rule 23).
  * - `TRY_CAST` gives the column exactly the type the model maps the field to,
  *   which introspection then reads back; a value that does not fit reads
  *   NULL, a text leaf longer than a declared length is cut (without one the
@@ -23,10 +24,10 @@ import { mssqlCollateClause } from "../type-mapper";
  */
 export function derivedColumnSql(
   field: TDbFieldMeta,
-  sqlType: string,
-  dialect: SqlDialect,
+  table: Pick<TMssqlSyncTable, "typeMapper" | "dialect">,
 ): string {
-  const expr = derivedColumnExpr(dialect, field);
+  const sqlType = table.typeMapper(field);
+  const expr = derivedColumnExpr(table.dialect, field);
   const collate = mssqlCollateClause(field, sqlType);
   return `${qi(field.physicalName)} AS (TRY_CAST(${expr} AS ${sqlType})${collate}) PERSISTED`;
 }

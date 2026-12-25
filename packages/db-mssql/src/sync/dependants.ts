@@ -10,7 +10,7 @@
 import { fkColumns, fkKey, isColumnTypeChanged } from "@atscript/db";
 import type { TDbForeignKey } from "@atscript/db";
 
-import { createIndexSql, dropIndexSql, foreignKeyDefinition, primaryKeyDefinition } from "../ddl";
+import { dropIndexSql, foreignKeyDefinition, isPlainOrUnique, primaryKeyDefinition } from "../ddl";
 import { qi } from "../dialect";
 import { columnCollation, isTextType, sameCollation } from "../type-mapper";
 import {
@@ -24,7 +24,7 @@ import { addSql, alterColumnSql, dropColumnsSql, dropConstraintSql } from "./col
 import { boundTable, modelField, run } from "./context";
 import type { TMssqlSyncContext } from "./context";
 import { derivedColumnSql } from "./derived";
-import { fitKeyLengths } from "./key-length";
+import { putIndex } from "./indexes";
 
 /**
  * What a lift drops: `alter` — everything of the adapter's; `rename` — the
@@ -241,7 +241,7 @@ export async function restoreInbound(
  * model has it, else from the live definition — in this order: the defaults
  * as they were (not those of `replacedDefaults`: the caller sets the
  * model's), the primary key, the computed columns, the managed indexes the
- * model still declares (a rule-3 member narrowed first, `fitKeyLengths`),
+ * model still declares (as index sync creates them: `putIndex`),
  * the own foreign keys the model still declares, and the inbound foreign
  * keys that fit (the others are left dropped with a warning: the
  * referencing table's own sync re-adds them once its column follows).
@@ -269,7 +269,7 @@ export async function restoreDependants(
   // 3. computed columns
   const computed = lifted.computed.flatMap((c) => {
     const field = modelField(table, c.col);
-    if (field?.derived) return [derivedColumnSql(field, table.typeMapper(field), table.dialect)];
+    if (field?.derived) return [derivedColumnSql(field, table)];
     return field || !alter ? [] : [`${qi(c.col)} AS ${c.def}${c.persisted ? " PERSISTED" : ""}`];
   });
   if (computed.length > 0) await run(ctx, addSql(q, ...computed));
@@ -277,10 +277,7 @@ export async function restoreDependants(
   // 4. managed indexes the model still declares
   for (const name of lifted.indexes) {
     const index = table.readable.indexes.get(name);
-    if (index && (index.type === "plain" || index.type === "unique")) {
-      await fitKeyLengths(ctx, index);
-      await run(ctx, createIndexSql(q, index, name, table.unfiltered));
-    }
+    if (isPlainOrUnique(index)) await putIndex(ctx, index, name, false);
   }
 
   // 5. own foreign keys the model still declares
