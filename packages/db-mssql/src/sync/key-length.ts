@@ -7,7 +7,10 @@
  * 255 / MAX as the model's type, so adding or dropping an index is index work
  * only (no type change, nothing destructive). Narrowing refuses a longer
  * value (2628) instead of cutting it. A column of the table's full-text
- * index releases it first (SQL Server refuses the type change, 7614).
+ * index releases it first (SQL Server refuses the type change, 7614) —
+ * never inside a transaction (574): an index restored inside the column
+ * transaction narrows a member `syncColumns` released it for beforehand
+ * (`structuralColumns`).
  */
 import type { TDbFieldMeta, TDbIndex } from "@atscript/db";
 

@@ -1,5 +1,6 @@
 import type { AtscriptDbReadable, TDbFieldMeta, TGenericLogger } from "@atscript/db";
 
+import type { TLiveFullText } from "../fulltext/plan";
 import type { TMssqlExecutor } from "../types";
 
 /** What the schema-sync steps need of `MssqlAdapter` (built by its `_syncContext()`). */
@@ -16,11 +17,11 @@ export interface TMssqlSyncContext {
   /** `"s"."name"`: in `schema`, else in the bound table's schema, else unqualified (the login's default schema). */
   qualify(name: string, schema?: string): string;
   /**
-   * A structural step dropped the table's full-text index of `definition`
+   * A structural step dropped the table's full-text index `index`
    * (`releaseFullText`): index sync re-creates it and reports a change only
-   * against that definition.
+   * against its definition; a failed step re-creates it as it was.
    */
-  releasedFullText(definition: string): void;
+  releasedFullText(index: TLiveFullText): void;
 }
 
 /** The bound table of a {@link TMssqlSyncContext}. */

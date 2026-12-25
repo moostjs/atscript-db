@@ -16,7 +16,7 @@ import {
   isIncrement,
   isNullableField,
 } from "../ddl";
-import { mssqlCollateClause } from "../type-mapper";
+import { MAX_TEXT_TYPE, mssqlCollateClause } from "../type-mapper";
 import { readColumns, readColumnsByName, readForeignKeys, readManagedIndexesOver } from "./catalog";
 import type { TLiveColumn } from "./catalog";
 import {
@@ -30,7 +30,7 @@ import {
   rebuildColumnSql,
   renameColumnSql,
 } from "./column-ddl";
-import { boundTable, run } from "./context";
+import { boundTable, modelField, run } from "./context";
 import type { TMssqlSyncContext, TMssqlSyncTable } from "./context";
 import { conversionGuardSql, isLossyConversion } from "./conversion";
 import { derivedColumnSql } from "./derived";
@@ -150,6 +150,44 @@ function plannedAlters(
     });
   }
   return alters;
+}
+
+/**
+ * The live columns `syncColumns(diff)` changes in a way SQL Server refuses
+ * while the table's full-text index covers them (7614), under their names
+ * before the sync. Read before its transaction, outside which the index is
+ * released (`releaseFullText`; inside one it cannot be: 574):
+ * - the columns it retypes ({@link plannedAlters}: a type, length or
+ *   collation change, an IDENTITY removed — a default that moves no
+ *   rule-3 key length is none);
+ * - a derived column renamed (dropped and added again);
+ * - a rule-3 member of a model index still `NVARCHAR(MAX)`: restoring the
+ *   index after a lift narrows it (`fitKeyLengths`), as index sync would.
+ */
+export async function structuralColumns(
+  ctx: TMssqlSyncContext,
+  diff: TColumnDiff,
+): Promise<string[]> {
+  const table = boundTable(ctx);
+  const live = await readColumnsByName(ctx.exec(), table.quoted);
+  // under the names they have once renamed, as `syncColumns` reads them
+  const renamed = new Map(
+    diff.renamed.filter((r) => !r.field.derived).map((r) => [r.oldName, r.field.physicalName]),
+  );
+  const named = new Map([...live].map(([name, col]) => [renamed.get(name) ?? name, col]));
+  const names = [...plannedAlters(table, diff, named).values()]
+    .filter((a) => a.retype)
+    .map((a) => a.col.name);
+  names.push(...diff.renamed.filter((r) => r.field.derived).map((r) => r.oldName));
+  for (const index of table.readable.indexes.values()) {
+    if (index.type !== "plain" && index.type !== "unique") continue;
+    for (const { name } of index.fields) {
+      const field = modelField(table, name);
+      const col = named.get(name);
+      if (field && isRule3Text(field) && col?.type === MAX_TEXT_TYPE) names.push(col.name);
+    }
+  }
+  return names;
 }
 
 /**

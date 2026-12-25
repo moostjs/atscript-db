@@ -42,6 +42,7 @@ import type {
   TReferencingForeignKey,
   TSearchIndexInfo,
   TSyncColumnResult,
+  TSyncIndexesOptions,
   TTransactionOptions,
   TValueFormatterPair,
   TViewCapability,
@@ -93,7 +94,7 @@ import {
   stopwords,
 } from "./fulltext/languages";
 import { canHaveFullText, desiredFullText } from "./fulltext/plan";
-import type { TFullTextPlan } from "./fulltext/plan";
+import type { TFullTextPlan, TLiveFullText } from "./fulltext/plan";
 import {
   RANK_COLUMNS,
   fullTextError,
@@ -101,7 +102,8 @@ import {
   fullTextSearch,
 } from "./fulltext/search";
 import type { TFullTextSearch } from "./fulltext/search";
-import { releaseFullText, syncFullText, waitForFullText } from "./fulltext/sync";
+import { releaseFullText, restoreFullText, syncFullText, waitForFullText } from "./fulltext/sync";
+import type { TReleaseColumns } from "./fulltext/sync";
 import { defaultFill, planInsertMany, planInsertOne, sortByIdentity, without } from "./insert";
 import type { TMssqlInsertStatement, TMssqlInsertTarget } from "./insert";
 import { geoPointFormatter } from "./point-value";
@@ -110,7 +112,7 @@ import * as columns from "./sync/columns";
 import { run } from "./sync/context";
 import type { TMssqlSyncContext } from "./sync/context";
 import * as foreignKeys from "./sync/foreign-keys";
-import { fitKeyLengths, isRule3Text, widenKeyLengths } from "./sync/key-length";
+import { fitKeyLengths, widenKeyLengths } from "./sync/key-length";
 import * as objects from "./sync/objects";
 import { rebuildPrimaryKey } from "./sync/primary-key";
 import { recreateTable } from "./sync/recreate";
@@ -667,8 +669,8 @@ export class MssqlAdapter extends BaseDbAdapter {
   /** The table's fulltext groups and the default one, per index map. */
   private _fulltextMemo?: { src: Map<string, TDbIndex>; all: TDbIndex[]; def?: TDbIndex };
   private _searchIndexesMemo?: { src: Map<string, TDbIndex>; list: TSearchIndexInfo[] };
-  /** The definition of the full-text index a structural step dropped in this sync run (`releaseFullText`). */
-  private _released?: string;
+  /** The full-text index a structural step dropped in this sync run (`releaseFullText`), till index sync or a failed step takes it. */
+  private _released?: TLiveFullText;
 
   private _fulltextIndexes(): NonNullable<MssqlAdapter["_fulltextMemo"]> {
     const src = this._table.indexes;
@@ -747,11 +749,12 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   /**
    * Resolves once SQL Server's full-text index of this table has taken in
-   * every committed change: no pending change, no population running.
-   * Resolves at once for a table without one. Writes and searches never wait
-   * by themselves (rule 16): this is for tests and imports. Call it outside
-   * a transaction — the table's uncommitted changes count as pending until
-   * the transaction ends.
+   * every change: no pending change, no population running. Resolves at
+   * once for a table without one. Writes and searches never wait by
+   * themselves (rule 16): this is for tests and imports. It waits for every
+   * session's changes, uncommitted ones too — call it outside a
+   * transaction; another session's open transaction, or steady writes
+   * elsewhere, keep it waiting till the timeout.
    *
    * @throws after `timeoutMs` (default 60 000), naming the pending count
    */
@@ -833,28 +836,51 @@ export class MssqlAdapter extends BaseDbAdapter {
     });
   }
 
-  /** The definition of the full-text index a structural step released since the last call, if any. */
-  private _takeReleased(): string | undefined {
+  /** The full-text index a structural step released since the last call, if any. */
+  private _takeReleased(): TLiveFullText | undefined {
     const released = this._released;
     this._released = undefined;
     return released;
   }
 
   /**
-   * The columns of `diff` whose change SQL Server refuses while the
-   * full-text index covers them (`releaseFullText`): type and collation
-   * changes, a default that moves a rule-3 key length or removes an
-   * IDENTITY, a derived column renamed (dropped and added again).
+   * Re-creates `released`, the full-text index a structural step of this
+   * run released, when a step after it failed (`restoreFullText`): schema
+   * sync runs no index sync after a failed column step, and searches need
+   * the index. A failure here is only warned: the step's own error is the
+   * one to report.
    */
-  private _structuralColumns(diff: TColumnDiff): string[] {
-    return [
-      ...diff.typeChanged.map((c) => c.field.physicalName),
-      ...(diff.collationChanged ?? []).map((c) => c.field.physicalName),
-      ...diff.defaultChanged
-        .filter((c) => c.oldDefault === "fn:increment" || isRule3Text(c.field))
-        .map((c) => c.field.physicalName),
-      ...diff.renamed.filter((r) => r.field.derived).map((r) => r.oldName),
-    ];
+  private async _restoreReleased(
+    ctx: TMssqlSyncContext,
+    released: TLiveFullText | undefined,
+  ): Promise<void> {
+    if (!released) return;
+    await restoreFullText(ctx, released).catch((error: unknown) => {
+      this.logger.warn(
+        `[atscript/db-mssql] table "${this._table.tableName}": its full-text index, released for a step that failed, could not be re-created (the next schema sync creates it): ${(error as Error).message}`,
+      );
+    });
+  }
+
+  /**
+   * Runs the structural `step` with the table's full-text index released
+   * first, when it covers one of `columns` (outside the step's transaction:
+   * SQL Server refuses the step while it exists, and its release inside
+   * one). When the step fails, the index released in this run is re-created
+   * before the error is rethrown.
+   */
+  private async _releasing<T>(
+    ctx: TMssqlSyncContext,
+    columns: TReleaseColumns,
+    step: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      await releaseFullText(ctx, columns);
+      return await step();
+    } catch (error) {
+      await this._restoreReleased(ctx, this._takeReleased());
+      throw error;
+    }
   }
 
   // ── Inserts ─────────────────────────────────────────────────────────────
@@ -1163,7 +1189,10 @@ export class MssqlAdapter extends BaseDbAdapter {
    * comes last (`fulltext/sync.ts`), reported as `atscript__fulltext`: a
    * key-length ALTER may have released it.
    */
-  protected override async _syncIndexes(dryRun: boolean): Promise<TIndexChange[]> {
+  protected override async _syncIndexes(
+    dryRun: boolean,
+    opts?: TSyncIndexesOptions,
+  ): Promise<TIndexChange[]> {
     const ctx = this._syncContext();
     const { quoted, unfiltered } = ctx.table!;
     const exec = this._exec();
@@ -1192,11 +1221,17 @@ export class MssqlAdapter extends BaseDbAdapter {
     }).catch(failed);
     // (also when an index failed: a column whose last index went is widened)
     if (!dryRun) await widenKeyLengths(ctx).catch(failed);
+    // taken whatever follows: a release never outlives its run
+    const released = dryRun ? undefined : this._takeReleased();
     const fullText = await this._fullTextPlan()
       .then((desired) =>
-        syncFullText(ctx, { dryRun, released: dryRun ? undefined : this._takeReleased(), desired }),
+        syncFullText(ctx, { dryRun, released, desired, keyPending: opts?.keepPrimaryKey }),
       )
-      .catch(failed);
+      .catch(async (error: unknown) => {
+        // the index released above is back as it was, rather than none
+        await this._restoreReleased(ctx, released);
+        return failed(error);
+      });
     if (failure !== undefined) throw failure;
     return [...changes, ...fullText];
   }
@@ -1240,9 +1275,9 @@ export class MssqlAdapter extends BaseDbAdapter {
       log: (sql) => this._log(sql),
       logger: this.logger,
       qualify: (name, inSchema = schema) => (inSchema ? `${qi(inSchema)}.${qi(name)}` : qi(name)),
-      releasedFullText: (definition) => {
+      releasedFullText: (index) => {
         // the first release of the run: the index the table had
-        this._released ??= definition;
+        this._released ??= index;
       },
       table: table && {
         name: table.tableName,
@@ -1281,21 +1316,21 @@ export class MssqlAdapter extends BaseDbAdapter {
   async syncColumns(diff: TColumnDiff): Promise<TSyncColumnResult> {
     this._assertIncrements();
     const ctx = this._syncContext();
-    // SQL Server refuses these while the full-text index covers them (outside the transaction)
-    await releaseFullText(ctx, this._structuralColumns(diff));
-    return columns.syncColumns(ctx, diff);
+    return this._releasing(
+      ctx,
+      () => columns.structuralColumns(ctx, diff),
+      () => columns.syncColumns(ctx, diff),
+    );
   }
 
   async dropColumns(names: string[]): Promise<void> {
     const ctx = this._syncContext();
-    await releaseFullText(ctx, names);
-    await columns.dropColumns(ctx, names);
+    await this._releasing(ctx, names, () => columns.dropColumns(ctx, names));
   }
 
   async dropIndexesForColumns(names: string[]): Promise<void> {
     const ctx = this._syncContext();
-    await releaseFullText(ctx, names);
-    await columns.dropIndexesForColumns(ctx, names);
+    await this._releasing(ctx, names, () => columns.dropIndexesForColumns(ctx, names));
   }
 
   /**
@@ -1318,8 +1353,7 @@ export class MssqlAdapter extends BaseDbAdapter {
   /** The full-text index is released first: its key index is the primary key's. */
   async rebuildPrimaryKey(change: TPrimaryKeyChange): Promise<void> {
     const ctx = this._syncContext();
-    await releaseFullText(ctx, "key");
-    await rebuildPrimaryKey(ctx, change);
+    await this._releasing(ctx, "key", () => rebuildPrimaryKey(ctx, change));
   }
 
   async countKeyViolations(cols: readonly string[], tableName?: string): Promise<number> {

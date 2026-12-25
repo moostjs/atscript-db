@@ -3,6 +3,7 @@ import { computeColumnDiff } from "@atscript/db/sync";
 import type { TColumnDiff } from "@atscript/db";
 
 import { LIVE_FULLTEXT_SQL } from "../fulltext/plan";
+import { structuralColumns } from "../sync/columns";
 import { bindTable, prepareFixtures } from "./test-utils";
 import { catalogAnswer, ddlOf } from "./sync-catalog";
 import type { TMockCatalog } from "./sync-catalog";
@@ -137,6 +138,23 @@ describe("syncColumns", () => {
         `foreign key "FK_ss_children_parentCode" of "dbo.ss_children" is left dropped`,
       ),
     );
+  });
+
+  it("what a full-text index would refuse: the columns it retypes, by their live names; a default alone is none", async () => {
+    const catalog = v1Catalog();
+    Object.assign(
+      catalog.columns!['"ss_parents"']!.find((c) => c.name === "old")!,
+      { len: 50 },
+    );
+    const { adapter, diff } = await setup(ss.SsParentV2, catalog);
+    expect(diff.typeChanged.map((t) => t.field.physicalName)).toEqual(["code", "score", "fresh"]);
+    expect(diff.defaultChanged.map((t) => t.field.physicalName)).toEqual(["label"]);
+    // `label` stays NVARCHAR(255) (its default alone changes); `fresh` is still `old` live
+    expect(await structuralColumns(adapter["_syncContext"](), diff)).toEqual([
+      "code",
+      "score",
+      "old",
+    ]);
   });
 
   it("re-adds an inbound foreign key whose column already matches", async () => {

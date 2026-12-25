@@ -100,26 +100,34 @@ export function desiredFullText(input: {
   };
 }
 
+/** The columns and stop list of a full-text index: what creates it (`createFullTextSql`). */
+export interface TFullTextShape {
+  columns: ReadonlyArray<{ name: string; lcid: number }>;
+  /** As `STOPLIST =` takes it: `SYSTEM`, `OFF` or a quoted stop-list name. */
+  stoplist: string;
+}
+
 /**
  * What sync compares (`body:1033,title:1033|SYSTEM`; the columns sorted by
  * name); the catalog and key are not part of it.
  */
-export function fullTextDefinition(plan: {
-  columns: ReadonlyArray<{ name: string; lcid: number }>;
-  stoplist: string;
-}): string {
-  return `${plan.columns.map((c) => `${c.name}:${c.lcid}`).join(",")}|${plan.stoplist}`;
+export function fullTextDefinition(plan: TFullTextShape): string {
+  return `${byName([...plan.columns])
+    .map((c) => `${c.name}:${c.lcid}`)
+    .join(",")}|${plan.stoplist}`;
 }
 
 /**
  * The table's live full-text index: one row per column, with the catalog,
- * the stop list, the column's language and the key index's column.
+ * the stop list (its id, and the name of a custom one), the column's
+ * language and the key index's column.
  */
 export const LIVE_FULLTEXT_SQL =
-  `SELECT cat.name AS "catalog", fi.stoplist_id AS "stoplist", c.name AS "col", ` +
-  `fic.language_id AS "lang", kc.name AS "key" ` +
+  `SELECT cat.name AS "catalog", fi.stoplist_id AS "stoplist", sl.name AS "stoplistName", ` +
+  `c.name AS "col", fic.language_id AS "lang", kc.name AS "key" ` +
   `FROM sys.fulltext_indexes fi ` +
   `JOIN sys.fulltext_catalogs cat ON cat.fulltext_catalog_id = fi.fulltext_catalog_id ` +
+  `LEFT JOIN sys.fulltext_stoplists sl ON sl.stoplist_id = fi.stoplist_id ` +
   `LEFT JOIN sys.fulltext_index_columns fic ON fic.object_id = fi.object_id ` +
   `LEFT JOIN sys.columns c ON c.object_id = fic.object_id AND c.column_id = fic.column_id ` +
   `LEFT JOIN sys.index_columns kic ON kic.object_id = fi.object_id ` +
@@ -131,6 +139,8 @@ export const LIVE_FULLTEXT_SQL =
 export interface TLiveFullTextRow {
   catalog: string;
   stoplist: number | null;
+  /** A custom stop list's name. */
+  stoplistName?: string | null;
   col: string | null;
   lang: number | null;
   key: string | null;
@@ -139,11 +149,14 @@ export interface TLiveFullTextRow {
 /** The table's live full-text index. */
 export interface TLiveFullText {
   catalog: string;
-  /** As {@link fullTextDefinition} renders it; a custom stop list reads `stoplist:<id>`. */
+  /** As {@link fullTextDefinition} renders it; a custom stop list reads as its quoted name. */
   definition: string;
+  /** Its columns, sorted by name. */
   columns: string[];
   /** The key index's column. */
   key?: string;
+  /** Its columns with their LCIDs, and its stop list: what re-creates it as it is. */
+  shape: TFullTextShape;
 }
 
 /** The live index of {@link LIVE_FULLTEXT_SQL}'s rows (`stoplist_id` 0 → SYSTEM, NULL → OFF), `undefined` for none. */
@@ -158,12 +171,14 @@ export function liveFullText(rows: readonly TLiveFullTextRow[]): TLiveFullText |
       ? "OFF"
       : first.stoplist === 0
         ? "SYSTEM"
-        : `stoplist:${first.stoplist}`;
+        : qi(first.stoplistName ?? String(first.stoplist));
+  const shape = { columns, stoplist };
   return {
     catalog: first.catalog,
-    definition: fullTextDefinition({ columns, stoplist }),
+    definition: fullTextDefinition(shape),
     columns: columns.map((c) => c.name),
     key: first.key ?? undefined,
+    shape,
   };
 }
 
@@ -175,7 +190,7 @@ export const ENSURE_CATALOG_SQL =
 /** `CREATE FULLTEXT INDEX` of `plan` on `quotedTable`, keyed by the unique index `keyIndex` (the primary key's). */
 export function createFullTextSql(
   quotedTable: string,
-  plan: Pick<TFullTextPlan, "columns" | "stoplist">,
+  plan: TFullTextShape,
   keyIndex: string,
 ): string {
   const columns = plan.columns.map((c) => `${qi(c.name)} LANGUAGE ${c.lcid}`).join(", ");

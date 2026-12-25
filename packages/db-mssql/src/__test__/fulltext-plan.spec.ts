@@ -127,6 +127,7 @@ describe("desiredFullText", () => {
 const row = (col: string, stoplist: number | null, lang = 1033) => ({
   catalog: "atscript__fulltext",
   stoplist,
+  stoplistName: stoplist ? `list_${stoplist}` : null,
   col,
   lang,
   key: "id",
@@ -138,16 +139,36 @@ describe("definitions and DDL", () => {
     expect(fullTextDefinition(plan("FtNone")!)).toBe("body:0,title:0|OFF");
   });
 
-  it("liveFullText: stop list 0 is SYSTEM, NULL is OFF, another one is custom", () => {
+  it("liveFullText: stop list 0 is SYSTEM, NULL is OFF, another one is custom (by its name)", () => {
     expect(liveFullText([])).toBeUndefined();
     expect(liveFullText([row("title", 0), row("body", 0)])).toEqual({
       catalog: "atscript__fulltext",
       definition: "body:1033,title:1033|SYSTEM",
       columns: ["body", "title"],
       key: "id",
+      shape: {
+        columns: [
+          { name: "body", lcid: 1033 },
+          { name: "title", lcid: 1033 },
+        ],
+        stoplist: "SYSTEM",
+      },
     });
     expect(liveFullText([row("title", null, 0)])?.definition).toBe("title:0|OFF");
-    expect(liveFullText([row("title", 5)])?.definition).toBe("title:1033|stoplist:5");
+    const custom = liveFullText([row("title", 5)])!;
+    expect(custom.definition).toBe('title:1033|"list_5"');
+    // re-created as it is
+    expect(createFullTextSql('"t"', custom.shape, "PK_t")).toBe(
+      `CREATE FULLTEXT INDEX ON "t" ("title" LANGUAGE 1033) KEY INDEX "PK_t" ON "atscript__fulltext" WITH (CHANGE_TRACKING = AUTO, STOPLIST = "list_5")`,
+    );
+  });
+
+  it("fullTextDefinition sorts the columns by name", () => {
+    const columns = [
+      { name: "title", lcid: 1033 },
+      { name: "body", lcid: 1049 },
+    ];
+    expect(fullTextDefinition({ columns, stoplist: "SYSTEM" })).toBe("body:1049,title:1033|SYSTEM");
   });
 
   it("the statements", () => {

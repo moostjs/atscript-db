@@ -14,7 +14,14 @@ export interface TContainsOptions {
   /**
    * Lower-cased stop words of the index's language under `STOPLIST =
    * SYSTEM`: "all" leaves out a group made only of them (SQL Server would
-   * match no row at all).
+   * match no row at all). A word counts as stop words when each of its
+   * runs of letters and digits is one.
+   *
+   * Limit: SQL Server's word breaker keeps some such words whole, as words
+   * it indexes — in English `C#`, `C++`, `it's`, `I'm` (but not `F#`). "all"
+   * leaves them out too, so the search also returns rows without them. Its
+   * rules differ per word and language, and the one way to ask it
+   * (`sys.dm_fts_parser`) needs sysadmin.
    */
   stopwords?: ReadonlySet<string>;
 }
