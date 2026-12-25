@@ -1,10 +1,4 @@
-import {
-  ObjectId,
-  type Collection,
-  type CreateIndexesOptions,
-  type Db,
-  type Document,
-} from "mongodb";
+import { ObjectId, type Collection, type Db, type Document } from "mongodb";
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import {
   isAtscriptDbView,
@@ -810,7 +804,7 @@ export async function syncIndexesImpl(
       continue;
     }
     let label: string;
-    let indexOptions: CreateIndexesOptions;
+    let indexOptions: Parameters<Collection["createIndex"]>[1];
     const collation = indexCollation(host, value);
     switch (value.type) {
       case "plain": {

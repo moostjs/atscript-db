@@ -58,7 +58,7 @@ export interface PfDoc {
 
     title: string
 
-    @db.search.vector 256, "cosine"
+    @db.search.vector 3, "cosine"
     embedding: number[]
 
     @db.search.filter "embedding"
