@@ -46,6 +46,8 @@ live("[pg live] 'recreate' keeps the triggers, CHECKs and indexes added by hand"
   await driver.exec("ALTER TABLE ra_items DISABLE TRIGGER own_off");
   await driver.exec("ALTER TABLE ra_items ADD CONSTRAINT own_positive CHECK (id > 0)");
   await driver.exec("CREATE INDEX own_index ON ra_items (id) WHERE id > 5");
+  await driver.exec("ALTER TABLE ra_items ADD CONSTRAINT own_key UNIQUE (id, zip)");
+  await driver.exec("ALTER TABLE ra_items ADD CONSTRAINT own_zip_key UNIQUE (zip)");
 
   const { status, entries } = await sync("RaItemsGrown");
   expect([status, entries[0]!.errors, entries[0]!.recreated]).toEqual(["synced", [], true]);
@@ -53,11 +55,25 @@ live("[pg live] 'recreate' keeps the triggers, CHECKs and indexes added by hand"
   await expect(driver.run("DELETE FROM ra_items")).rejects.toThrow(/rows stay/);
   await expect(driver.run("UPDATE ra_items SET id = 0")).rejects.toThrow(/own_positive/);
   await driver.run("UPDATE ra_items SET id = 2");
-  expect(await names("SELECT indexname AS n FROM pg_indexes WHERE indexname LIKE 'own%'")).toEqual([
-    "own_index",
-  ]);
+  expect(
+    await names("SELECT indexname AS n FROM pg_indexes WHERE indexname LIKE 'own%' ORDER BY 1"),
+  ).toEqual(["own_index", "own_key", "own_zip_key"]);
   expect((await sync("RaItemsGrown")).status).toBe("up-to-date");
 });
+
+// WHY: a foreign key to an own UNIQUE constraint was restored before it, which failed the rebuild.
+live(
+  "[pg live] 'recreate' restores an own UNIQUE before the foreign key that uses it",
+  async () => {
+    await driver.exec("ALTER TABLE ra_items ADD COLUMN email text");
+    await driver.exec("ALTER TABLE ra_items ADD CONSTRAINT own_id UNIQUE (id)");
+    await driver.exec("CREATE TABLE mine (item int REFERENCES ra_items (id))");
+    await driver.exec("INSERT INTO mine VALUES (1)");
+    const { entries } = await sync("RaItemsGrown");
+    expect(entries[0]!.errors).toEqual([]);
+    await expect(driver.run("INSERT INTO mine VALUES (7)")).rejects.toThrow(/foreign key/);
+  },
+);
 
 live("[pg live] 'recreate' stops when one of them does not fit the new table", async () => {
   await driver.exec("ALTER TABLE ra_items ADD CONSTRAINT own_zip CHECK (zip ~ '^[0-9]+$')");

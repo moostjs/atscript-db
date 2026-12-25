@@ -1322,7 +1322,9 @@ export class SqliteAdapter extends BaseDbAdapter {
   }
 
   async syncColumns(diff: TColumnDiff): Promise<TSyncColumnResult> {
-    return this._stmt(() => {
+    // One transaction: a column whose rows cannot be filled is not added, or
+    // the next run would take it as done.
+    return this.withTransaction(async () => {
       const tableName = this.resolveTableName();
       const added: string[] = [];
       const renamed: string[] = [];
@@ -1432,7 +1434,9 @@ export class SqliteAdapter extends BaseDbAdapter {
 
             this._checkNumbers(
               tempName,
-              existing.filter((c) => c.type === "TEXT").map((c) => fieldsByName.get(c.name)),
+              existing
+                .filter((c) => c.type === "TEXT" || c.type === "REAL")
+                .map((c) => fieldsByName.get(c.name)),
             );
           }
 
@@ -1470,18 +1474,24 @@ export class SqliteAdapter extends BaseDbAdapter {
     });
   }
 
-  /** Fails when a number column of `fields` holds a text: SQLite keeps one that is no number. */
+  /**
+   * Fails when a number column of `fields` holds a text, or a whole-number one
+   * a fraction: SQLite keeps what does not fit the type.
+   */
   private _checkNumbers(table: string, fields: Array<TDbFieldMeta | undefined>): void {
     for (const field of fields) {
       if (!field || field.designType === "boolean") continue;
-      if (!["REAL", "INTEGER"].includes(this.typeMapper(field))) continue;
+      const type = this.typeMapper(field);
+      if (type !== "REAL" && type !== "INTEGER") continue;
       const name = field.physicalName;
+      const misfit = type === "REAL" ? "('text')" : "('text', 'real')";
       const bad = this.driver.get<{ v: unknown }>(
-        `SELECT "${esc(name)}" AS v FROM "${esc(table)}" WHERE typeof("${esc(name)}") = 'text' LIMIT 1`,
+        `SELECT "${esc(name)}" AS v FROM "${esc(table)}" WHERE typeof("${esc(name)}") IN ${misfit} LIMIT 1`,
       );
       if (bad) {
+        const kind = typeof bad.v === "string" ? "a number" : "a whole number";
         throw new Error(
-          `column "${name}" of "${this.resolveTableName()}" becomes a number, but holds ${JSON.stringify(bad.v)}`,
+          `column "${name}" of "${this.resolveTableName()}" becomes ${kind}, but holds ${JSON.stringify(bad.v)}`,
         );
       }
     }

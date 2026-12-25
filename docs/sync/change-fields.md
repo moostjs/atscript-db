@@ -91,7 +91,7 @@ Sync deletes the column of a field that is no longer in the model. Only a backup
 
 On a database that is in use, take three steps, each with its own deployment:
 
-1. **Make it optional**, `product?: string`, and sync.
+1. **Make it optional**, `product?: string`, and sync without `--safe`, which leaves this change out.
 2. **Stop using it**: remove it from the model, and sync with [`--safe`](./safe-mode). The column stays, new rows leave it empty.
 3. **Delete it**: sync without `--safe`, when you are sure that nobody needs the values.
 

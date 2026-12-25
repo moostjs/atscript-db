@@ -270,3 +270,14 @@ export interface SrPagesShort {
 
     tip: string
 }
+
+@db.table 'sr_items'
+@db.sync.method 'recreate'
+export interface SrWhole {
+    @meta.id
+    id: number
+
+    v: string
+
+    amount: long
+}

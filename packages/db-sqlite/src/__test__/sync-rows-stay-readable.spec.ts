@@ -235,3 +235,37 @@ it("a renamed full-text table can be written after a rebuild", async () => {
   const found = await table("SrPagesShort").search("red", { filter: {} });
   expect(found.map((r: any) => r.id)).toEqual([2]);
 });
+
+// WHY: the column stayed when filling it failed, and the next run took it as done: the old rows kept "".
+it("a new field whose rows cannot be filled is not added", async () => {
+  await sync("SrBase");
+  await table("SrBase").insertOne(base);
+  driver.exec(
+    "CREATE TRIGGER keep BEFORE UPDATE ON sr_items BEGIN SELECT RAISE(ABORT, 'rows stay'); END",
+  );
+  expect((await sync("SrStamped")).status).toBe("failed");
+  expect(await table("SrBase").findById(1)).toEqual(base);
+  expect(driver.all<any>('PRAGMA table_info("sr_items")').map((c) => c.name)).toEqual([
+    "id",
+    "v",
+    "amount",
+  ]);
+  driver.exec("DROP TRIGGER keep");
+  expect((await sync("SrStamped")).status).toBe("synced");
+  expect(await table("SrStamped").findById(1)).toMatchObject({ token: expect.stringMatching(/-/) });
+});
+
+// WHY: SQLite keeps 1.5 in an INTEGER column, so the `long` read back as "1.5".
+it("a number column takes a whole-number type only when every value is whole", async () => {
+  await sync("SrBase");
+  await table("SrBase").insertMany([base, { id: 2, v: "y", amount: 2 }]);
+  const failed = await sync("SrWhole");
+  expect(failed.status).toBe("failed");
+  expect(failed.entries.find((e) => e.name === "sr_items")!.errors.join()).toContain(
+    'column "amount" of "sr_items" becomes a whole number, but holds 1.5',
+  );
+  expect(await table("SrBase").findById(1)).toEqual(base);
+  await table("SrBase").updateOne({ id: 1, amount: 3 });
+  expect((await sync("SrWhole")).status).toBe("synced");
+  expect((await table("SrWhole").findMany({})).map((r: any) => r.amount)).toEqual(["3", "2"]);
+});

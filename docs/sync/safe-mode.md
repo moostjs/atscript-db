@@ -59,7 +59,7 @@ But **the column is still there when you insert**. If the field was required, ev
 NOT NULL constraint failed: orders.product
 ```
 
-So make a field optional and sync, before you remove it: [Remove a field](./change-fields#remove).
+So make a field optional before you remove it, and sync that step **without `--safe`**, which would leave it out: [Remove a field](./change-fields#remove).
 
 ## When the rest is done {#pending}
 

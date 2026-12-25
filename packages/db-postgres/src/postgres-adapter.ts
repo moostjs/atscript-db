@@ -424,6 +424,12 @@ async function releaseFailed(conn: TPgConnection, error: unknown): Promise<void>
   else await discardConnection(conn);
 }
 
+/** The message of a PostgreSQL error with its `detail`, which names the row or object. */
+function pgErrorText(error: unknown): string {
+  const { message, detail } = error as { message: string; detail?: unknown };
+  return typeof detail === "string" && detail.length > 0 ? `${message} — ${detail}` : message;
+}
+
 const PG_CONSTRAINT_LABELS: Record<string, string | undefined> = {
   p: "pkey",
   u: "key",
@@ -2189,7 +2195,22 @@ export class PostgresAdapter extends BaseDbAdapter {
       // (logged), never overwritten.
       await this._renameTempConstraints(conn, baseTempName);
 
-      // 5. Restore FK constraints from other tables under their captured names.
+      // 5. What somebody added by hand: the model's indexes are made again by
+      //    the index pass, nobody makes these. Before the foreign keys of other
+      //    tables, which may refer to an own UNIQUE constraint.
+      for (const { kind, name, sql } of own) {
+        try {
+          this._log(sql);
+          await conn.exec(sql);
+        } catch (error) {
+          throw new Error(
+            `The ${kind} "${name}" of "${tableName}" is not in the model and does not fit the new table: ${pgErrorText(error)}. Drop it, then sync again.`,
+            { cause: error },
+          );
+        }
+      }
+
+      // 6. Restore FK constraints from other tables under their captured names.
       //    One on a unique field needs its index, which the index pass builds
       //    only after this transaction: it is built here (and found there).
       const resolvedTable = this.resolveTableName();
@@ -2217,20 +2238,6 @@ export class PostgresAdapter extends BaseDbAdapter {
         await conn.exec(ddl);
       }
 
-      // 6. What somebody added by hand: the model's indexes are made again by
-      //    the index pass, nobody makes these.
-      for (const { kind, name, sql } of own) {
-        try {
-          this._log(sql);
-          await conn.exec(sql);
-        } catch (error) {
-          throw new Error(
-            `The ${kind} "${name}" of "${tableName}" is not in the model and does not fit the new table: ${(error as Error).message}. Drop it, then sync again.`,
-            { cause: error },
-          );
-        }
-      }
-
       await conn.exec("COMMIT");
       this._geoSchemaChanged();
 
@@ -2248,10 +2255,7 @@ export class PostgresAdapter extends BaseDbAdapter {
       // the offending row of a failed FK restore — in `detail`; carry it so
       // the schema-sync error entry names it (the same error is rethrown, so
       // `code` / `detail` stay readable on it).
-      const detail = (err as { detail?: unknown }).detail;
-      if (err instanceof Error && typeof detail === "string" && detail.length > 0) {
-        err.message = `${err.message} — ${detail}`;
-      }
+      if (err instanceof Error) err.message = pgErrorText(err);
       throw err;
     } finally {
       if (rollbackFailure) await releaseFailed(conn, rollbackFailure.error);
