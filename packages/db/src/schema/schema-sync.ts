@@ -27,7 +27,7 @@ import {
   viewSnapshotSources,
 } from "./schema-hash";
 import type { TTableSnapshot, TViewSnapshot } from "./schema-hash";
-import { computeColumnDiff, renameConflictMessage } from "./column-diff";
+import { computeColumnDiff, hasDefinitionChanges, renameConflictMessage } from "./column-diff";
 import {
   encryptedWithoutValue,
   objectsLosingColumns,
@@ -406,7 +406,7 @@ const SKIPPED_LABELS: Record<TSyncSkippedWork, string> = {
   recreate: "table recreate",
   "foreign-keys": "foreign-key change",
   "table-options": "table-option change",
-  "nullable-defaults": "nullable/default change",
+  "nullable-defaults": "nullable/default/collation change",
   "drop-columns": "column drop",
   derived: "derived-column rebuild",
   retype: "type change waiting for a removed table",
@@ -2560,8 +2560,7 @@ export class SchemaSync {
       diff.added.length > 0 ||
       diff.renamed.length > 0 ||
       diff.typeChanged.length > 0 ||
-      diff.nullableChanged.length > 0 ||
-      diff.defaultChanged.length > 0 ||
+      hasDefinitionChanges(diff) ||
       diff.removed.length > 0 ||
       init.derivedChanges.length > 0 ||
       diff.primaryKeyChanged !== undefined;

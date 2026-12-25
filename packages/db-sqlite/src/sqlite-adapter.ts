@@ -120,6 +120,7 @@ import {
   haversineDistanceExpr,
   isIntegerKeyType,
   similarityToVecMetric,
+  declaredCollations,
   sqliteCollateClause,
   sqliteDerivedClause,
   sqliteDialect,
@@ -1426,6 +1427,7 @@ export class SqliteAdapter extends BaseDbAdapter {
           }
 
           this._keepSequence(tableName, tempName);
+          this._checkUniqueIndexes(tableName, tempName);
 
           // 4. Drop old, rename new into place. The indexes and triggers somebody added by hand
           // go with the old table: the model's are made again by syncIndexes(), nobody makes these.
@@ -1455,6 +1457,35 @@ export class SqliteAdapter extends BaseDbAdapter {
         this.driver.exec("PRAGMA foreign_keys = ON");
       }
     });
+  }
+
+  /**
+   * Fails a rebuild whose rows (another type or collation) a unique index of the table no longer
+   * takes: found after it, the table would be left without that index.
+   */
+  private _checkUniqueIndexes(tableName: string, tempName: string): void {
+    const live = this.driver.all<{ name: string; unique: number; origin: string }>(
+      `PRAGMA index_list("${esc(tableName)}")`,
+    );
+    const columnsOf = (name: string) =>
+      this.driver
+        .all<{ name: string }>(`PRAGMA index_info("${esc(name)}")`)
+        .map((c) => `"${esc(c.name)}"`)
+        .join(", ");
+    const kept = new Set(
+      live.filter((i) => i.unique === 1 && i.origin === "c").map((i) => columnsOf(i.name)),
+    );
+    for (const index of this._table.indexes.values()) {
+      const columns = index.fields.map((f) => `"${esc(f.name)}"`).join(", ");
+      if (index.type !== "unique" || !kept.has(columns)) continue;
+      const probe = `"${esc(tempName)}__unique"`;
+      try {
+        this.driver.exec(`CREATE UNIQUE INDEX ${probe} ON "${esc(tempName)}" (${columns})`);
+        this.driver.exec(`DROP INDEX ${probe}`);
+      } catch (error) {
+        throw new Error((error as Error).message.replaceAll(tempName, tableName), { cause: error });
+      }
+    }
   }
 
   async dropTable(): Promise<void> {
@@ -1679,6 +1710,10 @@ export class SqliteAdapter extends BaseDbAdapter {
     return sqliteTypeFromDesignType(field.designType);
   }
 
+  override columnCollation(field: TDbFieldMeta): string {
+    return sqliteCollateClause(field).split(" ").at(-1) || "BINARY";
+  }
+
   /**
    * `PRAGMA table_xinfo` (not `table_info`): it lists
    * generated columns too (`hidden` 2 = VIRTUAL, 3 = STORED — `table_info`
@@ -1696,6 +1731,14 @@ export class SqliteAdapter extends BaseDbAdapter {
         hidden: number;
       }>(`PRAGMA table_xinfo("${esc(tableName)}")`);
       const fields = new Map(this._table?.fieldDescriptors.map((f) => [f.physicalName, f]));
+      const collations = [...fields.values()].some((f) => f.collate)
+        ? declaredCollations(
+            this.driver.get<{ sql: string | null }>(
+              "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+              [tableName],
+            )?.sql ?? "",
+          )
+        : undefined;
       return rows
         .filter((r) => r.hidden !== 1)
         .map((r) => {
@@ -1711,6 +1754,7 @@ export class SqliteAdapter extends BaseDbAdapter {
             notnull: r.notnull === 1,
             pk: r.pk > 0,
             dflt_value: invented ? undefined : dflt,
+            collation: collations && (collations.get(r.name) ?? "BINARY"),
           };
           if (r.hidden === 2 || r.hidden === 3) {
             column.generated = true;

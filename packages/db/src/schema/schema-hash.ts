@@ -41,9 +41,9 @@ export interface TFieldSnapshot {
    */
   derived?: Omit<TDerivedColumn, "sourcePath">;
   /**
-   * A non-binary `@db.column.collate` — changing it changes the snapshot hash
+   * `@db.column.collate` — changing it changes the snapshot hash
    * on every adapter (MongoDB builds the field's indexes with its collation).
-   * Absent for byte-wise fields, so a table without one hashes as before.
+   * Absent without the annotation, so a table without one hashes as before.
    */
   collate?: TDbCollation;
 }
@@ -221,7 +221,7 @@ function extractFieldSnapshots(
           type: f.derived.type,
         };
       }
-      if (f.collate && f.collate !== "binary") {
+      if (f.collate) {
         snap.collate = f.collate;
       }
       return snap;

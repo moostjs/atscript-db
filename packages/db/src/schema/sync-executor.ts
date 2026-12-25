@@ -29,7 +29,12 @@ import {
   isSkippedBySafeMode,
   quoteList,
 } from "./sync-entry";
-import { computeColumnDiff, renameConflictMessage, type TColumnDiffOptions } from "./column-diff";
+import {
+  computeColumnDiff,
+  hasDefinitionChanges,
+  renameConflictMessage,
+  type TColumnDiffOptions,
+} from "./column-diff";
 import { fkColumns, hasForeignKeyChanges, fkKey } from "./fk-diff";
 import type { TForeignKeyDiff } from "./fk-diff";
 import type { TTableSnapshot } from "./schema-hash";
@@ -759,6 +764,7 @@ export function columnDiffOptions(
     renames,
     nativeDefaultFns: adapter.nativeDefaultFns(),
     reportedDefault: adapter.reportedDefault?.bind(adapter),
+    columnCollation: adapter.columnCollation?.bind(adapter),
   };
 }
 
@@ -923,11 +929,7 @@ export function runRecreatesTable(facts: TTableFacts, safe = false): boolean {
   if (safe) {
     return false;
   }
-  if (
-    (diff.nullableChanged.length > 0 || diff.defaultChanged.length > 0) &&
-    !adapter.supportsColumnModify &&
-    !!adapter.getExistingColumns
-  ) {
+  if (hasDefinitionChanges(diff) && !adapter.supportsColumnModify && !!adapter.getExistingColumns) {
     return true;
   }
   return !!diff.primaryKeyChanged && !adapter.rebuildPrimaryKey;
@@ -975,6 +977,7 @@ export function rebuiltUnderViews(
   // Safe mode skips the derived rebuilds
   if (!safe) {
     for (const dc of diff?.derivedChanged ?? []) columns.add(dc.field.physicalName);
+    for (const cc of diff?.collationChanged ?? []) columns.add(cc.field.physicalName);
   }
   return columns.size > 0 ? columns : undefined;
 }
@@ -1132,11 +1135,7 @@ export function safeModeSkips(facts: TTableFacts): TSyncSkippedWork[] {
   } else if (strategy === "recreate") {
     return out;
   }
-  if (
-    diff &&
-    (diff.nullableChanged.length > 0 || diff.defaultChanged.length > 0) &&
-    needsDdlForNullableDefaults(adapter)
-  ) {
+  if (diff && hasDefinitionChanges(diff) && needsDdlForNullableDefaults(adapter)) {
     out.push("nullable-defaults");
   }
   if ((diff?.derivedChanged?.length ?? 0) > 0) {
@@ -1301,10 +1300,10 @@ export function mergeLiveForeignKeyChanges(
   return merged;
 }
 
-/** The plan-shaped nullable / default change summaries of a diff. */
+/** The plan-shaped nullable / default / collation change summaries of a diff. */
 export function describeNullableDefaults(
   diff: TColumnDiff,
-): Pick<TSyncEntryInit, "nullableChanges" | "defaultChanges"> {
+): Pick<TSyncEntryInit, "nullableChanges" | "defaultChanges" | "collationChanges"> {
   return {
     nullableChanges: diff.nullableChanged.map((nc) => ({
       column: nc.field.physicalName,
@@ -1314,6 +1313,11 @@ export function describeNullableDefaults(
       column: dc.field.physicalName,
       oldDefault: dc.oldDefault,
       newDefault: dc.newDefault,
+    })),
+    collationChanges: diff.collationChanged?.map(({ field, from, to }) => ({
+      column: field.physicalName,
+      from,
+      to,
     })),
   };
 }
@@ -1443,7 +1447,7 @@ async function applyColumnDiff(
   // For schema-less adapters (MongoDB), no DB action is needed — snapshot update handles it
   // Adapters with supportsColumnModify defer these to the single syncColumns call below
   // Skip in safe mode — recreation could drop columns that should be preserved
-  if (diff.nullableChanged.length > 0 || diff.defaultChanged.length > 0) {
+  if (hasDefinitionChanges(diff)) {
     if (!safe && !init.recreated && init.status !== "error") {
       if (adapter.supportsColumnModify && adapter.syncColumns) {
         needsSyncColumns = true;
@@ -1470,7 +1474,9 @@ async function applyColumnDiff(
         // snapshot — nothing is pending.
         Object.assign(init, describeNullableDefaults(diff));
         markSkipped(init, "nullable-defaults");
-        logger.warn?.(`[schema-sync] Nullable/default change on "${name}" — skipped (safe mode)`);
+        logger.warn?.(
+          `[schema-sync] Nullable/default/collation change on "${name}" — skipped (safe mode)`,
+        );
       }
       init.status = "alter";
     }

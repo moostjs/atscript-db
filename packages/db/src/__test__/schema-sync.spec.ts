@@ -4350,7 +4350,7 @@ describe("SchemaSync — safe mode keeps nullable/default DDL pending", () => {
     expect(entry.pending).toBe(true);
     expect(entry.print("result").join("\n")).toContain(skippedLine);
     expect(warned.join("\n")).toContain(
-      'Safe mode: "sp_notes" — nullable/default change skipped; the next run without safe',
+      'Safe mode: "sp_notes" — nullable/default/collation change skipped; the next run without safe',
     );
     // Pending: the V1 snapshot and hash stay
     expect(controlValueOf("schema_version")).not.toBe(result.schemaHash);

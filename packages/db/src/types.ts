@@ -1205,6 +1205,8 @@ export interface TExistingColumn {
   pk: boolean;
   /** Serialized default value (e.g., "'active'", "NULL"). */
   dflt_value?: string;
+  /** The live collation of a text column, as the adapter's `columnCollation()` names it. */
+  collation?: string;
   /**
    * `true` for a generated (computed) column — what a `@db.column.derived`
    * field is stored as on relational adapters. Adapters that introspect it
@@ -1247,6 +1249,8 @@ export interface TColumnDiff {
   typeChanged: Array<{ field: TDbFieldMeta; existingType: string }>;
   nullableChanged: Array<{ field: TDbFieldMeta; wasNullable: boolean }>;
   defaultChanged: Array<{ field: TDbFieldMeta; oldDefault?: string; newDefault?: string }>;
+  /** `@db.column.collate` fields whose column compares otherwise. Absent when there is none. */
+  collationChanged?: Array<{ field: TDbFieldMeta; from: string; to: string }>;
   conflicts: Array<{ field: TDbFieldMeta; oldName: string; conflictsWith: string }>;
   /**
    * Derived columns whose live column no longer matches the model and must

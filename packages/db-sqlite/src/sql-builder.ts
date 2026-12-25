@@ -44,6 +44,21 @@ export function sqliteDerivedClause(field: TDbFieldMeta): string {
   return ` GENERATED ALWAYS AS (${derivedColumnExpr(sqliteDialect, field)}) VIRTUAL${sqliteCollateClause(field)}`;
 }
 
+/** The `COLLATE` of each column a stored `CREATE TABLE` gives one: no PRAGMA tells it. */
+export function declaredCollations(createSql: string): Map<string, string> {
+  // Texts and nested parentheses out, so that a comma ends a column
+  let body = createSql.slice(createSql.indexOf("(") + 1).replace(/'(?:[^']|'')*'/g, "");
+  while (/\([^()]*\)/.test(body)) body = body.replace(/\([^()]*\)/g, "");
+  const out = new Map<string, string>();
+  for (const column of body.split(",")) {
+    const [, quoted, bare] = /^\s*(?:"((?:[^"]|"")+)"|(\w+))/.exec(column) ?? [];
+    const collation = /\sCOLLATE\s+"?(\w+)/i.exec(column)?.[1];
+    const name = quoted?.replaceAll('""', '"') ?? bare;
+    if (name && collation) out.set(name, collation.toUpperCase());
+  }
+  return out;
+}
+
 /**
  * The `COLLATE` clause of a `@db.column.collate` field (SQLite's built-in names) — `""` without
  * one, and for `unicode`: SQLite has no such collation, so the text sorts by code point.

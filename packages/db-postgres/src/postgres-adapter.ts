@@ -1733,6 +1733,10 @@ export class PostgresAdapter extends BaseDbAdapter {
     return this.getExistingColumnsForTable(this._table.tableName);
   }
 
+  override columnCollation(field: TDbFieldMeta): string | undefined {
+    return /COLLATE "([^"]+)"/.exec(pgCollateClause(field))?.[1];
+  }
+
   async getExistingColumnsForTable(tableName: string): Promise<TExistingColumn[]> {
     return this._readColumns(this._exec(), tableName);
   }
@@ -1752,12 +1756,13 @@ export class PostgresAdapter extends BaseDbAdapter {
       numeric_scale: number | null;
       is_nullable: string;
       column_default: string | null;
+      collation_name: string | null;
       is_identity: string;
       is_generated: string;
       formatted_type: string;
       is_pk: boolean;
     }>(
-      `SELECT c.column_name, c.data_type, c.udt_name, c.character_maximum_length, c.numeric_precision, c.numeric_scale, c.is_nullable, c.column_default, c.is_identity, c.is_generated,
+      `SELECT c.column_name, c.data_type, c.udt_name, c.character_maximum_length, c.numeric_precision, c.numeric_scale, c.is_nullable, c.column_default, c.collation_name, c.is_identity, c.is_generated,
               format_type(a.atttypid, a.atttypmod) AS formatted_type,
               EXISTS (
                 SELECT 1 FROM pg_index i
@@ -1796,6 +1801,8 @@ export class PostgresAdapter extends BaseDbAdapter {
         notnull,
         pk: r.is_pk,
         dflt_value: invented ? undefined : dflt,
+        // (NULL: the default collation of the database)
+        collation: r.collation_name === null ? "default" : r.collation_name,
       };
       if (r.is_generated === "ALWAYS") {
         column.generated = true;
@@ -1901,7 +1908,15 @@ export class PostgresAdapter extends BaseDbAdapter {
     for (const { field, existingType } of diff.typeChanged ?? []) {
       const sqlType = this.typeMapper(field);
       const col = qi(field.physicalName);
-      const ddl = `ALTER TABLE ${quoteTableName(tableName)} ALTER COLUMN ${col} TYPE ${sqlType} USING ${convertColumnExpr(col, field, sqlType, existingType)}`;
+      const ddl = `ALTER TABLE ${quoteTableName(tableName)} ALTER COLUMN ${col} TYPE ${sqlType}${pgCollateClause(field)} USING ${convertColumnExpr(col, field, sqlType, existingType)}`;
+      this._log(ddl);
+      await this._exec().exec(ddl);
+    }
+
+    // Collation changes (a type change above carried its own)
+    for (const { field } of diff.collationChanged ?? []) {
+      if (diff.typeChanged?.some((c) => c.field === field)) continue;
+      const ddl = `ALTER TABLE ${quoteTableName(tableName)} ALTER COLUMN ${qi(field.physicalName)} TYPE ${this.typeMapper(field)}${pgCollateClause(field)}`;
       this._log(ddl);
       await this._exec().exec(ddl);
     }

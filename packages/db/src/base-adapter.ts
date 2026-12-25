@@ -882,6 +882,13 @@ export abstract class BaseDbAdapter {
   reportedDefault?(desired: string, field: TDbFieldMeta): string;
 
   /**
+   * The collation this adapter gives the column of a `@db.column.collate` field, named as
+   * `getExistingColumns` reports the live one (`TExistingColumn.collation`). Schema sync compares
+   * the two. Optional — omit when the adapter's columns have no collation.
+   */
+  columnCollation?(field: TDbFieldMeta): string | undefined;
+
+  /**
    * Calendar-bucket units (`{ $bucket, $field }` in an aggregate `$select`)
    * this adapter can group by, over IANA time zones. Empty (the default) =
    * calendar buckets unsupported: the core rejects them with

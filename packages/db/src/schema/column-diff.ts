@@ -226,6 +226,8 @@ export interface TColumnDiffOptions {
   nativeDefaultFns?: ReadonlySet<TDbDefaultFn>;
   /** The adapter's `reportedDefault` hook: a live default equal to it is unchanged. */
   reportedDefault?: (desired: string, field: TDbFieldMeta) => string;
+  /** The adapter's `columnCollation` hook. */
+  columnCollation?: (field: TDbFieldMeta) => string | undefined;
 }
 
 /**
@@ -273,6 +275,7 @@ export function computeColumnDiff(
   const typeChanged: TColumnDiff["typeChanged"] = [];
   const nullableChanged: TColumnDiff["nullableChanged"] = [];
   const defaultChanged: TColumnDiff["defaultChanged"] = [];
+  const collationChanged: NonNullable<TColumnDiff["collationChanged"]> = [];
   const conflicts: TColumnDiff["conflicts"] = [];
 
   /**
@@ -341,6 +344,13 @@ export function computeColumnDiff(
         newDefault: desiredDefault,
       });
     }
+
+    // Live, never by snapshot; a field without the annotation keeps what its column has
+    const from = existingCol.collation;
+    const to = field.collate && from !== undefined ? opts?.columnCollation?.(field) : undefined;
+    if (from !== undefined && to !== undefined && from.toLowerCase() !== to.toLowerCase()) {
+      collationChanged.push({ field, from, to });
+    }
   };
 
   for (const field of desired) {
@@ -396,6 +406,9 @@ export function computeColumnDiff(
   if (derivedChanged.length > 0) {
     diff.derivedChanged = derivedChanged;
   }
+  if (collationChanged.length > 0) {
+    diff.collationChanged = collationChanged;
+  }
 
   // Primary-key field set — only meaningful when the table exists. Compared
   // as sorted sets (consistent with the schema hash, which stores
@@ -412,6 +425,15 @@ export function computeColumnDiff(
   }
 
   return diff;
+}
+
+/** Whether a column changes in what `MODIFY` or a rebuild re-declares: nullability, default, collation. */
+export function hasDefinitionChanges(diff: TColumnDiff): boolean {
+  return (
+    diff.nullableChanged.length > 0 ||
+    diff.defaultChanged.length > 0 ||
+    diff.collationChanged !== undefined
+  );
 }
 
 /** The error of a rename whose old and new columns both exist (`TColumnDiff.conflicts`). */

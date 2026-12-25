@@ -2359,11 +2359,12 @@ export class MysqlAdapter extends BaseDbAdapter {
       COLUMN_TYPE: string;
       IS_NULLABLE: string;
       COLUMN_DEFAULT: string | null;
+      COLLATION_NAME: string | null;
       SRS_ID: number | null;
       EXTRA: string | null;
       IS_PK: number | boolean | null;
     }>(
-      `SELECT c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE, c.COLUMN_DEFAULT, c.SRS_ID, c.EXTRA,
+      `SELECT c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE, c.COLUMN_DEFAULT, c.COLLATION_NAME, c.SRS_ID, c.EXTRA,
               (k.COLUMN_NAME IS NOT NULL) AS IS_PK
        FROM INFORMATION_SCHEMA.COLUMNS c
        LEFT JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE k
@@ -2385,6 +2386,7 @@ export class MysqlAdapter extends BaseDbAdapter {
         notnull: r.IS_NULLABLE === "NO",
         pk: Boolean(Number(r.IS_PK ?? 0)),
         dflt_value: normalizeMysqlDefault(r.COLUMN_DEFAULT, r.EXTRA),
+        collation: r.COLLATION_NAME ?? undefined,
       };
       // `VIRTUAL GENERATED` / `STORED GENERATED` (MySQL and MariaDB) — not
       // `DEFAULT_GENERATED`, which marks an expression default.
@@ -2393,6 +2395,16 @@ export class MysqlAdapter extends BaseDbAdapter {
       }
       return column;
     });
+  }
+
+  override columnCollation(field: TDbFieldMeta): string | undefined {
+    const { collateClause } = mysqlColumnCharsetClauses(
+      field,
+      this.typeMapper(field),
+      this._columnCtx("modify"),
+    );
+    // (the server reports the set `utf8` as `utf8mb3`)
+    return /COLLATE\s+`?(\w+)`?/i.exec(collateClause)?.[1]?.replace(/^utf8_/i, "utf8mb3_");
   }
 
   async syncColumns(diff: TColumnDiff): Promise<TSyncColumnResult> {
@@ -2540,6 +2552,11 @@ export class MysqlAdapter extends BaseDbAdapter {
           await conn.exec(backfill);
         }
         modified.set(field.physicalName, field);
+      }
+      for (const { field } of diff.collationChanged ?? []) {
+        if (rekeyed(field)) continue;
+        modified.set(field.physicalName, field);
+        retyped.push(field);
       }
       for (const { field } of diff.defaultChanged ?? []) {
         if (!rekeyed(field)) {
