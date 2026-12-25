@@ -642,8 +642,9 @@ export class PostgresAdapter extends BaseDbAdapter {
       // it back): the released connection must not see the caller's ROLLBACK.
       endedTx.add(conn);
       await releaseFailed(conn, error);
-      // A SERIALIZABLE / REPEATABLE READ conflict can fail the COMMIT itself
-      throw mapContention(error);
+      // A deferred constraint trigger, and a SERIALIZABLE / REPEATABLE READ
+      // conflict, can fail the COMMIT itself
+      throw mapRuleViolation(error) ?? mapContention(error);
     }
     conn.release();
   }

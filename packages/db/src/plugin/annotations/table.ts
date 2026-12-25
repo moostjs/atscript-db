@@ -8,6 +8,7 @@ import {
   effectiveAnnotations,
   getTypeFields,
   inheritedForeignRelations,
+  overriddenInherited,
 } from "../../shared/annotation-utils";
 import {
   APPEND_ONLY_DROP,
@@ -361,8 +362,10 @@ function appendOnlyProblems(
   if (owner.annotations?.some((a) => a.name === "db.sync.method" && a.args[0]?.text === "drop")) {
     out.push([1, APPEND_ONLY_DROP]);
   }
+  const overridden = overriddenInherited(owner, doc);
   for (const [field, prop] of getTypeFields(owner, doc) ?? []) {
-    for (const { name, args } of effectiveAnnotations(prop, doc)) {
+    const annotations = overridden.get(field)?.annotations ?? effectiveAnnotations(prop, doc);
+    for (const { name, args } of annotations) {
       const action = args[0]?.text;
       if (name === "db.rel.onDelete" || name === "db.rel.onUpdate") {
         if (action && WRITING_ACTIONS.has(action)) {

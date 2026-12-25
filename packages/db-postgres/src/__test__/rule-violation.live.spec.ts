@@ -67,4 +67,22 @@ describe.skipIf(!reachable)("[pg live] RULE_VIOLATION", () => {
     expect(error.errors).toEqual([{ path: "", message: "rows stay" }]);
     expect(await t.count({ filter: {} })).toBe(1);
   });
+
+  // WHY: a rule over several rows ("the entries add up to zero") is checked at COMMIT, and its
+  // refusal arrived as the driver's error.
+  it("a deferred constraint trigger that refuses at COMMIT", async () => {
+    await driver.exec(`CREATE FUNCTION at_most_two() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN IF (SELECT count(*) FROM ce_households) > 2 THEN RAISE EXCEPTION 'at most two'; END IF; RETURN NULL; END $$`);
+    await driver.exec(`CREATE CONSTRAINT TRIGGER two AFTER INSERT ON ce_households
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION at_most_two()`);
+    const error = await caught(
+      t.getAdapter().withTransaction(async () => {
+        await t.insertOne({ id: 4, name: "d" });
+        await t.insertOne({ id: 5, name: "e" });
+      }),
+    );
+    expect(error).toMatchObject({ code: "RULE_VIOLATION", message: "at most two" });
+    expect(await t.count({ filter: {} })).toBe(1);
+    await t.insertOne({ id: 6, name: "f" });
+  });
 });

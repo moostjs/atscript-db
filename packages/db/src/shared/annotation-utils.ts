@@ -143,6 +143,25 @@ function landBlock(block: SemanticAnnotateNode, doc: AtscriptDoc): TLanding | un
 }
 
 /**
+ * The fields `owner` inherits that an `annotate` block of its document writes:
+ * the {@link landBlock landed copy} by name, with the annotations the block
+ * gives it ({@link effectiveAnnotations} reads the base's field without them).
+ */
+export function overriddenInherited(
+  owner: SemanticNode,
+  doc: AtscriptDoc,
+): ReadonlyMap<string, SemanticPropNode> {
+  const out = new Map<string, SemanticPropNode>();
+  for (const node of doc.nodes) {
+    if (!isAnnotate(node) || !node.isMutating || doc.blockTarget(node)?.node !== owner) continue;
+    for (const [entry, copy] of landBlock(node, doc)?.fields ?? []) {
+      if (!declaredFields.has(copy)) out.set(entry.id!, copy);
+    }
+  }
+  return out;
+}
+
+/**
  * What `block` writes into ({@link landBlock}): the declared interface
  * (`decl`) and the interface its annotations go over (`base`), declared in
  * `doc` — `decl` itself, or the landed copy when the block's target is an

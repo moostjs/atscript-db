@@ -80,6 +80,33 @@ annotate Entry {
     expect(block.map(([, m]) => m).join()).toContain('Field "accountId"');
   });
 
+  // WHY: the check read the base's field, so the author's own 'restrict' did not count.
+  it("reads an inherited field as an annotate block of the table writes it", async () => {
+    const withBlock = (base: string, own: string) =>
+      diagnostics(`${ACCOUNT}
+export interface Base {
+    @meta.id
+    id: number
+    @db.rel.FK
+    @db.rel.onDelete '${base}'
+    accountId: Account.id
+}
+@db.table 'entries'
+@db.table.appendOnly
+export interface Entry extends Base {
+    amount: number
+}
+annotate Entry {
+    @db.rel.onDelete '${own}'
+    accountId
+}
+`);
+    expect(await withBlock("cascade", "restrict")).toEqual([]);
+    expect((await withBlock("restrict", "cascade")).map(([, m]) => m).join()).toContain(
+      'Field "accountId"',
+    );
+  });
+
   it("refuses @db.sync.method 'drop'", async () => {
     const found = await diagnostics(model(["@db.sync.method 'drop'"]));
     expect(found).toEqual([[1, expect.stringContaining("@db.sync.method 'drop'")]]);
