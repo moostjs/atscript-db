@@ -21,7 +21,7 @@ export { NOW_MS_SQL, UUID_SQL, mssqlStringLiteral, qi, quoteTableName } from "./
 const NO_ORDER = " ORDER BY (SELECT NULL)";
 
 /** The longest `$in` / `$nin` list bound as one parameter per value. */
-const IN_LIST_PARAMS = 200;
+export const IN_LIST_PARAMS = 200;
 
 /**
  * `$regex` on SQL Server. A pattern a LIKE can express runs as a LIKE on

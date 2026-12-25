@@ -25,6 +25,8 @@ import type {
   TDbDeleteResult,
   TDbFieldMeta,
   TDbIndex,
+  TDbInsertIgnoreOptions,
+  TDbInsertIgnoreSlot,
   TDbInsertManyResult,
   TDbInsertResult,
   TDbIsolationLevel,
@@ -82,8 +84,9 @@ import {
   isIncrement,
   unreferenceable,
 } from "./ddl";
-import { decimalReads, restoreDecimals, textReads } from "./decimal-read";
+import { decimalReads, pickColumns, restoreDecimals, textReads } from "./decimal-read";
 import { mssqlDialect, qi, quoteTableName } from "./dialect";
+import { withSavepoint } from "./driver/mssql-driver";
 import { mapWriteError, mssqlContention } from "./errors";
 import { buildWhere, decimalOperandPlaceholder, plainDecimal } from "./filter-builder";
 import {
@@ -104,8 +107,17 @@ import {
 import type { TFullTextSearch } from "./fulltext/search";
 import { releaseFullText, restoreFullText, syncFullText, waitForFullText } from "./fulltext/sync";
 import type { TReleaseColumns } from "./fulltext/sync";
-import { defaultFill, planInsertMany, planInsertOne, sortByIdentity, without } from "./insert";
+import {
+  defaultFill,
+  insertRuns,
+  planInsertMany,
+  planInsertOne,
+  sortByIdentity,
+  without,
+} from "./insert";
 import type { TMssqlInsertStatement, TMssqlInsertTarget } from "./insert";
+import { ignoreGroup, keyRowsSql } from "./insert-ignore";
+import type { TIgnoreContext } from "./insert-ignore";
 import { geoPointFormatter } from "./point-value";
 import { assertReadLock } from "./read-lock";
 import * as columns from "./sync/columns";
@@ -900,6 +912,87 @@ export class MssqlAdapter extends BaseDbAdapter {
     const run = () => this._runInserts(data, statements);
     const insertedIds = statements.length === 1 ? await run() : await this.withTransaction(run);
     return { insertedCount: insertedIds.length, insertedIds };
+  }
+
+  override supportsInsertIgnore(): boolean {
+    return true;
+  }
+
+  /**
+   * Conflict-ignoring insert (`insert-ignore.ts`, MySQL's algorithm). Per
+   * chunk and identity run: standalone, one optimistic INSERT, and only on a
+   * duplicate key one SELECT of the stored keys and one INSERT of the
+   * survivors; inside a caller's transaction the SELECT first and only the
+   * missing rows, in primary-key order, since a failed duplicate INSERT keeps
+   * an exclusive lock on the stored row until the transaction ends.
+   * `lockConflicts` locks the stored rows found by primary key
+   * (`WITH (XLOCK, ROWLOCK)`).
+   * One row outside a transaction is one statement; anything else runs in one
+   * transaction.
+   */
+  override async insertManyIgnore(
+    data: Array<Record<string, unknown>>,
+    opts?: TDbInsertIgnoreOptions,
+  ): Promise<TDbInsertIgnoreSlot[]> {
+    if (data.length === 0) return [];
+    const inTx = this._transaction() !== undefined;
+    const mode = {
+      precheck: opts?.inCallerTransaction ?? inTx,
+      lock: opts?.lockConflicts === true,
+    };
+    const runs = insertRuns(data, this._identity?.column);
+    const ctx = this._ignoreContext();
+    if (data.length === 1 && !inTx) return ignoreGroup(runs[0]!, mode, ctx);
+    return this.withTransaction(async () => {
+      const slots: TDbInsertIgnoreSlot[] = Array.from({ length: data.length }, () => null);
+      for (const run of runs) {
+        const groupSlots = await ignoreGroup(run, mode, ctx);
+        groupSlots.forEach((slot, k) => (slots[run.at[k]!] = slot));
+      }
+      return slots;
+    });
+  }
+
+  /** What `ignoreGroup` needs of this table: its key sets and the statements it runs. */
+  private _ignoreContext(): TIgnoreContext {
+    /** The rows of `filters` (`keyRowsSql`), `columns` read, decimals exact. */
+    const keyRows = async (
+      filters: readonly FilterExpr[],
+      columns: readonly string[],
+      lock = false,
+    ) => {
+      const reads = textReads(pickColumns(this._exact.columns, columns));
+      const wheres = filters.map((filter) => this._where(filter));
+      const { sql, params } = keyRowsSql(
+        this.resolveTableName(),
+        wheres,
+        columns,
+        reads?.extra,
+        lock,
+      );
+      this._log(sql, params);
+      return restoreDecimals(await this._mapped(() => this._exec().all(sql, params)), reads);
+    };
+    return {
+      keySets: this._table.uniqueKeySets.filter((set) => set.length > 0),
+      exact: this._table.getMetadata().exactFields,
+      pkCols: this._pkCols,
+      runner: {
+        insert: async (group) => {
+          const statements = planInsertMany(group.rows, this._insertTarget());
+          const run = () => this._runInserts(group.rows, statements);
+          const tx = this._transaction();
+          // several statements (rows without columns): all of them or none
+          const ids =
+            statements.length > 1 && tx
+              ? await withSavepoint(tx, "atscript_ignore", run)
+              : await run();
+          return ids.map((insertedId) => ({ insertedId }));
+        },
+        findStored: (filters, columns) => keyRows(filters, columns),
+        lockStored: async (filter, columns) => void (await keyRows([filter], columns, true)),
+      },
+    };
   }
 
   /** Runs `statements` in order; the inserted id of each of `rows`. */

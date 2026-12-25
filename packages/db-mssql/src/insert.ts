@@ -131,17 +131,40 @@ export function planInsertMany(
   rows: readonly Record<string, unknown>[],
   target: TMssqlInsertTarget,
 ): TMssqlInsertStatement[] {
-  const statements: TMssqlInsertStatement[] = [];
+  return insertRuns(rows, target.identity).flatMap((run) =>
+    planRun(run.rows, run.at, run.generated, target),
+  );
+}
+
+/** Rows of a multi-row insert that one statement can take (see {@link insertRuns}). */
+export interface TInsertRun {
+  rows: Record<string, unknown>[];
+  /** Their positions in the input. */
+  at: number[];
+  /** Whether they leave the identity to the server. */
+  generated: boolean;
+}
+
+/**
+ * The runs of a multi-row insert, in input order: chunks of at most 2,098
+ * parameters and 1,000 rows, each cut into consecutive runs of rows that
+ * leave the identity to the server or give it ({@link planInsertMany}).
+ */
+export function insertRuns(
+  rows: readonly Record<string, unknown>[],
+  identity: string | undefined,
+): TInsertRun[] {
+  const runs: TInsertRun[] = [];
   const { batches } = chunkInsertRows(rows, MSSQL_MAX_PARAMS, MAX_VALUES_ROWS);
   let offset = 0;
   for (const batch of batches) {
-    for (const run of identityRuns(batch, target.identity)) {
+    for (const run of identityRuns(batch, identity)) {
       const at = run.rows.map((_, i) => offset + run.start + i);
-      statements.push(...planRun(run.rows, at, run.generated, target));
+      runs.push({ rows: run.rows, at, generated: run.generated });
     }
     offset += batch.length;
   }
-  return statements;
+  return runs;
 }
 
 /** Consecutive runs of `rows` that all generate the identity, or all give it. */
