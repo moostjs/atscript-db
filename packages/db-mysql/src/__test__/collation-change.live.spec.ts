@@ -51,3 +51,44 @@ it.skipIf(!reachable)("[mysql live] sync applies a changed collation in place", 
     await dropMysqlDatabase(DB);
   }
 });
+
+// WHY: MySQL wants one collation at both ends of a foreign key. Only the referenced key was changed,
+// so the sync failed at every start.
+it.skipIf(!reachable)(
+  "[mysql live] a changed collation of a referenced key takes its foreign keys along",
+  async () => {
+    await prepareFixtures();
+    const fx = (await import("./fixtures/collation-change.as")) as any;
+    const driver = new Mysql2Driver(await recreateMysqlDatabase(DB));
+    const space = () => new DbSpace(() => new MysqlAdapter(driver));
+    const table = (type: string) => space().getTable(fx[type]) as any;
+    const sync = (version: string, opts = {}) =>
+      new SchemaSync(space()).run(
+        ["CcCat", "CcProduct", "CcUser", "CcLog"].map((t) => fx[t + version]),
+        { onError: "silent", ...opts },
+      );
+    const errors = (r: any) => [r.status, ...r.entries.flatMap((e: any) => e.errors)];
+    try {
+      await sync("Plain");
+      await table("CcCatPlain").insertMany([{ code: "Ab" }, { code: "cd" }]);
+      await table("CcProductPlain").insertOne({ id: 1 });
+      await table("CcUserPlain").insertOne({ id: 1, email: "A@x" });
+      await table("CcLogPlain").insertOne({ id: 1, mail: "A@x" });
+      for (const version of ["Binary", "Nocase", "Binary"]) {
+        expect(errors(await sync(version))).toEqual(["synced"]);
+        const again = await sync(version, { force: true });
+        expect(errors(again)).toEqual(["synced"]);
+        expect(again.entries.map((e) => e.status)).toEqual(Array(4).fill("in-sync"));
+      }
+      // The foreign keys are there, and the default and NOT NULL of the column
+      await table("CcProductBinary").insertOne({ id: 2 });
+      expect((await table("CcProductBinary").findById(2)).catCode).toBe("Ab");
+      await expect(table("CcProductBinary").insertOne({ id: 3, catCode: "ab" })).rejects.toThrow();
+      await table("CcUserBinary").deleteOne(1);
+      expect(await table("CcLogBinary").count()).toBe(0);
+    } finally {
+      await driver.close();
+      await dropMysqlDatabase(DB);
+    }
+  },
+);

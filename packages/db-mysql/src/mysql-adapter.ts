@@ -2595,7 +2595,8 @@ export class MysqlAdapter extends BaseDbAdapter {
       conn,
       fields.map((f) => f.physicalName),
     );
-    const lifted = found.length > 0 && (await this._liftable(conn, found, fields)) ? found : [];
+    const followers = found.length > 0 ? await this._liftable(conn, found, fields) : undefined;
+    const lifted = followers ? found : [];
     const dropped: TLiveForeignKey[] = [];
     let failure: Error | undefined;
     try {
@@ -2609,6 +2610,10 @@ export class MysqlAdapter extends BaseDbAdapter {
         );
       }
       await fn();
+      for (const ddl of followers ?? []) {
+        this._log(ddl);
+        await conn.exec(ddl);
+      }
     } catch (error) {
       failure = error as Error;
     }
@@ -2715,12 +2720,15 @@ export class MysqlAdapter extends BaseDbAdapter {
    * same type. Otherwise nothing is lifted (and MySQL refuses the change, as
    * it did before foreign keys were lifted) — a dropped constraint must
    * never be lost to a column outside this run.
+   *
+   * A string column at the other end whose collation alone differs follows: the result is the
+   * statements that give it the new one (`undefined`: not liftable).
    */
   private async _liftable(
     conn: TMysqlConnection,
     fks: readonly TLiveForeignKey[],
     fields: readonly TDbFieldMeta[],
-  ): Promise<boolean> {
+  ): Promise<string[] | undefined> {
     const changed = new Map(fields.map((f) => [f.physicalName, f]));
     const columns = new Set(changed.keys());
     // The two ends of every touched column pair
@@ -2748,16 +2756,25 @@ export class MysqlAdapter extends BaseDbAdapter {
             COLUMN_NAME: string;
             COLUMN_TYPE: string;
             COLLATION_NAME: string | null;
+            IS_NULLABLE: string;
+            COLUMN_DEFAULT: string | null;
+            EXTRA: string | null;
+            FKS: number | string;
           }>(
-            `SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, COLLATION_NAME
-             FROM INFORMATION_SCHEMA.COLUMNS
+            `SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, COLLATION_NAME,
+                    IS_NULLABLE, COLUMN_DEFAULT, EXTRA,
+                    (SELECT COUNT(*) FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE k
+                      WHERE k.REFERENCED_TABLE_NAME IS NOT NULL
+                        AND ((k.TABLE_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME AND k.COLUMN_NAME = c.COLUMN_NAME)
+                          OR (k.REFERENCED_TABLE_SCHEMA = c.TABLE_SCHEMA AND k.REFERENCED_TABLE_NAME = c.TABLE_NAME AND k.REFERENCED_COLUMN_NAME = c.COLUMN_NAME))) AS FKS
+             FROM INFORMATION_SCHEMA.COLUMNS c
              WHERE ${live.map(() => "(TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?)").join(" OR ")}`,
             live.flatMap((end) => [end.schema, end.table, end.column]),
           );
     const liveOf = new Map(
       liveRows.map((r) => [
         columnKey({ schema: r.TABLE_SCHEMA, table: r.TABLE_NAME, column: r.COLUMN_NAME }),
-        { type: r.COLUMN_TYPE, collation: r.COLLATION_NAME ?? undefined },
+        { type: r.COLUMN_TYPE, collation: r.COLLATION_NAME ?? undefined, row: r },
       ]),
     );
     // A collation matters only for a string column of this table's
@@ -2774,17 +2791,41 @@ export class MysqlAdapter extends BaseDbAdapter {
       const field = changed.get(end.column)!;
       return { type: this.typeMapper(field), collation: collations.get(field.physicalName) };
     };
+    const followers = new Map<string, string>();
     for (const [child, parent] of pairs) {
       const a = typeOf(child);
       const b = typeOf(parent);
       if (!a || !b || fkTypeKey(a) !== fkTypeKey(b)) {
+        // The constraint must be the only one on the column that follows
+        const [end, collation] = child.ours ? [parent, a?.collation] : [child, b?.collation];
+        const row = liveOf.get(columnKey(end))?.row;
+        if (
+          !end.ours &&
+          row &&
+          collation &&
+          Number(row.FKS) === 1 &&
+          a &&
+          b &&
+          fkTypeKey({ ...a, collation }) === fkTypeKey({ ...b, collation })
+        ) {
+          const literal = /DEFAULT_GENERATED/i.test(row.EXTRA ?? "")
+            ? `(${row.COLUMN_DEFAULT})`
+            : `'${(row.COLUMN_DEFAULT ?? "").replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
+          followers.set(
+            columnKey(end),
+            `ALTER TABLE ${qi(end.schema)}.${qi(end.table)} MODIFY COLUMN ${qi(end.column)} ${row.COLUMN_TYPE} COLLATE ${collation}` +
+              (row.IS_NULLABLE === "NO" ? " NOT NULL" : "") +
+              (row.COLUMN_DEFAULT == null ? "" : ` DEFAULT ${literal}`),
+          );
+          continue;
+        }
         this.logger.warn(
           `[mysql] ${qi(child.table)}.${qi(child.column)} → ${qi(parent.table)}.${qi(parent.column)} would not match after the type change (${a?.type ?? "?"} / ${b?.type ?? "?"}) — its foreign key stays in place, and MySQL decides on the change`,
         );
-        return false;
+        return undefined;
       }
     }
-    return true;
+    return [...followers.values()];
   }
 
   /**

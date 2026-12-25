@@ -32,3 +32,30 @@ export interface RaItemsGrown {
 
     hint?: string
 }
+
+// Without 'recreate': fields that a sync added change their type in place later
+@db.table 'ra_plain'
+export interface RaPlain {
+    @meta.id
+    id: number
+}
+
+@db.table 'ra_plain'
+export interface RaPlainText {
+    @meta.id
+    id: number
+
+    qty: string
+
+    n: number
+}
+
+@db.table 'ra_plain'
+export interface RaPlainNumber {
+    @meta.id
+    id: number
+
+    qty: number
+
+    n: boolean
+}
