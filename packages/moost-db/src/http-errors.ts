@@ -46,6 +46,8 @@ import type { TCapabilityVerdict } from "./meta/field-capabilities";
  * - `VERSION_MISMATCH` `{ currentVersion }` — the 409 of a stale `$cas` /
  *   `If-Match` write (the body keeps `kind: "version_mismatch"`);
  * - `ACTION_FORBIDDEN` `{ action }` — the 403 of a refused action;
+ * - `ACTION_DISABLED` `{ action }` — the 409 of a `disabled` rule that gave no
+ *   reason, on the body only (see `ActionDisabledErrorBody`);
  * - `ISOLATION_MISMATCH` `{ requested, open, join }` — the 500 of a nested
  *   `withTransaction` the open transaction does not satisfy: a fault of the
  *   server's code, not of the request. `open` is `null` when there is no level to compare, so the
@@ -99,6 +101,7 @@ export const MOOST_DB_MESSAGES = {
   EXPECTED_OBJECT: "Expected an object",
   VERSION_MISMATCH: "The record was changed by someone else",
   ACTION_FORBIDDEN: 'Action "{action}" is not allowed',
+  ACTION_DISABLED: 'Action "{action}" is disabled',
   ISOLATION_MISMATCH:
     'The open transaction does not satisfy isolation "{requested}" — set the level on the outermost call',
   NOT_SUPPORTED: "Not supported by this data source",
@@ -333,11 +336,20 @@ export function insightError(insights: Map<string, unknown>, message: string): H
 }
 
 /**
+ * A malformed action request (its body or `ids`) as a `ValidatorError` whose
+ * entries are coded; {@link validatorErrorToHttp} codes the envelope too.
+ * @internal
+ */
+export function invalidRequest(errors: ValidatorError["errors"]): ValidatorError {
+  return new ValidatorError(errors.map((entry) => ({ ...entry, code: "INVALID_QUERY" })));
+}
+
+/**
  * The 400 envelope of a `ValidatorError`; `undefined` for any other error.
  * @internal Not part of the public API (not re-exported from the barrel).
  */
 export function validatorErrorToHttp(error: unknown): HttpError | undefined {
-  return error instanceof ValidatorError
-    ? errorEnvelope(400, error.message, error.errors)
-    : undefined;
+  if (!(error instanceof ValidatorError)) return undefined;
+  const code = error.errors[0]?.code === "INVALID_QUERY" ? "INVALID_QUERY" : undefined;
+  return errorEnvelope(400, error.message, error.errors, code);
 }

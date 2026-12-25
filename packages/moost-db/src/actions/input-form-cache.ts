@@ -1,6 +1,7 @@
 import { cached, defineWook } from "@wooksjs/event-core";
 import { useBody } from "@wooksjs/http-body";
-import { ValidatorError } from "@atscript/typescript/utils";
+
+import { invalidRequest } from "../http-errors";
 
 /**
  * Wire-shape of an action request body. Both fields are optional:
@@ -31,7 +32,7 @@ export const dbActionBodySlot = cached<Promise<DbActionEnvelope>>(async (ctx) =>
   const raw = await useBody(ctx).parseBody<unknown>();
   if (raw == null) return {};
   if (typeof raw !== "object" || Array.isArray(raw)) {
-    throw new ValidatorError([
+    throw invalidRequest([
       {
         path: "",
         message: "Action body must be an object of shape { ids?, input?, query? }",

@@ -1139,6 +1139,8 @@ import {
   statusCode: 409;
   message: string;
   action: string;                          // action name that rejected
+  code?: "ACTION_DISABLED";                // only when no row has a reason
+  params?: { action: string };             // with the code
   id?: Record<string, unknown>;            // 'row'-level rejections
   ids?: Record<string, unknown>[];         // 'rows'-level rejections
   reason?: string;                         // reason shared by every rejected row

@@ -12,6 +12,8 @@ import { useVerdictReason } from "./verdict";
  * - `action` — the `@DbAction` name that rejected the request.
  * - `id?` — present only for `'row'`-level rejections.
  * - `ids?` — present only for `'rows'`-level rejections.
+ * - `code?` / `params?` — `ACTION_DISABLED` `{ action }`, only while no row
+ *   carries a reason: a translator replaces the `message` of a coded body.
  * - `reason?` — the reason shared by every rejected row, when the
  *   `disabled` predicate returned one.
  * - `reasons?` — `'rows'` level only: index-aligned with `ids`, `null` where
@@ -26,6 +28,8 @@ export interface ActionDisabledErrorBody {
   message: string;
   statusCode: 409;
   action: string;
+  code?: "ACTION_DISABLED";
+  params?: { action: string };
   id?: Record<string, unknown>;
   ids?: Record<string, unknown>[];
   reason?: string;
@@ -95,6 +99,10 @@ export class ActionDisabledError extends HttpError<ActionDisabledErrorBody> {
       body.message = reason ?? `Action "${action}" is disabled for this row`;
       if (id !== undefined) body.id = id;
       if (reason !== undefined) body.reason = reason;
+    }
+    if (body.reason === undefined && body.reasons === undefined) {
+      body.code = "ACTION_DISABLED";
+      body.params = { action };
     }
     super(409, body);
   }

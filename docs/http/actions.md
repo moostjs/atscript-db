@@ -962,6 +962,8 @@ When the gate rejects, the response is HTTP 409 with this body:
   "name": "ActionDisabledError",
   "message": "Action \"ship\" is disabled for this row",
   "statusCode": 409,
+  "code": "ACTION_DISABLED",
+  "params": { "action": "ship" },
   "action": "ship",
   "id": { "id": "abc" }
 }
@@ -990,6 +992,8 @@ When the predicate returned [reasons](#disabled-reasons):
   "reason": "Order already shipped"
 }
 ```
+
+A body with a reason has no `code`: a [translator](./i18n#disabled-reasons) looks the reason up by its text. Tell the error by its `name`, which is always there.
 
 The error class lives in `@atscript/moost-db` (`ActionDisabledError extends HttpError`). The discriminator `name: 'ActionDisabledError'` lets `@atscript/db-client` construct the typed `ActionDisabledError` subclass on the consumer side — see [HTTP Client — Actions § Error cases](./client#error-cases).
 
@@ -1072,7 +1076,7 @@ async refreshCache() {
 
 ### Error response
 
-Errors flow through the existing validation interceptor — same envelope as CRUD endpoints. PK validation failures, missing fields, and wrong types all emit HTTP 400 with structured `errors[]`. See [CRUD — Error Handling](./crud#error-handling).
+Errors flow through the existing validation interceptor — same envelope as CRUD endpoints. PK validation failures, missing fields, and wrong types all emit HTTP 400 with structured `errors[]`; refused identifiers carry the code `INVALID_QUERY`. See [CRUD — Error Handling](./crud#error-handling).
 
 Gate rejections are HTTP **409** with the `ActionDisabledError` body shape — see [Server-side Gate § `ActionDisabledError`](#actiondisablederror-http-409).
 

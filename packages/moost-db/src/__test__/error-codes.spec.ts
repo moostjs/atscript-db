@@ -2,9 +2,10 @@
 import { describe, it, expect, beforeAll, vi } from "vite-plus/test";
 import { DB_ERROR_MESSAGES } from "@atscript/db";
 import { createAdapter } from "@atscript/db-memory";
-import { Get } from "@moostjs/event-http";
+import { Get, Post } from "@moostjs/event-http";
 import { Inherit, formatMessage, getMoostInfact, setTranslator } from "moost";
 
+import { DbAction, DbActionID, DbActionIDs, perRow } from "../actions";
 import { AsDbController } from "../as-db.controller";
 import { TableController } from "../decorators";
 import { MOOST_DB_MESSAGES, versionMismatchError } from "../http-errors";
@@ -47,6 +48,18 @@ beforeAll(async () => {
         this.withTransaction(async () => 1, { isolation: "read committed", join: "same" }),
       );
     }
+
+    @Post("lock")
+    @DbAction("lock", {
+      label: "Lock",
+      requiredFields: ["title"],
+      disabled: perRow((row: any) => (row.title === "why" ? "Already locked" : true)),
+    })
+    lock(@DbActionID() _id: unknown) {}
+
+    @Post("lock-all")
+    @DbAction("lock-all", { label: "Lock", maxIds: 2 })
+    lockAll(@DbActionIDs() _ids: unknown) {}
   }
 
   send = await bootHttp(Items);
@@ -147,6 +160,51 @@ describe("coded error envelopes", () => {
     }
     const res = await send("DELETE", `/${prefix}?id=1&id=2`);
     expectCoded(res, 400, "INVALID_QUERY", undefined, "id");
+  });
+
+  it("INVALID_QUERY: refused action ids", async () => {
+    const refused: Array<[string, unknown, string]> = [
+      ["lock", {}, ""],
+      ["lock", [1], ""],
+      ["lock", { ids: { nope: 1 } }, ""],
+      ["lock", { ids: { id: "1" } }, "id"],
+      ["lock-all", { ids: { id: 1 } }, ""],
+      ["lock-all", { ids: [1] }, "[0]"],
+      ["lock-all", { ids: [{ id: 1 }, { id: 2 }, { id: 3 }] }, ""],
+    ];
+    for (const [action, body, path] of refused) {
+      const res = await send("POST", `/${prefix}/${action}`, body);
+      expectCoded(res, 400, "INVALID_QUERY", undefined, path);
+    }
+  });
+
+  it("ACTION_DISABLED { action } — a reason stays the text, whatever the template says", async () => {
+    await send("POST", `/${prefix}`, { id: 10, title: "why", version: 1 });
+    const de = { "accept-language": "de" };
+    const lock = (id: number) => send("POST", `/${prefix}/lock`, { ids: { id } }, de);
+    setTranslator({
+      en: {},
+      de: { ACTION_DISABLED: 'Aktion "{action}" ist gesperrt', "Already locked": "Schon gesperrt" },
+    });
+    try {
+      const plain = await lock(1);
+      expect(plain.status).toBe(409);
+      expect(plain.body).toMatchObject({
+        name: "ActionDisabledError",
+        code: "ACTION_DISABLED",
+        params: { action: "lock" },
+        message: 'Aktion "lock" ist gesperrt',
+      });
+      const reasoned = await lock(10);
+      expect(reasoned.status).toBe(409);
+      expect(reasoned.body).toMatchObject({
+        name: "ActionDisabledError",
+        message: "Schon gesperrt",
+        reason: "Schon gesperrt",
+      });
+    } finally {
+      setTranslator(undefined);
+    }
   });
 
   it("NOT_SUPPORTED (no params) — what the adapter cannot perform, the capability in the message", async () => {

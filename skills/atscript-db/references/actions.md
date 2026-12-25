@@ -374,12 +374,14 @@ disabled: perRow((o) => (o.status === "shipped" ? "Order already shipped" : fals
   "name": "ActionDisabledError",
   "message": "...",
   "statusCode": 409,
+  "code": "ACTION_DISABLED",
+  "params": { "action": "ship" },
   "action": "ship",
   "id": { "id": "abc" }
 }
 ```
 
-`'rows'` rejection: `ids: [...]` instead of `id` — all failing identifier objects in `'reject'`, all request identifiers in `'skip'`-zero-survivors. Each entry is `Record<string, unknown>` in the shape originally submitted by the client (PK or unique-index form). Optional `reason` / `reasons` — see § Disabled reasons.
+`'rows'` rejection: `ids: [...]` instead of `id` — all failing identifier objects in `'reject'`, all request identifiers in `'skip'`-zero-survivors. Each entry is `Record<string, unknown>` in the shape originally submitted by the client (PK or unique-index form). Optional `reason` / `reasons` — see § Disabled reasons; a body with a reason has NO `code` / `params` (a translator would replace the reason) → discriminate on `name`.
 
 Server class: `@atscript/moost-db` (`extends HttpError`). Client class: `@atscript/db-client` (`extends ClientError`, typed `e.action` / `e.id` / `e.ids` / `e.reason` / `e.reasons`). Bridged by JSON body's `name` discriminator — neither package depends on the other.
 
