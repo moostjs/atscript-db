@@ -22,6 +22,7 @@ import {
   sqlStringLiteral,
   refActionToSql,
   emptyValueLiteral,
+  isFillValue,
   defaultValueToSqlLiteral,
   derivedColumnExpr,
   parseRegexString,
@@ -31,7 +32,7 @@ import {
 } from "@atscript/db-sql-tools";
 
 // Re-export shared utilities for consumers that import from this package
-export { sqlStringLiteral, emptyValueLiteral, defaultValueToSqlLiteral };
+export { sqlStringLiteral, emptyValueLiteral, isFillValue, defaultValueToSqlLiteral };
 
 /**
  * The generated-column clause of a `@db.column.derived` field:

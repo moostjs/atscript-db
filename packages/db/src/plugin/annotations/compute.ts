@@ -15,6 +15,7 @@ import {
   getTypeFields,
   isNestedField,
   isViewField,
+  isStringValued,
   primitiveBaseType,
   validateExclusiveWith,
 } from "../../shared/annotation-utils";
@@ -56,7 +57,7 @@ function operandProblem(prop: SemanticNode, doc: AtscriptDoc): string | undefine
   // resolved where it is written — an inherited operand may be another file
   const leaf = def && isRef(def) ? doc.unwindRef(def)?.def : def;
   const base = primitiveBaseType(leaf);
-  if (base === undefined) return undefined; // unresolved — sync reports it
+  if (base === undefined) return isStringValued(def, doc) ? "is a string" : undefined; // (a union of literals)
   return numericTypeProblem({ base, tags: isPrimitive(leaf) ? leaf.tags : undefined });
 }
 

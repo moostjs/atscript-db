@@ -562,7 +562,11 @@ export function siblingStringFields(token: Token, doc: AtscriptDoc): SemanticPro
  * literal, a ref to one (resolved where it is written), or a union of those
  * with `null`.
  */
-function isStringValued(def: SemanticNode | undefined, doc: AtscriptDoc, depth = 0): boolean {
+export function isStringValued(
+  def: SemanticNode | undefined,
+  doc: AtscriptDoc,
+  depth = 0,
+): boolean {
   if (!def || depth > 8) return false;
   if (isRef(def)) {
     const unwound = doc.unwindRef(def);

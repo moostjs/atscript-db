@@ -99,6 +99,17 @@ ${fields}
     ]);
   });
 
+  // WHY: PostgreSQL has no sum of a text: the view compiled, and its sync failed
+  it("refuses the sum and the average of a text", async () => {
+    for (const fn of ["sum", "avg"]) {
+      const messages = await diagnosticsFor(view(`    @db.agg.${fn} 'name'\n    x: number`));
+      expect(messages).toEqual([
+        `@db.agg.${fn} reads 'name' of 'VaUser', which is a string — it needs a number field`,
+      ]);
+    }
+    expect(await diagnosticsFor(view("    @db.agg.max 'name'\n    x: string"))).toEqual([]);
+  });
+
   it("accepts a joined field through the view field's type, a nested and a JSON path", async () => {
     const messages = await diagnosticsFor(
       view(`
@@ -666,6 +677,19 @@ export interface VaBadHaving {
       "Query references 'VaUser' which is not in scope — @db.view.having references the view's own fields unqualified",
     );
     expect(messages).toContain("Field 'nope' does not exist on 'VaBadHaving'");
+  });
+
+  // WHY: it was ignored, and the view returned every row
+  it("is refused in a view without aggregates", async () => {
+    const messages = await diagnosticsFor(`
+@db.view 'va_no_groups'
+@db.view.for VaUser
+@db.view.having \`name = 'x'\`
+export interface VaNoGroups {
+    name: VaUser.name
+}
+`);
+    expect(messages).toEqual([expect.stringContaining("this view has no @db.agg.* field")]);
   });
 });
 

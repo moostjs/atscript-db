@@ -2437,6 +2437,22 @@ export class MysqlAdapter extends BaseDbAdapter {
       // An increment column is added WITHOUT AUTO_INCREMENT (it would need a key
       // in the same statement) — the primary-key rebuild declares it.
       for (const field of diff.added) {
+        if (field.defaultValue?.kind === "fn" && field.defaultValue.fn === "uuid") {
+          // An ADD with DEFAULT (UUID()) is refused (ER 1674, unsafe for the binary log): added
+          // empty, filled, then declared
+          const bare = { ...field, optional: true, defaultValue: undefined };
+          const col = qi(field.physicalName);
+          for (const sql of [
+            `ALTER TABLE ${quotedTable} ADD COLUMN ${buildColumnDefinition(bare, this._columnCtx("add")).def}`,
+            `UPDATE ${quotedTable} SET ${col} = UUID()`,
+            `ALTER TABLE ${quotedTable} MODIFY COLUMN ${buildColumnDefinition(field, this._columnCtx("modify")).def}`,
+          ]) {
+            this._log(sql);
+            await conn.exec(sql);
+          }
+          added.push(field.physicalName);
+          continue;
+        }
         const { def, inventedDefault } = buildColumnDefinition(field, this._columnCtx("add"));
         const ddl = `ALTER TABLE ${quotedTable} ADD COLUMN ${def}`;
         this._log(ddl);

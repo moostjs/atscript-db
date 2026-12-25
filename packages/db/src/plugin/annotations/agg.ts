@@ -7,7 +7,11 @@ import type {
   Token,
 } from "@atscript/core";
 import { NULL_WHEN_EMPTY_AGGREGATE_FNS, type TDbAggregateFn } from "../../query/aggregate-fns";
-import { annotationTarget, validateFieldBaseType } from "../../shared/annotation-utils";
+import {
+  annotationTarget,
+  isStringValued,
+  validateFieldBaseType,
+} from "../../shared/annotation-utils";
 import { validateQueryScope } from "../../shared/validation-utils";
 import { aggConditionScope, aggFieldScope, fieldScopes } from "../lsp-scopes";
 
@@ -54,8 +58,8 @@ function validateAggArgs(
       range: args[0].range,
     });
   }
-  const unknown = unknownFieldProblem(token, args[0], doc);
-  if (unknown) errors.push(unknown);
+  const problem = aggFieldProblem(name, token, args[0], doc);
+  if (problem) errors.push(problem);
 
   const condition = args[1];
   if (!condition?.queryNode) return errors;
@@ -86,10 +90,11 @@ function validateAggArgs(
 }
 
 /**
- * An aggregate's field that the type it reads does not declare. A field of a
+ * An aggregate's field that the type it reads does not declare, or a text one that has no sum. A field of a
  * joined table is one too: it is read through the type of the view field.
  */
-function unknownFieldProblem(
+function aggFieldProblem(
+  name: TDbAggregateFn,
   token: Token,
   field: Token | undefined,
   doc: AtscriptDoc,
@@ -100,7 +105,16 @@ function unknownFieldProblem(
   const def = doc.unwindType(target)?.def;
   // (a type that is not an object is not checked here)
   if (!def || !(isInterface(def) || isStructure(def))) return undefined;
-  if (doc.unwindType(target, field.text.split("."))) return undefined;
+  const read = doc.unwindType(target, field.text.split("."));
+  if (read) {
+    const text = (name === "sum" || name === "avg") && isStringValued(read.def, read.doc ?? doc);
+    if (!text) return undefined;
+    return {
+      message: `@db.agg.${name} reads '${field.text}' of '${target}', which is a string — it needs a number field`,
+      severity: 1,
+      range: field.range,
+    };
+  }
   return {
     message: `Field '${field.text}' does not exist on '${target}' — an aggregate reads a field of another table through the type of the view field (total: Other.amount)`,
     severity: 1,

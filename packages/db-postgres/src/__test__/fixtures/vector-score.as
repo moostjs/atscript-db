@@ -84,3 +84,13 @@ export interface VsPlain {
 
     title: string
 }
+
+// Longer than pgvector's HNSW index takes (common models make 3,072 numbers).
+@db.table 'vs_long'
+export interface VsLong {
+    @meta.id
+    id: string
+
+    @db.search.vector 3072, "cosine"
+    embedding: number[]
+}

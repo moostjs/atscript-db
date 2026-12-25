@@ -178,6 +178,16 @@ export function emptyValueLiteral(
   return kind === "array" || kind === "tuple" ? "'[]'" : "'{}'";
 }
 
+/**
+ * Whether `stored`, the default of a live NOT NULL column as the introspection reports it (no
+ * quotes, a boolean as `0`), is the {@link emptyValueLiteral} an added required column was given.
+ */
+export function isFillValue(field: TDbFieldMeta, stored: string): boolean {
+  if (field.optional || field.defaultValue?.kind === "value") return false;
+  const literal = emptyValueLiteral(field);
+  return stored === (unquoteSqlStringLiteral(literal) ?? literal);
+}
+
 /** A plain decimal literal (atscript's `decimal` text), sign split off. */
 const DECIMAL_LITERAL_RE = /^([+-]?)(\d+(?:\.\d+)?)$/;
 

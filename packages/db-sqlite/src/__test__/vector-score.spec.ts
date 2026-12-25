@@ -153,6 +153,15 @@ describe.skipIf(!sqliteVecAvailable)("[sqlite] vector $score (since 0.1.183)", (
     ]);
   });
 
+  // WHY: only the rows read for the page were counted, so `/pages` never offered a second page
+  it("vectorSearchWithCount counts every match, not the page's", async () => {
+    const table = await seeded(fx.VsCos, ANGLES);
+    const query = { filter: {}, controls: { $limit: 1 } } as never;
+    const page = await table.vectorSearchWithCount(Q_ANGLE, query);
+    expect(page.data).toHaveLength(1);
+    expect(page.count).toBe(ANGLES.length);
+  });
+
   // Since 0.1.184 the distance rides in an internal column: a stored field
   // named `_distance` (or `_score`) is an ordinary column. Before, SQLite
   // ordered by the stored `_distance`, scored from it, and returned the
