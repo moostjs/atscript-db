@@ -216,11 +216,25 @@ function guardPage(controls: { $limit?: unknown; $skip?: unknown } | undefined):
   }
 }
 
-/** Rejects `$sort` keys referencing encrypted fields. */
-export function guardSort(meta: TableMetadata, sort: unknown): void {
-  if (!sort || typeof sort !== "object" || meta.encryptedFields.size === 0) {
-    return;
+/** Rejects a `$with` that is no list of relation names and `{ name }` entries. */
+function guardWith(relations: unknown): void {
+  if (relations === undefined || relations === null) return;
+  const nameOf = (entry: unknown) => (isPlainObject(entry) ? entry.name : entry);
+  if (!Array.isArray(relations) || relations.some((r) => typeof nameOf(r) !== "string")) {
+    throw invalidQuery(
+      "$with",
+      '$with must be a list of relations, e.g. ["author"] or [{ name: "author" }]',
+    );
   }
+}
+
+/** Rejects a `$sort` that is no object of `1` / `-1`, and its keys referencing encrypted fields. */
+export function guardSort(meta: TableMetadata, sort: unknown): void {
+  if (sort === undefined || sort === null) return;
+  if (!isPlainObject(sort) || Object.values(sort).some((dir) => dir !== 1 && dir !== -1)) {
+    throw invalidQuery("$sort", "$sort must be an object of fields with 1 or -1, e.g. { name: 1 }");
+  }
+  if (meta.encryptedFields.size === 0) return;
   for (const key of Object.keys(sort as Record<string, unknown>)) {
     if (isEncryptedRef(meta, key)) {
       throw encryptedRefError("ENC_FIELD_SORT", key, "sort by");
@@ -263,6 +277,7 @@ export interface TGuardedQuery {
     $having?: unknown;
     $rowOrder?: unknown;
     $nulls?: unknown;
+    $with?: unknown;
     /** The inner level of a two-level aggregate. */
     $from?: unknown;
   };
@@ -1238,6 +1253,7 @@ export function guardQuery(
     throw pathError("$from", "$from is only valid in an aggregate query", INVALID);
   }
   guardPage(query.controls);
+  guardWith(query.controls?.$with);
   guardFilter(meta, adapter, query.filter);
   guardSort(meta, query.controls?.$sort);
   resolveComputedSelect(query.controls, meta, false);
@@ -1336,8 +1352,8 @@ export function guardAggregate(
     if (controls.$having) {
       guardFilter(meta, adapter, controls.$having, "ENC_FIELD_AGG");
     }
-    guardSort(meta, controls.$sort);
   }
+  guardSort(meta, controls.$sort);
   const refs = guardPaths(meta, adapter, query as TGuardedQuery, true);
   for (const where of wheres) guardFilterValues(meta, where);
   guardAggregateFns(adapter, controls.$select, (name) => meta.descriptorByPath.get(name));
