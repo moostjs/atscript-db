@@ -80,12 +80,11 @@ describe.each([
     expect(text(hit, "7341")).toBe(text(miss, "9999"));
   });
 
-  it.each([{ pin: "7341" }, { store: "s1", card: "C-9" }])(
+  it.each<Record<string, string>>([{ pin: "7341" }, { store: "s1", card: "C-9" }])(
     "GET /one, DELETE and /meta/actions by %j answer like ?nope=x",
-    async (key) => {
+    async (query) => {
       const { controller, stored } = await boot();
-      const query = key as Record<string, string>;
-      const url = `?${new URLSearchParams(query)}`;
+      const url = `?${new URLSearchParams(query).toString()}`;
       for (const call of [
         (q: Record<string, string>, u: string) => controller.getOneComposite(q, u),
         (q: Record<string, string>) => controller.removeComposite(q),
