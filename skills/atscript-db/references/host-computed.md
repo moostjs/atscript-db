@@ -1,94 +1,57 @@
-# Host-computed view fields — `@db.compute.host`
+# host-computed (`@db.compute.host`: view fields the server fills)
 
-A view field with NO column; the host serving the view (moost-db `computeHost`, a browser client, any runtime) fills it after each read.
-
-## Quick start
+For values that are not in the database (another service, a signed link). What the database can calculate belongs in `@db.compute` or a join: only those can be filtered and sorted.
 
 ```atscript
 @db.view 'ticket_rows'
 @db.view.for Ticket
 export interface TicketRow extends Ticket {
     @meta.label 'Owner'
-    @db.compute.host 'ownerId'       // one line per input
+    @db.compute.host 'ownerId'       // one line per field it needs; bare = needs nothing
     ownerName?: string
-
-    @db.compute.host 'status'
-    @db.compute.host 'title'
-    summary?: string
-
-    @db.compute.host                 // bare = no inputs
-    badge?: string
 }
 ```
 
 ```ts
 @ReadableController(TicketRow)
 export class TicketRowsController extends AsDbReadableController<typeof TicketRow> {
-  protected async computeHost(rows: Partial<TicketRow>[], ctx: TDbComputeHostContext<TicketRow>) {
+  protected override async computeHost(
+    rows: Partial<TicketRow>[],
+    ctx: TDbComputeHostContext<TicketRow>, // { fields, endpoint, projection, controls }
+  ) {
     if (!ctx.fields.has("ownerName")) return;
-    const names = await userNames(rows.map((r) => r.ownerId!)); // batch: one call per response
+    const names = await userNames(rows.map((r) => r.ownerId!)); // one call per response
     for (const r of rows) r.ownerName = names.get(r.ownerId!);
   }
 }
 ```
 
-## Compile rules H1–H7
+## Rules
 
-| #     | Rule                                                                                                                                                                                                                                                                                     |
-| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| H1    | Top-level field of a `@db.view` only — never a table, never nested.                                                                                                                                                                                                                      |
-| H2    | Field optional (`x?: …`).                                                                                                                                                                                                                                                                |
-| H3–H4 | No column → no `@meta.id`, no `@db.*` except display keys `@db.amount.currency[.ref]`, `@db.unit[.ref]`, `@db.column.precision`. `@meta.*` / `@ui.*` / `@expect.*` fine.                                                                                                                 |
-| H5    | Input = field path of THIS view (inherited incl.) with a column: not host-computed, not `@db.ignore`, not nav, not `@db.writeOnly` (own or source seal), not an object holding a write-only leaf (name readable leaves), not inside `@db.json` / `@db.encrypted` (name the whole field). |
-| H6    | No duplicate input; bare marker not mixed with inputs.                                                                                                                                                                                                                                   |
-| H7    | A downstream view must not read an upstream view's host field (chain ref or same name) — declare it again with `@db.compute.host`. Not a `@db.compute` operand either.                                                                                                                   |
+| #   | Rule                                                                                                                                                                                                                                             |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | The field is optional, top-level, in a `@db.view`. For a table: a view that `extends` it. Allowed annotations: `@meta.*` (not `@meta.id`), `@ui.*`, `@expect.*`, currency / unit / `@db.column.precision`.                                       |
+| 2   | **Name every field whose data the value may reveal**: the inputs are read with it (and removed again), and a caller who may not see an input does not get the value. What the method reads elsewhere it must check itself.                       |
+| 3   | Input = a field of this view with a column, also nested (`'address.city'`). Not another host field, relation, `@db.ignore`, `@db.writeOnly` (or an object with one). Inside a `@db.json` / `@db.encrypted` object name the whole field.          |
+| 4   | A controller over such a view must implement `computeHost`, else it does not start.                                                                                                                                                              |
+| 5   | `computeHost` runs once per response of `/query`, `/pages`, `/geo`, `/one`, after `$actions` and before `decorateRows`, when a host field is asked for. Not for counts, totals, rows loaded by `$with` of another table. Fill only `ctx.fields`. |
+| 6   | **`findMany()` never fills it**: call your own function there. `resolveQuery({ select })` refuses it.                                                                                                                                            |
+| 7   | Selected as a whole. Filter, sort, group, total → 400 `FIELD_HOST_COMPUTED`; a part of it → unknown field.                                                                                                                                       |
+| 8   | Another view cannot read the field: declare it there again.                                                                                                                                                                                      |
+| 9   | `/meta`: `fields[f].hostComputed: true`, not sortable, not filterable.                                                                                                                                                                           |
+| 10  | Extra data that is no field of the model (`$`-prefixed keys) → `decorateRows`.                                                                                                                                                                   |
 
-## Invariants
+## Fill it without the controller
 
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                                                                              |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Inputs list EVERY field whose data the value may reveal: selecting the field reads them (stripped again unless the client selected them; of an object input it gets the parts it selected); the field is served ONLY while the field and every input are visible (`hasField`) and kept by `transformProjection` (an object input narrowed to some leaves drops it).                                               |
-| 2   | Selectable only: filter / `$sort` / `$groupBy` / aggregate field / `$having` / bucket / grouped `$select` → `INVALID_QUERY` / HTTP 400 code `FIELD_HOST_COMPUTED` `{ field, op }`.                                                                                                                                                                                                                                |
-| 3   | No `$select` → every visible host field requested; inclusion → the named ones; exclusion → all but excluded (an excluded input is read + stripped).                                                                                                                                                                                                                                                               |
-| 4   | Core reads: a `$select` naming a host field is planned (field removed, inputs added); host keys NEVER reach the adapter; the db layer NEVER fills or strips → server code reading the view via `findMany` gets no value.                                                                                                                                                                                          |
-| 5   | moost-db: a controller over a view with host fields MUST implement `computeHost(rows, ctx)` — constructor throws `… declares @db.compute.host fields (…) — implement computeHost(rows, ctx) to fill them`.                                                                                                                                                                                                        |
-| 6   | `computeHost` runs once per response on `/query`, `/pages`, `/geo`, `/one` + insert read-back, only when a host field is served; AFTER `$actions`, BEFORE `decorateRows`. Not for `$count`, `$groupBy`, nested `$with` rows, a `/one` 404. Fill only `ctx.fields`; other host keys are removed afterwards.                                                                                                        |
-| 7   | `ctx` = `{ fields, endpoint, projection, controls }` (`TDbComputeHostContext<V>`); rows + `ctx.fields` typed by the bound view.                                                                                                                                                                                                                                                                                   |
-| 8   | `resolveQuery({ select })` runs no hook → a host field there = `Unknown field` 400.                                                                                                                                                                                                                                                                                                                               |
-| 9   | `/meta`: `fields[f] = { sortable: false, filterable: false, hostComputed: true }`; `type` prop metadata `"db.compute.host": [inputs]` (`[]` bare); `@db.compute` served as `true`. A hidden input / hidden field → pruned from BOTH `fields` and `type`.                                                                                                                                                          |
-| 10  | Metadata: `readable.hostComputedFields` (`Map` field → inputs), `TDbFieldMeta.hostComputed = { inputs }`; host fields are ignored fields (no column, SELECT, hash, sync). Any type (object, `@db.table` interface, array of one) is ONE value on every adapter: annotations inside it are inert (no view column / index / FK), a sub-path (`ticket.code`) → `INVALID_QUERY`; `/meta.type` keeps the nested shape. |
-| 11  | `decorateRows` is ONLY for ad-hoc `$`-prefixed keys (never listed / selectable).                                                                                                                                                                                                                                                                                                                                  |
-| 12  | Compile gaps (fail at first use / sync: `"x" has no column — "x" is @db.ignore, host-computed or a navigation relation`): chain ref into a field nested in an upstream host field; aggregate / filter / join / having naming one.                                                                                                                                                                                 |
-
-## Another host — `planHostSelect` (browser-safe, `@atscript/db/meta`)
-
-`planHostSelect({ hostComputedFields, preferredId, fallbackField? }, $select, visible?)` → `{ select, requested, inputsOnly }`: send `plan.select` to the backend (NEVER the raw `$select`), compute `requested` on the rows (`THostComputeFn<V>` = `(rows, ctx: THostComputeContext<V>) => void | Promise<void>`, `ctx.fields`), then delete `inputsOnly` paths (an object input with a selected path below it is not among them: it comes whole, delete the parts not selected). `visible(path)` for an object input = whole subtree visible. An input-free host field alone reads `preferredId` (else `fallbackField`), stripped again.
-
-Build `hostComputedFields` from types with `hostComputeInputs(value)` (`@atscript/db/meta` + `@atscript/db`): a field's `db.compute.host` metadata value (compiled `prop.metadata.get(…)` or served `/meta.type` `metadata["db.compute.host"]`) → its input list, the server's reading (`[]` for a bare marker). Don't parse the value by hand.
-
-## Key imports
+`planHostSelect()` and `hostComputeInputs()` from `@atscript/db/meta` (browser-safe):
 
 ```ts
-import { planHostSelect, hostComputeInputs } from "@atscript/db/meta";
-import type {
-  THostComputeFn,
-  THostComputeContext,
-  THostSelectSource,
-  THostSelectPlan,
-} from "@atscript/db/meta";
-import type { TDbComputeHostContext } from "@atscript/moost-db";
+const plan = planHostSelect(db.getView(TicketRow), select, visible); // visible?: (path) => boolean
+const rows = await read(plan.select as string[] | undefined); // never the original select
+await fill(rows, { fields: new Set(plan.requested) });
+for (const row of rows) for (const path of plan.inputsOnly) delete row[path]; // a dotted path: inside its object
 ```
 
-## References
+Without a `DbSpace` the first argument is `{ hostComputedFields: Map<field, inputs>, preferredId, fallbackField? }`, inputs from `hostComputeInputs(field.metadata.get("db.compute.host"))`, also from the `type` of `/meta`.
 
-| Domain         | File                                       | When                                                     |
-| -------------- | ------------------------------------------ | -------------------------------------------------------- |
-| Writable views | [writable-views.md](writable-views.md)     | Host fields on a table's read model, combined controller |
-| Views          | [tables-and-views.md](tables-and-views.md) | `extends` (thin views), joins, computed columns          |
-| Controller     | [moost-db.md](moost-db.md)                 | Hook order, `hasField`, `transformProjection`            |
-| Error codes    | [i18n.md](i18n.md)                         | `FIELD_HOST_COMPUTED` template                           |
-
-## See also
-
-- https://db.atscript.dev/views/host-computed
-- https://db.atscript.dev/http/customization#computehost
+Related: [writable-views.md](writable-views.md), [moost-db.md](moost-db.md#hooks-override-on-subclass). Docs: https://db.atscript.dev/views/host-computed , https://db.atscript.dev/views/host-computed-clients

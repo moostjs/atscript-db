@@ -1,14 +1,19 @@
+// The model of docs/adapters/mongodb-closing-periods.md (the spec compares).
 @db.table 'page_counts'
 export interface PageCount {
     @meta.id
-    id: number.int
+    @db.default.increment
+    id: number
+
     day: number.timestamp
+
     siteId: number.int
+
     page: string
+
     views: number.int
 }
 
-// From the docs (the spec compares)
 @db.table 'page_count_days'
 @db.mongo.timeseries 'day'
 export interface PageCountDay {
@@ -18,7 +23,9 @@ export interface PageCountDay {
     siteId: number.int
 
     page: string
+
     views: number.int
+
     run: string
 }
 
@@ -26,5 +33,6 @@ export interface PageCountDay {
 export interface ClosedDay {
     @meta.id
     day: number.timestamp
+
     run: string
 }

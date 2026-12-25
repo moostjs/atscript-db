@@ -1,324 +1,111 @@
 # tables-and-views
 
-## DbSpace
+`db.getTable(T)` / `db.getView(T)` (a table there throws `"T" is a table, not a view — use getTable()`) / `db.get(T)` → cached objects; nothing is created in the database ([schema-sync.md](schema-sync.md) does that). Opening a space → [getting-started.md](getting-started.md).
 
-Registry for tables and views. Each readable owns its own adapter instance; the factory runs once per type.
+## Metadata of a table or view (for generic code)
 
-```ts
-import { DbSpace } from "@atscript/db";
-const db = new DbSpace(() => new SqliteAdapter(driver)); // factory, not a singleton adapter
+| Member                                                                              |                                                                                                        |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `tableName`, `schema`, `primaryKeys`, `preferredId`, `indexes`                      |                                                                                                        |
+| `identifications`, `identificationsVisibleTo(pred)`                                 | the shapes an id may have (key + unique indexes)                                                       |
+| `relations`, `relatedTable(name)`, `foreignKeyOf(name)`, `foreignKeys`              |                                                                                                        |
+| `flatMap`                                                                           | all fields as dot paths                                                                                |
+| `jsonParents`                                                                       | paths stored as one JSON column on SQL (`@db.json`, lists, mixed unions): show or hide them as a whole |
+| `getSearchIndexes()`, `isSearchable()`, `isVectorSearchable()`, `isGeoSearchable()` | [search.md](search.md)                                                                                 |
+| `getAdapter()`                                                                      | the adapter: transactions, functions of one database                                                   |
 
-db.getTable(UsersType); // → AtscriptDbTable<typeof UsersType>, cached per type
-db.getView(ActiveUsersView); // → AtscriptDbView<typeof ActiveUsersView>
-db.get(AnyType); // → auto-detects table vs view from metadata
-
-db.getAdapter(UsersType); // → BaseDbAdapter (for adapter-specific escape hatches)
-await db.dropTableByName("todos");
-await db.dropViewByName("active_todos");
-```
-
-Pass an app logger as the second arg to propagate to every adapter:
-
-```ts
-new DbSpace(adapterFactory, myLogger);
-```
-
-## AtscriptDbReadable (common to tables + views)
-
-| Member                                                | Purpose                                                                                                                                                                                                                                         |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tableName: string`                                   | Resolved physical name (adapter override > `@db.table` > `@db.view` > interface id).                                                                                                                                                            |
-| `schema: string \| undefined`                         | From `@db.schema`.                                                                                                                                                                                                                              |
-| `primaryKeys: readonly string[]`                      | PK field names (multiple = composite).                                                                                                                                                                                                          |
-| `preferredId: readonly string[]`                      | Preferred row identifier (logical field names). Equals `primaryKeys` unless `@db.table.preferredId.uniqueIndex` is set on the interface. See [actions.md § Preferred row identifier](actions.md#preferred-row-identifier).                      |
-| `indexes: Map<name, TDbIndex>`                        | Resolved index definitions.                                                                                                                                                                                                                     |
-| `relations: Map<name, TDbRelation>`                   | Nav relations.                                                                                                                                                                                                                                  |
-| `foreignKeys: Map<key, TDbForeignKey>`                | Resolved FK constraints. `fields` / `targetFields` are logical; `physicalFields` / `physicalTargetFields` the stored columns.                                                                                                                   |
-| `foreignKeyOf(relationName)`                          | The `TDbForeignKey` a `@db.rel.to` relation follows — paired like loading / nested writes: by alias, else by target table. `undefined` for FROM / VIA relations, non-relations, or no matching FK.                                              |
-| `jsonParents: ReadonlySet<string>`                    | Logical paths stored as ONE JSON column (`@db.json`, arrays, mixed unions on SQL adapters) — sub-paths not addressable in projection/filter/sort, treat atomically. Nav fields never listed; empty on MongoDB (native nesting).                 |
-| `flatMap: Map<path, type>`                            | The table's fields as dot-notation paths; a nav field is listed, nothing below it (its target's paths are the target table's).                                                                                                                  |
-| `columnMap: Map<logical, physical>`                   | From `@db.column`.                                                                                                                                                                                                                              |
-| `navFields: ReadonlySet<string>`                      | Fields that are `@db.rel.to/.from/.via`.                                                                                                                                                                                                        |
-| `relatedTable(navField)`                              | Target table of a nav relation from the same `DbSpace` — read its `primaryKeys` / `preferredId`. `undefined` for non-relations, dotted paths, or no `DbSpace`. Use it instead of reaching into protected `_tableResolver`.                      |
-| `identifications` / `identificationsVisibleTo(pred?)` | Legitimate id shapes (PK + unique indexes); the second drops unique indexes over fields failing `pred` (PK / `preferredId` / `@meta.id` kept). See `crud.md` § Deletes.                                                                         |
-| `dbAdapter / getAdapter()`                            | Underlying adapter instance.                                                                                                                                                                                                                    |
-| `setVerbose(bool)`                                    | Toggles DB debug logging (zero cost when disabled).                                                                                                                                                                                             |
-| `findOne(q) / findMany(q) / count(q)`                 | Read ops (signatures in `crud.md`).                                                                                                                                                                                                             |
-| `findManyWithCount(q)`                                | `{ data, count }`. Adapter may collapse to one query.                                                                                                                                                                                           |
-| `aggregate(q)`                                        | Group-by aggregation. Distinct method — takes `AggregateQuery` or `NestedAggregateQuery` (`$from`, no cast), not `Uniquery`. See [aggregation.md](aggregation.md).                                                                              |
-| `search(text, q?, indexName?)`                        | Full-text search. Throws if adapter lacks support.                                                                                                                                                                                              |
-| `searchWithCount(text, q?, indexName?)`               | `{ data, count }` variant.                                                                                                                                                                                                                      |
-| `vectorSearch(vector, q?, indexName?)`                | Vector similarity search. Throws if adapter lacks support.                                                                                                                                                                                      |
-| `vectorSearchWithCount(vector, q?, …)`                | `{ data, count }` variant.                                                                                                                                                                                                                      |
-| `isSearchable() / isVectorSearchable()`               | Adapter-capability probes (guard before calling search). `isSearchable()` counts TEXT indexes only — a table whose only search declaration is `@db.search.vector` reports `false`.                                                              |
-| `getSearchIndexes()`                                  | `TSearchIndexInfo[]` — declared search indexes resolved from annotations. Each entry has `fields` (LOGICAL paths it reads; absent = every field, e.g. a Mongo dynamic mapping) and `isDefault` (the index of its type used when none is named). |
-
-Metadata is built lazily on first access — safe to reference from peer tables.
+Drop by hand: `db.dropTableByName("todos")`, `db.dropViewByName("x")`.
 
 ## Storage layout on SQL adapters
 
-Nested object → one `__` column per leaf (`address.city` → `address__city`), no parent column; `@db.json` / arrays / tuples → one JSON column (`TEXT` / `JSONB` / `JSON`), read back exactly as written (`{}` and `null` inside it kept). Unions:
+| Field                                       | Columns                                                                                                                                                                                                            |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| nested object                               | one per leaf, `address__city`; code and filters use `address.city`                                                                                                                                                 |
+| `@db.json`, lists, tuples                   | one JSON column. `{}` and `null` stay different; PostgreSQL / MySQL may change the order of properties                                                                                                             |
+| `addr?: Address`, `addr: Address \| null`   | as `Address`, every column nullable; all empty reads as `null`                                                                                                                                                     |
+| `T \| null`                                 | the column of `T`, nullable                                                                                                                                                                                        |
+| `payment: Card \| Bank`                     | columns of all members, shared ones once; a read returns only the fields of the stored member; writing another member empties the old columns. Same name with different types → text; object against scalar → JSON |
+| `string \| number`                          | text: **`5` reads back as `"5"`**                                                                                                                                                                                  |
+| `Address \| string`, `Address \| Address[]` | one JSON column                                                                                                                                                                                                    |
+| type that contains itself                   | refused (`its type contains itself … store it as one value with @db.json`); `Node[]` and `@db.json node?: Node` work. MongoDB / memory store it                                                                    |
 
-| Field                                                            | Columns                                                                                                                                                                                                                                   |
-| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `qty: number.int \| null` (or an alias of it)                    | the column `T` alone gets (tags, `@expect.maxLength`, precision), nullable                                                                                                                                                                |
-| `addr: Address \| null`, `shipping?: { street: string }`         | flattened; EVERY column under it nullable (required leaves too); all-NULL row reads back `null`                                                                                                                                           |
-| `payment: Card \| Bank` (named or inline objects)                | flattened like a nested object; leaf in every member → one column (NOT NULL if required in all); member-only leaf → nullable; read returns only the stored member's fields (member-only leaf omitted when NULL); `\| null` → all nullable |
-| same leaf, different scalar types (`{x: number} \| {x: string}`) | one text column (like `string \| number`)                                                                                                                                                                                                 |
-| same leaf, object in one member / `extra: Address \| string`     | one JSON column, like `@db.json` (inner paths not addressable on SQL)                                                                                                                                                                     |
+- Column or JSON? Columns can be filtered, sorted, indexed and patched per field. JSON can only be read, tested with `$exists` and replaced whole on SQL. One leaf of a JSON object to filter by → `@db.column.derived` ([annotations.md](annotations.md#derived-columns)). Lists to filter by → a table of their own.
+- Whole optional object: `{ address: null }`, `$ne: null`, `$exists` = none / some of its fields has a value.
+- MongoDB / memory store values as they are, with the same paths.
 
-Filter / sort / `$select` with dot paths as for nested objects (`payment.card`). Null test on the whole object (`{ addr: null }`, `$ne: null`, `$exists`; URL `addr=null` / `addr!=null`, every leaf must be visible and `$exists`-filterable — no writeOnly / encrypted leaf) = none / some of its fields hold a value — same on Mongo / memory, where a stored `{}` or all-null object counts as null; other comparisons / `$sort` on the object stay rejected. Writing another member nulls the other member's columns (insert / replace / patch); patching an optional or `| null` object to `null` nulls its columns; an insert / replace without such an object writes NULL into its columns (a column DEFAULT never makes it reappear). Mongo / memory store values as-is with the same paths. `TableMetadata.isNullable(path)` / `presence(path)` (`"required" | "nullable" | "partial"`). An object losing `@db.json` (one JSON column → flattened columns): sync copies the JSON column's values into the new columns (`entry.jsonCopies`; only rows whose targets are all NULL) BEFORE type changes / drops; a text column becoming the JSON column of a mixed union with a string member has its plain text rewritten as JSON first (`entry.jsonified`); malformed JSON or an unconvertible value → error entry, nothing dropped; encrypted / geo / MySQL TIMESTAMP targets → refused at plan; targets are added nullable and WITHOUT defaults, copied, then NOT NULL / `@db.default` are set (SQLite: recreate; safe mode: copied, NOT NULL / default skipped as `nullable-defaults`) — rows lacking an optional value keep NULL; a column the snapshot knows as a plain scalar is dropped, not copied. Custom adapters: `copyFromJsonColumn` / `jsonifyTextColumn`.
+Column types: `string` `TEXT` (`VARCHAR(n)` with `@expect.maxLength`; **a key or a text with a default is `VARCHAR(255)` on PostgreSQL / MySQL**), `number` double, `number.int` `INTEGER` (PostgreSQL / MySQL, sizes map to their own types), `long` `BIGINT`, `decimal` `NUMERIC(10,2)` by default, `boolean`. SQLite has only `REAL` / `INTEGER` / `TEXT`. Other type: `@db.pg.type`, `@db.mysql.type`.
 
-## AtscriptDbTable — extra surface
+`decimal` / `long` are TEXT in JS. SQLite keeps 15 digits of a decimal. Never compare two decimals with `===`: `compareExact(a, b)`, `exactKey(v)` from `@atscript/db/meta`.
 
-| Member                                   | Purpose                                                                                          |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `insertOne / insertMany`                 | CRUD writes.                                                                                     |
-| `replaceOne / replaceMany / bulkReplace` | Full replace by PK.                                                                              |
-| `updateOne / updateMany / bulkUpdate`    | Patch by PK or filter.                                                                           |
-| `deleteOne / deleteMany`                 | Delete.                                                                                          |
-| `ensureTable()`                          | Creates the table if missing (used by `syncSchema`).                                             |
-| `syncIndexes()`                          | Diffs + creates/drops managed indexes.                                                           |
-| `withTransaction(fn)`                    | Runs `fn` in a transaction; nested calls reuse the existing transaction via `AsyncLocalStorage`. |
-
-## AtscriptDbView — extra surface
-
-| Member                                                                        | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `isView: true`                                                                | Differentiator from tables. Adapters branch on THIS (or `isAtscriptDbView(readable)`, exported from `@atscript/db`) — never `instanceof AtscriptDbView` (two copies of the core in a bundle ⇒ false ⇒ an empty table is created under the view's name).                                                                                                                                                                   |
-| `viewPlan`                                                                    | Computed plan (entry table + joins + filter + groupBy).                                                                                                                                                                                                                                                                                                                                                                   |
-| `isExternal`                                                                  | True when neither `@db.view.for` nor joins are present — assumed pre-existing in DB.                                                                                                                                                                                                                                                                                                                                      |
-| `getViewColumnMappings()`                                                     | View column → source table/column; `@db.ignore` fields are excluded so they never reach `CREATE VIEW`. Names are PHYSICAL on both sides (`viewColumn` = the view's own column, `sourceColumn` = flattened `__` / `@db.column` / document path; `viewPath` = logical view path, required; `json` set for a JSON leaf; `nullable` when the source may be missing — left join, optional, JSON leaf). Computed once per view. |
-| `resolveRefSource(ref)`                                                       | A view query ref (join condition, filter, conditional aggregate) → `{ table, source }`: the PHYSICAL column / document path on this view's adapter (+ `jsonPath` inside a JSON column), same layout rules as `TableMetadata`. `table` = physical table/view name, or the alias name for a `@db.alias` join. The only public view-source resolver — use it in custom adapters instead of re-deriving names.                |
-| `findOne/Many/count/aggregate`                                                | Read-only ops; writes throw.                                                                                                                                                                                                                                                                                                                                                                                              |
-| `refresh()`                                                                   | Re-runs a `@db.view.materialized` view's query (PG `REFRESH MATERIALIZED VIEW` via the adapter's optional `refreshView()`); no-op for plain / external views and on adapters rendering materialized as plain. → § Materialized views.                                                                                                                                                                                     |
-| `isWritable` / `entryTable` / `rowPreservingProblems()` / `writableRefusal()` | `@db.view.writable` handles → [writable-views.md](writable-views.md).                                                                                                                                                                                                                                                                                                                                                     |
-| `readThroughProblems()`                                                       | Why the view cannot be read through its entry (T1–T6) — empty for a projection view. → § Read-through.                                                                                                                                                                                                                                                                                                                    |
-| `hostComputedFields`                                                          | `Map` host field → inputs (`@db.compute.host`) → [host-computed.md](host-computed.md).                                                                                                                                                                                                                                                                                                                                    |
-| `relationTableName`                                                           | Name other tables' FKs give the rows — a managed view's = its entry table's (thin views inherit relations). Native relation loaders look FKs up by it, not `tableName`.                                                                                                                                                                                                                                                   |
-
-### View kinds
-
-| Kind         | How declared                                                                                     |
-| ------------ | ------------------------------------------------------------------------------------------------ |
-| Managed      | `@db.view` + `@db.view.for <Entry>` [+ `@db.view.joins` ...]                                     |
-| Materialized | Managed view + `@db.view.materialized` (PG native; plain live view elsewhere; refused on memory) |
-| External     | `@db.view` only (no `@db.view.for`); Atscript never creates/drops it                             |
+## Views
 
 ```atscript
-@db.view 'active_tasks'
-@db.view.for Task
-@db.view.joins User, `User.id = Task.assigneeId`
-@db.view.filter `Task.status = 'active'`
-interface ActiveTask {
-    id: Task.id
-    title: Task.title
-    assigneeName?: User.name
+@db.view 'open_orders'
+@db.view.for Order
+@db.view.joins Customer, `Customer.id = Order.customerId`, 'left'
+@db.view.filter `Order.status != 'shipped'`
+export interface OpenOrder {
+    @meta.id
+    id: Order.id
+    total: Order.total
+    customerName?: Customer.name
 }
 ```
 
-View field refs keep the SOURCE column for the DB layer (`id: Task.id` reads `tasks.id`) and its storage: a column over a plain source column or the `min`/`max` of one (through views over views) filters / sorts / buckets as on the table (MySQL TIMESTAMP); a storage annotation on the view field is not consulted; over HTTP, `/meta` resolves a chained ref to its terminal field (a view's `assigneeId: Task.assigneeId` → `User.id` with `db.rel.FK` inherited) so value-help works on view fields — see `relations.md § Meta FK ref shape`. `@db.ignore`d view fields have no column: excluded from `CREATE VIEW`, from the definition hash and from queries (400); JSON-source paths are not queryable (400) — except a primitive leaf exposed as its own view field (`theme?: User.settings.theme`; see § JSON leaf fields).
+View, relation or query: filter / sort by a column of another table → view with a join; the other row as an object → `$with`; totals over rows the caller chooses → `aggregate()`; an editable list with joined columns → [writable view](writable-views.md).
 
-### Join rules
+| Kind                                                           |                                               |
+| -------------------------------------------------------------- | --------------------------------------------- |
+| managed: `@db.view.for`                                        | created by sync, calculated at each read      |
+| [materialized](#materialized-views): + `@db.view.materialized` | rows stored on PostgreSQL                     |
+| external: only `@db.view 'name'`                               | belongs to somebody else; sync only checks it |
 
-| #   | Rule                                                                                                                                                                                                                                                          |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Joins are INNER by default on every adapter; 3rd arg `'left'` keeps unmatched entry rows: ``@db.view.joins User, `User.id = Task.assigneeId`, 'left'``.                                                                                                       |
-| 2   | A field read from a left-joined table MUST be optional (`assigneeName?: User.name`) — compile error otherwise. `@db.agg.count` / `countDistinct` fields exempt; a CONDITIONAL `@db.agg.sum` exempt too (`COALESCE(…, 0)`); other `sum`/`avg`/`min`/`max` not. |
-| 3   | Joins apply in declaration order; a join condition may reference the entry table + joins declared BEFORE it (chains `Order → Customer → Region`). Forward refs = compile error.                                                                               |
-| 4   | Every scope name (entry + joins) is unique: joining the entry table or the same table twice = compile error, the message suggests a `@db.alias` type (§ Join aliases). A join target may be a `@db.view` (§ Views over views).                                |
-| 5   | `@db.view.filter` on a left-joined table's field drops unmatched rows (acts inner) — put match restrictions into the join condition.                                                                                                                          |
-| 6   | View predicates support `= != < <= > >= in, not in, exists, not exists, and/or/not`. `matches` fails sync on SQL (and in Mongo join conditions). JSON paths in conditions fail sync.                                                                          |
-| 7   | Object view field over a flattened source → one view column per leaf; over a `@db.json` source → needs `@db.json` on the view field (sync error otherwise). A chain into a JSON field must end at a string/number/boolean leaf (compile error).               |
-| 8   | A view field / join / filter ref to a SOURCE field with `@db.ignore`, a host-computed field or a nav relation fails sync (`… has no column — "x" is @db.ignore, host-computed or a navigation relation`).                                                     |
+### Fields
+
+- `x: Order.total` reads that column; a field WITHOUT a chain ref reads the field of the same name (missing → compile error, other type → warning). Reading a type that is not joined is a compile error.
+- **An optional source must be optional in the view**; the compiler only checks it for left joins and calculated fields.
+- **A view has a key only with `@meta.id` on its own field or through `extends`.** Without it `findById()` → `null`, `/one/1` → 404, no warning.
+- Storage annotations have no effect on view fields, except `@db.column`. A `@db.json` object needs `@db.json` on the view field too.
+- One leaf of a JSON object: `theme?: User.settings.theme` (text, number, boolean): filterable and sortable, but calculated per row, no index; another type or missing = `null` (MongoDB returns what is stored). Not in `@db.view.filter` / join conditions on SQL.
 
 ### Thin views — `extends` the entry
 
-`export interface TaskRow extends Task { customerName?: Customer.name }` with `@db.view.for Task` → every Task field is a view field (no `id: Task.id` restating).
+`export interface OrderRow extends Order { customerName?: Customer.name }` with `@db.view.for Order`: all fields with their annotations, the key and the relations (`$with`, `$some` work on the view); no indexes. Only the table of `@db.view.for` or plain interfaces can be extended. Annotations above the interface do NOT come along: repeat `@db.space`, `@db.schema`. View-only labels → `annotate OrderRow { … }`.
 
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                       |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | An inherited field IS the entry's field: reads the entry's own column under its name — an inherited FK (`customerId: Customer.id`) reads `tasks.customer_id`, NEVER `customers.id`, even when the view joins `Customer`.                                                                                                                                   |
-| 2   | Carries the entry's annotations + seals (`@db.writeOnly`, `@db.encrypted`; no seal stamping) and its nav relations (`$with`, `$some`/`$none` on the view resolve under the entry table).                                                                                                                                                                   |
-| 3   | Index / search-index annotations of inherited fields stay the TABLE's — the view has none (adapters' `onFieldScanned` gets them stripped). A view's OWN field keeps its index annotations (engines searching the view).                                                                                                                                    |
-| 4   | Defaults / `@db.onUpdate.*` / version inert on reads; writes via a writable view go to the table, which applies them.                                                                                                                                                                                                                                      |
-| 5   | `annotate View { @meta.label 'X' field }` (or an `annotate View as Copy { … }` copy) on an inherited field = view-only annotation; field stays the entry's; table keeps its own.                                                                                                                                                                           |
-| 6   | Compile: extending a `@db.table` / `@db.view` other than the entry = error (`A view extends only its @db.view.for entry or plain interfaces — "X" brings the fields of "Y"`); external views extend plain interfaces only; plain-interface fields are the view's OWN (same-name rule applies). Inherited fields skip the left-join (VW7) and scope checks. |
-| 7   | Interface-level annotations are NOT inherited (Atscript `extends` rule): the table's `@db.table`, `@db.space`, `@db.schema`, `@db.depth.limit`, `@meta.label` … stay the table's. A view over a table in a named space MUST repeat `@db.space '<name>'` — else it is a "default"-space model (manifest group, `@TableController` binding).                 |
+### Joins
 
-### Field scope checks
+- Inner by default: rows without a partner disappear. `'left'` keeps them, joined fields must be optional (counts and conditional sums excepted).
+- Conditions may use the table of `@db.view.for` and joins ABOVE. Several matches = several rows.
+- A `@db.view.filter` on a left-joined field drops the rows without a partner: put the condition into the join.
+- The same table twice / self-join: `@db.alias Employee` + `export type Manager = Employee`, then `Manager.id = Employee.managerId`. Only a name in views: not in `@db.view.for`, no `db.get()`.
+- First row only: 4th value of the join, `` 'left', `price desc, id` `` (the kind must be written). Scalar fields of the joined table, its single-field primary key is appended; empty counts as smallest. Text order differs per database: order by numbers or times.
+- **Two joined lists multiply each other** and make sums too large: total one of them in a view of its own and join that.
+- Views may read views (`for` and joins). A filter on top of totals runs after them.
 
-| #   | Rule                                                                                                                                                                                                                                                                      |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | A chain ref must read the entry or a joined type — else compile error `Field "x" reads "Customer", which the view does not join — add @db.view.joins Customer, …`; runtime twin at first use (`… is neither the view's entry nor one of its joins — add @db.view.joins`). |
-| 2   | A field WITHOUT chain ref (not agg / `@db.compute` / `@db.compute.host` / `@db.ignore`) reads the entry's same-named field: missing → ERROR (`… which does not exist — type it with a chain ref … or mark it @db.ignore`); primitive type differs → WARNING.              |
+### Aggregate views
 
-### JSON leaf fields
-
-`theme?: User.settings.theme` where `settings` is `@db.json` → a typed view column; filter / sort / `$groupBy` it like any column.
-
-| #   | Rule                                                                                                                                                                                                                                                                                        |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Leaf must be `string` / `number` / `boolean` (compile error otherwise). Declare the view field optional — it is `null` for a missing key, SQL `NULL` column, JSON `null`, or a value of ANOTHER JSON type.                                                                                  |
-| 2   | No coercion: `"14"` is not a number, `1` is not `true`. Numbers are doubles (ints > 2^53 lose precision).                                                                                                                                                                                   |
-| 3   | Usable as SELECT column, GROUP BY dimension, `@db.agg.*` source (`@db.agg.sum "settings.score"`), `@db.view.having` operand. NOT in join ON / `@db.view.filter` (sync error).                                                                                                               |
-| 4   | Computed per row — no index; filters/sorts on it scan the source. Need speed → `@db.column.derived` on the table (below), then read that column from the view.                                                                                                                              |
-| 5   | MongoDB: reads the document path with NO type guard (off-type values written outside atscript-db pass through). SQL adapters guard with `json_type` / `JSON_TYPE` / `jsonb_typeof`.                                                                                                         |
-| 6   | A path segment containing `"`, `\` or a control char fails sync (`JSON path segment … can't be extracted`).                                                                                                                                                                                 |
-| 7   | Custom SQL adapters: implement `SqlDialect.jsonExtract` → `creating-adapters.md § SQL helpers`.                                                                                                                                                                                             |
-| 8   | A view field over a whole PRIMITIVE `@db.json` field (`score?: User.score`) reads its typed value the same way (SQL: extraction at the JSON root) — returns `9`, not the JSON text `'9'`, and sorts / filters by value. A view field that declares `@db.json` itself keeps the JSON column. |
-
-### Derived columns
-
-`@db.column.derived` on a TABLE field typed `Order.payload.customer.id` (chain ref into the table's own `@db.json` field) → a real, indexable column; a view reads it like any column (`customer: Order.customerId`; on Mongo/memory that resolves to the source path, nullable). Every read fills it; an inclusion `$select` of it never pulls its JSON source along; writes drop it. Rules → [annotations.md](annotations.md); sync → [schema-sync.md](schema-sync.md); custom-adapter contract → [creating-adapters.md § Derived columns](creating-adapters.md#derived-columns).
-
-### Join aliases
-
-`@db.alias <Target>` on `export type Alias = Target` (Target = `@db.table` or `@db.view`, never another alias) declares a scope name a view can join under — the way to join one table twice or self-join the entry:
-
-```atscript
-@db.alias Employee
-export type Manager = Employee
-
-@db.view.for Employee
-@db.view.joins Manager, `Manager.id = Employee.managerId`, 'left'
-interface Staff {
-    id: Employee.id
-    managerName?: Manager.name
-}
-```
-
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                 |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Compile errors: not a plain `export type X = Target` equal to the argument; target not a table/view; `@db.table` / `@db.view` on the alias; an alias cannot be the `@db.view.for` entry; each alias joined once per view.                                                                                                                            |
-| 2   | Runtime: `TViewJoin.scope` = the alias name (`"Manager"`), `targetTable` = physical (`"employees"`); `resolveRefSource(ref).table` and `TViewColumnMapping.sourceTable` = the scope name; `aliasTargetOf(Alias)` = the aliased type.                                                                                                                 |
-| 3   | SQL: `LEFT JOIN "employees" AS "Manager"`; Mongo: `$lookup.from` physical, docs under `__joined_Manager`. Snapshot shape → `schema-sync.md § View sync`.                                                                                                                                                                                             |
-| 4   | Not an object: never synced/tracked (`dependsOn` names the physical table); `DbSpace.get/getTable/getView(Alias)` throw; an alias in a `syncSchema` inventory is skipped; its runtime metadata carries no `db.table` / `db.view` (`isDbEntityType(Alias) === false`). `/meta` chains through an alias resolve to the aliased table's terminal field. |
-
-### First-row joins
-
-4th `@db.view.joins` arg = an ordering of the TARGET's fields → only the FIRST matching target row joins; every field read through the scope comes from that one row. Usually through a `@db.alias` (so the same table can also be joined normally for counts):
-
-```atscript
-@db.alias Issue
-export type OldestOpenIssue = Issue
-
-@db.view.joins OldestOpenIssue, `OldestOpenIssue.ticketId = Ticket.id and OldestOpenIssue.status = 'open'`, 'left', `raisedAt, id`
-```
-
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Keys: `key [asc\|desc]`, comma-separated; unqualified = target field; `Target.key` allowed for the target only. Target PK appended as final `asc` key unless already present → deterministic per adapter. TEXT keys follow the column collation (SQLite/Mongo binary, PG locale, MySQL `_ai_ci` case-insensitive) → the pick can differ across adapters; for cross-adapter parity order by numeric/timestamp keys (+ PK tie-break). |
-| 2   | The kind must be written to reach position 4 (`'left'` keeps entries without a match → fields optional per VW7; `'inner'` drops them).                                                                                                                                                                                                                                                                                              |
-| 3   | NULL is the SMALLEST value on every adapter (first in `asc`, last in `desc`; PG renders `NULLS FIRST/LAST`). Prefer required keys.                                                                                                                                                                                                                                                                                                  |
-| 4   | Compile errors: VJ6 key not a scalar target field (object / array / `@db.json` / `@db.encrypted` / `@db.writeOnly` / `@db.ignore` / nav; encrypted / writeOnly also throw at first use); VJ7 target without exactly one `@meta.id` (composite PK unsupported); VJ8 duplicate key.                                                                                                                                                   |
-| 5   | Works in grouped views (first-row fields are dimensions, never split a per-entry group); later joins may chain from the first-row scope. "First per arbitrary group" → grouping view as entry + first-row join.                                                                                                                                                                                                                     |
-| 6   | Runtime: `TViewJoin.first = { order: [{ ref (type = target), desc }], key }`. SQL: correlated subquery in `ON` (`pk = (SELECT pk … ORDER BY … LIMIT 1)`); Mongo: pipeline `$lookup` + `$sort` + `$limit: 1`. Index `(joinKey, orderKeys…, pk)`.                                                                                                                                                                                     |
-| 7   | Adapter must list `firstJoin` in `viewCapabilities()` (all bundled adapters do; default empty → sync refusal, and the adapter's `ensureTable()` throws).                                                                                                                                                                                                                                                                            |
+Fields without `@db.agg.*` are the groups. `@db.view.filter` = which rows count, `@db.view.having` = which groups (names of the view; compile error without totals). Annotations and empty groups → [annotations.md § Aggregation](annotations.md#aggregation-view-fields-only). Only totals and no group = one row; on MongoDB no row when nothing matches: `findOne()` may be `null`. The caller chooses the rows (last month)? Use `aggregate()`.
 
 ### Computed columns
 
-`` @db.compute `openCount * 10 + overdueCount` `` on a view field (typed `number`) → a column the DB evaluates; sorts / filters / pages / `@db.view.having` / views-over-views like any column. Compile rules VC1–VC6 → [annotations.md § Computed columns](annotations.md#computed-columns-view-fields-only).
-
-| #   | Behavior                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | IEEE double everywhere (`7 / 2 = 3.5`); NULL operand → NULL; `/ 0` → NULL (never an error). Equality filters on fractional results are fragile — use ranges. Overflow past ±1.8e308: PG / MySQL raise an error (the whole read fails), SQLite / Mongo return ±Infinity.                                                                                                                                                      |
-| 2   | Ratio of aggregates = two `@db.agg.*` fields + `` @db.compute `total / n` `` (no aggregate calls inside expressions; no arithmetic inside predicates — reference a computed field).                                                                                                                                                                                                                                          |
-| 3   | Seals: an operand `@db.writeOnly` (transitively) → computed field write-only; an `@db.encrypted` operand → error at first use (`ciphertext cannot be computed`).                                                                                                                                                                                                                                                             |
-| 4   | Runtime: `TViewColumnMapping.expr` (leaves = view paths; `sourceColumn: ""`), `TDbFieldMeta.computed = { operands, via }` (transitive non-computed operands + intermediate computed fields), `/meta` `computed: true`.                                                                                                                                                                                                       |
-| 5   | moost-db: a computed field is visible only while EVERY operand AND every intermediate computed field (`via`) passes `hasField` — otherwise unknown field + sealed from reads.                                                                                                                                                                                                                                                |
-| 6   | SQL: each leaf `CAST(… AS REAL / DOUBLE / DOUBLE PRECISION)`, `NULLIF(divisor, 0)`, excluded from GROUP BY; a JSON-dimension leaf in a grouped view reads `MIN(<extract>)` (MySQL ONLY_FULL_GROUP_BY). Mongo: leaves `$toDouble`, `$add`/`$subtract`/`$multiply`, guarded `$divide`, nested `$ifNull`. HAVING on a computed column renders the expression (never the alias — MySQL would bind a same-named GROUP BY column). |
-| 7   | Adapter must list `compute` in `viewCapabilities()` (else sync refusal + `ensureTable()` throws); SQL dialect needs `castDouble`. MySQL 8.0.17+ / MariaDB 10.4.5+ (conservative) for `CAST … AS DOUBLE`.                                                                                                                                                                                                                     |
-
-Hash: join `order` + column `expr` are snapshot keys emitted only when set; changing an expression / operand / order key / direction recreates the view.
-
-### Views over views
-
-`@db.view.for` / `@db.view.joins` accept a managed or external `@db.view`. The downstream view reads the upstream view's OWN physical columns (`@db.column` renames, flattened `__` leaves, JSON root + `json` leaf path, `@db.agg.*` measures as plain leaves; optional upstream fields → `nullable`). `tableNameOf(view)` = its `@db.view` name. Cycle = compile error (`View 'A' depends on itself: A → B → A`) and a sync refusal. A downstream filter cannot push past an upstream `GROUP BY`. Sync order / cascade / refusals → `schema-sync.md § View sync`.
-
-Sync detail: a view's definition = entry table + joins WITH their ON conditions and kind + each column's physical source + aggregate + filter + having + materialized flag + fields; a physical table already sitting under a managed view's name is a pre-flight refusal, not a silent skip. See `schema-sync.md § View sync`.
-
-### Skipped joins on view reads
-
-MySQL / SQLite / MongoDB read a managed view WITHOUT the `left` joins a read does not need (inline copy of the definition, `(<select>) AS \`view\``+ MySQL`/_+ MERGE _/`; Mongo: the view pipeline on the entry collection minus `$lookup`/`$unwind`). PostgreSQL reads by name — its planner removes such joins itself (verified: COUNT, composite / literal-pinned keys, first-row joins). Results always equal the stored view's.
-
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                                  |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Skipped only if UNUSED: no `$select`ed column (no `$select` on a row read = every column; grouped without one = its `$groupBy` fields; `$count` = none), filter / `$sort` / `$groupBy` / aggregate / `$having` key, computed column operand, kept join's ON, or `@db.view.filter` reads it.                                                                           |
-| 2   | …AND at most one match: `left` join to a TABLE that is a first-row join, or whose ON is a pure `and` of `=` covering EVERY field of the PK or of one `@db.index.unique` (other side: same design type + same collation / type overrides / table charset, or a literal of the type).                                                                                   |
-| 3   | Never skipped: `inner`, `or`/`not` ON, non-unique or partial-key join, join to a view (EXCEPT a grouped managed view joined on ALL its GROUP BY fields — one row per key); grouped (`@db.agg.*`), materialized, external views; MySQL views in a `@db.schema`; search / vector / geo reads. Mongo: a unique key over an OPTIONAL field doesn't count (partial index). |
-| 4   | Uniqueness comes from the MODEL — declare `@db.index.unique` (and sync it) for lookups you want skipped.                                                                                                                                                                                                                                                              |
-| 5   | Reads use the definition generated from the `.as` model; a view altered by hand in the DB is honoured only by reads that skip nothing. They read the view's TABLES: a DB user granted only the view needs the opt-out.                                                                                                                                                |
-| 6   | Opt out: `viewJoinPruning: false` in `createAdapter` / `new MysqlAdapter(driver, opts)` / `new SqliteAdapter(driver, opts)` / `new MongoAdapter(db, client, opts)`; per view: `db.getAdapter(View).viewJoinPruning = false`.                                                                                                                                          |
-| 7   | Custom adapters: `view.readPlan(neededColumns)` (+ `queryReadColumns(query, kind)` from `@atscript/db`) gives the pruned plan/columns; SQL: `viewReadSource(dialect, readable, name, query, kind)` from `@atscript/db-sql-tools` returns a FROM source for `buildSelect` / aggregate builders.                                                                        |
-
-### Materialized views
-
-| #   | Rule                                                                                                                                                                                                              |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | PostgreSQL: native `CREATE MATERIALIZED VIEW IF NOT EXISTS … AS SELECT`, populated on creation; rows STALE until `await db.getView(V).refresh()` (`REFRESH MATERIALIZED VIEW`, plain — reads wait while it runs). |
-| 2   | Sync NEVER refreshes an unchanged one (keeps rows); a changed definition → `DROP MATERIALIZED VIEW` + create (fresh rows; GRANTs lost → re-grant).                                                                |
-| 3   | MySQL / SQLite / MongoDB: plain, always-live view; `refresh()` no-op. Memory: refused (read-through T1).                                                                                                          |
-| 4   | Never join-pruned (read as stored); never writable (R1). External `@db.view` over a PG materialized view: columns checked via `pg_attribute`.                                                                     |
-
-### Read-through on backends without native views
-
-`BaseDbAdapter.supportsNativeViews()` false (memory) → `DbSpace` reads a managed view through its ENTRY table's adapter (view filter AND-ed in, `$select` = view columns); sync creates nothing for it. Only PROJECTION views qualify:
-
-| #   | Rule                                                                                                                                                                           |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| T1  | Managed, not `@db.view.materialized`.                                                                                                                                          |
-| T2  | Entry is a table.                                                                                                                                                              |
-| T3  | No `@db.view.joins`, no `@db.agg.*` / `@db.view.having`, no `@db.compute`.                                                                                                     |
-| T4  | Every stored field reads the same-named entry field from the same column (inherited, untyped same-name, or `x: Entry.x` without `@db.column` rename); no JSON-leaf extraction. |
-| T5  | `@db.ignore` and host-computed fields allowed (no column).                                                                                                                     |
-| T6  | `@db.view.filter`: field vs value only (no field-to-field), no `not (…)` over an optional field, no `null` in `in` / `not in`.                                                 |
-
-Anything else → `View "v": MemoryAdapter has no native views, so the view is read through its entry table — that works for projection views only (no joins, aggregates, computed columns or renamed fields): <problem>` from `db.getView()` (EVERY call) and the sync pre-flight. Test join / aggregate views on SQLite `:memory:`. External views unaffected (memory: provider-backed objects). Custom adapter with `supportsNativeViews() === false` MUST honour `query.controls.$select`.
+`` @db.compute `paid + orders * 10` `` → filter, sort and page by it like by any column; also in `@db.view.having`. Empty operand → `null`, `/ 0` → `null`, `7 / 2` = 3.5. Overflow: error of the whole read on PostgreSQL / MySQL, `Infinity` on SQLite / MongoDB. Compare fractions with ranges, not `=`. Hidden from a caller when one of its fields is hidden, write-only when one is; not over encrypted fields. Not on memory.
 
 ### Read seals
 
-A view column inherits the read seals of the source field it reads — no annotation on the view field; travels through views over views.
+A view field over a `@db.writeOnly` source is write-only, over an `@db.encrypted` source encrypted (needs the keys; no filter, sort, total), also under another name or in a total. A list / JSON value with a sealed field inside must take the source's type (`items: Account.items`) or declare the field, else refused.
 
-| Source field    | View column                                                                                                                                                                                                                                                                  |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@db.writeOnly` | Write-only on the view too (over the field, a leaf of a write-only object, or an `@db.agg.*` over it): the HTTP view controller seals it out of every read and 400s filter / sort on it.                                                                                     |
-| `@db.encrypted` | Reads the ciphertext column and is encrypted on the view: rows come back DECRYPTED (the view's `DbSpace` needs the `encryption` config), filter / sort → `ENC_FIELD_FILTER` / `ENC_FIELD_SORT`. An aggregate over it fails at first use (`ciphertext cannot be aggregated`). |
+### Reading
 
-Sealed field INSIDE an array / `@db.json` value: the view must declare it (`items: { name: string, key?: string }[]`, stays sealed), take the source's type (`items: Account.items`) or leave the column out — else refused at build (`"items" is read whole, with the sealed field "items.key" …`). `@db.agg.min` / `max` over such a value: refused.
+Same read methods as a table; every column can be filtered and sorted except JSON, encrypted and host-computed ones. Writes throw (writable views: `view.entryTable`).
 
-`@db.writeOnly` stays an HTTP-layer contract — server code reading the view still sees the value.
+**Unused left joins are skipped** (SQLite, MySQL, MongoDB; PostgreSQL does it itself) when the read does not need them and the join finds one row at most (whole primary key, a declared `@db.index.unique`, or a first-row join). So pass `$select`, use `'left'`, declare unique indexes. Such a read uses the model's definition directly on the tables: a user with rights on the view only, or a view changed by hand, needs `viewJoinPruning: false` (adapter option, or `db.getAdapter(View).viewJoinPruning = false`).
 
-Compile errors: `@db.column.searchable` / `@db.index.fulltext` on a view field over a write-only source; `@db.sort.nulls` on one over an encrypted source. Compile checks also read a ref field's INHERITED annotations (what its runtime metadata carries): `@expect.int` on the source makes a ref field searchable (no need to repeat it); `@db.amount.currency.ref` / `@db.unit.ref` on a field inheriting `@db.amount.currency` / `@db.unit` is an error.
+### Materialized views
 
-Row actions on a view: `@DbActionsFrom(() => SourceController)` on the view controller lists the source table's actions; the id map derives from the view's plain column over the source's `preferredId` → [view-actions.md](view-actions.md).
+PostgreSQL only: rows are as old as the last `await db.getView(V).refresh()`; neither writes nor sync renew them; reads wait during a refresh. SQLite, MySQL, MongoDB: a normal live view, `refresh()` does nothing. Memory refuses it.
 
-## Aggregate views
+### Read-through on backends without native views
 
-Plain (non-aggregated) fields become `GROUP BY` keys automatically; `@db.agg.*` fields are the measures. Do NOT add `@db.column.dimension` here — that annotation marks table fields for runtime `aggregate()`/`$groupBy`, not view definitions:
+The memory adapter reads the view's table instead. Possible only for: a table as `@db.view.for`, no joins, totals, computed columns, not materialized, same field names, no values from inside JSON, filters of fields against values (no `not (…)` over an optional field, no `null` in a list). Everything else is refused by `getView()` and sync: test on SQLite `:memory:`.
 
-```atscript
-@db.view
-@db.view.for Order
-@db.view.having `totalRevenue > 100`
-interface CategoryStats {
-    category: Order.category
-    @db.agg.sum 'amount'
-    totalRevenue: number
-    @db.agg.count
-    orderCount: number
-}
-```
-
-Functions: `sum`, `avg`, `count`, `min`, `max`, `countDistinct`. Any of them takes a 2nd query arg → conditional aggregate (``@db.agg.sum "amount", `status = 'paid'` ``; `COUNT(*)` spelled ``@db.agg.count '*', `…` ``). Rules (NULL results, optional fields, scope) → [annotations.md § Aggregation](annotations.md#aggregation-view-fields-only).
-
-## Lifecycle
-
-| Op                               | Triggers                                                                                       |
-| -------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `db.getTable(T)` first call      | Adapter factory → `new AtscriptDbTable(...)` → `adapter.registerReadable(readable)`.           |
-| `table.ensureTable()`            | Creates the physical table/collection if missing. Idempotent.                                  |
-| `table.syncIndexes()`            | Diffs declared indexes vs existing (filtered by `atscript__` prefix) and applies changes.      |
-| `syncSchema(space, types, opts)` | Locks → ensures tables → applies column/index/FK diff → stores snapshot. See `schema-sync.md`. |
-
-Tables are created once per type within a `DbSpace`; dropping and re-creating a `DbSpace` is the only way to replace an adapter factory.
+Sync of views → [schema-sync.md](schema-sync.md#views). Actions of the table on a view → [view-actions.md](view-actions.md). Docs: https://db.atscript.dev/views/

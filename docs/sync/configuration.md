@@ -1,18 +1,13 @@
 ---
-outline: deep
+description: "Tell asc db sync which database and which models to use: an address or a function, include and exclude, models from packages, several databases."
 ---
 
-# Configuration
+# Connect the Command
 
-<!--@include: ../_experimental-warning.md-->
+`asc db sync` reads the field `db` of `atscript.config.js`. [Installation](/guide/setup#configuration-file) explains the rest of this file.
 
-Schema sync reads its database connection from the `db` section of your `atscript.config.mts`. This page covers all configuration options.
-
-## Config File Setup
-
-Add a `db` section to your `atscript.config.mts`:
-
-```typescript
+```js
+// atscript.config.js
 import { defineConfig } from "@atscript/core";
 import ts from "@atscript/typescript";
 import { dbPlugin } from "@atscript/db/plugin";
@@ -20,111 +15,83 @@ import { dbPlugin } from "@atscript/db/plugin";
 export default defineConfig({
   rootDir: "src",
   plugins: [ts(), dbPlugin()],
-  format: "dts",
   db: {
-    adapter: "@atscript/db-sqlite",
-    connection: "./myapp.db",
+    adapter: "@atscript/db-postgres",
+    connection: () => process.env.DATABASE_URL,
   },
 });
 ```
 
-::: info
-`dbPlugin()` is required to register `@db.*` annotations. The full base config is covered in [Setup](/guide/setup). This page focuses on the `db` section only.
+| Field        | Meaning                                                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `adapter`    | the package for your database                                                                                            |
+| `connection` | the address as text, or a function that returns it. The function may be `async`                                          |
+| `options`    | options for the driver and the adapter, the second argument of [`createAdapter()`](/guide/connect#options-of-the-driver) |
+| `include`    | only these `.as` files. Replaces `include` of the whole configuration                                                    |
+| `exclude`    | not these files. Replaces `exclude` of the whole configuration                                                           |
+
+The address is a text for every database, for MySQL too: `"mysql://user:password@localhost:3306/shop"`. More settings, such as `ssl`, go into `options`. [Installation](/guide/setup#configuration-file) has an address for each database.
+
+A function runs only when you sync. So a build without `DATABASE_URL` still works.
+
+::: tip Not for the memory database
+`@atscript/db-memory` lives in your process, so the command cannot reach it. Create its tables [from your code](./at-startup).
 :::
 
-## Declarative Config
+## Your own connection
 
-The declarative format specifies the adapter package and connection:
+`db` can be a function that returns a [`DbSpace`](/guide/connect#creating-a-dbspace). You need this for an option of the space, above all for the keys of [encrypted fields](/api/encryption). With `@db.encrypted` in a model and without keys the command stops:
 
-```typescript
-db: {
-  adapter: '@atscript/db-sqlite',
-  connection: './myapp.db',
-}
-```
-
-| Option       | Type                      | Description                                                         |
-| ------------ | ------------------------- | ------------------------------------------------------------------- |
-| `adapter`    | `string`                  | Package name of the DB adapter (e.g., `'@atscript/db-sqlite'`)      |
-| `connection` | `string \| () => string`  | Connection string, file path, or factory function                   |
-| `options`    | `Record<string, unknown>` | Additional options passed to `createAdapter()`                      |
-| `include`    | `string[]`                | Glob patterns for `.as` files to include (overrides root `include`) |
-| `exclude`    | `string[]`                | Glob patterns for `.as` files to exclude (overrides root `exclude`) |
-
-The CLI resolves the adapter by importing the package and calling its `createAdapter(connection, options)` function.
-
-### Connection strings by adapter
-
-| Adapter                 | Example Connection                                                    |
-| ----------------------- | --------------------------------------------------------------------- |
-| `@atscript/db-sqlite`   | `'./data.db'` or `':memory:'`                                         |
-| `@atscript/db-postgres` | `'postgresql://user:pass@localhost:5432/mydb'`                        |
-| `@atscript/db-mysql`    | `{ host: 'localhost', port: 3306, user: 'root', database: 'mydb' }`   |
-| `@atscript/db-mongo`    | `'mongodb://localhost:27017/mydb'`                                    |
-| `@atscript/db-memory`   | `(none)` — in-memory, no connection; sync at runtime via `syncSchema` |
-
-### Dynamic connection
-
-The `connection` option can be a function that returns a connection string. This is useful for reading environment variables or secrets at sync time:
-
-```typescript
-db: {
-  adapter: '@atscript/db-postgres',
-  connection: () => process.env.DATABASE_URL!,
-}
-```
-
-## Callback Config
-
-For full control, pass a callback that returns a configured `DbSpace`:
-
-```typescript
+```js
 import { DbSpace } from "@atscript/db";
-import { PostgresAdapter, PgDriver } from "@atscript/db-postgres";
+import { PgDriver, PostgresAdapter } from "@atscript/db-postgres";
 
 export default defineConfig({
-  // ...
-  db: async () => {
-    const driver = new PgDriver({
-      connectionString: process.env.DATABASE_URL,
-      max: 5,
+  rootDir: "src",
+  plugins: [ts(), dbPlugin()],
+  db: () => {
+    const driver = new PgDriver(process.env.DATABASE_URL);
+    return new DbSpace(() => new PostgresAdapter(driver), {
+      encryption: { defaultKeyId: "k1", keys: { k1: process.env.DB_KEY_1 } },
+      onClose: () => driver.close(),
     });
-    return new DbSpace(() => new PostgresAdapter(driver));
   },
 });
 ```
 
-This bypasses adapter auto-resolution entirely — you construct the `DbSpace` yourself with any driver configuration you need.
+`include` and `exclude` of the whole configuration hold then.
 
-## Scoping Sync to Specific Files
+## Choose the files {#scoping-sync-to-specific-files}
 
-Use `include` and `exclude` to control which `.as` files are compiled for sync. This is useful when your project has `.as` files that aren't database tables (e.g., validation-only types):
+Without a setting, sync takes all `.as` files of the project. Files without tables or views do no harm. With `include` you name the files yourself:
 
-```typescript
+```js
 db: {
-  adapter: '@atscript/db-sqlite',
-  connection: './myapp.db',
-  include: ['src/db/**/*.as'],
-  exclude: ['src/db/deprecated/**'],
-}
+  adapter: "@atscript/db-sqlite",
+  connection: "./shop.db",
+  include: ["db/**/*.as"], // the files in src/db
+},
 ```
 
-When omitted, sync compiles all `.as` files matching the root config's patterns and takes the exported types with `@db.table`, `@db.view` or `@db.view.for`.
+::: danger Two mistakes with `include` and `exclude`
+- **The patterns count from `rootDir`.** With `rootDir: "src"`, the pattern `src/db/**/*.as` matches nothing. The command prints `Nothing to sync.` and ends with exit code 0, as if all was well.
+- **A file that you exclude is a table that you delete.** If `orders` was synced before and you exclude its file, the plan says `- orders — drop table`.
+:::
 
-## Models from Packages {#packaged-models}
+## Models from packages {#packaged-models}
 
-Your app may register models that the CLI does not see, such as `syncSchema(db, [...appModels, PackagedModel])`. Declare them with `models`, at the top level of the config, so that `asc db sync` plans from the same set:
+If a package brings tables of its own, add its models in the field `models`, next to `db`:
 
-```typescript
+```js
 export default defineConfig({
-  // ...
+  // …
   models: () => import("some-package/models"),
 });
 ```
 
-The callback returns an array of models, a module namespace, or any nesting of the two. Every export with `@db.table`, `@db.view` or `@db.view.for` joins the inventory, each model once. The CLI prints `Loaded N packaged model(s) from config.models`. When the callback throws, the command prints the error and exits with `1`.
+The function returns a list of models, a module, or lists of these. Every table and view in it is taken once. The command prints `Loaded 2 packaged model(s) from config.models`. If the function throws, the command ends with exit code 1.
 
-The callback runs in Node, so the package must offer JavaScript. For a package that ships only its `.as` files, re-export the model from an `.as` file of your project instead:
+A package that has only `.as` files cannot be imported by Node.js. Export its model again from an `.as` file of yours:
 
 ```atscript
 import { PackagedModel } from 'some-package/models'
@@ -132,43 +99,33 @@ import { PackagedModel } from 'some-package/models'
 export annotate PackagedModel {}
 ```
 
-## Environment-Based Config
+If you use a model of a package and do not add it, the command says so: `Not managed by this sync, declared in a package: …`. A table that was synced before is deleted then, as with `exclude`.
 
-Use standard Node.js environment detection for different sync settings:
+## Several databases {#several-databases}
 
-```typescript
-const isProd = process.env.NODE_ENV === "production";
+The command works on one database, and [`@db.space`](./model-manifest#multi-database-apps-db-space) means nothing to it: it creates the tables of all spaces there. Write one configuration per database, and give each its own files:
 
+```bash
+npx asc db sync -c atscript.shop.config.js
+npx asc db sync -c atscript.analytics.config.js
+```
+
+```js
+// atscript.analytics.config.js
 export default defineConfig({
-  // ...
+  rootDir: "src",
+  plugins: [ts(), dbPlugin()],
   db: {
     adapter: "@atscript/db-postgres",
-    connection: isProd ? process.env.DATABASE_URL! : "postgresql://localhost:5432/myapp_dev",
+    connection: () => process.env.ANALYTICS_URL,
+    include: ["analytics/**/*.as"],
   },
 });
 ```
 
-::: tip
-For production deployments, consider using the [programmatic API](./programmatic) instead of the CLI. This gives you full control over sync options, error handling, and integration with your deployment pipeline.
-:::
+The first one gets `exclude: ["analytics/**"]`. Or [sync from your code](./model-manifest#multi-database-apps-db-space), where the spaces are lists of their own.
 
-## Lock Configuration
+## Next steps
 
-Distributed-lock parameters are not exposed in the config file — defaults are sane for most setups (30s TTL, 60s wait, 500ms poll). To tune them, use the [programmatic API](./programmatic):
-
-```typescript
-import { syncSchema } from "@atscript/db/sync";
-
-await syncSchema(db, types, {
-  podId: process.env.HOSTNAME, // identifiable in logs
-  lockTtlMs: 60_000,
-  waitTimeoutMs: 120_000,
-  pollIntervalMs: 1000,
-});
-```
-
-## Next Steps
-
-- [CLI](./cli) — command-line usage and flags
-- [Programmatic API](./programmatic) — using sync from code
-- [CI/CD Integration](./ci-cd) — deployment strategies
+- [The Sync Command](./cli)
+- [Deploy](./ci-cd)

@@ -1,130 +1,128 @@
 ---
-outline: deep
+description: "Fields that only the insert sets, or only a later update: ignore or refuse the value in every other write."
 ---
 
-# Create-only and Update-only Fields
+# Create-Only and Update-Only Fields
 
-<!--@include: ../_experimental-warning.md-->
-
-Some fields are written in one kind of write only: an order type chosen when the order is created and never changed, an approver that is set later and never at creation. Mark them, and every write path enforces it:
+Some fields belong to one moment. The sales channel of an order is known when it is created and never changes. Who approved it is known only later:
 
 ```atscript
+// src/shop.as
 @db.table 'orders'
 export interface Order {
     @meta.id
-    id: number.int
+    @db.default.increment
+    id: number
+
+    total: number
 
     @db.writable.create
-    orderType: string        // set by the insert, never changed after
+    channel: 'web' | 'phone'
 
     @db.writable.update
-    approvedBy?: string      // never set by the insert, written by updates
-
-    title: string            // no flag: written both ways
+    approvedBy?: string
 }
 ```
 
-| Annotation            | Insert      | Patch / replace                              |
-| --------------------- | ----------- | -------------------------------------------- |
-| `@db.writable.create` | written     | not written — the row keeps its stored value |
-| `@db.writable.update` | not written | written                                      |
-| neither               | written     | written                                      |
+```ts
+await orders.insertOne({ total: 24, channel: "web", approvedBy: "Eve" });
+// { id: 1, total: 24, channel: "web", approvedBy: null }
 
-"Insert" is `insertOne`, `insertMany` and HTTP `POST`; "patch" is `updateOne`, `bulkUpdate`, `updateMany` and HTTP `PATCH`; "replace" is `replaceOne`, `bulkReplace`, `replaceMany` and HTTP `PUT`. Nested writes follow the flags of each related table, and writes through a [writable view](/views/writable-views) follow its table's.
+await orders.updateOne({ id: 1, channel: "phone", approvedBy: "Eve" });
+// { id: 1, total: 24, channel: "web", approvedBy: "Eve" }
+```
 
-## Dropped or refused: `unwritable` {#unwritable}
+| Annotation            | Insert                               | Update and replace                   |
+| --------------------- | ------------------------------------ | ------------------------------------ |
+| `@db.writable.create` | written                              | not written, the row keeps its value |
+| `@db.writable.update` | not written, a default is still used | written                              |
+| none                  | written                              | written                              |
 
-What a write does with a field it may not set is chosen once per space:
+The rule holds for every way to write: one row or many, [related rows](/relations/deep-operations), [writable views](/views/writable-views) and the REST API.
 
-```typescript
+A replace may leave out a create-only field, although it is required.
+
+## Ignore or refuse {#unwritable}
+
+By default a value that may not be written is left out, and the rest is written. That is right for clients that read a row, change something and send the whole row back.
+
+If the client should get an error instead, set `unwritable` for all tables of the database:
+
+```ts
 import { DbSpace } from "@atscript/db";
+import { BetterSqlite3Driver, SqliteAdapter } from "@atscript/db-sqlite";
 
-const db = new DbSpace(() => new PostgresAdapter(driver), {
-  unwritable: "reject", // default: "strip"
+const driver = new BetterSqlite3Driver("./shop.db");
+
+export const db = new DbSpace(() => new SqliteAdapter(driver), {
+  unwritable: "reject", // the default is "strip"
+  onClose: () => driver.close(),
 });
 ```
 
-- **`"strip"`** (default) — the field is dropped and the rest of the write proceeds. A patch left with nothing to write behaves exactly as if sent empty: without `$cas` it changes nothing; with `$cas` it is a [versioned touch](/api/versioning#versioned-touch), refused with `NOT_SUPPORTED` on a [version-token](/api/versioning#version-token) table.
-- **`"reject"`** — the write is refused before anything is written (a nested patch or replace of a related row refuses inside the write's transaction): `DbError("FIELD_NOT_WRITABLE")`, HTTP 400 in moost-db. There is one entry per field, at its path (`[i].<field>` in a batch), with `params: { field, write }` (`write` is `"insert"` or `"update"`):
+Now the update above throws a `DbError` before anything is written, and [`validateRows()`](/api/validation) reports the field. Over HTTP it is a `400`:
 
 ```json
 {
   "statusCode": 400,
   "code": "FIELD_NOT_WRITABLE",
-  "message": "Field \"orderType\" is set on create only (@db.writable.create) — an update cannot write it",
+  "message": "Field \"channel\" is set on create only (@db.writable.create) — an update cannot write it",
   "errors": [
     {
-      "path": "orderType",
-      "message": "Field \"orderType\" is set on create only (@db.writable.create) — an update cannot write it",
+      "path": "channel",
+      "message": "Field \"channel\" is set on create only (@db.writable.create) — an update cannot write it",
       "code": "FIELD_NOT_WRITABLE",
-      "params": { "field": "orderType", "write": "update" }
+      "params": { "field": "channel", "write": "update" }
     }
   ]
 }
 ```
 
-A form can show the entry at its field like a validation error. The mode applies to every table of the space; there is no per-table or per-field setting, and any other value throws. A table built without a `DbSpace` strips. `createAdapter()` builds its space with the default; to reject, build the space yourself.
+`null` for an update-only field in an insert is never an error, because forms send their empty fields.
 
-## What each write does
+## Rules {#rules}
 
-- **Insert** — a `@db.writable.update` value is dropped (or refused); a `null` is no value and is always dropped, so a create form may send its empty fields. A `@db.default*` still fills the column. The insert validator — on the server, in [`@atscript/db-client`](/http/client#validation) and in forms — never requires the field, whatever its type says.
-- **Patch** — a `@db.writable.create` value is dropped (or refused): a plain value, a field operator (`$inc`, `$mul`, …) or an array operator (`$insert`, `$remove`, …) alike.
-- **Replace** — a `@db.writable.create` value is dropped (or refused), and the row keeps its stored value; a replace may leave the field out even when its type requires it. On a create-only object field every column of the object is kept.
-- **The key a patch finds its row by is no write.** `updateOne({ code: "A-1", title: "x" })` on a table whose unique key `code` is create-only finds the row by `code` and writes `title`. With the primary key in the payload, `code` is a write and is dropped (or refused). A replace always finds its row by the primary key.
-- **Nested writes** — a row a nested write inserts is checked before anything is written. A nested object of a `@db.rel.to` relation sets the foreign key it links by: on an insert, one linked by an update-only key is dropped (or refused at the key); on a replace, one linked by a create-only key may name only the row the stored key references (the related row sent back as read) — one naming another row is dropped (or refused at the key). The keys compare as the database compares them, as on a patch: under a case-insensitive collation an object naming `"ABC"` names the stored `"abc"`. The foreign key a nested patch or replace pins a `@db.rel.from` child to its parent by is no write. A nested insert sets it: a `@db.rel.from` relation whose foreign key is update-only takes no nested insert — `FIELD_NOT_WRITABLE` at the relation, in both modes.
-- **Server code** — a value a [write guard](/api/crud#write-guards) sets for a field the write may not set is dropped in both modes, never refused: a create-only one on a patch or replace, an update-only one on an insert, a nested object on a replace that names another row than its create-only key references. The caller's values are checked before the guard runs. Values a moost-db [`onWrite`](/http/customization#onwrite) hook returns are the request's: they follow `unwritable`.
-- **The SDK's own writes are not gated.** `@db.rel.onDelete 'setNull'` and `'setDefault'` set a create-only foreign key when the parent is deleted, and [`rewriteRowsStep`](/sync/programmatic#rewrite-rows) rewrites create-only fields, in both modes and on every adapter.
-- **`validateRows`** checks rows as the write would: with `"reject"` a field the write may not set is reported with code `FIELD_NOT_WRITABLE`.
+- The field stands at the top of the table, not in a nested object.
+- It cannot have both annotations.
+- They are not possible on fields that already have a rule of their own: the primary key, the version, `number.timestamp.created`, `@db.onUpdate.inc`, derived columns and relations. `@db.writable.create` cannot be on a `number.timestamp.updated` field.
+- **Make an update-only field optional, or give it a default.** An insert never sets it, and a SQL database refuses an empty required column. The compiler warns you.
 
-## Rules
-
-The compiler checks where the flags go:
-
-| Rule                                                                                                                                                    | Why                                      |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| A top-level field of the table — not inside a nested object, an array element, a JSON value or a nested entry of an `annotate` block (`address.street`) | The flag is about a column the row keeps |
-| Not both on one field                                                                                                                                   | No write could set it — use neither      |
-| Not on the primary key or the `@db.column.version` field                                                                                                | Their lifecycle is fixed                 |
-| `@db.writable.create`: not on a `@db.onUpdate.now` / `.inc` field (`number.timestamp.updated`)                                                          | The server writes it on every update     |
-| Not on a `number.timestamp.created` field; `@db.writable.update` not on a `@db.onUpdate.inc` counter                                                    | The caller never writes it — use neither |
-| Not on a `@db.column.derived` field, a navigation field or a view's own field                                                                           | They are never written                   |
-
-A `@db.writable.update` field that takes no `null` and has no `@db.default*` is a compiler **warning**: the insert leaves the column out, and a SQL database refuses the row. Make the field optional or give it a default.
-
-There is no bare `@db.writable`: a field without a flag is already written both ways. A type used as a nested object that carries a flag (an interface `Address` with a create-only field, used as `address: Address`) is refused when the table is built.
-
-Like other `@db.*` field annotations, the flags do not travel across [field refs](/adapters/annotations#annotations-never-travel-across-field-refs): `code: Order.code` in another type does not inherit them. A field inherited through `extends` or an `annotate … as` copy keeps them; remove one there with `@annotate.reset`:
+The compiler reports all of these. The annotations are kept by `extends` and by a copy with `annotate … as`. Remove one there with `@annotate.reset`:
 
 ```atscript
 export annotate Order as OrderImport {
     @annotate.reset 'db.writable.create'
-    orderType
+    channel
 }
 ```
 
-## Forms and `/meta`
+## Special cases
 
-The [`/meta`](/http/crud#get-meta) type keeps both annotations on each field. To decide per form, read them with `writableIn(metadata, write)` from `@atscript/db/validator`: `false` when the field is `@db.writable.update` and `write` is `"insert"`, or `@db.writable.create` and `write` is `"update"` — render it read-only there and leave it out of the payload. `WRITABLE_KEYS` holds the two annotation names.
+- **Nothing left to write.** If an update contains only fields that are left out, it changes nothing. With [`$cas`](/api/versioning) it still raises the version.
+- **A key that finds the row** is not a write. If `code` is unique and create-only, `updateOne({ code: "A-1", total: 30 })` finds the row by its code. If the payload also has the primary key, `code` counts as a write.
+- **Foreign keys.** The object of a related row sets the key. For a create-only key, `replaceOne({ id: 1, customer: { … } })` may name only the customer that the order has already. For an update-only key, an insert cannot bring the related row along.
+- **Your own guard.** A value that a [write guard](/api/write-guards) sets for such a field is left out, also with `"reject"`.
+- **What the library itself writes** is not limited: `@db.rel.onDelete 'setNull'` empties a create-only key, and [data steps](/sync/data-steps) of a sync may rewrite the field.
+- **Other programs** and your own SQL can write the field. The database knows nothing about the rule.
 
-```typescript
+## Forms {#forms-and-meta}
+
+`writableIn()` says whether a form should offer a field. It reads the annotations of the model, on the server or from [`/meta`](/http/meta):
+
+```ts
 import { writableIn } from "@atscript/db/validator";
-import { Order } from "./order.as";
+import { Order } from "./shop.as.js";
 
-const orderType = Order.type.props.get("orderType")!; // a `/meta` type's fields read the same way
-writableIn(orderType.metadata, "insert"); // true — a create form edits it
-writableIn(orderType.metadata, "update"); // false — read-only on an edit form, never sent
+const channel = Order.type.props.get("channel")!;
+
+writableIn(channel.metadata, "insert"); // true
+writableIn(channel.metadata, "update"); // false: show it, but do not let the user change it
 ```
 
-A field without either flag is writable both ways. `@meta.readonly` keeps its display-only meaning; it does not change what a write accepts.
+`@meta.readonly` is only a hint for the display. It does not change what a write accepts.
 
-## DOs and DON'Ts
+## Next steps
 
-- **Do** declare an update-only field optional, or give it a `@db.default*`: an insert never sets it, so a required column without a default fails the insert on SQL (`NOT NULL`) — unless the store fills it.
-- **Do** keep the default `"strip"` when clients send whole rows back (a row read, edited and saved): the create-only values ride along and are dropped. Use `"reject"` when a client that sends one should hear about it.
-- **Don't** rely on the flags for writes outside atscript-db (raw SQL, other clients).
-
-## Next Steps
-
-- [Defaults & Generated Values](/api/defaults) — values the database fills, timestamps the server sets on update
-- [CRUD Operations](/api/crud) — the write methods and their errors
-- [Annotations Reference](/adapters/annotations#write-lifecycle) — every `@db.*` annotation
+- [Update Time and Change Counter](/api/update-stamps): fields that no client can set
+- [Replace a Row](/api/replace): keep single fields in a replace
+- [Write-Only Fields](/http/write-only): fields that can be written, but not read

@@ -1,155 +1,173 @@
 ---
-outline: deep
+description: "Encrypt single fields before they reach the database: keys, key rotation, existing data, and what encrypted fields cannot do."
 ---
 
-# Field Encryption
+# Encrypt Fields
 
-<!--@include: ../_experimental-warning.md-->
-
-`@db.encrypted` encrypts a field **at rest**: the core layer AES-256-GCM-encrypts the value before it reaches the adapter and decrypts it on read — completely transparent to application code. Ciphertext is stored as a plain string, so the feature works identically on **all four adapters** with no engine-specific setup.
-
-Typical use: credential blocks on operational documents — API tokens, feed auth headers, provider passwords — where the invariant "never store this in cleartext" belongs in the model, not in a hand-rolled service layer.
-
-## Declaring Encrypted Fields
+A field with `@db.encrypted` is stored encrypted and read decrypted. Your code sees the plain value; a dump or a backup of the database does not contain it. Use it for API keys, passwords of other services and personal data. It works on every database.
 
 ```atscript
-@db.table 'partners'
-export interface Partner {
+// src/supplier.as
+@db.table 'suppliers'
+export interface Supplier {
     @meta.id
-    id: string
+    id: number
 
-    legalName: string
-
-    @db.encrypted
-    apiToken?: string
+    name: string
 
     @db.encrypted
-    creditCredentials?: {
+    apiKey?: string
+
+    @db.encrypted
+    login?: {
         user: string
-        pwd: string
+        password: string
     }
 }
 ```
 
-Any JSON-serializable type works — string, number, boolean, nested object, array. The declared type keeps governing validation and TypeScript typing; only the storage representation changes. An encrypted nested object is stored as **one opaque text column** (no flattening into child columns).
+The keys go into the options of the `DbSpace`:
 
-## Configuring Keys
-
-Pass an `encryption` block in the `DbSpace` options bag. Without it, any model declaring `@db.encrypted` fails fast with `ENC_CONFIG_MISSING` — plaintext is never silently stored.
-
-```typescript
+```ts
 import { DbSpace } from "@atscript/db";
+import { BetterSqlite3Driver, SqliteAdapter } from "@atscript/db-sqlite";
+import { Supplier } from "./supplier.as.js";
 
-const db = new DbSpace(() => new MongoAdapter(mongo, client), {
-  encryption: {
-    defaultKeyId: "k2",
-    keys: {
-      k1: process.env.DB_ENC_KEY_1!, // old key — kept for existing rows
-      k2: process.env.DB_ENC_KEY_2!, // used for all new writes
-    },
-  },
-});
-```
+const driver = new BetterSqlite3Driver("./shop.db");
 
-| Option          | Description                                                                                                     |
-| --------------- | --------------------------------------------------------------------------------------------------------------- |
-| `defaultKeyId`  | Key used for all new writes                                                                                     |
-| `keys`          | Key registry: keyId → 32-byte key (a `Uint8Array` such as a `Buffer`, 64-char hex, base64, or 32-char string)   |
-| `resolveKey`    | Async resolver (KMS, Vault, env indirection) — called once per keyId, cached for the process lifetime           |
-| `onUnencrypted` | `'error'` (default) or `'passthrough'` — what to do when a stored value is not an encryption envelope (§ below) |
-
-Key material is validated eagerly at `DbSpace` construction — a wrong-size key throws `ENC_KEY_INVALID` immediately, not at first write.
-
-### AWS KMS / Vault
-
-Use `resolveKey` with the envelope-encryption pattern — keep a KMS-encrypted 32-byte data key in config and decrypt it once at boot:
-
-```typescript
-import { KMSClient, DecryptCommand } from "@aws-sdk/client-kms";
-
-const kms = new KMSClient({});
-const db = new DbSpace(adapterFactory, {
+export const db = new DbSpace(() => new SqliteAdapter(driver), {
+  onClose: () => driver.close(),
   encryption: {
     defaultKeyId: "k1",
-    resolveKey: async (keyId) => {
-      const { Plaintext } = await kms.send(
-        new DecryptCommand({
-          CiphertextBlob: Buffer.from(process.env[`DB_ENC_KEY_${keyId}`]!, "base64"),
-        }),
-      );
-      return Buffer.from(Plaintext!); // must be 32 bytes
-    },
+    keys: { k1: process.env.DB_KEY_1! },
   },
 });
+
+const suppliers = db.getTable(Supplier);
+await suppliers.insertOne({ id: 1, name: "Tea Import", apiKey: "secret" });
+await suppliers.findById(1); // { id: 1, name: "Tea Import", apiKey: "secret", login: null }
 ```
 
-Note the threat-model boundary: keys live **app-side by design**. The key must exist in process memory; this protects against database dumps, backups, and DB operators — not against an attacker who controls the application process. If you need a no-key-in-process guarantee on MongoDB, use driver-level CSFLE/Queryable Encryption independently (construct the `MongoClient` with `autoEncryption` and don't combine it with `@db.encrypted` on the same fields).
+The column holds a text such as `aes1$k1$UFwP9C…`. Every write uses a new random start value, so the same plain value never looks the same twice. The method is AES-256-GCM. An object or a list is one encrypted text. An empty field stays `NULL`.
 
-## How Values Are Stored
+Any type that fits into JSON can be encrypted. The type still decides what a write accepts.
 
-Stored values are single ASCII envelope strings:
+## Keys
 
+Create a key of 32 bytes, for example with:
+
+```bash
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
 ```
-aes1$<keyId>$<iv>$<tag>$<ciphertext>
+
+| Option          | Meaning                                                                                                                                                |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `defaultKeyId`  | the key for everything that is written now                                                                                                             |
+| `keys`          | all keys by name: a `Uint8Array` or `Buffer` of 32 bytes, base64, 64 hex digits, or a text of 32 characters. Names may use letters, digits and `_ . -` |
+| `resolveKey`    | a function that gets the name and returns the key, for a key service. Each key is asked for once, at its first use                                     |
+| `onUnencrypted` | what a read does with a value that is not encrypted: `"error"` (default) or `"passthrough"`                                                            |
+
+Without the `encryption` option, every use of a table with encrypted fields fails with `ENC_CONFIG_MISSING`. This includes `asc db sync`, which needs [a connection of your own](/sync/configuration#your-own-connection) with the keys. A key of the wrong size in `keys` fails when you create the `DbSpace`, with `ENC_KEY_INVALID`; a key from `resolveKey` fails at its first use.
+
+With AWS KMS, store the key itself encrypted, and let KMS decrypt it:
+
+```ts
+import { DecryptCommand, KMSClient } from "@aws-sdk/client-kms";
+
+const kms = new KMSClient({});
+
+const encryption = {
+  defaultKeyId: "k1",
+  resolveKey: async (keyId: string) => {
+    const CiphertextBlob = Buffer.from(process.env[`DB_KEY_${keyId}`]!, "base64");
+    const { Plaintext } = await kms.send(new DecryptCommand({ CiphertextBlob }));
+    return Plaintext!; // 32 bytes
+  },
+};
 ```
 
-- Fresh random IV per write — two writes of the same plaintext produce different ciphertexts.
-- The plaintext is JSON-serialized before encryption, so round-trips are type-exact (`"42"` and `42` stay distinguishable).
-- Column types: `TEXT` on SQLite/PostgreSQL/MySQL, plain string on MongoDB. Declared-type column sizing does not apply — ciphertext length depends on the plaintext.
+## What it protects, and what not
 
-Reads, list queries, search results, and relation loads all decrypt transparently. A tampered or corrupted value fails with `ENC_DECRYPT_FAILED` (carrying table/field/keyId — never partial plaintext); an envelope referencing a key missing from the registry fails the same way, naming the keyId. Over HTTP these errors, `ENC_CONFIG_MISSING` and `ENC_NOT_ENCRYPTED` are a 500 with a neutral text; table, field and keyId are in the server log only.
+It protects against people who read the files, the backups or the tables of the database.
 
-## What's Not Allowed
+- **It does not hide the field in your REST API.** Responses contain the plain value. To hide it, see [Hide Fields](/http/field-access) or make it [write-only](/http/write-only).
+- It does not help when somebody controls your app: the keys are in its memory.
+- A changed value is noticed, and the read fails with `ENC_DECRYPT_FAILED`. A value that somebody **copies from another row or field** is not noticed: it decrypts without an error.
+- The value of a fixed `@db.default` stands in the definition of the table as plain text.
+- Do not also use the client-side encryption of MongoDB for the same field: the value would be encrypted twice.
 
-Ciphertext is opaque, so anything that needs to _interpret_ the stored value is rejected loudly:
+## What you cannot do with an encrypted field {#limits}
 
-**At compile/build time** — `@db.encrypted` cannot combine with: `@meta.id`, `@db.rel.FK` (or being an FK target), any `@db.index.*` (incl. [geo](/search/geo-search)), `@db.search.vector`/`@db.search.filter`, `@db.column.searchable`, `@db.mongo.search.*`, [`@db.column.version`](/api/versioning), `@db.default.increment`/`@db.default.now`, [`@db.onUpdate.now`](/api/defaults#on-update) (so no `number.timestamp.created` / `.updated` either). `@db.patch.strategy "merge"` on an encrypted field, or inside one, is a build error and has no effect at runtime: the field is written as one value ([Where Merge Applies](/api/update-patch#where-merge-applies)). (A plain `@db.default 'literal'` is fine — it's applied app-side before encryption.)
+The database sees only the encrypted text, so it cannot compare it:
 
-No search feature reads ciphertext by another route either: `@db.column.searchable`, `@db.index.fulltext`, `@db.index.geo`, `@db.search.vector`, `@db.search.filter` and `@db.mongo.search.text` / `.autocomplete` are also refused on a field **inside** an encrypted object (declared inline or in the type of a ref-typed field such as `@db.encrypted profile: Address`) and on a [view field over an encrypted source](/views/#write-only-and-encrypted-source-fields), and `@db.mongo.search.dynamic` (which indexes every field) is refused on a collection with any encrypted field — use `@db.mongo.search.static` with explicit `@db.mongo.search.text` fields. Each is a compile error and, for models built without the compiler, a metadata-build error.
+| You try to                                     | Error                                      |
+| ---------------------------------------------- | ------------------------------------------ |
+| filter by it, also with `$exists` or `null`    | `ENC_FIELD_FILTER`                         |
+| sort by it                                     | `ENC_FIELD_SORT`                           |
+| group by it or calculate a total               | `ENC_FIELD_AGG`                            |
+| change a part with `$inc` or an array operator | `ENC_FIELD_PATCH_OP` or a validation error |
+| read a part, `$select: ["login.user"]`         | `INVALID_QUERY`: select `login`            |
 
-**At query/patch time** — engine-agnostic `DbError` rejections before any SQL/pipeline is built:
+All of them are a `400` over HTTP. An update always sends the whole value: `{ id: 1, login: { user, password } }`.
 
-| Attempt                                                                       | Error                |
-| ----------------------------------------------------------------------------- | -------------------- |
-| Filtering on an encrypted field (incl. nested paths into an encrypted object) | `ENC_FIELD_FILTER`   |
-| `$sort` on an encrypted field                                                 | `ENC_FIELD_SORT`     |
-| `$groupBy` / aggregate references                                             | `ENC_FIELD_AGG`      |
-| Arithmetic/array patch ops (`$inc`, `$insert`, …)                             | `ENC_FIELD_PATCH_OP` |
+The compiler refuses `@db.encrypted` together with
 
-Plain assignment in updates is allowed — the new value is simply re-encrypted. An operator **inside** an encrypted object is refused by validation, at its own path: an array operator with `ARRAY_OP_ON_JSON`, arithmetic with `FIELD_OP_CONTEXT` — send the whole object. Over HTTP all of these surface as `400`.
+- the primary key, foreign keys and fields they point to, the version field,
+- every index, search and `@db.column.searchable`, also on a field inside an encrypted object,
+- `@db.default.increment`, `.now` and `.store`, `@db.onUpdate.*`, and so the types `number.timestamp.created` and `.updated`.
 
-`/meta` reports `encrypted: true` on the field with `filterable: false`, `sortable: false` and no `filterOps` — even `$exists` is rejected (the adapter veto wins over any `@db.column.filterable` annotation).
+To find a row by such a value, store something next to it that you can search for, for example the last four digits.
 
-::: warning HTTP responses return decrypted values
-Encryption is **at-rest** protection, not transport-level redaction. Read endpoints return plaintext to authorized callers. Who may see the field over HTTP remains an authorization concern — use projections, `transformProjection()`, or permission guards exactly as you would for any sensitive field.
+When a value cannot be decrypted, or the keys are missing, the REST API answers a `500` without details. The table, the field and the name of the key are in the log of the server.
+
+## Change the key {#key-rotation}
+
+Add the new key, make it the default, and **keep the old one**:
+
+```ts
+const encryption = {
+  defaultKeyId: "k2",
+  keys: { k1: process.env.DB_KEY_1!, k2: process.env.DB_KEY_2! },
+};
+```
+
+If several servers run your app, give the new key to all of them first, and make it the default afterwards. Otherwise a server without it cannot read the new values.
+
+Each value knows the name of its key, so old rows can still be read. They get the new key when they are written the next time. To do that now, write every row once:
+
+```ts
+const rows = await suppliers.findMany({ controls: { $select: ["id", "apiKey", "login"] } });
+for (const { id, apiKey, login } of rows) {
+  await suppliers.updateOne({ id, apiKey, login });
+}
+```
+
+::: warning Nobody else may write these rows meanwhile
+The loop writes back what it has read. If somebody changes a key or a login in between, their change is lost. Run it while the app is stopped, or read the [version](/api/versioning) of each row too and send it in `$cas`.
 :::
 
-## Key Rotation
+Remove the old key only when no value uses it, otherwise these rows fail with `ENC_DECRYPT_FAILED`.
 
-Rotation is a config change: flip `defaultKeyId` to the new key and **keep old keys in the registry**. Each envelope records the keyId it was encrypted with, so old rows keep decrypting; they re-encrypt under the new key on their next natural write. To rotate eagerly, run a read-and-rewrite loop over affected rows. Drop an old key only after no envelopes reference it — afterwards those rows fail with `ENC_DECRYPT_FAILED`.
+## Encrypt a field that has data {#existing-data}
 
-## Migrating Existing Plaintext Columns
+Sync does not encrypt values that are stored already. This way works for every type:
 
-Adding `@db.encrypted` to a live, populated column does **not** encrypt existing rows (schema sync never rewrites data). Until they're migrated, reads of plaintext rows fail with `ENC_NOT_ENCRYPTED` under the default policy. The migration recipe:
+1. Add a second field, for example `secretLogin?`, with `@db.encrypted`, and [sync](/sync/).
+2. Copy the values: `updateOne({ id: row.id, secretLogin: row.login })` for every row. The warning above holds here too.
+3. Remove the old field from the model, and sync again. This deletes the plain values.
 
-1. Deploy with `onUnencrypted: 'passthrough'` — plaintext rows are returned as-is; anything written goes out encrypted.
-2. Run a read-and-rewrite loop over the table (each write re-encrypts).
-3. Switch back to `onUnencrypted: 'error'` (the default) so stray plaintext fails loudly again.
+Make the new field optional, because the rows have no value for it yet. SQL databases refuse a required one while the table has rows. On every database, sync also refuses to put `@db.encrypted` on an **object** that has data.
 
-An **object** field of a SQL table has one column per nested field until it is encrypted, so the recipe does not reach its values: see [Values moving between column layouts](/sync/what-gets-synced#json-column-copy).
+A **text** field can keep its name:
 
-Schema-sync notes: toggling `@db.encrypted` changes the field's storage type and the schema hash → sync runs (a column-type migration on SQL, metadata-only on MongoDB). Key material is **never** persisted, hashed into the snapshot, or otherwise written to the database. See [What Gets Synced](/sync/what-gets-synced).
+1. Add `@db.encrypted`, sync, and start the app with `onUnencrypted: "passthrough"`. Plain values are returned as they are.
+2. Write every row once, as in the loop above.
+3. Remove the option. From now on, a plain value in the column is an error, `ENC_NOT_ENCRYPTED`.
 
-## DOs and DON'Ts
+Backups from before still contain the plain values.
 
-- **DO** keep every key that still has live envelopes in the registry — removing a key bricks its rows.
-- **DO** treat HTTP exposure separately — encrypted ≠ hidden; wire projections/permissions for read access.
-- **DON'T** filter, sort, group, or index on encrypted fields — design lookups around other fields (or wait for the planned blind-index support).
-- **DON'T** put `@meta.id`, FKs, or version columns under encryption — addressing and OCC need cleartext equality.
-- **DON'T** combine with MongoDB CSFLE on the same field — you'd double-encrypt.
+## Next steps
 
-## Next Steps
-
-- [Storage & Nested Objects](/api/storage) — the storage modes encrypted fields bypass
-- [Geo Search](/search/geo-search) — mutually exclusive with `@db.encrypted`
-- [What Gets Synced](/sync/what-gets-synced) — schema-sync behavior on annotation toggles
+- [Write-Only Fields](/http/write-only): values that no client can read
+- [Handle Errors](/api/db-errors)
+- [Connect the Command](/sync/configuration#your-own-connection): keys for `asc db sync`

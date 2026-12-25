@@ -1,0 +1,104 @@
+---
+description: "Say in the model in which currency or unit a number is, fixed or per row, so that totals do not mix them and reads bring the currency along."
+---
+
+# Amounts and Units
+
+`12.50` alone says little: euros or dollars, kilograms or pounds? With an annotation the model knows. Then totals do not add euros to dollars, the REST API sends the currency along with the amount, and a user interface can show both.
+
+```atscript
+// src/invoice.as
+@db.table 'invoice_items'
+export interface InvoiceItem {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    currency: db.currencyCode
+
+    @db.amount.currency.ref 'currency'
+    price: decimal
+
+    @db.amount.currency 'EUR'
+    shippingCost: decimal
+
+    @db.unit 'kg'
+    weight: number
+
+    quantityUnit: string
+
+    @db.unit.ref 'quantityUnit'
+    quantity: number
+}
+```
+
+| Annotation                           | Meaning                                         | Field                         |
+| ------------------------------------ | ----------------------------------------------- | ----------------------------- |
+| `@db.amount.currency 'EUR'`          | every row is in this currency                   | `decimal`                     |
+| `@db.amount.currency.ref 'currency'` | the currency stands in another field of the row | `decimal`                     |
+| `@db.unit 'kg'`                      | every row is in this unit. Any text is allowed  | `number`, `decimal` or `long` |
+| `@db.unit.ref 'quantityUnit'`        | the unit stands in another field of the row     | `number`, `decimal` or `long` |
+
+The compiler checks the rules:
+
+- An amount of money must be a `decimal`, because a `number` [loses cents](/api/exact-numbers).
+- A currency code has 2 to 10 capital letters or digits, such as `EUR` or `BTC`. `db.currencyCode` is a text that allows only such codes, on every write.
+- The field that `.ref` names must be a text in the same interface. An inherited one counts too.
+- A field has either the fixed form or the `.ref` form, not both.
+
+The annotations change nothing in the database.
+
+## Totals
+
+A total over a field with `.ref` is refused, unless you group by the currency or unit:
+
+```ts
+await invoiceItems.aggregate({
+  controls: {
+    $groupBy: ["currency"],
+    $select: ["currency", { $fn: "sum", $field: "price", $as: "total" }],
+  },
+});
+// [{ currency: "EUR", total: "12.5" }, { currency: "USD", total: "8" }]
+```
+
+Without `currency` in `$groupBy` it throws `INVALID_QUERY`: see [Dimensions, Measures and Units](/api/dimensions#currency-and-unit).
+
+## What the REST API adds {#select}
+
+If a client asks for an amount, it gets the currency too, also when it did not ask for it:
+
+```http
+GET /invoice_items/query?$select=price
+```
+
+```json
+[{ "price": "12.5", "currency": "EUR", "id": 1 }]
+```
+
+- The same holds for `@db.unit.ref`. For the fixed forms nothing is added: the value stands in [`/meta`](/http/meta), in the annotations of the field.
+- A caller who may [not see the field](/http/field-access) `currency` gets only the price.
+- **In `$with`, name both:** `$with=items($select=price,currency)`.
+- Your own `findMany()` with `$select: ["price"]` returns only what you select.
+
+## In other models
+
+A reference `price: InvoiceItem.price` takes the fixed forms along, but not the `.ref` ones, because they name a field that may be missing there. In a view, write it again:
+
+```atscript
+@db.view 'item_list'
+@db.view.for InvoiceItem
+export interface ItemList {
+    id: InvoiceItem.id
+
+    currency: InvoiceItem.currency
+
+    @db.amount.currency.ref 'currency'
+    price: InvoiceItem.price
+}
+```
+
+## Next steps
+
+- [Exact Numbers](/api/exact-numbers): how to calculate with a `decimal`
+- [Dimensions, Measures and Units](/api/dimensions)

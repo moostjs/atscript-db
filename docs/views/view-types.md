@@ -1,153 +1,89 @@
 ---
-outline: deep
+description: Store the rows of a view and refresh them on PostgreSQL, read a view that exists already in the database, and what works with the memory adapter.
 ---
 
-# View Types
+# Materialized and External Views
 
-<!--@include: ../_experimental-warning.md-->
+Most views are managed: they have `@db.view.for`, sync creates them, and each read calculates their rows. There are two other kinds:
 
-Atscript supports three kinds of database views, differing in whether schema sync manages them and whether results are physically stored.
+| Kind             | Written as                  | Created by sync | Rows                                             |
+| ---------------- | --------------------------- | --------------- | ------------------------------------------------ |
+| managed          | `@db.view.for`              | yes             | calculated at each read, always up to date       |
+| **materialized** | and `@db.view.materialized` | yes             | stored on PostgreSQL, up to date after a refresh |
+| **external**     | only `@db.view 'name'`      | no              | whatever the view in the database gives          |
 
-## Overview
+## Materialized views {#materialized-views}
 
-| Type                  | Created by sync? | Stored?          | Use case                                              |
-| --------------------- | ---------------- | ---------------- | ----------------------------------------------------- |
-| **Managed** (virtual) | Yes              | No — query-based | Joins, filters, projections you define in `.as`       |
-| **Materialized**      | Yes              | PostgreSQL only  | Expensive aggregations read far more than they change |
-| **External**          | No               | Already exists   | Pre-existing views not managed by Atscript            |
-
-## Managed Views
-
-A managed view has `@db.view.for` — schema sync creates, updates, and drops it automatically. The view SQL is generated from your annotations (joins, filter, having):
+Totals over millions of rows take time at every read. PostgreSQL can store the result:
 
 ```atscript
-@db.view 'active_tasks'
-@db.view.for Task
-@db.view.joins User, `User.id = Task.assigneeId`
-@db.view.filter `Task.status != 'done'`
-export interface ActiveTask {
-    id: Task.id
-    title: Task.title
-    assigneeName?: User.name
-}
-```
+import { Order } from './shop'
 
-Managed views are the most common type. Schema sync tracks changes to the view definition and recreates the view when it detects a difference.
-
-::: tip
-Use `@db.view.renamed` when renaming a view so sync maps the old name to the new one and cleans up the old view — see [Schema Sync Behavior](#schema-sync-behavior) below.
-:::
-
-## Materialized Views
-
-Add `@db.view.materialized` to store a view's rows in the database. On PostgreSQL the view is a native materialized view: reads are fast, and its rows are those of its creation or its last refresh — **stale until refreshed**:
-
-```atscript
-@db.view 'order_stats'
+@db.view 'status_totals'
 @db.view.for Order
 @db.view.materialized
-export interface OrderStats {
-    category: Order.category
+export interface StatusTotal {
+    status: Order.status
 
-    @db.agg.sum "amount"
-    totalRevenue: number
-
-    @db.agg.count
-    orderCount: number
+    @db.agg.sum 'total'
+    revenue: number
 }
 ```
 
-```typescript
-const stats = db.getView(OrderStats);
-await stats.refresh(); // REFRESH MATERIALIZED VIEW "order_stats"
+```ts
+await orders.insertOne({ status: "new", total: 6 });
+
+const totals = db.getView(StatusTotal);
+await totals.findOne({ filter: { status: "new" } }); // { status: "new", revenue: 34 }
+
+await totals.refresh();
+await totals.findOne({ filter: { status: "new" } }); // { status: "new", revenue: 40 }
 ```
 
-Call `refresh()` when the sources changed and the view should catch up — after a batch import, on a timer. See [Querying Views → Refreshing materialized views](./querying-views#refreshing-materialized-views).
+- **The rows are as old as the last `refresh()`.** Neither a write to the table nor a sync renews them. Call it after an import, or with a timer.
+- PostgreSQL blocks reads of the view while it refreshes.
+- Sync fills the view when it creates it. After a change of the definition it creates it again.
+- **Only PostgreSQL stores the rows.** SQLite, MySQL and MongoDB make a normal view of it, which is always up to date. `refresh()` does nothing there, so the same code runs everywhere. The memory adapter refuses such a view.
 
-### Adapter Support
+## External views {#external-views}
 
-| Adapter                    | `@db.view.materialized` renders                                              | `refresh()`                 |
-| -------------------------- | ---------------------------------------------------------------------------- | --------------------------- |
-| **PostgreSQL**             | `CREATE MATERIALIZED VIEW`, populated on creation                            | `REFRESH MATERIALIZED VIEW` |
-| **MySQL, SQLite, MongoDB** | A plain view — always live                                                   | No-op                       |
-| **Memory**                 | Refused — see [Read-through](#read-through-on-backends-without-native-views) | —                           |
-
-## External Views
-
-When you have a pre-existing view in your database that Atscript should not manage, declare it with `@db.view` alone — without `@db.view.for`:
+For a view that somebody else created in the database, leave out `@db.view.for`, and write the types yourself:
 
 ```atscript
 @db.view 'legacy_report'
 export interface LegacyReport {
     @meta.id
     reportId: number
+
     title: string
     total: number
 }
 ```
 
-External views:
+You read it like any other view, and views of your own can join it. Sync never creates, changes or deletes it. But it checks it: if the view is missing, or does not have one of the columns, the sync fails, for example with `External view "legacy_report" is missing columns: total`. When it checks again is on [Views in Sync](/sync/views#external).
 
-- Are **not** created, modified, or dropped by [schema sync](/sync/)
-- Can be queried with the same API as managed views (see [Querying Views](./querying-views))
-- Declare field types directly — no chain references to source tables
+## In memory {#read-through-on-backends-without-native-views}
 
-This is useful when you have views created by migration scripts, DBAs, or other systems that Atscript should read but not manage.
+The [memory adapter](/adapters/memory) has no views. It reads the table instead and applies the filter and the choice of fields. That works for simple views:
 
-## Schema Sync Behavior
+- `@db.view.for` is a table, not a view,
+- no joins, totals or computed columns, and not materialized,
+- every field has the name that it has in the table, and is not a value from inside a JSON column,
+- the filter compares fields with values: no comparison of two fields, no `null` in a list, and no `not (…)` around an optional field.
 
-Schema sync manages the lifecycle of managed and materialized views:
+`@db.ignore` fields and fields that [your server fills](/views/host-computed) are possible too. Every other view is refused by `db.getView()` and by the sync:
 
-- **Creation** — managed views are created as `CREATE VIEW` statements during sync (`CREATE MATERIALIZED VIEW` for a materialized view on PostgreSQL). If a **physical table** already exists under the view's name, sync refuses the run instead of skipping the view.
-- **Updates** — views are dropped and recreated when their definition changes (there is no `ALTER VIEW`). The definition is the entry table, the joins **and their `ON` conditions**, `@db.view.filter`, `@db.view.having`, the materialized flag and the field set. `@db.ignore` fields are not part of the definition and are not selected by the generated `CREATE VIEW`. On PostgreSQL a recreate discards the view's `GRANT`s (re-grant them), and a user-created view that depends on a managed view makes the recreate fail with an `error` entry until it is dropped or the managed view is excluded from the inventory — sync never drops with `CASCADE`. On MongoDB the recreate is metadata-only.
-- **Views over views** — a view is created after the views it reads and recreated with them; see [What gets synced → Views](/sync/what-gets-synced#views-that-read-views).
-- **First-row joins and computed columns** — the ordering of a [first-row join](./#first-row-joins) (keys, directions, the appended primary key) and every [computed column](./computed-columns) expression are part of the definition: changing one recreates the view. An adapter whose `viewCapabilities()` lacks the feature makes sync refuse the view.
-- **Renames** — track view renames with `@db.view.renamed` so sync drops the view under its old name and creates it under the new one (instead of leaving the old view behind):
-
-```atscript
-@db.view 'premium_users'
-@db.view.renamed 'vip_users'
-@db.view.for User
-@db.view.filter `User.status = 'active'`
-export interface PremiumUsers {
-    id: User.id
-    name: User.name
-}
+```text
+View "open_orders": MemoryAdapter has no native views, so the view is read through its entry table — that works for projection views only (no joins, aggregates, computed columns or renamed fields): it joins "customers"
 ```
 
-- **External views** — ignored by sync entirely
-- **Materialized views on PostgreSQL** — a sync that finds the view unchanged neither recreates nor refreshes it: it keeps its rows until you call `refresh()`. A changed definition drops it (`DROP MATERIALIZED VIEW`) and creates it again, populated.
-- **Rebuilt tables** — a sync that drops, recreates or retypes a table recreates the managed views reading it — see [What gets synced → Views that read views](/sync/what-gets-synced#views-that-read-views).
+Test such views with SQLite and `:memory:`. An external view works in memory if [you provide its rows](/adapters/memory-provider).
 
-For full details on the sync process, see [Schema Sync](/sync/).
+## How sync treats views {#schema-sync-behavior}
 
-## Read-through on Backends without Native Views
+When a view is created, changed, renamed (`@db.view.renamed`) or deleted, and what happens to `GRANT`s on PostgreSQL: see [Views in Sync](/sync/views).
 
-A backend without views of its own — the [memory adapter](/adapters/memory) — cannot create a managed view. It reads a **projection view** through its entry table instead: the view's rows are the table's rows, filtered by its `@db.view.filter`, with only the view's columns. Schema sync creates nothing for such a view.
+## Next steps
 
-A view qualifies when:
-
-| Rule | The view…                                                                                                                                                                                                |
-| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T1   | is managed (`@db.view.for`) and not `@db.view.materialized`                                                                                                                                              |
-| T2   | reads a table as its entry, not a view                                                                                                                                                                   |
-| T3   | has no `@db.view.joins`, no `@db.agg.*` field, no `@db.view.having` and no `@db.compute` field                                                                                                           |
-| T4   | reads each field from the entry's field of the same name and column — inherited through `extends`, an untyped same-name field, or `x: Entry.x` without a `@db.column` rename — and extracts no JSON leaf |
-| T5   | may have `@db.ignore` and [host-computed](./host-computed) fields (they hold no column)                                                                                                                  |
-| T6   | has a `@db.view.filter` that compares fields with values only (no field-to-field comparison), negates (`not (…)`) no optional field, and lists no `null` in an `in` / `not in`                           |
-
-Any other managed view is refused — by `db.getView()` (every call) and by the schema sync [pre-flight](/sync/#pre-flight-refusals):
-
-```
-View "task_rows": MemoryAdapter has no native views, so the view is read through its entry table — that works for projection views only (no joins, aggregates, computed columns or renamed fields): it joins "customers"
-```
-
-Test views with joins, aggregates or computed columns on SQLite `:memory:` instead. External views are not affected: on memory they stay the adapter's own (provider-backed) objects. A custom adapter opts into read-through by returning `false` from [`supportsNativeViews()`](/adapters/creating-adapters#supports-native-views).
-
-## Next Steps
-
-- [Defining Views](./) — annotation reference for building views
-- [Writable Views](./writable-views) — a view as its table's read model
-- [Aggregation Annotations](./aggregations) — computing sums, averages, and counts in views
-- [Querying Views](./querying-views) — read-only API for accessing view data
-- [Schema Sync](/sync/) — how sync manages the full lifecycle of views and tables
+- [Totals per Group](/views/aggregation-views)
+- [Read a View](/views/querying-views)

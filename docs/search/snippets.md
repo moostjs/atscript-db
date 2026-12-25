@@ -1,69 +1,56 @@
 ---
-outline: deep
+description: "Return a short part of a long text around the words that a search found, with the words marked, and show it safely."
 ---
 
 # Search Snippets
 
-<!--@include: ../_experimental-warning.md-->
+A list of search results often shows a line of the text with the found words marked. `$snippet` asks the database for this part of a field:
 
-A [text search](./) returns the matching rows in relevance order, but not where in a long text the match is. `$snippet` asks the database for a short excerpt of one text field around the words the search matched, with those words marked: the line a result list shows under each title.
-
-```typescript
-const rows = await articles.search("cough", {
-  filter: {},
-  controls: { $snippet: "body", $select: ["id", "title"], $limit: 20 },
+```ts
+const rows = await products.search("tea", {
+  controls: { $snippet: "description:4", $select: ["name"], $limit: 1 },
 });
-
-rows[0].$snippet;
 // [
-//   { text: "…a persistent " },
-//   { text: "cough", hit: true },
-//   { text: " can last for weeks…" },
+//   {
+//     name: "Black tea",
+//     $snippet: [{ text: "Strong " }, { text: "tea", hit: true }, { text: " for the…" }],
+//   },
 // ]
 ```
 
-Over HTTP:
+`description:4` is the field and the length in words, from 1 to 64. Without a number you get 20 words. The products are those of [Text Search](./).
 
+Over HTTP it is the same:
+
+```bash
+curl "http://localhost:3000/products/query?\$search=tea&\$snippet=description:4&\$select=name"
 ```
-GET /articles/query?$search=cough&$snippet=body&$select=id,title
-GET /articles/pages?$search=cough&$snippet=body:32&$page=1&$size=20
-```
 
-## The control
+Snippets work on SQLite, PostgreSQL and MongoDB Atlas. MySQL, the text index of MongoDB, the memory database and the [search without an index](./fallback) refuse them with `NOT_SUPPORTED`.
 
-`$snippet` is one string, the same in code, in the URL and in the [db-client](/http/client):
+## The parts
 
-| Form          | Meaning                                                |
-| ------------- | ------------------------------------------------------ |
-| `"body"`      | the excerpt of `body`, 20 words                        |
-| `"body:32"`   | the excerpt of `body`, 32 words (a whole number, 1–64) |
-| `"meta.lead"` | a nested field, by its dotted path                     |
+`$snippet` is a list. `{ text, hit: true }` is a found word, `{ text }` is the text between.
 
-The field must be a **text member of the fulltext index the search uses**: the one `$index` names, or the default one (see [Targeting a Specific Index](./#target-an-index)). A field of another index, an [integer member](./#integer-fields), an `@db.encrypted` field or a field of no index is refused. To get an excerpt of a field of another index, search that index with `$index`.
+- The database knows what was found. With [a language](./languages#language), a search for `cup` marks "cups".
+- **The list is empty when the field has no match**, for example because the word was found in another field or the row was found [by its number](./numbers). Show something else then, such as the beginning of the text.
+- `…` stands at the start or at the end where the text goes on. A text that is short enough comes complete and without it.
+- The parts contain the stored text as it is, HTML included.
+- You need not select the field itself. That saves sending the long text.
 
-`$snippet` applies to the rows of a text search: `search()`, `searchWithCount()`, and `/query` / `/pages` with `$search`.
+The databases choose the part a little differently. SQLite likes to start at a sentence, Atlas takes the best sentence.
 
-## The result: parts
+## Show it {#show}
 
-Each returned row carries `$snippet`, an array of parts (`TDbSnippetPart`, exported by `@atscript/db` and `@atscript/db-client`): `{ text }` for plain text, `{ text, hit: true }` for a matched word.
+::: danger Never insert a part as HTML
+The text comes from your users. With `v-html`, `dangerouslySetInnerHTML` or `innerHTML`, a stored `<script>` or `<img onerror>` would run in the browser of others. Insert each part as text:
+:::
 
-| #   | Rule                                                                                                                                                                                                                                                                                                            |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | The **database** decides what a hit is: its tokenizer, stemming and language. On a `russian` index on PostgreSQL, a search for `простуда` marks `простуды`. A term with [`\|` alternatives](./#alternatives) marks the alternatives the row matched: the highlighter reads the same grouped query as the match. |
-| 2   | The excerpt is a stretch of `size` words around the hits: the one that holds the most of them, with some text on each side. SQLite prefers a stretch that starts at a sentence, so its choice can differ from the other engines'. A text of `size` words or fewer is returned whole.                            |
-| 3   | The parts hold the stored text as is, markup included, with nothing added but the `…` of rule 4. Render them as text.                                                                                                                                                                                           |
-| 4   | An excerpt cut from the text **begins** with a plain part starting with `…` (a part of its own, `{ text: "…" }`, when the excerpt starts at a hit) and **ends** with a plain part ending with `…`. Sentence punctuation at the cut gives way to the `…`.                                                        |
-| 5   | An excerpt that is the whole text has no `…`; whitespace at its ends is dropped.                                                                                                                                                                                                                                |
-| 6   | `[]` when the field holds no match: it is empty or `null`, or the row matched through another field of the index, or by an integer member (its exact number or a prefix range).                                                                                                                                 |
-| 7   | Only the returned rows (after `$skip` / `$limit`) get an excerpt.                                                                                                                                                                                                                                               |
+::: code-group
 
-## Rendering the parts
-
-In Vue, text interpolation escapes the text, and `<mark>` highlights the hits:
-
-```vue
+```vue [Vue]
 <template>
-  <p class="excerpt">
+  <p>
     <template v-for="(part, i) in row.$snippet" :key="i">
       <mark v-if="part.hit">{{ part.text }}</mark>
       <template v-else>{{ part.text }}</template>
@@ -72,57 +59,40 @@ In Vue, text interpolation escapes the text, and `<mark>` highlights the hits:
 </template>
 ```
 
-## Engines
+```tsx [React]
+import type { TDbSnippetPart } from "@atscript/db-client";
 
-| Engine                                                                                                                   | Highlighter                                                                         | Size                                                                              |
-| ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| [SQLite](/adapters/sqlite#fulltext-search-fts5)                                                                          | FTS5 `snippet()`                                                                    | `size` tokens of the index's tokenizer: words, or one per character for `trigram` |
-| [PostgreSQL](/adapters/postgresql#gin-fulltext-search)                                                                   | `ts_headline` with the index's text search configuration and the search's own query | `size` words                                                                      |
-| [MongoDB Atlas Search](/adapters/mongodb#atlas-snippets)                                                                 | Atlas Search `highlight`: the best-scoring passage, about a sentence                | up to `size` words of that passage                                                |
-| [MySQL](/adapters/mysql#fulltext-indexes)                                                                                | none: refused (`NOT_SUPPORTED`)                                                     |                                                                                   |
-| [MongoDB classic text index](/adapters/mongodb#text-search) (`@db.index.fulltext`)                                       | none: refused (`NOT_SUPPORTED`)                                                     |                                                                                   |
-| [Memory](/adapters/memory), the [`@db.column.searchable` fallback](/http/advanced#search-fallback), value-help endpoints | none: refused (`NOT_SUPPORTED`)                                                     |                                                                                   |
+export function Snippet({ parts }: { parts: TDbSnippetPart[] }) {
+  return <p>{parts.map((part, i) => (part.hit ? <mark key={i}>{part.text}</mark> : part.text))}</p>;
+}
+```
 
-SQLite and PostgreSQL compute excerpts for the returned rows only. MongoDB Atlas highlights in its search stage, so a filter (a server-side scope included), a `$sort`, `$rank: false` or a `$skip` make it highlight more documents than it returns (see [Atlas snippets](/adapters/mongodb#atlas-snippets)).
+:::
 
-## Refusals
+## Rules
 
-| Request                                                                                         | Error                                                                                  |
-| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| A read that is not a text search: no `$search`, `findMany()`, `count()`, a vector or geo search | `INVALID_QUERY`, path `$snippet`                                                       |
-| With `$groupBy`, an aggregate `$select` or `$count`                                             | `INVALID_QUERY` (an aggregate `/query` answers `Unknown aggregate control "$snippet"`) |
-| A value that is not `"field"` / `"field:size"`, or a size outside 1–64                          | `INVALID_QUERY`, path `$snippet`                                                       |
-| A field that is not a text member of the index searched, or is inside a list of objects         | `INVALID_QUERY`, path `$snippet`                                                       |
-| A field the table does not have, or that the caller cannot see                                  | `UNKNOWN_FIELD`: the same answer for both                                              |
-| A `@db.writeOnly` field (HTTP)                                                                  | `FIELD_WRITE_ONLY`, `{ field, op: "snippet" }`                                         |
-| An engine without a highlighter (see [Engines](#engines))                                       | `NOT_SUPPORTED`, path `$snippet`                                                       |
-| `/one`, `/geo`, a `$with` relation's controls                                                   | 400: not a control of those reads                                                      |
+The field must be a **text field of the index that is searched**. If the table has several indexes, [name the one](./#target-an-index) that contains the field.
 
-## Field visibility over HTTP {#visibility}
+| Request                                                                | Error                                                                      |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `$snippet` without a text search, or with `$groupBy` or `$count`       | `INVALID_QUERY`                                                            |
+| a number field, a field of another index, a field in a list of objects | `INVALID_QUERY`: `Field "x" is not a text field of search index "catalog"` |
+| a length outside 1 to 64                                               | `INVALID_QUERY`                                                            |
+| an unknown field                                                       | `INVALID_QUERY`, over HTTP `UNKNOWN_FIELD`                                 |
+| a [write-only](/http/write-only) field, over HTTP                      | `FIELD_WRITE_ONLY`                                                         |
+| a database without snippets                                            | `NOT_SUPPORTED`                                                            |
 
-An excerpt is text of the field, so the HTTP controllers serve one only for a field the caller could `$select`:
+Nested fields are named with dots, `"details.text:30"`.
 
-- A field [`hasField`](/http/customization#hasfield) hides answers exactly like a field that does not exist (`UNKNOWN_FIELD`).
-- [`transformProjection`](/http/customization#transformprojection) runs once more with `$select=<the field>`; when its result drops the field, the request answers the same `UNKNOWN_FIELD`. Field rules a permission layer applies through either hook therefore hold for excerpts.
-- A `@db.writeOnly` field is refused (`FIELD_WRITE_ONLY`).
+On Atlas, a filter, `$sort`, `$skip` or `$rank: false` makes the database prepare snippets for more rows than it returns.
 
-`/meta` lists `snippet` in `crud.query` and `crud.pages` only while a text index the caller can see returns excerpts. It is left out on MySQL, on a MongoDB classic text index, on the memory adapter, on a table searched only through the `@db.column.searchable` fallback, on a table without a text index, and when every such index reads a field the caller cannot see.
+## Hidden fields {#visibility}
 
-## TypeScript
+A snippet shows text of the field. So the REST API returns one only if the user could also select the field: a field hidden by [`hasField` or `transformProjection`](/http/field-access) is answered like a field that does not exist.
 
-- `search()` / `searchWithCount()` type the rows of a query whose controls hold a literal `$snippet` with `$snippet: TDbSnippetPart[]`. On the server, `$snippet` takes any string; the field is checked when the search runs.
-- The db-client's `query()` / `pages()` type it too, and check the field — see [HTTP Client](/http/client#query).
+[`/meta`](/http/meta) lists `snippet` among the controls only if the user can get one on this table.
 
-## DOs and DON'Ts
+## Next steps
 
-- **Do** leave a long field out of `$select` and ask for its `$snippet`: the excerpt does not need the field in the response.
-- **Do** search the index that holds the field (`$index`) when the table has several.
-- **Don't** render the parts with `v-html` / `innerHTML` (a stored `<script>` would run); interpolate `text`.
-- **Don't** expect an excerpt on a row matched through another field or by an integer member: it is `[]`, so show your own fallback text there.
-- **Don't** build excerpts in JavaScript on the engines without a highlighter: they would mark the words as typed, not the words the engine matched (stems, other forms).
-
-## Next Steps
-
-- [Text Search](./): fulltext indexes, ranking, languages
-- [HTTP: Relations & Search in URLs](/http/advanced#text-search): the `$search` URL controls
-- [HTTP Client](/http/client): typed reads from the browser
+- [What a Search Term Can Contain](./terms)
+- [Client](/http/client): typed search results in the browser

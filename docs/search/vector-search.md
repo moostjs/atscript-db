@@ -1,310 +1,183 @@
 ---
-outline: deep
+description: "Find rows by meaning: store embedding vectors, search for the nearest ones, set a lowest score, filter, and search over HTTP."
 ---
 
 # Vector Search
 
-<!--@include: ../_experimental-warning.md-->
-
-Vector search enables similarity retrieval using embedding vectors — useful for AI-powered search, recommendations, and RAG applications. Define vector fields and indexes in your `.as` schema, generate embeddings externally, then search with a simple API.
-
-## Defining a Vector Field
-
-Use `@db.search.vector` on a field to mark it as a vector embedding:
+A vector search finds rows that **mean** something similar, also when they share no word. An embedding model, for example from OpenAI or one that runs on your server, turns each text into a list of numbers. Texts with a similar meaning get similar lists. You store the list with the row, and the database finds the nearest ones.
 
 ```atscript
-@db.table 'documents'
-export interface Document {
+// src/shop.as
+@db.table 'products'
+export interface Product {
     @meta.id
     id: number
 
-    title: string
+    name: string
 
-    @db.search.vector 1536, "cosine"
-    embedding: db.vector
+    @db.search.filter 'embedding'
+    category: string
+
+    @db.search.vector 1536
+    embedding?: db.vector
 }
 ```
 
-The annotation takes up to three arguments:
+`1536` is the length of the vectors that your model makes. `db.vector` is a list of numbers.
 
-| Argument     | Type   | Required | Description                                                                                                                                                                                                       |
-| ------------ | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dimensions` | number | Yes      | Vector size — must match your embedding model output (e.g., 1536 for OpenAI `text-embedding-3-small`). On PostgreSQL with pgvector a write of a vector of another size is refused with `INVALID_QUERY` (HTTP 400) |
-| `similarity` | string | No       | Distance metric: `"cosine"` (default), `"euclidean"`, or `"dotProduct"`                                                                                                                                           |
-| `indexName`  | string | No       | Index name — defaults to the field name                                                                                                                                                                           |
+You make the vectors yourself, when you write and when you search. Here `embed()` is your function that calls the model:
 
-::: tip Dimensions
-`dimensions` is any positive integer — the size of your embedding model's output. Anything else (`0`, `-1`, `1.5`) is rejected at compile time. Editor completion offers the common sizes `256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 16384`. Common choices: 384 (Sentence-Transformers MiniLM), 768 (BERT, Cohere `embed-multilingual-v3.0`), 1024 (Cohere `embed-english-v3.0`), 1536 (OpenAI `text-embedding-3-small`, `text-embedding-ada-002`), 3072 (OpenAI `text-embedding-3-large`).
+```ts
+import { embed } from "./embed.js"; // (text: string) => Promise<number[]>
+
+await products.insertOne({
+  id: 1,
+  name: "Green tea",
+  category: "tea",
+  embedding: await embed("Green tea, loose leaves from Japan"),
+});
+
+const near = await products.vectorSearch(await embed("something hot to drink"), {
+  filter: { category: "tea" },
+  controls: { $select: ["name"], $limit: 10 },
+});
+// [{ name: "Green tea", $score: 0.87 }, …], the score depends on your model
+```
+
+The nearest rows come first, 20 of them if you give no `$limit`. A row without a vector is never found.
+
+::: warning It needs support in the database
+| Database      | Needs                                                                                                                                                |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL    | the extension `pgvector`. Sync installs it if it may. Vectors of more than 2,000 numbers get no index: a search reads every row, and sync warns      |
+| SQLite        | the package [`sqlite-vec`](https://github.com/asg017/sqlite-vec) and `createAdapter("./shop.db", { vector: true })`                                  |
+| MongoDB       | MongoDB Atlas. [The number of search indexes](https://www.mongodb.com/docs/vector-search/deployment/compatibility-limitations/) depends on your plan |
+| MySQL, memory | not possible: `vectorSearch()` throws `NOT_SUPPORTED`. The vectors can be stored                                                                     |
 :::
 
-The field type can be `db.vector` (a semantic alias for `number[]`) or `number[]` directly.
+## The score {#result-fields}
 
-::: tip
-Use `db.vector` as the field type to make the intent clearer — it compiles to `number[]` but signals that this field holds an embedding vector.
-:::
+Each row has a `$score`: the higher, the nearer. It is the same scale on every database:
 
-## Setting a Default Threshold
+| Metric               | `$score`                    | From … to                                     |
+| -------------------- | --------------------------- | --------------------------------------------- |
+| `'cosine'` (default) | (1 + cosine similarity) / 2 | 1 same direction, 0.5 unrelated, 0 opposite   |
+| `'euclidean'`        | 1 / (1 + distance)          | 1 same point, towards 0 with growing distance |
+| `'dotProduct'`       | (1 + dot product) / 2       | 1 to 0 for vectors of length 1                |
 
-Use `@db.search.vector.threshold` to set a minimum similarity score. Results below this threshold are excluded from search results:
+The metric is the second argument, `@db.search.vector 1536, 'euclidean'`. Take the one that the maker of your model recommends. Use `'dotProduct'` only with vectors of length 1. SQLite treats it like `'cosine'`, which is the same for such vectors.
+
+`$score` is always there, whatever you select, and cannot be named in `$select`.
+
+## Leave out what is too far away {#threshold}
+
+A vector search always finds something, however far away. Set a lowest score, in the model or in the query:
 
 ```atscript
-@db.search.vector 1536, "cosine"
+@db.search.vector 1536
 @db.search.vector.threshold 0.7
 embedding: db.vector
 ```
 
-The threshold is a minimum [`$score`](#result-fields), from `0` to `1`, where `1` means exact match. It means the same on every adapter and for every metric: a row is returned only when its `$score` reaches the threshold (up to floating-point rounding). For `euclidean` that is `distance <= 1 / threshold − 1` (`0.5` keeps rows within distance `1`), and for `dotProduct` it is `dot product >= 2 × threshold − 1`. A threshold of `0` or below keeps every row that has a stored vector, and one above `1` keeps none (for `dotProduct`, with normalized vectors). This default can be overridden at query time via the `$threshold` control, which must be a finite number (`INVALID_QUERY` otherwise).
+```ts
+await products.vectorSearch(vector, { controls: { $threshold: 0.8, $limit: 10 } });
+```
 
-## Pre-Filtering
+- The query wins over the model. `$threshold: 0` switches it off.
+- Good values depend on the model. Look at the scores of some searches first.
+- Do not filter the rows by `$score` afterwards: the page would get too short.
 
-Use `@db.search.filter` to mark fields as pre-filters for vector search. Pre-filters narrow the candidate set **before** similarity computation, improving both performance and relevance:
+## Filter {#pre-filtering}
+
+A filter can apply at two moments. **Before** the search, you get the nearest rows among those that match. **After** it, the nearest rows are found first and the others are removed, so you can get fewer than `$limit`, or none.
+
+| Database   | Before the search                                                                                        | After                                    |
+| ---------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| PostgreSQL | all conditions, with [pgvector](https://github.com/pgvector/pgvector#iterative-index-scans) 1.0 or newer |                                          |
+| MongoDB    | [simple conditions](/adapters/mongodb-atlas-search#vectors) on fields with `@db.search.filter`           | all others                               |
+| SQLite     | `=` on a text, `long` or `boolean` field with `@db.search.filter`, without `@db.column.collate 'nocase'` | all others, among the 4,096 nearest rows |
+
+With an older pgvector, a filter on a large table can also leave fewer rows, unless you switch on `hnsw.iterative_scan` there.
+
+So mark the fields that you filter by, and name the vector index: `@db.search.filter 'embedding'`. A field can have several of these annotations. If the page is too short, raise `$limit`.
+
+## Count and page
+
+```ts
+const { data, count } = await products.vectorSearchWithCount(vector, {
+  controls: { $limit: 10 },
+});
+```
+
+`count` is the number of all rows that match, not only of this page. Two databases have a limit:
+
+- **SQLite** looks at no more than 4,096 rows. `count` is never higher, and `$skip` and `$limit` together may not be more.
+- **MongoDB** counts only the rows that the search looked at, about as many as `$limit`. Do not build page numbers from it. Ask for a larger `$limit` instead.
+
+The order is always the nearest first. `$rank: false` is refused. `$sort` works on MongoDB only and is ignored on the others.
+
+## Several vectors {#several-indexes}
+
+A third argument gives the index a name. Without it, the index is called like the field:
 
 ```atscript
-@db.table 'documents'
-export interface Document {
+// src/media.as
+@db.table 'pictures'
+export interface Picture {
     @meta.id
     id: number
 
-    title: string
+    @db.search.vector 1536, 'cosine', 'text'
+    textVector: db.vector
 
-    @db.search.vector 1536, "cosine"
-    @db.search.vector.threshold 0.7
-    embedding: db.vector
-
-    @db.search.filter "embedding"
-    category: string
-
-    @db.search.filter "embedding"
-    status: string
+    @db.search.vector 512, 'cosine', 'image'
+    imageVector: db.vector
 }
 ```
 
-The `indexName` argument in `@db.search.filter` must match the name of a `@db.search.vector` index (the field name or explicit `indexName`). A field can be a pre-filter for multiple vector indexes, and an index can have several pre-filter fields.
-
-On MongoDB, the top-level conditions of the query filter on pre-filter fields move into the `$vectorSearch` stage's `filter`, so the nearest neighbours are taken among the matching documents and a page comes back full. A condition moves when it compares a string, number, `long`, boolean, `Date` or ObjectId with `$eq` (or a bare value), `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in` or `$nin` (a non-empty list of such values). A `decimal` is stored as a `Decimal128`, which the vector index does not filter on: a condition on one filters the top-k results afterwards. So does a condition on a field with `@db.column.collate 'nocase'` or `'unicode'`: the stage compares strings exactly and would drop rows the condition matches. Leave the collation off a field you filter vector searches by, or raise `$limit`. A field without a collation is compared exactly in the stage, also when the same filter names a collated field. Every other condition — on other fields, against `null`, `$regex`, `$exists`, `$or`, relational predicates — filters the top-k results afterwards, so such a query can return fewer rows than `$limit`. `$skip` is part of the top-k: `{ $skip: 20, $limit: 10 }` asks `$vectorSearch` for 30 results and returns the last 10.
-
-## Programmatic API
-
-### Checking Capabilities
-
-```typescript
-const docs = db.getTable(Document);
-
-docs.isVectorSearchable(); // true
-docs.getSearchIndexes();
-// [{ name: 'embedding', description: '...', type: 'vector' }]
+```ts
+await pictures.vectorSearch("image", imageVector, { controls: { $limit: 5 } });
 ```
 
-### Basic Vector Search
+Use the name of the **index**, `"image"`, not of the field. Without a name, the first index is searched.
 
-Pass a pre-computed embedding vector to find similar records:
+## Over HTTP {#http}
 
-```typescript
-// Generate embedding externally (OpenAI, Cohere, etc.)
-const queryVector = await generateEmbedding("search query text");
+The browser sends a text, and your controller makes the vector. Override `computeEmbedding`:
 
-const results = await docs.vectorSearch(queryVector, {
-  filter: {},
-  controls: { $limit: 20 },
-});
-```
+```ts
+import { AsDbController, TableController } from "@atscript/moost-db";
+import { Product } from "./shop.as.js";
+import { embed } from "./embed.js";
 
-Each row carries `$score`, higher = closer (see [Result Fields](#result-fields)). A row whose vector field holds no vector is never returned. Results are ordered by similarity (most similar first): the nearest rows are the result, so there is no unranked vector search, and `controls.$rank: false` — the [unranked text search](/search/#unranked) control — is rejected with `INVALID_QUERY`. A `controls.$sort` reorders the rows on MongoDB; SQLite, PostgreSQL and MySQL ignore it and keep the similarity order. `controls.$select` projects the rows exactly like `findMany()` — inclusion and exclusion forms, on every adapter.
-
-### Vector Search with Count
-
-For paginated results:
-
-```typescript
-const result = await docs.vectorSearchWithCount(queryVector, {
-  filter: {},
-  controls: { $limit: 10 },
-});
-
-console.log(result.data); // similar documents
-console.log(result.count); // rows above the threshold, see below
-```
-
-PostgreSQL counts every matching row. MongoDB and SQLite search for a limited number of nearest rows and count among those, so the count is no table-wide total:
-
-- **MongoDB** asks for `$skip + $limit` rows (`$limit` is `20` when omitted) and counts the ones that pass the threshold and the remaining filter. The count is never higher than that number: with `$limit: 10` the example above answers at most `10`.
-- **SQLite** reads `$skip + $limit` candidates, or four times as many when a threshold or a filter is applied after the search.
-
-### Result Fields {#result-fields}
-
-Every row comes back with `$score`: how close the row is to the query vector, higher = closer. It is MongoDB Atlas's `vectorSearchScore` scale, the scale of the threshold, on every adapter that has vector search:
-
-| Metric       | `$score`                                             | Range                                                      |
-| ------------ | ---------------------------------------------------- | ---------------------------------------------------------- |
-| `cosine`     | `(1 + cosine similarity) / 2`                        | `1` (same direction) to `0` (opposite)                     |
-| `euclidean`  | `1 / (1 + distance)`, for the straight-line distance | `1` (same point), falling toward `0` as the distance grows |
-| `dotProduct` | `(1 + dot product) / 2`                              | `0` to `1` for normalized vectors                          |
-
-Use normalized (unit-length) vectors with `dotProduct`; with other vectors the score can leave `0`–`1`. SQLite runs `dotProduct` as cosine, so a `dotProduct` index there gets the cosine `$score` (the same value for normalized vectors).
-
-```typescript
-const rows = await docs.vectorSearch(queryVector, {
-  filter: {},
-  controls: { $threshold: 0.8, $select: ["title"] },
-});
-// [{ title: "Intro to ML", $score: 0.93, ... }, { title: "Deep Learning", $score: 0.85, ... }]
-```
-
-- **Threshold:** a row is returned only when its `$score` reaches the threshold (`$threshold`, else `@db.search.vector.threshold`), up to floating-point rounding. Without a `$sort`, rows come closest first, so `$score` falls along the result.
-- **`$select`:** `$score` is returned whatever the `$select`, in its inclusion and exclusion forms. It is not a field you can name: `$select: ["title", "$score"]` fails with `Unknown field "$score"`.
-- **Everywhere:** the rows of `vectorSearchWithCount()` carry it, and so do the rows of `$vector` requests over HTTP (`/query` and `/pages`). `vectorSearch()` and `vectorSearchWithCount()` type their rows `& { $score: number }`, and the [browser client](/http/client) types it on `query()` / `pages()` rows of a query with `$search` and `$vector`.
-- **MySQL:** vector search does not run on current MySQL or MariaDB servers; see [MySQL vector support](/adapters/mysql#vector-support-mysql-9-0).
-
-`$score` is the only field a vector search adds to a row. A stored field of yours named `_distance` or `_score` is an ordinary field, returned as stored.
-
-The in-memory adapter has no vector search.
-
-DOs and DON'Ts:
-
-- **Do cut far rows with `$threshold`**, not by filtering rows on `$score` yourself: the threshold applies before the page is cut, so pages and counts stay right.
-- **Do use normalized vectors with `dotProduct`.** With other vectors the score can leave `0`–`1`, and one threshold means a different closeness for vectors of different lengths.
-
-### Overriding Threshold at Query Time
-
-Use the `$threshold` control to override the schema-level default:
-
-```typescript
-const results = await docs.vectorSearch(queryVector, {
-  filter: {},
-  controls: { $threshold: 0.9, $limit: 10 }, // stricter than default
-});
-```
-
-### Targeting a Specific Index
-
-When a table has multiple vector fields, pass the index name as the first argument:
-
-```typescript
-const results = await docs.vectorSearch("contentEmbedding", queryVector, {
-  filter: {},
-  controls: { $limit: 10 },
-});
-```
-
-## Combining with Filters
-
-### Pre-filters
-
-Fields marked with `@db.search.filter` narrow candidates **before** similarity computation. Pass them in the query filter:
-
-```typescript
-const results = await docs.vectorSearch(queryVector, {
-  filter: { category: "tutorials" },
-  controls: { $limit: 10 },
-});
-```
-
-### Post-filters
-
-Additional filter conditions that are not declared as `@db.search.filter` (or that a pre-filter cannot express — see [Pre-Filtering](#pre-filtering)) apply **after** vector search as standard query filters, to the top-k results — they can shorten the page:
-
-```typescript
-const results = await docs.vectorSearch(queryVector, {
-  filter: {
-    category: "tutorials", // pre-filter (declared with @db.search.filter)
-    title: { $regex: "^Intro" }, // post-filter (title is not a pre-filter field)
-  },
-  controls: { $limit: 10 },
-});
-```
-
-::: info
-Pre-filtering is more efficient than post-filtering because it reduces the candidate set before computing distances. Mark frequently-filtered fields with `@db.search.filter` for best performance.
-:::
-
-## Multiple Vector Fields
-
-Use `indexName` to distinguish multiple embedding fields on the same record:
-
-```atscript
-@db.table 'documents'
-export interface Document {
-    @meta.id
-    id: number
-
-    title: string
-    body: string
-
-    @db.search.vector 1536, "cosine", "content"
-    contentEmbedding: db.vector
-
-    @db.search.vector 384, "cosine", "title"
-    titleEmbedding: db.vector
-
-    @db.search.filter "content"
-    @db.search.filter "title"
-    category: string
+@TableController(Product)
+export class ProductsController extends AsDbController<typeof Product> {
+  protected override computeEmbedding(text: string, index?: string) {
+    return embed(text);
+  }
 }
 ```
 
-Target each index by name:
-
-```typescript
-// Search by content similarity
-const byContent = await docs.vectorSearch("content", contentVector);
-
-// Search by title similarity
-const byTitle = await docs.vectorSearch("title", titleVector);
+```bash
+curl "http://localhost:3000/products/query?\$search=hot+drink&\$vector=embedding&\$threshold=0.8&\$limit=10"
 ```
 
-## HTTP Access
+- `$vector` names the index, and `computeEmbedding` gets this name as `index`. An empty `$vector` means the first index.
+- **`$vector` without `$search` is ignored**, and you get all rows.
+- Without `computeEmbedding` the answer is a `501`.
+- Every such request calls your model, which costs time and money. Limit who may do it.
 
-Vector search over HTTP uses `$search` (the text query) combined with `$vector` (the vector field name). The controller converts the text to an embedding internally via `computeEmbedding()`:
+## When it goes wrong
 
-```
-GET /documents/query?$search=machine+learning&$vector=embedding
-GET /documents/query?$search=machine+learning&$vector=embedding&$threshold=0.8
-GET /documents/query?$search=cooking&$vector=embedding&category=food&$limit=10
-GET /documents/pages?$search=optimization&$vector=embedding&$page=1&$size=20
-```
+- **A vector of another length** than in the model is refused, when you write and when you search. Keep one model for all rows. If you change the model, make all vectors again.
+- `Vector index "x" not found`: you used the name of the field instead of the index.
+- A vector is a normal field: a read without `$select` returns all its numbers. Leave it out with `$select: { embedding: 0 }`.
+- Vectors read from SQLite are slightly rounded, `0.8999999761581421` for `0.9`.
 
-| Parameter    | Description                                                                                                    |
-| ------------ | -------------------------------------------------------------------------------------------------------------- |
-| `$search`    | Text query (required — the controller converts it to an embedding)                                             |
-| `$vector`    | Vector field name to search on (e.g., `embedding`)                                                             |
-| `$threshold` | Minimum [`$score`](#result-fields) override (0–1); `$threshold=0` is the threshold `0`, not the schema default |
+`products.isVectorSearchable()` says whether the table can be searched, for example to hide a search box.
 
-When a table has only one vector field, `$vector=embedding` (the field name) is the minimal form. For multiple vector fields, `$vector` selects which one to search. Each row of the response carries [`$score`](#result-fields).
+## Next steps
 
-::: warning
-Your controller must override `computeEmbedding()` to convert the `$search` text into a vector. Without this override, vector search via HTTP returns `501 Not Implemented`. See [HTTP — Advanced](/http/advanced) for setup details.
-:::
-
-## Similarity Metrics
-
-| Metric          | Description                                   | Best for                                          |
-| --------------- | --------------------------------------------- | ------------------------------------------------- |
-| **Cosine**      | Angle between vectors (normalized, range 0–1) | Text embeddings, most common choice               |
-| **Euclidean**   | Straight-line distance (lower = more similar) | Spatial data, image features                      |
-| **Dot product** | Inner product (requires normalized vectors)   | Recommendation systems, pre-normalized embeddings |
-
-::: tip
-Cosine similarity is the default and works well for most text embedding models (OpenAI, Cohere, etc.). Only change the metric if your embedding model specifically recommends a different one.
-:::
-
-## Adapter Support
-
-| Adapter        | Column type                                                        | Index type            | Notes                                                                                                                                                                      |
-| -------------- | ------------------------------------------------------------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **PostgreSQL** | `vector(N)` via pgvector                                           | HNSW index            | Auto-provisions pgvector extension; distance operators `<->`, `<#>`, `<=>`                                                                                                 |
-| **MongoDB**    | Embedded array                                                     | Atlas `$vectorSearch` | Requires Atlas M10+ cluster                                                                                                                                                |
-| **MySQL**      | `VECTOR(N)` on MySQL 9 and later and on MariaDB; `JSON` on MySQL 8 | None                  | **Vector search does not run** on current MySQL or MariaDB servers — see [MySQL vector support](/adapters/mysql#vector-support-mysql-9-0)                                  |
-| **SQLite**     | Float32 `BLOB` when `sqlite-vec` is loaded; JSON `TEXT` otherwise  | `vec0` virtual table  | Requires the `sqlite-vec` extension; falls back to JSON storage without it. Stored forms and read-back precision: [SQLite vector storage](/adapters/sqlite#vector-storage) |
-
-::: warning SQLite vector search requires `sqlite-vec`
-SQLite supports vector search only when the [`sqlite-vec`](https://github.com/asg017/sqlite-vec) extension is loaded. Construct the driver with `new BetterSqlite3Driver(path, { vector: true })` and ensure the extension is installed.
-
-Without `sqlite-vec`, vectors are stored as JSON text and `vectorSearch()` throws — schema sync, inserts, and reads still work, but similarity queries are unavailable.
-:::
-
-## Next Steps
-
-- [Text Search](./) — full-text search with ranked results and field weighting
-- [Geo Search](./geo-search) — distance-ranked search over coordinates (same API shape)
-- [HTTP — Advanced](/http/advanced) — vector search URL parameters
-- [Indexes & Constraints](/api/indexes) — other index types
+- [Text Search](./): find by words
+- [Client](/http/client): vector search in the browser
+- [SQLite](/adapters/sqlite-search#vector-search) and [PostgreSQL](/adapters/postgresql-search#vector-search): how to set up the extension

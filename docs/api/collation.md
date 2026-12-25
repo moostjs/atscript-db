@@ -1,0 +1,83 @@
+---
+description: "Whether text with other upper and lower case is equal, what each database does by default, and how to choose it with @db.column.collate."
+---
+
+# Compare Text
+
+Is `Ada@example.com` the same value as `ada@example.com`? That decides what a filter finds, and whether a unique index refuses the second one. Without an annotation, **MySQL says yes and all other databases say no**.
+
+Set it yourself with `@db.column.collate`, so that your app does not depend on the default:
+
+```atscript
+// src/shop.as
+@db.table 'customers'
+export interface Customer {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    @db.index.unique
+    @db.column.collate 'nocase'
+    email: string
+
+    @db.index.unique
+    @db.column.collate 'binary'
+    voucher?: string
+}
+```
+
+```ts
+await customers.insertOne({ email: "ada@example.com", voucher: "aB3" });
+await customers.count({ filter: { email: "Ada@Example.com" } }); // 1
+await customers.count({ filter: { voucher: "AB3" } }); // 0
+```
+
+## What is equal {#equal}
+
+| Database   | Without annotation       | `'binary'` | `'nocase'`                       | `'unicode'`              |
+| ---------- | ------------------------ | ---------- | -------------------------------- | ------------------------ |
+| SQLite     | exact                    | exact      | ignores case, but only of a to z | exact                    |
+| PostgreSQL | exact                    | exact      | ignores case                     | exact                    |
+| MySQL      | ignores case and accents | exact      | ignores case and accents         | ignores case and accents |
+| MongoDB    | exact                    | exact      | ignores case                     | ignores case and accents |
+| memory     | exact                    | exact      | **exact**                        | exact                    |
+
+"Exact" means that every character counts. "Ignores accents" means that `é` is equal to `e`. This holds for `=`, `$ne`, `$in`, `$nin`, for unique indexes and for the groups of a [total](/api/aggregation). Only MongoDB always groups by the exact text.
+
+- `'nocase'` and `'binary'` mean nearly the same everywhere. `'unicode'` does not: use it only for the order of rows.
+- The memory database ignores the annotation. A test in memory does not show what `'nocase'` does.
+- On PostgreSQL, `'nocase'` needs the extension `citext`. Sync installs it if it may.
+- On MongoDB, the filter of `updateMany()` and `deleteMany()` compares a `'nocase'` field exactly, and grouped queries refuse some comparisons: see [Upper and lower case on MongoDB](/adapters/mongodb-queries#collation).
+
+::: tip For email addresses, store one form
+[`@normalize.lowercase`](/api/normalization) changes the value before it is stored, and the value of a filter in the same way. That works the same on every database, also in memory.
+:::
+
+If you add or change the annotation on a column that has data, [sync](/sync/) changes the column. When two values become equal by this, a unique index cannot be made, and the sync of the table fails.
+
+## Patterns
+
+A `$regex` follows the annotation on PostgreSQL and MySQL only. On SQLite, a pattern always ignores the case of a to z. On MongoDB and in memory it is exact unless you give the flag `i`. See [Text patterns](/api/filters#text-patterns).
+
+## The order of rows
+
+For `b`, `A`, `a`, `B`, `é`, `z` and `$sort: { name: 1 }`:
+
+| Database        | Without annotation                                                    | `'nocase'`    | `'binary'`    |
+| --------------- | --------------------------------------------------------------------- | ------------- | ------------- |
+| SQLite          | `A B a b z é`, capital letters first                                  | `A a b B z é` | as without    |
+| PostgreSQL      | the locale of the database, usually as in a dictionary: `a A b B é z` | `A a b B é z` | `A B a b z é` |
+| MySQL           | as in a dictionary: `A a b B é z`                                     | as without    | `A B a b z é` |
+| MongoDB, memory | `A B a b z é`                                                         | `A B a b z é` | as without    |
+
+MongoDB sorts a `'nocase'` field without regard to case only if the filter of the query uses such a field too.
+
+## Collations of the database
+
+`@db.pg.collate`, `@db.mysql.collate` and `@db.mysql.charset` take the names that your database knows, for example `tr-x-icu`. They win over `@db.column.collate`. See [PostgreSQL](/adapters/postgresql) and [MySQL](/adapters/mysql).
+
+## Next steps
+
+- [Filter Rows](/api/filters)
+- [Trim and Lowercase Values](/api/normalization)
+- [Search Languages](/search/languages): text search has rules of its own

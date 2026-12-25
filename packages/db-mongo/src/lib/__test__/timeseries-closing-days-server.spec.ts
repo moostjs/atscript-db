@@ -8,15 +8,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { MongoAdapter } from "../mongo-adapter";
 import { prepareFixtures } from "./test-utils";
 
-// The recipe of docs/adapters/mongodb-time-series.md, its code read from the
+// The recipe of docs/adapters/mongodb-closing-periods.md, its code read from the
 // page: two closing runs, a removing run and a reader, stopped and resumed at
 // every step, neither lose nor double a row.
 
 const url = (path: string) => new URL(path, import.meta.url);
-const page = readFileSync(url("../../../../../docs/adapters/mongodb-time-series.md"), "utf8");
-const recipe = page.slice(page.indexOf("## Recipe: closing a period"));
+const page = readFileSync(url("../../../../../docs/adapters/mongodb-closing-periods.md"), "utf8");
 const blocks = (lang: string) =>
-  [...recipe.matchAll(new RegExp("```" + lang + "\\n(.*?)```", "gs"))].map((m) => m[1]);
+  [...page.matchAll(new RegExp("```" + lang + "\\n(.*?)```", "gs"))].map((m) => m[1]);
 
 type Tables = Record<"pages" | "days" | "closed", any>;
 interface Recipe {
@@ -24,7 +23,13 @@ interface Recipe {
   removeLiveRows(day: number): Promise<void>;
   viewsBetween(from: number, to: number): Promise<number>;
 }
-const code = stripTypeScriptTypes(blocks("typescript").join("\n"));
+// (its imports and tables are handed in)
+const code = stripTypeScriptTypes(
+  blocks("ts")
+    .join("\n")
+    .replace(/^import .*$|^const \w+ = db\.getTable\(.*$/gm, "")
+    .replace(/^export /gm, ""),
+);
 // oxlint-disable-next-line typescript/no-implied-eval -- the code of our own docs page
 const recipeOver = new Function(
   "{ pages, days, closed }",
@@ -144,7 +149,7 @@ async function settles(day: number, where: string) {
 describe("closing a day, as the docs do it", () => {
   it("the model of the page is the one tested", () => {
     const fixture = readFileSync(url("./fixtures/closing-days.as"), "utf8");
-    expect(fixture).toContain(blocks("atscript")[0]);
+    expect(fixture).toContain(blocks("atscript")[0]!.replace("// src/counts.as\n", ""));
   });
 
   it("takes the steps the cases below count on", async () => {

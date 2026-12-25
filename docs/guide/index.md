@@ -1,105 +1,94 @@
 ---
-outline: deep
-description: What Atscript DB does with an .as model - tables, relations, views, typed queries, schema sync and REST - and which packages it consists of.
+description: The words that the Atscript DB documentation uses - model, table, DbSpace, adapter, filter and controls, relation, view, schema sync.
 ---
 
-# Database Layer
+# Core Concepts
 
-<!--@include: ./_experimental-warning.md-->
+These are the words the rest of the documentation uses. Each has its own page with the details.
 
-Atscript's DB layer extends the `.as` model with database annotations — define tables, relations, views, and constraints in the same files that drive your TypeScript types. One model powers your types, validation, schema, and runtime queries.
+One `.as` file is used twice: schema sync makes the tables from it, and your code reads and writes them through it.
 
-::: info New to Atscript?
-Start with the [TypeScript Quick Start](https://atscript.dev/packages/typescript/quick-start) to learn `.as` syntax and project setup. The DB layer builds on the same model.
-:::
+```text
+              ┌── asc db sync ──▶ tables in the database
+src/shop.as ──┤                          ▲
+              └── DbSpace ───────────────┘
+                    ▲
+                    └── your code, or a REST controller
+```
 
-## How It Works
+## Model and annotation
 
-Add `@db.*` annotations to your `.as` definitions and the DB layer takes it from there:
+A model is an interface in an `.as` file. An annotation is a line that starts with `@` and adds a fact to what stands below it. Annotations for the database start with `@db.`:
 
 ```atscript
-@db.table 'users'
-export interface User {
+// src/shop.as
+@db.table 'customers'
+export interface Customer {
     @meta.id
     @db.default.increment
     id: number
 
-    @db.index.unique 'email_idx'
-    email: string
-
     name: string
 
-    @db.default.now
-    createdAt?: number.timestamp
+    @db.index.unique
+    email: string.email
 }
 ```
 
-From this single definition you get:
+The language itself has [its own documentation](https://atscript.dev/packages/typescript/). All database annotations are in the [annotations reference](/adapters/annotations).
 
-- **TypeScript types** — fully typed interfaces and runtime metadata
-- **Database schema** — tables, columns, indexes, and constraints
-- **Validation** — automatic data validation from the same annotations
-- **CRUD operations** — type-safe insert, find, update, and delete
-- **Schema sync** — drift detection and automatic migrations via CLI
+## Table
 
-## Architecture
+A table is an interface with `@db.table`. Its fields become columns, on MongoDB fields of a document. In your code, a table is an object with methods such as `insertOne` and `findMany`:
 
-The DB layer is organized in three tiers:
+```ts
+import { createAdapter } from "@atscript/db-sqlite";
+import { Customer } from "./shop.as.js";
 
-| Layer                             | Role                                                             | Example                                            |
-| --------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------- |
-| **Annotations** (`@db.*`)         | Declare schema, indexes, relations, and views inside `.as` files | `@db.table`, `@db.rel.to`, `@db.view`              |
-| **Table API** (`AtscriptDbTable`) | Type-safe CRUD, relation loading, query translation, schema sync | `table.findMany()`, `table.insertOne()`            |
-| **Adapters** (`BaseDbAdapter`)    | Database-specific drivers that implement the adapter interface   | `SqliteAdapter`, `PostgresAdapter`, `MongoAdapter` |
+const db = createAdapter("./shop.db");
+const customers = db.getTable(Customer);
+```
 
-Your application code talks to the Table API. The adapter handles SQL generation, document mapping, or whatever your database needs — you never write driver-level code directly.
+See [Tables](/api/tables) for the model, and [Insert, Update, Delete](/api/crud) for the methods.
 
-## What's Included
+## `DbSpace`
 
-| Package                 | Purpose                                                            |
-| ----------------------- | ------------------------------------------------------------------ |
-| `@atscript/db/plugin`   | Provides all generic `@db.*` annotations via `dbPlugin()`          |
-| `@atscript/db`          | Table API, views, relations, query translation, schema sync engine |
-| `@atscript/db-sqlite`   | SQLite adapter (better-sqlite3 or node:sqlite)                     |
-| `@atscript/db-postgres` | PostgreSQL adapter with pgvector and CITEXT support                |
-| `@atscript/db-mongo`    | MongoDB adapter with Atlas Search and vector search support        |
-| `@atscript/db-mysql`    | MySQL adapter                                                      |
-| `@atscript/db-memory`   | In-memory adapter (no driver) for runtime-owned surfaces and tests |
-| `@atscript/moost-db`    | REST API controller for the [Moost](https://moost.org) framework   |
-| `@atscript/db-client`   | Typed HTTP client for these REST APIs, for browser and server      |
+A `DbSpace` is the connection to one database, together with the tables that use it. It is `db` in the example above. An app usually has one, creates it at start and closes it at the end. Tables of one space find each other, so that relations and transactions work across them. See [Connect to the Database](/guide/connect).
 
-::: tip Used in production
-[**Aooth**](https://aooth.moost.org) — auth + RBAC for the Moost / atscript ecosystem — uses `@atscript/db` for credential storage and session tokens. Ships ready-to-use `.as` models you can extend with your own application fields.
-:::
+## Adapter
 
-## Feature Highlights
+An adapter translates for one kind of database: SQLite, PostgreSQL, MySQL, MongoDB, or tables in memory. Your code for reading and writing stays the same. Some features depend on the database, search for example. See [Databases](/adapters/) for what each of them can do.
 
-- **[Relations](/relations/)** — TO (foreign key), FROM (reverse 1:N), and VIA (M:N junction table) with explicit `$with` loading
-- **[Views](/views/)** — managed, materialized, and external views defined with `@db.view` annotations
-- **[Text search](/search/)** — full-text search across indexed fields
-- **[Vector search](/search/vector-search)** — similarity search with pgvector, sqlite-vec and MongoDB Atlas
-- **[Grouped queries](/api/aggregation)** — `$groupBy` with count / sum / avg / min / max, and [calendar buckets](/api/calendar-buckets) that group timestamps by hour, day, week, month, quarter or year in any time zone
-- **Array patch operators** — `$insert`, `$remove`, `$update`, `$upsert`, and `$replace` work across all adapters
-- **[Schema sync](/sync/)** — CLI-driven migrations with FNV-1a drift detection, column renames, and distributed locking
-- **[Transactions](/api/transactions)** — adapter-agnostic transaction support via `AsyncLocalStorage`
-- **Adapter-agnostic design** — swap SQLite for PostgreSQL (or any other adapter) without changing application code
+## Filter and controls
 
-## Model-First, Not ORM-First
+A read has two parts. `filter` says which rows you want. `controls` says how you want them, and all its names start with `$`:
 
-Atscript is a **model-first data layer**, not a traditional ORM. The `.as` model is the center of the system — the database is one consumer of that model, alongside TypeScript types, validators, and API metadata.
+```ts
+const found = await customers.findMany({
+  filter: { name: "Ada" },
+  controls: { $sort: { email: 1 }, $limit: 10 },
+});
+```
 
-|                      | Traditional ORM                | Atscript DB Layer                                          |
-| -------------------- | ------------------------------ | ---------------------------------------------------------- |
-| **Source of truth**  | Entity classes or ORM config   | Shared `.as` model                                         |
-| **Optimized for**    | Object mapping and DB access   | Reusing one model across types, validation, DB, and APIs   |
-| **Validation**       | Separate library or DTO layer  | Built into the same model                                  |
-| **Schema evolution** | ORM-specific migrations        | Schema sync from `@db.*` annotations                       |
-| **Relations**        | Object graph with lazy loading | Explicit relation loading via `$with`                      |
-| **Metadata reuse**   | Mostly DB-focused              | Same model powers validators, JSON Schema, and UI metadata |
+Requests to the REST API have the same two parts, written in the URL. See [Read Rows](/api/queries).
 
-## Next Steps
+## Relation
 
-- [Quick Start](/guide/quick-start) — build your first table in five minutes
-- [Tables & Fields](/api/tables) — define columns, primary keys, and field types
-- [Relations](/relations/) — connect tables with TO, FROM, and VIA relations
-- [CRUD Operations](/api/crud) — insert, query, update, and delete data
+Two things make a relation. A **foreign key** is a column with the key of another row, such as `customerId` in an order. A **relation field** is a name under which you load the other row or rows, such as `customer` in an order, or `orders` in a customer. A relation field is not a column, and is loaded only when you ask for it with `$with`. See [Relations](/relations/).
+
+## View
+
+A view is a query with a name that you describe in an `.as` file: some columns of several joined tables, or totals per group. You read it like a table. See [Views](/views/).
+
+## Schema sync
+
+Schema sync compares the models with the database, and creates or changes what differs: tables, columns, indexes, foreign keys and views. You run it with `npx asc db sync`, or from your code. There are no migration files. See [Schema Sync](/sync/).
+
+## REST controller
+
+With [Moost](https://moost.org), a small class turns a table or a view into a REST API, with endpoints to filter, sort, page and write. See [HTTP API](/http/).
+
+## Next steps
+
+- [Installation](/guide/setup): add Atscript DB to your project
+- [Tables](/api/tables): write your own models
