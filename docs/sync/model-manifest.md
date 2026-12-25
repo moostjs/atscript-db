@@ -47,6 +47,8 @@ export const modelsBySpace = {
 
 Selection rule: every export whose own declaration carries `@db.table` or `@db.view` — the same rule the [`asc db sync` CLI](./cli) uses for discovery. A `@db.alias`, a plain `export type Admin = User` and an interface that merely references a table are not entities. At runtime a `@db.alias` and an interface referencing a table carry no `db.table` metadata, and a plain alias is the table itself; [`isDbEntityType`](./programmatic#syncing-a-module-namespace) is the runtime form of the rule. Colliding export names across `.as` files are alias-deduplicated in the imports (`import { User as User_1 } from …`).
 
+Without a bundler, give the manifest the extension of your compiled models, as in `ts({ moduleExtension: ".as.js" })`: `dbPlugin({ manifest: { path: "atscript.models.ts", moduleExtension: ".as.js" } })`.
+
 ## The manifest is an inventory, not an action
 
 Nothing syncs automatically — you pass the arrays to [`syncSchema`](./programmatic) yourself, so full control stays at the call site:
