@@ -2,7 +2,7 @@ import { DbError, constraintViolation, ruleViolation } from "@atscript/db";
 import type { DbErrorCode } from "@atscript/db";
 
 import { invalidQuery, mapMssqlQueryError } from "./dialect";
-import { errorNumber } from "./driver/driver-error";
+import { endedInTrigger, errorNumber } from "./driver/driver-error";
 
 /**
  * 1205: deadlock victim (the server rolled the whole transaction back);
@@ -47,12 +47,6 @@ function quoted(message: string, before: string, quote = "'"): string | undefine
 /** The first number of an error that T-SQL code raises (`THROW`, `RAISERROR`): SQL Server's own are below it. */
 const USER_ERROR = 50000;
 
-/** "The transaction ended in the trigger. The batch has been aborted.": a trigger's `ROLLBACK TRANSACTION`. */
-const TRIGGER_ENDED_TRANSACTION = 3609;
-
-/** "An error was raised during trigger execution. The batch has been aborted…": an error that doomed the transaction in a trigger. */
-const TRIGGER_RAISED_ERROR = 3616;
-
 /**
  * A rule of the database that refused a write, as `RULE_VIOLATION` with
  * SQL Server's text, else `undefined`:
@@ -73,9 +67,7 @@ export function mssqlRuleViolation(error: unknown): DbError | undefined {
   const n = errorNumber(error);
   if (n === undefined) return undefined;
   const message = (error as Error).message;
-  if (n >= USER_ERROR || n === TRIGGER_ENDED_TRANSACTION || n === TRIGGER_RAISED_ERROR) {
-    return ruleViolation(message, error);
-  }
+  if (n >= USER_ERROR || endedInTrigger(n)) return ruleViolation(message, error);
   const check = n === 547 ? quoted(message, "CHECK constraint ", '"') : undefined;
   return check === undefined ? undefined : ruleViolation(message, error, check);
 }

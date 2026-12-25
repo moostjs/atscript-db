@@ -27,7 +27,7 @@ const plain: TMssqlInsertTarget = {
   inserts: new InsertSqlCache(mssqlDialect),
 };
 
-/** A generated-identity `insert` of `items`, its keys OUTPUT INTO a table variable and read back. */
+/** A generated-identity `insert` of a table keyed by `"id" BIGINT`, its keys OUTPUT INTO a table variable and read back. */
 const keyed = (insert: string) =>
   `DECLARE @keys TABLE ("id" BIGINT); ${insert}; SELECT "id" FROM @keys`;
 
@@ -182,10 +182,9 @@ describe("the adapter's inserts", () => {
     expect(await adapter.insertOne({ sku: "a", active: true })).toEqual({ insertedId: 41 });
     expect(driver.calls[0]).toMatchObject({
       via: "pool",
-      sql:
-        `DECLARE @keys TABLE ("id" BIGINT); ` +
-        `INSERT INTO "ms_items" ("sku", "active") OUTPUT INSERTED."id" INTO @keys VALUES (?, ?); ` +
-        `SELECT "id" FROM @keys`,
+      sql: keyed(
+        `INSERT INTO "ms_items" ("sku", "active") OUTPUT INSERTED."id" INTO @keys VALUES (?, ?)`,
+      ),
       params: ["a", true],
     });
   });

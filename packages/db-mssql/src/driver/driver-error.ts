@@ -10,10 +10,10 @@ const MSSQL_ERROR_NAMES = new Set([
 /** "Could not create constraint or index. See previous errors." — the reason is the error before it. */
 const SEE_PREVIOUS_ERRORS = 1750;
 
-/** "The transaction ended in the trigger. The batch has been aborted." (a trigger's ROLLBACK) — after the trigger's own error, when it raised one. */
+/** "The transaction ended in the trigger. The batch has been aborted." (a trigger's ROLLBACK). */
 const TRIGGER_ENDED_TRANSACTION = 3609;
 
-/** "An error was raised during trigger execution. The batch has been aborted…" (a trigger's error that doomed the transaction, its CATCH's RAISERROR) — after the trigger's own error, when it raised one. */
+/** "An error was raised during trigger execution. The batch has been aborted…" (a trigger's error that doomed the transaction, its CATCH's RAISERROR). */
 const TRIGGER_RAISED_ERROR = 3616;
 
 /** "ALTER TABLE ALTER COLUMN c failed because one or more objects access this column." — the errors before it (5074) name them. */
@@ -84,10 +84,7 @@ export function toDriverError(error: unknown): unknown {
   if ((err.code === "EABORT" || err.code === "ENOTBEGUN") && isServerError(err.originalError)) {
     source = err.originalError;
   }
-  const reasonBefore =
-    source.number === SEE_PREVIOUS_ERRORS ||
-    source.number === TRIGGER_ENDED_TRANSACTION ||
-    source.number === TRIGGER_RAISED_ERROR;
+  const reasonBefore = source.number === SEE_PREVIOUS_ERRORS || endedInTrigger(source.number);
   if (reasonBefore && source.precedingErrors?.[0]) {
     source = source.precedingErrors[0];
   }
@@ -101,6 +98,14 @@ export function toDriverError(error: unknown): unknown {
 
 function isServerError(error: unknown): error is TMssqlErrorLike {
   return error instanceof Error && typeof (error as TMssqlErrorLike).number === "number";
+}
+
+/**
+ * Whether error number `n` says a trigger ended the transaction (3609, 3616):
+ * after the trigger's own error, when it raised one.
+ */
+export function endedInTrigger(n: number | undefined): boolean {
+  return n === TRIGGER_ENDED_TRANSACTION || n === TRIGGER_RAISED_ERROR;
 }
 
 /** SQL Server's error number of `error`, when it has one. */

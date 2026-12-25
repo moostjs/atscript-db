@@ -264,13 +264,11 @@ export async function restoreInbound(
   const table = boundTable(ctx);
   for (const { fk, fits, follow } of inbound) {
     const child = ctx.qualify(fk.table, fk.schema);
-    const definition =
+    const sql =
+      `ALTER TABLE ${child}${fk.untrusted ? " WITH NOCHECK" : ""} ADD ` +
       `CONSTRAINT ${qi(fk.name)} FOREIGN KEY (${fk.columns.map((c) => qi(c)).join(", ")}) ` +
       `REFERENCES ${table.quoted} (${fk.refColumns.map((c) => qi(c)).join(", ")}) ` +
       `ON DELETE ${action(fk.onDelete)} ON UPDATE ${action(fk.onUpdate)}`;
-    const sql = fk.untrusted
-      ? `ALTER TABLE ${child} WITH NOCHECK ADD ${definition}`
-      : addSql(child, definition);
     if (fits) {
       for (const ddl of follow) await run(ctx, ddl);
       await run(ctx, sql);

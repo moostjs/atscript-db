@@ -32,9 +32,9 @@ const sync = (type: string) => new SchemaSync(space).run([fx[type]], { onError: 
 const errors = (result: { entries: Array<{ errors: string[] }> }) =>
   result.entries.flatMap((e) => e.errors).join("\n");
 
-/** The table's `object_id`: the same one after a rebuild that did not happen. */
-const objectId = async () =>
-  (await driver.get<{ id: number }>(`SELECT OBJECT_ID(?) AS "id"`, [T]))!.id;
+/** The `object_id` of `table`: the same one after a rebuild that did not happen. */
+const objectId = async (table = T) =>
+  (await driver.get<{ id: number }>(`SELECT OBJECT_ID(?) AS "id"`, [table]))!.id;
 
 const triggers = () =>
   driver.all(
@@ -67,11 +67,11 @@ const indexes = () =>
     [T],
   );
 
-const codeType = async () =>
+const codeType = async (table = T) =>
   (
     await driver.get<{ t: string }>(
       `SELECT TYPE_NAME(c.system_type_id) AS "t" FROM sys.columns c WHERE c.object_id = OBJECT_ID(?) AND c.name = N'code'`,
-      [T],
+      [table],
     )
   )?.t;
 
@@ -300,15 +300,6 @@ describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand
 
   describe("its own tables", () => {
     const M = `"dbo"."ro_more"`;
-    const moreId = async () =>
-      (await driver.get<{ id: number }>(`SELECT OBJECT_ID(?) AS "id"`, [M]))!.id;
-    const moreCode = async () =>
-      (
-        await driver.get<{ t: string }>(
-          `SELECT TYPE_NAME(c.system_type_id) AS "t" FROM sys.columns c WHERE c.object_id = OBJECT_ID(?) AND c.name = N'code'`,
-          [M],
-        )
-      )?.t;
 
     beforeAll(async () => {
       expect((await sync("RoMoreV1")).status).toBe("synced");
@@ -319,14 +310,14 @@ describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand
       await driver.exec(`CREATE USER ro_reader WITHOUT LOGIN`);
       await driver.exec(`DENY SELECT ON ${M} ("code") TO ro_reader`);
       await driver.exec(`DENY DELETE ON ${M} TO ro_reader`);
-      const before = await moreId();
+      const before = await objectId(M);
       const result = await sync("RoMoreV2");
       expect(result.status).toBe("failed");
       expect(errors(result)).toContain(
         `"ro_more" has DENY DELETE to "ro_reader", DENY SELECT on "code" to "ro_reader", which a rebuilt table would not have: what is denied would be allowed. Revoke them, sync, and deny them again.`,
       );
-      expect(await moreId()).toBe(before);
-      expect(await moreCode()).toBe("int");
+      expect(await objectId(M)).toBe(before);
+      expect(await codeType(M)).toBe("int");
       await driver.exec(`REVOKE SELECT ON ${M} ("code") FROM ro_reader`);
       await driver.exec(`REVOKE DELETE ON ${M} FROM ro_reader`);
     });
@@ -335,13 +326,13 @@ describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand
       await driver.exec(
         `/* a /* nested */ comment */ CREATE TRIGGER ro_nested ON ro_more AFTER INSERT AS BEGIN SET NOCOUNT ON; END`,
       );
-      const before = await moreId();
+      const before = await objectId(M);
       const result = await sync("RoMoreV2");
       expect(result.status).toBe("failed");
       expect(errors(result)).toContain(
         `The trigger "ro_nested" of "ro_more" is not in the model, and the head of its text (CREATE TRIGGER <name> ON <table>) can't be read to name the table as it is now`,
       );
-      expect(await moreId()).toBe(before);
+      expect(await objectId(M)).toBe(before);
       await driver.exec(`DROP TRIGGER ro_nested`);
     });
 
@@ -389,15 +380,15 @@ describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand
         { name: "fk_ro_untrusted", disabled: false, untrusted: true },
       ];
       expect([await heads(), await fks()]).toEqual([HEADS, FKS]);
-      const before = await moreId();
+      const before = await objectId(M);
       const result = await sync("RoMoreV2");
       expect([result.status, errors(result), result.entries[0]!.recreated]).toEqual([
         "synced",
         "",
         true,
       ]);
-      expect(await moreId()).not.toBe(before);
-      expect(await moreCode()).toBe("float");
+      expect(await objectId(M)).not.toBe(before);
+      expect(await codeType(M)).toBe("float");
       expect([await heads(), await fks()]).toEqual([HEADS, FKS]);
       await expectInSync(space, [fx.RoMoreV2]);
     });

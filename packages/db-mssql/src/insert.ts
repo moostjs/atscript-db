@@ -79,23 +79,23 @@ export function without(row: Record<string, unknown>, column: string): Record<st
   return rest;
 }
 
+/** `OUTPUT INSERTED."k1", INSERTED."k2" INTO @keys` of a generated-identity insert ({@link withKeys}). */
+function outputClause(target: TMssqlInsertTarget): string {
+  return `OUTPUT ${target.keys.map((k) => `INSERTED.${qi(k.column)}`).join(", ")} INTO ${KEYS}`;
+}
+
 /**
- * A generated-identity insert reading back the keys it inserted: `DECLARE
- * @keys TABLE (<key columns>); <insert(OUTPUT INSERTED.<key…> INTO @keys)>;
- * SELECT <key columns> FROM @keys`. An OUTPUT without INTO is refused on a
- * table with an enabled trigger (334), so every one goes INTO.
+ * A generated-identity `insert` (its {@link outputClause}) reading back the
+ * keys it inserted: `DECLARE @keys TABLE (<key columns>); <insert>; SELECT
+ * <key columns> FROM @keys`. An OUTPUT without INTO is refused on a table
+ * with an enabled trigger (334), so every one goes INTO.
  */
-function withKeys(
-  target: TMssqlInsertTarget,
-  insert: (output: string) => TSqlFragment,
-): TSqlFragment {
-  const columns = target.keys.map((k) => qi(k.column));
+function withKeys(target: TMssqlInsertTarget, insert: TSqlFragment): TSqlFragment {
   const declared = target.keys.map((k) => `${qi(k.column)} ${k.type}`).join(", ");
-  const output = `OUTPUT ${columns.map((c) => `INSERTED.${c}`).join(", ")} INTO ${KEYS}`;
-  const { sql, params } = insert(output);
+  const columns = target.keys.map((k) => qi(k.column)).join(", ");
   return {
-    sql: `DECLARE ${KEYS} TABLE (${declared}); ${sql}; SELECT ${columns.join(", ")} FROM ${KEYS}`,
-    params,
+    sql: `DECLARE ${KEYS} TABLE (${declared}); ${insert.sql}; SELECT ${columns} FROM ${KEYS}`,
+    params: insert.params,
   };
 }
 
@@ -127,10 +127,8 @@ export function planInsertOne(
 ): TMssqlInsertStatement {
   const { identity, table, inserts } = target;
   if (generates(row, identity)) {
-    const insert = withKeys(target, (output) =>
-      inserts.build(table, without(row, identity!), output),
-    );
-    return { ...insert, at: [at], generated: true };
+    const insert = inserts.build(table, without(row, identity!), outputClause(target));
+    return { ...withKeys(target, insert), at: [at], generated: true };
   }
   return { ...withIdentityInsert(target, inserts.build(table, row)), at: [at], generated: false };
 }
@@ -220,22 +218,20 @@ function planRun(
     return rows.map((row, i) => planInsertOne(row, target, at[i]));
   }
   if (generated) {
-    const insert = withKeys(target, (output) => orderedInsert(rows, columns, target, output));
-    return [{ ...insert, at, generated: true }];
+    return [{ ...withKeys(target, orderedInsert(rows, columns, target)), at, generated: true }];
   }
   const insert = buildInsertMany(mssqlDialect, table, rows, columns);
   return [{ ...withIdentityInsert(target, insert), at, generated: false }];
 }
 
 /**
- * `INSERT INTO t (cols) <output> SELECT cols FROM (VALUES (?, ?, 0), …) AS "_v" (cols, "__as_ord") ORDER BY "__as_ord"`.
+ * `INSERT INTO t (cols) OUTPUT … SELECT cols FROM (VALUES (?, ?, 0), …) AS "_v" (cols, "__as_ord") ORDER BY "__as_ord"`.
  * A cell a row leaves out is `target.fill(column)`.
  */
 function orderedInsert(
   rows: readonly Record<string, unknown>[],
   columns: readonly string[],
   target: TMssqlInsertTarget,
-  output: string,
 ): TSqlFragment {
   const params: unknown[] = [];
   const values = rows.map((row, ord) => {
@@ -249,7 +245,7 @@ function orderedInsert(
   const cols = columns.map(qi).join(", ");
   return {
     sql:
-      `INSERT INTO ${quoteTableName(target.table)} (${cols}) ${output} ` +
+      `INSERT INTO ${quoteTableName(target.table)} (${cols}) ${outputClause(target)} ` +
       `SELECT ${cols} FROM (VALUES ${values.join(", ")}) AS ${qi(ROWS)} (${cols}, ${qi(ORD)}) ` +
       `ORDER BY ${qi(ORD)}`,
     params,

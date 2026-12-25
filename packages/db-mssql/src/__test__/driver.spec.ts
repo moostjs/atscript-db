@@ -448,9 +448,9 @@ describe("MssqlDriver: transactions", () => {
       order.push("COMMIT");
       await commit();
     };
-    const writes = [tx.run("INSERT 1").then(() => order.push("INSERT 1"))];
+    const write = tx.run("INSERT 1").then(() => order.push("INSERT 1"));
     await tx.commit();
-    await Promise.all(writes);
+    await write;
     expect(order).toEqual(["INSERT 1", "COMMIT"]);
     await expect(tx.run("INSERT 2")).rejects.toThrow("The transaction has already ended");
   });

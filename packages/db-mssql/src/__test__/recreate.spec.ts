@@ -4,6 +4,7 @@ import { triggerTextNamed } from "../sync/own-objects";
 import { bindTable, prepareFixtures, serverError } from "./test-utils";
 import type { TMockDriverOptions } from "./test-utils";
 import { catalogAnswer, ddlOf } from "./sync-catalog";
+import type { TMockColumn } from "./sync-catalog";
 
 let fx: Record<string, any>;
 
@@ -19,15 +20,18 @@ afterEach(() => {
 const NOW = 1_700_000_000_000;
 const TMP = `rc_projects__tmp_${NOW.toString(36)}`;
 
+/** The live columns of `RcNode`'s table. */
+const NODE_COLUMNS: TMockColumn[] = [
+  { name: "id", type: "int", pk: true },
+  { name: "parentId", type: "int", nullable: true },
+  { name: "label", type: "nvarchar", len: -1, nullable: true },
+];
+
 /** `RcNode`'s live table, with `own` answering the reads of its own objects (by a substring of their SQL). */
 const nodeTable = (own: Record<string, unknown[]>, options: TMockDriverOptions = {}) => {
   const catalog = catalogAnswer({
     columns: {
-      '"rc_nodes"': [
-        { name: "id", type: "int", pk: true },
-        { name: "parentId", type: "int", nullable: true },
-        { name: "label", type: "nvarchar", len: -1, nullable: true },
-      ],
+      '"rc_nodes"': NODE_COLUMNS,
     },
   });
   return bindTable(fx.RcNode, {
@@ -341,11 +345,7 @@ describe("recreateTable", () => {
     const { driver, adapter } = bindTable(fx.RcNode, {
       answer: catalogAnswer({
         columns: {
-          '"rc_nodes"': [
-            { name: "id", type: "int", pk: true },
-            { name: "parentId", type: "int", nullable: true },
-            { name: "label", type: "nvarchar", len: -1, nullable: true },
-          ],
+          '"rc_nodes"': NODE_COLUMNS,
           '"rc_off"': child,
           '"rc_unchecked"': child,
         },
@@ -384,11 +384,7 @@ describe("recreateTable", () => {
     const { driver, adapter } = bindTable(fx.RcNode, {
       answer: catalogAnswer({
         columns: {
-          '"rc_nodes"': [
-            { name: "id", type: "int", pk: true },
-            { name: "parentId", type: "int", nullable: true },
-            { name: "label", type: "nvarchar", len: -1, nullable: true },
-          ],
+          '"rc_nodes"': NODE_COLUMNS,
         },
         foreignKeys: [
           {
