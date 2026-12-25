@@ -227,6 +227,10 @@ export class DbSpace implements AsyncDisposable {
   ): AtscriptDbView<T> {
     this._assertOpen();
     let readable = this._readables.get(type) as AtscriptDbView<T> | undefined;
+    // Asked of the type: a table already used here would come back as if it were a view.
+    if (!isViewType(type) && !aliasTargetOf(type)) {
+      throw new Error(`"${type.id ?? ""}" is a table, not a view — use getTable()`);
+    }
     if (!readable) {
       assertNotAlias(type);
       readable = new AtscriptDbView<T>(
