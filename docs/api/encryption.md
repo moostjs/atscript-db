@@ -136,6 +136,8 @@ Adding `@db.encrypted` to a live, populated column does **not** encrypt existing
 2. Run a read-and-rewrite loop over the table (each write re-encrypts).
 3. Switch back to `onUnencrypted: 'error'` (the default) so stray plaintext fails loudly again.
 
+An **object** field of a SQL table has one column per nested field until it is encrypted, so the recipe does not reach its values: see [Values moving between column layouts](/sync/what-gets-synced#json-column-copy).
+
 Schema-sync notes: toggling `@db.encrypted` changes the field's storage type and the schema hash → sync runs (a column-type migration on SQL, metadata-only on MongoDB). Key material is **never** persisted, hashed into the snapshot, or otherwise written to the database. See [What Gets Synced](/sync/what-gets-synced).
 
 ## DOs and DON'Ts

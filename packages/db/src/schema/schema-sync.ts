@@ -28,7 +28,7 @@ import {
 } from "./schema-hash";
 import type { TTableSnapshot, TViewSnapshot } from "./schema-hash";
 import { computeColumnDiff, renameConflictMessage } from "./column-diff";
-import { planJsonColumnMigration } from "./json-column-copy";
+import { objectsLosingColumns, planJsonColumnMigration } from "./json-column-copy";
 import { computeForeignKeyDiff, fkColumns, hasForeignKeyChanges, fkKey } from "./fk-diff";
 import { computeTableOptionDiff } from "./table-option-diff";
 import { topoOrder, reachable, stableTopo, type TDependencyEdge } from "./dependency-order";
@@ -1452,9 +1452,22 @@ export class SchemaSync {
         const migration = planJsonColumnMigration(readable, facts.diff, storedSnapshot);
         facts.jsonMigration = migration;
         Object.assign(init, describeJsonMigration(migration));
-        if (migration.errors.length > 0) {
+        const refused = [...migration.errors];
+        // (`--safe` drops nothing: the way to move the values by hand; the method `drop` gives
+        // the table's data up)
+        const losing =
+          safe || readable.syncMethod === "drop" ? [] : objectsLosingColumns(facts.diff);
+        if (losing.length > 0 && (await adapter.hasRows(dbName)) !== false) {
+          for (const field of losing) {
+            refused.push(
+              `"${field}" of ${name} moves from one column per nested field to a single column. Sync does not copy the values, and dropping the old columns would lose them. ` +
+                `Sync with --safe (it adds the new column and keeps the old ones), move the values, then sync again.`,
+            );
+          }
+        }
+        if (refused.length > 0) {
           init.status = "error";
-          init.errors = [...(init.errors ?? []), ...migration.errors];
+          init.errors = [...(init.errors ?? []), ...refused];
         } else if (
           init.status === "in-sync" &&
           (migration.copies.length > 0 || migration.jsonify.length > 0)
@@ -1501,6 +1514,14 @@ export class SchemaSync {
       if (refusals && refusals.length > 0) {
         init.status = "error";
         init.errors = [...(init.errors ?? []), ...refusals];
+      }
+      const rebuild = safe ? undefined : optionDiff?.changed.find((c) => c.destructive);
+      if (rebuild && !readable.syncMethod && (await adapter.hasRows(dbName)) !== false) {
+        init.status = "error";
+        init.errors = [
+          ...(init.errors ?? []),
+          `Table option "${rebuild.key}" of ${name} changes (${rebuild.oldValue} → ${rebuild.newValue}), which needs a new table. Add @db.sync.method "recreate" (keeps the rows) or "drop" (loses them), or migrate manually.`,
+        ];
       }
       // An error entry issues no DDL (the executor skips its option block and
       // returns before FK sync), so the plan reports no option or FK work on

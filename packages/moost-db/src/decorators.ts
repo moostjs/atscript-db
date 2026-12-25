@@ -1,4 +1,4 @@
-import type { AtscriptDbTable, AtscriptDbReadable } from "@atscript/db";
+import { tableNameOf, type AtscriptDbReadable, type AtscriptDbTable } from "@atscript/db";
 import { isAnnotatedType, type TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import { Controller, Provide, ApplyDecorators, Inherit } from "moost";
 
@@ -81,13 +81,7 @@ function buildBinding(
     // The design-time hint: moost-db mirrors the published path into the same
     // key at runtime, which must never feed back into a later decoration.
     const hinted = designTimeHttpPath(model);
-    const prefix =
-      options.prefix ||
-      hinted ||
-      (model.metadata.get("db.table") as string | undefined) ||
-      (model.metadata.get("db.view") as string | undefined) ||
-      (model as { id?: string }).id ||
-      "";
+    const prefix = options.prefix || hinted || tableNameOf(model);
     const prefixSource = options.prefix ? "option" : hinted ? "annotation" : "name";
     if (!prefix) {
       throw new Error(

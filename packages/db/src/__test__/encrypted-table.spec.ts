@@ -10,6 +10,8 @@ const KEYS = { k1: randomBytes(32), k2: randomBytes(32) };
 const ENVELOPE_RE = /^aes1\$[\w.-]+\$[\w-]+\$[\w-]+\$[\w-]+$/;
 
 let EncPartner: any;
+let EncGenerated: any;
+let NowText: any;
 
 function makeSpace(encryption?: any) {
   return new DbSpace(() => new MockAdapter(), encryption ? { encryption } : undefined);
@@ -21,7 +23,7 @@ function encSpace(onUnencrypted?: "error" | "passthrough") {
 
 beforeAll(async () => {
   await prepareFixtures();
-  ({ EncPartner } = await import("./fixtures/encrypted-table.as"));
+  ({ EncPartner, EncGenerated, NowText } = await import("./fixtures/encrypted-table.as"));
 });
 
 describe("@db.encrypted — metadata & field descriptors", () => {
@@ -57,6 +59,47 @@ describe("@db.encrypted — metadata & field descriptors", () => {
     expect(field.encrypted).toBe(true);
     expect(field.designType).toBe("string");
   });
+});
+
+describe("@db.encrypted — generated defaults", () => {
+  // WHY: a UUID that the database generates never passes the encryption: it would be stored as
+  // plain text, and the next read of the row would fail.
+  it("an encrypted @db.default.uuid is never left to the database", async () => {
+    class NativeUuid extends MockAdapter {
+      override nativeDefaultFns() {
+        return new Set(["uuid"] as const);
+      }
+    }
+    let adapter!: MockAdapter;
+    const encryption = { defaultKeyId: "k1", keys: KEYS };
+    const space = new DbSpace(() => (adapter = new NativeUuid()), { encryption });
+    const table = space.getTable(EncGenerated);
+    const defaults = table.fieldDescriptors.map((fd) => [fd.path, fd.defaultValue?.kind]);
+    expect(Object.fromEntries(defaults)).toEqual({ id: undefined, secret: undefined, plain: "fn" });
+
+    await table.insertOne({ id: 1 } as never);
+    const row = adapter.store.get("enc_generated")![0]!;
+    expect(row.secret).toMatch(ENVELOPE_RE);
+    expect(row).not.toHaveProperty("plain");
+  });
+});
+
+// WHY: the database's `now` is a number of milliseconds; in a text column it was that number as text.
+it("@db.default.now of a text field is an ISO text made by the table layer", async () => {
+  class NativeNow extends MockAdapter {
+    override nativeDefaultFns() {
+      return new Set(["now"] as const);
+    }
+  }
+  let adapter!: MockAdapter;
+  const table = new DbSpace(() => (adapter = new NativeNow())).getTable(NowText);
+  await table.insertOne({ id: 1 } as never);
+  expect(adapter.store.get("enc_now_text")).toEqual([
+    { id: 1, at: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/) },
+  ]);
+  const byPath = new Map(table.fieldDescriptors.map((fd) => [fd.path, fd.defaultValue]));
+  expect(byPath.get("at")).toBeUndefined();
+  expect(byPath.get("ms")).toEqual({ kind: "fn", fn: "now" });
 });
 
 describe("@db.encrypted — config", () => {
