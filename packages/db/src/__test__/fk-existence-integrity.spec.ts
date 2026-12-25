@@ -30,12 +30,9 @@ beforeAll(async () => {
 });
 
 let store: Map<string, Array<Record<string, unknown>>>;
-/** Each table's adapter, by table name. */
-let adapters: Map<string, MockAdapter>;
 
 beforeEach(() => {
   store = new Map();
-  adapters = new Map();
 });
 
 /**
@@ -47,11 +44,6 @@ function space(existence = true, configure?: (adapter: MockAdapter) => void): Db
     const adapter = new MockAdapter();
     adapter.store = store;
     if (existence) adapter.enforcesForeignKeyExistence = () => true;
-    const register = adapter.registerReadable.bind(adapter);
-    adapter.registerReadable = (readable, logger) => {
-      register(readable, logger);
-      adapters.set(readable.tableName, adapter);
-    };
     const withTransaction = adapter.withTransaction.bind(adapter);
     adapter.withTransaction = (fn, opts) => {
       adapter.calls.push({ method: "withTransaction", args: [] });
@@ -63,7 +55,8 @@ function space(existence = true, configure?: (adapter: MockAdapter) => void): Db
 }
 
 /** The adapter methods `table`'s adapter was called with, in order. */
-const methods = (table: string) => adapters.get(table)?.calls.map((c) => c.method) ?? [];
+const methods = (table: { dbAdapter: unknown }) =>
+  (table.dbAdapter as MockAdapter).calls.map((c) => c.method);
 
 /** The integrity strategy of the `Post` table of `s`. */
 const integrityOf = (s: DbSpace) => (s.getTable(fx.Post) as any)._integrity;
@@ -74,16 +67,19 @@ const resolverOf =
   () =>
     actions.map((onDelete) => ({ fk: { onDelete } }) as unknown as TCascadeTarget);
 
-/** Rejects as SQL Server's 547 on a delete does, while a category references user 1. */
-async function refusedWhileReferenced(): Promise<void> {
-  if (store.get("categories")!.some((c) => c.ownerId === 1)) {
-    throw constraintViolation(
-      "FK_VIOLATION",
-      { referencedBy: "categories" },
-      "The DELETE statement conflicted with the REFERENCE constraint",
-    );
-  }
-}
+/** `remove`, refused as SQL Server's 547 refuses a delete while a category references user 1. */
+const refusedWhileReferenced =
+  <A extends unknown[], R>(remove: (...args: A) => Promise<R>) =>
+  async (...args: A): Promise<R> => {
+    if (store.get("categories")!.some((c) => c.ownerId === 1)) {
+      throw constraintViolation(
+        "FK_VIOLATION",
+        { referencedBy: "categories" },
+        "The DELETE statement conflicted with the REFERENCE constraint",
+      );
+    }
+    return remove(...args);
+  };
 
 function seedBlog() {
   store.set("authors", [{ id: 1, name: "Alice", createdAt: 1000 }]);
@@ -125,27 +121,27 @@ describe("the integrity mode follows the adapter", () => {
 describe("writes: the database checks the references", () => {
   it("no look-up before a write; a one-row write runs as a single statement", async () => {
     const s = space();
-    s.getTable(fx.Author);
+    const authors = s.getTable(fx.Author);
     const posts = s.getTable(fx.Post);
     seedBlog();
     await posts.insertOne({ title: "Orphan", authorId: 999 });
-    expect(methods("authors")).toEqual([]);
-    expect(methods("posts")).toEqual(["insertMany"]);
+    expect(methods(authors)).toEqual([]);
+    expect(methods(posts)).toEqual(["insertMany"]);
   });
 
   it("the application mode reads the parent first, in a transaction", async () => {
     const s = space(false);
-    s.getTable(fx.Author);
+    const authors = s.getTable(fx.Author);
     const posts = s.getTable(fx.Post);
     seedBlog();
     await posts.insertOne({ title: "Good", authorId: 1 });
-    expect(methods("authors")).toContain("count");
-    expect(methods("posts")).toEqual(["withTransaction", "insertMany"]);
+    expect(methods(authors)).toContain("count");
+    expect(methods(posts)).toEqual(["withTransaction", "insertMany"]);
   });
 
   it("a batch and a field operation on a key reach the database without a look-up", async () => {
     const s = space();
-    s.getTable(fx.Author);
+    const authors = s.getTable(fx.Author);
     const posts = s.getTable(fx.Post);
     const comments = s.getTable(fx.Comment);
     seedBlog();
@@ -158,7 +154,7 @@ describe("writes: the database checks the references", () => {
     await expect(posts.updateOne({ id: 10, authorId: { $mul: 3 } } as any)).resolves.toMatchObject({
       matchedCount: 1,
     });
-    expect(methods("authors")).toEqual([]);
+    expect(methods(authors)).toEqual([]);
   });
 
   it("the database's FK_VIOLATION reaches the caller as it is", async () => {
@@ -188,32 +184,24 @@ describe("deletes: the database refuses restrict, the core cascades", () => {
     const s = space();
     const users = s.getTable(fx.User);
     s.getTable(fx.Project);
-    s.getTable(fx.Category);
+    const categories = s.getTable(fx.Category);
     seedUsers();
     await users.deleteOne(1);
     expect(store.get("projects")!.map((p) => p.id)).toEqual([30]);
-    expect(methods("categories")).toEqual([]);
+    expect(methods(categories)).toEqual([]);
     // (the mock refuses nothing: on the database the delete fails, see below)
     expect(store.get("users")!.map((u) => u.id)).toEqual([2]);
   });
 
   it("the database's refusal of a referenced row is CONFLICT / FK_RESTRICT, as with native keys", async () => {
-    const s = space(true, (a) => {
-      const deleteOne = a.deleteOne.bind(a);
-      a.deleteOne = async (filter) => {
-        if (adapters.get("users") === a) await refusedWhileReferenced();
-        return deleteOne(filter);
-      };
-      const deleteMany = a.deleteMany.bind(a);
-      a.deleteMany = async (filter) => {
-        if (adapters.get("users") === a) await refusedWhileReferenced();
-        return deleteMany(filter);
-      };
-    });
+    const s = space();
     const users = s.getTable(fx.User);
     s.getTable(fx.Project);
     s.getTable(fx.Category);
     seedUsers();
+    const adapter = users.dbAdapter as MockAdapter;
+    adapter.deleteOne = refusedWhileReferenced(adapter.deleteOne.bind(adapter));
+    adapter.deleteMany = refusedWhileReferenced(adapter.deleteMany.bind(adapter));
     for (const remove of [() => users.deleteOne(1), () => users.deleteMany({ id: 1 })]) {
       const error = (await remove().catch((e: unknown) => e)) as DbError;
       expect(error).toBeInstanceOf(DbError);
@@ -232,14 +220,36 @@ describe("deletes: the database refuses restrict, the core cascades", () => {
     const s = space();
     const users = s.getTable(fx.FwUser);
     s.getTable(fx.FwDoc);
-    s.getTable(fx.FwTicket);
+    const tickets = s.getTable(fx.FwTicket);
     store.set("fw_users", [{ id: 1 }, { id: 2 }]);
     store.set("fw_docs", [{ id: 1, createdBy: 2 }]);
     store.set("fw_tickets", [{ id: 1, assigneeId: 2 }]);
     await users.deleteOne(2);
     expect(store.get("fw_docs")).toEqual([{ id: 1, createdBy: null }]);
     expect(store.get("fw_tickets")).toEqual([{ id: 1, assigneeId: 1 }]);
-    expect(methods("fw_tickets")).not.toContain("count");
+    expect(methods(tickets)).not.toContain("count");
+  });
+
+  it("a set-default naming the deleted row is refused before any write, as in the application mode", async () => {
+    const s = space();
+    const users = s.getTable(fx.FwUser);
+    s.getTable(fx.FwDoc);
+    const tickets = s.getTable(fx.FwTicket);
+    store.set("fw_users", [{ id: 1 }, { id: 2 }]);
+    store.set("fw_docs", [{ id: 1, createdBy: 1 }]);
+    store.set("fw_tickets", [{ id: 1, assigneeId: 1 }]);
+    const error = (await users.deleteOne(1).catch((e: unknown) => e)) as DbError;
+    expect(error).toBeInstanceOf(DbError);
+    expect(error.code).toBe("CONFLICT");
+    expect(error.errors).toEqual([
+      expect.objectContaining({
+        code: "FK_RESTRICT",
+        params: expect.objectContaining({ referencedBy: "fw_tickets" }),
+      }),
+    ]);
+    expect(methods(tickets)).toEqual(["count"]);
+    expect(store.get("fw_docs")).toEqual([{ id: 1, createdBy: 1 }]);
+    expect(store.get("fw_users")).toHaveLength(2);
   });
 
   it("needsCascade: only an action the core runs needs the pass", () => {
@@ -256,17 +266,16 @@ describe("deletes: the database refuses restrict, the core cascades", () => {
 
   it("a delete with only restrict references runs one statement, outside a transaction", async () => {
     for (const existence of [true, false]) {
-      adapters = new Map();
       const s = space(existence);
       const users = s.getTable(fx.User);
-      s.getTable(fx.Category);
+      const categories = s.getTable(fx.Category);
       store.set("users", [{ id: 2, name: "Bob" }]);
       store.set("categories", []);
       await users.deleteOne(2);
-      expect(methods("users")).toEqual(
+      expect(methods(users)).toEqual(
         existence ? ["deleteOne"] : ["withTransaction", "findMany", "deleteOne"],
       );
-      expect(methods("categories")).toEqual(existence ? [] : ["count"]);
+      expect(methods(categories)).toEqual(existence ? [] : ["count"]);
     }
   });
 });
