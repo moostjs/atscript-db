@@ -1,4 +1,4 @@
-import { fkColumns, fkKey } from "@atscript/db";
+import { fkColumns } from "@atscript/db";
 import type { TDbFieldMeta, TDbForeignKey, TDbIndex } from "@atscript/db";
 import { defaultValueToSqlLiteral, foreignKeySql } from "@atscript/db-sql-tools";
 
@@ -83,11 +83,13 @@ export function columnDefaultSql(field: TDbFieldMeta): string | undefined {
 export interface TMssqlCreateTableContext extends Pick<TMssqlSyncTable, "typeMapper" | "dialect"> {
   /** The table's name, without its schema (constraint names are built from it). */
   name: string;
-  /** The table's `@db.schema` (a foreign key to the table itself names it). */
-  schema?: string;
   /** The physical IDENTITY column and its first value. */
   identity?: { column: string; start: number };
-  /** Tables whose foreign keys are left out (members of a foreign-key cycle). */
+  /**
+   * Tables whose foreign keys are left out — `syncForeignKeys` adds them
+   * later (members of a foreign-key cycle, the table itself, every table
+   * while a data step waits: schema sync's rule).
+   */
   deferForeignKeysTo?: ReadonlySet<string>;
   /** The collation a column keeps when its field declares none (a table built again: the old column's). */
   liveCollation?(column: string): string | undefined;
@@ -99,10 +101,7 @@ export interface TMssqlCreateTableContext extends Pick<TMssqlSyncTable, "typeMap
  * IDENTITY), a persisted computed column per `@db.column.derived` field
  * (`derivedColumnSql`), a named primary key, and a named foreign key per
  * reference — always `NO ACTION`: Atscript DB runs cascades and set-null
- * itself. A foreign key to fields of the table itself other than its primary
- * key is left out: the unique index it needs comes with index sync, after
- * the table, and `syncForeignKeys` adds the foreign key then (a foreign key
- * to another table finds that table's unique index: parents sync first).
+ * itself. The foreign keys to `deferForeignKeysTo` are left out.
  */
 export function buildCreateTable(
   quotedTable: string,
@@ -122,11 +121,8 @@ export function buildCreateTable(
     if (field.isPrimaryKey) keys.push(field.physicalName);
   }
   if (keys.length > 0) defs.push(primaryKeyDefinition(ctx.name, keys));
-  const ownKey = fkKey(fields.filter((f) => f.isPrimaryKey && !f.ignored).map((f) => f.path));
   for (const fk of foreignKeys.values()) {
     if (ctx.deferForeignKeysTo?.has(fk.targetTable)) continue;
-    const self = fk.targetTable === ctx.name && fk.targetSchema === ctx.schema;
-    if (self && fkKey(fk.targetFields) !== ownKey) continue;
     defs.push(foreignKeyDefinition(ctx.name, fk));
   }
   return (

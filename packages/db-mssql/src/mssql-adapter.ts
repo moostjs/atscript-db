@@ -1183,9 +1183,8 @@ export class MssqlAdapter extends BaseDbAdapter {
   /**
    * Creates the table when it does not exist (and its `@db.schema`), with
    * its primary key, defaults, derived (persisted computed) columns and
-   * foreign keys (`NO ACTION`); the indexes come from {@link syncIndexes}.
-   * A foreign key to the table's own unique fields waits for their index:
-   * {@link syncForeignKeys} adds it after index sync (`buildCreateTable`).
+   * foreign keys (`NO ACTION`; those to `opts.deferForeignKeysTo` left to
+   * {@link syncForeignKeys}); the indexes come from {@link syncIndexes}.
    * A managed view is created, or altered when its definition changed
    * ({@link _ensureView}).
    *
@@ -1206,7 +1205,6 @@ export class MssqlAdapter extends BaseDbAdapter {
       this._table.foreignKeys,
       {
         name: this._table.tableName,
-        schema: this._table.schema,
         typeMapper: (field) => this.typeMapper(field),
         dialect: ddlDialect(await this.driver.serverInfo()),
         identity: this._identity,

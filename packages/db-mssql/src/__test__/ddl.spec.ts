@@ -107,10 +107,10 @@ describe("CREATE TABLE", () => {
   });
 
   // WHY: the inline foreign key came before index sync created the unique index it needs:
-  // CREATE TABLE failed with 1776 on every run.
-  it("leaves out a self-reference to a unique field: foreign-key sync adds it after index sync", async () => {
-    const { driver, table, adapter } = bindTable(fx.MsSlugNode);
-    await table.ensureTable();
+  // CREATE TABLE failed with 1776 on every run. Schema sync defers a table's keys to itself.
+  it("leaves out a self-reference to a unique field when deferred: foreign-key sync adds it after index sync", async () => {
+    const { driver, adapter } = bindTable(fx.MsSlugNode);
+    await adapter.ensureTable({ deferForeignKeysTo: new Set(["ms_slug_nodes"]) });
     expect(driver.calls[0]!.sql).not.toContain("FOREIGN KEY");
     driver.calls.length = 0;
     await adapter.syncForeignKeys();
