@@ -1908,7 +1908,13 @@ export class PostgresAdapter extends BaseDbAdapter {
     for (const { field, existingType } of diff.typeChanged ?? []) {
       const sqlType = this.typeMapper(field);
       const col = qi(field.physicalName);
-      const ddl = `ALTER TABLE ${quoteTableName(tableName)} ALTER COLUMN ${col} TYPE ${sqlType}${pgCollateClause(field)} USING ${convertColumnExpr(col, field, sqlType, existingType)}`;
+      // The value that filled the old rows when the column was added ('', 0) is its default still, and
+      // PostgreSQL casts a default together with the type
+      const identity = diff.defaultChanged?.some(
+        (c) => c.field === field && c.oldDefault === "fn:increment",
+      );
+      const drop = field.defaultValue || identity ? "" : `ALTER COLUMN ${col} DROP DEFAULT, `;
+      const ddl = `ALTER TABLE ${quoteTableName(tableName)} ${drop}ALTER COLUMN ${col} TYPE ${sqlType}${pgCollateClause(field)} USING ${convertColumnExpr(col, field, sqlType, existingType)}`;
       this._log(ddl);
       await this._exec().exec(ddl);
     }

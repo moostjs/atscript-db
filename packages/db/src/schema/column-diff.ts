@@ -345,9 +345,11 @@ export function computeColumnDiff(
       });
     }
 
-    // Live, never by snapshot; a field without the annotation keeps what its column has
+    // Live, never by snapshot; a field without the annotation keeps what its column has (a foreign
+    // key has that of the column it refers to, where the engine wants them equal)
     const from = existingCol.collation;
-    const to = field.collate && from !== undefined ? opts?.columnCollation?.(field) : undefined;
+    const declared = field.collate ?? field.fkTargetField?.collate;
+    const to = declared && from !== undefined ? opts?.columnCollation?.(field) : undefined;
     if (from !== undefined && to !== undefined && from.toLowerCase() !== to.toLowerCase()) {
       collationChanged.push({ field, from, to });
     }

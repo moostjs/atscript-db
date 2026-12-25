@@ -49,3 +49,31 @@ it.skipIf(!reachable)("[pg live] 'recreate' fills the fields that the same sync 
     await dropPgDatabase(DB);
   }
 });
+
+// WHY: the value that filled the old rows stays the column's default, and PostgreSQL refused to cast
+// it to the new type, at every run.
+it.skipIf(!reachable)(
+  "[pg live] a required field that a sync added takes another type",
+  async () => {
+    await prepareFixtures();
+    const fx = (await import("./fixtures/recreate-added.as")) as any;
+    const driver = new PgDriver(await recreatePgDatabase(DB));
+    const space = () => new DbSpace(() => new PostgresAdapter(driver));
+    const table = (type: string) => space().getTable(fx[type]) as any;
+    const sync = (type: string) => new SchemaSync(space()).run([fx[type]], { onError: "silent" });
+    try {
+      await sync("RaPlain");
+      await table("RaPlain").insertOne({ id: 1 });
+      expect((await sync("RaPlainText")).status).toBe("synced");
+      await table("RaPlainText").updateOne({ id: 1, qty: "12", n: 1 });
+      const { status, entries } = await sync("RaPlainNumber");
+      expect([status, entries[0].errors]).toEqual(["synced", []]);
+      expect(await table("RaPlainNumber").findById(1)).toEqual({ id: 1, qty: 12, n: true });
+      const plan = await new SchemaSync(space()).plan([fx.RaPlainNumber], { force: true });
+      expect(plan.entries[0].status).toBe("in-sync");
+    } finally {
+      await driver.close();
+      await dropPgDatabase(DB);
+    }
+  },
+);

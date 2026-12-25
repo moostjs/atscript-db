@@ -295,7 +295,7 @@ export class SyncStore {
         current.add(e.name);
       }
     }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
+    entries.sort((a, b) => String(a.name).localeCompare(String(b.name)));
     await this.writeControlValue("synced_tables", JSON.stringify(entries));
   }
 
