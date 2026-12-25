@@ -46,7 +46,7 @@ describe.skipIf(!reachable)("[mssql live] aggregates", () => {
     fx = { ...levels, ...expr, ...own };
     ({ driver, space } = await openMssqlSpace(DB));
     const result = await new SchemaSync(space).run(
-      [fx.AlSale, fx.AeIssue, fx.AeLedger, fx.AgOrder, fx.AgShopOrder],
+      [fx.AlSale, fx.AeIssue, fx.AeLedger, fx.AeLedgerTotals, fx.AgOrder, fx.AgShopOrder],
       { force: true },
     );
     expect(result.entries.flatMap((e: any) => e.errors ?? [])).toEqual([]);
@@ -63,7 +63,11 @@ describe.skipIf(!reachable)("[mssql live] aggregates", () => {
 
   defineAggregateLevelCases("SQL Server", () => table(fx.AlSale));
   defineAggregateExprCases("SQL Server", () => table(fx.AeIssue));
-  defineDecimalAggregateCases("SQL Server", () => table(fx.AeLedger));
+  defineDecimalAggregateCases(
+    "SQL Server",
+    () => table(fx.AeLedger),
+    () => space.getView(fx.AeLedgerTotals) as never,
+  );
 
   describe("SQL Server's own rules", () => {
     beforeEach(async () => {

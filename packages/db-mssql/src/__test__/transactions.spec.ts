@@ -93,7 +93,7 @@ describe("capabilities", () => {
       defaults: ["increment", "now"],
       readLocks: true,
       ignore: false,
-      views: 0,
+      views: 2,
       vector: false,
       geo: false,
       search: false,

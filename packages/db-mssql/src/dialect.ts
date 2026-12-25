@@ -52,7 +52,8 @@ export function mssqlRegex(quotedCol: string, value: unknown): TSqlFragment {
 
 /**
  * Typed read of a JSON leaf (`SqlDialect.jsonExtract`): what a derived
- * column computes (and, from Phase 3, a view field over a JSON leaf). Lax:
+ * column computes, and a view column over a JSON leaf or over a primitive
+ * `@db.json` column (`path` empty: its root value). Lax:
  * `JSON_VALUE` gives the leaf as text — NULL for a missing path, JSON
  * `null`, an object or an array, and a string leaf over 4,000 characters —
  * converted to the declared type. SQL Server 2022 cannot tell the JSON
@@ -67,7 +68,12 @@ export function mssqlJsonExtract(
   path: readonly string[],
   type: TViewJsonType,
 ): string {
-  const leaf = `JSON_VALUE(${quotedCol}, ${jsonDollarPath(path, mssqlStringLiteral)})`;
+  // The root of a primitive `@db.json` column: JSON_VALUE refuses a top-level
+  // scalar (13609), so the value is read as the one item of an array
+  const leaf =
+    path.length === 0
+      ? `JSON_VALUE(N'[' + ${quotedCol} + N']', N'$[0]')`
+      : `JSON_VALUE(${quotedCol}, ${jsonDollarPath(path, mssqlStringLiteral)})`;
   switch (type) {
     case "number": {
       return `TRY_CAST(${leaf} AS FLOAT)`;

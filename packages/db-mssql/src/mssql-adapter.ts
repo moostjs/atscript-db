@@ -2,12 +2,14 @@ import {
   ALL_AGGREGATE_FNS,
   ALL_BUCKET_UNITS,
   ALL_ISOLATION_LEVELS,
+  ALL_VIEW_CAPABILITIES,
   BaseDbAdapter,
   NoopLogger,
   fkColumns,
 } from "@atscript/db";
 import type {
   AggregateFn,
+  AtscriptDbView,
   BucketUnit,
   DbQuery,
   DbSpace,
@@ -35,6 +37,7 @@ import type {
   TSyncColumnResult,
   TTransactionOptions,
   TValueFormatterPair,
+  TViewCapability,
 } from "@atscript/db";
 import {
   InsertSqlCache,
@@ -97,6 +100,14 @@ import type {
   TMssqlExecutor,
   TMssqlTransaction,
 } from "./types";
+import {
+  VIEW_DEFINITION_SQL,
+  aggregateSourceFields,
+  exactViewColumns,
+  renderView,
+  sameViewDefinition,
+  viewCreateError,
+} from "./views";
 
 /** The bound of a one-row write that is no exact primary key: the first match. */
 const FIRST_MATCH: TSqlWriteLimit = { count: 1 };
@@ -159,9 +170,13 @@ export class MssqlAdapter extends BaseDbAdapter {
   private _identity?: { column: string; start: number };
   /** Physical primary-key columns. */
   private _pkCols: string[] = [];
-  /** The exact `decimal` columns (read as text, compared through a cast): physical name → SQL type. */
-  private _decimalColumns = new Map<string, string>();
-  /** The options of {@link _where}: the decimal comparand casts, when the table has decimals. */
+  /**
+   * The exact columns (read as text, compared through a DECIMAL cast):
+   * physical name → SQL type. A table's `decimal` columns; a view's
+   * `decimal` and `long` columns (`exactViewColumns`).
+   */
+  private _exactColumns = new Map<string, string>();
+  /** The options of {@link _where}: the exact comparand casts, when there are exact columns. */
   private _whereOpts?: TFilterVisitorOptions;
 
   // ── Memos ───────────────────────────────────────────────────────────────
@@ -286,6 +301,16 @@ export class MssqlAdapter extends BaseDbAdapter {
     return MssqlAdapter.NATIVE_DEFAULT_FNS;
   }
 
+  /**
+   * Computed view columns (every operand a `FLOAT`, `/` through `NULLIF`) and
+   * first-row joins (a correlated `… OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY`).
+   * Managed views are plain views, read by name; a materialized one is a
+   * plain, always-live view.
+   */
+  override viewCapabilities(): ReadonlySet<TViewCapability> {
+    return ALL_VIEW_CAPABILITIES;
+  }
+
   // ── Metadata hooks ──────────────────────────────────────────────────────
 
   /** Keeps the space: {@link typeMapper} asks it which fields a foreign key references. */
@@ -301,16 +326,19 @@ export class MssqlAdapter extends BaseDbAdapter {
       column: key.physicalName,
       start: (key.defaultValue as { start?: number }).start ?? 1,
     };
-    this._decimalColumns = new Map(
-      fields
-        .filter(
-          (f) => f.designType === "decimal" && !f.ignored && !f.encrypted && f.storage !== "json",
-        )
-        .map((f) => [f.physicalName, mssqlTypeFromField(f)]),
-    );
+    this._exactColumns = this._table.isView
+      ? exactViewColumns(fields)
+      : new Map(
+          fields
+            .filter(
+              (f) =>
+                f.designType === "decimal" && !f.ignored && !f.encrypted && f.storage !== "json",
+            )
+            .map((f) => [f.physicalName, mssqlTypeFromField(f)]),
+        );
     this._whereOpts =
-      this._decimalColumns.size > 0
-        ? { placeholder: decimalOperandPlaceholder(this._decimalColumns) }
+      this._exactColumns.size > 0
+        ? { placeholder: decimalOperandPlaceholder(this._exactColumns) }
         : undefined;
   }
 
@@ -468,7 +496,7 @@ export class MssqlAdapter extends BaseDbAdapter {
     build: (table: string, where: TSqlFragment, extra: string | undefined) => TSqlFragment,
   ): Promise<Array<Record<string, unknown>>> {
     if (query.controls.$limit === 0) return [];
-    const reads = decimalReads(this._decimalColumns, query.controls.$select);
+    const reads = decimalReads(this._exactColumns, query.controls.$select);
     const { sql, params } = build(this.resolveTableName(), this._where(query.filter), reads?.extra);
     this._log(sql, params);
     return restoreDecimals(await this._mapped(() => this._exec().all(sql, params)), reads);
@@ -535,7 +563,7 @@ export class MssqlAdapter extends BaseDbAdapter {
     if (!controls.$count && controls.$limit === 0) return [];
     const table = this.resolveTableName();
     const where = this._where(query.filter);
-    const exact = new Set([...this._decimalColumns.keys(), ...exactAliases(controls)]);
+    const exact = new Set([...this._exactColumns.keys(), ...exactAliases(controls)]);
     const filterOptions = { placeholder: decimalOperandPlaceholder(exact) };
     if (controls.$count) {
       const { sql, params } = buildAggregateCount(
@@ -553,7 +581,7 @@ export class MssqlAdapter extends BaseDbAdapter {
       );
       return [{ count: Number(row?.count ?? 0) }];
     }
-    const reads = textReads(exactGroupKeys(controls, this._decimalColumns));
+    const reads = textReads(exactGroupKeys(controls, this._exactColumns));
     const { sql, params } = buildAggregateSelect(
       mssqlDialect,
       table,
@@ -763,38 +791,72 @@ export class MssqlAdapter extends BaseDbAdapter {
    * Creates the table when it does not exist (and its `@db.schema`), with
    * its primary key, defaults, derived (persisted computed) columns and
    * foreign keys (`NO ACTION`); the indexes come from {@link syncIndexes}.
+   * A managed view is created, or altered when its definition changed
+   * ({@link _ensureView}).
    *
-   * @throws for a view; for an increment field other than the primary key's
-   *   one part (one IDENTITY per table); for a foreign key to a unique field
-   *   that may be empty
+   * @throws for an increment field other than the primary key's one part
+   *   (one IDENTITY per table); for a foreign key to a unique field that may
+   *   be empty
    */
   async ensureTable(opts?: TEnsureTableOptions): Promise<void> {
-    const name = this._table.tableName;
     if (this._table.isView) {
-      throw new Error(`"${name}": the SQL Server adapter does not support views`);
+      await this._ensureView(this._table as AtscriptDbView);
+      return;
     }
     this._assertIncrements();
     this._warnForeignKeyCollations();
-    const exec = this._exec();
-    const schema = this._table.schema;
-    if (schema) {
-      const sql = createSchemaSql(schema);
-      this._log(sql);
-      await exec.exec(sql);
-    }
+    await this._ensureSchema();
     const sql = buildCreateTable(
       this._quotedTable(),
       this._table.fieldDescriptors,
       this._table.foreignKeys,
       {
-        name,
+        name: this._table.tableName,
         typeMapper: (field) => this.typeMapper(field),
         identity: this._identity,
         deferForeignKeysTo: opts?.deferForeignKeysTo,
       },
     );
     this._log(sql);
-    await exec.exec(sql);
+    await this._exec().exec(sql);
+  }
+
+  /** Creates the `@db.schema` of the table or view when it does not exist. */
+  private async _ensureSchema(): Promise<void> {
+    const schema = this._table.schema;
+    if (!schema) return;
+    const sql = createSchemaSql(schema);
+    this._log(sql);
+    await this._exec().exec(sql);
+  }
+
+  /**
+   * Creates `view`, or alters it when its stored definition differs: an
+   * ALTER of the same text still changes the view's `modify_date`, and
+   * schema sync ensures every managed view on every run. A changed
+   * definition replaces the view in place. The statement renders first, so
+   * what it cannot render (a `matches` predicate) fails before any
+   * statement; it runs alone (`CREATE VIEW` must start its batch).
+   */
+  private async _ensureView(view: AtscriptDbView): Promise<void> {
+    const fields = aggregateSourceFields(view, (type) => {
+      try {
+        return this._space?.get(type);
+      } catch {
+        return undefined;
+      }
+    });
+    const ddl = renderView(view, this.resolveTableName(), mssqlDialect, fields);
+    await this._ensureSchema();
+    const exec = this._exec();
+    const params = [this._quotedTable()];
+    this._log(VIEW_DEFINITION_SQL, params);
+    const row = await exec.get<{ d: string | null }>(VIEW_DEFINITION_SQL, params);
+    if (row?.d && sameViewDefinition(row.d, ddl)) return;
+    this._log(ddl);
+    await exec.exec(ddl).catch((error: unknown) => {
+      throw viewCreateError(view, error);
+    });
   }
 
   /** Only the primary key's one increment part is supported: it is the table's one IDENTITY. */

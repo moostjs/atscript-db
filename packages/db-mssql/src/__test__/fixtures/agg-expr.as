@@ -1,6 +1,6 @@
 // The shared aggregate-expression fixture (aggregates.live.spec.ts): query-time
 // arithmetic and first / last over a small issue tracker, and decimal
-// aggregates. The same as the other adapters' agg-expr.as (tables only).
+// aggregates. The same as the other adapters' agg-expr.as.
 
 @db.table 'ae_issues'
 export interface AeIssue {
@@ -40,4 +40,22 @@ export interface AeLedger {
     // 8 decimal places: group `f` holds 1e-8
     @db.column.precision 24, 8
     amount?: decimal
+}
+
+@db.view 'ae_ledger_totals'
+@db.view.for AeLedger
+export interface AeLedgerTotals {
+    grp: AeLedger.grp
+
+    @db.agg.sum 'amount'
+    total?: AeLedger.amount
+
+    @db.agg.avg 'amount'
+    mean?: AeLedger.amount
+
+    @db.agg.min 'amount'
+    low?: AeLedger.amount
+
+    @db.agg.max 'amount'
+    high?: AeLedger.amount
 }

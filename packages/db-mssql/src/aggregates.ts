@@ -18,7 +18,7 @@ const DECIMAL_TYPE = /^(?:DECIMAL|NUMERIC)\s*\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)$/i
  * `DECIMAL(p, s)` at scale `max(s, 6)`, so the column is first widened to 4
  * more decimals than it has (as MySQL averages), as far as its integer digits
  * leave room in 38 — `AVG` of `0.00000000` and `0.00000005` is `0.000000025`.
- * A column of unknown type (a view) or one that has no room averages as is.
+ * A column of unknown type (no field) or one that has no room averages as is.
  */
 function decimalAvgArg(arg: string, field: TDbFieldMeta | undefined): string {
   const match = field && DECIMAL_TYPE.exec(mssqlTypeFromField(field).trim());
@@ -49,8 +49,9 @@ function storedAsBigint(field: TDbFieldMeta | undefined): boolean {
  *   the core reads 0 / 1 back as booleans);
  * - anything else as is.
  *
- * A view knows no field (`src.exact` only), so a BIGINT `number` column
- * there sums as `FLOAT` — the same JS number below 2^53.
+ * A view's aggregate gets its source field from `aggregateSourceFields`
+ * (views.ts), so the same rules apply there; without a field (a JSON leaf)
+ * only `src.exact` decides.
  */
 export function mssqlAggregateArg(fn: TDbAggregateFn, arg: string, src: TAggregateSource): string {
   switch (fn) {

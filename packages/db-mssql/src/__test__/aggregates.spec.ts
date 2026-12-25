@@ -70,7 +70,7 @@ describe("argument casts (rule 7)", () => {
     expect(arg("countDistinct", "done")).toBe("x");
   });
 
-  it("without a field (a view) only the exact kind decides", () => {
+  it("without a field (a view's JSON leaf) only the exact kind decides", () => {
     expect(mssqlAggregateArg("sum", "x", { exact: "long" })).toBe("CAST(x AS DECIMAL(38, 0))");
     expect(mssqlAggregateArg("avg", "x", { exact: "decimal" })).toBe("x");
     expect(mssqlAggregateArg("sum", "x", {})).toBe("CAST(x AS FLOAT)");
