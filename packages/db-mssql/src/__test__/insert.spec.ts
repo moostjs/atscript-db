@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll } from "vite-plus/test";
 import { InsertSqlCache } from "@atscript/db-sql-tools";
 
 import { mssqlDialect } from "../dialect";
-import { planInsertMany, planInsertOne, sortByIdentity } from "../insert";
+import { columnlessApart, planInsertMany, planInsertOne, sortByIdentity } from "../insert";
 import type { TMssqlInsertTarget } from "../insert";
 import { bindTable, prepareFixtures } from "./test-utils";
 
@@ -161,6 +161,25 @@ describe("planInsertMany", () => {
       [1000, true],
       [1, true],
     ]);
+  });
+});
+
+describe("columnlessApart", () => {
+  it("makes each row without columns a run of its own, the rows between them one run", () => {
+    const run = {
+      rows: [{ a: 1 }, { b: 2 }, {}, { id: null }, { a: 3 }],
+      at: [0, 1, 2, 3, 4],
+      generated: true,
+    };
+    expect(columnlessApart(run, "id")).toEqual([
+      { rows: [{ a: 1 }, { b: 2 }], at: [0, 1], generated: true },
+      { rows: [{}], at: [2], generated: true },
+      { rows: [{ id: null }], at: [3], generated: true },
+      { rows: [{ a: 3 }], at: [4], generated: true },
+    ]);
+    // a given identity is a column
+    const given = { rows: [{ id: 5 }, { id: 6 }], at: [0, 1], generated: false };
+    expect(columnlessApart(given, "id")).toEqual([given]);
   });
 });
 

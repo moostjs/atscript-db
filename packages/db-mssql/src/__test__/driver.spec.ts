@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 
 import { describe, it, expect } from "vite-plus/test";
 
-import { MssqlDriver, withSavepoint } from "../driver/mssql-driver";
+import { MssqlDriver } from "../driver/mssql-driver";
 import { MssqlDriverError, toDriverError } from "../driver/driver-error";
 import type { TMssqlPoolLike } from "../types";
 
@@ -464,37 +464,6 @@ describe("MssqlDriver: transactions", () => {
     expect(tx.ended).toBe(false);
     await tx.commit();
     expect(pool.transactions[0]!.commits).toBe(1);
-  });
-
-  it("withSavepoint saves, and rolls back to the savepoint when fn fails", async () => {
-    const pool = poolDouble();
-    const tx = await new MssqlDriver(pool).begin();
-    await expect(withSavepoint(tx, "atscript_sp1", async () => 5)).resolves.toBe(5);
-    await expect(
-      withSavepoint(tx, "atscript_sp2", async () => {
-        throw new Error("boom");
-      }),
-    ).rejects.toThrow("boom");
-    expect(pool.sent.filter((s) => s.via === "tx").map((s) => s.sql)).toEqual([
-      "SAVE TRANSACTION atscript_sp1",
-      "SAVE TRANSACTION atscript_sp2",
-      "ROLLBACK TRANSACTION atscript_sp2",
-    ]);
-    await expect(withSavepoint(tx, "bad name", async () => 1)).rejects.toThrow("savepoint name");
-  });
-
-  it("withSavepoint does not roll back a transaction the server ended", async () => {
-    const pool = poolDouble();
-    const tx = await new MssqlDriver(pool).begin();
-    await expect(
-      withSavepoint(tx, "sp", async () => {
-        pool.transactions[0]!.emit("rollback", true);
-        throw new Error("deadlocked");
-      }),
-    ).rejects.toThrow("deadlocked");
-    expect(pool.sent.filter((s) => s.via === "tx").map((s) => s.sql)).toEqual([
-      "SAVE TRANSACTION sp",
-    ]);
   });
 });
 

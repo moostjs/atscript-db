@@ -93,3 +93,15 @@ export interface IgDefault {
     @db.default.now
     at?: number.timestamp
 }
+
+// An identity and optional columns only: a row may carry none. The live
+// spec adds a plain unique index their NULLs collide on (the model's are
+// filtered: NULLs never collide there)
+@db.table 'ig_wide'
+export interface IgWide {
+    @meta.id
+    @db.default.increment
+    id: number.int
+
+    code?: number.int
+}

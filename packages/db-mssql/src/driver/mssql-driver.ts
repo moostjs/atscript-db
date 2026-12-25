@@ -439,29 +439,3 @@ class MssqlTransaction implements TMssqlTransaction {
     }
   }
 }
-
-/** A savepoint name: what `SAVE TRANSACTION` takes unquoted (at most 32 characters). */
-const SAVEPOINT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
-
-/**
- * Runs `fn` after `SAVE TRANSACTION <name>` in `tx`; when it fails, rolls
- * back to the savepoint (unless the server has ended the transaction) and
- * rethrows. SQL Server has no RELEASE: a savepoint lives until the
- * transaction ends.
- */
-export async function withSavepoint<R>(
-  tx: TMssqlTransaction,
-  name: string,
-  fn: () => Promise<R>,
-): Promise<R> {
-  if (!SAVEPOINT_NAME.test(name)) {
-    throw new Error(`Invalid savepoint name "${name}"`);
-  }
-  await tx.exec(`SAVE TRANSACTION ${name}`);
-  try {
-    return await fn();
-  } catch (error) {
-    if (!tx.ended) await tx.exec(`ROLLBACK TRANSACTION ${name}`);
-    throw error;
-  }
-}

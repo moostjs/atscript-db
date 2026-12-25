@@ -467,12 +467,13 @@ describe("MssqlAdapter insertManyIgnore, generated identities", () => {
 });
 
 describe("MssqlAdapter insertManyIgnore, rows without columns", () => {
-  it("several DEFAULT VALUES statements of one group run inside SAVE TRANSACTION: all of them or none", async () => {
+  it("each is a DEFAULT VALUES statement of its own: one that collides is skipped alone, no savepoint", async () => {
     let next = 1;
-    let stored = 1; // the server's "now" is stored once already
+    let stored = 0;
     const { driver, table } = bindTable(fx.IgDefault, {
       run: (sql) => {
         if (!sql.includes("DEFAULT VALUES")) return undefined;
+        // the server's "now" goes in once; again, it collides
         if (stored > 0) {
           throw serverError(
             2601,
@@ -484,13 +485,10 @@ describe("MssqlAdapter insertManyIgnore, rows without columns", () => {
       },
     });
     const result = await (table as any).insertMany([{}, {}], ignore);
-    expect(result).toEqual({ insertedCount: 0, insertedIds: [], inserted: [], conflicts: [0, 1] });
-    const control = driver.calls.filter((c) => c.method === "exec").map((c) => c.sql);
-    expect(control).toEqual([
-      "SAVE TRANSACTION atscript_ignore",
-      "ROLLBACK TRANSACTION atscript_ignore",
-    ]);
-    // no key value: no SELECT; each row alone
+    expect(result).toEqual({ insertedCount: 1, insertedIds: [1], inserted: [0], conflicts: [1] });
+    expect(driver.calls.filter((c) => c.sql.includes("DEFAULT VALUES"))).toHaveLength(2);
+    expect(driver.calls.filter((c) => c.method === "exec")).toEqual([]);
+    // no key value: no SELECT
     expect(driver.calls.filter((c) => c.sql.startsWith("SELECT"))).toEqual([]);
   });
 });

@@ -191,6 +191,40 @@ export function insertRuns(
   return runs;
 }
 
+/**
+ * `run` with each of its rows that names no column a run of its own (one
+ * `DEFAULT VALUES` statement, {@link planRun}), the rows between them kept
+ * together: so every run, and every part of one, is one statement (a
+ * conflict-ignoring insert's group, which a conflict refuses whole).
+ */
+export function columnlessApart(run: TInsertRun, identity: string | undefined): TInsertRun[] {
+  const parts: TInsertRun[] = [];
+  /** The part the next row with columns joins. */
+  let open: TInsertRun | undefined;
+  run.rows.forEach((row, k) => {
+    const at = run.at[k]!;
+    if (namedColumns([row], run.generated, identity).length === 0) {
+      parts.push({ rows: [row], at: [at], generated: run.generated });
+      open = undefined;
+    } else if (open) {
+      open.rows.push(row);
+      open.at.push(at);
+    } else {
+      parts.push((open = { rows: [row], at: [at], generated: run.generated }));
+    }
+  });
+  return parts;
+}
+
+/** The columns an INSERT of `rows` names: theirs, but an identity they leave to the server. */
+function namedColumns(
+  rows: readonly Record<string, unknown>[],
+  generated: boolean,
+  identity: string | undefined,
+): string[] {
+  return insertManyColumns(rows).filter((c) => !generated || c !== identity);
+}
+
 /** Consecutive runs of `rows` that all generate the identity, or all give it. */
 function identityRuns(
   rows: readonly Record<string, unknown>[],
@@ -213,7 +247,7 @@ function planRun(
   target: TMssqlInsertTarget,
 ): TMssqlInsertStatement[] {
   const { identity, table } = target;
-  const columns = insertManyColumns(rows).filter((c) => !generated || c !== identity);
+  const columns = namedColumns(rows, generated, identity);
   if (rows.length === 1 || columns.length === 0) {
     return rows.map((row, i) => planInsertOne(row, target, at[i]));
   }
