@@ -118,6 +118,26 @@ describe.skipIf(!reachable)("[mssql live] RULE_VIOLATION", () => {
     ]);
   });
 
+  it("writes started together with one a trigger refuses: each answers RULE_VIOLATION, none is stored", async () => {
+    let settled: PromiseSettledResult<unknown>[] = [];
+    const error = await caught(
+      t.getAdapter().withTransaction(async () => {
+        settled = await Promise.allSettled([
+          t.insertOne({ id: 10, qty: -1 }),
+          t.insertOne({ id: 11, qty: 1 }),
+          t.updateOne({ id: 1, qty: 9 }),
+        ]);
+      }),
+    );
+    expect(error).toMatchObject(NEGATIVE);
+    expect(settled.map((s) => s.status === "rejected" && (s.reason as any).code)).toEqual([
+      "RULE_VIOLATION",
+      "RULE_VIOLATION",
+      "RULE_VIOLATION",
+    ]);
+    expect(await rows()).toEqual([[1, 5]]);
+  });
+
   // WHY: the trigger's refusal ends the transaction on the server; a caught refusal surfaced again
   // at the next statement or at COMMIT as the driver's error.
   it("caught and gone on: the next statement, or the COMMIT, fails with RULE_VIOLATION", async () => {

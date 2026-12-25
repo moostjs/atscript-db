@@ -38,15 +38,18 @@ export interface TMssqlExecutor {
  * A transaction on a dedicated connection. It begins at READ COMMITTED; at
  * REPEATABLE READ or SERIALIZABLE each `run` / `all` / `get` statement
  * carries its own `SET TRANSACTION ISOLATION LEVEL …;` prefix, so the
- * pooled session never leaves READ COMMITTED.
+ * pooled session never leaves READ COMMITTED. Statements started together
+ * run one after the other, in the order they came; none of them runs once
+ * the transaction is {@link ended}. `commit()` and `rollback()` wait for the
+ * one that runs.
  */
 export interface TMssqlTransaction extends TMssqlExecutor {
   /** The level its statements run at. */
   readonly isolation: TDbIsolationLevel;
-  /** Committed, rolled back, or ended by the server (deadlock victim, batch-aborting error). */
+  /** Committing, rolling back, or ended by the server (deadlock victim, batch-aborting error). */
   readonly ended: boolean;
   commit(): Promise<void>;
-  /** No-op once {@link ended}. */
+  /** No-op once committed or rolled back; once the server ended it, waits for the statement that runs. */
   rollback(): Promise<void>;
 }
 

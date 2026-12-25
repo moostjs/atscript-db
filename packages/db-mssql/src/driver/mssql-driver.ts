@@ -338,14 +338,26 @@ const ISOLATION_PREFIX: Record<TDbIsolationLevel, string> = {
 /**
  * A node-mssql transaction as a {@link TMssqlTransaction}: `run` / `all` /
  * `get` carry the isolation prefix of its level (`exec` does not: a
- * `CREATE VIEW` must open its batch). Once the server has ended the
- * transaction, every statement and `commit()` throw the error that ended it
- * (a deadlock stays error 1205), and `rollback()` does nothing.
+ * `CREATE VIEW` must open its batch).
+ *
+ * Its connection runs one request at a time (node-mssql refuses a second
+ * one, and a COMMIT or ROLLBACK, while one runs), so its statements queue,
+ * in the order they come, and no queued one runs once the transaction is
+ * over: after the server ended it, each throws the error that ended it (a
+ * deadlock stays error 1205), as `commit()` does, and `rollback()` does
+ * nothing; once `rollback()` is called, each throws "The transaction has
+ * already ended". `commit()` and `rollback()` wait for the statement that
+ * runs.
  */
 class MssqlTransaction implements TMssqlTransaction {
-  private _ended = false;
+  /** The server ended the transaction (a deadlock victim, a batch-aborting error). */
+  private _aborted = false;
+  /** `commit()` or `rollback()` was called. */
+  private _closed = false;
   /** The error of the statement during which the server ended the transaction. */
   private _abortReason?: unknown;
+  /** The last statement queued (settled: never rejects). */
+  private _queue: Promise<unknown> = Promise.resolve();
   private readonly _prefix: string;
 
   constructor(
@@ -355,22 +367,27 @@ class MssqlTransaction implements TMssqlTransaction {
   ) {
     this._prefix = ISOLATION_PREFIX[isolation];
     _tx.on("rollback", (aborted) => {
-      if (aborted) this._ended = true;
+      if (aborted) this._aborted = true;
     });
   }
 
   get ended(): boolean {
-    return this._ended;
+    return this._aborted || this._closed;
   }
 
-  private async _execute(sql: string, params?: readonly unknown[]): Promise<TMssqlRunResult> {
-    if (this._ended) throw this._endedError();
-    try {
-      return await execute(this._tx.request(), this._types, sql, params);
-    } catch (error) {
-      if (this._ended) this._abortReason ??= error;
-      throw error;
-    }
+  /** Runs `sql` after the statements queued before it, unless the transaction is over by then. */
+  private _execute(sql: string, params?: readonly unknown[]): Promise<TMssqlRunResult> {
+    const next = this._queue.then(async () => {
+      if (this.ended) throw this._endedError();
+      try {
+        return await execute(this._tx.request(), this._types, sql, params);
+      } catch (error) {
+        if (this._aborted) this._abortReason ??= error;
+        throw error;
+      }
+    });
+    this._queue = next.catch(() => undefined);
+    return next;
   }
 
   private _endedError(): unknown {
@@ -397,9 +414,10 @@ class MssqlTransaction implements TMssqlTransaction {
   }
 
   async commit(): Promise<void> {
-    if (this._ended) throw this._endedError();
+    await this._queue;
+    if (this.ended) throw this._endedError();
     // ended whatever happens: node-mssql discards the connection of a failed COMMIT
-    this._ended = true;
+    this._closed = true;
     try {
       await this._tx.commit();
     } catch (error) {
@@ -408,8 +426,12 @@ class MssqlTransaction implements TMssqlTransaction {
   }
 
   async rollback(): Promise<void> {
-    if (this._ended) return;
-    this._ended = true;
+    if (this._closed) return;
+    // what is still queued does not run
+    this._closed = true;
+    await this._queue;
+    // (the server may have ended it meanwhile)
+    if (this._aborted) return;
     try {
       await this._tx.rollback();
     } catch (error) {

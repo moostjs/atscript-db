@@ -400,6 +400,61 @@ describe("MssqlDriver: transactions", () => {
     expect(pool.transactions[0]).toMatchObject({ commits: 0, rollbacks: 0 });
   });
 
+  it("statements started together run one at a time, in order; none once rollback is called", async () => {
+    const pool = poolDouble();
+    const tx = await new MssqlDriver(pool).begin();
+    // node-mssql refuses a request while another one runs: count the overlap
+    const native = pool.transactions[0]! as any;
+    const plain = native.request;
+    let running = 0;
+    let most = 0;
+    native.request = () => {
+      const request = plain();
+      const query = request.query.bind(request);
+      request.query = async (sql: string) => {
+        most = Math.max(most, ++running);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        running--;
+        return query(sql);
+      };
+      return request;
+    };
+    const sent = () => pool.sent.filter((s) => s.via === "tx").map((s) => s.sql);
+    await Promise.all([tx.run("INSERT 1"), tx.run("INSERT 2"), tx.exec("INSERT 3")]);
+    expect([most, sent()]).toEqual([1, ["INSERT 1", "INSERT 2", "INSERT 3"]]);
+
+    const late = [tx.run("INSERT 4"), tx.run("INSERT 5"), tx.run("INSERT 6")];
+    // INSERT 4 runs
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    const rolledBack = tx.rollback();
+    const settled = await Promise.allSettled(late);
+    await rolledBack;
+    // the one that runs finishes first
+    expect(sent()).toEqual(["INSERT 1", "INSERT 2", "INSERT 3", "INSERT 4"]);
+    expect(settled.map((s) => s.status)).toEqual(["fulfilled", "rejected", "rejected"]);
+    expect((settled[1] as PromiseRejectedResult).reason).toMatchObject({
+      message: "The transaction has already ended",
+    });
+    expect(native.rollbacks).toBe(1);
+  });
+
+  it("commit waits for the statements queued before it", async () => {
+    const pool = poolDouble();
+    const tx = await new MssqlDriver(pool).begin();
+    const order: string[] = [];
+    const native = pool.transactions[0]! as any;
+    const commit = native.commit;
+    native.commit = async () => {
+      order.push("COMMIT");
+      await commit();
+    };
+    const writes = [tx.run("INSERT 1").then(() => order.push("INSERT 1"))];
+    await tx.commit();
+    await Promise.all(writes);
+    expect(order).toEqual(["INSERT 1", "COMMIT"]);
+    await expect(tx.run("INSERT 2")).rejects.toThrow("The transaction has already ended");
+  });
+
   it("an error that ends only its statement leaves the transaction open", async () => {
     const pool = poolDouble({
       respond: (sql) => (sql.includes("INSERT") ? requestError(2627, "Violation …") : undefined),
