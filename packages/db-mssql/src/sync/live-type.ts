@@ -4,7 +4,7 @@
  * constraint's definition (`modelDefault`), and a `@db.mssql.type` override
  * (`canonicalTypeText`, the server's default sizes filled in). Pure.
  */
-import { NOW_MS_SQL, UUID_SQL } from "../dialect";
+import { NOW_MS_SQL, UUID_SQL } from "../quote";
 
 /** The `sys.columns` / `sys.types` facts of one column that make its type. */
 export interface TLiveTypeRow {
