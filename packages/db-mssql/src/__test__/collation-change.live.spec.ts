@@ -3,10 +3,11 @@ import type { DbSpace } from "@atscript/db";
 import { SchemaSync } from "@atscript/db/sync";
 
 import type { MssqlDriver } from "../driver/mssql-driver";
-import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
+import { dropMssqlDatabase, mssqlReachable, onAzure, openMssqlSpace } from "./live-server";
 import { expectInSync, prepareFixtures } from "./test-utils";
 
-vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
+// (Azure SQL runs these collation syncs about 25 times slower than a local server)
+vi.setConfig({ testTimeout: onAzure ? 300_000 : 90_000, hookTimeout: 120_000 });
 
 // A changed @db.column.collate: applied in place (ALTER COLUMN … COLLATE, its
 // dependants lifted), refused as a whole when a unique field's values become

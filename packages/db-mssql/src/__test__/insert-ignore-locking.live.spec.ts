@@ -6,7 +6,7 @@ import { SchemaSync } from "@atscript/db/sync";
 import { MssqlDriver } from "../driver/mssql-driver";
 import { parseMssqlUrl } from "../driver/url";
 import { MssqlAdapter } from "../mssql-adapter";
-import { dropMssqlDatabase, mssqlReachable, openMssqlSpace, quiet } from "./live-server";
+import { dropMssqlDatabase, mssqlReachable, onAzure, openMssqlSpace, quiet } from "./live-server";
 import { prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
@@ -103,26 +103,31 @@ describe.skipIf(!reachable)("[mssql live] onConflict: ignore row locks", () => {
     await items().insertOne(item(1, "a"));
   });
 
-  it("engine behaviour: the optimistic path in a caller's transaction keeps the stored row locked (a retryable LOCK_TIMEOUT)", async () => {
-    // `inCallerTransaction: false` forces the optimistic INSERT inside the caller's transaction
-    const inserted = signal();
-    const release = signal();
-    const t1 = adapter().withTransaction(async () => {
-      const slots = await adapter().insertManyIgnore([item(1, "a"), item(2, "b")], {
-        inCallerTransaction: false,
+  // Azure SQL runs with optimized locking ON: a failed duplicate INSERT keeps
+  // no lock on the stored row there, so the other session's UPDATE goes through
+  it.skipIf(onAzure)(
+    "engine behaviour: the optimistic path in a caller's transaction keeps the stored row locked (a retryable LOCK_TIMEOUT)",
+    async () => {
+      // `inCallerTransaction: false` forces the optimistic INSERT inside the caller's transaction
+      const inserted = signal();
+      const release = signal();
+      const t1 = adapter().withTransaction(async () => {
+        const slots = await adapter().insertManyIgnore([item(1, "a"), item(2, "b")], {
+          inCallerTransaction: false,
+        });
+        expect(slots).toEqual([null, { insertedId: 2 }]);
+        inserted.fire();
+        await release.wait;
       });
-      expect(slots).toEqual([null, { insertedId: 2 }]);
-      inserted.fire();
-      await release.wait;
-    });
-    await inserted.wait;
-    const error = await impatientUpdate().catch((e: unknown) => e);
-    release.fire();
-    await t1;
-    expect(error).toBeInstanceOf(DbError);
-    expect(error).toMatchObject({ code: "LOCK_TIMEOUT", retryable: true });
-    expect(isRetryableDbError(error)).toBe(true);
-  });
+      await inserted.wait;
+      const error = await impatientUpdate().catch((e: unknown) => e);
+      release.fire();
+      await t1;
+      expect(error).toBeInstanceOf(DbError);
+      expect(error).toMatchObject({ code: "LOCK_TIMEOUT", retryable: true });
+      expect(isRetryableDbError(error)).toBe(true);
+    },
+  );
 
   const levels: TDbIsolationLevel[] = ["read committed", "repeatable read"];
 
