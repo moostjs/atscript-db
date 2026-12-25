@@ -84,3 +84,18 @@ it("the plan of a safe run lists the type changes it makes", async () => {
   const result = await sync("SrRetyped", { safe: true });
   expect(result.entries.find((e) => e.name === "sr_items")!.typeChanges).toHaveLength(1);
 });
+
+// WHY: SQLite keeps a text in a number column, so the field read back as a text.
+it("a text column becomes a number only when every value is one", async () => {
+  await sync("SrBase");
+  await table("SrBase").insertMany([base, { id: 2, v: "2.50", amount: 1 }]);
+  const failed = await sync("SrNumeric");
+  expect(failed.status).toBe("failed");
+  expect(failed.entries.find((e) => e.name === "sr_items")!.errors.join()).toContain(
+    'column "v" of "sr_items" becomes a number, but holds "x"',
+  );
+  expect(await table("SrBase").findById(1)).toEqual(base);
+  await table("SrBase").updateOne({ id: 1, v: "-3" });
+  expect((await sync("SrNumeric")).status).toBe("synced");
+  expect((await table("SrNumeric").findMany({})).map((r: any) => r.v)).toEqual([-3, 2.5]);
+});

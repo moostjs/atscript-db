@@ -100,3 +100,14 @@ export interface SrRetyped {
 
     amount: string
 }
+
+@db.table 'sr_items'
+@db.sync.method 'recreate'
+export interface SrNumeric {
+    @meta.id
+    id: number
+
+    v: number
+
+    amount: number
+}

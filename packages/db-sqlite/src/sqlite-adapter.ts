@@ -1372,7 +1372,8 @@ export class SqliteAdapter extends BaseDbAdapter {
           // 2. Get columns that exist in both old and new
           // Generated (derived) columns are computed, never inserted — the
           // new table recomputes them from the copied JSON source.
-          const oldCols = (await this.getExistingColumns()).map((c) => c.name);
+          const existing = await this.getExistingColumns();
+          const oldCols = existing.map((c) => c.name);
           const newCols = this._table.storedDescriptors.map((f) => f.physicalName);
           const oldColSet = new Set(oldCols);
           const commonCols = newCols.filter((c) => oldColSet.has(c));
@@ -1399,6 +1400,21 @@ export class SqliteAdapter extends BaseDbAdapter {
             const copySql = `INSERT INTO "${esc(tempName)}" (${colNames}) SELECT ${selectExprs} FROM "${esc(tableName)}"`;
             this._log(copySql);
             this.driver.exec(copySql);
+
+            // SQLite keeps a text that is no number in a number column
+            for (const { name, type } of existing) {
+              const field = fieldsByName.get(name);
+              if (type !== "TEXT" || !field || field.designType === "boolean") continue;
+              if (!["REAL", "INTEGER"].includes(this.typeMapper(field))) continue;
+              const bad = this.driver.get<{ v: unknown }>(
+                `SELECT "${esc(name)}" AS v FROM "${esc(tempName)}" WHERE typeof("${esc(name)}") = 'text' LIMIT 1`,
+              );
+              if (bad) {
+                throw new Error(
+                  `column "${name}" of "${tableName}" becomes a number, but holds ${JSON.stringify(bad.v)}`,
+                );
+              }
+            }
           }
 
           this._keepSequence(tableName, tempName);
