@@ -6,7 +6,7 @@ import { mssqlDialect, mssqlJsonExtract } from "../dialect";
 import { MssqlAdapter } from "../mssql-adapter";
 import {
   VIEW_DEFINITION_SQL,
-  exactViewColumns,
+  exactColumns,
   renderView,
   sameViewDefinition,
   viewCreateError,
@@ -69,7 +69,7 @@ describe("view statements", () => {
     );
   });
 
-  it("without the source tables in the space, only the exact kind decides", () => {
+  it("without a space (no source fields), only the exact kind decides", () => {
     const space = new DbSpace(() => new MssqlAdapter(createMockDriver()));
     const ddl = renderView(space.getView(fx.VwGrpTotals) as any, "v", mssqlDialect);
     expect(ddl).toContain(`AVG("vw_orders"."tiny") AS "tinyAvg"`);
@@ -145,12 +145,11 @@ describe("create or alter only when the definition differs", () => {
 
   it("8117 (min / max of a BIT) names the view; other errors pass through", async () => {
     const bit = serverError(8117, "Operand data type bit is invalid for min operator.");
-    const view = { tableName: "v" } as any;
-    expect((viewCreateError(view, bit) as Error).message).toBe(
+    expect((viewCreateError("v", bit) as Error).message).toBe(
       `View "v": SQL Server cannot take min / max of a boolean value (Operand data type bit is invalid for min operator.)`,
     );
     const other = serverError(208, "Invalid object name");
-    expect(viewCreateError(view, other)).toBe(other);
+    expect(viewCreateError("v", other)).toBe(other);
     const { space } = bindSpace({
       execError: (sql) => (sql.startsWith("CREATE OR") ? bit : undefined),
     });
@@ -163,7 +162,7 @@ describe("create or alter only when the definition differs", () => {
 describe("reads", () => {
   it("a view's decimal and long columns are exact: read as text, compared through a DECIMAL cast", async () => {
     expect([
-      ...exactViewColumns([field("d", "decimal"), field("l", "long"), field("n", "number")]),
+      ...exactColumns([field("d", "decimal"), field("l", "long"), field("n", "number")], true),
     ]).toEqual([
       ["d", "DECIMAL(10,2)"],
       ["l", "BIGINT"],

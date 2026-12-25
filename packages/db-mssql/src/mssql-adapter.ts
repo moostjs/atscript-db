@@ -102,8 +102,7 @@ import type {
 } from "./types";
 import {
   VIEW_DEFINITION_SQL,
-  aggregateSourceFields,
-  exactViewColumns,
+  exactColumns,
   renderView,
   sameViewDefinition,
   viewCreateError,
@@ -162,7 +161,10 @@ export class MssqlAdapter extends BaseDbAdapter {
     "increment",
   ]);
 
-  /** The space: {@link typeMapper} asks it which fields a foreign key references. */
+  /**
+   * The space: {@link typeMapper} asks it which fields a foreign key
+   * references; a view, which fields its aggregates read.
+   */
   private _space?: DbSpace;
 
   // ── Per-table state (set with the metadata, onAfterFlatten) ─────────────
@@ -173,7 +175,7 @@ export class MssqlAdapter extends BaseDbAdapter {
   /**
    * The exact columns (read as text, compared through a DECIMAL cast):
    * physical name → SQL type. A table's `decimal` columns; a view's
-   * `decimal` and `long` columns (`exactViewColumns`).
+   * `decimal` and `long` columns (`exactColumns`).
    */
   private _exactColumns = new Map<string, string>();
   /** The options of {@link _where}: the exact comparand casts, when there are exact columns. */
@@ -313,7 +315,10 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   // ── Metadata hooks ──────────────────────────────────────────────────────
 
-  /** Keeps the space: {@link typeMapper} asks it which fields a foreign key references. */
+  /**
+   * Keeps the space: {@link typeMapper} asks it which fields a foreign key
+   * references; a view, which fields its aggregates read.
+   */
   override registerSpace(space: DbSpace): void {
     this._space = space;
   }
@@ -326,16 +331,7 @@ export class MssqlAdapter extends BaseDbAdapter {
       column: key.physicalName,
       start: (key.defaultValue as { start?: number }).start ?? 1,
     };
-    this._exactColumns = this._table.isView
-      ? exactViewColumns(fields)
-      : new Map(
-          fields
-            .filter(
-              (f) =>
-                f.designType === "decimal" && !f.ignored && !f.encrypted && f.storage !== "json",
-            )
-            .map((f) => [f.physicalName, mssqlTypeFromField(f)]),
-        );
+    this._exactColumns = exactColumns(fields, this._table.isView);
     this._whereOpts =
       this._exactColumns.size > 0
         ? { placeholder: decimalOperandPlaceholder(this._exactColumns) }
@@ -839,14 +835,7 @@ export class MssqlAdapter extends BaseDbAdapter {
    * statement; it runs alone (`CREATE VIEW` must start its batch).
    */
   private async _ensureView(view: AtscriptDbView): Promise<void> {
-    const fields = aggregateSourceFields(view, (type) => {
-      try {
-        return this._space?.get(type);
-      } catch {
-        return undefined;
-      }
-    });
-    const ddl = renderView(view, this.resolveTableName(), mssqlDialect, fields);
+    const ddl = renderView(view, this.resolveTableName(), mssqlDialect, this._space);
     await this._ensureSchema();
     const exec = this._exec();
     const params = [this._quotedTable()];
@@ -855,7 +844,7 @@ export class MssqlAdapter extends BaseDbAdapter {
     if (row?.d && sameViewDefinition(row.d, ddl)) return;
     this._log(ddl);
     await exec.exec(ddl).catch((error: unknown) => {
-      throw viewCreateError(view, error);
+      throw viewCreateError(view.tableName, error);
     });
   }
 
