@@ -1264,7 +1264,41 @@ export class AtscriptDbReadable<
   ): Record<string, unknown>[] {
     const out = this._fieldMapper.reconstructRows(rows, this._meta, controls);
     if (aliasKinds?.size) coerceAliasValues(out, aliasKinds);
+    else if (!controls?.$groupBy) this._dropUnknown(out, controls?.$select);
     return out;
+  }
+
+  private _knownKeys?: ReadonlySet<string> | null;
+
+  /**
+   * Takes off what the table stores and the model does not name: a column
+   * `--safe` kept, one that a newer version of the app added. It may have been
+   * `@db.writeOnly`, and nothing here knows that any more. A `$select` that
+   * lists its fields reads nothing else, `$`-keys are values of the read.
+   */
+  private _dropUnknown(rows: Record<string, unknown>[], select: unknown): void {
+    if (rows.length === 0 || (select && !isExclusionProjection(select))) return;
+    if (this._knownKeys === undefined) {
+      const { props, propsPatterns } = this.type.type;
+      this._knownKeys =
+        propsPatterns.length > 0
+          ? null
+          : new Set([
+              ...props.keys(),
+              ...[...this.flatMap.keys()].map((path) => path.split(".", 1)[0]!),
+              ...(this._meta.nestedObjects ? ["_id"] : []),
+            ]);
+    }
+    const known = this._knownKeys;
+    if (!known) return;
+    const unknownOf = (row: Record<string, unknown>) =>
+      Object.keys(row).filter((key) => !known.has(key) && !key.startsWith("$"));
+    // The rows of a SQL read all have the same columns
+    const shared = this._meta.nestedObjects ? undefined : unknownOf(rows[0]!);
+    if (shared?.length === 0) return;
+    for (const row of rows) {
+      for (const key of shared ?? unknownOf(row)) delete row[key];
+    }
   }
 
   /**

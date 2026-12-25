@@ -1023,6 +1023,7 @@ describe("AtscriptDbTable — embedded objects", () => {
 
       // Inject FK metadata: this table has a FK "authorId" → target "authors" table
       const tbl = mainTable as any;
+      tbl.flatMap.set("authorId", tbl.flatMap.get("id"));
       tbl._meta.foreignKeys.set("__auto_authorId", {
         fields: ["authorId"],
         targetTable: "authors",
