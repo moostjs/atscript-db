@@ -3619,14 +3619,16 @@ export class AtscriptDbTable<
   ): FilterExpr {
     const pkFields = this.primaryKeys;
 
-    const missingKey = () =>
-      new DbError("INVALID_QUERY", [
-        { path: pkFields[0], message: `Missing primary key field "${pkFields[0]}" in payload` },
+    const names = (field: string) => payload[field] != null && !getDbFieldOp(payload[field]);
+    const missingKey = () => {
+      const path = pkFields.find((field) => !names(field)) ?? pkFields[0];
+      return new DbError("INVALID_QUERY", [
+        { path, message: `Missing primary key field "${path}" in payload` },
       ]);
+    };
 
     // 1. Try primary key
     if (pkFields.some((field) => getDbFieldOp(payload[field]))) throw missingKey();
-    const names = (field: string) => payload[field] != null && !getDbFieldOp(payload[field]);
     const pkFilter = pkFields.some(names) ? this._pkFilterFrom(payload) : null;
     if (pkFilter) {
       return pkFilter;
