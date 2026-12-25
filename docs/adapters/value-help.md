@@ -13,7 +13,7 @@ In a form for an order nobody wants to type the number of a customer. A list to 
 | in a view of the table, for a better list           | [both](#fk-with-view-picker)                      |
 | in the column itself: the values that rows have now | [`@ui.valueHelp.distinct`](#distinct-values)      |
 
-The annotations with `@ui` come from `@atscript/ui`. Install it and add its plugin, `uiPlugin()`:
+The annotations with `@ui` come from `@atscript/ui`. [Install it](https://ui.atscript.dev/guide/installation#atscript-config) and add its plugin, `uiPlugin()`:
 
 ```js
 // atscript.config.js
@@ -93,7 +93,7 @@ export interface Product {
 }
 ```
 
-- The third value is a filter for the list. Here only colors are shown.
+- The third value is [a filter for the list](https://ui.atscript.dev/forms/reference-bindings#show-only-a-part-of-the-table). Here only colors are shown.
 - It changes nothing in the database, and nothing is checked when a row is written.
 - If a field has both, `@ui.valueHelp` wins over `@db.rel.FK`.
 

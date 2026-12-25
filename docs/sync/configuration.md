@@ -4,7 +4,7 @@ description: "Tell asc db sync which database and which models to use: an addres
 
 # Connect the Command
 
-`asc db sync` reads the field `db` of `atscript.config.js`. [Installation](/guide/setup#configuration-file) explains the rest of this file.
+`asc db sync` reads the field `db` of `atscript.config.js`. [Installation](/guide/setup#configuration-file) shows a complete file, and the [docs of Atscript](https://atscript.dev/packages/typescript/configuration) explain its other fields.
 
 ```js
 // atscript.config.js
@@ -91,7 +91,7 @@ export default defineConfig({
 
 The function returns a list of models, a module, or lists of these. Every table and view in it is taken once. The command prints `Loaded 2 packaged model(s) from config.models`. If the function throws, the command ends with exit code 1.
 
-A package that has only `.as` files cannot be imported by Node.js. Export its model again from an `.as` file of yours:
+A package that has only `.as` files cannot be imported by Node.js. [Export its model again](https://atscript.dev/packages/typescript/ad-hoc-annotations#export-rules) from an `.as` file of yours:
 
 ```atscript
 import { PackagedModel } from 'some-package/models'

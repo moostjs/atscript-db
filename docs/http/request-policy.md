@@ -52,7 +52,7 @@ With [`returnRepresentation()`](./crud#post-insert-representation) an insert run
 
 ## Load the rights for the other hooks
 
-Some hooks cannot wait, for example [`hasField()`](./field-access). Load what they need here, and keep it for this request with `key()` and `current()` of Moost:
+Some hooks cannot wait, for example [`hasField()`](./field-access). Load what they need here, and keep it for this request with [`key()` and `current()`](https://wooks.moost.org/wooks/advanced/wooks-context#slots) of Moost:
 
 ```ts
 import { AsDbController, TableController } from "@atscript/moost-db";
@@ -148,4 +148,4 @@ In a Moost controller of your own you need neither: put [`@UseValidationErrorTra
 
 - [Limit Rows](./row-access) and [Hide Fields](./field-access)
 - [Permissions](./permissions): the overview
-- [Aooth](https://aooth.moost.org): roles and rules, so that you write none of this
+- [Aooth](https://aooth.moost.org/moost/db-controllers): roles and rules, so that you write none of this

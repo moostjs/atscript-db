@@ -13,7 +13,7 @@ npm install @atscript/moost-db moost @moostjs/event-http
 npm install -D vite unplugin-atscript @types/node
 ```
 
-Controllers use decorators, which Node.js cannot run as they are. So this project is built with Vite:
+Controllers use decorators, which Node.js cannot run as they are. So this project is [built with Vite](https://atscript.dev/packages/typescript/build-setup#vite):
 
 ```js
 // vite.config.js
@@ -25,7 +25,7 @@ export default defineConfig({
 });
 ```
 
-Add three options to `tsconfig.json`. Without the first the server starts, but has no routes. The second lets Moost pass your own services to a controller. The third gives TypeScript the types of Node.js:
+Add three options to `tsconfig.json`. Without the first the server starts, but has no routes. The second lets Moost [pass your own services](https://moost.org/moost/di/) to a controller. The third gives TypeScript the types of Node.js:
 
 ```json
 {

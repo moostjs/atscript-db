@@ -32,7 +32,7 @@ curl "http://localhost:3000/customers/query?\$search=ada&\$select=name"
 [{ "name": "Ada Lovelace", "id": 1 }]
 ```
 
-Filters, `$sort`, paging and `$count` work as always. `searchable` in [`/meta`](/http/meta) is `true`, so a user interface shows its search box.
+Filters, `$sort`, paging and `$count` work as always. `searchable` in [`/meta`](/http/meta) is `true`, so a user interface can show a [search box](https://ui.atscript.dev/tables/search#what-the-server-needs).
 
 ## How it differs from a text search {#difference}
 

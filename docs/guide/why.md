@@ -6,7 +6,7 @@ description: Which problem Atscript DB solves, how it differs from Prisma and Dr
 
 Think of an order in a web shop. It is a table in the database, a type in your code, a set of rules for incoming requests, some endpoints of an API, and a form on the screen. Often each of them is written in its own place and its own language. When the order gets a new field, you change all of them.
 
-With Atscript DB you change one file. The table, the type, the rules and the API follow from the [model](/guide/quick-start). With [Atscript UI](https://ui.atscript.dev), the form does too.
+With Atscript DB you change one file. The table, the type, the rules and the API follow from the [model](/guide/quick-start). With [Atscript UI](https://ui.atscript.dev/forms/hello-world), the form does too.
 
 ## What is different
 
@@ -28,7 +28,7 @@ With Atscript DB you change one file. The table, the type, the rules and the API
 ## When to choose it
 
 - You want types, rules, tables and an API from one description.
-- You build with [Moost](https://moost.org) or [Atscript UI](https://ui.atscript.dev).
+- You build with [Moost](https://moost.org/moost/what) or [Atscript UI](https://ui.atscript.dev/guide/what).
 - Your product must run on more than one database, for example SQLite on a laptop and PostgreSQL on the server.
 
 ## When not to

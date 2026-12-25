@@ -86,7 +86,7 @@ Schema sync compares the models with the database, and creates or changes what d
 
 ## REST controller
 
-With [Moost](https://moost.org), a small class turns a table or a view into a REST API, with endpoints to filter, sort, page and write. See [HTTP API](/http/).
+With [Moost](https://moost.org/moost/what), a small class turns a table or a view into a REST API, with endpoints to filter, sort, page and write. See [HTTP API](/http/).
 
 ## Next steps
 

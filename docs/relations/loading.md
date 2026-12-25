@@ -136,7 +136,7 @@ The related rows also have the field that connects them, here `orderId`. To get 
 
 ## Adapters that load relations themselves {#in-read}
 
-Some adapters get the related rows in the same answer as the rows, such as the one of [Atscript OData](https://odata.atscript.dev). They refuse `$skip` and `$limit` inside `$with` (`NOT_SUPPORTED`), many-to-many relations, and related tables in another database. The databases on this site have none of these limits. See [Write an Adapter](/adapters/creating/relations#with-in-read).
+Some adapters get the related rows in the same answer as the rows, such as the one of [Atscript OData](https://odata.atscript.dev/guide/relations#rules-of-with). They refuse `$skip` and `$limit` inside `$with` (`NOT_SUPPORTED`), many-to-many relations, and related tables in another database. The databases on this site have none of these limits. See [Write an Adapter](/adapters/creating/relations#with-in-read).
 
 ## Next steps
 

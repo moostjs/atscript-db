@@ -12,7 +12,7 @@ A new controller serves every request of everybody who can reach the server. You
 | Which rows may they reach?        | `transformFilter()` for reads, deletes and actions, `guardWrite()` for `PATCH` and `PUT`: see [Limit Rows](./row-access) |
 | Which fields may they see?        | `hasField()` and `transformProjection()`: see [Hide Fields](./field-access)                                              |
 
-If your app has roles, [Aooth](https://aooth.moost.org) answers all three from one set of rules, and you write none of these methods.
+If your app has roles, [Aooth](https://aooth.moost.org/moost/db-controllers) answers all three from one set of rules, and you write none of these methods.
 
 ## Decide per request
 

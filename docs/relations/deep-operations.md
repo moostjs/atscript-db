@@ -56,7 +56,7 @@ Nested write depth 1 exceeds declared @db.depth.limit 0 at 'items'
 Each relation that you go down is one level: from the order to its items is one, on to the notes of an item would be the second. An entry that only links an existing row by its key, such as `labels: [{ id: 1 }]`, is no level and needs no permission. The exact counting is in [Nested Write Rules](/relations/nested-write-rules#levels).
 
 ::: warning With the limit, API clients can write the related tables too
-Who may write an order may then also create, change and delete its items, and change its customer and its labels. **No hook, guard or field rule of the controllers for those tables runs.** Refuse what you do not want in [`onWrite`](/http/write-hooks#onwrite) of the order controller, or use a permission layer such as [Aooth](https://aooth.moost.org), which refuses nested writes unless a role allows the relation.
+Who may write an order may then also create, change and delete its items, and change its customer and its labels. **No hook, guard or field rule of the controllers for those tables runs.** Refuse what you do not want in [`onWrite`](/http/write-hooks#onwrite) of the order controller, or use a permission layer such as [Aooth](https://aooth.moost.org/moost/db-relations#nested-writes), which refuses nested writes unless a role allows the relation.
 :::
 
 ### The one related row {#to-objects}

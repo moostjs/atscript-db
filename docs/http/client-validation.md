@@ -79,7 +79,7 @@ isServerStampedOnUpdate(metadata); // false: the server does not set it at each 
 writableIn(metadata, "update"); // true: it may be changed after the insert
 ```
 
-`mergeStrategyPaths(type)` from the same package lists the objects of which a patch may send a part. [Atscript UI](https://ui.atscript.dev) builds complete forms from all this.
+`mergeStrategyPaths(type)` from the same package lists the objects of which a patch may send a part. [Atscript UI](https://ui.atscript.dev/forms/optional-fields#fields-the-database-fills) builds complete forms from all this.
 
 With a `/meta` that you loaded yourself, use `createClientValidator(meta)` from `@atscript/db-client/validator`.
 

@@ -77,7 +77,7 @@ Entries of `@DbRowActions`, `@DbRowsActions`, `@DbTableActions` and `@DbActions`
 
 ## In interceptors and helpers {#composables}
 
-These functions give the same values as the parameters. They work inside the method, and in your interceptors with the priority `INTERCEPTOR`:
+These functions give the same values as the parameters. They work inside the method, and in your [interceptors with the priority `INTERCEPTOR`](https://moost.org/moost/interceptors#order):
 
 ```ts
 const id = await useDbActionId().load();
@@ -136,7 +136,7 @@ A [value-help controller](./dictionaries) has no actions, and its `actions` in `
 | `ActionDisabledError`, `ActionDisabledErrorBody`                       | [the `409` of a rule](./action-requests#action-disabled-error)                           |
 | `ActionTargetError`, `ActionTargetErrorBody`, `TActionTargetErrorCode` | [the errors of query targets](./query-targets#errors)                                    |
 
-For a decorator or a tool of your own, `getAtscriptDbMate()` reads what these decorators have stored, for example `getAtscriptDbMate().read(OrdersController.prototype, "ship")?.atscript_db_action`. Its keys are typed: `AtscriptDbMeta` for a class or method, `AtscriptDbParamsMeta` for a parameter.
+For a [decorator](https://moost.org/moost/custom-decorators) or a tool of your own, `getAtscriptDbMate()` reads what these decorators have stored, for example `getAtscriptDbMate().read(OrdersController.prototype, "ship")?.atscript_db_action`. Its keys are typed: `AtscriptDbMeta` for a class or method, `AtscriptDbParamsMeta` for a parameter.
 
 ## Next steps
 

@@ -93,6 +93,7 @@ export interface Order {
 - `@db.table` makes a table of the interface. `@meta.id` marks its primary key, and `@db.default.increment` lets the database count it up.
 - `@db.default` is the value of a field that you leave out.
 - `customerId` is a foreign key: the database accepts only the id of an existing customer.
+- Everything else, such as optional fields and lists, is [Atscript](https://atscript.dev/packages/typescript/interfaces-types).
 - `customer` is not a column. It is the name under which you load the customer of an order.
 
 ## 3. Create the tables

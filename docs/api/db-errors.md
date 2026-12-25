@@ -62,7 +62,7 @@ For these, each entry has a more exact code, and one entry per field of the key:
 | `FK_MISSING`        | `FK_VIOLATION`             | `target`: the other table; `fields`                         | the row that the key names does not exist                                       |
 | `FK_RESTRICT`       | `CONFLICT`, `FK_VIOLATION` | `table`, and `referencedBy`, `fields` if the database tells | other rows refer to this one, so it cannot be deleted, or its key cannot change |
 
-So you can show the message at the right field of a form:
+So you can show the message at the right [field of a form](https://ui.atscript.dev/forms/errors):
 
 ```ts
 import { isConflict } from "@atscript/db";

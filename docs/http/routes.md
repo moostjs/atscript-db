@@ -6,7 +6,7 @@ description: Choose the path of a controller, and serve one model on several pat
 
 A controller is served under the name of its table: `@db.table 'orders'` gives `/orders`. You can choose another path in three places. The first that is set wins:
 
-1. Where you register the controller:
+1. Where you [register the controller](https://moost.org/moost/controllers#register-controllers):
 
    ```ts
    app.registerControllers(["api/v1/orders", OrdersController]);
@@ -43,7 +43,7 @@ Here the prefix is put in front of the path that each controller has, so you get
 
 ## The path of a model in `/meta` {#value-help}
 
-An order points to a customer. To offer a list of customers in a form, a user interface must know where the customers are served. So [`/meta`](./meta) of the orders carries that path at the reference:
+An order points to a customer. To offer [a list of customers in a form](https://ui.atscript.dev/forms/references), a user interface must know where the customers are served. So [`/meta`](./meta) of the orders carries that path at the reference:
 
 ```json
 "customerId": {

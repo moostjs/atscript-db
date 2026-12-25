@@ -25,7 +25,7 @@ This page lists every annotation of Atscript DB, with a link to the page that ex
 | `@db.sync.method 'recreate'` or `'drop'`   | interface | What [sync](/sync/change-types#recreate) does when a change needs a new table: copy the rows, or **delete them**          |
 | `@db.depth.limit n`                        | interface | How many levels of [related rows](/relations/deep-operations#depth-limit) one write may contain. The default is `0`: none |
 
-`@meta.id` marks the [primary key](/api/tables). It belongs to Atscript, like `@expect.array.key`, the key of [an item in a list](/api/array-patches#keyed-object-arrays).
+`@meta.id` marks the [primary key](/api/tables). It belongs to [Atscript](https://atscript.dev/packages/typescript/annotations-reference), like `@expect.array.key`, the key of [an item in a list](/api/array-patches#keyed-object-arrays).
 
 ## Columns {#columns}
 
@@ -69,7 +69,7 @@ This page lists every annotation of Atscript DB, with a link to the page that ex
 | `@db.column.version.exempt`  | field | A change of this field [does not raise the version](/api/version-exempt)                                      |
 | `@db.column.version.token`   | field | The version is [a text from the store](/api/version-tokens)                                                   |
 
-`@normalize.trim`, `@normalize.lowercase` and the others of this kind belong to Atscript. What they do in a table is on [Trim and Lowercase Values](/api/normalization).
+`@normalize.trim`, `@normalize.lowercase` and [the others of this kind](https://atscript.dev/packages/typescript/annotations-reference#normalize-annotations-normalize) belong to Atscript. What they do in a table is on [Trim and Lowercase Values](/api/normalization).
 
 ## Indexes and search {#indexes}
 
@@ -149,7 +149,7 @@ Each `@db.agg.*` takes a condition as its second value, for [only some rows](/vi
 
 <a id="normalization-contract"></a>A client reads the path in [`/meta`](/http/routes#value-help). There it is always complete, `/api/orders` for example: with all prefixes, a `/` at the start and none at the end, whatever you write in the model.
 
-`@ui.valueHelp` and `@ui.dict.*` come from `@atscript/ui`: see [Value Help](./value-help) and [Serve a Dictionary](/http/dictionaries#hints).
+`@ui.valueHelp` and `@ui.dict.*` come from [`@atscript/ui`](https://ui.atscript.dev/forms/annotations#foreign-keys-asref-value-help): see [Value Help](./value-help) and [Serve a Dictionary](/http/dictionaries#hints).
 
 ## PostgreSQL {#postgresql}
 

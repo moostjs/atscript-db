@@ -4,7 +4,7 @@ description: "Which columns an optional object, a union of objects and a mixed u
 
 # Optional Objects and Unions
 
-A field can hold one of several kinds of value, for example the data of a card or of a bank transfer:
+A field can hold [one of several kinds of value](https://atscript.dev/packages/typescript/interfaces-types#one-of-several), for example the data of a card or of a bank transfer:
 
 ```atscript
 // src/order.as

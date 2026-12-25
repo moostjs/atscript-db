@@ -4,7 +4,7 @@ description: "Describe a table in an .as file: its name, its primary key, its co
 
 # Tables and Keys
 
-A table is an interface with `@db.table`. Each field becomes a column:
+A table is an [interface](https://atscript.dev/packages/typescript/interfaces-types) with `@db.table`. Each field becomes a column:
 
 ```atscript
 // src/shop.as

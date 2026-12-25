@@ -53,7 +53,7 @@ export class OrdersController extends AsDbController<typeof Order> {
 
 Opening, changing or deleting an order of another store is now a `404`, like an order that does not exist, and lists leave it out. A `PATCH` or `PUT` of a list with one such order writes nothing. One way is still open: [related rows](#related-rows). `ctx.currentAll()` gives the stored rows, in the order of the rows in the body, and `null` for a missing one.
 
-The two helpers ask your sign-in once per request and keep the answer:
+The two helpers ask your [sign-in](https://moost.org/webapp/auth#_3-use-the-user-anywhere) once per request and keep the answer:
 
 ```ts
 // src/store.ts
@@ -178,7 +178,7 @@ Now `$some` finds only customers with a new order in this store, and `$none` mea
 
 ## The tenant is in the path {#multi-tenant}
 
-With paths such as `/stores/rome/orders/query`, take the store from the route. The controller stays the same, only `store.ts` changes:
+With paths such as `/stores/rome/orders/query`, take the store [from the route](https://wooks.moost.org/wooks/generic-wooks#userouteparams). The controller stays the same, only `store.ts` changes:
 
 ```bash
 npm install @wooksjs/event-core
@@ -211,3 +211,4 @@ When your own code reads this controller with [`resolveQuery()`](./resolve-query
 - [Hide Fields](./field-access)
 - [Check and Change Writes](./write-hooks): what `onWrite` and `guardWrite` can do
 - [Limit the Rows of an Action](./action-access)
+- [Limit What Is Read](https://aooth.moost.org/moost/db-read) in Aooth: the same from the roles of the user, without these methods

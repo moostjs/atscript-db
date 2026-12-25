@@ -115,7 +115,7 @@ To add to a number, or to change one item of a list, see [Change Parts of a Row]
 | `note: null`              | the field becomes empty; only for optional fields               |
 | only the key: `{ id: 1 }` | nothing is written. `matchedCount` tells whether the row exists |
 
-A required field refuses `null`. So does an optional field with `@meta.required`: it can stay empty, but you cannot empty it. In an insert, `null` stores an empty value [instead of the default](/api/defaults).
+A required field refuses `null`. So does an optional field with [`@meta.required`](https://atscript.dev/packages/typescript/validation-rules#required-values): it can stay empty, but you cannot empty it. In an insert, `null` stores an empty value [instead of the default](/api/defaults).
 
 ### All rows that match {#update-many}
 

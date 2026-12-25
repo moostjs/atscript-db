@@ -4,7 +4,7 @@ description: "Say in the model in which currency or unit a number is, fixed or p
 
 # Amounts and Units
 
-`12.50` alone says little: euros or dollars, kilograms or pounds? With an annotation the model knows. Then totals do not add euros to dollars, the REST API sends the currency along with the amount, and a user interface can show both.
+`12.50` alone says little: euros or dollars, kilograms or pounds? With an annotation the model knows. Then totals do not add euros to dollars, the REST API sends the currency along with the amount, and a user interface can [show both](https://ui.atscript.dev/forms/locale#money).
 
 ```atscript
 // src/invoice.as
@@ -75,7 +75,7 @@ export interface Payment {
 }
 ```
 
-**Everything works with the stored number:** inserts, filters, totals, `@expect.min`, the REST API. `total=1999` finds 19.99 euros. Only a user interface moves the point.
+**Everything works with the stored number:** inserts, filters, totals, `@expect.min`, the REST API. `total=1999` finds 19.99 euros. Only a user interface moves the point, and yours has to do it: Atscript UI shows the stored `1999`.
 
 - **The number of digits comes from the currency,** as ISO 4217 lists it: `EUR` 2, `JPY` 0, `KWD` 3. So `"1999"` is €19.99, ¥1,999 or KWD 1.999.
 - **For a code that ISO does not list, write the digits** as the second argument: `@db.amount.minor 'BTC', 8`. The compiler asks for them. If a payment service counts a currency in another way than ISO, write its digits too.
