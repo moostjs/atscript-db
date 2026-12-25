@@ -129,6 +129,21 @@ throw dbErrorToHttp(
 );
 ```
 
+- `validatorErrorToHttp(error)` does the same for a `ValidatorError`, and returns `undefined` for every other error.
+
+With both you can answer outside a database controller, for example in a tool of an AI agent:
+
+```ts
+import { DbError } from "@atscript/db";
+import { dbErrorToHttp, validatorErrorToHttp } from "@atscript/moost-db";
+
+export function toHttpError(error: unknown) {
+  return error instanceof DbError ? dbErrorToHttp(error) : validatorErrorToHttp(error);
+}
+```
+
+In a Moost controller of your own you need neither: put [`@UseValidationErrorTransform()`](./errors#own-endpoints) on it.
+
 ## Next steps
 
 - [Limit Rows](./row-access) and [Hide Fields](./field-access)

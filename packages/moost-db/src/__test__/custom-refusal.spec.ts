@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from "vite-plus/test";
 import { DbError } from "@atscript/db";
+import { ValidatorError } from "@atscript/typescript/utils";
 import { createAdapter } from "@atscript/db-memory";
 import { clearGlobalWooks, getMoostInfact, setTranslator } from "moost";
 
 import { AsDbController } from "../as-db.controller";
 import { TableController } from "../decorators";
-import { dbErrorToHttp } from "../validation-interceptor";
+import { dbErrorToHttp, validatorErrorToHttp } from "../index";
 import { bootHttp, prepareFixtures, type THttpSend } from "./test-utils";
 
 /**
@@ -106,5 +107,15 @@ describe("dbErrorToHttp", () => {
     const body = dbErrorToHttp(new DbError("CONFLICT", [{ path: "id", message: "Dup" }]))
       .body as any;
     expect(body.errors[0].code).toBeUndefined();
+  });
+});
+
+describe("validatorErrorToHttp", () => {
+  it("answers a ValidatorError as a controller does, and no other error", () => {
+    const errors = [{ path: "name", message: "Required" }];
+    const http = validatorErrorToHttp(new ValidatorError(errors));
+    expect(http?.body).toMatchObject({ statusCode: 400, errors });
+    expect(validatorErrorToHttp(new DbError("CONFLICT", []))).toBeUndefined();
+    expect(validatorErrorToHttp(new Error("x"))).toBeUndefined();
   });
 });

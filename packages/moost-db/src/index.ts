@@ -56,6 +56,7 @@ export {
   notFoundError,
   unknownFieldError,
   unknownRelationError,
+  validatorErrorToHttp,
   versionMismatchError,
 } from "./http-errors";
 // HTTP client budget for relational predicates and `$with` nesting.
