@@ -3,19 +3,19 @@ packages:
   - docs
 
 catalog:
-  "@atscript/core": ^0.2.59
-  "@atscript/typescript": ^0.2.59
-  "@moostjs/event-http": ^0.7.35
+  "@atscript/core": ^0.2.60
+  "@atscript/typescript": ^0.2.60
+  "@moostjs/event-http": ^0.7.36
   "@types/node": ^24
   "@uniqu/core": ^0.6.1
   "@uniqu/url": ^0.6.1
-  "@wooksjs/event-core": ^0.8.28
-  "@wooksjs/event-http": ^0.8.28
-  "@wooksjs/http-body": ^0.8.28
-  moost: ^0.7.35
+  "@wooksjs/event-core": ^0.8.29
+  "@wooksjs/event-http": ^0.8.29
+  "@wooksjs/http-body": ^0.8.29
+  moost: ^0.7.36
   sqlite-vec: ^0.1.9
   typescript: ^5
-  unplugin-atscript: ^0.2.59
+  unplugin-atscript: ^0.2.60
   vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
   vite-plus: 1.11.1
 
