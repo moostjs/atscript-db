@@ -2398,7 +2398,10 @@ export class SqliteAdapter extends BaseDbAdapter {
         "Vector search requires the sqlite-vec extension. Construct BetterSqlite3Driver with { vector: true }.",
       );
     }
-    const count = buildVectorSearchCount(sqliteDialect, base.source, base);
+    // The page's source holds its own rows only: the count reads as far as any page can (`v.k`)
+    const { sql, params } = base.source;
+    const all = { sql, params: params.with(1, VEC0_MAX_K) };
+    const count = buildVectorSearchCount(sqliteDialect, all, base);
     return this._stmt(() => {
       const data = this._runVectorSearch(base);
       this._log(count.sql, count.params);
