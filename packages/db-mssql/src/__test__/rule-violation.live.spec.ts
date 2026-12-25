@@ -29,6 +29,12 @@ const rows = async () =>
 
 const NEGATIVE = { code: "RULE_VIOLATION", message: "rv:negative" };
 
+/** `rv_catch`: a trigger whose CATCH runs `handler` after a THROW of `rv:caught` (3616). */
+const catching = (handler: string) =>
+  `CREATE OR ALTER TRIGGER rv_catch ON rv_items AFTER INSERT AS BEGIN SET NOCOUNT ON; ` +
+  `BEGIN TRY IF EXISTS (SELECT 1 FROM inserted WHERE qty > 100) THROW 50001, 'rv:caught', 1; END TRY ` +
+  `BEGIN CATCH ${handler} END CATCH END`;
+
 describe.skipIf(!reachable)("[mssql live] RULE_VIOLATION", () => {
   beforeAll(async () => {
     await prepareFixtures();
@@ -187,10 +193,6 @@ describe.skipIf(!reachable)("[mssql live] RULE_VIOLATION", () => {
 
   // 3616: an error in a trigger dooms the transaction; its CATCH raises it again, or swallows it
   it("a trigger's CATCH that raises again (3616): its own text, the transaction ended there", async () => {
-    const catching = (handler: string) =>
-      `CREATE OR ALTER TRIGGER rv_catch ON rv_items AFTER INSERT AS BEGIN SET NOCOUNT ON; ` +
-      `BEGIN TRY IF EXISTS (SELECT 1 FROM inserted WHERE qty > 100) THROW 50001, 'rv:caught', 1; END TRY ` +
-      `BEGIN CATCH ${handler} END CATCH END`;
     await driver.exec(
       catching(`DECLARE @m NVARCHAR(200) = ERROR_MESSAGE(); RAISERROR(@m, 16, 1);`),
     );

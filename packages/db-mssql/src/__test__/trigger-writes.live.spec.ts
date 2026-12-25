@@ -34,7 +34,7 @@ const row = async (id: number) => {
  */
 const countingTrigger = (nocount: boolean) =>
   `CREATE OR ALTER TRIGGER tw_count ON tw_items AFTER INSERT, UPDATE, DELETE AS BEGIN ` +
-  `${nocount ? "SET NOCOUNT ON; " : ""}` +
+  (nocount ? "SET NOCOUNT ON; " : "") +
   `INSERT INTO tw_audit (what) SELECT N'new' FROM inserted UNION ALL SELECT N'old' FROM deleted; ` +
   `INSERT INTO tw_audit (what) VALUES (N'a'), (N'b'); ` +
   `UPDATE tw_audit SET what = what WHERE 1 = 0; END`;

@@ -26,6 +26,12 @@ let codes: any;
 let categories: any;
 let adapter: MssqlAdapter;
 
+/** The codes stored, in order. */
+const storedCodes = async () =>
+  ((await codes.findMany({ filter: {}, controls: { $sort: { code: 1 } } })) as any[]).map(
+    (r) => r.code,
+  );
+
 /** The isolation level of the session a statement outside a transaction runs on. */
 const level = async (): Promise<number> =>
   (await (adapter as any).driver.get(LEVEL_SQL)).iso as number;
@@ -54,12 +60,6 @@ describe.skipIf(!reachable)("[mssql live] transactions", () => {
     await codes.deleteMany({});
     await categories.deleteMany({});
   });
-
-  /** The codes stored, in order. */
-  const storedCodes = async () =>
-    ((await codes.findMany({ filter: {}, controls: { $sort: { code: 1 } } })) as any[]).map(
-      (r) => r.code,
-    );
 
   it("commits several writes together; rolls them all back on a failure", async () => {
     await adapter.withTransaction(async () => {
