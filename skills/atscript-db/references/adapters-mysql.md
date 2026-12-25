@@ -30,7 +30,7 @@ new DbSpace(() => new MysqlAdapter(new Mysql2Driver(poolOrUrlOrOptions, { utcSes
 - `@db.default.now` (`.created`, `.updated`) → `TIMESTAMP`: **whole seconds**, 1970 to 2038-01-19, outside → 400. Milliseconds: `@db.mysql.type 'TIMESTAMP(3)'`; later dates: no default (`DOUBLE`, everything) or `@db.mysql.type 'DATETIME(3)'`.
 - The session must be UTC (`utcSession: true`, also for `asc db sync`), else times set by the server read wrong. Turning it on over existing data changes how old times read: https://db.atscript.dev/adapters/mysql-time#existing-data
 - `@db.mysql.onUpdate 'CURRENT_TIMESTAMP'` when other programs write the table.
-- Calendar buckets in another zone than UTC need the zone tables: `mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -u root -p mysql`, else `BUCKET_TZ_UNAVAILABLE` (501). **MariaDB 11.4: UTC only.**
+- Calendar buckets in another zone than UTC need the zone tables: `mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -u root -p mysql`, else `BUCKET_TZ_UNAVAILABLE` (501). MariaDB: `mariadb-tzinfo-to-sql /usr/share/zoneinfo | mariadb -u root -p mysql`.
 
 ## Annotations (`MysqlPlugin()` from `@atscript/db-mysql/plugin`)
 

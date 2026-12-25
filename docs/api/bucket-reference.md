@@ -86,11 +86,11 @@ The last one is a problem of the server and not of the request: usually the time
 
 All six units work on every database that comes with Atscript DB.
 
-| Database                    | Needs                                                                                                                                             |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| SQLite                      | a driver with `registerFunction`. The driver that `createAdapter()` uses has it; see [other drivers](/adapters/sqlite-drivers)                    |
-| MySQL                       | [time zone tables](/adapters/mysql-time) for every zone but UTC; version 8.0.28 or later (64 bit). Not on [MariaDB 11.4](/adapters/mysql#mariadb) |
-| PostgreSQL, MongoDB, memory | nothing                                                                                                                                           |
+| Database                    | Needs                                                                                                                          |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| SQLite                      | a driver with `registerFunction`. The driver that `createAdapter()` uses has it; see [other drivers](/adapters/sqlite-drivers) |
+| MySQL                       | [time zone tables](/adapters/mysql-time) for every zone but UTC; version 8.0.28 or later (64 bit), or MariaDB                  |
+| PostgreSQL, MongoDB, memory | nothing                                                                                                                        |
 
 Each database has its own list of clock changes; SQLite and the memory adapter use the one of Node.js. When a country changes its rules and only one of them is updated, rows near midnight can fall on different days. Keep the time zone data up to date.
 

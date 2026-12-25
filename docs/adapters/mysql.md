@@ -157,9 +157,7 @@ You can use any name that your server knows. A name it does not know fails the s
 
 You need no setting: the same models and the same code work on both. These things are different on MariaDB:
 
-- **[Calendar groups](/api/calendar-buckets) work in UTC only** on MariaDB 11.4. Its function for time zones ends in the year 2038, so another zone is refused with `BUCKET_TZ_UNAVAILABLE`, also when the time zone tables are loaded.
 - **Transactions**: with the server setting `innodb_snapshot_isolation` on, which is the default of newer versions, a transaction that changes or locks a row which another one has changed in the meantime ends with `SERIALIZATION_FAILURE`. [Try it again](/api/transactions#retrying).
-- **A filter with a date after the year 9999** gives wrong rows on a `TIMESTAMP` field, without an error. MySQL refuses it with `INVALID_QUERY`.
 - **`ONLY_FULL_GROUP_BY`** is off on MariaDB. Leave it off: with it, MariaDB refuses some [groups](/api/aggregation) that are sorted by a computed key.
 - **`JSON` columns** are `LONGTEXT` with a check in the table. Sync knows them, you need not do anything.
 

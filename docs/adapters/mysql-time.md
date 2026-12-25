@@ -107,10 +107,12 @@ For a column with milliseconds you need not write more: with `@db.mysql.type 'TI
 
 ## Groups by day, week or month {#calendar-buckets}
 
-[Calendar groups](/api/calendar-buckets) in another zone than UTC need the time zone tables of the server, and MySQL 8.0.28 or newer. [MariaDB 11.4](./mysql#mariadb) cannot do it. MySQL installs these tables empty. Fill them once, and again when the rules of a zone change:
+[Calendar groups](/api/calendar-buckets) in another zone than UTC need the time zone tables of the server, and MySQL 8.0.28 or newer, or MariaDB. The servers install these tables empty. Fill them once, and again when the rules of a zone change:
 
 ```bash
 mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql -u root -p mysql
+# MariaDB
+mariadb-tzinfo-to-sql /usr/share/zoneinfo | mariadb -u root -p mysql
 ```
 
 A hosted server often has its own way, see its documentation. Without the tables the query fails with `BUCKET_TZ_UNAVAILABLE`, a `501`:
