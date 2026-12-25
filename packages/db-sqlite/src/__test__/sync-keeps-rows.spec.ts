@@ -89,3 +89,29 @@ it("a JSON column that holds no number for a number column fails the table and s
     { id: 2, addr: { city: "Oslo", zip: 2 } },
   ]);
 });
+
+// WHY: the copied rows had no value for the new column: `NOT NULL constraint failed`.
+it("a rebuild fills the fields that the same sync adds", async () => {
+  await sync(["SkCustomers"]);
+  await (space().getTable(fx.SkCustomers) as any).insertMany([
+    { id: 1, name: "Ann", zip: "1000", note: "n" },
+    { id: 2, name: "Bob", zip: "2000" },
+  ]);
+  const { status, entries } = await sync(["SkCustomersGrown"]);
+  expect([status, entries[0].errors, entries[0].recreated]).toEqual(["synced", [], true]);
+  expect(entries[0].columnsAdded).toEqual(
+    expect.arrayContaining(["extra", "count", "tags", "token", "since", "state", "hint"]),
+  );
+  const grown = await (space().getTable(fx.SkCustomersGrown) as any).findMany({});
+  const added = { extra: "", count: 0, tags: [], state: "new" };
+  expect(grown).toEqual([
+    expect.objectContaining({ id: 1, name: "Ann", zip: "1000", note: "n", ...added }),
+    expect.objectContaining({ id: 2, name: "Bob", zip: "2000", note: "", ...added }),
+  ]);
+  expect(grown[0].token).toMatch(/^[0-9a-f-]{36}$/);
+  expect(grown[1].token).not.toBe(grown[0].token);
+  expect(Math.abs(Date.now() - grown[0].since)).toBeLessThan(60_000);
+
+  const plan = await new SchemaSync(space()).plan([fx.SkCustomersGrown], { force: true });
+  expect([plan.entries[0].status, plan.entries[0].defaultChanges]).toEqual(["in-sync", []]);
+});

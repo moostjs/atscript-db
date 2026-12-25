@@ -66,3 +66,33 @@ export interface SkPlaces {
 
     addr: { city: string, zip: number }
 }
+
+// `note` becomes required, which rebuilds the table, and fields are added in the same sync
+@db.table 'sk_customers'
+export interface SkCustomersGrown {
+    @meta.id
+    id: number
+
+    name: string
+
+    zip: string
+
+    note: string
+
+    extra: string
+
+    count: number
+
+    tags: string[]
+
+    @db.default.uuid
+    token: string
+
+    @db.default.now
+    since: number.timestamp
+
+    @db.default 'new'
+    state: string
+
+    hint?: string
+}
