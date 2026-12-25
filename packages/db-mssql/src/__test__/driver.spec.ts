@@ -266,16 +266,31 @@ describe("MssqlDriver: statements", () => {
     ]);
   });
 
-  it("run sums the row counts and returns the first result set; BIGINT values normalised", async () => {
+  it("run returns the first result set, BIGINT values normalised, and the last row count", async () => {
     const recordset = Object.defineProperty([["7"], ["9007199254740993"]], "columns", {
       value: [{ name: "id", type: { declaration: "bigint" } }],
     });
-    const pool = poolDouble({ respond: () => ({ recordset, rowsAffected: [2, 0] }) });
+    const pool = poolDouble({ respond: () => ({ recordset, rowsAffected: [2, 2] }) });
     const driver = new MssqlDriver(pool);
     expect(await driver.run("INSERT …", [])).toEqual({
       affectedRows: 2,
       rows: [{ id: 7 }, { id: "9007199254740993" }],
     });
+  });
+
+  // a trigger without SET NOCOUNT ON (nested ones too) reports its counts before its statement's
+  it.each([
+    [[2, 0], 0],
+    [[2, 1], 1],
+    [[3, 0, 2, 3], 3],
+    [[], 0],
+  ])("the row counts %j are %i rows written", async (rowsAffected, rows) => {
+    const pool = poolDouble({ respond: () => ({ recordset: [], rowsAffected }) });
+    const driver = new MssqlDriver(pool);
+    expect((await driver.run("UPDATE …", [])).affectedRows).toBe(rows);
+    const tx = await driver.begin();
+    expect((await tx.run("UPDATE …", [])).affectedRows).toBe(rows);
+    await tx.commit();
   });
 
   it("every request reads its rows as value arrays; a repeated column name has one value", async () => {

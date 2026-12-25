@@ -5,9 +5,14 @@ import type { TDbIsolationLevel, TGenericLogger } from "@atscript/db";
  * DELETE).
  */
 export interface TMssqlRunResult {
-  /** Rows the statement wrote: the sum of its row counts (a `SET` adds none). */
+  /**
+   * Rows the statement wrote: the row count of the last statement of the
+   * batch that has one (a `SET` or `DECLARE` has none). The statements a
+   * trigger runs without `SET NOCOUNT ON`, nested triggers too, report
+   * their counts before the statement that fired them, so they never count.
+   */
   affectedRows: number;
-  /** The first result set (the rows of an `OUTPUT` clause), `[]` when none. */
+  /** The first result set (the rows of an `OUTPUT` clause, or of its table variable), `[]` when none. */
   rows: Record<string, unknown>[];
 }
 

@@ -62,7 +62,9 @@ async function loadMssql(): Promise<TMssqlModule> {
  * never a raw batch: a `SET` in a batch would stay on the pooled session).
  * With `params` its `?` placeholders are numbered and bound with their
  * types; without, it runs as written (DDL). The rows are read in array
- * row mode and made objects by {@link rowObjects}.
+ * row mode and made objects by {@link rowObjects}. `affectedRows` is the
+ * last row count: a trigger's statements (nested ones too) report theirs
+ * before the statement that fired them, unless it says `SET NOCOUNT ON`.
  */
 async function execute(
   request: TMssqlRequest,
@@ -82,8 +84,7 @@ async function execute(
   } catch (error) {
     throw toDriverError(error);
   }
-  let affectedRows = 0;
-  for (const n of result.rowsAffected ?? []) affectedRows += n;
+  const affectedRows = result.rowsAffected?.at(-1) ?? 0;
   return { affectedRows, rows: result.recordset ? rowObjects(result.recordset) : [] };
 }
 
