@@ -218,3 +218,68 @@ describe("exact results (aggregateResult)", () => {
     );
   });
 });
+
+describe("extra columns of the outermost level (extraColumns)", () => {
+  const text = 'CONVERT(VARCHAR(48), "amount") AS "__as_d0"';
+
+  it("appends them after the computed entries; ORDER BY keeps the bare key", () => {
+    const r = buildAggregateSelect(
+      tsql,
+      "orders",
+      where,
+      {
+        $groupBy: ["amount"],
+        $select: select(["amount", { $fn: "count", $field: "*", $as: "n" }]),
+        $sort: { amount: -1 },
+        $limit: 10,
+      } as DbControls,
+      undefined,
+      text,
+    );
+    expect(r.sql).toBe(
+      'SELECT "amount", COUNT(*) AS "n", CONVERT(VARCHAR(48), "amount") AS "__as_d0" ' +
+        'FROM "orders" WHERE "region" = ? GROUP BY "amount" ORDER BY "amount" DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY',
+    );
+    expect(r.params).toEqual(["eu", 0, 10]);
+  });
+
+  it("a two-level aggregate carries them on its outer level only", () => {
+    const inner: DbControls = {
+      $groupBy: ["qty", "amount"],
+      $select: select(["qty", "amount", { $fn: "count", $field: "*", $as: "n" }]),
+    } as DbControls;
+    const r = buildAggregateSelect(
+      tsql,
+      "orders",
+      where,
+      {
+        $from: inner,
+        $groupBy: ["amount"],
+        $select: select(["amount", { $fn: "max", $field: "n", $as: "top" }]),
+      } as DbControls,
+      undefined,
+      text,
+    );
+    expect(r.sql).toBe(
+      'SELECT "amount", MAX("n") AS "top", CONVERT(VARCHAR(48), "amount") AS "__as_d0" ' +
+        'FROM (SELECT "qty", "amount", COUNT(*) AS "n" FROM "orders" WHERE "region" = ? GROUP BY "qty", "amount") AS "__as_inner" ' +
+        'WHERE 1=1 GROUP BY "amount"',
+    );
+  });
+
+  it("without them, or in the group count, nothing changes", () => {
+    const controls = {
+      $groupBy: ["amount"],
+      $select: select(["amount", { $fn: "count", $field: "*", $as: "n" }]),
+    } as DbControls;
+    expect(buildAggregateSelect(tsql, "orders", where, controls).sql).toBe(
+      buildAggregateSelect(tsql, "orders", where, controls, undefined, "").sql,
+    );
+    expect(buildAggregateSelect(tsql, "orders", where, controls).sql).toBe(
+      'SELECT "amount", COUNT(*) AS "n" FROM "orders" WHERE "region" = ? GROUP BY "amount"',
+    );
+    expect(buildAggregateCount(tsql, "orders", where, { ...controls, $count: true }).sql).toBe(
+      'SELECT COUNT(*) AS "count" FROM (SELECT 1 AS "_g" FROM "orders" WHERE "region" = ? GROUP BY "amount") AS "_groups"',
+    );
+  });
+});

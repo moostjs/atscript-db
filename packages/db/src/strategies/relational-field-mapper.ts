@@ -276,7 +276,9 @@ export class RelationalFieldMapper extends FieldMappingStrategy {
             expanded.push((meta.leafByLogical.get(key as string)?.physicalName ?? key) as string);
           }
         }
-        translatedRaw = expanded;
+        // Each column once: a field and its parent object name it twice (some
+        // drivers return a repeated column as an array of its values)
+        translatedRaw = [...new Set(expanded)];
       } else {
         const translated: Record<string, number> = {};
         const selectObj = controls.$select as Record<string, number>;

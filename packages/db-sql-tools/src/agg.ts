@@ -564,6 +564,11 @@ function outerLevel(
  * `filterOptions` are the options the caller compiled `where` with (the
  * table's `placeholder`): the conditional aggregates' conditions and
  * `$having` compile with them too, at every level.
+ *
+ * `extraColumns` are parameter-free SELECT-list items appended verbatim
+ * after the computed entries of the OUTERMOST level only (an inner level
+ * never carries them) — e.g. the exact-text reads of group keys
+ * (`CONVERT(VARCHAR(48), "price") AS "__as_d0"` on SQL Server).
  */
 export function buildAggregateSelect(
   dialect: SqlDialect,
@@ -571,10 +576,11 @@ export function buildAggregateSelect(
   where: TSqlFragment,
   controls: DbControls,
   filterOptions?: TFilterVisitorOptions,
+  extraColumns?: string,
 ): TSqlFragment {
   return finalizeParams(
     dialect,
-    aggregateSelectRaw(dialect, table, where, controls, filterOptions),
+    aggregateSelectRaw(dialect, table, where, controls, filterOptions, true, extraColumns),
   );
 }
 
@@ -602,7 +608,8 @@ function resultSources(
  * {@link buildAggregateSelect} with positional `?` placeholders (not yet
  * numbered). `outermost`: whether this level's rows are the result — only
  * then {@link SqlDialect.aggregateResult} wraps its outputs (an inner level's
- * values stay numbers for the level reading them).
+ * values stay numbers for the level reading them) and `extraColumns` are
+ * appended.
  */
 function aggregateSelectRaw(
   dialect: SqlDialect,
@@ -611,6 +618,7 @@ function aggregateSelectRaw(
   controls: DbControls,
   filterOptions?: TFilterVisitorOptions,
   outermost = true,
+  extraColumns?: string,
 ): TSqlFragment {
   if (controls.$from) {
     return aggregateSelectRaw(
@@ -618,6 +626,7 @@ function aggregateSelectRaw(
       ...outerLevel(dialect, table, where, controls, filterOptions),
       filterOptions,
       outermost,
+      extraColumns,
     );
   }
   const select = controls.$select;
@@ -665,6 +674,7 @@ function aggregateSelectRaw(
       { path: "$select", message: "An aggregate selects at least one field or function" },
     ]);
   }
+  if (outermost && extraColumns) selectParts.push(extraColumns);
   const cols = selectParts.join(", ");
 
   const source = aggSource(dialect, table, where, controls, true, conditions, filterOptions);

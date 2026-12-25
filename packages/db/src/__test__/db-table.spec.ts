@@ -942,6 +942,21 @@ describe("AtscriptDbTable — embedded objects", () => {
       expect(select).not.toContain("contact");
     });
 
+    it("names each column once when a $select array names a leaf and its parent", async () => {
+      await table.findMany({
+        filter: {},
+        controls: { $select: ["contact.phone", "contact", "name"] as any },
+      } as any);
+
+      const call = adapter.calls.find((c) => c.method === "findMany")!;
+      const query = call.args[0] as any;
+      expect(query.controls?.$select?.asArray).toEqual([
+        "contact__phone",
+        "contact__email",
+        "name",
+      ]);
+    });
+
     it("should expand deep nested parent in $select array to all leaf columns", async () => {
       await table.findMany({
         filter: {},

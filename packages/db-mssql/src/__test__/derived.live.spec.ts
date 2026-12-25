@@ -1,0 +1,157 @@
+import { describe, it, expect, beforeAll, afterAll, vi } from "vite-plus/test";
+import type { DbSpace } from "@atscript/db";
+import { SchemaSync } from "@atscript/db/sync";
+
+import type { MssqlDriver } from "../driver/mssql-driver";
+import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
+import { expectInSync, expectSynced, prepareFixtures } from "./test-utils";
+
+vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
+
+// `@db.column.derived` fields are persisted computed columns over a JSON leaf
+// (`TRY_CAST(JSON_VALUE(…) AS <type>) PERSISTED`): created with the table,
+// added to a populated one, rebuilt on a path or type change, renamed, turned
+// into a stored column and back, dropped; the JSON column they read renamed.
+// A unique derived field that may be empty allows one empty value (rule 20).
+
+const DB = "atscript_p2_derived";
+
+const reachable = await mssqlReachable();
+
+let fx: Record<string, any>;
+let src: Record<string, any>;
+let driver: MssqlDriver;
+let space: DbSpace;
+
+const table = (type: unknown): any => space.getTable(type as any);
+
+/** Syncs `types`, expecting success, then a forced plan with nothing to do. */
+async function syncTo(types: unknown[]): Promise<void> {
+  expectSynced(await new SchemaSync(space).run(types as any[], { force: true }));
+  await expectInSync(space, types);
+}
+
+/** Whether `column` of `tableName` is a computed column (`undefined`: no such column). */
+async function computed(tableName: string, column: string): Promise<boolean | undefined> {
+  const row = await driver.get<{ c: boolean }>(
+    `SELECT is_computed AS "c" FROM sys.columns WHERE object_id = OBJECT_ID(?) AND name = ?`,
+    [tableName, column],
+  );
+  return row?.c;
+}
+
+describe.skipIf(!reachable)("[mssql live] derived columns", () => {
+  beforeAll(async () => {
+    await prepareFixtures();
+    fx = await import("./fixtures/derived.as");
+    src = await import("./fixtures/derived-source.as");
+    ({ driver, space } = await openMssqlSpace(DB));
+  });
+
+  afterAll(async () => {
+    await space?.close();
+    await dropMssqlDatabase(DB);
+  });
+
+  it("creates the computed columns with the table; reads and filters them", async () => {
+    await syncTo([fx.DvOrder]);
+    const orders = table(fx.DvOrder);
+    await orders.insertOne({
+      id: 1,
+      status: "new",
+      payload: { customer: { id: "c1", vip: true, tier: "Gold" }, total: 12.5 },
+      meta: { region: "eu" },
+    });
+    await orders.insertOne({
+      id: 2,
+      status: "new",
+      payload: { customer: { id: "c2", vip: false }, total: 3 },
+    });
+    expect(await orders.findOne({ filter: { id: 1 }, controls: {} })).toMatchObject({
+      customerId: "c1",
+      vip: true,
+      amount: 12.5,
+      region: "eu",
+      tier: "Gold",
+    });
+    const two = await orders.findOne({ filter: { id: 2 }, controls: {} });
+    expect(two).toMatchObject({ customerId: "c2", vip: false, amount: 3 });
+    expect(two.region ?? null).toBeNull();
+    // the nocase collation of `tier`
+    expect(
+      (await orders.findMany({ filter: { tier: "gold" }, controls: {} })).map((r: any) => r.id),
+    ).toEqual([1]);
+    expect(await computed("dv_orders", "region_code")).toBe(true);
+  });
+
+  it("rule 20: a unique derived field that may be empty allows one empty value", async () => {
+    const filter = await driver.get<{ f: string | null }>(
+      `SELECT filter_definition AS "f" FROM sys.indexes WHERE object_id = OBJECT_ID(N'dv_orders') AND is_unique = 1 AND is_primary_key = 0`,
+    );
+    expect(filter?.f).toBeNull();
+    await expect(
+      table(fx.DvOrder).insertOne({
+        id: 3,
+        status: "new",
+        payload: { customer: { id: "c3", vip: false }, total: 1 },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      table(fx.DvOrder).insertOne({
+        id: 4,
+        status: "new",
+        payload: { customer: { id: "c4", vip: false }, total: 1 },
+        meta: { region: "eu" },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("adds, rebuilds, renames, swaps the kind of and drops a derived column on a populated table", async () => {
+    await syncTo([fx.DvSyncV0]);
+    const rows = [
+      { id: 1, payload: { customer: { id: "a", n: 1 }, code: "x1" } },
+      { id: 2, payload: { customer: { id: "b", n: 2.5 } } },
+    ];
+    await table(fx.DvSyncV0).insertMany(rows);
+    const read = async (type: unknown, field: string) =>
+      (await table(type).findMany({ filter: {}, controls: { $sort: { id: 1 } } })).map(
+        (r: any) => r[field] ?? null,
+      );
+
+    // added to a populated table
+    await syncTo([fx.DvSyncV1]);
+    expect(await read(fx.DvSyncV1, "customerId")).toEqual(["a", "b"]);
+    // the source path changes
+    await syncTo([fx.DvSyncV2]);
+    expect(await read(fx.DvSyncV2, "customerId")).toEqual(["x1", null]);
+    // the leaf type changes (string → number)
+    await syncTo([fx.DvSyncV3]);
+    expect(await read(fx.DvSyncV3, "customerId")).toEqual([1, 2.5]);
+    // renamed (a computed column cannot be: dropped and added under the new name)
+    await syncTo([fx.DvSyncV1]);
+    await syncTo([fx.DvSyncV4]);
+    expect(await read(fx.DvSyncV4, "custId")).toEqual(["a", "b"]);
+    expect(await computed("dv_sync", "customerId")).toBeUndefined();
+    // derived → stored, and back
+    await syncTo([fx.DvSyncK]);
+    expect(await computed("dv_sync", "customerId")).toBe(false);
+    await syncTo([fx.DvSyncV1]);
+    expect(await computed("dv_sync", "customerId")).toBe(true);
+    expect(await read(fx.DvSyncV1, "customerId")).toEqual(["a", "b"]);
+    // dropped
+    await syncTo([fx.DvSyncV0]);
+    expect(await computed("dv_sync", "customerId")).toBeUndefined();
+    expect((await table(fx.DvSyncV0).findMany({ filter: {}, controls: {} })).length).toBe(2);
+  });
+
+  it("renames the JSON column a derived column reads", async () => {
+    await syncTo([src.DvSrcV1]);
+    await table(src.DvSrcV1).insertOne({ id: 1, payload: { customer: { id: "k" } } });
+    await syncTo([src.DvSrcV2]);
+    expect(await table(src.DvSrcV2).findOne({ filter: { id: 1 }, controls: {} })).toMatchObject({
+      body: { customer: { id: "k" } },
+      cid: "k",
+    });
+    expect(await computed("dv_src", "payload")).toBeUndefined();
+  });
+});

@@ -1,0 +1,1113 @@
+import {
+  ALL_AGGREGATE_FNS,
+  ALL_BUCKET_UNITS,
+  ALL_ISOLATION_LEVELS,
+  ALL_VIEW_CAPABILITIES,
+  BaseDbAdapter,
+  NoopLogger,
+  fkColumns,
+} from "@atscript/db";
+import type {
+  AggregateFn,
+  AtscriptDbView,
+  BucketUnit,
+  DbQuery,
+  DbSpace,
+  FilterExpr,
+  TColumnDiff,
+  TDbDefaultFn,
+  TDbDeleteManyOptions,
+  TDbDeleteResult,
+  TDbFieldMeta,
+  TDbIndex,
+  TDbInsertManyResult,
+  TDbInsertResult,
+  TDbIsolationLevel,
+  TDbObjectKind,
+  TDbReplaceOptions,
+  TDbUpdateOptions,
+  TDbUpdateResult,
+  TEnsureTableOptions,
+  TExistingColumn,
+  TFieldOps,
+  TForeignKeyChange,
+  TIndexChange,
+  TJsonCopyTarget,
+  TPrimaryKeyChange,
+  TReferencingForeignKey,
+  TSyncColumnResult,
+  TTransactionOptions,
+  TValueFormatterPair,
+  TViewCapability,
+} from "@atscript/db";
+import {
+  InsertSqlCache,
+  buildAggregateCount,
+  buildAggregateSelect,
+  buildDelete,
+  buildJsonColumnCopy,
+  buildPartitionedSelect,
+  buildSelect,
+  buildUpdate,
+  fillReplacePayload,
+  isExactKeyFilter,
+  mapQueryErrors,
+  replaceColumnsFor,
+  stripPartitionRowNumber,
+} from "@atscript/db-sql-tools";
+import type { TFilterVisitorOptions, TSqlFragment, TSqlWriteLimit } from "@atscript/db-sql-tools";
+
+import { exactAliases, exactGroupKeys } from "./aggregates";
+import { boundedWrite, writeBound } from "./bounded-write";
+import { ensureBucketZones } from "./calendar/bucket";
+import {
+  TABLE_EXISTS_SQL,
+  LIST_INDEXES_SQL,
+  buildCreateTable,
+  createIndexSql,
+  createSchemaSql,
+  dropIndexSql,
+  fkName,
+  groupIndexRows,
+  indexFilterDefinition,
+  indexPart,
+  isIncrement,
+  unreferenceable,
+} from "./ddl";
+import { decimalReads, restoreDecimals, textReads } from "./decimal-read";
+import { mssqlDialect, qi, quoteTableName } from "./dialect";
+import { mapWriteError, mssqlContention } from "./errors";
+import { buildWhere, decimalOperandPlaceholder, plainDecimal } from "./filter-builder";
+import { defaultFill, planInsertMany, planInsertOne, sortByIdentity, without } from "./insert";
+import type { TMssqlInsertStatement, TMssqlInsertTarget } from "./insert";
+import { geoPointFormatter } from "./point-value";
+import { assertReadLock } from "./read-lock";
+import * as columns from "./sync/columns";
+import { run } from "./sync/context";
+import type { TMssqlSyncContext } from "./sync/context";
+import * as foreignKeys from "./sync/foreign-keys";
+import { fitKeyLengths, widenKeyLengths } from "./sync/key-length";
+import * as objects from "./sync/objects";
+import { rebuildPrimaryKey } from "./sync/primary-key";
+import { recreateTable } from "./sync/recreate";
+import {
+  columnCollation as declaredCollation,
+  isTextType,
+  mssqlCollation,
+  mssqlTypeFromField,
+} from "./type-mapper";
+import type {
+  TMssqlAdapterOptions,
+  TMssqlDriver,
+  TMssqlExecutor,
+  TMssqlTransaction,
+} from "./types";
+import {
+  VIEW_DEFINITION_SQL,
+  exactColumns,
+  exactViewColumns,
+  renderView,
+  sameViewDefinition,
+  viewCreateError,
+} from "./views";
+
+/** A table's exact columns (physical name → SQL type) and the filter options that cast their comparands. */
+interface TExactColumns {
+  columns: Map<string, string>;
+  where?: TFilterVisitorOptions;
+}
+
+/** The bound of a one-row write that is no exact primary key: the first match. */
+const FIRST_MATCH: TSqlWriteLimit = { count: 1 };
+
+/** Drivers whose session settings were checked ({@link MssqlAdapter.prepareTypeMapper}). */
+const sessionChecked = new WeakSet<object>();
+
+/** Rethrows `error` as the retryable `DbError` of its contention number, else as is. */
+function contention(error: unknown): never {
+  throw mssqlContention(error);
+}
+
+/** `exec` whose statements reject with the retryable `DbError` on contention (any statement can be the deadlock victim). */
+function contentionExec(exec: TMssqlExecutor): TMssqlExecutor {
+  return {
+    run: (sql, params) => exec.run(sql, params).catch(contention),
+    all: <T>(sql: string, params?: unknown[]) => exec.all<T>(sql, params).catch(contention),
+    get: <T>(sql: string, params?: unknown[]) => exec.get<T>(sql, params).catch(contention),
+    exec: (sql) => exec.exec(sql).catch(contention),
+  };
+}
+
+/** A number, bigint or boolean bound to a text column as its text (see {@link MssqlAdapter.formatValue}). */
+function textValue(value: unknown): unknown {
+  return typeof value === "number" || typeof value === "bigint" || typeof value === "boolean"
+    ? String(value)
+    : value;
+}
+
+/**
+ * Microsoft SQL Server adapter (SQL Server 2022 and later, Azure SQL
+ * Database) for `@atscript/db`, over a {@link TMssqlDriver} (`MssqlDriver`).
+ *
+ * ```typescript
+ * import { DbSpace } from '@atscript/db'
+ * import { MssqlAdapter, MssqlDriver } from '@atscript/db-mssql'
+ *
+ * const driver = new MssqlDriver('mssql://app:secret@localhost:1433/shop')
+ * const db = new DbSpace(() => new MssqlAdapter(driver), { onClose: () => driver.close() })
+ * ```
+ *
+ * Constructing it never connects. Text compares the way the database's
+ * collation says (case-insensitive on a stock server). The primary key's
+ * `@db.default.increment` part is an IDENTITY column, which moves past
+ * explicit ids; no other increment field is supported. Foreign keys are
+ * created `NO ACTION`: Atscript DB runs cascades and set-null itself.
+ * `decimal` columns are read and compared exactly.
+ */
+export class MssqlAdapter extends BaseDbAdapter {
+  private static readonly NATIVE_DEFAULT_FNS: ReadonlySet<TDbDefaultFn> = new Set([
+    "now",
+    "increment",
+  ]);
+
+  /**
+   * The space: {@link typeMapper} asks it which fields a foreign key
+   * references; a view, which fields its aggregates read.
+   */
+  private _space?: DbSpace;
+
+  // ── Per-table state (set with the metadata, onAfterFlatten) ─────────────
+  /** The primary key's increment part: the IDENTITY column. */
+  private _identity?: { column: string; start: number };
+  /** Physical primary-key columns. */
+  private _pkCols: string[] = [];
+  /** {@link _exact}, reset with the metadata. */
+  private _exactMemo?: TExactColumns;
+
+  // ── Memos ───────────────────────────────────────────────────────────────
+  private _poolExec?: TMssqlExecutor;
+  private readonly _txExecs = new WeakMap<TMssqlTransaction, TMssqlExecutor>();
+  private _indexMembersMemo?: { src: Map<string, TDbIndex>; names: Set<string> };
+  private _replaceColumnsMemo?: ReturnType<typeof replaceColumnsFor>;
+  private _insertTargetMemo?: TMssqlInsertTarget;
+  private _fkByNameMemo?: Map<string, string[]>;
+
+  constructor(
+    protected readonly driver: TMssqlDriver,
+    _options?: TMssqlAdapterOptions,
+  ) {
+    super();
+  }
+
+  // ── Transactions ────────────────────────────────────────────────────────
+
+  /** Every adapter over this driver shares one transaction. */
+  protected override _transactionOwner(): unknown {
+    return this.driver;
+  }
+
+  /** Begins at READ COMMITTED; a stricter level is applied per statement (see `TMssqlTransaction`). */
+  protected override async _beginTransaction(
+    opts?: TTransactionOptions,
+  ): Promise<TMssqlTransaction> {
+    this._log(`BEGIN TRANSACTION (${opts?.isolation ?? "read committed"})`);
+    return this.driver.begin(opts?.isolation);
+  }
+
+  protected override async _commitTransaction(state: unknown): Promise<void> {
+    this._log("COMMIT");
+    await (state as TMssqlTransaction).commit().catch(contention);
+  }
+
+  /** Does nothing when the server has already ended the transaction (a deadlock victim). */
+  protected override async _rollbackTransaction(state: unknown): Promise<void> {
+    this._log("ROLLBACK");
+    await (state as TMssqlTransaction).rollback();
+  }
+
+  /** The open transaction of this driver. */
+  private _transaction(): TMssqlTransaction | undefined {
+    return this._getTransactionState() as TMssqlTransaction | undefined;
+  }
+
+  /** The open transaction of this driver, else the driver; contention mapped. */
+  private _exec(): TMssqlExecutor {
+    const tx = this._transaction();
+    if (!tx) return (this._poolExec ??= contentionExec(this.driver));
+    let exec = this._txExecs.get(tx);
+    if (!exec) this._txExecs.set(tx, (exec = contentionExec(tx)));
+    return exec;
+  }
+
+  /** Runs a data statement, rethrowing a driver error as the `DbError` it means (`mapWriteError`). */
+  private async _mapped<R>(fn: () => Promise<R>): Promise<R> {
+    try {
+      return await fn();
+    } catch (error) {
+      return mapWriteError(error, { fkByName: this._fkByName() });
+    }
+  }
+
+  // ── Capabilities ────────────────────────────────────────────────────────
+
+  override isolationLevels(): ReadonlySet<TDbIsolationLevel> {
+    return ALL_ISOLATION_LEVELS;
+  }
+
+  /**
+   * Locking reads: a table hint (`readLockHint`) — `WITH (XLOCK, ROWLOCK)`,
+   * share `WITH (REPEATABLEREAD, ROWLOCK)`, `NOWAIT` / `READPAST` added. A
+   * locking read is a current read, under READ_COMMITTED_SNAPSHOT too.
+   * `skipLocked` is refused in a SERIALIZABLE transaction.
+   */
+  override supportsReadLocks(): boolean {
+    return true;
+  }
+
+  /** `WITH "_w" AS (SELECT TOP (n) … ORDER BY …) UPDATE / DELETE "_w"`. */
+  override supportsWriteLimit(): boolean {
+    return true;
+  }
+
+  /** A concurrent writer of the same rows waits, then takes the next matches. */
+  override writeLimitIsAtomic(): boolean {
+    return true;
+  }
+
+  /**
+   * SQL Server enforces the foreign keys, but they are created `NO ACTION`:
+   * it refuses many cascades (every self-reference, every table reachable by
+   * two paths), so Atscript DB runs cascades and set-null itself.
+   */
+  override supportsNativeForeignKeys(): boolean {
+    return false;
+  }
+
+  /** `$some` / `$none` as correlated `[NOT] EXISTS`, in reads and writes alike. */
+  override supportsRelationFilters(_mode: "read" | "write"): boolean {
+    return true;
+  }
+
+  /** `$nulls`: a leading `CASE WHEN … IS NULL THEN 1 ELSE 0 END` key (NULL sorts lowest). */
+  override supportsNullsPlacement(): boolean {
+    return true;
+  }
+
+  override supportsReplaceKeep(): boolean {
+    return true;
+  }
+
+  override supportsNativeValueDefaults(): boolean {
+    return true;
+  }
+
+  /** `now` and `increment` (an IDENTITY); uuids are generated client-side. */
+  override nativeDefaultFns(): ReadonlySet<TDbDefaultFn> {
+    return MssqlAdapter.NATIVE_DEFAULT_FNS;
+  }
+
+  /**
+   * Computed view columns (every operand a `FLOAT`, `/` through `NULLIF`) and
+   * first-row joins (a correlated `… OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY`).
+   * Managed views are plain views, read by name; a materialized one is a
+   * plain, always-live view.
+   */
+  override viewCapabilities(): ReadonlySet<TViewCapability> {
+    return ALL_VIEW_CAPABILITIES;
+  }
+
+  // ── Metadata hooks ──────────────────────────────────────────────────────
+
+  /**
+   * Keeps the space: {@link typeMapper} asks it which fields a foreign key
+   * references; a view, which fields its aggregates read.
+   */
+  override registerSpace(space: DbSpace): void {
+    this._space = space;
+  }
+
+  override onAfterFlatten(): void {
+    const fields = this._table.fieldDescriptors;
+    this._pkCols = this._table.primaryKeys.map((key) => this._table.physicalPath(key));
+    const key = fields.find((f) => f.isPrimaryKey && isIncrement(f));
+    this._identity = key && {
+      column: key.physicalName,
+      start: (key.defaultValue as { start?: number }).start ?? 1,
+    };
+    this._exactMemo = undefined;
+  }
+
+  /**
+   * The exact columns (read as text, compared through a DECIMAL cast):
+   * physical name → SQL type — a table's `decimal` columns
+   * (`exactColumns`), a view's `decimal` and `long` columns that hold an
+   * exact value (`exactViewColumns`) — and the options of {@link _where}
+   * that cast their comparands. Built on first use: a view asks the space
+   * for its aggregates' sources.
+   */
+  private get _exact(): TExactColumns {
+    if (!this._exactMemo) {
+      const columns = this._table.isView
+        ? exactViewColumns(this._table as AtscriptDbView, this._space, this.logger)
+        : exactColumns(this._table.fieldDescriptors);
+      const where =
+        columns.size > 0 ? { placeholder: decimalOperandPlaceholder(columns) } : undefined;
+      this._exactMemo = { columns, where };
+    }
+    return this._exactMemo;
+  }
+
+  /**
+   * The SQL Server column type of `field` (see `mssqlTypeFromField`): an
+   * encrypted field is `NVARCHAR(MAX)`; a text field that is an index member
+   * or a foreign-key target is keyed (`NVARCHAR(255)` without a length),
+   * since `NVARCHAR(MAX)` cannot be an index key.
+   */
+  typeMapper(field: TDbFieldMeta): string {
+    if (field.encrypted) return "NVARCHAR(MAX)";
+    return mssqlTypeFromField(field, !field.fkTargetField && this._isKeyed(field));
+  }
+
+  /** A member of a plain or unique index, or a field a foreign key references. */
+  private _isKeyed(field: TDbFieldMeta): boolean {
+    if (!this._table) return false;
+    return this._indexMembers().has(field.physicalName) || this._isForeignKeyTarget(field);
+  }
+
+  /**
+   * The physical columns a unique index never filters on, so the index
+   * allows one empty value there: the derived columns (a filtered index
+   * cannot name a computed column, rule 20).
+   */
+  private _unfilteredMembers(): ReadonlySet<string> {
+    return new Set(
+      this._table.fieldDescriptors.filter((f) => f.derived).map((f) => f.physicalName),
+    );
+  }
+
+  /** Whether a foreign key (of any table in the space) references `field`. */
+  private _isForeignKeyTarget(field: TDbFieldMeta): boolean {
+    return (
+      this._space?.getReferencedFields(this._table.tableName, this._table.schema).has(field.path) ??
+      false
+    );
+  }
+
+  /** Physical columns of the table's plain and unique indexes (a fulltext member stays `MAX`). */
+  private _indexMembers(): ReadonlySet<string> {
+    const src = this._table.indexes;
+    if (this._indexMembersMemo?.src !== src) {
+      const names = new Set<string>();
+      for (const index of src.values()) {
+        if (index.type !== "plain" && index.type !== "unique") continue;
+        for (const f of index.fields) names.add(f.name);
+      }
+      this._indexMembersMemo = { src, names };
+    }
+    return this._indexMembersMemo.names;
+  }
+
+  /**
+   * - a `db.geoPoint`: WKT text in, `[lng, lat]` out (`geoPointFormatter`);
+   * - a `decimal`: a comparand in exponent notation is written out in plain
+   *   digits (`plainDecimal`); it is read through a text cast;
+   * - a text column that holds other values too (a union of primitives, a
+   *   `@db.mssql.type` text override): a number, bigint or boolean is written
+   *   and compared as its text (`"3.14159265358979"`, `"true"`). The server's
+   *   own conversion would keep 6 significant digits of a float, and a
+   *   number next to text in one multi-row insert fails;
+   * - nothing else: a `long` binds as text and converts exactly, a BIT reads
+   *   as a boolean.
+   */
+  override formatValue(
+    field: TDbFieldMeta,
+  ): TValueFormatterPair | ((value: unknown) => unknown) | undefined {
+    if (field.encrypted) return undefined;
+    if (field.isGeoPoint) return geoPointFormatter;
+    if (field.storage === "json" || field.designType === "string") return undefined;
+    if (field.designType === "decimal") return plainDecimal;
+    return isTextType(mssqlTypeFromField(field)) ? textValue : undefined;
+  }
+
+  /** Warns, once per driver and only with a logger, about session settings the adapter does not expect. */
+  async prepareTypeMapper(): Promise<void> {
+    await this._warnSessionSettings();
+  }
+
+  private async _warnSessionSettings(): Promise<void> {
+    if (this.logger === NoopLogger || sessionChecked.has(this.driver)) return;
+    sessionChecked.add(this.driver);
+    const info = await this.driver.serverInfo().catch(() => undefined);
+    if (!info) {
+      // the statements that follow report the connection failure
+      sessionChecked.delete(this.driver);
+      return;
+    }
+    if (!info.readCommittedSnapshot) {
+      this.logger.warn(
+        "[atscript/db-mssql] READ_COMMITTED_SNAPSHOT is OFF: SQL Server's READ COMMITTED then takes shared locks, so readers and writers block each other and can deadlock. Recommended: ALTER DATABASE <db> SET READ_COMMITTED_SNAPSHOT ON (the Azure SQL default).",
+      );
+    }
+    if (info.xactAbort) {
+      this.logger.warn(
+        "[atscript/db-mssql] sessions run with XACT_ABORT ON: any failed statement then ends its whole transaction. The adapter expects it OFF.",
+      );
+    }
+    const off = (
+      [
+        ["ANSI_WARNINGS", info.ansiWarnings],
+        ["ARITHABORT", info.arithAbort],
+        ["ANSI_PADDING", info.ansiPadding],
+        ["CONCAT_NULL_YIELDS_NULL", info.concatNullYieldsNull],
+      ] as const
+    )
+      .filter(([, on]) => !on)
+      .map(([name]) => name);
+    if (off.length > 0) {
+      this.logger.warn(
+        `[atscript/db-mssql] sessions run with ${off.join(", ")} OFF; the adapter expects them ON (filtered indexes need them).`,
+      );
+    }
+  }
+
+  // ── Reads ───────────────────────────────────────────────────────────────
+
+  /** The WHERE of a filter on this table, decimal comparands cast exactly. */
+  private _where(filter: FilterExpr): TSqlFragment {
+    return buildWhere(filter, this._exact.where);
+  }
+
+  async findOne(query: DbQuery): Promise<Record<string, unknown> | null> {
+    const rows = await this.findMany({ ...query, controls: { ...query.controls, $limit: 1 } });
+    return rows[0] ?? null;
+  }
+
+  /** A locking read (`query.lock`) hints the table (`readLockHint`). */
+  async findMany(query: DbQuery): Promise<Array<Record<string, unknown>>> {
+    if (query.lock) assertReadLock(query.lock, this._transaction()?.isolation);
+    return this._read(query, (table, where, extra) =>
+      buildSelect(mssqlDialect, table, where, query.controls, query.lock, undefined, extra),
+    );
+  }
+
+  /** `$skip` / `$limit` per partition in one statement: a `ROW_NUMBER()` window over `partitionBy`. */
+  override async findManyPerPartition(
+    query: DbQuery,
+    partitionBy: readonly string[],
+  ): Promise<Array<Record<string, unknown>>> {
+    const rows = await this._read(query, (table, where, extra) =>
+      buildPartitionedSelect(mssqlDialect, table, where, query.controls, partitionBy, extra),
+    );
+    return stripPartitionRowNumber(rows);
+  }
+
+  /**
+   * Runs the SELECT `build` renders with the decimal reads' extra columns,
+   * the decimals restored as exact text. `$limit: 0` reads nothing (T-SQL
+   * refuses `FETCH NEXT 0 ROWS`).
+   */
+  private async _read(
+    query: DbQuery,
+    build: (table: string, where: TSqlFragment, extra: string | undefined) => TSqlFragment,
+  ): Promise<Array<Record<string, unknown>>> {
+    if (query.controls.$limit === 0) return [];
+    const reads = decimalReads(this._exact.columns, query.controls.$select);
+    const { sql, params } = build(this.resolveTableName(), this._where(query.filter), reads?.extra);
+    this._log(sql, params);
+    return restoreDecimals(await this._mapped(() => this._exec().all(sql, params)), reads);
+  }
+
+  async count(query: DbQuery): Promise<number> {
+    const where = this._where(query.filter);
+    const sql = `SELECT COUNT_BIG(*) AS "cnt" FROM ${this._quotedTable()} WHERE ${where.sql}`;
+    this._log(sql, where.params);
+    const row = await this._mapped(() => this._exec().get<{ cnt: unknown }>(sql, where.params));
+    return Number(row?.cnt ?? 0);
+  }
+
+  // ── Aggregates and calendar buckets ─────────────────────────────────────
+
+  /** Every function: `countDistinct` (`COUNT(DISTINCT x)`), `first` / `last` (`FIRST_VALUE … ROWS UNBOUNDED PRECEDING`). */
+  override aggregateFns(): ReadonlySet<AggregateFn> {
+    return ALL_AGGREGATE_FNS;
+  }
+
+  /** Arithmetic in an aggregate `$select`: every operand a `FLOAT`, `/` through `NULLIF`. */
+  override supportsAggregateExpressions(): boolean {
+    return true;
+  }
+
+  /** `$where` on an aggregate: a `CASE WHEN … THEN 1 ELSE 0 END` column, tested with `= 1`. */
+  override supportsConditionalAggregates(): boolean {
+    return true;
+  }
+
+  /** `countDistinct` over several fields: distinct `JSON_ARRAY`s of the rows whose fields are all set. */
+  override supportsDistinctFieldLists(): boolean {
+    return true;
+  }
+
+  /** Two-level aggregates: the inner level is a derived table, every column named. */
+  override supportsNestedAggregates(): boolean {
+    return true;
+  }
+
+  /**
+   * Every unit. IANA zones map to SQL Server's Windows zone names (the Java
+   * adapter's list); a zone without one, or one the server lacks, is
+   * `BUCKET_TZ_UNAVAILABLE` (501).
+   */
+  override calendarBucketUnits(): ReadonlySet<BucketUnit> {
+    return ALL_BUCKET_UNITS;
+  }
+
+  /**
+   * A grouped read (`aggregates.ts`): `decimal` and `long` sums, averages and
+   * picks leave the server as exact text, and so do decimal group keys (an
+   * extra text column swapped in after the read); `$having` comparands of
+   * those aliases bind through a DECIMAL cast. `$limit: 0` reads nothing,
+   * after the bucket zones are checked.
+   */
+  async aggregate(query: DbQuery): Promise<Array<Record<string, unknown>>> {
+    const controls = query.controls;
+    // Zones first: an unknown zone is a 501 even when no row is asked for (rule 15)
+    await ensureBucketZones(controls, this.driver, (sql, params) => {
+      this._log(sql, params);
+      return this._exec().get<{ n: unknown }>(sql, params);
+    });
+    if (!controls.$count && controls.$limit === 0) return [];
+    const table = this.resolveTableName();
+    const where = this._where(query.filter);
+    const exact = new Set([...this._exact.columns.keys(), ...exactAliases(controls)]);
+    const filterOptions = { placeholder: decimalOperandPlaceholder(exact) };
+    if (controls.$count) {
+      const { sql, params } = buildAggregateCount(
+        mssqlDialect,
+        table,
+        where,
+        controls,
+        filterOptions,
+      );
+      this._log(sql, params);
+      const row = await mapQueryErrors(
+        mssqlDialect,
+        () => this._exec().get<{ count: unknown }>(sql, params),
+        controls,
+      );
+      return [{ count: Number(row?.count ?? 0) }];
+    }
+    const reads = textReads(exactGroupKeys(controls, this._exact.columns));
+    const { sql, params } = buildAggregateSelect(
+      mssqlDialect,
+      table,
+      where,
+      controls,
+      filterOptions,
+      reads?.extra,
+    );
+    this._log(sql, params);
+    const rows = await mapQueryErrors(mssqlDialect, () => this._exec().all(sql, params), controls);
+    return restoreDecimals(rows, reads);
+  }
+
+  // ── Inserts ─────────────────────────────────────────────────────────────
+
+  async insertOne(data: Record<string, unknown>): Promise<TDbInsertResult> {
+    const [insertedId] = await this._runInserts(
+      [data],
+      [planInsertOne(data, this._insertTarget())],
+    );
+    return { insertedId };
+  }
+
+  /** One statement runs alone; several (chunks, identity runs) run in one transaction. */
+  async insertMany(data: Array<Record<string, unknown>>): Promise<TDbInsertManyResult> {
+    if (data.length === 0) return { insertedCount: 0, insertedIds: [] };
+    const statements = planInsertMany(data, this._insertTarget());
+    const run = () => this._runInserts(data, statements);
+    const insertedIds = statements.length === 1 ? await run() : await this.withTransaction(run);
+    return { insertedCount: insertedIds.length, insertedIds };
+  }
+
+  /** Runs `statements` in order; the inserted id of each of `rows`. */
+  private async _runInserts(
+    rows: ReadonlyArray<Record<string, unknown>>,
+    statements: readonly TMssqlInsertStatement[],
+  ): Promise<unknown[]> {
+    const ids: unknown[] = Array.from({ length: rows.length });
+    const identity = this._identity?.column;
+    for (const statement of statements) {
+      this._log(statement.sql, statement.params);
+      const result = await this._mapped(() => this._exec().run(statement.sql, statement.params));
+      const keys = statement.generated ? sortByIdentity(result.rows, identity!) : [];
+      statement.at.forEach((at, k) => {
+        const key = keys[k];
+        ids[at] = this._resolveInsertedId(rows[at]!, identity && key?.[identity], key);
+      });
+    }
+    return ids;
+  }
+
+  /** What the insert planner needs of this table, built once. */
+  private _insertTarget(): TMssqlInsertTarget {
+    return (this._insertTargetMemo ??= {
+      table: this.resolveTableName(),
+      identity: this._identity?.column,
+      keyColumns: this._pkCols,
+      fill: defaultFill(this._table.fieldDescriptors, (field) => this.typeMapper(field)),
+      inserts: new InsertSqlCache(mssqlDialect),
+    });
+  }
+
+  // ── Updates, replaces, deletes ──────────────────────────────────────────
+
+  /**
+   * `data` without the IDENTITY column: SQL Server refuses to update one,
+   * even to its own value, and a replace passes the row's id along (the row
+   * is matched by its key, so nothing is lost).
+   */
+  private _withoutIdentity(data: Record<string, unknown>): Record<string, unknown> {
+    const column = this._identity?.column;
+    return column === undefined ? data : without(data, column);
+  }
+
+  /** The bound of a one-row write: none for an exact primary key, else the first match. */
+  private _oneRow(filter: FilterExpr): TSqlWriteLimit | undefined {
+    return isExactKeyFilter(filter, this._pkCols) ? undefined : FIRST_MATCH;
+  }
+
+  /** Runs an UPDATE / DELETE: the rows it wrote. */
+  private async _write(statement: TSqlFragment): Promise<number> {
+    this._log(statement.sql, statement.params);
+    const { affectedRows } = await this._mapped(() =>
+      this._exec().run(statement.sql, statement.params),
+    );
+    return affectedRows;
+  }
+
+  /** Runs an UPDATE; matched = modified (the server counts the rows it wrote). */
+  private async _update(statement: TSqlFragment): Promise<TDbUpdateResult> {
+    const rows = await this._write(statement);
+    return { matchedCount: rows, modifiedCount: rows };
+  }
+
+  /**
+   * An exact primary-key filter is a plain UPDATE; any other filter updates
+   * the first match through `WITH "_w" AS (SELECT TOP (1) …) UPDATE "_w"`.
+   * The version bump and its compare-and-set predicate are on the UPDATE.
+   */
+  // oxlint-disable-next-line max-params
+  async updateOne(
+    filter: FilterExpr,
+    data: Record<string, unknown>,
+    ops?: TFieldOps,
+    expectedVersion?: number,
+    opts?: TDbUpdateOptions,
+  ): Promise<TDbUpdateResult> {
+    const where = this._where(filter);
+    const set = this._withoutIdentity(data);
+    const versionColumn = this._versionColumnFor(opts, expectedVersion);
+    return this._update(
+      boundedWrite(this.resolveTableName(), where, this._oneRow(filter), (table, on) =>
+        buildUpdate(mssqlDialect, table, set, on, undefined, ops, versionColumn, expectedVersion),
+      ),
+    );
+  }
+
+  async updateMany(
+    filter: FilterExpr,
+    data: Record<string, unknown>,
+    ops?: TFieldOps,
+    opts?: TDbUpdateOptions,
+  ): Promise<TDbUpdateResult> {
+    const where = this._where(filter);
+    const set = this._withoutIdentity(data);
+    const versionColumn = this._versionColumnFor(opts);
+    const bound = opts?.limit ? writeBound(opts.limit) : undefined;
+    return this._update(
+      boundedWrite(this.resolveTableName(), where, bound, (table, on) =>
+        buildUpdate(mssqlDialect, table, set, on, undefined, ops, versionColumn),
+      ),
+    );
+  }
+
+  /**
+   * A full replace as an UPDATE: every column the payload omits becomes NULL
+   * (`= DEFAULT` for a `now` default), `opts.keep` columns stay as stored.
+   */
+  async replaceOne(
+    filter: FilterExpr,
+    data: Record<string, unknown>,
+    expectedVersion?: number,
+    opts?: TDbReplaceOptions,
+  ): Promise<TDbUpdateResult> {
+    const full = fillReplacePayload(
+      data,
+      this._replaceColumns(),
+      this._table.versionColumnPhysical,
+      [...this._table.onUpdateIncPhysical, ...(opts?.keep ?? [])],
+    );
+    return this.updateOne(filter, full, this._onUpdateIncOps(), expectedVersion);
+  }
+
+  async replaceMany(filter: FilterExpr, data: Record<string, unknown>): Promise<TDbUpdateResult> {
+    return this.updateMany(filter, data, this._onUpdateIncOps());
+  }
+
+  /** The columns a full replace assigns (`replaceColumnsFor`), built once. */
+  private _replaceColumns(): ReturnType<typeof replaceColumnsFor> {
+    return (this._replaceColumnsMemo ??= replaceColumnsFor(
+      this._table.fieldDescriptors,
+      this.nativeDefaultFns(),
+    ));
+  }
+
+  /** As {@link updateOne}: a plain DELETE on an exact key, else `… TOP (1) …) DELETE FROM "_w"`. */
+  async deleteOne(filter: FilterExpr): Promise<TDbDeleteResult> {
+    const where = this._where(filter);
+    return this._delete(where, this._oneRow(filter));
+  }
+
+  async deleteMany(filter: FilterExpr, opts?: TDbDeleteManyOptions): Promise<TDbDeleteResult> {
+    const where = this._where(filter);
+    return this._delete(where, opts?.limit ? writeBound(opts.limit) : undefined);
+  }
+
+  private async _delete(
+    where: TSqlFragment,
+    bound: TSqlWriteLimit | undefined,
+  ): Promise<TDbDeleteResult> {
+    const statement = boundedWrite(this.resolveTableName(), where, bound, (table, on) =>
+      buildDelete(mssqlDialect, table, on),
+    );
+    return { deletedCount: await this._write(statement) };
+  }
+
+  // ── Schema ──────────────────────────────────────────────────────────────
+
+  private _quotedTable(): string {
+    return quoteTableName(this.resolveTableName());
+  }
+
+  /** The table's foreign keys by constraint name → their physical columns (error mapping). */
+  private _fkByName(): Map<string, string[]> {
+    if (!this._fkByNameMemo) {
+      const map = new Map<string, string[]>();
+      for (const fk of this._table.foreignKeys.values()) {
+        const { fields } = fkColumns(fk);
+        map.set(fkName(this._table.tableName, fields), fields);
+      }
+      this._fkByNameMemo = map;
+    }
+    return this._fkByNameMemo;
+  }
+
+  /**
+   * Creates the table when it does not exist (and its `@db.schema`), with
+   * its primary key, defaults, derived (persisted computed) columns and
+   * foreign keys (`NO ACTION`); the indexes come from {@link syncIndexes}.
+   * A managed view is created, or altered when its definition changed
+   * ({@link _ensureView}).
+   *
+   * @throws for an increment field other than the primary key's one part
+   *   (one IDENTITY per table); for a foreign key to a unique field that may
+   *   be empty
+   */
+  async ensureTable(opts?: TEnsureTableOptions): Promise<void> {
+    if (this._table.isView) {
+      await this._ensureView(this._table as AtscriptDbView);
+      return;
+    }
+    this._assertIncrements();
+    this._warnForeignKeyCollations();
+    await this._ensureSchema();
+    const sql = buildCreateTable(
+      this._quotedTable(),
+      this._table.fieldDescriptors,
+      this._table.foreignKeys,
+      {
+        name: this._table.tableName,
+        typeMapper: (field) => this.typeMapper(field),
+        identity: this._identity,
+        deferForeignKeysTo: opts?.deferForeignKeysTo,
+      },
+    );
+    this._log(sql);
+    await this._exec().exec(sql);
+  }
+
+  /** Creates the `@db.schema` of the table or view when it does not exist. */
+  private async _ensureSchema(): Promise<void> {
+    const schema = this._table.schema;
+    if (!schema) return;
+    const sql = createSchemaSql(schema);
+    this._log(sql);
+    await this._exec().exec(sql);
+  }
+
+  /**
+   * Creates `view`, or alters it when its stored definition differs: an
+   * ALTER of the same text still changes the view's `modify_date`, and
+   * schema sync ensures every managed view on every run. A changed
+   * definition replaces the view in place. The statement renders first, so
+   * what it cannot render (a `matches` predicate) fails before any
+   * statement; it runs alone (`CREATE VIEW` must start its batch).
+   */
+  private async _ensureView(view: AtscriptDbView): Promise<void> {
+    const ddl = renderView(view, this.resolveTableName(), mssqlDialect, this._space, this.logger);
+    await this._ensureSchema();
+    const exec = this._exec();
+    const params = [this._quotedTable()];
+    this._log(VIEW_DEFINITION_SQL, params);
+    const row = await exec.get<{ d: string | null }>(VIEW_DEFINITION_SQL, params);
+    if (row?.d && sameViewDefinition(row.d, ddl)) return;
+    this._log(ddl);
+    await exec.exec(ddl).catch((error: unknown) => {
+      throw viewCreateError(view.tableName, error);
+    });
+  }
+
+  /** Only the primary key's one increment part is supported: it is the table's one IDENTITY. */
+  private _assertIncrements(): void {
+    const [refusal] = this._incrementRefusals();
+    if (refusal) throw new Error(refusal);
+  }
+
+  /** Why each increment field other than the primary key's one part cannot be (one IDENTITY per table). */
+  private _incrementRefusals(): string[] {
+    return this._table.fieldDescriptors
+      .filter((f) => !f.ignored && isIncrement(f) && f.physicalName !== this._identity?.column)
+      .map(
+        (f) =>
+          `"${this._table.tableName}.${f.path}": SQL Server supports only the primary key's @db.default.increment (one IDENTITY per table)`,
+      );
+  }
+
+  /** Warns about a foreign-key column whose own collation is replaced by its target's (SQL Server requires them equal). */
+  private _warnForeignKeyCollations(): void {
+    for (const field of this._table.fieldDescriptors) {
+      const target = field.fkTargetField;
+      if (!target) continue;
+      const own = mssqlCollation(field);
+      if (own !== undefined && own !== mssqlCollation(target)) {
+        this.logger.warn(
+          `[atscript/db-mssql] "${this._table.tableName}.${field.path}": its own collation is not used — a foreign-key column takes the referenced column's ("${target.path}"), as SQL Server requires`,
+        );
+      }
+    }
+  }
+
+  async tableExists(): Promise<boolean> {
+    const params = [this._quotedTable()];
+    this._log(TABLE_EXISTS_SQL, params);
+    const row = await this._exec().get<{ e: number }>(TABLE_EXISTS_SQL, params);
+    return row?.e === 1;
+  }
+
+  /**
+   * Plain and unique indexes. A unique index over fields that may be empty
+   * is filtered (`WHERE "a" IS NOT NULL …`), so many rows may leave them
+   * empty — except a derived member, which a filtered index cannot name.
+   * A member that becomes required or optional, or a changed sort order,
+   * rebuilds the index. Rule 3's key length moves with the indexes: a text
+   * member without a length is narrowed to `NVARCHAR(255)` right before its
+   * index is created, and widened back to `NVARCHAR(MAX)` once no index is
+   * left over it (also when another index failed).
+   */
+  protected override async _syncIndexes(dryRun: boolean): Promise<TIndexChange[]> {
+    const ctx = this._syncContext();
+    const { quoted, unfiltered } = ctx.table!;
+    const exec = this._exec();
+    try {
+      return await this.syncIndexesWithDiff({
+        dryRun,
+        skipIndex: (index) =>
+          index.type === "plain" || index.type === "unique" ? undefined : null,
+        listExisting: async () =>
+          groupIndexRows(
+            await exec.all<{ name: string; col: string; desc: boolean; filter: string | null }>(
+              LIST_INDEXES_SQL,
+              [quoted],
+            ),
+          ),
+        renderDesiredDefinition: (index) => indexFilterDefinition(index, unfiltered),
+        renderDesiredColumn: (_index, f) => indexPart(f.name, f.sort === "desc"),
+        createIndex: async (index, name) => {
+          await fitKeyLengths(ctx, index);
+          await run(ctx, createIndexSql(quoted, index, name, unfiltered));
+        },
+        dropIndex: (name) => run(ctx, dropIndexSql(quoted, name)),
+      });
+    } finally {
+      // (also when an index failed: a column whose last index went is widened)
+      if (!dryRun) await widenKeyLengths(ctx);
+    }
+  }
+
+  // ── Schema sync ─────────────────────────────────────────────────────────
+
+  /** `ALTER COLUMN` changes a column's type in place (its dependants lifted and restored). */
+  override supportsColumnModify = true;
+
+  /**
+   * What sync cannot build, reported by `plan()` too, for a new table as
+   * for one that exists: an increment field other than the primary key's one
+   * part, a foreign key to a unique field that may be empty (its index is
+   * filtered, which a foreign key cannot use).
+   */
+  override async syncRefusals(): Promise<string[]> {
+    if (this._table.isView) return [];
+    return [
+      ...this._incrementRefusals(),
+      ...[...this._table.foreignKeys.values()].flatMap((fk) => unreferenceable(fk) ?? []),
+    ];
+  }
+
+  /** The collation of a `@db.column.collate` field's column, as `sys.columns` names it (a foreign key's: its target's). */
+  override columnCollation(field: TDbFieldMeta): string | undefined {
+    return declaredCollation(field);
+  }
+
+  /** Whether the text column holds a value that is no JSON list or object (`ISJSON`). */
+  override async holdsPlainText(column: string, tableName: string): Promise<boolean> {
+    return objects.holdsPlainText(this._syncContext(), column, tableName);
+  }
+
+  /** What the `sync/*` steps need of this adapter; the table part only when one is bound. */
+  private _syncContext(): TMssqlSyncContext {
+    const table = this._table;
+    const schema = table?.schema;
+    return {
+      exec: () => this._exec(),
+      transaction: (fn) => this.withTransaction(fn),
+      log: (sql) => this._log(sql),
+      logger: this.logger,
+      qualify: (name, inSchema = schema) => (inSchema ? `${qi(inSchema)}.${qi(name)}` : qi(name)),
+      table: table && {
+        name: table.tableName,
+        quoted: this._quotedTable(),
+        readable: table,
+        identity: this._identity,
+        typeMapper: (field) => this.typeMapper(field),
+        unfiltered: this._unfilteredMembers(),
+      },
+    };
+  }
+
+  /**
+   * The live columns: type, nullability, key membership, default (in the
+   * model's form: `fn:now`, an unquoted string, `fn:increment` for the
+   * IDENTITY), computed (`generated`). A text column whose length rule 3
+   * alone decides reports the model's type while it is `NVARCHAR(255)` or
+   * `NVARCHAR(MAX)`: index sync owns that length.
+   */
+  async getExistingColumns(): Promise<TExistingColumn[]> {
+    return columns.existingColumns(this._syncContext(), this._quotedTable());
+  }
+
+  /** {@link getExistingColumns} of `tableName` (in the bound table's schema). */
+  async getExistingColumnsForTable(tableName: string): Promise<TExistingColumn[]> {
+    const ctx = this._syncContext();
+    return columns.existingColumns(ctx, ctx.qualify(tableName));
+  }
+
+  /**
+   * Renames, adds, backfills, type / nullability / default changes in one
+   * transaction (see `sync/columns.ts`).
+   *
+   * @throws for an increment field other than the primary key's one part
+   */
+  async syncColumns(diff: TColumnDiff): Promise<TSyncColumnResult> {
+    this._assertIncrements();
+    return columns.syncColumns(this._syncContext(), diff);
+  }
+
+  async dropColumns(names: string[]): Promise<void> {
+    await columns.dropColumns(this._syncContext(), names);
+  }
+
+  async dropIndexesForColumns(names: string[]): Promise<void> {
+    await columns.dropIndexesForColumns(this._syncContext(), names);
+  }
+
+  /**
+   * Copies the values of the JSON text column `source` into the columns of
+   * its fields (`buildJsonColumnCopy`, read in full through OPENJSON): each
+   * converts to its column's type as it is written, so a value that does
+   * not convert, or text longer than its column, fails the sync.
+   */
+  async copyFromJsonColumn(source: string, targets: readonly TJsonCopyTarget[]): Promise<void> {
+    const sql = buildJsonColumnCopy(mssqlDialect, this.resolveTableName(), source, targets);
+    this._log(sql);
+    await this._exec().exec(sql);
+  }
+
+  /** Rebuilds the table under a temporary name and swaps it in, in one transaction. */
+  async recreateTable(): Promise<void> {
+    await recreateTable(this._syncContext());
+  }
+
+  async rebuildPrimaryKey(change: TPrimaryKeyChange): Promise<void> {
+    await rebuildPrimaryKey(this._syncContext(), change);
+  }
+
+  async countKeyViolations(cols: readonly string[], tableName?: string): Promise<number> {
+    return objects.countKeyViolations(this._syncContext(), cols, tableName);
+  }
+
+  override async hasRows(tableName?: string): Promise<boolean> {
+    return objects.hasRows(this._syncContext(), tableName);
+  }
+
+  async dropTable(): Promise<void> {
+    await objects.dropTable(this._syncContext());
+  }
+
+  override async dropTableByName(tableName: string, schema?: string): Promise<void> {
+    await objects.dropTableByName(this._syncContext(), tableName, schema);
+  }
+
+  /** The foreign keys among the tables first (a cycle), then the tables, in one transaction. */
+  override async dropTablesByName(
+    tableNames: string[],
+    schemas?: ReadonlyArray<string | undefined>,
+  ): Promise<void> {
+    await objects.dropTablesByName(this._syncContext(), tableNames, schemas);
+  }
+
+  override async dropViewByName(viewName: string, schema?: string): Promise<void> {
+    await objects.dropViewByName(this._syncContext(), viewName, schema);
+  }
+
+  /** `sp_rename`, with the `PK_` / `DF_` / `FK_` constraints named after the table. */
+  async renameTable(oldName: string): Promise<void> {
+    await objects.renameTable(this._syncContext(), oldName);
+  }
+
+  async getObjectKind(name: string, schema?: string): Promise<TDbObjectKind | undefined> {
+    return objects.getObjectKind(this._syncContext(), name, schema);
+  }
+
+  async getReferencingForeignKeys(
+    tableName: string,
+    schema?: string,
+  ): Promise<TReferencingForeignKey[]> {
+    return objects.getReferencingForeignKeys(this._syncContext(), tableName, schema);
+  }
+
+  async syncForeignKeys(): Promise<TForeignKeyChange[]> {
+    return this.syncForeignKeysWithDiff(
+      foreignKeys.foreignKeyDiffOptions(this._syncContext(), false),
+    );
+  }
+
+  async planForeignKeys(): Promise<TForeignKeyChange[]> {
+    return this.syncForeignKeysWithDiff(
+      foreignKeys.foreignKeyDiffOptions(this._syncContext(), true),
+    );
+  }
+
+  async dropForeignKeys(fkFieldKeys: string[]): Promise<void> {
+    await foreignKeys.dropForeignKeys(this._syncContext(), fkFieldKeys);
+  }
+}
