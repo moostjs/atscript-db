@@ -457,6 +457,22 @@ describe("MysqlAdapter — schema sync", () => {
       // Should rename temp to original
       expect(sqls.some((s) => s.includes("RENAME TABLE"))).toBe(true);
     });
+
+    // WHY: a foreign key to a unique field needs the index when the copy takes the
+    // table's name; without it the rename failed with the original table gone.
+    it("creates the unique indexes on the copy before the original is dropped", async () => {
+      const driver = createSyncMockDriver();
+      const adapter = new MysqlAdapter(driver);
+      new AtscriptDbTable(UsersTable, adapter);
+
+      await adapter.recreateTable();
+
+      const sqls = driver.calls.map((c) => c.sql);
+      const unique = sqls.findIndex((q) => q.startsWith("CREATE UNIQUE INDEX"));
+      expect(sqls[unique]).toContain("__tmp_");
+      expect(unique).toBeLessThan(sqls.findIndex((q) => q.startsWith("DROP TABLE")));
+      expect(sqls.filter((q) => /^CREATE (FULLTEXT |SPATIAL )?INDEX/.test(q))).toEqual([]);
+    });
   });
 
   // ── syncIndexes ────────────────────────────────────────────────────────

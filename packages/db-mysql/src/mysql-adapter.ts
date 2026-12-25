@@ -3059,7 +3059,14 @@ export class MysqlAdapter extends BaseDbAdapter {
             await conn.exec(copySql);
           }
 
-          // 4. Drop old, rename new. Not an atomic `RENAME TABLE t TO old, tmp TO t`:
+          // 4. The unique indexes: foreign keys to these columns, of other tables or of
+          //    this one, need them the moment the copy takes the name. Values that are
+          //    not unique fail here, while the original still stands.
+          for (const index of this._table.indexes.values()) {
+            if (index.type === "unique") await this._createIndex(index, tempTable, conn);
+          }
+
+          // 5. Drop old, rename new. Not an atomic `RENAME TABLE t TO old, tmp TO t`:
           //    InnoDB would re-point other tables' foreign keys at the renamed original.
           await conn.exec(`DROP TABLE IF EXISTS ${quoteTableName(tableName)}`);
           originalDropped = true;
@@ -3266,35 +3273,43 @@ export class MysqlAdapter extends BaseDbAdapter {
         return [...byName].map(([name, columns]) => ({ name, columns }));
       },
       renderDesiredColumn: (_index, f) => renderPart(f.name, desiredPrefix(f.name)),
-      createIndex: async (index: TDbIndex) => {
-        if (index.type === "geo") {
-          const sql = `CREATE SPATIAL INDEX ${qi(index.key)} ON ${quoteTableName(this.resolveTableName())} (${qi(index.fields[0].name)})`;
-          this._log(sql);
-          await this._exec().exec(sql);
-          return;
-        }
-        const unique = index.type === "unique" ? "UNIQUE " : "";
-        const fulltext = index.type === "fulltext" ? "FULLTEXT " : "";
-        // FULLTEXT indexes accept TEXT columns; others take a key-length
-        // prefix only where the mapped type requires one (see mysqlIndexPrefix)
-        const isFulltext = index.type === "fulltext";
-        // Integer fulltext members are matched by number, never part of the FULLTEXT index
-        const members = isFulltext ? splitFulltextFields(index).text : index.fields;
-        if (members.length === 0) return;
-        const cols = members
-          .map((f) => {
-            const col = qi(f.name);
-            const prefix = isFulltext ? undefined : desiredPrefix(f.name);
-            const order = isFulltext ? "" : ` ${f.sort === "desc" ? "DESC" : "ASC"}`;
-            return `${col}${prefix === undefined ? "" : `(${prefix})`}${order}`;
-          })
-          .join(", ");
-        const sql = `CREATE ${fulltext}${unique}INDEX ${qi(index.key)} ON ${quoteTableName(this.resolveTableName())} (${cols})`;
-        this._log(sql);
-        await this._exec().exec(sql);
-      },
+      createIndex: (index: TDbIndex) => this._createIndex(index),
       dropIndex: (name: string) => this._dropIndex(name),
     });
+  }
+
+  /** `CREATE INDEX` of `index` on `table` (logged). */
+  private async _createIndex(
+    index: TDbIndex,
+    table: string = this.resolveTableName(),
+    conn: TMysqlExecutor = this._exec(),
+  ): Promise<void> {
+    let kind = "";
+    let cols: string;
+    if (index.type === "geo") {
+      kind = "SPATIAL ";
+      cols = qi(index.fields[0].name);
+    } else if (index.type === "fulltext") {
+      kind = "FULLTEXT ";
+      // Integer members are matched by number, never part of the FULLTEXT index
+      cols = splitFulltextFields(index)
+        .text.map((f) => qi(f.name))
+        .join(", ");
+      if (cols === "") return;
+    } else {
+      if (index.type === "unique") kind = "UNIQUE ";
+      // A key-length prefix only where the mapped type requires one (see mysqlIndexPrefix)
+      cols = index.fields
+        .map((f) => {
+          const field = this._table.fieldDescriptors.find((d) => d.physicalName === f.name);
+          const prefix = field && this._indexPrefix(field);
+          return `${qi(f.name)}${prefix === undefined ? "" : `(${prefix})`} ${f.sort === "desc" ? "DESC" : "ASC"}`;
+        })
+        .join(", ");
+    }
+    const sql = `CREATE ${kind}INDEX ${qi(index.key)} ON ${quoteTableName(table)} (${cols})`;
+    this._log(sql);
+    await conn.exec(sql);
   }
 
   // ── FK sync ───────────────────────────────────────────────────────────────
