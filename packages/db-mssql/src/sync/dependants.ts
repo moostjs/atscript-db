@@ -18,12 +18,14 @@ import {
   primaryKeyDefinition,
 } from "../ddl";
 import { qi } from "../dialect";
+import { spatialIndexSql } from "../geo";
 import { columnCollation, isTextType, sameCollation } from "../type-mapper";
 import {
   readColumnsByName,
   readDatabaseCollation,
   readDependants,
   readManagedIndexesOver,
+  readManagedSpatialIndexes,
 } from "./catalog";
 import type { TColumnDependants, TLiveColumn, TLiveForeignKey } from "./catalog";
 import { addSql, alterColumnSql, dropColumnsSql, dropConstraintSql } from "./column-ddl";
@@ -83,9 +85,10 @@ const nothing = (columns: readonly string[], scope: TLiftScope): TLifted => ({
  * Drops this adapter's dependants of `columns` (inside the caller's
  * transaction), in this order: inbound foreign keys, own foreign keys,
  * the indexes on the computed columns reading them and those columns, the
- * other managed indexes, the primary key, the defaults. Scope `rename` drops
- * only the managed indexes over them, and the computed columns reading them
- * with their indexes.
+ * other managed indexes (with the primary key: every managed spatial index
+ * of the table, which needs the key), the primary key, the defaults. Scope
+ * `rename` drops only the managed indexes over them, and the computed
+ * columns reading them with their indexes.
  */
 export async function liftDependants(
   ctx: TMssqlSyncContext,
@@ -114,6 +117,10 @@ export async function liftDependants(
   const pkIndex = deps.indexes.find((i) => i.pk);
   const pk = pkIndex && { name: pkIndex.name, columns: pkIndex.columns };
   lifted.pk = pk;
+  if (pk) {
+    const spatial = await readManagedSpatialIndexes(ctx.exec(), q);
+    lifted.indexes = [...new Set([...lifted.indexes, ...spatial])];
+  }
   lifted.defaults = deps.defaults;
   lifted.ownForeignKeys = deps.ownForeignKeys;
 
@@ -312,7 +319,8 @@ export async function restoreDependants(
   // 4. managed indexes the model still declares
   for (const name of lifted.indexes) {
     const index = table.readable.indexes.get(name);
-    if (isPlainOrUnique(index)) await putIndex(ctx, index, name, false);
+    if (index?.type === "geo") await run(ctx, spatialIndexSql(q, index, name));
+    else if (isPlainOrUnique(index)) await putIndex(ctx, index, name, false);
   }
 
   // 5. own foreign keys the model still declares

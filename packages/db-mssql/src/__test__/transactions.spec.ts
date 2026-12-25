@@ -97,7 +97,7 @@ describe("capabilities", () => {
       ignore: true,
       views: 2,
       vector: false,
-      geo: false,
+      geo: true,
       search: false,
       tokens: false,
       expressions: true,

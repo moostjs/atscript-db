@@ -194,11 +194,12 @@ export const MANAGED_INDEX = `i.name LIKE N'atscript\\_\\_%' COLLATE Latin1_Gene
  * The managed (`atscript__…`) indexes of the table named by the param: one
  * row per key column in key order (`name`, `col`, `desc` — a descending
  * key, `filter` — the filter of a filtered index, as the server prints it).
+ * A spatial index (type 4) lists its column at key ordinal 0.
  */
 export const LIST_INDEXES_SQL =
   `SELECT i.name AS "name", c.name AS "col", ic.is_descending_key AS "desc", i.filter_definition AS "filter" ` +
   `FROM sys.indexes i ` +
-  `JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0 ` +
+  `JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND (ic.key_ordinal > 0 OR i.type = 4) ` +
   `JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id ` +
   `WHERE i.object_id = OBJECT_ID(?) AND i.is_primary_key = 0 AND ${MANAGED_INDEX} ` +
   `ORDER BY i.name, ic.key_ordinal`;

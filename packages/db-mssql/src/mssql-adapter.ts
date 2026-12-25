@@ -12,11 +12,13 @@ import {
   resolveFulltextIndex,
   searchIndexNotFound,
   splitFulltextFields,
+  vectorIndexNotFound,
 } from "@atscript/db";
 import type {
   AggregateFn,
   AtscriptDbView,
   BucketUnit,
+  DbControls,
   DbQuery,
   DbSpace,
   FilterExpr,
@@ -54,6 +56,8 @@ import type {
 import { resolveAggregateSearch } from "@atscript/db/agg";
 import {
   InsertSqlCache,
+  SEARCH_SOURCE_ALIAS,
+  addVectorScore,
   buildAggregateCount,
   buildAggregateSelect,
   buildDelete,
@@ -62,12 +66,21 @@ import {
   buildSelect,
   buildUpdate,
   fillReplacePayload,
+  geoWindowFromControls,
   isExactKeyFilter,
   mapQueryErrors,
+  renameGeoDistance,
   replaceColumnsFor,
   stripPartitionRowNumber,
+  vectorMaxDistance,
 } from "@atscript/db-sql-tools";
-import type { TFilterVisitorOptions, TSqlFragment, TSqlWriteLimit } from "@atscript/db-sql-tools";
+import type {
+  TFilterVisitorOptions,
+  TGeoWindow,
+  TSqlFragment,
+  TSqlWriteLimit,
+  TVectorMetric,
+} from "@atscript/db-sql-tools";
 
 import { exactAliases, exactGroupKeys, pickComparands } from "./aggregates";
 import { boundedWrite, writeBound } from "./bounded-write";
@@ -108,6 +121,7 @@ import {
 import type { TFullTextSearch } from "./fulltext/search";
 import { releaseFullText, restoreFullText, syncFullText, waitForFullText } from "./fulltext/sync";
 import type { TReleaseColumns } from "./fulltext/sync";
+import { geoDistanceSql, keylessGeoIndexWarning, spatialIndexSql } from "./geo";
 import {
   defaultFill,
   insertRuns,
@@ -131,7 +145,14 @@ import { widenKeyLengths } from "./sync/key-length";
 import * as objects from "./sync/objects";
 import { rebuildPrimaryKey } from "./sync/primary-key";
 import { recreateTable } from "./sync/recreate";
-import { sourceRead } from "./source-read";
+import {
+  DISTANCE,
+  distanceOrder,
+  distanceSource,
+  distanceWindow,
+  sourceColumn,
+  sourceRead,
+} from "./source-read";
 import {
   columnCollation as declaredCollation,
   isTextType,
@@ -144,6 +165,15 @@ import type {
   TMssqlExecutor,
   TMssqlTransaction,
 } from "./types";
+import {
+  describeVector,
+  vectorColumnType,
+  vectorDimensions,
+  vectorDistanceSql,
+  vectorFields,
+  vectorNotSupported,
+} from "./vector";
+import type { TVectorField } from "./vector";
 import {
   VIEW_DEFINITION_SQL,
   exactColumns,
@@ -223,6 +253,8 @@ export class MssqlAdapter extends BaseDbAdapter {
   private _identity?: { column: string; start: number };
   /** Physical primary-key columns. */
   private _pkCols: string[] = [];
+  /** The `@db.search.vector` fields, in field order (`vector.ts`). */
+  private _vectorFields: TVectorField[] = [];
   /** {@link _exact}, reset with the metadata. */
   private _exactMemo?: TExactColumns;
 
@@ -395,6 +427,7 @@ export class MssqlAdapter extends BaseDbAdapter {
       column: key.physicalName,
       start: (key.defaultValue as { start?: number }).start ?? 1,
     };
+    this._vectorFields = vectorFields(fields);
     this._exactMemo = undefined;
   }
 
@@ -419,12 +452,18 @@ export class MssqlAdapter extends BaseDbAdapter {
   }
 
   /**
-   * The SQL Server column type of `field` (see `mssqlTypeFromField`): an
-   * encrypted field is `NVARCHAR(MAX)`; a text field that is an index member
-   * or a foreign-key target is keyed (`NVARCHAR(255)` without a length),
-   * since `NVARCHAR(MAX)` cannot be an index key.
+   * The SQL Server column type of `field` (see `mssqlTypeFromField`): a
+   * `@db.search.vector` field is `VECTOR(n)` on a server with the type, else
+   * JSON text (`vectorColumnType`); an encrypted field is `NVARCHAR(MAX)`; a
+   * text field that is an index member or a foreign-key target is keyed
+   * (`NVARCHAR(255)` without a length), since `NVARCHAR(MAX)` cannot be an
+   * index key.
    */
   typeMapper(field: TDbFieldMeta): string {
+    const dimensions = vectorDimensions(field);
+    if (dimensions !== undefined) {
+      return vectorColumnType(dimensions, this.driver.knownServerInfo());
+    }
     if (field.encrypted) return "NVARCHAR(MAX)";
     return mssqlTypeFromField(field, !field.fkTargetField && this._isKeyed(field));
   }
@@ -500,8 +539,16 @@ export class MssqlAdapter extends BaseDbAdapter {
     return isTextType(mssqlTypeFromField(field)) ? textValue : undefined;
   }
 
-  /** Warns, once per driver and only with a logger, about session settings the adapter does not expect. */
+  /**
+   * Reads the server's facts when the table has vector fields, whose column
+   * type depends on them ({@link typeMapper}); warns, once per driver and
+   * only with a logger, about session settings the adapter does not expect.
+   */
   async prepareTypeMapper(): Promise<void> {
+    if (this._vectorFields.length > 0) {
+      // (a connection failure: the statements that follow report it)
+      await this.driver.serverInfo().catch(() => undefined);
+    }
     await this._warnSessionSettings();
   }
 
@@ -736,9 +783,25 @@ export class MssqlAdapter extends BaseDbAdapter {
    * index: a table with a single-column primary key, on a server with
    * Full-Text Search (assumed until a connection has read the server's
    * facts). Elsewhere none: `$search` then searches the
-   * `@db.column.searchable` fields (rule 16).
+   * `@db.column.searchable` fields (rule 16). Then one vector entry per
+   * `@db.search.vector` field where vectors are searchable
+   * ({@link isVectorSearchable}).
    */
   override getSearchIndexes(): TSearchIndexInfo[] {
+    const vectors = this.isVectorSearchable()
+      ? this._vectorFields.map((field, i): TSearchIndexInfo => ({
+          name: field.indexName,
+          description: describeVector(field),
+          type: "vector",
+          fields: [field.path],
+          isDefault: i === 0,
+        }))
+      : [];
+    return [...this._textSearchIndexes(), ...vectors];
+  }
+
+  /** The text entries of {@link getSearchIndexes}. */
+  private _textSearchIndexes(): TSearchIndexInfo[] {
     const fullText = canHaveFullText({
       isView: this._table.isView,
       pkCols: this._pkCols,
@@ -930,6 +993,180 @@ export class MssqlAdapter extends BaseDbAdapter {
       await this._restoreReleased(ctx, this._takeReleased());
       throw error;
     }
+  }
+
+  // ── Geo and vector search (geo.ts, vector.ts) ───────────────────────────
+
+  /** `STDistance` on `GEOGRAPHY` points: meters on the WGS 84 ellipsoid, as PostGIS (rule 6). */
+  override isGeoSearchable(): boolean {
+    return true;
+  }
+
+  /**
+   * The rows by distance from `point` (`[lng, lat]`): closest first, then by
+   * the primary key; `$distance` in meters, within `$maxDistance` /
+   * `$minDistance`. A row without a point is never returned. Without a
+   * spatial index (a table without a primary key) the table is scanned.
+   */
+  override async geoSearch(
+    point: [number, number],
+    query: DbQuery,
+    indexName?: string,
+  ): Promise<Array<Record<string, unknown>>> {
+    const source = this._geoSource(point, query, indexName);
+    const rows = await this._distancePage(
+      source,
+      geoWindowFromControls(query.controls as Record<string, unknown>),
+      query.controls,
+    );
+    return rows.map(renameGeoDistance);
+  }
+
+  /** {@link geoSearch}'s page and the count of every row within the window. */
+  override async geoSearchWithCount(
+    point: [number, number],
+    query: DbQuery,
+    indexName?: string,
+  ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
+    const source = this._geoSource(point, query, indexName);
+    const window = geoWindowFromControls(query.controls as Record<string, unknown>);
+    const { data, count } = await this._distancePageAndCount(source, window, query.controls);
+    return { data: data.map(renameGeoDistance), count };
+  }
+
+  /** The rows of the geo index's column (`_resolveGeoColumn`) with their distance from `point`. */
+  private _geoSource(point: [number, number], query: DbQuery, indexName?: string): TSqlFragment {
+    const column = this._resolveGeoColumn(indexName);
+    return distanceSource(
+      this.resolveTableName(),
+      geoDistanceSql(sourceColumn(column), point),
+      this._sourceWhere(query.filter),
+    );
+  }
+
+  /**
+   * On a server with the `vector` type (SQL Server 2025, Azure SQL; assumed
+   * until a connection has read the server's facts), never on SQL Server
+   * 2022, whose vector fields are JSON text (rule 17).
+   */
+  override isVectorSearchable(): boolean {
+    return this._vectorFields.length > 0 && this.driver.knownServerInfo()?.vectorType !== false;
+  }
+
+  /**
+   * An exact scan (rule 17): `VECTOR_DISTANCE` from `vector` to every row the
+   * filter matches, closest first, then by the primary key; each row's
+   * `$score` on the shared scale, rows under the threshold (`$threshold`,
+   * else `@db.search.vector.threshold`) left out. `$limit` defaults to 20
+   * (1,000 with a `$skip`).
+   *
+   * @throws `NOT_SUPPORTED` on a server without the `vector` type
+   */
+  override async vectorSearch(
+    vector: number[],
+    query: DbQuery,
+    indexName?: string,
+  ): Promise<Array<Record<string, unknown>>> {
+    const search = await this._vectorSearch(vector, query, indexName);
+    const rows = await this._distancePage(search.source, search.window, search.controls);
+    return rows.map((row) => addVectorScore(row, search.metric));
+  }
+
+  /** {@link vectorSearch}'s page and the count of every row reaching the threshold. */
+  override async vectorSearchWithCount(
+    vector: number[],
+    query: DbQuery,
+    indexName?: string,
+  ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
+    const search = await this._vectorSearch(vector, query, indexName);
+    const { data, count } = await this._distancePageAndCount(
+      search.source,
+      search.window,
+      search.controls,
+    );
+    return { data: data.map((row) => addVectorScore(row, search.metric)), count };
+  }
+
+  /** The source, window, controls and metric of a vector search over the index `indexName` (else the first). */
+  private async _vectorSearch(
+    vector: number[],
+    query: DbQuery,
+    indexName?: string,
+  ): Promise<{
+    source: TSqlFragment;
+    window: TGeoWindow;
+    controls: DbControls;
+    metric: TVectorMetric;
+  }> {
+    const field = indexName
+      ? this._vectorFields.find((f) => f.indexName === indexName)
+      : this._vectorFields[0];
+    if (!field) throw vectorIndexNotFound(indexName);
+    if (!(await this.driver.serverInfo()).vectorType) throw vectorNotSupported();
+    const controls = query.controls;
+    const threshold = (controls.$threshold as number | undefined) ?? field.threshold;
+    return {
+      source: distanceSource(
+        this.resolveTableName(),
+        vectorDistanceSql(sourceColumn(field.column), field, vector),
+        this._sourceWhere(query.filter),
+      ),
+      window: {
+        maxDistance:
+          threshold === undefined ? undefined : vectorMaxDistance(field.similarity, threshold),
+      },
+      controls: { ...controls, $limit: controls.$limit ?? (controls.$skip ? 1000 : 20) },
+      metric: field.similarity,
+    };
+  }
+
+  /** The filter inside a `distanceSource`: relation predicates correlate to its alias `"t"`. */
+  private _sourceWhere(filter: FilterExpr): TSqlFragment {
+    return buildWhere(filter, { ...this._exact.where, qualifier: qi(SEARCH_SOURCE_ALIAS) });
+  }
+
+  /**
+   * A page of a distance-ranked source (`distanceSource`): within `window`,
+   * closest first, then by the primary key (`$sort` is not used); the
+   * distance column kept under a `$select`, decimals read exactly.
+   */
+  private _distancePage(
+    source: TSqlFragment,
+    window: TGeoWindow,
+    controls: DbControls,
+  ): Promise<Array<Record<string, unknown>>> {
+    const page = { ...controls, $sort: undefined };
+    const distance = controls.$select?.asArray?.length ? DISTANCE : undefined;
+    return this._read(page, (extra) =>
+      sourceRead(
+        source,
+        distanceWindow(window),
+        page,
+        distanceOrder(this._pkCols),
+        [distance, extra].filter(Boolean).join(", ") || undefined,
+      ),
+    );
+  }
+
+  /** {@link _distancePage} and the count of every row of `source` within `window`. */
+  private async _distancePageAndCount(
+    source: TSqlFragment,
+    window: TGeoWindow,
+    controls: DbControls,
+  ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
+    const where = distanceWindow(window);
+    const sql = `SELECT COUNT_BIG(*) AS "cnt" FROM ${source.sql} WHERE ${where.sql}`;
+    const params = [...source.params, ...where.params];
+    const countRows = async () => {
+      this._log(sql, params);
+      const row = await this._mapped(() => this._exec().get<{ cnt: unknown }>(sql, params));
+      return Number(row?.cnt ?? 0);
+    };
+    const page = this._distancePage(source, window, controls);
+    // a transaction is one connection: one statement after the other
+    if (this.inTransactionScope()) await page;
+    const [data, count] = await Promise.all([page, countRows()]);
+    return { data, count };
   }
 
   // ── Inserts ─────────────────────────────────────────────────────────────
@@ -1213,6 +1450,8 @@ export class MssqlAdapter extends BaseDbAdapter {
     }
     this._assertIncrements();
     this._warnForeignKeyCollations();
+    // the server's facts first: the column types and derived DDL depend on them
+    const info = await this.driver.serverInfo();
     await this._ensureSchema();
     const sql = buildCreateTable(
       this._quotedTable(),
@@ -1221,7 +1460,7 @@ export class MssqlAdapter extends BaseDbAdapter {
       {
         name: this._table.tableName,
         typeMapper: (field) => this.typeMapper(field),
-        dialect: ddlDialect(await this.driver.serverInfo()),
+        dialect: ddlDialect(info),
         identity: this._identity,
         deferForeignKeysTo: opts?.deferForeignKeysTo,
       },
@@ -1316,7 +1555,9 @@ export class MssqlAdapter extends BaseDbAdapter {
    * is refused). Rule 3's key length moves with the indexes: a text
    * member without a length is narrowed to `NVARCHAR(255)` right before its
    * index is created, and widened back to `NVARCHAR(MAX)` once no index is
-   * left over it (also when another index failed). The full-text index
+   * left over it (also when another index failed). A geo index is a spatial
+   * index (`spatialIndexSql`), skipped with a warning on a table without a
+   * primary key (SQL Server needs a clustered one). The full-text index
    * comes last (`fulltext/sync.ts`), reported as `atscript__fulltext`: a
    * key-length ALTER may have released it.
    */
@@ -1337,7 +1578,12 @@ export class MssqlAdapter extends BaseDbAdapter {
     };
     const changes = await this.syncIndexesWithDiff({
       dryRun,
-      skipIndex: (index) => (isPlainOrUnique(index) ? undefined : null),
+      skipIndex: (index) =>
+        index.type === "geo"
+          ? this._geoIndexSkip(index)
+          : isPlainOrUnique(index)
+            ? undefined
+            : null,
       listExisting: async () => {
         const indexes = groupIndexRows(
           await exec.all<{ name: string; col: string; desc: boolean; filter: string | null }>(
@@ -1350,7 +1596,10 @@ export class MssqlAdapter extends BaseDbAdapter {
       },
       renderDesiredDefinition: (index) => indexFilterDefinition(index, unfiltered(index)),
       renderDesiredColumn: (_index, f) => indexPart(f.name, f.sort === "desc"),
-      createIndex: (index, name) => putIndex(ctx, index, name, live.has(name)),
+      createIndex: (index, name) =>
+        index.type === "geo"
+          ? run(ctx, spatialIndexSql(quoted, index, name))
+          : putIndex(ctx, index, name, live.has(name)),
       dropIndex: async (name) => {
         if (isPlainOrUnique(this._table.indexes.get(name))) return; // (see `live`)
         // (an index a foreign key uses loses those foreign keys first: a renamed one)
@@ -1379,6 +1628,21 @@ export class MssqlAdapter extends BaseDbAdapter {
       });
     if (failure !== undefined) throw failure;
     return [...changes, ...fullText];
+  }
+
+  /**
+   * Index sync's verdict on a geo index: built (`undefined`) on a table with
+   * a primary key (the adapter's are clustered), warned and skipped without
+   * one (12008), skipped silently over a column that is no `GEOGRAPHY` (an
+   * encrypted field).
+   */
+  private _geoIndexSkip(index: TDbIndex): string | null | undefined {
+    const column = index.fields[0]?.name;
+    const field = this._table.fieldDescriptors.find((f) => f.physicalName === column);
+    if (!field?.isGeoPoint || field.encrypted) return null;
+    return this._pkCols.length > 0
+      ? undefined
+      : keylessGeoIndexWarning(index, this._table.tableName);
   }
 
   // ── Schema sync ─────────────────────────────────────────────────────────
