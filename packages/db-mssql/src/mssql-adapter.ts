@@ -39,8 +39,13 @@ import {
   stripPartitionRowNumber,
 } from "@atscript/db-sql-tools";
 import type { TFilterVisitorOptions, TSqlFragment, TSqlWriteLimit } from "@atscript/db-sql-tools";
+import { ALL_AGGREGATE_FNS, ALL_BUCKET_UNITS } from "@atscript/db";
+import type { AggregateFn, BucketUnit } from "@atscript/db";
+import { buildAggregateCount, buildAggregateSelect, mapQueryErrors } from "@atscript/db-sql-tools";
 
+import { exactAliases, exactGroupKeys } from "./aggregates";
 import { boundedWrite, writeBound } from "./bounded-write";
+import { ensureBucketZones } from "./calendar/bucket";
 import {
   TABLE_EXISTS_SQL,
   LIST_INDEXES_SQL,
@@ -55,7 +60,7 @@ import {
   isIncrement,
   unreferenceable,
 } from "./ddl";
-import { decimalReads, restoreDecimals } from "./decimal-read";
+import { decimalReads, restoreDecimals, textReads } from "./decimal-read";
 import { mssqlDialect, qi, quoteTableName } from "./dialect";
 import { mapWriteError, mssqlContention } from "./errors";
 import { buildWhere, decimalOperandPlaceholder, plainDecimal } from "./filter-builder";
@@ -466,6 +471,89 @@ export class MssqlAdapter extends BaseDbAdapter {
     this._log(sql, where.params);
     const row = await this._mapped(() => this._exec().get<{ cnt: unknown }>(sql, where.params));
     return Number(row?.cnt ?? 0);
+  }
+
+  // ── Aggregates and calendar buckets ─────────────────────────────────────
+
+  /** Every function: `countDistinct` (`COUNT(DISTINCT x)`), `first` / `last` (`FIRST_VALUE … ROWS UNBOUNDED PRECEDING`). */
+  override aggregateFns(): ReadonlySet<AggregateFn> {
+    return ALL_AGGREGATE_FNS;
+  }
+
+  /** Arithmetic in an aggregate `$select`: every operand a `FLOAT`, `/` through `NULLIF`. */
+  override supportsAggregateExpressions(): boolean {
+    return true;
+  }
+
+  /** `$where` on an aggregate: a `CASE WHEN … THEN 1 ELSE 0 END` column, tested with `= 1`. */
+  override supportsConditionalAggregates(): boolean {
+    return true;
+  }
+
+  /** `countDistinct` over several fields: distinct `JSON_ARRAY`s of the rows whose fields are all set. */
+  override supportsDistinctFieldLists(): boolean {
+    return true;
+  }
+
+  /** Two-level aggregates: the inner level is a derived table, every column named. */
+  override supportsNestedAggregates(): boolean {
+    return true;
+  }
+
+  /**
+   * Every unit. IANA zones map to SQL Server's Windows zone names (the Java
+   * adapter's list); a zone without one, or one the server lacks, is
+   * `BUCKET_TZ_UNAVAILABLE` (501).
+   */
+  override calendarBucketUnits(): ReadonlySet<BucketUnit> {
+    return ALL_BUCKET_UNITS;
+  }
+
+  /**
+   * A grouped read (`aggregates.ts`): `decimal` and `long` sums, averages and
+   * picks leave the server as exact text, and so do decimal group keys (an
+   * extra text column swapped in after the read); `$having` comparands of
+   * those aliases bind through a DECIMAL cast. `$limit: 0` reads nothing.
+   */
+  async aggregate(query: DbQuery): Promise<Array<Record<string, unknown>>> {
+    const controls = query.controls;
+    if (!controls.$count && controls.$limit === 0) return [];
+    await ensureBucketZones(controls, this.driver, (sql, params) => {
+      this._log(sql, params);
+      return this._exec().get<{ n: unknown }>(sql, params);
+    });
+    const table = this.resolveTableName();
+    const where = this._where(query.filter);
+    const exact = new Set([...this._decimalColumns.keys(), ...exactAliases(controls)]);
+    const filterOptions = { placeholder: decimalOperandPlaceholder(exact) };
+    if (controls.$count) {
+      const { sql, params } = buildAggregateCount(
+        mssqlDialect,
+        table,
+        where,
+        controls,
+        filterOptions,
+      );
+      this._log(sql, params);
+      const row = await mapQueryErrors(
+        mssqlDialect,
+        () => this._exec().get<{ count: unknown }>(sql, params),
+        controls,
+      );
+      return [{ count: Number(row?.count ?? 0) }];
+    }
+    const reads = textReads(exactGroupKeys(controls, this._decimalColumns));
+    const { sql, params } = buildAggregateSelect(
+      mssqlDialect,
+      table,
+      where,
+      controls,
+      filterOptions,
+      reads?.extra,
+    );
+    this._log(sql, params);
+    const rows = await mapQueryErrors(mssqlDialect, () => this._exec().all(sql, params), controls);
+    return restoreDecimals(rows, reads);
   }
 
   // ── Inserts ─────────────────────────────────────────────────────────────

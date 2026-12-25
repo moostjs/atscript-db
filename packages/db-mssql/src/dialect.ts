@@ -9,6 +9,8 @@ import {
 import type { SqlDialect, TSqlFragment } from "@atscript/db-sql-tools";
 import type { TViewJsonType } from "@atscript/db";
 
+import { mssqlAggregateArg, mssqlAggregateResult, mssqlCountDistinctColumns } from "./aggregates";
+import { mssqlCalendarBucket, serverZoneError } from "./calendar/bucket";
 import { errorNumber } from "./driver/driver-error";
 import { readLockHint } from "./read-lock";
 
@@ -118,7 +120,9 @@ export function invalidQuery(path: string, message: string, details: string): Db
  * - 2628 / 8152: text longer than its column (refused, never cut);
  * - 195 naming `REGEXP_LIKE`: a `$regex` a LIKE cannot express, on a
  *   server without `REGEXP_LIKE`;
- * - 19300–19399: a pattern `REGEXP_LIKE` cannot compile.
+ * - 19300–19399: a pattern `REGEXP_LIKE` cannot compile;
+ * - 9820: a calendar bucket's zone the server does not know
+ *   (`BUCKET_TZ_UNAVAILABLE`; the adapter probes the zones first).
  */
 export function mapMssqlQueryError(error: unknown, arithmetic: boolean): Error | undefined {
   const n = errorNumber(error);
@@ -138,6 +142,9 @@ export function mapMssqlQueryError(error: unknown, arithmetic: boolean): Error |
     case 2628:
     case 8152: {
       return invalidQuery("", `Value too long: ${message}`, message);
+    }
+    case 9820: {
+      return serverZoneError(message);
     }
     case 195: {
       return message.includes("REGEXP_LIKE")
@@ -179,6 +186,17 @@ export const mssqlDialect: SqlDialect = {
   limitOne: " OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY",
   emptyOrderBy: NO_ORDER,
   readLockHint,
+  // Aggregates (aggregates.ts) and calendar buckets (calendar/bucket.ts).
+  // FIRST_VALUE over an NVARCHAR(MAX) order key needs the ROWS frame (8728).
+  orderedWindowFrame: " ROWS UNBOUNDED PRECEDING",
+  conditionalAggregate: "case",
+  truthy: (column) => `${column} = 1`,
+  countDistinctColumns: mssqlCountDistinctColumns,
+  namedDerivedColumns: true,
+  aggregateArg: mssqlAggregateArg,
+  aggregateResult: mssqlAggregateResult,
+  castDouble: (expr) => `CAST(${expr} AS FLOAT)`,
+  calendarBucket: mssqlCalendarBucket,
   stringLiteral: mssqlStringLiteral,
   booleanLiteral: (value) => (value ? "1" : "0"),
   // Booleans stay booleans, so they bind as BIT (an INT param against a BIT

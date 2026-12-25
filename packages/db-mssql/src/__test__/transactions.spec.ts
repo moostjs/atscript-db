@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, vi } from "vite-plus/test";
-import { ALL_ISOLATION_LEVELS, DbError } from "@atscript/db";
+import { ALL_ISOLATION_LEVELS } from "@atscript/db";
 
 import { createAdapter, MssqlAdapter } from "../index";
 import { bindTable, caught, prepareFixtures, serverError } from "./test-utils";
@@ -98,16 +98,9 @@ describe("capabilities", () => {
       geo: false,
       search: false,
       tokens: false,
-      expressions: false,
-      buckets: 0,
+      expressions: true,
+      buckets: 6,
     });
-  });
-
-  it("aggregates are refused", async () => {
-    const { adapter } = bind();
-    const error = await adapter.aggregate({ filter: {}, controls: {} }).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(DbError);
-    expect((error as DbError).code).toBe("NOT_SUPPORTED");
   });
 });
 

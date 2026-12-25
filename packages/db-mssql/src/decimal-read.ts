@@ -2,7 +2,7 @@ import type { UniquSelect } from "@atscript/db";
 
 import { qi } from "./dialect";
 
-/** The decimal columns a read returns as exact text. */
+/** The exact columns (decimals, exact group keys) a read returns as text. */
 export interface TDecimalReads {
   /** The SELECT-list items: `CONVERT(VARCHAR(48), "price") AS "__as_d0", …`. */
   extra: string;
@@ -14,14 +14,19 @@ export interface TDecimalReads {
 const MONEY_TYPE = /^(?:small)?money$/i;
 
 /**
- * The exact text of decimal column `column` whose SQL Server type is
- * `sqlType`: `CONVERT(VARCHAR(48), "c")` prints a DECIMAL / NUMERIC at its
- * scale (`"12.50"`); a MONEY / SMALLMONEY takes style 2, all 4 of its
- * decimals (`"12.3456"`; the default style 0 rounds to 2).
+ * The exact text of the rendered value `expr` of SQL Server type `sqlType`:
+ * `CONVERT(VARCHAR(48), x)` prints a DECIMAL / NUMERIC at its scale
+ * (`"12.50"`) and a BIGINT in full; a MONEY / SMALLMONEY takes style 2, all
+ * 4 of its decimals (`"12.3456"`; the default style 0 rounds to 2).
  */
-export function decimalTextSql(column: string, sqlType: string): string {
+export function exactTextSql(expr: string, sqlType = ""): string {
   const style = MONEY_TYPE.test(sqlType.trim()) ? ", 2" : "";
-  return `CONVERT(VARCHAR(48), ${qi(column)}${style})`;
+  return `CONVERT(VARCHAR(48), ${expr}${style})`;
+}
+
+/** The exact text of decimal column `column` whose SQL Server type is `sqlType` ({@link exactTextSql}). */
+export function decimalTextSql(column: string, sqlType: string): string {
+  return exactTextSql(qi(column), sqlType);
 }
 
 /**
@@ -29,8 +34,7 @@ export function decimalTextSql(column: string, sqlType: string): string {
  * `decimalColumns` (physical name → SQL Server type) without a projection,
  * else those it selects — or `undefined` when it reads none. The driver
  * reads a DECIMAL as a lossy JS number; {@link decimalTextSql} prints its
- * exact digits. The aliases are positional (`__as_d0`, …): never a table
- * column's name, so an ORDER BY still sorts the column by value.
+ * exact digits ({@link textReads}).
  */
 export function decimalReads(
   decimalColumns: ReadonlyMap<string, string>,
@@ -41,12 +45,21 @@ export function decimalReads(
   const columns = selected?.length
     ? selected.filter((c) => decimalColumns.has(c))
     : [...decimalColumns.keys()];
-  if (columns.length === 0) return undefined;
-  const aliases = columns.map((column, i): [string, string] => [`__as_d${i}`, column]);
+  return textReads(new Map(columns.map((column) => [column, decimalColumns.get(column)!])));
+}
+
+/**
+ * The exact-text reads of `columns` (name → SQL Server type, see
+ * {@link decimalTextSql}), or `undefined` for none: the columns of a row
+ * read ({@link decimalReads}), or a grouped read's exact group keys. The
+ * aliases are positional (`__as_d0`, …): never a column's name, so an ORDER
+ * BY still sorts the column by value.
+ */
+export function textReads(columns: ReadonlyMap<string, string>): TDecimalReads | undefined {
+  if (columns.size === 0) return undefined;
+  const aliases = [...columns.keys()].map((column, i): [string, string] => [`__as_d${i}`, column]);
   const extra = aliases
-    .map(
-      ([alias, column]) => `${decimalTextSql(column, decimalColumns.get(column)!)} AS ${qi(alias)}`,
-    )
+    .map(([alias, column]) => `${decimalTextSql(column, columns.get(column)!)} AS ${qi(alias)}`)
     .join(", ");
   return { extra, aliases };
 }
