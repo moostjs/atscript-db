@@ -26,13 +26,42 @@ const ROWS = [
     title: "t1",
     profile: { city: "C", note: "N", pin: "PIN" },
     items: [{ name: "i", key: "KEY" }],
+    settings: {},
     cfg: { theme: "dark", token: "TOKEN" },
     pref: { lang: "en", zone: "utc" },
     ownerId: 1,
   },
-  { id: 2, title: "t2", items: [] },
+  { id: 2, title: "t2", items: [], settings: {} },
   // a value only in the leaves a narrower `$select` leaves out
-  { id: 3, title: "t3", profile: { city: "D", pin: "PIN" }, items: [], pref: { lang: "de" } },
+  {
+    id: 3,
+    title: "t3",
+    profile: { city: "D", pin: "PIN" },
+    items: [],
+    pref: { lang: "de" },
+    settings: {},
+  },
+];
+
+// a sealed value only, no value, both
+const VAULTS = [
+  {
+    id: 11,
+    title: "v1",
+    items: [],
+    settings: { token: "TOKEN" },
+    vault: { pin: "PIN" },
+    ownerId: 2,
+  },
+  { id: 12, title: "v2", items: [], settings: {}, ownerId: 2 },
+  {
+    id: 13,
+    title: "v3",
+    items: [],
+    settings: { color: "red", token: "TOKEN" },
+    vault: { note: "n", pin: "PIN" },
+    ownerId: 2,
+  },
 ];
 
 const REQUIRED = {
@@ -171,6 +200,41 @@ describe.each([
       const res = await get("owners/query?$with=accts($select=profile)");
       expect(res.body[0].accts[0].profile).toEqual({ city: "C", note: "N" });
     });
+  });
+
+  describe("an object with a sealed value only", () => {
+    let tables: any[];
+    beforeAll(async () => {
+      const { SiOwner, SiAcct } = await import("./fixtures/sealed-inside.as");
+      tables = [space.getTable(SiOwner), space.getTable(SiAcct)];
+      await tables[0].insertMany([{ id: 2, name: "p" }]);
+      await tables[1].insertMany(VAULTS);
+    });
+    afterAll(async () => {
+      await tables[1].deleteMany({ ownerId: 2 });
+      await tables[0].deleteMany({ id: 2 });
+    });
+
+    // `{}` where another row has no key would tell that the sealed leaf has a value
+    it.each(["$sort=id", "$sort=id&$select=-title", "$sort=id&$select=-ownerId", "$select=vault"])(
+      "reads as one without a value: $with=accts(%s)",
+      async (q) => {
+        const rows = (await get(`owners/query?id=2&$with=accts(${q})`)).body[0].accts;
+        expect(rows).toHaveLength(3);
+        const [sealedOnly, none, both] = rows;
+        expect("vault" in sealedOnly).toBe("vault" in none);
+        expect(sealedOnly.vault).toEqual(none.vault);
+        expect(both.vault).toEqual({ note: "n" });
+        // (a required object is in every row, and stays there)
+        if (!q.includes("=vault")) {
+          expect(rows.map((row: any) => row.settings)).toEqual([{}, {}, { color: "red" }]);
+        }
+        expect("title" in both).toBe(!/-title|=vault/.test(q));
+        expect("ownerId" in both).toBe(!q.includes("-ownerId"));
+        const root = (await get(`accts/query?ownerId=2&$sort=id&${q}`)).body;
+        expect(rows.map((row: any) => row.vault)).toEqual(root.map((row: any) => row.vault));
+      },
+    );
   });
 
   describe("a grouped query", () => {

@@ -163,7 +163,7 @@ import {
   verdictError,
 } from "./http-errors";
 import { OneIdQuery } from "./one-query";
-import { stripRows, type TRowShape } from "./row-strip";
+import { planStrip, stripRows, type TRowShape, type TRowStrip } from "./row-strip";
 import { logServerFault } from "./server-fault";
 import { dbErrorToHttp } from "./validation-interceptor";
 import { controllerOf } from "./actions/controller-access";
@@ -384,6 +384,8 @@ interface TProjectedRead {
   kept(): string[] | null;
   /** The host-field step; `undefined` when the bound readable has no `@db.compute.host` field. */
   readonly host: THostRead | undefined;
+  /** Removes the objects a write-only field leaves empty — see `AsDbReadableController._emptiedBySeal`. */
+  readonly emptied: TRowStrip | undefined;
 }
 
 /**
@@ -1476,6 +1478,40 @@ export class AsDbReadableController<
   }
 
   /**
+   * The strip that takes an object out of the rows — and of the related rows
+   * of `withRels` — when a sealed leaf was all it held: a document store
+   * returns `{}` for it, and no key for one without a value, which would tell
+   * that the sealed leaf has a value. A required object is in every row and
+   * stays. `undefined` when there is no such object, or the store has no
+   * nested objects.
+   */
+  private _emptiedBySeal(withRels: unknown): TRowStrip | undefined {
+    const { sealedFor } = this.fieldVisibility;
+    const paths: string[] = [];
+    const removable = new Set<string>();
+    const add = (readable: AtscriptDbReadable<any>, prefix: string): void => {
+      for (const path of sealedFor(readable, prefix)) {
+        let optional = false;
+        for (let at = path.indexOf("."); at >= 0; at = path.indexOf(".", at + 1)) {
+          const parent = path.slice(0, at);
+          optional ||= readable.flatMap?.get(parent)?.optional === true;
+          if (optional) removable.add(prefix + parent);
+        }
+        if (optional) paths.push(prefix + path);
+      }
+    };
+    add(this.readable, "");
+    this._walkWith(withRels, this.readable, "", (_rel, target, path) => {
+      add(target, `${path}.`);
+      return undefined;
+    });
+    if (paths.length === 0 || !this.readable.dbAdapter.supportsNestedObjects()) return undefined;
+    return planStrip(paths, undefined, {
+      bareParent: (path) => (removable.has(path) ? "absent" : undefined),
+    });
+  }
+
+  /**
    * The read controls with every level sealed — the root `$select` (`select`,
    * the {@link transformProjection} result) and each `$with` entry's
    * `$select` lose the paths {@link TDbFieldVisibility.sealedFor} names for
@@ -2104,6 +2140,7 @@ export class AsDbReadableController<
         select,
         kept: keptPaths,
         host: plan && serveHost(this._hostSource, plan, keptPaths(), this._rowShape),
+        emptied: this._emptiedBySeal(sealed.$with),
       };
     };
     return { sealed, finish };
@@ -3526,11 +3563,11 @@ export class AsDbReadableController<
     rows: Record<string, unknown>[],
     prep: TAugmentationPrep | null,
     ctx: TDbDecorateContext,
-    host?: THostRead,
+    projected: TProjectedRead,
   ): void | Promise<void> {
     const overlay = prep?.scopeOverlay;
     if (!prep || (!overlay && prep.delegations.length === 0)) {
-      return this._augmentAndDecorate(rows, prep, ctx, host);
+      return this._augmentAndDecorate(rows, prep, ctx, projected);
     }
     return (async () => {
       const names = prep.envelopes.map((e) => e.info.name);
@@ -3538,7 +3575,7 @@ export class AsDbReadableController<
         overlay ? this._scopeMasks(rows, names, "rows", overlay) : undefined,
         Promise.all(prep.delegations.map((d) => this._delegatedRowVerdicts(rows, d))),
       ]);
-      await this._augmentAndDecorate(rows, prep, ctx, host, masks, delegated);
+      await this._augmentAndDecorate(rows, prep, ctx, projected, masks, delegated);
     })();
   }
 
@@ -3551,7 +3588,7 @@ export class AsDbReadableController<
     rows: Record<string, unknown>[],
     prep: TAugmentationPrep | null,
     ctx: TDbDecorateContext,
-    host: THostRead | undefined,
+    { host, emptied }: TProjectedRead,
     outOfScope?: ReadonlyMap<string, readonly boolean[]>,
     delegated?: ReadonlyArray<ReadonlyArray<TDbAvailableActions | undefined>>,
   ): void | Promise<void> {
@@ -3566,6 +3603,7 @@ export class AsDbReadableController<
       });
       if (prep.delegations.length > 0) mergeDelegatedActions(rows, delegated ?? []);
     }
+    if (emptied) stripRows(rows, emptied);
     let pending =
       host && host.served.size > 0
         ? this.computeHost!(rows as never, { ...ctx, fields: host.served } as never)
@@ -3834,7 +3872,7 @@ export class AsDbReadableController<
         projection: projected.select,
         controls,
       },
-      projected.host,
+      projected,
     );
     if (pending) await pending;
     return result;
@@ -4545,7 +4583,7 @@ export class AsDbReadableController<
         projection: projected.select,
         controls,
       },
-      projected.host,
+      projected,
     );
     if (pending) await pending;
     return rows[0] as unknown as DataType;

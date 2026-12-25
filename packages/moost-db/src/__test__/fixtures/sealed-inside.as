@@ -30,6 +30,20 @@ export interface SiAcct {
         pin?: string
     }
 
+    settings: {
+        color?: string
+
+        @db.writeOnly
+        token?: string
+    }
+
+    vault?: {
+        note?: string
+
+        @db.writeOnly
+        pin?: string
+    }
+
     items: {
         name: string
 

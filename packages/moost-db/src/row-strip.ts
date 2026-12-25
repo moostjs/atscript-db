@@ -47,7 +47,7 @@ interface TDropPath {
 export function planStrip(
   paths: readonly string[],
   selected: readonly string[] | undefined,
-  shape?: TRowShape,
+  shape?: Pick<TRowShape, "bareParent">,
   isEmptied: (parent: string) => boolean = () => false,
 ): TRowStrip {
   const dropKeys: string[] = [];
@@ -62,7 +62,7 @@ export function planStrip(
 function dropPath(
   path: string,
   selected: readonly string[] | undefined,
-  shape: TRowShape | undefined,
+  shape: Pick<TRowShape, "bareParent"> | undefined,
   isEmptied: (parent: string) => boolean,
 ): TDropPath {
   const parts = path.split(".");
