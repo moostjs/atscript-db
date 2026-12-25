@@ -1410,20 +1410,10 @@ export class SqliteAdapter extends BaseDbAdapter {
             this._log(copySql);
             this.driver.exec(copySql);
 
-            // SQLite keeps a text that is no number in a number column
-            for (const { name, type } of existing) {
-              const field = fieldsByName.get(name);
-              if (type !== "TEXT" || !field || field.designType === "boolean") continue;
-              if (!["REAL", "INTEGER"].includes(this.typeMapper(field))) continue;
-              const bad = this.driver.get<{ v: unknown }>(
-                `SELECT "${esc(name)}" AS v FROM "${esc(tempName)}" WHERE typeof("${esc(name)}") = 'text' LIMIT 1`,
-              );
-              if (bad) {
-                throw new Error(
-                  `column "${name}" of "${tableName}" becomes a number, but holds ${JSON.stringify(bad.v)}`,
-                );
-              }
-            }
+            this._checkNumbers(
+              tempName,
+              existing.filter((c) => c.type === "TEXT").map((c) => fieldsByName.get(c.name)),
+            );
           }
 
           this._keepSequence(tableName, tempName);
@@ -1460,6 +1450,23 @@ export class SqliteAdapter extends BaseDbAdapter {
     });
   }
 
+  /** Fails when a number column of `fields` holds a text: SQLite keeps one that is no number. */
+  private _checkNumbers(table: string, fields: Array<TDbFieldMeta | undefined>): void {
+    for (const field of fields) {
+      if (!field || field.designType === "boolean") continue;
+      if (!["REAL", "INTEGER"].includes(this.typeMapper(field))) continue;
+      const name = field.physicalName;
+      const bad = this.driver.get<{ v: unknown }>(
+        `SELECT "${esc(name)}" AS v FROM "${esc(table)}" WHERE typeof("${esc(name)}") = 'text' LIMIT 1`,
+      );
+      if (bad) {
+        throw new Error(
+          `column "${name}" of "${this.resolveTableName()}" becomes a number, but holds ${JSON.stringify(bad.v)}`,
+        );
+      }
+    }
+  }
+
   /**
    * Fails a rebuild whose rows (another type or collation) a unique index of the table no longer
    * takes: found after it, the table would be left without that index.
@@ -1489,22 +1496,25 @@ export class SqliteAdapter extends BaseDbAdapter {
     }
   }
 
+  /**
+   * With foreign keys off: `DROP TABLE` would apply the delete rule of the
+   * tables that refer to this one to their rows.
+   */
   async dropTable(): Promise<void> {
-    return this._stmt(() => {
-      const tableName = this.resolveTableName();
-      this._dropAllFtsTables(tableName);
-      this._dropAllVecTables(tableName);
-      const ddl = `DROP TABLE IF EXISTS "${esc(tableName)}"`;
-      this._log(ddl);
-      this.driver.exec(ddl);
-    });
+    return this.dropTablesByName([this.resolveTableName()]);
   }
 
   async copyFromJsonColumn(source: string, targets: readonly TJsonCopyTarget[]): Promise<void> {
-    return this._stmt(() => {
-      const sql = buildJsonColumnCopy(sqliteDialect, this.resolveTableName(), source, targets);
+    // One transaction: a value that does not fit leaves the targets empty, for the next sync
+    return this.withTransaction(async () => {
+      const tableName = this.resolveTableName();
+      const sql = buildJsonColumnCopy(sqliteDialect, tableName, source, targets);
       this._log(sql);
       this.driver.exec(sql);
+      this._checkNumbers(
+        tableName,
+        targets.map((t) => t.field),
+      );
     });
   }
 
@@ -1598,8 +1608,8 @@ export class SqliteAdapter extends BaseDbAdapter {
    * Drops a group of mutually referencing tables with FK enforcement off for
    * the duration (`PRAGMA foreign_keys` is a no-op inside a transaction, so
    * the exclusive connection hold — not a `BEGIN` — keeps another context's
-   * transaction from overlapping it). Safe because schema sync only passes
-   * groups whose referrers are all inside the group.
+   * transaction from overlapping it). Schema sync passes groups whose referrers
+   * are all inside the group, and a table it creates again ({@link dropTable}).
    */
   override async dropTablesByName(tableNames: string[]): Promise<void> {
     return this._withExclusiveConnection(async () => {

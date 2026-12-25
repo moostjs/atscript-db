@@ -406,7 +406,7 @@ export async function executeSyncTable(
           );
         }
         if (fkChangeRecreates(facts) && !fkSkipped) {
-          await recreateKeepingRenames(readable, diff, init);
+          await recreateWithColumns(readable, diff, init);
           if (diff.removed.length > 0) init.columnsDropped = diff.removed.map((c) => c.name);
           if (diff.primaryKeyChanged) {
             // The recreated table already carries the new key.
@@ -1380,17 +1380,19 @@ async function dropAndRecreate(
 /**
  * `recreateTable()` before the column diff is applied: it copies the rows by
  * column name, so the columns renamed in this run are renamed first — under
- * the old name their values would not be copied.
+ * the old name their values would not be copied — and the new ones are added,
+ * which fills them in the rows that exist (a derived one computes itself).
  */
-async function recreateKeepingRenames(
+async function recreateWithColumns(
   readable: AtscriptDbReadable,
   diff: TColumnDiff,
   init: TSyncEntryInit,
 ): Promise<void> {
   const adapter = readable.dbAdapter;
-  if (diff.renamed.length > 0 && adapter.syncColumns) {
+  const added = diff.added.filter((field) => !field.derived);
+  if ((diff.renamed.length > 0 || added.length > 0) && adapter.syncColumns) {
     const { renamed } = await adapter.syncColumns({
-      added: [],
+      added,
       removed: [],
       renamed: diff.renamed,
       typeChanged: [],
@@ -1403,6 +1405,13 @@ async function recreateKeepingRenames(
   await adapter.recreateTable!();
   init.recreated = true;
   init.status = "alter";
+  reportAdded(init, diff);
+}
+
+/** The new columns of a table made again: part of it, so no `syncColumns` result names them. */
+function reportAdded(init: TSyncEntryInit, diff: TColumnDiff): void {
+  if (diff.added.length === 0) return;
+  init.columnsAdded = [...(init.columnsAdded ?? []), ...diff.added.map((f) => f.physicalName)];
 }
 
 async function applyColumnDiff(
@@ -1451,9 +1460,10 @@ async function applyColumnDiff(
         );
       } else {
         await dropAndRecreate(adapter, init, name, ensureOpts);
+        reportAdded(init, diff);
       }
     } else if (strategy === "recreate") {
-      await recreateKeepingRenames(readable, diff, init);
+      await recreateWithColumns(readable, diff, init);
     } else if (strategy === "modify") {
       // Adapter can handle type changes in-place (e.g. MySQL MODIFY COLUMN)
       // Defer to the single syncColumns call below
@@ -1483,7 +1493,7 @@ async function applyColumnDiff(
         needsSyncColumns = true;
         init.status = "alter";
       } else if (needsDdlForNullableDefaults(adapter)) {
-        await recreateKeepingRenames(readable, diff, init);
+        await recreateWithColumns(readable, diff, init);
       } else {
         // Schema-less adapter — just mark as alter; snapshot will be updated
         init.status = "alter";

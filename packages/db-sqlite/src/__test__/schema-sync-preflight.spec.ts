@@ -209,7 +209,7 @@ describe("SQLite: schema-sync pre-flight, ordering and primitives", () => {
     driver.exec(`INSERT INTO "pf_cycle_b" ("id", "name", "aId") VALUES (1, 'b', 1)`);
     driver.exec(`UPDATE "pf_cycle_a" SET "bId" = 1`);
 
-    const result = await sync.run([], { force: true, onError: "silent" });
+    const result = await sync.run([fx.PfSurvivor], { force: true, onError: "silent" });
     expect(result.status).toBe("synced");
     const a = result.entries.find((e) => e.name === "pf_cycle_a")!;
     expect(a.status).toBe("drop");

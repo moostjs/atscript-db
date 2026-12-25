@@ -1215,7 +1215,9 @@ export class AtscriptDbTable<
       checkDepthOverflow(payloads as Array<Record<string, unknown>>, maxDepth, this._meta);
     }
 
-    const singleStatement = this._isSingleStatementWrite(payloads, depth, guard, check);
+    const singleStatement =
+      this._isSingleStatementWrite(payloads, depth, guard, check) ||
+      (depth === 0 && !check && this._isCappedBatch(payloads as Array<Record<string, unknown>>));
     return this._normalizeWrite(() =>
       this._inWriteTransaction(singleStatement, async () => {
         // Clone (dropping `undefined` props — deep at the root call only, the
@@ -2881,6 +2883,16 @@ export class AtscriptDbTable<
       if (value !== undefined && value !== null) return false;
     }
     return true;
+  }
+
+  /**
+   * Whether `payloads` are rows of a `@db.mongo.capped` table alone: MongoDB
+   * takes no write to a capped collection in a transaction, so they are
+   * inserted outside of one.
+   */
+  private _isCappedBatch(payloads: Array<Record<string, unknown>>): boolean {
+    const metadata = this.type.metadata as unknown as ReadonlyMap<string, unknown>;
+    return metadata.has("db.mongo.capped") && !this._carriesNav(payloads);
   }
 
   /** Runs a write body inside the adapter transaction — or directly for a single-statement write. */

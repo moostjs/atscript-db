@@ -1718,6 +1718,16 @@ export class SchemaSync {
       }
     }
 
+    // An empty list is a mistake in the start code, not a model without tables
+    const [firstTable] = d.removedTableSet;
+    if (!safe && d.allReadables.length === 0 && firstTable !== undefined) {
+      addRefusal(
+        refusals,
+        firstTable,
+        `No models given: this would delete every table that sync made (${[...d.removedTableSet].join(", ")}). Pass the models, or drop the tables yourself.`,
+      );
+    }
+
     // Neither renamed nor dropped, the old table would be forgotten with its rows
     for (const { tableName, renamedFrom } of d.renameConflicts) {
       addRefusal(
@@ -2360,10 +2370,22 @@ export class SchemaSync {
       }
     }
 
+    // A table that sync neither made nor completed is not its own: tracked, it
+    // would be dropped with its rows once the model is gone
+    const notOwn = new Set<string>();
+    for (const { name, pendingRename, planEntry, readable } of d.tables) {
+      if (d.trackedNames.has(name) || pendingRename) continue;
+      if (pending.get(name)?.status !== "error") continue;
+      const made =
+        planEntry.status === "create" &&
+        (await this.space.objectExists(name, readable.schema)) !== false;
+      if (!made) notOwn.add(name);
+    }
+
     // Tracking = what sync believes exists: current readables (a pending
     // rename that did not run under its OLD name) + undropped removals
     await this.store.writeTrackedList(
-      allReadables.filter((r) => !stillUnderOldName.has(r.tableName)),
+      allReadables.filter((r) => !stillUnderOldName.has(r.tableName) && !notOwn.has(r.tableName)),
       [...retained, ...stillUnderOldName.values()],
     );
 
