@@ -678,6 +678,30 @@ export interface EfOrderRow extends EfOrderRowBase {
 }`,
       "@db.compute operand 'label' is a string — operands must be number fields",
     ],
+    [
+      // WHY: PostgreSQL failed the read, SQLite and MySQL answered a wrong number
+      "a @db.compute operand typed as a union of string literals",
+      `
+@db.table 'ef_orders'
+export interface EfOrder {
+    @meta.id
+    id: string
+
+    status: 'new' | 'paid'
+}
+
+@db.view 'ef_order_rows'
+@db.view.for EfOrder
+export interface EfOrderRow {
+    id: EfOrder.id
+
+    status: EfOrder.status
+
+    @db.compute \`status + 2\`
+    score?: number
+}`,
+      "@db.compute operand 'status' is a string — operands must be number fields",
+    ],
   ])("report %s", async (_name, source, message) => {
     expect(await diagnostics(customers + source)).toEqual([message]);
   });
