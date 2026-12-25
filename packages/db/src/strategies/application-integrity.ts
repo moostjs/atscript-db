@@ -148,7 +148,7 @@ export class ApplicationIntegrity extends IntegrityStrategy {
       ]);
     }
 
-    const targets = this.cascadeTargets(cascadeResolver, tableName);
+    const targets = cascadeResolver(tableName);
     if (targets.length === 0) {
       return undefined;
     }
@@ -308,12 +308,7 @@ export class ApplicationIntegrity extends IntegrityStrategy {
    */
   needsCascade(cascadeResolver: TCascadeResolver | undefined, tableName?: string): boolean {
     if (!cascadeResolver) return false;
-    return tableName === undefined || this.cascadeTargets(cascadeResolver, tableName).length > 0;
-  }
-
-  /** The references to `tableName` whose `onDelete` this strategy carries out: all of them. */
-  protected cascadeTargets(cascadeResolver: TCascadeResolver, tableName: string): TCascadeTarget[] {
-    return cascadeResolver(tableName);
+    return tableName === undefined || cascadeResolver(tableName).length > 0;
   }
 
   // ── Private helpers ──────────────────────────────────────────────────────
@@ -385,7 +380,9 @@ export class ApplicationIntegrity extends IntegrityStrategy {
  * (`FK_VIOLATION`) and the delete of a referenced row (`CONFLICT`,
  * `FK_RESTRICT`), as with native foreign keys; the generic layer runs
  * `cascade`, `setNull` and `setDefault` before the delete, in its
- * transaction.
+ * transaction — counting the `restrict` children first, as
+ * {@link ApplicationIntegrity} does, so a delete they refuse changes nothing
+ * (a caller's transaction it joins has no savepoint to undo the cascades).
  */
 export class ApplicationCascadeIntegrity extends ApplicationIntegrity {
   /** No look-up: the database checks the references on the write. */
@@ -394,15 +391,20 @@ export class ApplicationCascadeIntegrity extends ApplicationIntegrity {
   }
 
   /**
-   * Only `cascade`, `setNull` and `setDefault`: the database refuses the
-   * delete a `restrict` / `noAction` key forbids.
+   * Only a `cascade`, `setNull` or `setDefault` reference needs the pass: a
+   * table referenced only by `restrict` / `noAction` keys is one DELETE, which
+   * the database refuses while a child exists.
    */
-  protected override cascadeTargets(
-    cascadeResolver: TCascadeResolver,
-    tableName: string,
-  ): TCascadeTarget[] {
-    return cascadeResolver(tableName).filter(
-      ({ fk }) => fk.onDelete !== "restrict" && fk.onDelete !== "noAction",
+  override needsCascade(
+    cascadeResolver: TCascadeResolver | undefined,
+    tableName?: string,
+  ): boolean {
+    if (!cascadeResolver) return false;
+    return (
+      tableName === undefined ||
+      cascadeResolver(tableName).some(
+        ({ fk }) => fk.onDelete !== "restrict" && fk.onDelete !== "noAction",
+      )
     );
   }
 }

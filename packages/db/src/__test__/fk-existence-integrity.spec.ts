@@ -179,24 +179,76 @@ describe("writes: the database checks the references", () => {
   });
 });
 
+/** The `CONFLICT` entry of the core's restrict count: user 1's category. */
+const restrictedByCategory = expect.objectContaining({
+  path: "users",
+  code: "FK_RESTRICT",
+  params: { table: "users", referencedBy: "categories", fields: ["ownerId"] },
+});
+
 describe("deletes: the database refuses restrict, the core cascades", () => {
-  it("cascade children go first; a restrict child is not counted", async () => {
+  it("a cascade and a restrict child: the restrict count refuses the delete before any cascade", async () => {
+    const s = space();
+    const users = s.getTable(fx.User);
+    const projects = s.getTable(fx.Project);
+    const categories = s.getTable(fx.Category);
+    seedUsers();
+    for (const remove of [() => users.deleteOne(1), () => users.deleteMany({ id: 1 })]) {
+      const error = (await remove().catch((e: unknown) => e)) as DbError;
+      expect(error).toBeInstanceOf(DbError);
+      expect(error.code).toBe("CONFLICT");
+      expect(error.errors).toEqual([restrictedByCategory]);
+    }
+    expect(methods(categories)).toEqual(["count", "count"]);
+    expect(methods(projects)).toEqual([]);
+    expect(methods(users)).not.toContain("deleteOne");
+    expect(methods(users)).not.toContain("deleteMany");
+    expect(store.get("projects")!.map((p) => p.id)).toEqual([10, 30]);
+    expect(store.get("users")!.map((u) => u.id)).toEqual([1, 2]);
+  });
+
+  it("inside a caller's transaction that goes on after the refusal, nothing is deleted", async () => {
     const s = space();
     const users = s.getTable(fx.User);
     s.getTable(fx.Project);
+    s.getTable(fx.Category);
+    seedUsers();
+    // The mock undoes nothing, as a joined transaction the caller commits:
+    // were the cascade run before the database's refusal, its deletes would stay.
+    const adapter = users.dbAdapter as MockAdapter;
+    adapter.deleteOne = refusedWhileReferenced(adapter.deleteOne.bind(adapter));
+    adapter.deleteMany = refusedWhileReferenced(adapter.deleteMany.bind(adapter));
+    const errors: unknown[] = [];
+    await adapter.withTransaction(async () => {
+      await users.deleteOne(1).catch((e: unknown) => errors.push(e));
+      await users.deleteMany({ id: 1 }).catch((e: unknown) => errors.push(e));
+    });
+    expect(errors).toHaveLength(2);
+    for (const error of errors as DbError[]) {
+      expect(error.code).toBe("CONFLICT");
+      expect(error.errors).toEqual([restrictedByCategory]);
+    }
+    expect(store.get("projects")!.map((p) => p.id)).toEqual([10, 30]);
+    expect(store.get("users")!.map((u) => u.id)).toEqual([1, 2]);
+  });
+
+  it("no restrict child: the restrict count finds none, the cascade children go first", async () => {
+    const s = space();
+    const users = s.getTable(fx.User);
+    const projects = s.getTable(fx.Project);
     const categories = s.getTable(fx.Category);
     seedUsers();
-    await users.deleteOne(1);
-    expect(store.get("projects")!.map((p) => p.id)).toEqual([30]);
-    expect(methods(categories)).toEqual([]);
-    // (the mock refuses nothing: on the database the delete fails, see below)
-    expect(store.get("users")!.map((u) => u.id)).toEqual([2]);
+    await users.deleteOne(2);
+    expect(methods(categories)).toEqual(["count"]);
+    expect(methods(projects)).toContain("deleteMany");
+    expect(store.get("projects")!.map((p) => p.id)).toEqual([10]);
+    expect(store.get("users")!.map((u) => u.id)).toEqual([1]);
   });
 
   it("the database's refusal of a referenced row is CONFLICT / FK_RESTRICT, as with native keys", async () => {
+    // users referenced only by restrict keys (no projects table): one DELETE, refused
     const s = space();
     const users = s.getTable(fx.User);
-    s.getTable(fx.Project);
     s.getTable(fx.Category);
     seedUsers();
     const adapter = users.dbAdapter as MockAdapter;

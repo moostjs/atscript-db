@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vite-plus/test";
-import type { DbSpace } from "@atscript/db";
+import type { DbError, DbSpace } from "@atscript/db";
 import { SchemaSync } from "@atscript/db/sync";
 
 import type { MssqlDriver } from "../driver/mssql-driver";
@@ -35,6 +35,12 @@ const all = (type: unknown) =>
   table(type).findMany({ filter: {}, controls: { $sort: { id: 1 } } }) as Promise<
     Array<Record<string, any>>
   >;
+/** The `CONFLICT` entry of the core's restrict count: owner 1's note. */
+const restrictedByNote = expect.objectContaining({
+  path: "fx_owners",
+  code: "FK_RESTRICT",
+  params: { table: "fx_owners", referencedBy: "fx_notes", fields: ["ownerId"] },
+});
 /** Statements that read `name` — a parent look-up would. */
 const readsOf = (name: string) =>
   sent.filter((sql) => /^\s*SELECT/i.test(sql) && sql.includes(`"${name}"`));
@@ -206,26 +212,47 @@ describe.skipIf(!reachable)(
         expect(await all(fx.FxNode)).toHaveLength(2);
       });
 
-      it("restrict is the server's: the cascades run first are rolled back with the refused delete", async () => {
+      it("a cascade and a restrict child: the restrict children are counted first, nothing is written", async () => {
         const { insertedId: projectId } = await projects().insertOne({ title: "p", ownerId: 1 });
-        await tasks().insertOne({ title: "t", projectId, reviewerId: 2 });
+        await tasks().insertOne({ title: "t", projectId, reviewerId: 1 });
         await notes().insertOne({ ownerId: 1, text: "keep me" });
         sent = [];
-        const error = await caught(owners().deleteOne(1));
-        expect(error.code).toBe("CONFLICT");
-        expect(error.errors).toEqual([
-          expect.objectContaining({
-            path: "fx_owners",
-            code: "FK_RESTRICT",
-            params: { table: "fx_owners", referencedBy: "fx_notes" },
-          }),
-        ]);
-        // no restrict pre-check: fx_notes is never counted
-        expect(readsOf("fx_notes")).toEqual([]);
+        for (const remove of [() => owners().deleteOne(1), () => owners().deleteMany({ id: 1 })]) {
+          const error = await caught(remove());
+          expect(error.code).toBe("CONFLICT");
+          expect(error.errors).toEqual([restrictedByNote]);
+        }
+        expect(readsOf("fx_notes")).toHaveLength(2);
         expect(sent[0]).toBe("BEGIN");
+        // refused before the cascade: no DELETE, no set-null UPDATE
+        expect(sent.filter((sql) => /\b(DELETE|UPDATE)\b/i.test(sql))).toEqual([]);
         expect((await all(fx.FxProject)).map((p) => p.id)).toEqual([projectId]);
-        expect(await all(fx.FxTask)).toHaveLength(1);
+        expect((await all(fx.FxTask)).map((t) => t.reviewerId)).toEqual([1]);
         expect(await all(fx.FxOwner)).toHaveLength(2);
+      });
+
+      it("inside a caller's transaction that catches the refusal and commits, the cascade children are kept", async () => {
+        await projects().insertMany([
+          { title: "p1", ownerId: 1 },
+          { title: "p2", ownerId: 1 },
+        ]);
+        await notes().insertOne({ ownerId: 1, text: "keep me" });
+        // a nested call joins without a savepoint, and SQL Server keeps the
+        // transaction open after a refused statement: the commit keeps
+        // whatever ran before the refusal
+        const errors: DbError[] = [];
+        await owners().dbAdapter.withTransaction(async () => {
+          errors.push(await caught(owners().deleteOne(1)));
+          errors.push(await caught(owners().deleteMany({ id: 1 })));
+        });
+        expect(errors.map((e) => e.code)).toEqual(["CONFLICT", "CONFLICT"]);
+        for (const error of errors) expect(error.errors).toEqual([restrictedByNote]);
+        expect((await all(fx.FxProject)).map((p) => [p.title, p.ownerId])).toEqual([
+          ["p1", 1],
+          ["p2", 1],
+        ]);
+        expect((await all(fx.FxOwner)).map((o) => o.id)).toEqual([1, 2]);
+        expect(await all(fx.FxNote)).toHaveLength(1);
       });
 
       it("cascade and set-null run in the core, before the delete", async () => {
