@@ -80,11 +80,12 @@ describe("foreign-key sync", () => {
     expect(ddlOf(driver.calls)).toEqual([`ALTER TABLE "fk_children" DROP CONSTRAINT "FK_two"`]);
   });
 
-  it("refuses a foreign key to a unique field that may be empty (rule 8)", async () => {
+  // WHY: rule 22 — the target's unique index is plain while a foreign key points at it.
+  it("adds a foreign key to a unique field that may be empty", async () => {
     const { driver, adapter } = bindTable(crud.MsRefSource, { answer: catalogAnswer({}) });
-    await expect(adapter.syncForeignKeys()).rejects.toThrow(
-      'SQL Server cannot reference "ms_ref_targets.code": a unique field that may be empty has a filtered index, which a foreign key cannot use',
-    );
-    expect(ddlOf(driver.calls)).toEqual([]);
+    await adapter.syncForeignKeys();
+    expect(ddlOf(driver.calls)).toEqual([
+      `ALTER TABLE "ms_ref_sources" ADD CONSTRAINT "FK_ms_ref_sources_targetCode" FOREIGN KEY ("targetCode") REFERENCES "ms_ref_targets" ("code") ON DELETE NO ACTION ON UPDATE NO ACTION`,
+    ]);
   });
 });

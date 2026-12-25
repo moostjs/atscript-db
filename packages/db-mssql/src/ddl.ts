@@ -1,6 +1,5 @@
 import { fkColumns } from "@atscript/db";
 import type { TDbFieldMeta, TDbForeignKey, TDbIndex } from "@atscript/db";
-import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import { defaultValueToSqlLiteral, foreignKeySql } from "@atscript/db-sql-tools";
 
 import { NOW_MS_SQL, UUID_SQL, mssqlStringLiteral, qi } from "./dialect";
@@ -97,9 +96,6 @@ export interface TMssqlCreateTableContext {
  * (`derivedColumnSql`), a named primary key, and a named foreign key per
  * reference — always `NO ACTION`: Atscript DB runs cascades and set-null
  * itself.
- *
- * @throws for a foreign key to a unique field that may be empty (see
- *   {@link assertReferenceable})
  */
 export function buildCreateTable(
   quotedTable: string,
@@ -121,7 +117,6 @@ export function buildCreateTable(
   if (keys.length > 0) defs.push(primaryKeyDefinition(ctx.name, keys));
   for (const fk of foreignKeys.values()) {
     if (ctx.deferForeignKeysTo?.has(fk.targetTable)) continue;
-    assertReferenceable(fk);
     defs.push(foreignKeyDefinition(ctx.name, fk));
   }
   return (
@@ -167,39 +162,6 @@ export function foreignKeyDefinition(table: string, fk: TDbForeignKey): string {
   const name = fkName(table, fkColumns(fk).fields);
   const noAction: TDbForeignKey = { ...fk, onDelete: "noAction", onUpdate: "noAction" };
   return `CONSTRAINT ${qi(name)} ${foreignKeySql(qi, noAction)}`;
-}
-
-/**
- * Why `fk` cannot be built, if so: it references a unique field that may be
- * empty (rule 8) — its unique index is filtered (many rows may leave it
- * empty), and SQL Server cannot reference a filtered index. A primary key is
- * never filtered.
- */
-export function unreferenceable(fk: TDbForeignKey): string | undefined {
-  const target = fk.targetTypeRef?.();
-  const field = target && fk.targetFields.find((f) => mayBeEmpty(target, f));
-  return field === undefined
-    ? undefined
-    : `SQL Server cannot reference "${fk.targetTable}.${field}": a unique field that may be empty has a filtered index, which a foreign key cannot use`;
-}
-
-/** Throws {@link unreferenceable}'s reason. */
-export function assertReferenceable(fk: TDbForeignKey): void {
-  const reason = unreferenceable(fk);
-  if (reason) throw new Error(reason);
-}
-
-/** Whether the field at the dotted `path` of `type` is optional and no `@meta.id`. */
-function mayBeEmpty(type: TAtscriptAnnotatedType, path: string): boolean {
-  let node = type;
-  let optional = false;
-  for (const segment of path.split(".")) {
-    const next = (node.type as { props?: Map<string, TAtscriptAnnotatedType> }).props?.get(segment);
-    if (!next) return false;
-    node = next;
-    optional ||= node.optional === true;
-  }
-  return optional && !node.metadata?.has("meta.id");
 }
 
 /**
@@ -260,8 +222,9 @@ export function groupIndexRows(
 
 /**
  * The members of a unique index its filter names: those that may be empty,
- * except the `unfiltered` ones (derived columns: a filtered index cannot
- * name a computed column). A plain index has no filter.
+ * except the `unfiltered` ones (a derived column: a filtered index cannot
+ * name a computed column; a foreign key's target: a foreign key cannot use
+ * a filtered index). A plain index has no filter.
  */
 function filteredMembers(index: TDbIndex, unfiltered: ReadonlySet<string>): string[] {
   if (index.type !== "unique") return [];
@@ -272,7 +235,8 @@ function filteredMembers(index: TDbIndex, unfiltered: ReadonlySet<string>): stri
  * `CREATE [UNIQUE ]INDEX "name" ON t ("a"[ DESC], …)[ WHERE "a" IS NOT NULL AND …]`.
  * A unique index leaves out the rows where a member that may be empty is
  * NULL, so many rows may leave it empty. `unfiltered`: the physical columns
- * never filtered on (derived columns: a filtered index cannot name one).
+ * never filtered on, which allow one empty value (derived columns and
+ * foreign-key targets, see `filteredMembers`).
  */
 export function createIndexSql(
   quotedTable: string,

@@ -74,7 +74,6 @@ import {
   TABLE_EXISTS_SQL,
   LIST_INDEXES_SQL,
   buildCreateTable,
-  createIndexSql,
   createSchemaSql,
   dropIndexSql,
   fkName,
@@ -82,7 +81,6 @@ import {
   indexFilterDefinition,
   indexPart,
   isIncrement,
-  unreferenceable,
 } from "./ddl";
 import { decimalReads, pickColumns, restoreDecimals, textReads } from "./decimal-read";
 import { mssqlDialect, qi, quoteTableName } from "./dialect";
@@ -124,7 +122,8 @@ import * as columns from "./sync/columns";
 import { run } from "./sync/context";
 import type { TMssqlSyncContext } from "./sync/context";
 import * as foreignKeys from "./sync/foreign-keys";
-import { fitKeyLengths, widenKeyLengths } from "./sync/key-length";
+import { putIndex } from "./sync/indexes";
+import { widenKeyLengths } from "./sync/key-length";
 import * as objects from "./sync/objects";
 import { rebuildPrimaryKey } from "./sync/primary-key";
 import { recreateTable } from "./sync/recreate";
@@ -416,11 +415,14 @@ export class MssqlAdapter extends BaseDbAdapter {
   /**
    * The physical columns a unique index never filters on, so the index
    * allows one empty value there: the derived columns (a filtered index
-   * cannot name a computed column, rule 20).
+   * cannot name a computed column, rule 20) and the fields a foreign key
+   * references (a foreign key cannot use a filtered index, rule 22).
    */
   private _unfilteredMembers(): ReadonlySet<string> {
     return new Set(
-      this._table.fieldDescriptors.filter((f) => f.derived).map((f) => f.physicalName),
+      this._table.fieldDescriptors
+        .filter((f) => f.derived || this._isForeignKeyTarget(f))
+        .map((f) => f.physicalName),
     );
   }
 
@@ -1166,8 +1168,7 @@ export class MssqlAdapter extends BaseDbAdapter {
    * ({@link _ensureView}).
    *
    * @throws for an increment field other than the primary key's one part
-   *   (one IDENTITY per table); for a foreign key to a unique field that may
-   *   be empty
+   *   (one IDENTITY per table)
    */
   async ensureTable(opts?: TEnsureTableOptions): Promise<void> {
     if (this._table.isView) {
@@ -1263,9 +1264,12 @@ export class MssqlAdapter extends BaseDbAdapter {
   /**
    * Plain and unique indexes. A unique index over fields that may be empty
    * is filtered (`WHERE "a" IS NOT NULL …`), so many rows may leave them
-   * empty — except a derived member, which a filtered index cannot name.
-   * A member that becomes required or optional, or a changed sort order,
-   * rebuilds the index. Rule 3's key length moves with the indexes: a text
+   * empty — except a derived member, which a filtered index cannot name,
+   * and a member a foreign key references, which a foreign key cannot use
+   * filtered. A member that becomes required, optional or a foreign key's
+   * target, or a changed sort order, rebuilds the index: replaced in one
+   * statement (`putIndex`), so a rebuild SQL Server refuses keeps the old
+   * index. Rule 3's key length moves with the indexes: a text
    * member without a length is narrowed to `NVARCHAR(255)` right before its
    * index is created, and widened back to `NVARCHAR(MAX)` once no index is
    * left over it (also when another index failed). The full-text index
@@ -1279,6 +1283,14 @@ export class MssqlAdapter extends BaseDbAdapter {
     const ctx = this._syncContext();
     const { quoted, unfiltered } = ctx.table!;
     const exec = this._exec();
+    // the diff drops a drifted index, then creates it: the drop waits for
+    // the create, which replaces the index
+    const kept = new Set(
+      [...this._table.indexes.values()]
+        .filter((index) => index.type === "plain" || index.type === "unique")
+        .map((index) => index.key),
+    );
+    const replacing = new Set<string>();
     let failure: unknown;
     const failed = (error: unknown): [] => {
       failure ??= error;
@@ -1296,11 +1308,11 @@ export class MssqlAdapter extends BaseDbAdapter {
         ),
       renderDesiredDefinition: (index) => indexFilterDefinition(index, unfiltered),
       renderDesiredColumn: (_index, f) => indexPart(f.name, f.sort === "desc"),
-      createIndex: async (index, name) => {
-        await fitKeyLengths(ctx, index);
-        await run(ctx, createIndexSql(quoted, index, name, unfiltered));
+      createIndex: (index, name) => putIndex(ctx, index, name, replacing.delete(name)),
+      dropIndex: async (name) => {
+        if (kept.has(name)) replacing.add(name);
+        else await run(ctx, dropIndexSql(quoted, name));
       },
-      dropIndex: (name) => run(ctx, dropIndexSql(quoted, name)),
     }).catch(failed);
     // (also when an index failed: a column whose last index went is widened)
     if (!dryRun) await widenKeyLengths(ctx).catch(failed);
@@ -1327,15 +1339,10 @@ export class MssqlAdapter extends BaseDbAdapter {
   /**
    * What sync cannot build, reported by `plan()` too, for a new table as
    * for one that exists: an increment field other than the primary key's one
-   * part, a foreign key to a unique field that may be empty (its index is
-   * filtered, which a foreign key cannot use).
+   * part.
    */
   override async syncRefusals(): Promise<string[]> {
-    if (this._table.isView) return [];
-    return [
-      ...this._incrementRefusals(),
-      ...[...this._table.foreignKeys.values()].flatMap((fk) => unreferenceable(fk) ?? []),
-    ];
+    return this._table.isView ? [] : this._incrementRefusals();
   }
 
   /** The collation of a `@db.column.collate` field's column, as `sys.columns` names it (a foreign key's: its target's). */

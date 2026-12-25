@@ -5,7 +5,7 @@
 import { fkKey } from "@atscript/db";
 import type { TForeignKeyDiffOptions } from "@atscript/db";
 
-import { assertReferenceable, foreignKeyDefinition } from "../ddl";
+import { foreignKeyDefinition } from "../ddl";
 import { readForeignKeys } from "./catalog";
 import { addSql, dropConstraintSql } from "./column-ddl";
 import { boundTable, run } from "./context";
@@ -25,10 +25,7 @@ export function foreignKeyDiffOptions(
     dryRun,
     listExisting: () => readForeignKeys(ctx.exec(), table.quoted),
     dropConstraint: (name) => run(ctx, dropConstraintSql(table.quoted, name)),
-    addConstraint: (fk) => {
-      assertReferenceable(fk);
-      return run(ctx, addSql(table.quoted, foreignKeyDefinition(table.name, fk)));
-    },
+    addConstraint: (fk) => run(ctx, addSql(table.quoted, foreignKeyDefinition(table.name, fk))),
   };
 }
 

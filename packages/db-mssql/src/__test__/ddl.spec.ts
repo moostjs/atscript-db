@@ -113,21 +113,22 @@ describe("CREATE TABLE", () => {
     expect(driver.calls).toEqual([]);
   });
 
-  it("refuses a foreign key to a unique field that may be empty", async () => {
-    const { table } = bindTable(fx.MsRefSource);
-    await expect(table.ensureTable()).rejects.toThrow(
-      `SQL Server cannot reference "ms_ref_targets.code": a unique field that may be empty has a filtered index, which a foreign key cannot use`,
+  // WHY: rule 22 replaced rule 8's refusal — a foreign key may point at a unique field that may
+  // be empty; that field's unique index is plain (one empty value), which SQL Server can reference.
+  it("renders a foreign key to a unique field that may be empty", async () => {
+    const { driver, table } = bindTable(fx.MsRefSource);
+    await table.ensureTable();
+    expect(driver.calls.at(-1)!.sql).toContain(
+      `CONSTRAINT "FK_ms_ref_sources_targetCode" FOREIGN KEY ("targetCode") REFERENCES "ms_ref_targets" ("code") ON DELETE NO ACTION ON UPDATE NO ACTION`,
     );
   });
 
   // WHY: a run threw at the CREATE TABLE; plan() said nothing.
-  it("reports both as refusals of the sync", async () => {
+  it("reports an increment that is not the primary key's as a refusal of the sync", async () => {
     expect(await bindTable(fx.MsBadIncrement).adapter.syncRefusals()).toEqual([
       expect.stringMatching(/ms_bad_increment\.n.*only the primary key's @db\.default\.increment/),
     ]);
-    expect(await bindTable(fx.MsRefSource).adapter.syncRefusals()).toEqual([
-      `SQL Server cannot reference "ms_ref_targets.code": a unique field that may be empty has a filtered index, which a foreign key cannot use`,
-    ]);
+    expect(await bindTable(fx.MsRefSource).adapter.syncRefusals()).toEqual([]);
     expect(await bindTable(fx.MsOrder).adapter.syncRefusals()).toEqual([]);
   });
 
@@ -241,14 +242,119 @@ describe("indexes", () => {
     const ddl = driver.calls.filter((c) => c.method === "exec").map((c) => c.sql);
     expect(ddl).toEqual(
       expect.arrayContaining([
-        `DROP INDEX "atscript__unique__ms_items_sku" ON "ms_items"`,
-        `CREATE UNIQUE INDEX "atscript__unique__ms_items_sku" ON "ms_items" ("sku")`,
+        // replaced in one statement: a replacement the server refuses keeps the old index
+        `CREATE UNIQUE INDEX "atscript__unique__ms_items_sku" ON "ms_items" ("sku") WITH (DROP_EXISTING = ON)`,
         `CREATE UNIQUE INDEX "atscript__unique__ms_items_code" ON "ms_items" ("code") WHERE "code" IS NOT NULL`,
         `CREATE INDEX "atscript__plain__ms_items_rank" ON "ms_items" ("rank")`,
         `DROP INDEX "atscript__plain__gone" ON "ms_items"`,
       ]),
     );
-    expect(ddl).toHaveLength(5);
+    expect(ddl).toHaveLength(4);
+  });
+});
+
+/** A `sys.foreign_keys` row of `table.targetCode` referencing `ms_ref_targets.<refCol>`. */
+const fk = (name: string, table: string, refCol: string) => ({
+  name,
+  parentId: 2,
+  refId: 1,
+  schema: "dbo",
+  table,
+  col: "targetCode",
+  refSchema: "dbo",
+  refTable: "ms_ref_targets",
+  refCol,
+  onDelete: "NO_ACTION",
+  onUpdate: "NO_ACTION",
+});
+
+describe("rule 22: the unique index of a field a foreign key points at", () => {
+  const CODE_INDEX = "atscript__unique__ms_ref_targets_code";
+  const keyed = [col("id", "int"), col("code", "nvarchar", 510)];
+
+  /** `MsRefTarget` (and `MsRefSource` with `withSource`) over a live index `filter` (none: `undefined`), its sync's DDL. */
+  async function syncTarget(
+    filter: string | null | undefined,
+    withSource: boolean,
+    extra?: { foreignKeys?: unknown[]; execError?: (sql: string) => Error | undefined },
+  ) {
+    const driver = createMockDriver({
+      execError: extra?.execError,
+      answer: (sql) =>
+        sql.includes("WHERE fk.referenced_object_id = OBJECT_ID(?)")
+          ? ((extra?.foreignKeys as unknown[]) ?? [])
+          : undefined,
+      all: [
+        ["sys.default_constraints", keyed],
+        ["sys.indexes", filter === undefined ? [] : [{ name: CODE_INDEX, col: "code", filter }]],
+      ],
+    });
+    const space = new DbSpace(() => new MssqlAdapter(driver));
+    if (withSource) void space.getTable(fx.MsRefSource);
+    const table = space.getTable(fx.MsRefTarget);
+    const result = await table.syncIndexes().then(
+      () => undefined,
+      (error: unknown) => error as Error,
+    );
+    return {
+      error: result,
+      ddl: driver.calls.filter((c) => c.method === "exec").map((c) => c.sql),
+    };
+  }
+
+  it("is plain, never filtered, while a foreign key points at the field", async () => {
+    expect((await syncTarget(undefined, true)).ddl).toEqual([
+      `CREATE UNIQUE INDEX "${CODE_INDEX}" ON "ms_ref_targets" ("code")`,
+    ]);
+    expect((await syncTarget(undefined, false)).ddl).toEqual([
+      `CREATE UNIQUE INDEX "${CODE_INDEX}" ON "ms_ref_targets" ("code") WHERE "code" IS NOT NULL`,
+    ]);
+  });
+
+  it("a filtered index becomes plain in one statement when a foreign key starts pointing at it", async () => {
+    const { ddl } = await syncTarget("([code] IS NOT NULL)", true);
+    expect(ddl).toEqual([
+      `CREATE UNIQUE INDEX "${CODE_INDEX}" ON "ms_ref_targets" ("code") WITH (DROP_EXISTING = ON)`,
+    ]);
+  });
+
+  it("becomes filtered again when no foreign key points at it, the live foreign keys that use it dropped first", async () => {
+    const { ddl } = await syncTarget(null, false, {
+      foreignKeys: [
+        fk("FK_ms_ref_sources_targetCode", "ms_ref_sources", "code"),
+        // another referenced key keeps its foreign key
+        fk("FK_other_targetId", "other", "id"),
+      ],
+    });
+    expect(ddl).toEqual([
+      `ALTER TABLE "dbo"."ms_ref_sources" DROP CONSTRAINT "FK_ms_ref_sources_targetCode"`,
+      `CREATE UNIQUE INDEX "${CODE_INDEX}" ON "ms_ref_targets" ("code") WHERE "code" IS NOT NULL WITH (DROP_EXISTING = ON)`,
+    ]);
+  });
+
+  it("an unchanged index is left alone", async () => {
+    expect((await syncTarget(null, true)).ddl).toEqual([]);
+    expect((await syncTarget("([code] IS NOT NULL)", false)).ddl).toEqual([]);
+  });
+
+  // WHY: several rows leaving the field empty make the plain index fail (1505 on a NULL key);
+  // the sync must say why, and the old index stays (DROP_EXISTING replaces it only on success).
+  it("several empty values: a clear error, no other statement", async () => {
+    const refused = Object.assign(
+      new Error(
+        "The CREATE UNIQUE INDEX statement terminated because a duplicate key was found for the object name 'dbo.ms_ref_targets' and the index name 'atscript__unique__ms_ref_targets_code'. The duplicate key value is (<NULL>).",
+      ),
+      { number: 1505 },
+    );
+    const { error, ddl } = await syncTarget("([code] IS NOT NULL)", true, {
+      execError: (sql) => (sql.includes("DROP_EXISTING") ? refused : undefined),
+    });
+    expect(error?.message).toContain(
+      `Unique index "${CODE_INDEX}" of "ms_ref_targets" allows only one empty value in "code", but several rows leave it empty`,
+    );
+    expect(ddl).toEqual([
+      `CREATE UNIQUE INDEX "${CODE_INDEX}" ON "ms_ref_targets" ("code") WITH (DROP_EXISTING = ON)`,
+    ]);
   });
 });
 

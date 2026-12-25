@@ -92,7 +92,8 @@ describe.skipIf(!reachable)("[mssql live] CRUD", () => {
       expect(await table(fx.MsOrder).getAdapter().tableExists()).toBe(true);
     });
 
-    it("refuses a foreign key to a unique field that may be empty, with its own message", async () => {
+    // WHY: rule 22 replaced rule 8's refusal (the as-test nested-deep model, ND.1–ND.7).
+    it("builds a foreign key to a unique field that may be empty: that field's index is plain", async () => {
       // (the whole inventory: a table left out of a run is dropped)
       const result = await new SchemaSync(space).run(
         [...tables(), fx.MsRefTarget, fx.MsRefSource],
@@ -100,9 +101,15 @@ describe.skipIf(!reachable)("[mssql live] CRUD", () => {
           force: true,
         },
       );
-      expect(JSON.stringify(result)).toContain(
-        `SQL Server cannot reference \\"ms_ref_targets.code\\"`,
+      expect(result.entries.flatMap((e: any) => e.errors ?? [])).toEqual([]);
+      const index = await driver.get<{ filter: string | null }>(
+        `SELECT filter_definition AS "filter" FROM sys.indexes WHERE object_id = OBJECT_ID(N'ms_ref_targets') AND is_unique = 1 AND is_primary_key = 0`,
       );
+      expect(index).toEqual({ filter: null });
+      const fk = await driver.get<{ name: string }>(
+        `SELECT name AS "name" FROM sys.foreign_keys WHERE parent_object_id = OBJECT_ID(N'ms_ref_sources')`,
+      );
+      expect(fk?.name).toBe("FK_ms_ref_sources_targetCode");
     });
   });
 
