@@ -20,3 +20,20 @@ it("replaceMany keeps an object the record leaves out, and replaces one it carri
   await items.replaceMany({ id: 1 }, { views: 3, address: { city: "Bern" } });
   expect(await read()).toMatchObject({ views: 3, address: { city: "Bern", geo: null } });
 });
+
+it("replaceMany of an empty record writes nothing and answers the rows it matches", async () => {
+  await prepareFixtures();
+  const { RmLoose, RmStamped } = (await import("./fixtures/replace-many-objects.as")) as any;
+  const space = createAdapter(":memory:");
+  for (const model of [RmLoose, RmStamped]) {
+    const table = space.getTable(model) as any;
+    await table.ensureTable();
+    await table.insertMany([{ id: 1, note: "a" }, { id: 2 }]);
+    const rows = await table.findMany({});
+    for (const empty of [{}, { note: undefined }]) {
+      const result = await table.replaceMany({ id: { $lt: 3 } }, empty);
+      expect(result).toEqual({ matchedCount: 2, modifiedCount: 0 });
+    }
+    expect(await table.findMany({})).toEqual(rows);
+  }
+});

@@ -2387,7 +2387,8 @@ export class AtscriptDbTable<
     const dataCopy = this._normalizeRow(_cloneWritePayload(data), "replace");
     this._rejectNavWrite(dataCopy, "replaceMany");
     this._gateUnwritable([dataCopy], "update");
-    this._stampOnUpdate(dataCopy, Date.now(), true);
+    // (an empty record writes nothing, below)
+    if (!isEmptyObject(dataCopy)) this._stampOnUpdate(dataCopy, Date.now(), true);
     validateBatch(this.getValidator("bulkReplace"), [dataCopy], {
       mode: "replace",
       navFields: this._meta.navFields,
@@ -2405,12 +2406,13 @@ export class AtscriptDbTable<
       assertNoVersionWrites(dataCopy, versionColumn);
     }
     await this._toStored([dataCopy], "write");
-    return this._normalizeWrite(() =>
-      this.adapter.replaceMany(
-        this._fieldMapper.translateFilter(filter as FilterExpr, this._meta),
-        this._prepareReplaceMany(dataCopy),
-      ),
-    );
+    const translated = this._fieldMapper.translateFilter(filter as FilterExpr, this._meta);
+    const row = this._prepareReplaceMany(dataCopy);
+    if (isEmptyObject(row)) {
+      const matchedCount = await this.adapter.count({ filter: translated, controls: {} });
+      return { matchedCount, modifiedCount: 0 };
+    }
+    return this._normalizeWrite(() => this.adapter.replaceMany(translated, row));
   }
 
   /**
