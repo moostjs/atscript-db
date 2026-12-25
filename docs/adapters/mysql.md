@@ -159,7 +159,9 @@ You need no setting: the same models and the same code work on both. These thing
 
 - **Transactions**: with the server setting `innodb_snapshot_isolation` on, which is the default of newer versions, a transaction that changes or locks a row which another one has changed in the meantime ends with `SERIALIZATION_FAILURE`. [Try it again](/api/transactions#retrying).
 - **`ONLY_FULL_GROUP_BY`** is off on MariaDB. Leave it off: with it, MariaDB refuses some [groups](/api/aggregation) that are sorted by a computed key.
-- **`JSON` columns** are `LONGTEXT` with a check in the table. Sync knows them, you need not do anything.
+- **Storage engines** such as `ARCHIVE` can be a plugin that the server must load first. Without it the sync fails: `Unknown storage engine 'ARCHIVE'`.
+- **Other tools show the tables in other words.** A `JSON` column is `LONGTEXT` with a check, an `INT` is `int(11)`, and a foreign key without a rule is `RESTRICT` or `NO ACTION`, which are the same there. Sync knows this.
+- **The text of an error** comes from the server, so it can differ. The [code](/api/db-errors) is the same.
 
 ## Limits {#limitations}
 
