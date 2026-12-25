@@ -200,7 +200,7 @@ await db.getAdapter(User).withTransaction(async () => {
 ```
 
 - **`await` every call.** Work that is not awaited runs outside the transaction and is not undone.
-- **Do not catch a write error inside.** PostgreSQL then refuses every further statement (`current transaction is aborted`, a raw driver error); MongoDB runs the whole function again for up to two minutes, then `SERIALIZATION_FAILURE`; SQLite / MySQL go on, so tests on SQLite do not show it. To skip rows that exist use `onConflict: "ignore"`. A `ValidatorError` is harmless.
+- **Do not catch a write error inside.** PostgreSQL then refuses every further statement (`current transaction is aborted`, a raw driver error), and `withTransaction` throws at the end; MySQL does so only after a deadlock (`DEADLOCK` again); MongoDB runs the whole function again for up to two minutes, then `SERIALIZATION_FAILURE`; SQLite / MySQL go on, so tests on SQLite do not show it. To skip rows that exist use `onConflict: "ignore"`. A `ValidatorError` is harmless.
 - **Nested `withTransaction` joins the open one**; no savepoints: catching the error of an inner call undoes nothing.
 - **A transaction does not stop two readers** on PostgreSQL / MySQL (read 5, write 4, twice). Use `$dec`, a locking read, `$cas`, or a stricter isolation.
 - No external calls inside: on SQLite every query of the app waits (an HTTP call to your own app deadlocks) → [adapters-sqlite.md](adapters-sqlite.md).

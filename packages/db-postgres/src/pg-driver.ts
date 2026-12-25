@@ -253,8 +253,9 @@ export class PgDriver implements TPgDriver {
         const result = await client.query(sql, sanitizeParams(params));
         return (result.rows as T[])[0] ?? null;
       },
-      async exec(sql: string): Promise<void> {
-        await client.query(sql);
+      async exec(sql: string): Promise<{ command?: string }> {
+        const { command } = await client.query(sql);
+        return { command };
       },
       release() {
         client.removeListener("error", onError);

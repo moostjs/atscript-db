@@ -297,6 +297,18 @@ type TMysqlExecutor = Pick<TMysqlDriver, "run" | "all" | "get" | "exec">;
 const endedTx = new WeakSet<object>();
 
 /**
+ * Open connections whose transaction the server rolled back whole after a
+ * statement's error ({@link WHOLE_TX_CODES}), with that error. MySQL would run
+ * what follows on its own and answer the COMMIT with success, so every later
+ * statement and the COMMIT throw the error again.
+ */
+const rolledBackTx = new WeakMap<object, DbError>();
+const WHOLE_TX_CODES: ReadonlySet<unknown> = new Set<DbErrorCode>([
+  "DEADLOCK",
+  "SERIALIZATION_FAILURE",
+]);
+
+/**
  * ER_LOCK_DEADLOCK rolled the whole transaction back; ER_LOCK_WAIT_TIMEOUT /
  * ER_LOCK_NOWAIT (3572, a `NOWAIT` locking read) failed the statement. ER_CHECKREAD (1020):
  * MariaDB with `innodb_snapshot_isolation` rolled the transaction back over a row that
@@ -408,16 +420,30 @@ async function releaseFailed(conn: TMysqlConnection, error: unknown): Promise<vo
   else await discardConnection(conn);
 }
 
-/** `exec` whose statements reject with the retryable `DbError` on contention (any statement can be the deadlock victim). */
-function contentionExec(exec: TMysqlExecutor): TMysqlExecutor {
-  const contention = (error: unknown): never => {
-    throw mapContention(error);
+/**
+ * `exec` whose statements reject with the retryable `DbError` on contention
+ * (any statement can be the deadlock victim). With `tx`, the connection of an
+ * open transaction, none runs any more once the server has undone it.
+ */
+function contentionExec(exec: TMysqlExecutor, tx?: TMysqlConnection): TMysqlExecutor {
+  const guarded = async <T>(statement: () => Promise<T>): Promise<T> => {
+    const over = tx && rolledBackTx.get(tx);
+    if (over) throw over;
+    try {
+      return await statement();
+    } catch (error) {
+      const mapped = mapContention(error);
+      if (tx && mapped instanceof DbError && WHOLE_TX_CODES.has(mapped.code)) {
+        rolledBackTx.set(tx, mapped);
+      }
+      throw mapped;
+    }
   };
   return {
-    run: (sql, params) => exec.run(sql, params).catch(contention),
-    all: <T>(sql: string, params?: unknown[]) => exec.all<T>(sql, params).catch(contention),
-    get: <T>(sql: string, params?: unknown[]) => exec.get<T>(sql, params).catch(contention),
-    exec: (sql) => exec.exec(sql).catch(contention),
+    run: (sql, params) => guarded(() => exec.run(sql, params)),
+    all: <T>(sql: string, params?: unknown[]) => guarded(() => exec.all<T>(sql, params)),
+    get: <T>(sql: string, params?: unknown[]) => guarded(() => exec.get<T>(sql, params)),
+    exec: (sql) => guarded(() => exec.exec(sql)),
   };
 }
 
@@ -675,6 +701,9 @@ export class MysqlAdapter extends BaseDbAdapter {
 
   protected override async _commitTransaction(state: unknown): Promise<void> {
     const conn = state as TMysqlConnection;
+    // (the caller rolls back, which releases the connection)
+    const over = rolledBackTx.get(conn);
+    if (over) throw over;
     try {
       this._log("COMMIT");
       await conn.exec("COMMIT");
@@ -692,6 +721,7 @@ export class MysqlAdapter extends BaseDbAdapter {
   protected override async _rollbackTransaction(state: unknown): Promise<void> {
     const conn = state as TMysqlConnection;
     if (endedTx.delete(conn)) return;
+    rolledBackTx.delete(conn);
     try {
       this._log("ROLLBACK");
       await conn.exec("ROLLBACK");
@@ -712,7 +742,7 @@ export class MysqlAdapter extends BaseDbAdapter {
       return (this._poolExec ??= contentionExec(this.driver));
     }
     let exec = this._txExecs.get(conn);
-    if (!exec) this._txExecs.set(conn, (exec = contentionExec(conn)));
+    if (!exec) this._txExecs.set(conn, (exec = contentionExec(conn, conn)));
     return exec;
   }
 

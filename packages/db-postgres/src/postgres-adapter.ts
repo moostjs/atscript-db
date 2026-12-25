@@ -141,7 +141,7 @@ import {
 import type { TPgConnection, TPgDriver, TPostgresAdapterOptions } from "./types";
 
 /** The statement surface the adapter runs CRUD through (pool or transaction connection). */
-type TPgExecutor = Pick<TPgDriver, "run" | "all" | "get" | "exec">;
+type TPgExecutor = Pick<TPgConnection, "run" | "all" | "get" | "exec">;
 
 /** The key columns of a conflict-ignoring insert (see `PostgresAdapter._ignorePlan`). */
 interface TPgIgnorePlan {
@@ -634,9 +634,10 @@ export class PostgresAdapter extends BaseDbAdapter {
 
   protected override async _commitTransaction(state: unknown): Promise<void> {
     const conn = state as TPgConnection;
+    let answer: { command?: string } | void;
     try {
       this._log("COMMIT");
-      await conn.exec("COMMIT");
+      answer = await conn.exec("COMMIT");
     } catch (error) {
       // A server-reported COMMIT failure ended the transaction (the server rolled
       // it back): the released connection must not see the caller's ROLLBACK.
@@ -647,6 +648,12 @@ export class PostgresAdapter extends BaseDbAdapter {
       throw mapRuleViolation(error) ?? mapContention(error);
     }
     conn.release();
+    if (answer?.command === "ROLLBACK") {
+      endedTx.add(conn);
+      throw new Error(
+        "The transaction was not stored: an error in it was caught, and PostgreSQL undoes the whole transaction after an error. Catch it outside of withTransaction()",
+      );
+    }
   }
 
   protected override async _rollbackTransaction(state: unknown): Promise<void> {
