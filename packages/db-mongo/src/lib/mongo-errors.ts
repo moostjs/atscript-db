@@ -13,6 +13,13 @@ const BAD_REGEX = new Set([51091, 51108, 51109, 51111]);
 /** `BadValue`: many causes, so the message tells which. */
 const BAD_VALUE = 2;
 
+/** A search stage or command on a server without Atlas Search: from 8.0, and before. */
+const SEARCH_UNAVAILABLE = new Set([31082, 6047401]);
+
+export function isSearchUnavailable(error: unknown): boolean {
+  return SEARCH_UNAVAILABLE.has(serverErrorCode(error)!);
+}
+
 /** `CommandNotFound`: e.g. `hello` on a server before 4.4.2. */
 export const COMMAND_NOT_FOUND = 59;
 
@@ -25,7 +32,8 @@ export const COMMAND_NOT_FOUND = 59;
  *   (moost-db: 501). Only calendar buckets put a zone into a pipeline, and the
  *   core already accepted it as a canonical IANA name — so the server's
  *   bundled tz database lacking it is a store condition, never a silent NULL
- *   or UTC label.
+ *   or UTC label;
+ * - a search on a server without Atlas Search → `NOT_SUPPORTED` (moost-db: 400).
  */
 export async function wrapInvalidQuery<R>(fn: () => Promise<R>): Promise<R> {
   try {
@@ -40,6 +48,11 @@ export function mapInvalidQuery(error: unknown): unknown {
   const code = serverErrorCode(error);
   if (code === undefined) return error;
   const { message } = error as Error;
+  if (isSearchUnavailable(error)) {
+    const text =
+      "Text and vector search need Atlas Search, which this MongoDB server does not have";
+    return new DbError("NOT_SUPPORTED", [{ path: "", message: text }], undefined, { cause: error });
+  }
   if (code === 31249 || code === 31254) {
     return new DbError("INVALID_QUERY", [{ path: "$select", message }]);
   }

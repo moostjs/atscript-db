@@ -16,6 +16,7 @@ let ApOrder: any;
 let Post: any;
 let Task: any;
 let DvOrder: any;
+let VsDoc: any;
 
 beforeAll(async () => {
   await prepareFixtures();
@@ -23,6 +24,7 @@ beforeAll(async () => {
   Post = (await import("./fixtures/test-relations.as")).Post;
   Task = (await import("./fixtures/rel-task.as")).Task;
   DvOrder = (await import("./fixtures/derived.as")).DvOrder;
+  VsDoc = (await import("./fixtures/vector-snapshot.as")).VsDoc;
 });
 
 function firstError(type: any, mode: ValidatorMode, payload: Record<string, unknown>) {
@@ -55,6 +57,12 @@ describe("db validator plugin — coded errors", () => {
         firstError(ApOrder, "insert", { id: 1, title: "t", items: [{ ...item, loc: [0, 99] }] }),
       { value: 99 },
       "Latitude 99 out of range [-90, 90] (geo points are [lng, lat])",
+    ],
+    [
+      "VECTOR_LENGTH",
+      () => firstError(VsDoc, "patch", { id: 1, embedding: [1, 2] }),
+      { expected: 3, actual: 2 },
+      "Expected a vector of 3 numbers, got 2",
     ],
     [
       "FIELD_OP_ON_DERIVED",

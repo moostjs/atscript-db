@@ -354,6 +354,11 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
       return true;
     }
 
+    const dimensions = def.metadata.get("db.search.vector")?.dimensions;
+    if (dimensions !== undefined && Array.isArray(value) && value.length !== dimensions) {
+      return fail(ctx, "VECTOR_LENGTH", { expected: dimensions, actual: value.length });
+    }
+
     // ── Nav field handling ──────────────────────────────────────────────────
     if (isNavRelation(def)) {
       // A store navigation is read by the store and never written: the one

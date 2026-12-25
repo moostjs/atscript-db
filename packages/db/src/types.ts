@@ -240,13 +240,24 @@ export type DbReadControls<
 };
 
 /**
+ * The fields `T` as a filter compares them: a list of numbers, which a `db.geoPoint`
+ * is typed as, takes `$geoWithin` too (uniqu's operators do not list it).
+ */
+export type FilterFields<T> = {
+  [K in keyof T]: number[] extends T[K]
+    ? T[K] | { $geoWithin: { center: [number, number]; radius: number } }
+    : T[K];
+};
+
+/**
  * A typed read query: uniqu's query with {@link DbReadControls}. Generic code reading a
  * table of any `T` passes a query built at run time as `DbReadQuery<any, any>`.
  */
 export interface DbReadQuery<
   T,
   Nav extends Record<string, unknown> = Record<string, unknown>,
-> extends Omit<_Uniquery<T, Nav>, "controls"> {
+> extends Omit<_Uniquery<T, Nav>, "filter" | "controls"> {
+  filter?: _FilterExpr<FilterFields<T>, Nav>;
   controls?: DbReadControls<T, Nav>;
 }
 
@@ -1668,9 +1679,21 @@ type TDbWritePayload<D, Closed> = TDbOpenData<D> extends true ? object : Closed;
  */
 export type TDbArrayOps<E> = TArrayPatch<E[]>;
 
-/** A column value in a patch: the value, a numeric operator on number columns, array operators on arrays. */
+/**
+ * A part of a nested object in a patch, for `@db.patch.strategy 'merge'`. The types do not carry
+ * the strategy: elsewhere the validator refuses an object without its required fields.
+ */
+type TDbPatchPart<V> = V extends string | number | boolean | bigint | Date | readonly unknown[]
+  ? never
+  : { [K in keyof V]?: TDbPatchValue<V[K]> };
+
+/**
+ * A column value in a patch: the value, a numeric operator on number columns, array operators on
+ * arrays, a part of a nested object.
+ */
 type TDbPatchValue<V> =
   | TDbWriteValue<V>
+  | TDbPatchPart<NonNullable<V>>
   | (NonNullable<V> extends number ? TDbFieldOp : never)
   | (NonNullable<V> extends ReadonlyArray<infer E> ? TDbArrayOps<E> : never);
 

@@ -46,6 +46,7 @@ function makeHost(collection: Record<string, unknown>) {
   return {
     ensureCollectionExists: async () => {},
     _log: () => {},
+    logger: { warn: () => {} },
     _table: { indexes: new Map() },
     _mongoIndexes: new Map([
       [

@@ -487,6 +487,13 @@ export function defineAggregateLevelCases(
       ).toEqual([{ avgSpent: 19.25, groups: 5 }]);
     });
 
+    it("counts that one outer row without a $select, over no rows too", async () => {
+      for (const filter of [{}, { region: "nope" }]) {
+        const counted = await agg(filter, { $from: PER_CUSTOMER, $groupBy: [], $count: true });
+        expect(counted).toEqual([{ count: 1 }]);
+      }
+    });
+
     it("groups by an inner alias", async () => {
       const rows = await agg(
         {},

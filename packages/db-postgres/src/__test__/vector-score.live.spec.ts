@@ -203,21 +203,15 @@ describe.skipIf(!pgvector)("[postgres live] vector $score (since 0.1.183)", () =
     ]);
   });
 
-  it("a vector to store of another length is refused as an invalid value; a search's is not", async () => {
+  it("a vector of another length is refused before the server sees it, stored or searched", async () => {
     const table = t(fx.VsCos);
-    const invalid = (message: string) => ({
-      code: "INVALID_QUERY",
-      errors: [{ path: "", message: `Invalid vector: ${message}` }],
+    const invalid = (actual: number) => ({
+      errors: [{ path: "embedding", code: "VECTOR_LENGTH", params: { expected: 2, actual } }],
     });
     await expect(
       table.insertOne({ id: "x", title: "x", embedding: [1, 2, 3] }),
-    ).rejects.toMatchObject(invalid("expected 2 dimensions, not 3"));
-    await expect(table.updateOne({ id: "a", embedding: [1] })).rejects.toMatchObject(
-      invalid("expected 2 dimensions, not 1"),
-    );
-    await expect(table.updateOne({ id: "a", embedding: [] })).rejects.toMatchObject(
-      invalid("vector must have at least 1 dimension"),
-    );
-    await expect(search(fx.VsCos, [1, 2, 3])).rejects.not.toMatchObject({ code: "INVALID_QUERY" });
+    ).rejects.toMatchObject(invalid(3));
+    await expect(table.updateOne({ id: "a", embedding: [] })).rejects.toMatchObject(invalid(0));
+    await expect(search(fx.VsCos, [1, 2, 3])).rejects.toMatchObject({ code: "INVALID_QUERY" });
   });
 });

@@ -11,6 +11,7 @@ import type {
   Validator,
 } from "@atscript/typescript/utils";
 
+import { withOptimisticRetry } from "../with-optimistic-retry";
 import type { DbSpace } from "../table/db-space";
 import type { DbInsert, DbPatch, DbRow, VersionKeyOf } from "../types";
 import type { FwArticle, FwProject, FwTask, FwUser } from "./fixtures/fk-writes.as";
@@ -110,6 +111,8 @@ describe("ids", () => {
       void users.findById({ id: 1 }, { controls: { $select: ["id"] } });
       void users.deleteOne({ email: "a@b.c" });
       void untyped.findById({ any: 1 });
+      // a MongoDB ObjectId
+      void users.findById({ toHexString: () => "665fa0000000000000000001" });
       // @ts-expect-error unknown field
       void users.findById({ nope: 1 });
       // @ts-expect-error of another type
@@ -171,6 +174,60 @@ describe("DbPatch field operators", () => {
     expectTypeOf<{ id: 1 }>().toMatchTypeOf<DbPatch<Product>>();
     expectTypeOf<{ id: 1; note: null }>().toMatchTypeOf<DbPatch<Product>>();
     expectTypeOf<{ id: 1; name: null }>().not.toMatchTypeOf<DbPatch<Product>>();
+  });
+});
+
+describe("nested objects, replaceMany and withOptimisticRetry", () => {
+  interface Shop {
+    id: number;
+    address?: { city: string; zip: string; hits: number; tags: string[]; geo?: { lat: number } };
+    opened?: Date;
+  }
+  const never = Math.random() > 2;
+
+  // Which objects are `@db.patch.strategy 'merge'` is not in the types: the validator refuses a
+  // partial object elsewhere.
+  it("a patch takes a part of a nested object, and operators inside it", () => {
+    const a: DbPatch<Shop> = { id: 1, address: { city: "c" } };
+    const b: DbPatch<Shop> = {
+      id: 1,
+      address: { hits: $inc(), tags: { $insert: ["x"] }, geo: { lat: { $mul: 2 } } },
+    };
+    const c: DbPatch<Shop> = { id: 1, address: { geo: null } };
+    void [a, b, c];
+    // @ts-expect-error unknown field
+    const bad: DbPatch<Shop> = { id: 1, address: { nope: 1 } };
+    // @ts-expect-error wrong type
+    const bad2: DbPatch<Shop> = { id: 1, address: { city: 1 } };
+    // @ts-expect-error a string takes no numeric operator
+    const bad3: DbPatch<Shop> = { id: 1, address: { city: { $inc: 1 } } };
+    // @ts-expect-error a Date is one value
+    const bad4: DbPatch<Shop> = { id: 1, opened: {} };
+    void [bad, bad2, bad3, bad4];
+  });
+
+  it("replaceMany takes a row without its key", () => {
+    if (!never) return;
+    void users.replaceMany({ name: "a" }, { email: "a@b.c", name: "b", createdAt: 1 });
+    // @ts-expect-error unknown field
+    void users.replaceMany({ name: "a" }, { nope: 1 });
+    // @ts-expect-error wrong type
+    void users.replaceMany({ name: "a" }, { email: 1 });
+  });
+
+  it("withOptimisticRetry passes the mutator a row of its table", () => {
+    if (!never) return;
+    void withOptimisticRetry(users, { id: 1 }, (row) => {
+      expectTypeOf(row.email).toEqualTypeOf<string>();
+      // @ts-expect-error unknown field
+      void row.nope;
+      return { name: row.email, createdAt: $inc() };
+    });
+    void withOptimisticRetry<UsersTable>(users, { id: 1 }, (row) => ({ name: row.email }));
+    void withOptimisticRetry(untyped, { id: 1 }, (row) => ({ a: row.b }));
+    void withOptimisticRetry(untyped, { id: 1 }, (row: { hits: number }) => ({ a: row.hits }));
+    void withOptimisticRetry<{ hits: number }>(untyped, { id: 1 }, (row) => ({ hits: row.hits }));
+    void withOptimisticRetry(users, { id: 1 }, async () => undefined, { maxAttempts: 2 });
   });
 });
 

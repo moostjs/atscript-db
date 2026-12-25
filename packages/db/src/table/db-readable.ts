@@ -39,6 +39,7 @@ import { NoopLogger } from "../logger";
 import type {
   DbReadControls,
   DbReadQuery,
+  FilterFields,
   DbRowControls,
   DbRowKey,
   DbSnippetRow,
@@ -472,9 +473,16 @@ function keyPartValue(
       return typeof raw === "object" && raw !== null ? raw : undefined;
     }
     default: {
-      return typeof raw === "string" ? normalizeForType(fieldType, raw) : undefined;
+      const text = objectIdText(raw);
+      return typeof text === "string" ? normalizeForType(fieldType, text) : undefined;
     }
   }
+}
+
+/** An `ObjectId` as its hex text, which names the same document; any other value as it is. */
+function objectIdText(value: unknown): unknown {
+  const { toHexString } = Object(value) as { toHexString?: unknown };
+  return typeof toHexString === "function" ? toHexString.call(value) : value;
 }
 
 /**
@@ -1956,7 +1964,7 @@ export class AtscriptDbReadable<
    * then reverse-maps and applies fromStorage formatters on results.
    */
   public aggregate<const C extends DbAggregateControls<AggregateOwn<OwnProps>>>(query: {
-    filter?: FilterExpr<AggregateOwn<OwnProps>, NavType>;
+    filter?: FilterExpr<FilterFields<AggregateOwn<OwnProps>>, NavType>;
     controls: C & AggregateControlsCheck<AggregateOwn<OwnProps>, C>;
     insights?: UniqueryInsights;
   }): Promise<
@@ -2499,7 +2507,7 @@ export class AtscriptDbReadable<
       maybeQuery,
     );
     this._ensureBuilt();
-    this._guardVectorQuery(query as Uniquery | undefined);
+    this._guardVectorQuery(query as Uniquery | undefined, vector, indexName);
     const read = this._translateRead(query as Uniquery | undefined);
     const results = await this.adapter.vectorSearch(vector, read.translated, indexName);
     const rows = await this._finishRead(results, read);
@@ -2528,7 +2536,7 @@ export class AtscriptDbReadable<
       maybeQuery,
     );
     this._ensureBuilt();
-    this._guardVectorQuery(query as Uniquery | undefined);
+    this._guardVectorQuery(query as Uniquery | undefined, vector, indexName);
     const read = this._translateRead(query as Uniquery | undefined);
     const result = await this.adapter.vectorSearchWithCount(vector, read.translated, indexName);
     const rows = await this._finishRead(result.data, read);
@@ -2542,13 +2550,30 @@ export class AtscriptDbReadable<
    * {@link _guardQuery} for a vector search, which also refuses `$rank: false`:
    * the nearest rows ARE the result, so there is no unranked
    * vector search; and a `$threshold` that is not a finite number
-   * (HTTP `$threshold=abc` arrives as `NaN`).
+   * (HTTP `$threshold=abc` arrives as `NaN`); and a vector of another length
+   * than the index's (the one named, else the first, as adapters choose it).
    */
-  private _guardVectorQuery(query: Uniquery | undefined): void {
+  private _guardVectorQuery(
+    query: Uniquery | undefined,
+    vector: number[],
+    indexName: string | undefined,
+  ): void {
     refuseUnranked(query?.controls, "vectorSearch results are similarity-ordered");
     const threshold = (query?.controls as { $threshold?: unknown } | undefined)?.$threshold;
     if (threshold !== undefined && !Number.isFinite(threshold)) {
       throw invalidQuery("$threshold", "$threshold must be a finite number");
+    }
+    for (const field of this._meta.fieldDescriptors) {
+      const index = field.type?.metadata.get("db.search.vector");
+      const name = index?.indexName || field.path;
+      if (!index || (indexName && indexName !== name)) continue;
+      if (Array.isArray(vector) && vector.length !== index.dimensions) {
+        throw invalidQuery(
+          "$vector",
+          `The vector index "${name}" takes ${index.dimensions} numbers, got ${vector.length}`,
+        );
+      }
+      break;
     }
     this._guardQuery(query);
   }
@@ -2735,7 +2760,7 @@ export class AtscriptDbReadable<
   public async findById<
     Q extends { controls?: DbRowControls<OwnProps, NavType> } = Record<string, never>,
   >(
-    id: IdType | DbRowKey<OwnProps>,
+    id: IdType | DbRowKey<OwnProps> | { toHexString(): string },
     query?: Q & TReadLockOptions & ValidControls<DbRowControls<OwnProps, NavType>, Q>,
   ): Promise<DbResponse<DataType, NavType, Q> | null> {
     return this.findOneByRow<{ controls?: DbRowControls<OwnProps, NavType> }>(id, {
@@ -2867,6 +2892,7 @@ export class AtscriptDbReadable<
    * primary-key filter alone.
    */
   protected _idCandidates(id: unknown, opts?: TIdResolveOptions, pkWins = true): FilterExpr[] {
+    id = objectIdText(id);
     const pkFields = this.primaryKeys;
     const preferredFields = this.preferredId;
     const isExplicitPreferred =

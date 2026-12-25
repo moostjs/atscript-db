@@ -114,6 +114,7 @@ import type {
   TDbForeignKey,
   TDbRelation,
   TFkLookupTarget,
+  FilterFields,
 } from "../types";
 import {
   findRowsByKeys,
@@ -530,8 +531,8 @@ export type MutationFilter<
   FlatType,
   NavType extends Record<string, unknown>,
 > = string extends keyof NavType
-  ? FilterExpr<FlatType>
-  : FilterExpr<Omit<FlatType, keyof NavType>, NavType>;
+  ? FilterExpr<FilterFields<FlatType>>
+  : FilterExpr<FilterFields<Omit<FlatType, keyof NavType>>, NavType>;
 
 /** The write mode a standard validator purpose validates in when called without a context. */
 /** The validator purpose a write mode validates with (`validateRows`, the write paths). */
@@ -2059,7 +2060,7 @@ export class AtscriptDbTable<
    * calling the guard.
    */
   public async deleteOne(
-    id: IdType | DbRowKey<OwnProps>,
+    id: IdType | DbRowKey<OwnProps> | { toHexString(): string },
     opts?: TDeleteOptions<DataType>,
   ): Promise<TDbDeleteResult> {
     this._ensureBuilt();
@@ -2373,11 +2374,12 @@ export class AtscriptDbTable<
    * Replaces the own fields of every row matching `filter` with `data`. The
    * payload is validated in `replace` mode — every required
    * field must be present — except the primary key, which the filter
-   * replaces as a row picker.
+   * replaces as a row picker. The types do not know which field is the key,
+   * so they ask for none.
    */
   public async replaceMany(
     filter: MutationFilter<FlatType, NavType>,
-    data: DbRow<DataType, NavType, VersionKeyOf<T>>,
+    data: DbInsert<DataType, NavType>,
   ): Promise<TDbUpdateResult> {
     this._ensureBuilt();
     this._assertInsertOnly("update");
@@ -2385,7 +2387,8 @@ export class AtscriptDbTable<
     const dataCopy = this._normalizeRow(_cloneWritePayload(data), "replace");
     this._rejectNavWrite(dataCopy, "replaceMany");
     this._gateUnwritable([dataCopy], "update");
-    this._stampOnUpdate(dataCopy, Date.now(), true);
+    // (an empty record writes nothing, below)
+    if (!isEmptyObject(dataCopy)) this._stampOnUpdate(dataCopy, Date.now(), true);
     validateBatch(this.getValidator("bulkReplace"), [dataCopy], {
       mode: "replace",
       navFields: this._meta.navFields,
@@ -2403,12 +2406,13 @@ export class AtscriptDbTable<
       assertNoVersionWrites(dataCopy, versionColumn);
     }
     await this._toStored([dataCopy], "write");
-    return this._normalizeWrite(() =>
-      this.adapter.replaceMany(
-        this._fieldMapper.translateFilter(filter as FilterExpr, this._meta),
-        this._prepareReplaceMany(dataCopy),
-      ),
-    );
+    const translated = this._fieldMapper.translateFilter(filter as FilterExpr, this._meta);
+    const row = this._prepareReplaceMany(dataCopy);
+    if (isEmptyObject(row)) {
+      const matchedCount = await this.adapter.count({ filter: translated, controls: {} });
+      return { matchedCount, modifiedCount: 0 };
+    }
+    return this._normalizeWrite(() => this.adapter.replaceMany(translated, row));
   }
 
   /**
@@ -3619,14 +3623,16 @@ export class AtscriptDbTable<
   ): FilterExpr {
     const pkFields = this.primaryKeys;
 
-    const missingKey = () =>
-      new DbError("INVALID_QUERY", [
-        { path: pkFields[0], message: `Missing primary key field "${pkFields[0]}" in payload` },
+    const names = (field: string) => payload[field] != null && !getDbFieldOp(payload[field]);
+    const missingKey = () => {
+      const path = pkFields.find((field) => !names(field)) ?? pkFields[0];
+      return new DbError("INVALID_QUERY", [
+        { path, message: `Missing primary key field "${path}" in payload` },
       ]);
+    };
 
     // 1. Try primary key
     if (pkFields.some((field) => getDbFieldOp(payload[field]))) throw missingKey();
-    const names = (field: string) => payload[field] != null && !getDbFieldOp(payload[field]);
     const pkFilter = pkFields.some(names) ? this._pkFilterFrom(payload) : null;
     if (pkFilter) {
       return pkFilter;
