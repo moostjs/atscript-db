@@ -4,8 +4,8 @@ import { getInstanceOwnMethods, type Moost, type TConsoleBase } from "moost";
 
 import { getAtscriptDbMate } from "../mate";
 import { isAsDbReadableControllerSubclass } from "./controller-registry";
-import { maxIdsOfOpts } from "./current-action";
-import { WARN_PREFIX, type TDbActionInputFormMeta, type TDbActionMeta } from "./keys";
+import { actionMetaOf, maxIdsOfOpts } from "./current-action";
+import { WARN_PREFIX, type TDbActionInputFormMeta } from "./keys";
 import { scanParamLevel } from "./param-level";
 import { queryTargetLimitsOf } from "./query-target";
 import type { DbActionOpts, TDbActionsEntry } from "./types";
@@ -172,7 +172,7 @@ function collectMethodActions(
   }
   for (const [methodName, handlers] of byMethod) {
     const methodMeta = handlers[0].meta;
-    const action = methodMeta.atscript_db_action as TDbActionMeta | undefined;
+    const action = actionMetaOf(ctor, methodName);
     if (!action) continue;
     if (!action.name) {
       logger.warn(

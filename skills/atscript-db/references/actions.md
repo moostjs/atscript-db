@@ -86,6 +86,17 @@ export class OrdersController extends AsDbController<typeof Order> {
 - `onDisabledRows` for a selection: `"reject"` (default) refuses all with a 409, `"skip"` runs with the allowed rows (409 if none is left, also for `ids: []`).
 - The 409 has `name: "ActionDisabledError"`, `action`, `id` / `ids`, `reason`, `reasons`. **Recognize it by `name`**: `code: "ACTION_DISABLED"` is there only when no row has a reason.
 
+## Override in a subclass {#overrides}
+
+```ts
+@DbAction("ship", { label: "Send" }) // only what changes
+override ship(...args: Parameters<OrdersBase["ship"]>) { return super.ship(...args); }
+```
+
+- The rest comes from the base: route, options, parameter decorators, form. The base needs `@Inherit()`.
+- **One `disabled` counts, the last one given**: an own rule replaces that of the base, repeat its conditions if they should stay. `requiredFields` add up.
+- Switch off: `queryTarget: false`, `disabled: perRow(() => false)`. `@Inherit(false)` on the method takes nothing from the base.
+
 ## Which rows {#row-scoping}
 
 - The row filter of the controller (`transformOne`, by default `transformFilter`) counts for actions: a row outside is like a missing one.
@@ -137,6 +148,6 @@ export class OrdersController extends AsDbController<typeof Order> {
 
 Left out: no `@Post` route; no label; no / unknown `level` or `processor`; `disabled` without `requiredFields` or on a table action; one-row and several-row parameters mixed; id / row together with `@Body()`; `queryTarget` on a non-`rows` action; rule or `@DbActionRow()` on a plain controller without `table`; `value` missing (`navigate`, `backend`) or given (`custom`); `inputForm` on `navigate`; second action or form of the same name. On a value-help controller an action stops the start.
 
-Types: `DbActionOpts`, `TDbActionInfo`, `TDbActionScopeContext`, `TDbActionDisabledVerdict`, `ActionDisabledErrorBody`. For own tools: `getAtscriptDbMate().read(Ctrl.prototype, "ship")?.atscript_db_action`.
+Types: `DbActionOpts`, `TDbActionInfo`, `TDbActionScopeContext`, `TDbActionDisabledVerdict`, `ActionDisabledErrorBody`. For own tools: `getAtscriptDbMate().read(Ctrl.prototype, "ship")?.atscript_db_action` (of an override: only its own options).
 
 Client side: [db-client.md](db-client.md). Docs: https://db.atscript.dev/http/actions , https://db.atscript.dev/http/action-reference , https://db.atscript.dev/http/action-access
