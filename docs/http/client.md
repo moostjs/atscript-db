@@ -771,6 +771,7 @@ const summary = await issues.actionOnQuery("close", { ...target, expectCount: ma
 - The target is `{ filter?, search?, index?, exclude?, expectCount?, maxRows? }` (`TDbQueryTarget<T>`); the client sends `{ query: { q, … }, input? }` with `q` built from `filter` / `search` / `index`.
 - The request goes to `queryTarget.url` when present (a delegated action: the view's route), else to `value`.
 - An action without `queryTarget` throws `ActionUnsupportedError` before any request.
+- Any other key in the target throws `ClientValidationError` before the action is called: an ignored filter would run it on every row.
 - Server refusals throw `ActionTargetError` with `code` (`TARGET_INVALID`, `TARGET_TOO_LARGE`, `TARGET_CHANGED`), `cap` and `matched`. On `TARGET_CHANGED`, re-confirm with the new `matched` and retry.
 - The return type defaults to `TDbActionTargetSummary`; pass a type argument when the handler returns something else.
 - A run that stopped part-way answers normally (no throw) with `aborted: { status, message }`; the batches before it stayed applied and `failed` lists the rest. Show it as a partial result, not a success.
