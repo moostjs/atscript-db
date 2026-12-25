@@ -476,6 +476,10 @@ export function quoteTableName(name: string): string {
 
 // ── MySQL dialect ───────────────────────────────────────────────────────────
 
+/** A time the server refuses; for a number added to one MariaDB says "Truncated incorrect DOUBLE value". */
+const BAD_TIME =
+  /^(?:Incorrect (?:datetime|timestamp|date) value|Truncated incorrect DOUBLE value: '\d{4}-\d\d-\d\d )/i;
+
 export const mysqlDialect: SqlDialect = {
   quoteIdentifier(name: string) {
     return qi(name);
@@ -529,8 +533,7 @@ export const mysqlDialect: SqlDialect = {
         : typeof err?.code === "string" && err.code.startsWith("ER_REGEXP")
           ? "Invalid pattern ($regex)"
           : // 1292 a write, 1525 a comparison: a time a TIMESTAMP / DATETIME cannot hold
-            (err?.errno === 1292 || err?.errno === 1525) &&
-              /^Incorrect (?:datetime|timestamp|date) value/i.test(err.sqlMessage ?? "")
+            (err?.errno === 1292 || err?.errno === 1525) && BAD_TIME.test(err.sqlMessage ?? "")
             ? "Invalid date or time"
             : undefined;
     return invalid === undefined
@@ -669,6 +672,17 @@ const MYSQL_BUCKET_MAX = new Date(BUCKET_MAX_INSTANT).toISOString().slice(0, 19)
 const MYSQL_EPOCH = "CAST('1970-01-01 00:00:00' AS DATETIME)";
 
 /**
+ * The wall time of `utc` in `zone` (both SQL). `CONVERT_TZ` of MariaDB ends in 2038 and returns
+ * a later time unchanged: there the offset is taken at the end of 2037 at the latest, which is
+ * the one MySQL applies from then on (time zone tables end in 2037).
+ */
+function localTime(utc: string, zone: string): string {
+  const at = `LEAST(${utc}, CAST('2037-12-31 00:00:00' AS DATETIME))`;
+  const offset = `TIMESTAMPDIFF(SECOND, ${at}, CONVERT_TZ(${at}, '+00:00', ${zone}))`;
+  return `/*!80003 CONVERT_TZ(${utc}, '+00:00', ${zone}) */ /*M! (${utc} + INTERVAL ${offset} SECOND) */`;
+}
+
+/**
  * Calendar-bucket label: TEXT `'YYYY-MM-DD'` — the local date of the
  * bucket's first day in `b.tz` — or, for `hour`, `'YYYY-MM-DDTHH:00'` — the
  * local wall-clock hour — or NULL for a NULL source or one outside
@@ -710,7 +724,7 @@ export function mysqlCalendarBucket(quotedCol: string, b: TResolvedBucket): stri
     utc = `(${MYSQL_EPOCH} + INTERVAL FLOOR(${quotedCol} / 1000) SECOND)`;
     inRange = `${quotedCol} >= ${BUCKET_MIN_INSTANT} AND ${quotedCol} < ${BUCKET_MAX_INSTANT}`;
   }
-  const wall = b.tz === "UTC" ? utc : `CONVERT_TZ(${utc}, '+00:00', ${sqlTimeZoneLiteral(b.tz)})`;
+  const wall = b.tz === "UTC" ? utc : localTime(utc, sqlTimeZoneLiteral(b.tz));
   const local = `DATE(${wall})`;
   let value: string;
   let format = "%Y-%m-%d";

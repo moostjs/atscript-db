@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll, afterAll, vi } from "vite-plus/test";
+import { describe, expect, beforeAll, afterAll, vi } from "vite-plus/test";
 import { DbSpace } from "@atscript/db";
 import { syncSchema } from "@atscript/db/sync";
 
@@ -6,12 +6,7 @@ import { AL_ROWS, defineAggregateLevelCases } from "../../../db/test-kit/aggrega
 import { MysqlAdapter } from "../mysql-adapter";
 import { Mysql2Driver } from "../mysql2-driver";
 import { prepareFixtures } from "./test-utils";
-import {
-  mysqlReachable,
-  mysqlIsMariaDb,
-  recreateMysqlDatabase,
-  dropMysqlDatabase,
-} from "./live-server";
+import { mysqlReachable, recreateMysqlDatabase, dropMysqlDatabase } from "./live-server";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 
@@ -21,8 +16,6 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 
 const DB = "agglevels_live";
 const reachable = await mysqlReachable();
-/** `CONVERT_TZ` of MariaDB 11.4 ends in 2038: no buckets in a zone. */
-const mariaDb = reachable && (await mysqlIsMariaDb());
 
 let fx: Record<string, any>;
 let driver: Mysql2Driver;
@@ -44,21 +37,5 @@ describe.skipIf(!reachable)("[mysql live] aggregate levels", () => {
     await dropMysqlDatabase(DB);
   });
 
-  defineAggregateLevelCases("MySQL", () => space.getTable(fx.AlSale), { timeZones: !mariaDb });
-
-  it.runIf(mariaDb)("[MariaDB] a bucket in a time zone is refused, with the reason", async () => {
-    const day = (tz: string) =>
-      space.getTable(fx.AlSale).aggregate({
-        filter: {},
-        controls: {
-          $groupBy: ["d"],
-          $select: [{ $bucket: "day", $field: "createdAt", $tz: tz, $as: "d" }],
-        },
-      } as never);
-    await expect(day("Europe/Berlin")).rejects.toMatchObject({
-      code: "BUCKET_TZ_UNAVAILABLE",
-      message: expect.stringContaining("does not convert instants after 2038"),
-    });
-    expect((await day("UTC")).length).toBeGreaterThan(1);
-  });
+  defineAggregateLevelCases("MySQL", () => space.getTable(fx.AlSale));
 });

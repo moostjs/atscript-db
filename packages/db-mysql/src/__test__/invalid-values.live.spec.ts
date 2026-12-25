@@ -4,12 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { MysqlAdapter } from "../mysql-adapter";
 import { Mysql2Driver } from "../mysql2-driver";
-import {
-  dropMysqlDatabase,
-  mysqlIsMariaDb,
-  mysqlReachable,
-  recreateMysqlDatabase,
-} from "./live-server";
+import { dropMysqlDatabase, mysqlReachable, recreateMysqlDatabase } from "./live-server";
 import { prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
@@ -21,7 +16,6 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 const DB = "value_edges";
 
 const reachable = await mysqlReachable();
-const mariaDb = reachable && (await mysqlIsMariaDb());
 
 let fx: Record<string, any>;
 let driver: Mysql2Driver;
@@ -89,16 +83,13 @@ describe.skipIf(!reachable)("[mysql live] values the server judges", () => {
       await expect(items().updateOne({ id: 1, seenAt })).rejects.toMatchObject(refused);
       await expect(items().insertOne({ id: 9, seenAt })).rejects.toMatchObject(refused);
     }
-    const beyond = items().findMany({ filter: { seenAt: { $lt: 2 ** 53 } } });
-    // MariaDB compares with a date that does not exist: no row matches
-    if (mariaDb) expect(await beyond).toEqual([]);
-    else await expect(beyond).rejects.toMatchObject(refused);
+    for (const op of ["$lt", "$ne"]) {
+      await expect(
+        items().findMany({ filter: { seenAt: { [op]: 2 ** 53 } } }),
+      ).rejects.toMatchObject(refused);
+    }
     // a date column is no number to add to
-    await expect(items().updateOne({ id: 1, seenAt: { $inc: 2 } })).rejects.toMatchObject(
-      mariaDb
-        ? { sqlMessage: expect.stringMatching(/^Truncated incorrect DOUBLE value/) }
-        : refused,
-    );
+    await expect(items().updateOne({ id: 1, seenAt: { $inc: 2 } })).rejects.toMatchObject(refused);
     // a comparison past 2038 is an ordinary one
     expect(await items().count({ filter: { seenAt: { $lt: Date.UTC(2100, 0, 1) } } })).toBe(1);
     expect(await items().findById(1)).toMatchObject({ seenAt: at });

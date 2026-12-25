@@ -120,7 +120,7 @@ export const ARRAY_WHERES: readonly object[] = [
 export function defineAggregateLevelCases(
   label: string,
   table: () => TAggregateTable,
-  opts: { nullNestedKey?: unknown; arrayFilters?: boolean; timeZones?: boolean } = {},
+  opts: { nullNestedKey?: unknown; arrayFilters?: boolean } = {},
 ): void {
   const agg = (filter: object, controls: object) =>
     table().aggregate({ filter, controls } as never) as Promise<Array<Record<string, unknown>>>;
@@ -591,7 +591,7 @@ export function defineAggregateLevelCases(
       ]);
     });
 
-    it.skipIf(opts.timeZones === false)("buckets in a time zone at both levels", async () => {
+    it("buckets in a time zone at both levels", async () => {
       // inner: the local day in UTC+14 (every row moves to the next day); outer: the
       // local month in UTC-11 of each day's latest row (Feb 1 10:00Z is Jan 31 there)
       const rows = await agg(

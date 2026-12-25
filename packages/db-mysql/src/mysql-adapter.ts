@@ -197,6 +197,12 @@ export function utcDatetimeToEpochMs(value: unknown): unknown {
  */
 export function epochMsToUtcDatetime(ms: number, fsp = 0): string {
   const d = new Date(ms);
+  // MariaDB compares with a text that is no date without an error, and the rows are wrong
+  if (!(d.getUTCFullYear() <= 9999)) {
+    throw new DbError("INVALID_QUERY", [
+      { path: "", message: `Invalid date or time: ${ms} is after the year 9999` },
+    ]);
+  }
   const text = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}:${String(d.getUTCSeconds()).padStart(2, "0")}`;
   return fsp > 0
     ? `${text}.${String(d.getUTCMilliseconds()).padStart(3, "0").slice(0, Math.min(fsp, 3))}`
@@ -210,7 +216,8 @@ export function epochMsToUtcDatetime(ms: number, fsp = 0): string {
  * for: `missing` — the named zone (bound as `?`) converts to NULL, i.e. the
  * time zone tables are not loaded or lack it; `shift` — a fixed `+01:00`
  * conversion after 2038 is not applied (0 instead of 60 minutes), i.e. the
- * server's `CONVERT_TZ` range ends in 2038 (before 8.0.28, or 32-bit).
+ * server's `CONVERT_TZ` range ends in 2038 (before 8.0.28, or 32-bit). Not asked on
+ * MariaDB, where the bucket's SQL does without that range.
  *
  * The range half deliberately uses a fixed offset, not the named zone: MySQL
  * tz tables hold no transitions after 2037, so a zone such as `Europe/London`
@@ -219,7 +226,8 @@ export function epochMsToUtcDatetime(ms: number, fsp = 0): string {
  */
 const TZ_PROBE_SQL =
   "SELECT CONVERT_TZ('2040-06-01 12:00:00', '+00:00', ?) IS NULL AS missing, " +
-  "TIMESTAMPDIFF(MINUTE, '2040-06-01 12:00:00', CONVERT_TZ('2040-06-01 12:00:00', '+00:00', '+01:00')) AS shift";
+  "/*!80003 TIMESTAMPDIFF(MINUTE, '2040-06-01 12:00:00', CONVERT_TZ('2040-06-01 12:00:00', '+00:00', '+01:00')) */ " +
+  "/*M! 60 */ AS shift";
 
 const isZero = (v: unknown) => v === 0 || v === "0" || v === 0n;
 
