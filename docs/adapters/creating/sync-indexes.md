@@ -119,7 +119,7 @@ If an option of your adapter changes how a text index is built, return it from `
 
 Without `syncForeignKeys`, sync calls [`recreateTable()`](./sync#recreate-table) for a changed foreign key.
 
-If `supportsNativeForeignKeys()` is `true`, write one of the two. Without both, sync ends with an error for a table whose foreign keys change.
+If your database holds the foreign keys (`supportsNativeForeignKeys()` or `enforcesForeignKeyExistence()` is `true`), write one of the two. Without both, sync ends with an error for a table whose foreign keys change.
 
 - **Use the names of the columns.** `key.physicalFields` and `key.physicalTargetFields` are the columns, `key.fields` and `key.targetFields` are the fields of the model. They differ with `@db.column`.
 - **`dropForeignKeys(keys)` belongs to it.** The helper compares only the columns of a foreign key. For another target or `onDelete`, sync drops the old one with this method, and `syncForeignKeys` adds it again. Without it, such a change is an error of the table. It also comes before columns change, since a foreign key can block that. Each key is a text: the columns of a foreign key, sorted and joined with a comma, such as `"customerId"`.
@@ -128,9 +128,16 @@ If `supportsNativeForeignKeys()` is `true`, write one of the two. Without both, 
 
 ### Without foreign keys in the database {#app-level}
 
-If `supportsNativeForeignKeys()` returns `false`, the default, you need nothing of this. The table then [checks the references itself](/relations/foreign-keys), and carries out `onDelete` with your `findMany`, `updateMany` and `deleteMany`.
+If `supportsNativeForeignKeys()` and `enforcesForeignKeyExistence()` return `false`, the default, you need nothing of this. The table then [checks the references itself](/relations/foreign-keys), and carries out `onDelete` with your `findMany`, `updateMany` and `deleteMany`.
 
-If your database has foreign keys but cannot carry out every `onDelete` (SQL Server refuses many cascades), create them without an action, keep `supportsNativeForeignKeys()` at `false` and return `true` from `enforcesForeignKeyExistence()`. The table then reads no referenced row before a write, leaves `restrict` and `noAction` to the database, and carries out `cascade`, `setNull` and `setDefault` before the delete, in its transaction. Before them it counts the rows the database will refuse, through every key with `restrict`, `noAction` or no action (not a row the delete removes anyway), so a delete they refuse changes nothing. Throw [`FK_VIOLATION`](./errors#constraints) for the database's refusals, as with native foreign keys.
+If your database has foreign keys but cannot carry out every `onDelete` (SQL Server refuses many cascades), create them without an action, keep `supportsNativeForeignKeys()` at `false` and return `true` from `enforcesForeignKeyExistence()`. Throw [`FK_VIOLATION`](./errors#constraints) for the database's refusals, as with native foreign keys. The table then:
+
+- reads no referenced row before a write.
+- leaves `restrict` and `noAction` to the database.
+- carries out `cascade`, `setNull` and `setDefault` before the delete, in its transaction. `@db.rel.onUpdate` is not carried out: the database refuses to change a key that is in use.
+- first counts the rows the database will refuse, through every key with `restrict`, `noAction` or no action. It leaves out a row that another key of the same table to the same parent cascades, and, in a table that refers to itself, the rows being deleted. So a delete that a direct child refuses changes nothing.
+- counts a refusing row further down only when the cascade reaches its table. Say a customer's addresses and orders cascade, and an invoice restricts its order: the addresses can be gone when the invoice refuses. The delete's own transaction undoes this. In a caller's transaction, a caller that catches the refusal and commits keeps it.
+- deletes a tree in one table (a key to its own table with `cascade`) after the other children of its rows. A delete that picks a row with children and an ancestor of it, but leaves out a row between them, is refused.
 
 ## Next steps
 

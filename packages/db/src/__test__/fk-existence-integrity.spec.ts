@@ -8,7 +8,7 @@ import {
 } from "../strategies/application-integrity";
 import { DbSpace } from "../table/db-space";
 import type { TCascadeTarget } from "../types";
-import { prepareFixtures, MockAdapter } from "./test-utils";
+import { prepareFixtures, MockAdapter, matchesFilter } from "./test-utils";
 
 // The third integrity mode: the database checks the foreign keys
 // (`enforcesForeignKeyExistence()`), the generic layer runs the onDelete
@@ -27,6 +27,7 @@ beforeAll(async () => {
     ...(await import("./fixtures/restrict-category.as")),
     ...(await import("./fixtures/fk-writes.as")),
     ...(await import("./fixtures/refusing-keys.as")),
+    ...(await import("./fixtures/cascade-tree.as")),
   };
 });
 
@@ -475,4 +476,83 @@ describe("deletes: every key the core does not run refuses, counted before any c
     expect(store.get("projects")!.map((p) => p.id)).toEqual([30]);
     expect(store.get("users")!.map((u) => u.id)).toEqual([2]);
   });
+});
+
+/**
+ * Makes the deletes of `tables` check their foreign keys at the end of each
+ * statement, as SQL Server does: a delete that leaves a row referencing a
+ * deleted one is refused (547), which the table answers as `CONFLICT` /
+ * `FK_RESTRICT`.
+ */
+function checkedAtStatementEnd(tables: Array<ReturnType<DbSpace["getTable"]>>) {
+  for (const table of tables) {
+    const adapter = table.dbAdapter as MockAdapter;
+    for (const method of ["deleteOne", "deleteMany"] as const) {
+      const remove = adapter[method].bind(adapter);
+      adapter[method] = async (filter) => {
+        const gone = (store.get(table.tableName) ?? []).filter((r) => matchesFilter(r, filter));
+        for (const child of tables) {
+          const rows = (store.get(child.tableName) ?? []).filter((r) => !gone.includes(r));
+          for (const fk of child.foreignKeys.values()) {
+            if (fk.targetTable !== table.tableName) continue;
+            const refers = (row: Record<string, unknown>, parent: Record<string, unknown>) =>
+              fk.fields.every((f, i) => row[f] != null && row[f] === parent[fk.targetFields[i]!]);
+            if (rows.some((row) => gone.some((parent) => refers(row, parent)))) {
+              throw constraintViolation(
+                "FK_VIOLATION",
+                { referencedBy: child.tableName },
+                "The DELETE statement conflicted with the REFERENCE constraint",
+              );
+            }
+          }
+        }
+        return remove(filter);
+      };
+    }
+  }
+}
+
+/**
+ * Post 1; comment 2 answers comment 1 (cascade), a reaction on comment 2
+ * (cascade). Comment 2 is among the rows of the delete and a reply of one of
+ * them: its reactions must be gone before a statement deletes it.
+ */
+function seedTree() {
+  store.set("ct_posts", [{ id: 1 }]);
+  store.set("ct_comments", [
+    { id: 1, postId: 1 },
+    { id: 2, postId: 1, parentId: 1 },
+  ]);
+  store.set("ct_reactions", [{ id: 1, commentId: 2 }]);
+}
+
+describe("deletes: a tree in one table with other cascade children", () => {
+  const orders = [
+    ["CtPost", "CtComment", "CtReaction"],
+    ["CtPost", "CtReaction", "CtComment"],
+  ];
+  for (const existence of [true, false]) {
+    for (const order of orders) {
+      it(`${existence ? "keys the database checks" : "the application mode"}, registered ${order.join(", ")}: the post, both comments and the reaction go`, async () => {
+        const s = space(existence);
+        // registered in this order: the order of the keys to a table
+        const tables = order.map((name) => s.getTable(fx[name]));
+        if (existence) checkedAtStatementEnd(tables);
+        const posts = s.getTable(fx.CtPost);
+        const comments = s.getTable(fx.CtComment);
+
+        seedTree();
+        await expect(posts.deleteOne(1)).resolves.toEqual({ deletedCount: 1 });
+        expect(store.get("ct_posts")).toEqual([]);
+        expect(store.get("ct_comments")).toEqual([]);
+        expect(store.get("ct_reactions")).toEqual([]);
+
+        seedTree();
+        await comments.deleteMany({ postId: 1 });
+        expect(store.get("ct_comments")).toEqual([]);
+        expect(store.get("ct_reactions")).toEqual([]);
+        expect(store.get("ct_posts")).toEqual([{ id: 1 }]);
+      });
+    }
+  }
 });

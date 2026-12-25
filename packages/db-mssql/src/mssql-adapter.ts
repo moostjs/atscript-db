@@ -319,7 +319,8 @@ export class MssqlAdapter extends BaseDbAdapter {
   /**
    * The foreign keys are created `NO ACTION`: SQL Server refuses many
    * cascades (every self-reference, every table reachable by two paths), so
-   * Atscript DB runs cascades and set-null itself (rule 9).
+   * Atscript DB runs cascades and set-null itself (rule 9). `onUpdate` is
+   * not carried out: the server refuses to change a key in use.
    */
   override supportsNativeForeignKeys(): boolean {
     return false;

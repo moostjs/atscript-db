@@ -4450,14 +4450,22 @@ describe("SchemaSync — an adapter that lacks the method for a change", () => {
     }
   }
 
-  /** Syncs `before`, then plans and runs `after` on an adapter without `missing`. */
+  /** The database checks the foreign keys, the table runs `onDelete` (SQL Server). */
+  class CheckedFkAdapter extends TypedMockAdapter {
+    override enforcesForeignKeyExistence() {
+      return true;
+    }
+  }
+
+  /** Syncs `before`, then plans and runs `after` on an `Adapter` without `missing`. */
   async function change(
     before: any[],
     after: any[],
     missing: string[],
     columns: Array<[any, TExistingColumn[]]>,
+    Adapter: new () => TypedMockAdapter = NativeFkAdapter,
   ) {
-    const space = createSpaceOf(() => new NativeFkAdapter());
+    const space = createSpaceOf(() => new Adapter());
     const sync = new SchemaSync(space);
     await sync.run(before, { force: true, onError: "silent" });
     for (const type of after) {
@@ -4529,6 +4537,26 @@ describe("SchemaSync — an adapter that lacks the method for a change", () => {
         [[types[1], bookColumns()]],
       );
       expect(entries.map((e) => e.status)).toEqual(["alter", "alter"]);
+    }
+  });
+
+  it("a database that checks the foreign keys holds them too; one without them has nothing to bring", async () => {
+    const newKey = (Adapter: new () => TypedMockAdapter) =>
+      change(
+        [Sp.SpShelf, Sp.SpBookV1],
+        [Sp.SpShelf, Sp.SpBookV2],
+        ["recreateTable", "syncForeignKeys"],
+        [[Sp.SpBookV2, bookColumns()]],
+        Adapter,
+      );
+    for (const entry of await newKey(CheckedFkAdapter)) {
+      expect(entry.status).toBe("error");
+      expect(entry.errors.join()).toContain(
+        'Foreign keys of "sp_books" changed but the adapter cannot add foreign keys to an existing table.',
+      );
+    }
+    for (const entry of await newKey(TypedMockAdapter)) {
+      expect(entry.status).not.toBe("error");
     }
   });
 });
