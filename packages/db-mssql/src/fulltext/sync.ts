@@ -89,23 +89,20 @@ export async function syncFullText(
  * the primary key (3727) or alter its column (4922) while the index exists.
  * Index sync re-creates it in the same run (`ctx.releasedFullText` keeps
  * the definition it had). Never inside a transaction.
- *
- * @returns whether it dropped the index
  */
 export async function releaseFullText(
   ctx: TMssqlSyncContext,
   columns: readonly string[] | "key",
-): Promise<boolean> {
-  if (columns.length === 0) return false;
+): Promise<void> {
+  if (columns.length === 0) return;
   const table = boundTable(ctx);
   const live = await readLive(ctx, table.quoted);
-  if (live?.catalog !== FULLTEXT_CATALOG) return false;
+  if (live?.catalog !== FULLTEXT_CATALOG) return;
   if (columns !== "key" && !columns.some((c) => c === live.key || live.columns.includes(c))) {
-    return false;
+    return;
   }
   await run(ctx, dropFullTextSql(table.quoted));
-  ctx.releasedFullText?.(live.definition);
-  return true;
+  ctx.releasedFullText(live.definition);
 }
 
 /** The pending changes and population status of a table's full-text index (NULL pending: none). */

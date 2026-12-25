@@ -5,13 +5,14 @@
  */
 import { DbError, splitFulltextFields } from "@atscript/db";
 import type { DbControls, TDbIndex } from "@atscript/db";
-import { integerSearchArms, orFragment, searchRankOrder } from "@atscript/db-sql-tools";
+import { EMPTY_AND, integerSearchArms, orFragment, searchRankOrder } from "@atscript/db-sql-tools";
 import type { TSqlFragment } from "@atscript/db-sql-tools";
 
 import { mssqlDialect } from "../dialect";
 import { errorNumber } from "../driver/driver-error";
 import { qi, quoteTableName } from "../quote";
 import { containsCondition } from "./condition";
+import { stems } from "./languages";
 
 /** The columns the relevance join adds to a page read without `$select`; removed from its rows. */
 export const RANK_COLUMNS = ["__as_key", "__as_rank"] as const;
@@ -38,10 +39,8 @@ export interface TFullTextSearchInput {
   controls: DbControls;
   /** The primary key's one column: the full-text key. */
   pkCol: string;
-  /** The `LANGUAGE` of every `CONTAINS` / `CONTAINSTABLE`. */
+  /** The `LANGUAGE` of every `CONTAINS` / `CONTAINSTABLE`; words are stemmed under it (`stems`). */
   lcid: number;
-  /** Words as `FORMSOF(INFLECTIONAL, …)`. */
-  stem: boolean;
   /** The language's stop words, for "all" under `STOPLIST = SYSTEM`. */
   stopwords?: ReadonlySet<string>;
   /** The placeholder of an integer arm's bound (the filter visitor's). */
@@ -64,7 +63,7 @@ export function fullTextSearch(input: TFullTextSearchInput): TFullTextSearch {
     members.length > 0
       ? containsCondition(input.text, {
           mode: input.index.match ?? "any",
-          stem: input.stem,
+          stem: stems(input.index, input.lcid),
           stopwords: input.stopwords,
         })
       : undefined;
@@ -85,7 +84,7 @@ export function fullTextSearch(input: TFullTextSearchInput): TFullTextSearch {
   const search = orFragment(parts, params);
   const filter = input.filter;
   const where =
-    filter.sql === "1=1"
+    filter.sql === EMPTY_AND.sql
       ? search
       : { sql: `${filter.sql} AND ${search.sql}`, params: [...filter.params, ...search.params] };
 

@@ -15,7 +15,7 @@ export function sourceRead(
   source: TSqlFragment,
   where: TSqlFragment,
   controls: DbControls,
-  order: TSqlFragment | undefined,
+  order: TSqlFragment,
   extra: string | undefined,
 ): TSqlFragment {
   const select = buildSelect(

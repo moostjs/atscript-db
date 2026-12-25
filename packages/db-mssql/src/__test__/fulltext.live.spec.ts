@@ -3,6 +3,7 @@ import type { DbSpace, TIndexChange } from "@atscript/db";
 import { SchemaSync } from "@atscript/db/sync";
 import type { TSyncResult } from "@atscript/db/sync";
 
+import { LANGUAGES_SQL } from "../fulltext/languages";
 import { LIVE_FULLTEXT_SQL, liveFullText } from "../fulltext/plan";
 import type { MssqlDriver } from "../driver/mssql-driver";
 import type { MssqlAdapter } from "../mssql-adapter";
@@ -58,16 +59,14 @@ describe.skipIf(!reachable)("[mssql live] full-text search", () => {
   let space: DbSpace;
   const table = (type: string) => space.getTable(fx[type]) as any;
   const adapter = (type: string) => table(type).getAdapter() as MssqlAdapter;
-  /** Matching ids, sorted. */
-  const ids = async (type: string, text: string, index?: string) =>
-    ((await table(type).search(text, { controls: { $select: ["id"] } }, index)) as any[])
-      .map((r) => r.id as number)
-      .toSorted((a, b) => a - b);
   /** Matching ids in relevance order. */
-  const ranked = async (type: string, text: string) =>
-    ((await table(type).search(text, { controls: { $select: ["id"] } })) as any[]).map(
+  const ranked = async (type: string, text: string, index?: string) =>
+    ((await table(type).search(text, { controls: { $select: ["id"] } }, index)) as any[]).map(
       (r) => r.id as number,
     );
+  /** Matching ids, sorted. */
+  const ids = async (type: string, text: string, index?: string) =>
+    (await ranked(type, text, index)).toSorted((a, b) => a - b);
 
   beforeAll(async () => {
     await prepareFixtures();
@@ -358,9 +357,7 @@ describe.skipIf(!reachable)("[mssql live] full-text index sync", () => {
     space.get(fx.FtFinnish, logger as any);
     ok(await new SchemaSync(space).run([fx.FtFinnish], { onError: "silent" }));
     const languages = new Set(
-      (await driver.all<{ lcid: number }>(`SELECT "lcid" FROM sys.fulltext_languages`)).map(
-        (r) => r.lcid,
-      ),
+      (await driver.all<{ lcid: number }>(LANGUAGES_SQL)).map((r) => r.lcid),
     );
     const finnish = languages.has(1035);
     expect((await live("ft_finnish"))?.definition).toBe(

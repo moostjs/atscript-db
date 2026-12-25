@@ -3,6 +3,7 @@
  * language (its word breaker and stop list); a search passes its own
  * (`LANGUAGE <lcid>`) and asks for word forms with `FORMSOF(INFLECTIONAL, …)`.
  */
+import { splitFulltextFields } from "@atscript/db";
 import type { TDbFulltextLanguage, TDbIndex } from "@atscript/db";
 
 import type { TMssqlExecutor } from "../types";
@@ -41,7 +42,7 @@ export const STOPWORDS_SQL = `SELECT LOWER("stopword") AS "w" FROM sys.fulltext_
  * Whether the LCID of `index` depends on the server's languages: a language
  * is set and it is neither `none` nor `english` (both always exist).
  */
-export function needsServerLanguages(index: Pick<TDbIndex, "language">): boolean {
+function needsServerLanguages(index: Pick<TDbIndex, "language">): boolean {
   return index.language !== undefined && index.language !== "none" && index.language !== "english";
 }
 
@@ -68,10 +69,9 @@ export function stems(index: Pick<TDbIndex, "language">, lcid: number): boolean 
   return index.language !== undefined && index.language !== "none" && lcid !== 0;
 }
 
-/** Whether any of `indexes` is `none`: the table's one index then has no stop list. */
-export function keepsStopwords(indexes: Iterable<Pick<TDbIndex, "language">>): boolean {
-  for (const index of indexes) if (index.language === "none") return true;
-  return false;
+/** Whether a group with text members is `none`: the table's one index then has no stop list. */
+export function keepsStopwords(indexes: readonly TDbIndex[]): boolean {
+  return indexes.some((i) => i.language === "none" && splitFulltextFields(i).text.length > 0);
 }
 
 /** Per driver (its key): the server's languages. */
@@ -79,23 +79,38 @@ const languageCache = new WeakMap<object, Promise<Set<number>>>();
 /** Per driver (its key) and LCID: the stop words. */
 const stopwordCache = new WeakMap<object, Map<number, Promise<Set<string>>>>();
 
-/** Caches `read` under `cache`; a failed read is not kept. */
-function cached<V>(read: () => Promise<V>, keep: (p: Promise<V>) => void, drop: () => void) {
-  const promise = read();
-  keep(promise);
-  promise.catch(drop);
+/** `read()` kept in `cache` under `key` until it fails. */
+function once<K, V>(
+  cache: {
+    get(key: K): Promise<V> | undefined;
+    set(key: K, value: Promise<V>): unknown;
+    delete(key: K): unknown;
+  },
+  key: K,
+  read: () => Promise<V>,
+): Promise<V> {
+  let promise = cache.get(key);
+  if (!promise) {
+    cache.set(key, (promise = read()));
+    promise.catch(() => cache.delete(key));
+  }
   return promise;
 }
 
-/** The LCIDs of the server's languages, read once per `key` (the driver). */
-export function serverLanguages(exec: TMssqlExecutor, key: object): Promise<Set<number>> {
-  return (
-    languageCache.get(key) ??
-    cached(
-      async () => new Set((await exec.all<{ lcid: number }>(LANGUAGES_SQL, [])).map((r) => r.lcid)),
-      (p) => languageCache.set(key, p),
-      () => languageCache.delete(key),
-    )
+/**
+ * The LCIDs of the server's languages, read once per `key` (the driver),
+ * when the LCID of one of `indexes` depends on them; else `undefined`.
+ */
+export async function languagesFor(
+  exec: TMssqlExecutor,
+  key: object,
+  indexes: ReadonlyArray<Pick<TDbIndex, "language">>,
+): Promise<Set<number> | undefined> {
+  if (!indexes.some(needsServerLanguages)) return undefined;
+  return once(
+    languageCache,
+    key,
+    async () => new Set((await exec.all<{ lcid: number }>(LANGUAGES_SQL, [])).map((r) => r.lcid)),
   );
 }
 
@@ -103,13 +118,9 @@ export function serverLanguages(exec: TMssqlExecutor, key: object): Promise<Set<
 export function stopwords(exec: TMssqlExecutor, key: object, lcid: number): Promise<Set<string>> {
   let byLcid = stopwordCache.get(key);
   if (!byLcid) stopwordCache.set(key, (byLcid = new Map()));
-  const map = byLcid;
-  return (
-    map.get(lcid) ??
-    cached(
-      async () => new Set((await exec.all<{ w: string }>(STOPWORDS_SQL, [lcid])).map((r) => r.w)),
-      (p) => map.set(lcid, p),
-      () => map.delete(lcid),
-    )
+  return once(
+    byLcid,
+    lcid,
+    async () => new Set((await exec.all<{ w: string }>(STOPWORDS_SQL, [lcid])).map((r) => r.w)),
   );
 }

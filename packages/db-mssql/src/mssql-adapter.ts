@@ -89,12 +89,10 @@ import {
   DEFAULT_LCID,
   groupLcid,
   keepsStopwords,
-  needsServerLanguages,
-  serverLanguages,
-  stems,
+  languagesFor,
   stopwords,
 } from "./fulltext/languages";
-import { desiredFullText } from "./fulltext/plan";
+import { canHaveFullText, desiredFullText } from "./fulltext/plan";
 import type { TFullTextPlan } from "./fulltext/plan";
 import {
   RANK_COLUMNS,
@@ -127,7 +125,6 @@ import type {
   TMssqlAdapterOptions,
   TMssqlDriver,
   TMssqlExecutor,
-  TMssqlServerInfo,
   TMssqlTransaction,
 } from "./types";
 import {
@@ -513,8 +510,16 @@ export class MssqlAdapter extends BaseDbAdapter {
   /** A locking read (`query.lock`) hints the table (`readLockHint`). */
   async findMany(query: DbQuery): Promise<Array<Record<string, unknown>>> {
     if (query.lock) assertReadLock(query.lock, this._transaction()?.isolation);
-    return this._read(query, (table, where, extra) =>
-      buildSelect(mssqlDialect, table, where, query.controls, query.lock, undefined, extra),
+    return this._read(query.controls, (extra) =>
+      buildSelect(
+        mssqlDialect,
+        this.resolveTableName(),
+        this._where(query.filter),
+        query.controls,
+        query.lock,
+        undefined,
+        extra,
+      ),
     );
   }
 
@@ -523,8 +528,15 @@ export class MssqlAdapter extends BaseDbAdapter {
     query: DbQuery,
     partitionBy: readonly string[],
   ): Promise<Array<Record<string, unknown>>> {
-    const rows = await this._read(query, (table, where, extra) =>
-      buildPartitionedSelect(mssqlDialect, table, where, query.controls, partitionBy, extra),
+    const rows = await this._read(query.controls, (extra) =>
+      buildPartitionedSelect(
+        mssqlDialect,
+        this.resolveTableName(),
+        this._where(query.filter),
+        query.controls,
+        partitionBy,
+        extra,
+      ),
     );
     return stripPartitionRowNumber(rows);
   }
@@ -535,12 +547,12 @@ export class MssqlAdapter extends BaseDbAdapter {
    * refuses `FETCH NEXT 0 ROWS`).
    */
   private async _read(
-    query: DbQuery,
-    build: (table: string, where: TSqlFragment, extra: string | undefined) => TSqlFragment,
+    controls: DbQuery["controls"],
+    build: (extra: string | undefined) => TSqlFragment,
   ): Promise<Array<Record<string, unknown>>> {
-    if (query.controls.$limit === 0) return [];
-    const reads = decimalReads(this._exact.columns, query.controls.$select);
-    const { sql, params } = build(this.resolveTableName(), this._where(query.filter), reads?.extra);
+    if (controls.$limit === 0) return [];
+    const reads = decimalReads(this._exact.columns, controls.$select);
+    const { sql, params } = build(reads?.extra);
     this._log(sql, params);
     return restoreDecimals(await this._mapped(() => this._exec().all(sql, params)), reads);
   }
@@ -553,9 +565,7 @@ export class MssqlAdapter extends BaseDbAdapter {
   private async _countWhere(where: TSqlFragment): Promise<number> {
     const sql = `SELECT COUNT_BIG(*) AS "cnt" FROM ${this._quotedTable()} WHERE ${where.sql}`;
     this._log(sql, where.params);
-    const row = await this._mapped(() =>
-      this._fullText(() => this._exec().get<{ cnt: unknown }>(sql, where.params)),
-    );
+    const row = await this._mapped(() => this._exec().get<{ cnt: unknown }>(sql, where.params));
     return Number(row?.cnt ?? 0);
   }
 
@@ -654,18 +664,9 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   // ── Text search (fulltext/*) ────────────────────────────────────────────
 
-  /** The table's fulltext groups, the default one, and whether one is `none` (no stop list), per index map. */
-  private _fulltextMemo?: {
-    src: Map<string, TDbIndex>;
-    all: TDbIndex[];
-    def?: TDbIndex;
-    keepsStopwords: boolean;
-  };
-  private _searchIndexesMemo?: {
-    src: Map<string, TDbIndex>;
-    info: TMssqlServerInfo | undefined;
-    list: TSearchIndexInfo[];
-  };
+  /** The table's fulltext groups and the default one, per index map. */
+  private _fulltextMemo?: { src: Map<string, TDbIndex>; all: TDbIndex[]; def?: TDbIndex };
+  private _searchIndexesMemo?: { src: Map<string, TDbIndex>; list: TSearchIndexInfo[] };
   /** The definition of the full-text index a structural step dropped in this sync run (`releaseFullText`). */
   private _released?: string;
 
@@ -673,12 +674,7 @@ export class MssqlAdapter extends BaseDbAdapter {
     const src = this._table.indexes;
     if (this._fulltextMemo?.src !== src) {
       const all = [...src.values()].filter((i) => i.type === "fulltext");
-      this._fulltextMemo = {
-        src,
-        all,
-        def: defaultFulltextIndex(all),
-        keepsStopwords: keepsStopwords(all.filter((i) => splitFulltextFields(i).text.length > 0)),
-      };
+      this._fulltextMemo = { src, all, def: defaultFulltextIndex(all) };
     }
     return this._fulltextMemo;
   }
@@ -692,24 +688,25 @@ export class MssqlAdapter extends BaseDbAdapter {
    * `@db.column.searchable` fields (rule 16).
    */
   override getSearchIndexes(): TSearchIndexInfo[] {
+    const fullText = canHaveFullText({
+      isView: this._table.isView,
+      pkCols: this._pkCols,
+      fullTextInstalled: this.driver.knownServerInfo()?.fullTextInstalled ?? true,
+    });
+    if (!fullText) return [];
     const src = this._table.indexes;
-    const info = this.driver.knownServerInfo();
     let memo = this._searchIndexesMemo;
-    if (memo?.src !== src || memo.info !== info) {
-      const searchable =
-        !this._table.isView && this._pkCols.length === 1 && (info?.fullTextInstalled ?? true);
+    if (memo?.src !== src) {
       const { all, def } = this._fulltextIndexes();
-      const list = searchable
-        ? all.map((index): TSearchIndexInfo => ({
-            name: index.name,
-            aliases: [index.key],
-            description: describeFulltext(index, (names) => `full-text index on ${names}`),
-            type: "text",
-            fields: this._indexLogicalPaths(index),
-            isDefault: index === def,
-          }))
-        : [];
-      memo = this._searchIndexesMemo = { src, info, list };
+      const list = all.map((index): TSearchIndexInfo => ({
+        name: index.name,
+        aliases: [index.key],
+        description: describeFulltext(index, (names) => `full-text index on ${names}`),
+        type: "text",
+        fields: this._indexLogicalPaths(index),
+        isDefault: index === def,
+      }));
+      memo = this._searchIndexesMemo = { src, list };
     }
     return [...memo.list];
   }
@@ -741,7 +738,10 @@ export class MssqlAdapter extends BaseDbAdapter {
     const page = this._searchPage(search, query.controls);
     // a transaction is one connection: one statement after the other
     if (this.inTransactionScope()) await page;
-    const [data, count] = await Promise.all([page, this._countWhere(search.where)]);
+    const [data, count] = await Promise.all([
+      page,
+      this._fullText(() => this._countWhere(search.where)),
+    ]);
     return { data, count };
   }
 
@@ -765,7 +765,7 @@ export class MssqlAdapter extends BaseDbAdapter {
     query: DbQuery,
     indexName?: string,
   ): Promise<TFullTextSearch> {
-    const { all, def, keepsStopwords: noStoplist } = this._fulltextIndexes();
+    const { all, def } = this._fulltextIndexes();
     const index = indexName ? resolveFulltextIndex(all, indexName) : def;
     if (!index) throw searchIndexNotFound(indexName);
     let lcid = DEFAULT_LCID;
@@ -773,12 +773,9 @@ export class MssqlAdapter extends BaseDbAdapter {
     if (splitFulltextFields(index).text.length > 0) {
       if (!(await this.driver.serverInfo()).fullTextInstalled) throw fullTextNotInstalled();
       const exec = this._exec();
-      lcid = groupLcid(
-        index,
-        needsServerLanguages(index) ? await serverLanguages(exec, this.driver) : undefined,
-      );
+      lcid = groupLcid(index, await languagesFor(exec, this.driver, [index]));
       // "all" leaves out a group of stop words only (SQL Server would match nothing)
-      if (index.match === "all" && !noStoplist) {
+      if (index.match === "all" && !keepsStopwords(all)) {
         stopwordSet = await stopwords(exec, this.driver, lcid);
       }
     }
@@ -790,43 +787,29 @@ export class MssqlAdapter extends BaseDbAdapter {
       controls: query.controls,
       pkCol: this._pkCols[0]!,
       lcid,
-      stem: stems(index, lcid),
       stopwords: stopwordSet,
       placeholder: this._exact.where?.placeholder,
     });
   }
 
-  /** A search page: ranked over the `CONTAINSTABLE` join, else over the table; the join's columns removed. */
+  /**
+   * A search page (`sourceRead`): ranked over the `CONTAINSTABLE` join, else
+   * over the table; the join's columns removed.
+   */
   private async _searchPage(
     search: TFullTextSearch,
     controls: DbQuery["controls"],
   ): Promise<Array<Record<string, unknown>>> {
     const source = search.rankedFrom ?? { sql: this._quotedTable(), params: [] };
-    const rows = await this._readFrom(source, search.where, controls, search.order);
+    const rows = await this._fullText(() =>
+      this._read(controls, (extra) =>
+        sourceRead(source, search.where, controls, search.order, extra),
+      ),
+    );
     if (search.rankedFrom) {
       for (const row of rows) for (const column of RANK_COLUMNS) delete row[column];
     }
     return rows;
-  }
-
-  /**
-   * A page read from `source` (`sourceRead`) with the decimal reads' extra
-   * columns, the decimals restored as exact text. `$limit: 0` reads nothing.
-   */
-  private async _readFrom(
-    source: TSqlFragment,
-    where: TSqlFragment,
-    controls: DbQuery["controls"],
-    order: TSqlFragment,
-  ): Promise<Array<Record<string, unknown>>> {
-    if (controls.$limit === 0) return [];
-    const reads = decimalReads(this._exact.columns, controls.$select);
-    const { sql, params } = sourceRead(source, where, controls, order, reads?.extra);
-    this._log(sql, params);
-    return restoreDecimals(
-      await this._mapped(() => this._fullText(() => this._exec().all(sql, params))),
-      reads,
-    );
   }
 
   /** Runs a read that may search, a full-text error rethrown as its `DbError` (`fullTextError`). */
@@ -839,9 +822,7 @@ export class MssqlAdapter extends BaseDbAdapter {
   /** The full-text index the model wants (`desiredFullText`), the server's facts read first. */
   private async _fullTextPlan(): Promise<TFullTextPlan | undefined> {
     const info = await this.driver.serverInfo();
-    const languages = this._fulltextIndexes().all.some(needsServerLanguages)
-      ? await serverLanguages(this._exec(), this.driver)
-      : undefined;
+    const languages = await languagesFor(this._exec(), this.driver, this._fulltextIndexes().all);
     return desiredFullText({
       table: this._table.tableName,
       indexes: this._table.indexes,

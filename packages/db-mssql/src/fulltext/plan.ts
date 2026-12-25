@@ -6,7 +6,7 @@
 import { splitFulltextFields } from "@atscript/db";
 import type { TDbIndex } from "@atscript/db";
 
-import { qi } from "../quote";
+import { mssqlStringLiteral, qi } from "../quote";
 import { FULLTEXT_LCID, groupLcid, keepsStopwords } from "./languages";
 
 /** The catalog every managed full-text index is in (created once per database, never dropped). */
@@ -32,10 +32,21 @@ const languageName = (lcid: number): string =>
   Object.entries(FULLTEXT_LCID).find(([, id]) => id === lcid)?.[0] ?? String(lcid);
 
 /**
- * The full-text index the model wants, `undefined` for none: only for a
- * table (not a view) with a single-column primary key, on a server with
- * Full-Text Search, when its fulltext groups have text members (integer
- * members match by number).
+ * Whether a table can have SQL Server's full-text index: a table (not a
+ * view) with a single-column primary key, on a server with Full-Text Search.
+ */
+export function canHaveFullText(table: {
+  isView: boolean;
+  pkCols: readonly string[];
+  fullTextInstalled: boolean;
+}): boolean {
+  return !table.isView && table.pkCols.length === 1 && table.fullTextInstalled;
+}
+
+/**
+ * The full-text index the model wants, `undefined` for none: only where the
+ * table can have one ({@link canHaveFullText}), when its fulltext groups
+ * have text members (integer members match by number).
  *
  * - Each column is indexed in its group's language (`groupLcid`); a column
  *   in two groups takes the first group's (declaration order), with a warning.
@@ -50,7 +61,7 @@ export function desiredFullText(input: {
   fullTextInstalled: boolean;
   available: ReadonlySet<number> | undefined;
 }): TFullTextPlan | undefined {
-  if (input.isView || input.pkCols.length !== 1 || !input.fullTextInstalled) return undefined;
+  if (!canHaveFullText(input)) return undefined;
   const groups = [...input.indexes.values()].filter(
     (i) => i.type === "fulltext" && splitFulltextFields(i).text.length > 0,
   );
@@ -158,7 +169,7 @@ export function liveFullText(rows: readonly TLiveFullTextRow[]): TLiveFullText |
 
 /** Creates the managed catalog once per database. */
 export const ENSURE_CATALOG_SQL =
-  `IF NOT EXISTS (SELECT 1 FROM sys.fulltext_catalogs WHERE name = N'${FULLTEXT_CATALOG}') ` +
+  `IF NOT EXISTS (SELECT 1 FROM sys.fulltext_catalogs WHERE name = ${mssqlStringLiteral(FULLTEXT_CATALOG)}) ` +
   `CREATE FULLTEXT CATALOG ${qi(FULLTEXT_CATALOG)}`;
 
 /** `CREATE FULLTEXT INDEX` of `plan` on `quotedTable`, keyed by the unique index `keyIndex` (the primary key's). */

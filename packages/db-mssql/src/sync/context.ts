@@ -20,7 +20,7 @@ export interface TMssqlSyncContext {
    * (`releaseFullText`): index sync re-creates it and reports a change only
    * against that definition.
    */
-  releasedFullText?(definition: string): void;
+  releasedFullText(definition: string): void;
 }
 
 /** The bound table of a {@link TMssqlSyncContext}. */
