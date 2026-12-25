@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll } from "vite-plus/test";
 import type { TDbFieldMeta } from "@atscript/db";
 
 import { createIndexSql, indexFilterDefinition } from "../ddl";
-import { mssqlJsonExtract } from "../dialect";
+import { ddlDialect, mssqlDialect, mssqlJsonExtract } from "../dialect";
 import { derivedColumnSql } from "../sync/derived";
 import { bindTable, prepareFixtures } from "./test-utils";
 
@@ -38,26 +38,56 @@ describe("derived columns", () => {
     );
   });
 
+  // WHY: rule 23 — on 2025 / Azure SQL a leaf of another JSON type reads NULL, as on the other
+  // databases ("5" is no number); JSON_QUERY's array wrapper tells the type, `[-0-9]` a number.
+  it("reads a JSON leaf by its JSON type when typed", () => {
+    const at = `N'$."a"'`;
+    const json = `JSON_QUERY("doc", ${at} WITH ARRAY WRAPPER)`;
+    expect(mssqlJsonExtract(`"doc"`, ["a"], "string", true)).toBe(
+      `CASE WHEN LEFT(${json}, 2) = N'["' THEN JSON_VALUE("doc", ${at}) END`,
+    );
+    expect(mssqlJsonExtract(`"doc"`, ["a"], "number", true)).toBe(
+      `CASE WHEN SUBSTRING(${json}, 2, 1) LIKE N'[-0-9]' THEN TRY_CAST(JSON_VALUE("doc", ${at}) AS FLOAT) END`,
+    );
+    expect(mssqlJsonExtract(`"doc"`, ["a"], "boolean", true)).toBe(
+      `CASE ${json} WHEN N'[true]' THEN CAST(1 AS BIT) WHEN N'[false]' THEN CAST(0 AS BIT) END`,
+    );
+    // a primitive JSON root: the value as the one item of an array
+    expect(mssqlJsonExtract(`"lvl"`, [], "number", true)).toBe(
+      `CASE WHEN SUBSTRING(JSON_QUERY(N'[' + "lvl" + N']', N'$[0]' WITH ARRAY WRAPPER), 2, 1) LIKE N'[-0-9]' THEN TRY_CAST(JSON_VALUE(N'[' + "lvl" + N']', N'$[0]') AS FLOAT) END`,
+    );
+  });
+
+  it("is typed from compatibility level 170 on, lax below and while unknown", () => {
+    const typed = ddlDialect({ compatibilityLevel: 170 });
+    expect(typed.jsonExtract!(`"doc"`, ["a"], "boolean")).toBe(
+      mssqlJsonExtract(`"doc"`, ["a"], "boolean", true),
+    );
+    expect(ddlDialect({ compatibilityLevel: 180 })).toBe(typed);
+    expect(ddlDialect({ compatibilityLevel: 160 })).toBe(mssqlDialect);
+    expect(ddlDialect(undefined)).toBe(mssqlDialect);
+  });
+
   it("is a persisted computed column of exactly the mapped type", () => {
-    expect(derivedColumnSql(derived("string", ["c", "id"]), "NVARCHAR(255)")).toBe(
+    expect(derivedColumnSql(derived("string", ["c", "id"]), "NVARCHAR(255)", mssqlDialect)).toBe(
       `"d" AS (TRY_CAST(JSON_VALUE("doc", N'$."c"."id"') AS NVARCHAR(255))) PERSISTED`,
     );
-    expect(derivedColumnSql(derived("number", ["n"]), "INT")).toBe(
+    expect(derivedColumnSql(derived("number", ["n"]), "INT", mssqlDialect)).toBe(
       `"d" AS (TRY_CAST(TRY_CAST(JSON_VALUE("doc", N'$."n"') AS FLOAT) AS INT)) PERSISTED`,
     );
-    expect(derivedColumnSql(derived("boolean", ["v"]), "BIT")).toBe(
+    expect(derivedColumnSql(derived("boolean", ["v"]), "BIT", mssqlDialect)).toBe(
       `"d" AS (TRY_CAST(CASE JSON_VALUE("doc", N'$."v"') WHEN 'true' THEN CAST(1 AS BIT) WHEN 'false' THEN CAST(0 AS BIT) END AS BIT)) PERSISTED`,
     );
   });
 
   it("quotes path keys in the literal", () => {
-    expect(derivedColumnSql(derived("string", ["it's", "a b"]), "NVARCHAR(255)")).toContain(
-      `JSON_VALUE("doc", N'$."it''s"."a b"')`,
-    );
+    expect(
+      derivedColumnSql(derived("string", ["it's", "a b"]), "NVARCHAR(255)", mssqlDialect),
+    ).toContain(`JSON_VALUE("doc", N'$."it''s"."a b"')`);
   });
 
   it("renders the computed columns in CREATE TABLE, with no NULL / NOT NULL or default", async () => {
-    const { driver, table } = bindTable(fx.DvOrder);
+    const { driver, table } = bindTable(fx.DvOrder, { info: { compatibilityLevel: 160 } });
     await table.ensureTable();
     const create = driver.calls.map((c) => c.sql).find((s) => s.includes("CREATE TABLE"))!;
     expect(create).toContain(
@@ -76,6 +106,15 @@ describe("derived columns", () => {
       `"tier" AS (TRY_CAST(JSON_VALUE("payload", N'$."customer"."tier"') AS NVARCHAR(255)) COLLATE Latin1_General_100_CI_AS_SC) PERSISTED`,
     );
     expect(create).not.toMatch(/PERSISTED (NULL|NOT NULL|CONSTRAINT)/);
+  });
+
+  it("reads the JSON leaves typed in CREATE TABLE at compatibility level 170", async () => {
+    const { driver, table } = bindTable(fx.DvOrder);
+    await table.ensureTable();
+    const create = driver.calls.map((c) => c.sql).find((s) => s.includes("CREATE TABLE"))!;
+    const vip = mssqlJsonExtract(`"payload"`, ["customer", "vip"], "boolean", true);
+    expect(create).toContain(`"vip" AS (TRY_CAST(${vip} AS BIT)) PERSISTED`);
+    expect(create).toContain("WITH ARRAY WRAPPER");
   });
 
   it("never filters a unique index on an optional derived member (rule 20)", () => {

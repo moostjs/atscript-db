@@ -83,7 +83,7 @@ import {
   isIncrement,
 } from "./ddl";
 import { decimalReads, pickColumns, restoreDecimals, textReads } from "./decimal-read";
-import { mssqlDialect, qi, quoteTableName } from "./dialect";
+import { ddlDialect, mssqlDialect, qi, quoteTableName } from "./dialect";
 import { withSavepoint } from "./driver/mssql-driver";
 import { mapWriteError, mssqlContention } from "./errors";
 import { buildWhere, decimalOperandPlaceholder, plainDecimal } from "./filter-builder";
@@ -1185,6 +1185,7 @@ export class MssqlAdapter extends BaseDbAdapter {
       {
         name: this._table.tableName,
         typeMapper: (field) => this.typeMapper(field),
+        dialect: ddlDialect(await this.driver.serverInfo()),
         identity: this._identity,
         deferForeignKeysTo: opts?.deferForeignKeysTo,
       },
@@ -1206,12 +1207,15 @@ export class MssqlAdapter extends BaseDbAdapter {
    * Creates `view`, or alters it when its stored definition differs: an
    * ALTER of the same text still changes the view's `modify_date`, and
    * schema sync ensures every managed view on every run. A changed
-   * definition replaces the view in place. The statement renders first, so
-   * what it cannot render (a `matches` predicate) fails before any
-   * statement; it runs alone (`CREATE VIEW` must start its batch).
+   * definition replaces the view in place: also a view whose JSON leaves
+   * were read lax once the database reaches compatibility level 170
+   * (`ddlDialect`, rule 23). The statement renders first, so what it cannot
+   * render (a `matches` predicate) fails before any DDL; it runs alone
+   * (`CREATE VIEW` must start its batch).
    */
   private async _ensureView(view: AtscriptDbView): Promise<void> {
-    const ddl = renderView(view, this.resolveTableName(), mssqlDialect, this._space, this.logger);
+    const dialect = ddlDialect(await this.driver.serverInfo());
+    const ddl = renderView(view, this.resolveTableName(), dialect, this._space, this.logger);
     await this._ensureSchema();
     const exec = this._exec();
     const params = [this._quotedTable()];
@@ -1375,6 +1379,8 @@ export class MssqlAdapter extends BaseDbAdapter {
         readable: table,
         identity: this._identity,
         typeMapper: (field) => this.typeMapper(field),
+        // (known in a sync: its first statement read it)
+        dialect: ddlDialect(this.driver.knownServerInfo()),
         unfiltered: this._unfilteredMembers(),
       },
     };

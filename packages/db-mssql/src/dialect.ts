@@ -14,6 +14,7 @@ import { mssqlCalendarBucket, serverZoneError } from "./calendar/bucket";
 import { errorNumber } from "./driver/driver-error";
 import { mssqlStringLiteral, qi, quoteTableName } from "./quote";
 import { readLockHint } from "./read-lock";
+import type { TMssqlServerInfo } from "./types";
 
 export { NOW_MS_SQL, UUID_SQL, mssqlStringLiteral, qi, quoteTableName } from "./quote";
 
@@ -58,36 +59,50 @@ export function mssqlRegex(quotedCol: string, value: unknown): TSqlFragment {
 /**
  * Typed read of a JSON leaf (`SqlDialect.jsonExtract`): what a derived
  * column computes, and a view column over a JSON leaf or over a primitive
- * `@db.json` column (`path` empty: its root value). Lax:
- * `JSON_VALUE` gives the leaf as text — NULL for a missing path, JSON
- * `null`, an object or an array, and a string leaf over 4,000 characters —
- * converted to the declared type. SQL Server 2022 cannot tell the JSON
- * string `"5"` from the number `5` in a scalar expression, so a leaf of
- * another JSON type converts (`"5"` → 5, `5` → `'5'`, `"true"` → 1) instead
- * of reading NULL. Rows Atscript DB writes are validated, so their leaves
- * always have the declared type. Deterministic, so a persisted computed
- * column over it can be indexed.
+ * `@db.json` column (`path` empty: its root value). `JSON_VALUE` gives the
+ * leaf as text — NULL for a missing path, JSON `null`, an object or an
+ * array, and a string leaf over 4,000 characters — converted to the
+ * declared type.
+ *
+ * - `typed` (rule 23; SQL Server 2025 and Azure SQL, compatibility level
+ *   170): a leaf of another JSON type reads NULL, as on the other
+ *   databases. `JSON_QUERY(… WITH ARRAY WRAPPER)` gives the leaf's JSON
+ *   text in brackets (`["5"]`, `[5]`, `[true]`), whose second character
+ *   tells its type.
+ * - lax (SQL Server 2022, which cannot tell the JSON string `"5"` from the
+ *   number `5` in a scalar expression): a leaf of another JSON type
+ *   converts (`"5"` → 5, `5` → `'5'`, `"true"` → 1). Rows Atscript DB writes
+ *   are validated, so their leaves always have the declared type.
+ *
+ * Deterministic either way, so a persisted computed column over it can be
+ * indexed.
  */
 export function mssqlJsonExtract(
   quotedCol: string,
   path: readonly string[],
   type: TViewJsonType,
+  typed = false,
 ): string {
   // The root of a primitive `@db.json` column: JSON_VALUE refuses a top-level
   // scalar (13609), so the value is read as the one item of an array
-  const leaf =
+  const [src, at] =
     path.length === 0
-      ? `JSON_VALUE(N'[' + ${quotedCol} + N']', N'$[0]')`
-      : `JSON_VALUE(${quotedCol}, ${jsonDollarPath(path, mssqlStringLiteral)})`;
+      ? [`N'[' + ${quotedCol} + N']'`, `N'$[0]'`]
+      : [quotedCol, jsonDollarPath(path, mssqlStringLiteral)];
+  const leaf = `JSON_VALUE(${src}, ${at})`;
+  const json = `JSON_QUERY(${src}, ${at} WITH ARRAY WRAPPER)`;
   switch (type) {
     case "number": {
-      return `TRY_CAST(${leaf} AS FLOAT)`;
+      const value = `TRY_CAST(${leaf} AS FLOAT)`;
+      return typed ? `CASE WHEN SUBSTRING(${json}, 2, 1) LIKE N'[-0-9]' THEN ${value} END` : value;
     }
     case "boolean": {
-      return `CASE ${leaf} WHEN 'true' THEN CAST(1 AS BIT) WHEN 'false' THEN CAST(0 AS BIT) END`;
+      return typed
+        ? `CASE ${json} WHEN N'[true]' THEN CAST(1 AS BIT) WHEN N'[false]' THEN CAST(0 AS BIT) END`
+        : `CASE ${leaf} WHEN 'true' THEN CAST(1 AS BIT) WHEN 'false' THEN CAST(0 AS BIT) END`;
     }
     default: {
-      return leaf;
+      return typed ? `CASE WHEN LEFT(${json}, 2) = N'["' THEN ${leaf} END` : leaf;
     }
   }
 }
@@ -239,3 +254,21 @@ export const mssqlDialect: SqlDialect = {
   createViewPrefix: "CREATE OR ALTER VIEW",
   schemaQualified: true,
 };
+
+/** {@link mssqlDialect} with typed JSON leaves (`mssqlJsonExtract`'s `typed`: rule 23). */
+const mssqlTypedJsonDialect: SqlDialect = {
+  ...mssqlDialect,
+  jsonExtract: (quotedCol, path, type) => mssqlJsonExtract(quotedCol, path, type, true),
+};
+
+/**
+ * The dialect derived columns and views are created with, by the database's
+ * compatibility level (`serverInfo()`): JSON leaves typed from 170 on (SQL
+ * Server 2025, Azure SQL), lax below or when not known yet (rule 23). A
+ * view or derived column created at 170 fails to read below it (error 319).
+ */
+export function ddlDialect(
+  info: Pick<TMssqlServerInfo, "compatibilityLevel"> | undefined,
+): SqlDialect {
+  return (info?.compatibilityLevel ?? 0) >= 170 ? mssqlTypedJsonDialect : mssqlDialect;
+}

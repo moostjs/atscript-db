@@ -1,4 +1,5 @@
 import type { AtscriptDbReadable, TDbFieldMeta, TGenericLogger } from "@atscript/db";
+import type { SqlDialect } from "@atscript/db-sql-tools";
 
 import type { TLiveFullText } from "../fulltext/plan";
 import type { TMssqlExecutor } from "../types";
@@ -35,6 +36,8 @@ export interface TMssqlSyncTable {
   identity?: { column: string; start: number };
   /** The adapter's `typeMapper`. */
   typeMapper(field: TDbFieldMeta): string;
+  /** The dialect derived columns are created with (`ddlDialect`: JSON leaves typed or lax, rule 23). */
+  dialect: SqlDialect;
   /**
    * Physical columns a unique index never filters on (`createIndexSql`): the
    * index allows one empty value there (the adapter's `_unfilteredMembers`).

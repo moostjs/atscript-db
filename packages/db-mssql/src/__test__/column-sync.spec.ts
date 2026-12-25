@@ -2,11 +2,16 @@ import { describe, it, expect, beforeAll, vi } from "vite-plus/test";
 import { computeColumnDiff } from "@atscript/db/sync";
 import type { TColumnDiff } from "@atscript/db";
 
+import { mssqlJsonExtract } from "../dialect";
 import { LIVE_FULLTEXT_SQL } from "../fulltext/plan";
 import { structuralColumns } from "../sync/columns";
 import { bindTable, prepareFixtures } from "./test-utils";
 import { catalogAnswer, ddlOf } from "./sync-catalog";
 import type { TMockCatalog } from "./sync-catalog";
+
+/** A derived text column over `src` at `path` as the mock server (compatibility level 170) gets it: typed (rule 23). */
+const derivedText = (column: string, src: string, path: string[]) =>
+  `"${column}" AS (TRY_CAST(${mssqlJsonExtract(`"${src}"`, path, "string", true)} AS NVARCHAR(255))) PERSISTED`;
 
 let ss: Record<string, any>;
 let dv: Record<string, any>;
@@ -225,7 +230,7 @@ describe("syncColumns", () => {
     expect(diff.added.map((f) => f.physicalName)).toEqual(["customerId"]);
     await adapter.syncColumns(diff);
     expect(ddlOf(driver.calls)).toEqual([
-      `ALTER TABLE "dv_sync" ADD "customerId" AS (TRY_CAST(JSON_VALUE("payload", N'$."customer"."id"') AS NVARCHAR(255))) PERSISTED`,
+      `ALTER TABLE "dv_sync" ADD ${derivedText("customerId", "payload", ["customer", "id"])}`,
     ]);
   });
 
@@ -245,7 +250,7 @@ describe("syncColumns", () => {
     expect(ddlOf(driver.calls)).toEqual([
       `DROP INDEX "atscript__plain__customerId" ON "dv_sync"`,
       `ALTER TABLE "dv_sync" DROP COLUMN "customerId"`,
-      `ALTER TABLE "dv_sync" ADD "custId" AS (TRY_CAST(JSON_VALUE("payload", N'$."customer"."id"') AS NVARCHAR(255))) PERSISTED`,
+      `ALTER TABLE "dv_sync" ADD ${derivedText("custId", "payload", ["customer", "id"])}`,
     ]);
   });
 
@@ -274,7 +279,7 @@ describe("syncColumns", () => {
       `DROP INDEX "atscript__plain__cid" ON "dv_src"`,
       `ALTER TABLE "dv_src" DROP COLUMN "cid"`,
       `EXEC sp_rename N'"dv_src"."payload"', N'body', N'COLUMN'`,
-      `ALTER TABLE "dv_src" ADD "cid" AS (TRY_CAST(JSON_VALUE("body", N'$."customer"."id"') AS NVARCHAR(255))) PERSISTED`,
+      `ALTER TABLE "dv_src" ADD ${derivedText("cid", "body", ["customer", "id"])}`,
       `CREATE INDEX "atscript__plain__cid" ON "dv_src" ("cid")`,
     ]);
   });

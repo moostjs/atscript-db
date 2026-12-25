@@ -31,8 +31,8 @@ function bindSpace(options?: TMockDriverOptions) {
 }
 
 /** The statement `ensureTable()` of view `name` runs (no stored definition). */
-async function created(name: string): Promise<string> {
-  const { driver, space } = bindSpace();
+async function created(name: string, options?: TMockDriverOptions): Promise<string> {
+  const { driver, space } = bindSpace(options);
   await space.getView(fx[name]).getAdapter().ensureTable();
   const ddl = driver.calls.filter((c) => c.method === "exec").map((c) => c.sql);
   return ddl[ddl.length - 1]!;
@@ -82,7 +82,8 @@ describe("view statements", () => {
     expect(await created("VwGrpBig")).toBe(
       `CREATE OR ALTER VIEW "vw_grp_big" AS SELECT "vw_grp_totals"."grp" AS "grp", "vw_grp_totals"."n" AS "n", "vw_grp_totals"."bigSum" AS "bigSum" FROM "vw_grp_totals" WHERE "vw_grp_totals"."n" > 1`,
     );
-    const docs = await created("VwDoneDocs");
+    const lax = { info: { compatibilityLevel: 160 } };
+    const docs = await created("VwDoneDocs", lax);
     expect(docs).toContain(
       `TRY_CAST(JSON_VALUE("vw_orders"."doc", N'$."score"') AS FLOAT) AS "score"`,
     );
@@ -90,9 +91,21 @@ describe("view statements", () => {
       `TRY_CAST(JSON_VALUE(N'[' + "vw_orders"."level" + N']', N'$[0]') AS FLOAT) AS "level"`,
     );
     expect(docs).toContain(` WHERE "vw_orders"."done" = 1`);
-    expect(await created("VwTagTotals")).toContain(
+    expect(await created("VwTagTotals", lax)).toContain(
       `GROUP BY JSON_VALUE("vw_orders"."doc", N'$."nested"."tag"') HAVING JSON_VALUE("vw_orders"."doc", N'$."nested"."tag"') != N'skip' AND SUM(`,
     );
+  });
+
+  // WHY: rule 23 — at compatibility level 170 (2025, Azure SQL) a view reads JSON leaves by
+  // their JSON type, so a stored "5" is no number (as-test 123.1 row 5, 123.4).
+  it("JSON leaves are typed at compatibility level 170", async () => {
+    const docs = await created("VwDoneDocs");
+    const score = mssqlJsonExtract(`"vw_orders"."doc"`, ["score"], "number", true);
+    expect(docs).toContain(`${score} AS "score"`);
+    const level = mssqlJsonExtract(`"vw_orders"."level"`, [], "number", true);
+    expect(docs).toContain(`${level} AS "level"`);
+    const tag = mssqlJsonExtract(`"vw_orders"."doc"`, ["nested", "tag"], "string", true);
+    expect(await created("VwTagTotals")).toContain(`GROUP BY ${tag} HAVING ${tag} != N'skip'`);
   });
 
   it("a view in a schema: the schema first, schema-qualified sources", async () => {

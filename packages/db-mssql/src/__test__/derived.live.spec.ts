@@ -13,6 +13,7 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
 // added to a populated one, rebuilt on a path or type change, renamed, turned
 // into a stored column and back, dropped; the JSON column they read renamed.
 // A unique derived field that may be empty allows one empty value (rule 20).
+// JSON leaves are read by their JSON type on 2025, lax on 2022 (rule 23).
 
 const DB = "atscript_p2_derived";
 
@@ -104,6 +105,22 @@ describe.skipIf(!reachable)("[mssql live] derived columns", () => {
         meta: { region: "eu" },
       }),
     ).rejects.toThrow();
+  });
+
+  // WHY: rule 23 — rows written by other programs may hold another JSON type than the model
+  // declares; 2025 reads such a leaf as null (as the other databases do), 2022 converts it.
+  it("rule 23: a leaf of another JSON type reads null on 2025, converts on 2022", async () => {
+    const typed = (await driver.serverInfo()).compatibilityLevel >= 170;
+    await driver.exec(
+      `INSERT INTO "dv_orders" ("id", "status", "payload", "meta_json") VALUES ` +
+        `(10, N'raw', N'{"customer":{"id":5,"vip":"true","tier":true},"total":"5"}', N'{"region":"r10"}')`,
+    );
+    const row = await table(fx.DvOrder).findOne({ filter: { id: 10 }, controls: {} });
+    expect([row.customerId, row.vip, row.amount, row.tier].map((v: unknown) => v ?? null)).toEqual(
+      typed ? [null, null, null, null] : ["5", true, 5, "true"],
+    );
+    expect(row.region).toBe("r10");
+    await table(fx.DvOrder).deleteOne(10);
   });
 
   it("adds, rebuilds, renames, swaps the kind of and drops a derived column on a populated table", async () => {

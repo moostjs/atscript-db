@@ -269,7 +269,7 @@ export async function restoreDependants(
   // 3. computed columns
   const computed = lifted.computed.flatMap((c) => {
     const field = modelField(table, c.col);
-    if (field?.derived) return [derivedColumnSql(field, table.typeMapper(field))];
+    if (field?.derived) return [derivedColumnSql(field, table.typeMapper(field), table.dialect)];
     return field || !alter ? [] : [`${qi(c.col)} AS ${c.def}${c.persisted ? " PERSISTED" : ""}`];
   });
   if (computed.length > 0) await run(ctx, addSql(q, ...computed));

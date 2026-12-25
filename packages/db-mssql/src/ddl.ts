@@ -1,6 +1,7 @@
 import { fkColumns } from "@atscript/db";
 import type { TDbFieldMeta, TDbForeignKey, TDbIndex } from "@atscript/db";
 import { defaultValueToSqlLiteral, foreignKeySql } from "@atscript/db-sql-tools";
+import type { SqlDialect } from "@atscript/db-sql-tools";
 
 import { NOW_MS_SQL, UUID_SQL, mssqlStringLiteral, qi } from "./dialect";
 import { derivedColumnSql } from "./sync/derived";
@@ -81,6 +82,8 @@ export interface TMssqlCreateTableContext {
   name: string;
   /** The column type of a field (the adapter's `typeMapper`). */
   typeMapper(field: TDbFieldMeta): string;
+  /** The dialect derived columns are created with (`ddlDialect`). */
+  dialect: SqlDialect;
   /** The physical IDENTITY column and its first value. */
   identity?: { column: string; start: number };
   /** Tables whose foreign keys are left out (members of a foreign-key cycle). */
@@ -108,7 +111,7 @@ export function buildCreateTable(
   for (const field of fields) {
     if (field.ignored) continue;
     if (field.derived) {
-      defs.push(derivedColumnSql(field, ctx.typeMapper(field)));
+      defs.push(derivedColumnSql(field, ctx.typeMapper(field), ctx.dialect));
       continue;
     }
     defs.push(columnDefinition(field, ctx));

@@ -14,9 +14,10 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
 // ATSCRIPT_MSSQL_LANE=2022): first-row joins (ties, NULL order, inner),
 // aggregate views (exact decimal and long columns, a decimal average with 4
 // more decimals, boolean min / max, computed columns), a view over a view, a
-// view in a schema, JSON leaves (lax: a leaf of another JSON type converts),
-// a primitive JSON root; an unchanged view is never altered, a changed one is
-// altered in place, a `matches` filter creates nothing.
+// view in a schema, JSON leaves (rule 23: by their JSON type on 2025, lax on
+// 2022 — a leaf of another JSON type converts), a primitive JSON root; an
+// unchanged view is never altered, a changed one is altered in place, a
+// `matches` filter creates nothing.
 
 const DB = "atscript_3b_views";
 
@@ -186,18 +187,21 @@ describe.skipIf(!reachable)("[mssql live] views", () => {
     expect(await rows(fx.VwShopTotals)).toEqual([{ grp: "x", total: "0.30" }]);
   });
 
-  it("JSON leaves (lax): declared types read, containers read null, other scalars convert", async () => {
+  // WHY: rule 23 — on 2025 (compatibility level 170) a leaf of another JSON type reads null, as
+  // on the other databases (as-test 123.1 row 5); 2022 cannot tell "5" from 5, so it converts.
+  it("JSON leaves: declared types read, containers read null, other scalars by the server", async () => {
+    const typed = (await driver.serverInfo()).compatibilityLevel >= 170;
     const docs = await rows(fx.VwDoneDocs, { $sort: { id: 1 } }, { id: { $gte: 11 } });
     const pick = (id: number) => {
       const row = docs.find((r) => r.id === id)!;
       return ["name", "score", "active", "tag", "level"].map((k) => row[k] ?? null);
     };
     expect(pick(11)).toEqual(["Ann", 10, true, "red", 9]);
-    expect(pick(12)).toEqual(["Bob", 2.5, false, "red", 7]);
+    // `level` holds the JSON string "7"
+    expect(pick(12)).toEqual(["Bob", 2.5, false, "red", typed ? null : 7]);
     expect(pick(13)).toEqual([null, null, null, null, null]);
     expect(pick(14)).toEqual([null, null, null, null, null]);
-    // rule 23 pending: SQL Server 2022 cannot tell "5" from 5 (option A, lax)
-    expect(pick(15)).toEqual(["5", 5, true, "true", null]);
+    expect(pick(15)).toEqual(typed ? [null, null, null, null, null] : ["5", 5, true, "true", null]);
     expect(pick(16)).toEqual([null, null, null, null, null]);
     expect(pick(17)).toEqual([null, null, null, null, null]);
     expect(pick(18)).toEqual(["", 0, false, "skip", 0]);
@@ -218,11 +222,13 @@ describe.skipIf(!reachable)("[mssql live] views", () => {
     expect((await rows(fx.VwDoneDocs, { $select: ["id"] }, { id: { $lt: 5 } })).length).toBe(2);
   });
 
+  // WHY: as-test 123.4 — on 2025 row 15's `true` tag and `"5"` score read null, so it makes no group.
   it("JSON leaves as GROUP BY key, SUM source and HAVING operand", async () => {
+    const typed = (await driver.serverInfo()).compatibilityLevel >= 170;
     expect(await rows(fx.VwTagTotals, { $sort: { tag: 1 } })).toEqual([
       { tag: "red", total: 12.5, items: 2 },
-      // lax (rule 23 pending): row 15's `true` tag and `"5"` score
-      { tag: "true", total: 5, items: 1 },
+      // lax on 2022: row 15's `true` tag and `"5"` score convert
+      ...(typed ? [] : [{ tag: "true", total: 5, items: 1 }]),
     ]);
   });
 

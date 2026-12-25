@@ -83,6 +83,7 @@ export async function recreateTable(ctx: TMssqlSyncContext): Promise<void> {
       buildCreateTable(tq, readable.fieldDescriptors, readable.foreignKeys, {
         name: tmp,
         typeMapper: (f) => table.typeMapper(f),
+        dialect: table.dialect,
         identity: table.identity,
         deferForeignKeysTo: new Set([table.name]),
         liveCollation: (column) => live.get(column)?.collation,

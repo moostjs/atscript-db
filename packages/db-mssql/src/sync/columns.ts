@@ -226,7 +226,7 @@ export async function syncColumns(
     const derivedAdds: string[] = [];
     for (const field of [...diff.added, ...renames.readds]) {
       if (field.derived) {
-        derivedAdds.push(derivedColumnSql(field, table.typeMapper(field)));
+        derivedAdds.push(derivedColumnSql(field, table.typeMapper(field), table.dialect));
       } else {
         await run(ctx, addColumnSql(table, field));
       }
