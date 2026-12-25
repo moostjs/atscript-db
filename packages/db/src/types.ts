@@ -240,13 +240,24 @@ export type DbReadControls<
 };
 
 /**
+ * The fields `T` as a filter compares them: a list of numbers, which a `db.geoPoint`
+ * is typed as, takes `$geoWithin` too (uniqu's operators do not list it).
+ */
+export type FilterFields<T> = {
+  [K in keyof T]: number[] extends T[K]
+    ? T[K] | { $geoWithin: { center: [number, number]; radius: number } }
+    : T[K];
+};
+
+/**
  * A typed read query: uniqu's query with {@link DbReadControls}. Generic code reading a
  * table of any `T` passes a query built at run time as `DbReadQuery<any, any>`.
  */
 export interface DbReadQuery<
   T,
   Nav extends Record<string, unknown> = Record<string, unknown>,
-> extends Omit<_Uniquery<T, Nav>, "controls"> {
+> extends Omit<_Uniquery<T, Nav>, "filter" | "controls"> {
+  filter?: _FilterExpr<FilterFields<T>, Nav>;
   controls?: DbReadControls<T, Nav>;
 }
 

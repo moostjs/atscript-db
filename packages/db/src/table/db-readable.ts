@@ -39,6 +39,7 @@ import { NoopLogger } from "../logger";
 import type {
   DbReadControls,
   DbReadQuery,
+  FilterFields,
   DbRowControls,
   DbRowKey,
   DbSnippetRow,
@@ -1956,7 +1957,7 @@ export class AtscriptDbReadable<
    * then reverse-maps and applies fromStorage formatters on results.
    */
   public aggregate<const C extends DbAggregateControls<AggregateOwn<OwnProps>>>(query: {
-    filter?: FilterExpr<AggregateOwn<OwnProps>, NavType>;
+    filter?: FilterExpr<FilterFields<AggregateOwn<OwnProps>>, NavType>;
     controls: C & AggregateControlsCheck<AggregateOwn<OwnProps>, C>;
     insights?: UniqueryInsights;
   }): Promise<

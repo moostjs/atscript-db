@@ -114,6 +114,7 @@ import type {
   TDbForeignKey,
   TDbRelation,
   TFkLookupTarget,
+  FilterFields,
 } from "../types";
 import {
   findRowsByKeys,
@@ -530,8 +531,8 @@ export type MutationFilter<
   FlatType,
   NavType extends Record<string, unknown>,
 > = string extends keyof NavType
-  ? FilterExpr<FlatType>
-  : FilterExpr<Omit<FlatType, keyof NavType>, NavType>;
+  ? FilterExpr<FilterFields<FlatType>>
+  : FilterExpr<FilterFields<Omit<FlatType, keyof NavType>>, NavType>;
 
 /** The write mode a standard validator purpose validates in when called without a context. */
 /** The validator purpose a write mode validates with (`validateRows`, the write paths). */
