@@ -164,6 +164,20 @@ export function defaultValueForType(designType: string): string {
   }
 }
 
+/**
+ * The SQL literal the rows of a table get in a required column without a
+ * default: an empty list or object in a JSON column (an empty text is no JSON,
+ * and no read of the row would succeed), else `forType` of its design type.
+ */
+export function emptyValueLiteral(
+  field: Pick<TDbFieldMeta, "designType" | "storage" | "type">,
+  forType: (designType: string) => string = defaultValueForType,
+): string {
+  if (field.storage !== "json") return forType(field.designType);
+  const kind = field.type?.type.kind;
+  return kind === "array" || kind === "tuple" ? "'[]'" : "'{}'";
+}
+
 /** A plain decimal literal (atscript's `decimal` text), sign split off. */
 const DECIMAL_LITERAL_RE = /^([+-]?)(\d+(?:\.\d+)?)$/;
 

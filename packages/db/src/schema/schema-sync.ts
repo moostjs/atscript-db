@@ -28,7 +28,11 @@ import {
 } from "./schema-hash";
 import type { TTableSnapshot, TViewSnapshot } from "./schema-hash";
 import { computeColumnDiff, renameConflictMessage } from "./column-diff";
-import { objectsLosingColumns, planJsonColumnMigration } from "./json-column-copy";
+import {
+  encryptedWithoutValue,
+  objectsLosingColumns,
+  planJsonColumnMigration,
+} from "./json-column-copy";
 import { computeForeignKeyDiff, fkColumns, hasForeignKeyChanges, fkKey } from "./fk-diff";
 import { computeTableOptionDiff } from "./table-option-diff";
 import { topoOrder, reachable, stableTopo, type TDependencyEdge } from "./dependency-order";
@@ -1457,7 +1461,16 @@ export class SchemaSync {
         // the table's data up)
         const losing =
           safe || readable.syncMethod === "drop" ? [] : objectsLosingColumns(facts.diff);
-        if (losing.length > 0 && (await adapter.hasRows(dbName)) !== false) {
+        const unfilled =
+          readable.syncMethod === "drop"
+            ? []
+            : encryptedWithoutValue(facts.diff, readable.getMetadata().encryptedFields);
+        if (losing.length + unfilled.length > 0 && (await adapter.hasRows(dbName)) !== false) {
+          for (const field of unfilled) {
+            refused.push(
+              `"${field}" of ${name} is a required @db.encrypted field, and the rows of the table have no value for it. Make it optional, sync, fill it, then make it required.`,
+            );
+          }
           for (const field of losing) {
             refused.push(
               `"${field}" of ${name} moves from one column per nested field to a single column. Sync does not copy the values, and dropping the old columns would lose them. ` +
@@ -1515,7 +1528,8 @@ export class SchemaSync {
         init.status = "error";
         init.errors = [...(init.errors ?? []), ...refusals];
       }
-      const rebuild = safe ? undefined : optionDiff?.changed.find((c) => c.destructive);
+      const rebuild =
+        safe || refusals?.length ? undefined : optionDiff?.changed.find((c) => c.destructive);
       if (rebuild && !readable.syncMethod && (await adapter.hasRows(dbName)) !== false) {
         init.status = "error";
         init.errors = [

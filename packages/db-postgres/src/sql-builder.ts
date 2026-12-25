@@ -27,6 +27,7 @@ import {
   sqlTimeZoneLiteral,
   refActionToSql,
   defaultValueForType as _defaultValueForType,
+  emptyValueLiteral,
   defaultValueToSqlLiteral as _defaultValueToSqlLiteral,
   derivedColumnExpr,
   finalizeParams,
@@ -57,6 +58,11 @@ export function defaultValueForType(designType: string): string {
     return "'[]'";
   }
   return _defaultValueForType(designType);
+}
+
+/** {@link emptyValueLiteral} with the PostgreSQL literals. */
+export function pgEmptyValue(field: TDbFieldMeta): string {
+  return emptyValueLiteral(field, defaultValueForType);
 }
 
 /**

@@ -409,7 +409,10 @@ export class SyncEntry {
       if (mode === "result") {
         return `      ${c.yellow(`~ ${tc.column}: ${tc.fromType} → ${tc.toType} — type changed`)}`;
       }
-      const action = this.syncMethod ? ` — ${this.syncMethod}` : " — requires migration";
+      const action =
+        this.status === "error"
+          ? " — requires migration"
+          : ` — ${this.syncMethod ?? "changed in place, values are converted"}`;
       return `      ${c.red(`! ${tc.column}: ${tc.fromType} → ${tc.toType}${action}`)}`;
     });
   }

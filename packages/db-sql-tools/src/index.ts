@@ -77,6 +77,7 @@ export {
   refActionToSql,
   foreignKeySql,
   defaultValueForType,
+  emptyValueLiteral,
   defaultValueToSqlLiteral,
   queryOpToSql,
   queryNodeToSql,
