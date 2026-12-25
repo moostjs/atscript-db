@@ -31,11 +31,12 @@ import { defaultCacheControl, readHttpResponse, type THttpResponse } from "./htt
 import { splitOneQuery } from "./one-query";
 import { UseValidationErrorTransform } from "./validation-interceptor";
 import {
-  controlsRefusal,
+  controlsError,
   insightError,
   invalidQuery,
   NESTED_NOT_SUPPORTED_MESSAGE,
   notFoundError,
+  refuseControl,
   unknownInsight,
 } from "./http-errors";
 import {
@@ -506,12 +507,13 @@ export abstract class AsReadableController<
         break;
       case "nested":
         // only a DB controller's `/query` has an inner aggregate level
-        return NESTED_NOT_SUPPORTED_MESSAGE;
+        return refuseControl(controls, "$from", NESTED_NOT_SUPPORTED_MESSAGE);
       default:
         v = this.getOneControlsValidator;
     }
     if (!v.validate(controls, true)) {
-      return v.errors[0]?.message || "Invalid controls";
+      const { path, message } = v.errors[0]!;
+      return refuseControl(controls, path, path ? `${path}: ${message}` : message);
     }
     return undefined;
   }
@@ -529,12 +531,10 @@ export abstract class AsReadableController<
   }
 
   protected validateParsed(parsed: Uniquery, type: TDbControlsType): HttpError | undefined {
-    const controlsError = this.validateControls(
-      parsed.controls as unknown as Record<string, unknown>,
-      type,
-    );
-    if (controlsError) {
-      return controlsRefusal(controlsError);
+    const controls = parsed.controls as unknown as Record<string, unknown>;
+    const refusal = this.validateControls(controls, type);
+    if (refusal) {
+      return controlsError(controls, refusal);
     }
     if (parsed.insights) {
       const insights = parsed.insights as Map<string, unknown>;

@@ -240,10 +240,36 @@ export function invalidQuery(path: string, message: string): HttpError {
  * has no top-level `code`, so moost's translator looks the text up as it is.
  * The entry keeps
  * `INVALID_QUERY` for clients.
+ */
+function controlsRefusal(message: string, path = ""): HttpError {
+  return errorEnvelope(400, message, [{ path, message, code: "INVALID_QUERY", custom: true }]);
+}
+
+/** The control behind each refusal a controller's own `validateControls` returned. */
+const refusedControls = new WeakMap<object, THttpErrorEntry>();
+
+/**
+ * `validateControls`' own refusal of the control at `path` (its string
+ * contract), remembered so {@link controlsError} can render the coded envelope.
  * @internal
  */
-export function controlsRefusal(message: string, path = ""): HttpError {
-  return errorEnvelope(400, message, [{ path, message, code: "INVALID_QUERY", custom: true }]);
+export function refuseControl(controls: object, path: string, message: string): string {
+  refusedControls.set(controls, { path, message });
+  return message;
+}
+
+/**
+ * The 400 for the message `validateControls` returned: `INVALID_QUERY` naming
+ * the control when it is the controller's own {@link refuseControl} (an
+ * override passing `super`'s answer through included), else the text an
+ * override chose ({@link controlsRefusal}).
+ * @internal
+ */
+export function controlsError(controls: object, message: string, path = ""): HttpError {
+  const own = refusedControls.get(controls);
+  return own?.message === message
+    ? invalidQuery(own.path, message)
+    : controlsRefusal(message, path);
 }
 
 /**

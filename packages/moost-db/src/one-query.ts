@@ -1,7 +1,9 @@
 import { splitUrlSegments } from "@uniqu/url";
-import { HttpError, httpKind, Query } from "@moostjs/event-http";
+import { httpKind, Query } from "@moostjs/event-http";
 import { current } from "@wooksjs/event-core";
 import { Resolve } from "moost";
+
+import { invalidQuery } from "./http-errors";
 
 /** The query string of a `/one` request, split by {@link splitOneQuery}. */
 export interface TOneQuery {
@@ -50,7 +52,7 @@ const CONTROL_START = /^(?:\$|%24)/;
 const GROUPING = /[()']/;
 
 /**
- * `@Query()` of a `/one?field=value` route: the `field=value` pairs beside
+ * `@Query()` of a route taking a row's key as `?field=value`: the pairs beside
  * the controls ({@link splitOneQuery}) — a field a `$with(...)` filters by is
  * not one of them. A field given twice is a 400.
  */
@@ -59,7 +61,7 @@ export function OneIdQuery(): ParameterDecorator {
     const { fields } = splitOneQuery(current().get(httpKind.keys.req).url ?? "");
     const out = Object.create(null) as Record<string, string>;
     for (const [key, value] of new URLSearchParams(fields)) {
-      if (key in out) throw new HttpError(400, `Duplicate key "${key}"`);
+      if (key in out) throw invalidQuery(key, `Duplicate key "${key}"`);
       out[key] = value;
     }
     return out;

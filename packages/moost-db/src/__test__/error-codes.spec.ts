@@ -122,6 +122,33 @@ describe("coded error envelopes", () => {
     }
   });
 
+  it("INVALID_QUERY names a refused control, on the message and the path", async () => {
+    const refused: Array<[string, string, string]> = [
+      ["/pages?$limit=2", "$limit", "$limit: Unexpected property"],
+      ["/query?$page=2", "$page", "$page: Unexpected property"],
+      ["/query?$rank=x", "$rank", "$rank: Expected boolean, got string"],
+      ["/query?$limit=-1", "$limit", "$limit: Expected minimum 0, got -1"],
+      ["/one/1?$limit=2", "$limit", "$limit: Unexpected property"],
+      ["/query?$groupBy=title&$foo=1", "$foo", 'Unknown aggregate control "$foo"'],
+      [
+        "/query?$with=owner($count)",
+        "$with.0.controls.$count",
+        "$with.0.controls.$count: Unexpected property",
+      ],
+      ["/one?id=1&id=2", "id", 'Duplicate key "id"'],
+      ["/meta/actions?id=1&id=2", "id", 'Duplicate key "id"'],
+    ];
+    for (const [url, path, message] of refused) {
+      const res = await send("GET", `/${prefix}${url}`);
+      expectCoded(res, 400, "INVALID_QUERY", undefined, path);
+      expect(res.body.message).toBe(message);
+      // `custom` marks an app's own text (custom-refusal.spec.ts)
+      expect(res.body.errors[0], url).toEqual({ path, message, code: "INVALID_QUERY" });
+    }
+    const res = await send("DELETE", `/${prefix}?id=1&id=2`);
+    expectCoded(res, 400, "INVALID_QUERY", undefined, "id");
+  });
+
   it("NOT_SUPPORTED (no params) — what the adapter cannot perform, the capability in the message", async () => {
     const res = await send("GET", `/${prefix}/vector`);
     expectCoded(res, 400, "NOT_SUPPORTED", undefined, "");

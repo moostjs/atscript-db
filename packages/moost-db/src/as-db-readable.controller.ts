@@ -49,7 +49,7 @@ import {
   vectorIndexNotFoundMessage,
   writableViewReadOnlyFields,
 } from "@atscript/db";
-import { Get, HttpError, MoostHttp, Query, Url } from "@moostjs/event-http";
+import { Get, HttpError, MoostHttp, Url } from "@moostjs/event-http";
 import { current, routeParamsKey, useRouteParams, type EventContext } from "@wooksjs/event-core";
 import { useBody } from "@wooksjs/http-body";
 import { Inherit, Inject, Moost, Optional, Param, useControllerContext } from "moost";
@@ -133,9 +133,10 @@ import { READABLE_DEF, resolveBoundReadable } from "./decorators";
 import { FieldCapabilityIndex, writeOnlyVerdict, type TGateOp } from "./meta/field-capabilities";
 import { bits, freezeShared, identityId, metaVariant } from "./meta/meta-cache";
 import {
-  controlsRefusal,
+  controlsError,
   insightError,
   notFoundError,
+  refuseControl,
   unknownInsight,
   unknownRelationError,
   versionMismatchError,
@@ -830,7 +831,7 @@ export class AsDbReadableController<
       for (const [key, value] of Object.entries(controls)) {
         // `$actions` asks for row actions, which grouped rows never carry: no effect on the answer.
         if (value !== undefined && key !== "$actions" && !AGGREGATE_CONTROLS.has(key)) {
-          return `Unknown aggregate control "${key}"`;
+          return refuseControl(controls, key, `Unknown aggregate control "${key}"`);
         }
       }
       return undefined;
@@ -1283,20 +1284,17 @@ export class AsDbReadableController<
       if (depthError) return depthError;
       this._clientWith.set(controls, snapshotClientWith(controls.$with) ?? null);
     }
-    const controlsError = this.validateControls(controls, type);
-    if (controlsError) {
-      return controlsRefusal(controlsError);
+    const refusal = this.validateControls(controls, type);
+    if (refusal) {
+      return controlsError(controls, refusal);
     }
     // The inner level of a two-level aggregate is validated on its own, so a
     // per-control policy (an override of `validateControls`) sees its
     // `$groupBy` / `$select` too — the root's name inner columns.
     if (type === "query" && isPlainObject(controls.$from)) {
-      const nestedError = this.validateControls(
-        controls.$from as Record<string, unknown>,
-        "nested",
-      );
-      if (nestedError) {
-        return controlsRefusal(nestedError, "$from");
+      const nestedRefusal = this.validateControls(controls.$from, "nested");
+      if (nestedRefusal) {
+        return controlsError(controls.$from, nestedRefusal, "$from");
       }
     }
     const withRelations = controls.$with as Array<{ name: string }> | undefined;
@@ -2775,8 +2773,8 @@ export class AsDbReadableController<
       ]);
     const check = (): void => {
       const sealed = spec.selectGate?.length ? sealedSet() : undefined;
-      const controlsError = this.validateControls(controls, "query");
-      if (controlsError) throw controlsRefusal(controlsError);
+      const refusal = this.validateControls(controls, "query");
+      if (refusal) throw controlsError(controls, refusal);
       const gateError = this.checkCapabilities({ filter: parsed.filter, controls });
       if (gateError) throw gateError;
       if (exclude.length > 0) {
@@ -4574,7 +4572,7 @@ export class AsDbReadableController<
   @Get("meta/actions")
   @DbEndpoint("availableActions")
   async availableActions(
-    @Query() query: Record<string, string>,
+    @OneIdQuery() query: Record<string, string>,
   ): Promise<TDbAvailableActions | HttpError> {
     await this.parseRequest("availableActions");
     availableActionsHeaders();
