@@ -54,7 +54,7 @@ new DbSpace(() => new MysqlAdapter(new Mysql2Driver(poolOrUrlOrOptions, { utcSes
 - **No vector search on any MySQL or MariaDB**, whatever `isVectorSearchable()` says on MySQL 9. To store vectors: `number[]` WITHOUT `@db.search.vector`.
 - Geo: an index only for a required field; optional ones work, but slower.
 
-MariaDB: with `innodb_snapshot_isolation` on (default of newer versions) a transaction over a row that somebody else changed fails with `SERIALIZATION_FAILURE`: retry it. Leave `ONLY_FULL_GROUP_BY` off.
+MariaDB: with `innodb_snapshot_isolation` on (default of newer versions) a transaction over a row that somebody else changed fails with `SERIALIZATION_FAILURE`: retry it, or use `isolation: "read committed"` (waits, as MySQL does). Leave `ONLY_FULL_GROUP_BY` off.
 
 Other limits: a write filtered by rows of the same table (`parent: { $some: … }`) needs a primary key (`REL_FILTER_NOT_SUPPORTED`). Foreign keys have an index.
 

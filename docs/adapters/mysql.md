@@ -157,7 +157,7 @@ You can use any name that your server knows. A name it does not know fails the s
 
 You need no setting: the same models and the same code work on both. These things are different on MariaDB:
 
-- **Transactions**: with the server setting `innodb_snapshot_isolation` on, which is the default of newer versions, a transaction that changes or locks a row which another one has changed in the meantime ends with `SERIALIZATION_FAILURE`. [Try it again](/api/transactions#retrying).
+- **Transactions**: with the server setting `innodb_snapshot_isolation` on, which is the default of newer versions, a transaction that changes or locks a row which another one has changed in the meantime ends with `SERIALIZATION_FAILURE`. [Try it again](/api/transactions#retrying). Or run it with [`isolation: "read committed"`](/api/isolation): then it waits for the other one and goes on, as on MySQL.
 - **`ONLY_FULL_GROUP_BY`** is off on MariaDB. Leave it off: with it, MariaDB refuses some [groups](/api/aggregation) that are sorted by a computed key.
 - **Storage engines** such as `ARCHIVE` can be a plugin that the server must load first. Without it the sync fails: `Unknown storage engine 'ARCHIVE'`.
 - **Other tools show the tables in other words.** A `JSON` column is `LONGTEXT` with a check, an `INT` is `int(11)`, and a foreign key without a rule is `RESTRICT` or `NO ACTION`, which are the same there. Sync knows this.

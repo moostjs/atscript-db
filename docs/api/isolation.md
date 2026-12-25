@@ -29,7 +29,7 @@ await db.getAdapter(Order).withTransaction(
 
 - **You get at least this level.** A database that always works more strictly fulfils every request.
 - **Expect errors, and [try again](/api/transactions#retrying).** The stricter levels work by ending one of the transactions, on PostgreSQL with `SERIALIZATION_FAILURE`, on MySQL with `DEADLOCK`.
-- **`"repeatable read"` on MySQL does not protect a value** that you read, change and write: the later write still wins. PostgreSQL ends one of the two transactions.
+- **`"repeatable read"` on MySQL does not protect a value** that you read, change and write: the later write still wins. PostgreSQL ends one of the two transactions, and so does a [newer MariaDB](/adapters/mysql#mariadb), where this is the default level.
 
 | Database          | What it does                                                                                                                |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------- |

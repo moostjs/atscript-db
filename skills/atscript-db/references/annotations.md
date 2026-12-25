@@ -154,7 +154,7 @@ Digits only (`-18`, `18a`, `007` find nothing); set `@expect.min` / `.max` for c
 
 ## Ref-inheritance rule
 
-`email: Customer.email` takes along what describes the VALUE: `@meta.*` (not `@meta.id`), `@expect.*`, `@normalize.*`, `@ui.*`, `@db.amount.currency 'x'`, `@db.amount.minor 'x'`, `@db.unit 'x'`. All other `@db.*` stay behind (indexes, defaults, column names, JSON, encryption, relations, search, `.ref`): write them again. `extends` takes over every field with everything, but nothing that stands above the interface. `export type Admin = User` IS `User`, not a second table.
+`email: Customer.email` takes along what describes the VALUE: `@meta.*` (not `@meta.id` / `.required` / `.default` / `.readonly`), `@expect.*`, `@normalize.*`, `@ui.*` (not order / hidden / disabled / exclude, `@ui.dict.*`, `@ui.nav.*`, `@ui.valueLabel`), `@db.amount.currency 'x'`, `@db.amount.minor 'x'`, `@db.unit 'x'`. All other `@db.*` stay behind (indexes, defaults, column names, JSON, encryption, relations, search, `.ref`): write them again. `extends` takes over every field with everything, but nothing that stands above the interface. `export type Admin = User` IS `User`, not a second table.
 
 A form (interface without `@db.table`) made of references restates `@db.json` / `@db.encrypted` on lists and `@db.patch.strategy 'merge'` (the compiler warns).
 

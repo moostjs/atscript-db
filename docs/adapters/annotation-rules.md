@@ -35,14 +35,14 @@ export interface Order {
 
 `customerEmail` has the label, the maximum length and the check for an e-mail address. It has **no** unique index, and its column is `customerEmail`.
 
-| Comes along                                                            | Stays where it is                                                                                                                         |
-| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `@meta.label` and other `@meta.*`, except `@meta.id`                   | all other `@db.*` annotations of the field: indexes, defaults, column names, `@db.json`, `@db.encrypted`, `@db.ignore`, relations, search |
-| `@expect.*`                                                            | `@db.amount.currency.ref`, `@db.amount.minor.ref` and `@db.unit.ref`, which name a field next to them                                     |
-| `@ui.*`, including [`@ui.valueHelp`](./value-help)                     | annotations of the interface, such as `@db.table` and `@db.http.path`                                                                     |
-| `@db.amount.currency 'EUR'`, `@db.amount.minor 'EUR'`, `@db.unit 'kg'` |                                                                                                                                           |
+| Comes along                                                                                                       | Stays where it is                                                                                                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@meta.label` and other `@meta.*`                                                                                 | `@meta.id`, `@meta.required`, `@meta.default`, `@meta.readonly`                                                                                                                                                                                       |
+| `@ui.*` for the value itself, such as `@ui.form.type`, `@ui.form.placeholder` and [`@ui.valueHelp`](./value-help) | `@ui.*` for its place: order, hidden, disabled or excluded in a form or table. Also `@ui.dict.*`, `@ui.nav.*`, `@ui.valueLabel` and what names a field next to it                                                                                     |
+| `@expect.*`                                                                                                       | annotations of the interface, such as `@db.table` and `@db.http.path`                                                                                                                                                                                 |
+| `@db.amount.currency 'EUR'`, `@db.amount.minor 'EUR'`, `@db.unit 'kg'`                                            | all other `@db.*` annotations of the field: indexes, defaults, column names, `@db.json`, `@db.encrypted`, `@db.ignore`, relations, search. Also `@db.amount.currency.ref`, `@db.amount.minor.ref` and `@db.unit.ref`, which name a field next to them |
 
-So if the orders need an index on `customerEmail`, write it there. This is the same for a reference to a reference, and for the fields of a [view](/views/define).
+So if the orders need an index on `customerEmail`, or if it must not be empty, write that there. This is the same for a reference to a reference, and for the fields of a [view](/views/define).
 
 **`extends` is different.** An interface that extends another one gets all fields with all their annotations. The table annotations of the parent do not come along:
 
