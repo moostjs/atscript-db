@@ -1,10 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vite-plus/test";
-import { DbSpace } from "@atscript/db";
+import type { DbSpace } from "@atscript/db";
 import { SchemaSync } from "@atscript/db/sync";
 
-import { MssqlDriver } from "../driver/mssql-driver";
-import { MssqlAdapter } from "../mssql-adapter";
-import { dropMssqlDatabase, mssqlReachable, recreateMssqlDatabase } from "./live-server";
+import type { MssqlDriver } from "../driver/mssql-driver";
+import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
 import { prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
@@ -14,7 +13,6 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 // type across the rows).
 
 const DB = "atscript_1b_round_trips";
-const quiet = { warn: () => undefined };
 
 const reachable = await mssqlReachable();
 
@@ -48,8 +46,7 @@ describe.skipIf(!reachable)("[mssql live] round trips", () => {
   beforeAll(async () => {
     await prepareFixtures();
     fx = await import("./fixtures/round-trips.as");
-    driver = new MssqlDriver(await recreateMssqlDatabase(DB), { logger: quiet });
-    space = new DbSpace(() => new MssqlAdapter(driver), { onClose: () => driver.close() });
+    ({ driver, space } = await openMssqlSpace(DB));
     const result = await new SchemaSync(space).run([fx.RtValue], { force: true });
     expect(result.status).toBe("synced");
     values = space.getTable(fx.RtValue);

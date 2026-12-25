@@ -60,10 +60,11 @@ export function paramBinding(value: unknown): TMssqlParamBinding {
           { path: "", message: `Invalid value: ${value} is not a finite number` },
         ]);
       }
-      if (Number.isInteger(value)) {
-        return { type: value >= INT32_MIN && value <= INT32_MAX ? "Int" : safeInt(value), value };
+      if (value >= INT32_MIN && value <= INT32_MAX && Number.isInteger(value)) {
+        return { type: "Int", value };
       }
-      return { type: "Float", value };
+      // any other safe integer is BIGINT; a fraction or an unsafe integer is FLOAT (a double already)
+      return { type: Number.isSafeInteger(value) ? "BigInt" : "Float", value };
     }
     case "bigint": {
       return value >= INT64_MIN && value <= INT64_MAX
@@ -94,11 +95,6 @@ export function paramBinding(value: unknown): TMssqlParamBinding {
 
 function text(value: string): TMssqlParamBinding {
   return { type: value.length > NVARCHAR_MAX_INLINE ? "NVarCharMax" : "NVarChar", value };
-}
-
-/** A whole number outside int32: `BIGINT` while it is safe, else `FLOAT` (it is a double already). */
-function safeInt(value: number): TMssqlParamType {
-  return Number.isSafeInteger(value) ? "BigInt" : "Float";
 }
 
 /** The node-mssql data types {@link bindParams} binds with (the `mssql` module's exports). */

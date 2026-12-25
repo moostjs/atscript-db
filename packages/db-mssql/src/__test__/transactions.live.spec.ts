@@ -1,10 +1,9 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vite-plus/test";
-import { DbSpace } from "@atscript/db";
+import type { DbSpace } from "@atscript/db";
 import { SchemaSync } from "@atscript/db/sync";
 
-import { MssqlDriver } from "../driver/mssql-driver";
-import { MssqlAdapter } from "../mssql-adapter";
-import { dropMssqlDatabase, mssqlReachable, recreateMssqlDatabase } from "./live-server";
+import type { MssqlAdapter } from "../mssql-adapter";
+import { LEVEL_SQL, dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
 import { caught, prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
@@ -14,7 +13,6 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 // COMMITTED), a failed statement that ends the transaction on the server.
 
 const DB = "atscript_1b_transactions";
-const quiet = { warn: () => undefined };
 
 const reachable = await mssqlReachable();
 
@@ -22,8 +20,6 @@ let fx: Record<string, any>;
 let space: DbSpace;
 let codes: any;
 let adapter: MssqlAdapter;
-
-const LEVEL_SQL = `SELECT transaction_isolation_level AS "iso" FROM sys.dm_exec_sessions WHERE session_id = @@SPID`;
 
 /** The isolation level of the session a statement outside a transaction runs on. */
 const level = async (): Promise<number> =>
@@ -34,11 +30,7 @@ describe.skipIf(!reachable)("[mssql live] transactions", () => {
     await prepareFixtures();
     fx = await import("./fixtures/crud.as");
     // one pooled connection: every statement outside a transaction runs on the session a transaction used
-    const driver = new MssqlDriver(await recreateMssqlDatabase(DB), {
-      logger: quiet,
-      pool: { max: 1 },
-    });
-    space = new DbSpace(() => new MssqlAdapter(driver), { onClose: () => driver.close() });
+    ({ space } = await openMssqlSpace(DB, { max: 1 }));
     const result = await new SchemaSync(space).run([fx.MsCode, fx.MsCategory, fx.MsItem], {
       force: true,
     });

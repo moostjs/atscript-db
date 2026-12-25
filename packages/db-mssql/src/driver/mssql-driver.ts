@@ -324,7 +324,7 @@ const ISOLATION_PREFIX: Record<TDbIsolationLevel, string> = {
  * transaction, every statement and `commit()` throw the error that ended it
  * (a deadlock stays error 1205), and `rollback()` does nothing.
  */
-export class MssqlTransaction implements TMssqlTransaction {
+class MssqlTransaction implements TMssqlTransaction {
   private _ended = false;
   /** The error of the statement during which the server ended the transaction. */
   private _abortReason?: unknown;
@@ -333,7 +333,7 @@ export class MssqlTransaction implements TMssqlTransaction {
   constructor(
     private readonly _tx: TMssqlNativeTransaction,
     private readonly _types: TMssqlTypes,
-    isolation: TDbIsolationLevel = "read committed",
+    isolation: TDbIsolationLevel,
   ) {
     this._prefix = ISOLATION_PREFIX[isolation];
     _tx.on("rollback", (aborted) => {

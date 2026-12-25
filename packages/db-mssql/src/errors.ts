@@ -1,7 +1,7 @@
 import { DbError, constraintViolation } from "@atscript/db";
 import type { DbErrorCode } from "@atscript/db";
 
-import { mssqlDialect } from "./dialect";
+import { invalidQuery, mapMssqlQueryError } from "./dialect";
 import { errorNumber } from "./driver/driver-error";
 
 /**
@@ -44,10 +44,6 @@ function quoted(message: string, before: string, quote = "'"): string | undefine
   return end < 0 ? undefined : message.slice(start + 1, end);
 }
 
-function invalid(path: string, message: string, raw: string): DbError {
-  return new DbError("INVALID_QUERY", [{ path, message, details: raw }]);
-}
-
 /**
  * Rethrows a failed write's error as the `DbError` it means, else as is:
  *
@@ -59,7 +55,7 @@ function invalid(path: string, message: string, raw: string): DbError {
  * - 515 (NULL into NOT NULL) → `INVALID_QUERY` at the column;
  * - 8003 / 10738 (over 2,100 params / 1,000 rows), 1946 (a key over 900 /
  *   1,700 bytes) → `INVALID_QUERY`;
- * - a value the server refuses → `mssqlDialect.mapQueryError`;
+ * - a value the server refuses → {@link mapMssqlQueryError} (the dialect's `mapQueryError`);
  * - contention → {@link mssqlContention}.
  */
 export function mapWriteError(error: unknown, ctx: TMssqlWriteErrorContext): never {
@@ -94,26 +90,26 @@ export function mapWriteError(error: unknown, ctx: TMssqlWriteErrorContext): nev
       }
       const check = quoted(message, "CHECK constraint ", '"');
       if (check !== undefined) {
-        throw invalid("", `Check constraint "${check}" failed`, message);
+        throw invalidQuery("", `Check constraint "${check}" failed`, message);
       }
       throw error;
     }
     case 515: {
-      throw invalid(quoted(message, "into column ") ?? "", message, message);
+      throw invalidQuery(quoted(message, "into column ") ?? "", message, message);
     }
     case 8003:
     case 10738: {
-      throw invalid(
+      throw invalidQuery(
         "",
         "Too many values in one statement: SQL Server takes at most 2,100 parameters",
         message,
       );
     }
     case 1946: {
-      throw invalid("", "Value too long for a key", message);
+      throw invalidQuery("", "Value too long for a key", message);
     }
     default: {
-      throw mssqlDialect.mapQueryError!(error, false) ?? mssqlContention(error);
+      throw mapMssqlQueryError(error, false) ?? mssqlContention(error);
     }
   }
 }

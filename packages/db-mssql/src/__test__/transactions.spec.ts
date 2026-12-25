@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, vi } from "vite-plus/test";
-import { ALL_ISOLATION_LEVELS, DbError, DbSpace } from "@atscript/db";
+import { ALL_ISOLATION_LEVELS, DbError } from "@atscript/db";
 
 import { createAdapter, MssqlAdapter } from "../index";
-import { caught, createMockDriver, prepareFixtures, serverError } from "./test-utils";
+import { bindTable, caught, prepareFixtures, serverError } from "./test-utils";
 import type { TMockDriverOptions } from "./test-utils";
 
 let fx: Record<string, any>;
@@ -12,16 +12,8 @@ beforeAll(async () => {
   fx = await import("./fixtures/crud.as");
 });
 
-function bind(options?: TMockDriverOptions, logger?: Record<string, unknown>) {
-  const driver = createMockDriver(options);
-  const space = new DbSpace(
-    () => new MssqlAdapter(driver),
-    logger ? { logger: logger as any } : {},
-  );
-  const table = space.getTable(fx.MsCode);
-  void table.fieldDescriptors;
-  return { driver, table, adapter: table.getAdapter() as MssqlAdapter };
-}
+const bind = (options?: TMockDriverOptions, logger?: Record<string, unknown>) =>
+  bindTable(fx.MsCode, options, logger);
 
 describe("transactions", () => {
   it("begin at the asked level, statements on the transaction, commit", async () => {

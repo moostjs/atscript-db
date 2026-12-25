@@ -1,12 +1,9 @@
-import {
-  buildInsert,
-  buildInsertMany,
-  chunkInsertRows,
-  insertManyColumns,
-} from "@atscript/db-sql-tools";
-import type { TSqlFragment } from "@atscript/db-sql-tools";
+import type { TDbFieldMeta } from "@atscript/db";
+import { buildInsertMany, chunkInsertRows, insertManyColumns } from "@atscript/db-sql-tools";
+import type { InsertSqlCache, TSqlFragment } from "@atscript/db-sql-tools";
 
-import { mssqlDialect, qi } from "./dialect";
+import { columnDefaultSql } from "./ddl";
+import { mssqlDialect, qi, quoteTableName } from "./dialect";
 import { MSSQL_MAX_PARAMS } from "./driver/params";
 
 /** The most rows of one `VALUES` list (more fail with error 10738). */
@@ -30,6 +27,26 @@ export interface TMssqlInsertTarget {
    * table's `VALUES` cannot hold `DEFAULT`).
    */
   fill(column: string): string;
+  /** Renders the one-row INSERTs, once per column list (`InsertSqlCache` over `mssqlDialect`). */
+  inserts: InsertSqlCache;
+}
+
+/**
+ * {@link TMssqlInsertTarget.fill} of a table's `fields`: a column's default
+ * ({@link columnDefaultSql}) cast to its type (`typeMapper`), else `NULL`.
+ */
+export function defaultFill(
+  fields: readonly TDbFieldMeta[],
+  typeMapper: (field: TDbFieldMeta) => string,
+): (column: string) => string {
+  const fills = new Map<string, string>();
+  for (const field of fields) {
+    const value = columnDefaultSql(field);
+    if (value !== undefined) {
+      fills.set(field.physicalName, `CAST(${value} AS ${typeMapper(field)})`);
+    }
+  }
+  return (column) => fills.get(column) ?? "NULL";
 }
 
 /** One statement of an insert. */
@@ -49,7 +66,7 @@ function generates(row: Record<string, unknown>, identity: string | undefined): 
 }
 
 /** `row` without `column`. */
-function without(row: Record<string, unknown>, column: string): Record<string, unknown> {
+export function without(row: Record<string, unknown>, column: string): Record<string, unknown> {
   if (!(column in row)) return row;
   const { [column]: _, ...rest } = row;
   return rest;
@@ -60,9 +77,13 @@ function outputClause(target: TMssqlInsertTarget): string {
   return `OUTPUT ${target.keyColumns.map((c) => `INSERTED.${qi(c)}`).join(", ")}`;
 }
 
-/** `sql` with IDENTITY_INSERT on around it (scoped to the statement's `sp_executesql` call). */
-function withIdentityInsert(table: string, insert: TSqlFragment): TSqlFragment {
-  const quoted = mssqlDialect.quoteTable(table);
+/**
+ * `insert` with IDENTITY_INSERT on around it (scoped to the statement's
+ * `sp_executesql` call); as is when the table has no identity.
+ */
+function withIdentityInsert(target: TMssqlInsertTarget, insert: TSqlFragment): TSqlFragment {
+  if (target.identity === undefined) return insert;
+  const quoted = quoteTableName(target.table);
   return {
     sql: `SET IDENTITY_INSERT ${quoted} ON; ${insert.sql}; SET IDENTITY_INSERT ${quoted} OFF`,
     params: insert.params,
@@ -81,17 +102,12 @@ export function planInsertOne(
   target: TMssqlInsertTarget,
   at = 0,
 ): TMssqlInsertStatement {
-  const { identity, table } = target;
+  const { identity, table, inserts } = target;
   if (generates(row, identity)) {
-    const insert = buildInsert(mssqlDialect, table, without(row, identity!), outputClause(target));
+    const insert = inserts.build(table, without(row, identity!), outputClause(target));
     return { ...insert, at: [at], generated: true };
   }
-  const insert = buildInsert(mssqlDialect, table, row);
-  return {
-    ...(identity === undefined ? insert : withIdentityInsert(table, insert)),
-    at: [at],
-    generated: false,
-  };
+  return { ...withIdentityInsert(target, inserts.build(table, row)), at: [at], generated: false };
 }
 
 /**
@@ -158,13 +174,7 @@ function planRun(
     return [{ ...orderedInsert(rows, columns, target), at, generated: true }];
   }
   const insert = buildInsertMany(mssqlDialect, table, rows, columns);
-  return [
-    {
-      ...(identity === undefined ? insert : withIdentityInsert(table, insert)),
-      at,
-      generated: false,
-    },
-  ];
+  return [{ ...withIdentityInsert(target, insert), at, generated: false }];
 }
 
 /**
@@ -188,7 +198,7 @@ function orderedInsert(
   const cols = columns.map(qi).join(", ");
   return {
     sql:
-      `INSERT INTO ${mssqlDialect.quoteTable(target.table)} (${cols}) ${outputClause(target)} ` +
+      `INSERT INTO ${quoteTableName(target.table)} (${cols}) ${outputClause(target)} ` +
       `SELECT ${cols} FROM (VALUES ${values.join(", ")}) AS ${qi(ROWS)} (${cols}, ${qi(ORD)}) ` +
       `ORDER BY ${qi(ORD)}`,
     params,

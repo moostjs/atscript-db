@@ -11,7 +11,7 @@ import {
   indexFilterDefinition,
 } from "../ddl";
 import { MssqlAdapter } from "../mssql-adapter";
-import { createMockDriver, prepareFixtures } from "./test-utils";
+import { bindTable, createMockDriver, prepareFixtures } from "./test-utils";
 
 let fx: Record<string, any>;
 
@@ -19,17 +19,6 @@ beforeAll(async () => {
   await prepareFixtures();
   fx = await import("./fixtures/crud.as");
 });
-
-function bind(type: unknown, logger?: { warn: (...a: unknown[]) => void }) {
-  const driver = createMockDriver();
-  const space = new DbSpace(
-    () => new MssqlAdapter(driver),
-    logger ? { logger: logger as any } : {},
-  );
-  const table = space.getTable(type as any);
-  void table.fieldDescriptors; // builds the metadata (the adapter hooks run)
-  return { driver, space, table, adapter: table.getAdapter() as MssqlAdapter };
-}
 
 describe("names", () => {
   it("keeps a name up to 128 characters", () => {
@@ -50,7 +39,7 @@ describe("names", () => {
 
 describe("CREATE TABLE", () => {
   it("renders explicit NULL / NOT NULL, the IDENTITY, named defaults, the primary and foreign keys", async () => {
-    const { driver, table } = bind(fx.MsItem);
+    const { driver, table } = bindTable(fx.MsItem);
     await table.ensureTable();
     const sql = driver.calls.map((c) => c.sql);
     expect(sql).toEqual([
@@ -70,7 +59,7 @@ describe("CREATE TABLE", () => {
   });
 
   it("creates the schema first, alone in its batch, and qualifies the table", async () => {
-    const { driver, table } = bind(fx.MsOrder);
+    const { driver, table } = bindTable(fx.MsOrder);
     await table.ensureTable();
     expect(driver.calls[0]!.sql).toBe(
       `IF SCHEMA_ID(N'ms_shop') IS NULL EXEC(N'CREATE SCHEMA "ms_shop"')`,
@@ -85,14 +74,14 @@ describe("CREATE TABLE", () => {
   });
 
   it("starts the identity at @db.default.increment's value, in a composite key too", async () => {
-    const { driver, table } = bind(fx.MsSeq);
+    const { driver, table } = bindTable(fx.MsSeq);
     await table.ensureTable();
     expect(driver.calls[0]!.sql).toContain(`"seq" BIGINT IDENTITY(100, 1) NOT NULL`);
     expect(driver.calls[0]!.sql).toContain(`CONSTRAINT "PK_ms_seq" PRIMARY KEY ("tenant", "seq")`);
   });
 
   it("renders a value default as a Unicode literal, a sized text, and no identity", async () => {
-    const { driver, table } = bind(fx.MsCode);
+    const { driver, table } = bindTable(fx.MsCode);
     await table.ensureTable();
     expect(driver.calls[0]!.sql).toBe(
       `IF OBJECT_ID(N'"ms_codes"', N'U') IS NULL CREATE TABLE "ms_codes" (` +
@@ -103,13 +92,13 @@ describe("CREATE TABLE", () => {
   });
 
   it("leaves out a foreign key to a member of a cycle", async () => {
-    const { driver, table } = bind(fx.MsItem);
+    const { driver, table } = bindTable(fx.MsItem);
     await table.getAdapter().ensureTable({ deferForeignKeysTo: new Set(["ms_categories"]) });
     expect(driver.calls[0]!.sql).not.toContain("FOREIGN KEY");
   });
 
   it("renders a self-reference NO ACTION (the core sets NULL)", async () => {
-    const { driver, table } = bind(fx.MsNode);
+    const { driver, table } = bindTable(fx.MsNode);
     await table.ensureTable();
     expect(driver.calls[0]!.sql).toContain(
       `CONSTRAINT "FK_ms_nodes_parentId" FOREIGN KEY ("parentId") REFERENCES "ms_nodes" ("id") ON DELETE NO ACTION ON UPDATE NO ACTION`,
@@ -117,7 +106,7 @@ describe("CREATE TABLE", () => {
   });
 
   it("refuses an increment that is not the primary key's", async () => {
-    const { driver, table } = bind(fx.MsBadIncrement);
+    const { driver, table } = bindTable(fx.MsBadIncrement);
     await expect(table.ensureTable()).rejects.toThrow(
       /ms_bad_increment\.n.*only the primary key's @db\.default\.increment/,
     );
@@ -125,14 +114,14 @@ describe("CREATE TABLE", () => {
   });
 
   it("refuses a foreign key to a unique field that may be empty", async () => {
-    const { table } = bind(fx.MsRefSource);
+    const { table } = bindTable(fx.MsRefSource);
     await expect(table.ensureTable()).rejects.toThrow(
       `SQL Server cannot reference "ms_ref_targets.code": a unique field that may be empty has a filtered index, which a foreign key cannot use`,
     );
   });
 
   it("tableExists asks OBJECT_ID with the quoted name", async () => {
-    const { driver, adapter } = bind(fx.MsOrder);
+    const { driver, adapter } = bindTable(fx.MsOrder);
     expect(await adapter.tableExists()).toBe(false);
     expect(driver.calls[0]).toMatchObject({
       sql: `SELECT CASE WHEN OBJECT_ID(?, N'U') IS NULL THEN 0 ELSE 1 END AS "e"`,
@@ -231,13 +220,13 @@ describe("indexes", () => {
 
 describe("type mapping in the adapter", () => {
   it("keys a text field that is an index member or a foreign-key target", () => {
-    const { table, adapter } = bind(fx.MsRefTarget);
+    const { table, adapter } = bindTable(fx.MsRefTarget);
     const code = table.fieldDescriptors.find((f) => f.path === "code")!;
     expect(adapter.typeMapper(code)).toBe("NVARCHAR(255)");
   });
 
   it("gives a foreign-key column its target's type", () => {
-    const { table, adapter } = bind(fx.MsOrder);
+    const { table, adapter } = bindTable(fx.MsOrder);
     const fk = table.fieldDescriptors.find((f) => f.path === "categoryId")!;
     expect(adapter.typeMapper(fk)).toBe("INT");
   });

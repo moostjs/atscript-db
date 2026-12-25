@@ -5,7 +5,13 @@ import { MssqlDriverError } from "../driver/driver-error";
 import { MssqlDriver, withSavepoint } from "../driver/mssql-driver";
 import { MSSQL_MAX_PARAMS } from "../driver/params";
 import type { TMssqlTransaction } from "../types";
-import { dropMssqlDatabase, mssqlReachable, recreateMssqlDatabase } from "./live-server";
+import {
+  LEVEL_SQL,
+  dropMssqlDatabase,
+  mssqlReachable,
+  quiet,
+  recreateMssqlDatabase,
+} from "./live-server";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 
@@ -15,7 +21,6 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 // next borrower), server-ended transactions and error normalisation.
 
 const DB = "atscript_1a_driver";
-const quiet = { warn: () => undefined };
 
 const reachable = await mssqlReachable();
 
@@ -24,7 +29,6 @@ let driver: MssqlDriver;
 /** Another pool: other sessions. */
 let other: MssqlDriver;
 
-const LEVEL_SQL = `SELECT transaction_isolation_level AS "iso" FROM sys.dm_exec_sessions WHERE session_id = @@SPID`;
 const level = async (on: { get: MssqlDriver["get"] }) =>
   (await on.get<{ iso: number }>(LEVEL_SQL))!.iso;
 

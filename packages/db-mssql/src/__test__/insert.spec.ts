@@ -1,11 +1,10 @@
 import { describe, it, expect, beforeAll } from "vite-plus/test";
-import { DbSpace } from "@atscript/db";
+import { InsertSqlCache } from "@atscript/db-sql-tools";
 
+import { mssqlDialect } from "../dialect";
 import { planInsertMany, planInsertOne, sortByIdentity } from "../insert";
 import type { TMssqlInsertTarget } from "../insert";
-import { MssqlAdapter } from "../mssql-adapter";
-import { createMockDriver, prepareFixtures } from "./test-utils";
-import type { TMockDriverOptions } from "./test-utils";
+import { bindTable, prepareFixtures } from "./test-utils";
 
 let fx: Record<string, any>;
 
@@ -19,8 +18,14 @@ const items: TMssqlInsertTarget = {
   identity: "id",
   keyColumns: ["id"],
   fill: (column) => (column === "at" ? "CAST(5 AS BIGINT)" : "NULL"),
+  inserts: new InsertSqlCache(mssqlDialect),
 };
-const plain: TMssqlInsertTarget = { table: "codes", keyColumns: ["code"], fill: () => "NULL" };
+const plain: TMssqlInsertTarget = {
+  table: "codes",
+  keyColumns: ["code"],
+  fill: () => "NULL",
+  inserts: new InsertSqlCache(mssqlDialect),
+};
 
 describe("planInsertOne", () => {
   it("OUTPUTs the key when the identity is left to the server", () => {
@@ -149,17 +154,9 @@ describe("sortByIdentity", () => {
   });
 });
 
-function bind(type: unknown, options?: TMockDriverOptions) {
-  const driver = createMockDriver(options);
-  const space = new DbSpace(() => new MssqlAdapter(driver));
-  const table = space.getTable(type as any);
-  void table.fieldDescriptors; // builds the metadata (the adapter hooks run)
-  return { driver, adapter: table.getAdapter() as MssqlAdapter };
-}
-
 describe("the adapter's inserts", () => {
   it("insertOne reports the OUTPUT identity", async () => {
-    const { driver, adapter } = bind(fx.MsItem, { run: () => ({ rows: [{ id: 41 }] }) });
+    const { driver, adapter } = bindTable(fx.MsItem, { run: () => ({ rows: [{ id: 41 }] }) });
     expect(await adapter.insertOne({ sku: "a", active: true })).toEqual({ insertedId: 41 });
     expect(driver.calls[0]).toMatchObject({
       via: "pool",
@@ -169,7 +166,7 @@ describe("the adapter's inserts", () => {
   });
 
   it("insertOne of an explicit identity reports it, without OUTPUT", async () => {
-    const { driver, adapter } = bind(fx.MsItem);
+    const { driver, adapter } = bindTable(fx.MsItem);
     expect(await adapter.insertOne({ id: 602, sku: "a", active: true })).toEqual({
       insertedId: 602,
     });
@@ -177,7 +174,7 @@ describe("the adapter's inserts", () => {
   });
 
   it("insertMany maps OUTPUT rows by sorted identity; one statement runs without a transaction", async () => {
-    const { driver, adapter } = bind(fx.MsItem, {
+    const { driver, adapter } = bindTable(fx.MsItem, {
       // OUTPUT order is not the rows' order
       run: () => ({ rows: [{ id: 12 }, { id: 10 }, { id: 11 }] }),
     });
@@ -196,7 +193,7 @@ describe("the adapter's inserts", () => {
   });
 
   it("insertMany runs several statements in one transaction; explicit ids come from the rows", async () => {
-    const { driver, adapter } = bind(fx.MsItem, {
+    const { driver, adapter } = bindTable(fx.MsItem, {
       run: (sql) => (sql.includes("OUTPUT") ? { rows: [{ id: 603 }] } : undefined),
     });
     const result = await adapter.insertMany([
@@ -210,7 +207,7 @@ describe("the adapter's inserts", () => {
   });
 
   it("a composite key reports every part, the identity from OUTPUT", async () => {
-    const { driver, adapter } = bind(fx.MsSeq, {
+    const { driver, adapter } = bindTable(fx.MsSeq, {
       run: () => ({ rows: [{ tenant: "t", seq: 100 }] }),
     });
     expect(await adapter.insertOne({ tenant: "t", label: "x" })).toEqual({
@@ -222,7 +219,7 @@ describe("the adapter's inserts", () => {
   });
 
   it("a table without an identity inserts without OUTPUT and reports the row's key", async () => {
-    const { driver, adapter } = bind(fx.MsCode);
+    const { driver, adapter } = bindTable(fx.MsCode);
     const result = await adapter.insertMany([
       { code: "a", label: "x" },
       { code: "b", label: "y" },

@@ -1,10 +1,8 @@
 import { describe, it, expect, beforeAll } from "vite-plus/test";
-import { DbSpace, UniquSelect } from "@atscript/db";
+import { UniquSelect } from "@atscript/db";
 
 import { decimalReads, restoreDecimals } from "../decimal-read";
-import { MssqlAdapter } from "../mssql-adapter";
-import { createMockDriver, prepareFixtures } from "./test-utils";
-import type { TMockDriverOptions } from "./test-utils";
+import { bindTable, prepareFixtures } from "./test-utils";
 
 let fx: Record<string, any>;
 
@@ -12,14 +10,6 @@ beforeAll(async () => {
   await prepareFixtures();
   fx = await import("./fixtures/crud.as");
 });
-
-function bind(type: unknown, options?: TMockDriverOptions) {
-  const driver = createMockDriver(options);
-  const space = new DbSpace(() => new MssqlAdapter(driver));
-  const table = space.getTable(type as any);
-  void table.fieldDescriptors; // builds the metadata (the adapter hooks run)
-  return { driver, table, adapter: table.getAdapter() as MssqlAdapter };
-}
 
 describe("decimal reads", () => {
   it("cast every decimal column without a projection, the selected ones with one", () => {
@@ -48,7 +38,7 @@ describe("decimal reads", () => {
 
 describe("findMany / findOne / count", () => {
   it("$limit: 0 sends no statement", async () => {
-    const { driver, adapter } = bind(fx.MsItem);
+    const { driver, adapter } = bindTable(fx.MsItem);
     expect(await adapter.findMany({ filter: {}, controls: { $limit: 0 } })).toEqual([]);
     expect(
       await adapter.findManyPerPartition({ filter: {}, controls: { $limit: 0 } }, ["id"]),
@@ -57,7 +47,7 @@ describe("findMany / findOne / count", () => {
   });
 
   it("pages with OFFSET / FETCH, ORDER BY (SELECT NULL) without a sort, decimals read as text", async () => {
-    const { driver, adapter } = bind(fx.MsItem, {
+    const { driver, adapter } = bindTable(fx.MsItem, {
       all: [["FROM", [{ id: 1, price: 12.5, __as_d0: "12.50" }]]],
     });
     const rows = await adapter.findMany({
@@ -72,7 +62,7 @@ describe("findMany / findOne / count", () => {
   });
 
   it("sorts with NULL placement, and pages a skip without a limit", async () => {
-    const { driver, adapter } = bind(fx.MsCode);
+    const { driver, adapter } = bindTable(fx.MsCode);
     await adapter.findMany({
       filter: {},
       controls: { $sort: { note: -1 }, $nulls: { note: "first" }, $skip: 5 },
@@ -84,7 +74,7 @@ describe("findMany / findOne / count", () => {
   });
 
   it("findOne reads one row", async () => {
-    const { driver, adapter } = bind(fx.MsCode, { all: [["FROM", [{ code: "a" }]]] });
+    const { driver, adapter } = bindTable(fx.MsCode, { all: [["FROM", [{ code: "a" }]]] });
     expect(await adapter.findOne({ filter: { code: "a" }, controls: {} })).toEqual({ code: "a" });
     expect(driver.calls[0]!.sql).toBe(
       `SELECT * FROM "ms_codes" WHERE "code" = ? ORDER BY (SELECT NULL) OFFSET ? ROWS FETCH NEXT ? ROWS ONLY`,
@@ -93,7 +83,7 @@ describe("findMany / findOne / count", () => {
   });
 
   it("counts with COUNT_BIG", async () => {
-    const { driver, adapter } = bind(fx.MsCode, { all: [["COUNT_BIG", [{ cnt: 7 }]]] });
+    const { driver, adapter } = bindTable(fx.MsCode, { all: [["COUNT_BIG", [{ cnt: 7 }]]] });
     expect(await adapter.count({ filter: { note: "x" }, controls: {} })).toBe(7);
     expect(driver.calls[0]!.sql).toBe(
       `SELECT COUNT_BIG(*) AS "cnt" FROM "ms_codes" WHERE "note" = ?`,
@@ -101,7 +91,7 @@ describe("findMany / findOne / count", () => {
   });
 
   it("pages per partition with ROW_NUMBER(), decimals cast inside", async () => {
-    const { driver, adapter } = bind(fx.MsItem, {
+    const { driver, adapter } = bindTable(fx.MsItem, {
       all: [["ROW_NUMBER", [{ id: 1, price: 1, __as_d0: "1.00", __atscript_rn: 1 }]]],
     });
     const rows = await adapter.findManyPerPartition({ filter: {}, controls: { $limit: 2 } }, [
@@ -117,7 +107,7 @@ describe("findMany / findOne / count", () => {
 describe("value formatters", () => {
   it("writes a geo point as WKT and reads the driver's geography as [lng, lat]", async () => {
     const rt = await import("./fixtures/round-trips.as");
-    const { adapter, table } = bind(rt.RtValue);
+    const { adapter, table } = bindTable(rt.RtValue);
     const spot = table.fieldDescriptors.find((f) => f.path === "spot")!;
     const pair = adapter.formatValue(spot) as { toStorage: Function; fromStorage: Function };
     expect(pair.toStorage("[4.89,52.37]")).toBe("POINT(4.89 52.37)");

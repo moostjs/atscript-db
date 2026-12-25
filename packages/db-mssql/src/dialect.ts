@@ -66,11 +66,9 @@ export function mssqlRegex(quotedCol: string, value: unknown): TSqlFragment {
 const bigintAsText = (_key: string, value: unknown): unknown =>
   typeof value === "bigint" ? value.toString() : value;
 
-/** `DbError INVALID_QUERY` with the server's `message` after `prefix`. */
-function invalid(prefix: string, message: string): DbError {
-  return new DbError("INVALID_QUERY", [
-    { path: "", message: `${prefix}: ${message}`, details: message },
-  ]);
+/** `DbError INVALID_QUERY` at `path`, the server's message as its `details`. */
+export function invalidQuery(path: string, message: string, details: string): DbError {
+  return new DbError("INVALID_QUERY", [{ path, message, details }]);
 }
 
 /**
@@ -83,7 +81,7 @@ function invalid(prefix: string, message: string): DbError {
  *   server without `REGEXP_LIKE`;
  * - 19300–19399: a pattern `REGEXP_LIKE` cannot compile.
  */
-function mapMssqlQueryError(error: unknown, arithmetic: boolean): Error | undefined {
+export function mapMssqlQueryError(error: unknown, arithmetic: boolean): Error | undefined {
   const n = errorNumber(error);
   if (n === undefined) return undefined;
   const message = (error as Error).message;
@@ -96,26 +94,25 @@ function mapMssqlQueryError(error: unknown, arithmetic: boolean): Error | undefi
     case 245:
     case 8114:
     case 241: {
-      return invalid("Invalid value", message);
+      return invalidQuery("", `Invalid value: ${message}`, message);
     }
     case 2628:
     case 8152: {
-      return invalid("Value too long", message);
+      return invalidQuery("", `Value too long: ${message}`, message);
     }
     case 195: {
       return message.includes("REGEXP_LIKE")
-        ? new DbError("INVALID_QUERY", [
-            {
-              path: "",
-              message:
-                "This $regex pattern needs SQL Server 2025 or Azure SQL (REGEXP_LIKE); a LIKE cannot express it",
-              details: message,
-            },
-          ])
+        ? invalidQuery(
+            "",
+            "This $regex pattern needs SQL Server 2025 or Azure SQL (REGEXP_LIKE); a LIKE cannot express it",
+            message,
+          )
         : undefined;
     }
     default: {
-      return n >= 19300 && n <= 19399 ? invalid("Invalid pattern ($regex)", message) : undefined;
+      return n >= 19300 && n <= 19399
+        ? invalidQuery("", `Invalid pattern ($regex): ${message}`, message)
+        : undefined;
     }
   }
 }

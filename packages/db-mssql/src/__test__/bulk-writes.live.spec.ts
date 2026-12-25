@@ -1,14 +1,12 @@
 import { describe, expect, beforeAll, beforeEach, afterAll, vi } from "vite-plus/test";
-import { DbSpace } from "@atscript/db";
+import type { DbSpace } from "@atscript/db";
 import { SchemaSync } from "@atscript/db/sync";
 
 import {
   defineBulkWritesCases,
   type TBulkWriteTables,
 } from "../../../db/test-kit/bulk-writes-cases";
-import { MssqlDriver } from "../driver/mssql-driver";
-import { MssqlAdapter } from "../mssql-adapter";
-import { dropMssqlDatabase, mssqlReachable, recreateMssqlDatabase } from "./live-server";
+import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
 import { prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
@@ -18,7 +16,6 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 // cascades run in Atscript DB (the foreign keys are NO ACTION).
 
 const DB = "atscript_1b_bulk_writes";
-const quiet = { warn: () => undefined };
 
 const reachable = await mssqlReachable();
 
@@ -30,8 +27,7 @@ describe.skipIf(!reachable)("[mssql live] bounded writes, @db.onUpdate.inc, bulk
   beforeAll(async () => {
     await prepareFixtures();
     fx = await import("./fixtures/bulk-writes.as");
-    const driver = new MssqlDriver(await recreateMssqlDatabase(DB), { logger: quiet });
-    space = new DbSpace(() => new MssqlAdapter(driver), { onClose: () => driver.close() });
+    ({ space } = await openMssqlSpace(DB));
     t = {
       tasks: space.getTable(fx.BwTask),
       owners: space.getTable(fx.BwOwner),

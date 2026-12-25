@@ -1,10 +1,9 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vite-plus/test";
-import { DbSpace } from "@atscript/db";
+import type { DbSpace } from "@atscript/db";
 import { SchemaSync } from "@atscript/db/sync";
 
-import { MssqlDriver } from "../driver/mssql-driver";
-import { MssqlAdapter } from "../mssql-adapter";
-import { dropMssqlDatabase, mssqlReachable, recreateMssqlDatabase } from "./live-server";
+import type { MssqlDriver } from "../driver/mssql-driver";
+import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
 import { caught, prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
@@ -15,7 +14,6 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 // conflicts and foreign keys, the created schema.
 
 const DB = "atscript_1b_crud";
-const quiet = { warn: () => undefined };
 
 const reachable = await mssqlReachable();
 
@@ -24,7 +22,6 @@ let driver: MssqlDriver;
 let space: DbSpace;
 
 const table = (type: unknown): any => space.getTable(type as any);
-/** The skus of the items matching `filter`, by id. */
 /** The skus of the items `filter` matches, by id. */
 const skus = async (filter: Record<string, unknown>) =>
   ((await table(fx.MsItem).findMany({ filter, controls: { $sort: { id: 1 } } })) as any[]).map(
@@ -45,8 +42,7 @@ describe.skipIf(!reachable)("[mssql live] CRUD", () => {
   beforeAll(async () => {
     await prepareFixtures();
     fx = await import("./fixtures/crud.as");
-    driver = new MssqlDriver(await recreateMssqlDatabase(DB), { logger: quiet });
-    space = new DbSpace(() => new MssqlAdapter(driver), { onClose: () => driver.close() });
+    ({ driver, space } = await openMssqlSpace(DB));
     const result = await new SchemaSync(space).run(tables(), { force: true });
     expect(result.status).toBe("synced");
     expect(result.entries.flatMap((e: any) => e.errors ?? [])).toEqual([]);

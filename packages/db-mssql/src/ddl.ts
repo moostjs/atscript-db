@@ -1,7 +1,7 @@
 import { fkColumns } from "@atscript/db";
 import type { TDbFieldMeta, TDbForeignKey, TDbIndex } from "@atscript/db";
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
-import { defaultValueToSqlLiteral } from "@atscript/db-sql-tools";
+import { defaultValueToSqlLiteral, foreignKeySql } from "@atscript/db-sql-tools";
 
 import { mssqlStringLiteral, qi } from "./dialect";
 import { mssqlCollateClause } from "./type-mapper";
@@ -46,7 +46,7 @@ export const fkName = (table: string, columns: readonly string[]): string =>
 // ── defaults ────────────────────────────────────────────────────────────────
 
 /** `@db.default.now`: the current UTC time in whole epoch milliseconds. */
-export const NOW_MS_SQL = "DATEDIFF_BIG(MILLISECOND, '19700101', SYSUTCDATETIME())";
+const NOW_MS_SQL = "DATEDIFF_BIG(MILLISECOND, '19700101', SYSUTCDATETIME())";
 
 /** `@db.default.uuid` for a row written by other means than the adapter (which generates uuids itself). */
 const UUID_SQL = "LOWER(CONVERT(NCHAR(36), NEWID()))";
@@ -140,15 +140,10 @@ function columnDefinition(field: TDbFieldMeta, ctx: TMssqlCreateTableContext): s
 }
 
 /** `CONSTRAINT "FK_…" FOREIGN KEY (…) REFERENCES … (…) ON DELETE NO ACTION ON UPDATE NO ACTION`. */
-export function foreignKeyDefinition(table: string, fk: TDbForeignKey): string {
-  const { fields, targetFields } = fkColumns(fk);
-  const target = fk.targetSchema
-    ? `${qi(fk.targetSchema)}.${qi(fk.targetTable)}`
-    : qi(fk.targetTable);
-  return (
-    `CONSTRAINT ${qi(fkName(table, fields))} FOREIGN KEY (${fields.map(qi).join(", ")}) ` +
-    `REFERENCES ${target} (${targetFields.map(qi).join(", ")}) ON DELETE NO ACTION ON UPDATE NO ACTION`
-  );
+function foreignKeyDefinition(table: string, fk: TDbForeignKey): string {
+  const name = fkName(table, fkColumns(fk).fields);
+  const noAction: TDbForeignKey = { ...fk, onDelete: "noAction", onUpdate: "noAction" };
+  return `CONSTRAINT ${qi(name)} ${foreignKeySql(qi, noAction)}`;
 }
 
 /**
@@ -156,7 +151,7 @@ export function foreignKeyDefinition(table: string, fk: TDbForeignKey): string {
  * index is filtered (many rows may leave it empty), and SQL Server cannot
  * reference a filtered index. A primary key is never filtered.
  */
-export function assertReferenceable(fk: TDbForeignKey): void {
+function assertReferenceable(fk: TDbForeignKey): void {
   const target = fk.targetTypeRef?.();
   if (!target) return;
   for (const field of fk.targetFields) {

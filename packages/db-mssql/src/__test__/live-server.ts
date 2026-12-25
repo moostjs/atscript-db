@@ -1,5 +1,9 @@
+import { DbSpace } from "@atscript/db";
+
 import { liveServer } from "../../../db/test-kit/live-server";
 import { MssqlDriver } from "../driver/mssql-driver";
+import { MssqlAdapter } from "../mssql-adapter";
+import type { TMssqlDriverOptions } from "../types";
 
 /**
  * The live SQL Server the `*.live.spec.ts` suites run against: an admin
@@ -9,17 +13,18 @@ import { MssqlDriver } from "../driver/mssql-driver";
  * never throw a driver error as is, and never print the URL — see
  * `liveServer`.
  */
-export const mssqlServer = liveServer(
+const mssqlServer = liveServer(
   process.env.ATSCRIPT_MSSQL_LANE === "2022"
     ? ["ATSCRIPT_MSSQL2022_TEST_URL"]
     : ["ATSCRIPT_MSSQL_TEST_URL", "MSSQL_URI"],
   "mssql://sa:Atscript_test1@127.0.0.1:14331?encrypt=true&trustServerCertificate=true",
 );
 
-/** `database`'s connection URL on the live server. */
-export const mssqlDbUrl = (database: string): string => mssqlServer.dbUrl(database);
+/** A driver logger that drops the driver's warnings. */
+export const quiet = { warn: () => undefined };
 
-const quiet = { warn: () => undefined };
+/** The isolation level of the session a statement runs on (column `iso`). */
+export const LEVEL_SQL = `SELECT transaction_isolation_level AS "iso" FROM sys.dm_exec_sessions WHERE session_id = @@SPID`;
 
 /** `fn` over a fresh admin driver on `master`. @throws a redacted `Error` */
 async function withAdmin<R>(
@@ -43,7 +48,7 @@ async function withAdmin<R>(
 }
 
 /** Runs admin statements, answering whether they succeeded. */
-export function mssqlAdmin(...statements: string[]): Promise<boolean> {
+function mssqlAdmin(...statements: string[]): Promise<boolean> {
   return withAdmin(async (driver) => {
     for (const sql of statements) await driver.exec(sql);
   }).then(
@@ -87,5 +92,19 @@ export async function recreateMssqlDatabase(database: string): Promise<string> {
       `ALTER DATABASE [${db}] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE`,
     );
   });
-  return mssqlDbUrl(db);
+  return mssqlServer.dbUrl(db);
+}
+
+/**
+ * A fresh `database` ({@link recreateMssqlDatabase}) and a `DbSpace` of
+ * `MssqlAdapter`s over a {@link quiet} driver on it (`pool`: its pool
+ * options); closing the space closes the driver.
+ */
+export async function openMssqlSpace(
+  database: string,
+  pool?: TMssqlDriverOptions["pool"],
+): Promise<{ driver: MssqlDriver; space: DbSpace }> {
+  const driver = new MssqlDriver(await recreateMssqlDatabase(database), { logger: quiet, pool });
+  const space = new DbSpace(() => new MssqlAdapter(driver), { onClose: () => driver.close() });
+  return { driver, space };
 }

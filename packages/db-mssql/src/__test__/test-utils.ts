@@ -1,11 +1,12 @@
 import path from "path";
 
 import { expect } from "vite-plus/test";
-import { DbError } from "@atscript/db";
+import { DbError, DbSpace } from "@atscript/db";
 import type { TDbIsolationLevel } from "@atscript/db";
 import { prepareFixtures as prepare } from "@atscript/typescript/test-utils";
 import dbPlugin from "@atscript/db/plugin";
 
+import { MssqlAdapter } from "../mssql-adapter";
 import MssqlPlugin from "../plugin/index";
 import type {
   TMssqlDriver,
@@ -115,6 +116,21 @@ export function createMockDriver(options: TMockDriverOptions = {}): TMockDriver 
     },
     async close() {},
   };
+}
+
+/**
+ * The table of `type` in a `DbSpace` of `MssqlAdapter`s over a mock driver
+ * (`options`), its metadata built (the adapter hooks ran).
+ */
+export function bindTable(type: unknown, options?: TMockDriverOptions, logger?: unknown) {
+  const driver = createMockDriver(options);
+  const space = new DbSpace(
+    () => new MssqlAdapter(driver),
+    logger ? { logger: logger as any } : {},
+  );
+  const table = space.getTable(type as any);
+  void table.fieldDescriptors;
+  return { driver, space, table, adapter: table.getAdapter() as MssqlAdapter };
 }
 
 /** A driver error as node-mssql's normalised one carries it (`number`, `message`). */

@@ -1,8 +1,6 @@
 import { describe, it, expect, beforeAll } from "vite-plus/test";
-import { DbSpace } from "@atscript/db";
 
-import { MssqlAdapter } from "../mssql-adapter";
-import { createMockDriver, prepareFixtures } from "./test-utils";
+import { bindTable, prepareFixtures } from "./test-utils";
 
 let fx: Record<string, any>;
 
@@ -12,13 +10,8 @@ beforeAll(async () => {
 });
 
 function bind(type: unknown) {
-  const driver = createMockDriver({ run: () => ({ affectedRows: 2 }) });
-  const space = new DbSpace(() => new MssqlAdapter(driver));
-  const table = space.getTable(type as any);
-  void table.fieldDescriptors; // builds the metadata (the adapter hooks run)
-  const adapter = table.getAdapter() as MssqlAdapter;
-  const last = () => driver.calls.at(-1)!;
-  return { driver, adapter, last };
+  const bound = bindTable(type, { run: () => ({ affectedRows: 2 }) });
+  return { ...bound, last: () => bound.driver.calls.at(-1)! };
 }
 
 describe("updateOne / deleteOne", () => {

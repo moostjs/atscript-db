@@ -14,7 +14,6 @@ import type {
   TDbReplaceOptions,
   TDbUpdateOptions,
   TDbUpdateResult,
-  TDbWriteLimit,
   TEnsureTableOptions,
   TFieldOps,
   TIndexChange,
@@ -22,26 +21,23 @@ import type {
   TValueFormatterPair,
 } from "@atscript/db";
 import {
+  InsertSqlCache,
   buildDelete,
   buildPartitionedSelect,
   buildSelect,
   buildUpdate,
   fillReplacePayload,
   isExactKeyFilter,
-  orderByList,
   replaceColumnsFor,
   stripPartitionRowNumber,
-  writeLimitCount,
 } from "@atscript/db-sql-tools";
-import type { TFilterVisitorOptions, TSqlFragment } from "@atscript/db-sql-tools";
+import type { TFilterVisitorOptions, TSqlFragment, TSqlWriteLimit } from "@atscript/db-sql-tools";
 
-import { BOUNDED_TARGET, boundedWrite } from "./bounded-write";
-import type { TMssqlWriteBound } from "./bounded-write";
+import { boundedWrite, writeBound } from "./bounded-write";
 import {
   TABLE_EXISTS_SQL,
   LIST_INDEXES_SQL,
   buildCreateTable,
-  columnDefaultSql,
   createIndexSql,
   createSchemaSql,
   dropIndexSql,
@@ -53,7 +49,7 @@ import { decimalReads, restoreDecimals } from "./decimal-read";
 import { mssqlDialect, quoteTableName } from "./dialect";
 import { mapWriteError, mssqlContention } from "./errors";
 import { buildWhere, decimalOperandPlaceholder } from "./filter-builder";
-import { planInsertMany, planInsertOne, sortByIdentity } from "./insert";
+import { defaultFill, planInsertMany, planInsertOne, sortByIdentity, without } from "./insert";
 import type { TMssqlInsertStatement, TMssqlInsertTarget } from "./insert";
 import { geoPointFormatter } from "./point-value";
 import { isTextType, mssqlCollation, mssqlTypeFromField } from "./type-mapper";
@@ -64,8 +60,8 @@ import type {
   TMssqlTransaction,
 } from "./types";
 
-/** The WHERE of a bounded write's outer statement: the CTE picked the rows. */
-const ALL_ROWS: TSqlFragment = { sql: "1=1", params: [] };
+/** The bound of a one-row write that is no exact primary key: the first match. */
+const FIRST_MATCH: TSqlWriteLimit = { count: 1 };
 
 /** Drivers whose session settings were checked ({@link MssqlAdapter.prepareTypeMapper}). */
 const sessionChecked = new WeakSet<object>();
@@ -162,11 +158,7 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   protected override async _commitTransaction(state: unknown): Promise<void> {
     this._log("COMMIT");
-    try {
-      await (state as TMssqlTransaction).commit();
-    } catch (error) {
-      throw mssqlContention(error);
-    }
+    await (state as TMssqlTransaction).commit().catch(contention);
   }
 
   /** Does nothing when the server has already ended the transaction (a deadlock victim). */
@@ -329,10 +321,8 @@ export class MssqlAdapter extends BaseDbAdapter {
   private async _warnSessionSettings(): Promise<void> {
     if (this.logger === NoopLogger || sessionChecked.has(this.driver)) return;
     sessionChecked.add(this.driver);
-    let info: Awaited<ReturnType<TMssqlDriver["serverInfo"]>>;
-    try {
-      info = await this.driver.serverInfo();
-    } catch {
+    const info = await this.driver.serverInfo().catch(() => undefined);
+    if (!info) {
       // the statements that follow report the connection failure
       sessionChecked.delete(this.driver);
       return;
@@ -376,21 +366,10 @@ export class MssqlAdapter extends BaseDbAdapter {
     return rows[0] ?? null;
   }
 
-  /** `$limit: 0` reads nothing (T-SQL refuses `FETCH NEXT 0 ROWS`). */
   async findMany(query: DbQuery): Promise<Array<Record<string, unknown>>> {
-    if (query.controls.$limit === 0) return [];
-    const reads = decimalReads(this._decimalColumns, query.controls.$select);
-    const { sql, params } = buildSelect(
-      mssqlDialect,
-      this.resolveTableName(),
-      this._where(query.filter),
-      query.controls,
-      undefined,
-      undefined,
-      reads?.extra,
+    return this._read(query, (table, where, extra) =>
+      buildSelect(mssqlDialect, table, where, query.controls, undefined, undefined, extra),
     );
-    this._log(sql, params);
-    return restoreDecimals(await this._mapped(() => this._exec().all(sql, params)), reads);
   }
 
   /** `$skip` / `$limit` per partition in one statement: a `ROW_NUMBER()` window over `partitionBy`. */
@@ -398,24 +377,31 @@ export class MssqlAdapter extends BaseDbAdapter {
     query: DbQuery,
     partitionBy: readonly string[],
   ): Promise<Array<Record<string, unknown>>> {
+    const rows = await this._read(query, (table, where, extra) =>
+      buildPartitionedSelect(mssqlDialect, table, where, query.controls, partitionBy, extra),
+    );
+    return stripPartitionRowNumber(rows);
+  }
+
+  /**
+   * Runs the SELECT `build` renders with the decimal reads' extra columns,
+   * the decimals restored as exact text. `$limit: 0` reads nothing (T-SQL
+   * refuses `FETCH NEXT 0 ROWS`).
+   */
+  private async _read(
+    query: DbQuery,
+    build: (table: string, where: TSqlFragment, extra: string | undefined) => TSqlFragment,
+  ): Promise<Array<Record<string, unknown>>> {
     if (query.controls.$limit === 0) return [];
     const reads = decimalReads(this._decimalColumns, query.controls.$select);
-    const { sql, params } = buildPartitionedSelect(
-      mssqlDialect,
-      this.resolveTableName(),
-      this._where(query.filter),
-      query.controls,
-      partitionBy,
-      reads?.extra,
-    );
+    const { sql, params } = build(this.resolveTableName(), this._where(query.filter), reads?.extra);
     this._log(sql, params);
-    const rows = await this._mapped(() => this._exec().all(sql, params));
-    return restoreDecimals(stripPartitionRowNumber(rows), reads);
+    return restoreDecimals(await this._mapped(() => this._exec().all(sql, params)), reads);
   }
 
   async count(query: DbQuery): Promise<number> {
     const where = this._where(query.filter);
-    const sql = `SELECT COUNT_BIG(*) AS "cnt" FROM ${quoteTableName(this.resolveTableName())} WHERE ${where.sql}`;
+    const sql = `SELECT COUNT_BIG(*) AS "cnt" FROM ${this._quotedTable()} WHERE ${where.sql}`;
     this._log(sql, where.params);
     const row = await this._mapped(() => this._exec().get<{ cnt: unknown }>(sql, where.params));
     return Number(row?.cnt ?? 0);
@@ -461,22 +447,13 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   /** What the insert planner needs of this table, built once. */
   private _insertTarget(): TMssqlInsertTarget {
-    if (!this._insertTargetMemo) {
-      const fills = new Map<string, string>();
-      for (const field of this._table.fieldDescriptors) {
-        const value = columnDefaultSql(field);
-        if (value !== undefined) {
-          fills.set(field.physicalName, `CAST(${value} AS ${this.typeMapper(field)})`);
-        }
-      }
-      this._insertTargetMemo = {
-        table: this.resolveTableName(),
-        identity: this._identity?.column,
-        keyColumns: this._pkCols,
-        fill: (column) => fills.get(column) ?? "NULL",
-      };
-    }
-    return this._insertTargetMemo;
+    return (this._insertTargetMemo ??= {
+      table: this.resolveTableName(),
+      identity: this._identity?.column,
+      keyColumns: this._pkCols,
+      fill: defaultFill(this._table.fieldDescriptors, (field) => this.typeMapper(field)),
+      inserts: new InsertSqlCache(mssqlDialect),
+    });
   }
 
   // ── Updates, replaces, deletes ──────────────────────────────────────────
@@ -488,34 +465,27 @@ export class MssqlAdapter extends BaseDbAdapter {
    */
   private _withoutIdentity(data: Record<string, unknown>): Record<string, unknown> {
     const column = this._identity?.column;
-    if (column === undefined || !(column in data)) return data;
-    const { [column]: _, ...rest } = data;
-    return rest;
+    return column === undefined ? data : without(data, column);
   }
 
-  /** The CTE bound of a bounded write. */
-  private _bound(limit: TDbWriteLimit): TMssqlWriteBound {
-    return {
-      count: writeLimitCount(limit),
-      orderBy: orderByList(mssqlDialect, limit.sort, limit.nulls),
-    };
+  /** The bound of a one-row write: none for an exact primary key, else the first match. */
+  private _oneRow(filter: FilterExpr): TSqlWriteLimit | undefined {
+    return isExactKeyFilter(filter, this._pkCols) ? undefined : FIRST_MATCH;
+  }
+
+  /** Runs an UPDATE / DELETE: the rows it wrote. */
+  private async _write(statement: TSqlFragment): Promise<number> {
+    this._log(statement.sql, statement.params);
+    const { affectedRows } = await this._mapped(() =>
+      this._exec().run(statement.sql, statement.params),
+    );
+    return affectedRows;
   }
 
   /** Runs an UPDATE; matched = modified (the server counts the rows it wrote). */
   private async _update(statement: TSqlFragment): Promise<TDbUpdateResult> {
-    this._log(statement.sql, statement.params);
-    const { affectedRows } = await this._mapped(() =>
-      this._exec().run(statement.sql, statement.params),
-    );
-    return { matchedCount: affectedRows, modifiedCount: affectedRows };
-  }
-
-  private async _delete(statement: TSqlFragment): Promise<TDbDeleteResult> {
-    this._log(statement.sql, statement.params);
-    const { affectedRows } = await this._mapped(() =>
-      this._exec().run(statement.sql, statement.params),
-    );
-    return { deletedCount: affectedRows };
+    const rows = await this._write(statement);
+    return { matchedCount: rows, modifiedCount: rows };
   }
 
   /**
@@ -534,12 +504,10 @@ export class MssqlAdapter extends BaseDbAdapter {
     const where = this._where(filter);
     const set = this._withoutIdentity(data);
     const versionColumn = this._versionColumnFor(opts, expectedVersion);
-    const update = (table: string, on: TSqlFragment) =>
-      buildUpdate(mssqlDialect, table, set, on, undefined, ops, versionColumn, expectedVersion);
     return this._update(
-      isExactKeyFilter(filter, this._pkCols)
-        ? update(this.resolveTableName(), where)
-        : boundedWrite(this._quotedTable(), where, { count: 1 }, update(BOUNDED_TARGET, ALL_ROWS)),
+      boundedWrite(this.resolveTableName(), where, this._oneRow(filter), (table, on) =>
+        buildUpdate(mssqlDialect, table, set, on, undefined, ops, versionColumn, expectedVersion),
+      ),
     );
   }
 
@@ -552,17 +520,11 @@ export class MssqlAdapter extends BaseDbAdapter {
     const where = this._where(filter);
     const set = this._withoutIdentity(data);
     const versionColumn = this._versionColumnFor(opts);
-    const update = (table: string, on: TSqlFragment) =>
-      buildUpdate(mssqlDialect, table, set, on, undefined, ops, versionColumn);
+    const bound = opts?.limit ? writeBound(opts.limit) : undefined;
     return this._update(
-      opts?.limit
-        ? boundedWrite(
-            this._quotedTable(),
-            where,
-            this._bound(opts.limit),
-            update(BOUNDED_TARGET, ALL_ROWS),
-          )
-        : update(this.resolveTableName(), where),
+      boundedWrite(this.resolveTableName(), where, bound, (table, on) =>
+        buildUpdate(mssqlDialect, table, set, on, undefined, ops, versionColumn),
+      ),
     );
   }
 
@@ -600,30 +562,22 @@ export class MssqlAdapter extends BaseDbAdapter {
   /** As {@link updateOne}: a plain DELETE on an exact key, else `… TOP (1) …) DELETE FROM "_w"`. */
   async deleteOne(filter: FilterExpr): Promise<TDbDeleteResult> {
     const where = this._where(filter);
-    return this._delete(
-      isExactKeyFilter(filter, this._pkCols)
-        ? buildDelete(mssqlDialect, this.resolveTableName(), where)
-        : boundedWrite(
-            this._quotedTable(),
-            where,
-            { count: 1 },
-            buildDelete(mssqlDialect, BOUNDED_TARGET, ALL_ROWS),
-          ),
-    );
+    return this._delete(where, this._oneRow(filter));
   }
 
   async deleteMany(filter: FilterExpr, opts?: TDbDeleteManyOptions): Promise<TDbDeleteResult> {
     const where = this._where(filter);
-    return this._delete(
-      opts?.limit
-        ? boundedWrite(
-            this._quotedTable(),
-            where,
-            this._bound(opts.limit),
-            buildDelete(mssqlDialect, BOUNDED_TARGET, ALL_ROWS),
-          )
-        : buildDelete(mssqlDialect, this.resolveTableName(), where),
+    return this._delete(where, opts?.limit ? writeBound(opts.limit) : undefined);
+  }
+
+  private async _delete(
+    where: TSqlFragment,
+    bound: TSqlWriteLimit | undefined,
+  ): Promise<TDbDeleteResult> {
+    const statement = boundedWrite(this.resolveTableName(), where, bound, (table, on) =>
+      buildDelete(mssqlDialect, table, on),
     );
+    return { deletedCount: await this._write(statement) };
   }
 
   // ── Schema ──────────────────────────────────────────────────────────────
