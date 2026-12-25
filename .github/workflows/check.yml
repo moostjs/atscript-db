@@ -1,0 +1,166 @@
+# All checks of the repository. Push a branch `ci/<name>` to test work before its release.
+name: check
+
+on:
+  push:
+    branches: ["ci/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install
+      # Package by package, each after the ones it depends on.
+      - run: pnpm -r --filter './packages/*' exec sh -c 'pnpm run --if-present prepare && pnpm run build'
+      # The other jobs need what the build made: `dist` and the types of the `.as` files.
+      - run: git ls-files --others --ignored --exclude-standard | grep -v node_modules/ | tar -czf /tmp/built.tgz -T -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: built
+          path: /tmp/built.tgz
+          retention-days: 2
+
+  check:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: format
+            run: pnpm exec vp fmt --check
+          # `vp lint` checks the types, too.
+          - name: types and lint
+            run: pnpm run lint
+          - name: docs
+            run: pnpm --filter ./docs build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install
+        with:
+          built: true
+      - run: ${{ matrix.run }}
+
+  # The packages that need no server.
+  test:
+    name: test ${{ matrix.packages }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # SQL Server: only the unit tests, its live specs skip themselves without a server.
+        packages: [db db-memory, moost-db, db-sqlite db-sql-tools db-client db-mssql]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install
+        with:
+          built: true
+      - run: |
+          failed=0
+          for p in ${{ matrix.packages }}; do
+            echo "::group::$p"
+            (cd "packages/$p" && pnpm exec vp test run) || failed=1
+            echo "::endgroup::"
+          done
+          exit $failed
+
+  # Most specs start a MongoDB themselves (mongodb-memory-server, also as a replica set).
+  # Atlas Search needs `mongot`: the `mongodb-atlas-local` image has it.
+  mongodb:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      atlas:
+        image: mongodb/mongodb-atlas-local:8.0
+        ports: ["27017:27017"]
+    env:
+      ATSCRIPT_MONGO_ATLAS_TEST_URL: mongodb://127.0.0.1:27017/?directConnection=true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install
+        with:
+          built: true
+      - run: pnpm exec vp test run --reporter=default --reporter=json --outputFile.json=/tmp/report.json
+        working-directory: packages/db-mongo
+      - run: node .github/scripts/live-specs-ran.mjs /tmp/report.json
+
+  postgres:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgis/postgis:16-3.6
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres -h 127.0.0.1" --health-interval 3s --health-retries 40
+    env:
+      POSTGRES_TEST_URI: postgresql://postgres:test@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      # The package can bring a newer server along, hence the restart.
+      - name: add pgvector
+        run: |
+          docker exec "$ID" sh -c "apt-get update -qq && apt-get install -yqq --no-install-recommends postgresql-16-pgvector"
+          docker restart "$ID"
+          timeout 60 sh -c 'until docker exec "$ID" pg_isready -U postgres -h 127.0.0.1; do sleep 1; done'
+        env:
+          ID: ${{ job.services.postgres.id }}
+      - uses: ./.github/actions/install
+        with:
+          built: true
+      - run: pnpm exec vp test run --reporter=default --reporter=json --outputFile.json=/tmp/report.json
+        working-directory: packages/db-postgres
+      - run: node .github/scripts/live-specs-ran.mjs /tmp/report.json
+
+  mysql:
+    name: ${{ matrix.image }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: mysql:8.4
+            ping: mysqladmin ping -h 127.0.0.1 -uroot -ptest
+          - image: mariadb:11.8
+            ping: healthcheck.sh --connect --innodb_initialized
+    services:
+      mysql:
+        image: ${{ matrix.image }}
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: test
+        ports: ["3306:3306"]
+        options: --health-cmd "${{ matrix.ping }}" --health-interval 3s --health-retries 60
+    env:
+      MYSQL_TEST_URI: mysql://root:test@127.0.0.1:3306/test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install
+        with:
+          built: true
+      - run: pnpm exec vp test run --reporter=default --reporter=json --outputFile.json=/tmp/report.json
+        working-directory: packages/db-mysql
+      # No released server has all the vector functions that this spec needs.
+      - run: node .github/scripts/live-specs-ran.mjs /tmp/report.json vector-score.live.spec.ts
+
+  # SQL Server: the job with a server for the live specs of `packages/db-mssql` goes here
+  # (`ATSCRIPT_MSSQL_TEST_URL`; `live-specs-ran.mjs` proves that they ran).
