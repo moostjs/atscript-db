@@ -140,15 +140,19 @@ describe("[mysql] $limit: 0 of a vector search", () => {
 });
 
 describe("[mysql] isVectorSearchable", () => {
-  it("is true in a process that never synced the table, until the server says otherwise", async () => {
-    const driver = createMockDriver({ get: [["VERSION()", { v: "8.0.36" }]] });
-    const table = new AtscriptDbTable(docs.SsDoc as never, new MysqlAdapter(driver)) as any;
-    void table.fieldDescriptors;
-    expect(table.isVectorSearchable()).toBe(true);
-    await expect(table.vectorSearch(VEC, {})).rejects.toMatchObject({
-      code: "NOT_SUPPORTED",
-      errors: [{ path: "$vector", message: "Vector search requires MySQL 9.0+" }],
-    });
-    expect(table.isVectorSearchable()).toBe(false);
-  });
+  // MariaDB counts its versions past 9 and has other vector functions
+  it.each(["8.0.36", "11.8.2-MariaDB-log"])(
+    "is true in a process that never synced the table, until the server (%s) says otherwise",
+    async (v) => {
+      const driver = createMockDriver({ get: [["VERSION()", { v }]] });
+      const table = new AtscriptDbTable(docs.SsDoc as never, new MysqlAdapter(driver)) as any;
+      void table.fieldDescriptors;
+      expect(table.isVectorSearchable()).toBe(true);
+      await expect(table.vectorSearch(VEC, {})).rejects.toMatchObject({
+        code: "NOT_SUPPORTED",
+        errors: [{ path: "$vector", message: "Vector search requires MySQL 9.0+" }],
+      });
+      expect(table.isVectorSearchable()).toBe(false);
+    },
+  );
 });

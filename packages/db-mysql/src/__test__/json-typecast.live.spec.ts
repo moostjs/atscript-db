@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vite-plus/test";
 import { Mysql2Driver } from "../mysql2-driver";
 import {
   mysqlReachable,
+  mysqlIsMariaDb,
   mysqlFields,
   recreateMysqlDatabase,
   dropMysqlDatabase,
@@ -18,15 +19,19 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 // by default; measured on MySQL 8.4 for every view below, the plain one
 // included): the old `string("utf8")` read then asked for the encoding the
 // column already reports, and mysql2 warned once per JSON cell per row.
-// Assumes MySQL 8+: MariaDB stores JSON as LONGTEXT (no JSON column type), so
-// the column-type expectations below do not hold there.
+// MariaDB stores JSON as LONGTEXT (no JSON column type): it reads as it was
+// written, and the column-type case does not run there.
 // The parser-level counterpart (no server) is in mysql2-driver-strict.spec.ts.
 
 const DB = "json_typecast";
 const reachable = await mysqlReachable();
+const mariaDb = reachable && (await mysqlIsMariaDb());
 
-/** The stored document as MySQL prints JSON (`": "` / `", "` separators), its non-ASCII text as is. */
-const DOC = '{"name": "Zoë – 東京"}';
+const WRITTEN = '{"name":"Zoë – 東京"}';
+/** The document as a server prints JSON (`": "` / `", "` separators), its non-ASCII text as is. */
+const PRINTED = '{"name": "Zoë – 東京"}';
+/** The stored document. */
+const DOC = mariaDb ? WRITTEN : PRINTED;
 
 interface TViewCase {
   name: string;
@@ -45,7 +50,7 @@ const VIEWS: TViewCase[] = [
   },
   { name: "jt_if", expr: "IF(`id` > 0, `payload`, NULL)", rows: [DOC, null] },
   { name: "jt_coalesce", expr: "COALESCE(`payload`, JSON_ARRAY())", rows: [DOC, "[]"] },
-  { name: "jt_extract", expr: "JSON_EXTRACT(`payload`, '$')", rows: [DOC, null] },
+  { name: "jt_extract", expr: "JSON_EXTRACT(`payload`, '$')", rows: [PRINTED, null] },
   {
     name: "jt_object",
     expr: "JSON_OBJECT('doc', `payload`)",
@@ -74,7 +79,7 @@ describe.skipIf(!reachable)("[mysql live] JSON typeCast without mysql2's BINARY 
     await driver.exec("CREATE TABLE `jt_items` (`id` INT PRIMARY KEY, `payload` JSON NULL)");
     await driver.run("INSERT INTO `jt_items` (`id`, `payload`) VALUES (?, ?), (?, ?)", [
       1,
-      '{"name":"Zoë – 東京"}',
+      WRITTEN,
       2,
       null,
     ]);
@@ -98,27 +103,30 @@ describe.skipIf(!reachable)("[mysql live] JSON typeCast without mysql2's BINARY 
     expect(await readDocs(name)).toEqual({ docs: rows, warned: false });
   });
 
-  it("every candidate is a JSON column, and at least one reports a non-binary charset — the case that warned", async () => {
-    const reported: Array<{ view: string; columnType: number; characterSet: number }> = [];
-    for (const view of VIEWS) {
-      const [field] = await mysqlFields(
-        DB,
-        `SELECT \`doc\` FROM \`${view.name}\` WHERE \`id\` = 1`,
-      );
-      const { columnType, characterSet } = field as unknown as {
-        columnType: number;
-        characterSet: number;
-      };
-      reported.push({ view: view.name, columnType, characterSet });
-    }
+  it.skipIf(mariaDb)(
+    "every candidate is a JSON column, and at least one reports a non-binary charset — the case that warned",
+    async () => {
+      const reported: Array<{ view: string; columnType: number; characterSet: number }> = [];
+      for (const view of VIEWS) {
+        const [field] = await mysqlFields(
+          DB,
+          `SELECT \`doc\` FROM \`${view.name}\` WHERE \`id\` = 1`,
+        );
+        const { columnType, characterSet } = field as unknown as {
+          columnType: number;
+          characterSet: number;
+        };
+        reported.push({ view: view.name, columnType, characterSet });
+      }
 
-    // 245 = MYSQL_TYPE_JSON: the typeCast's JSON branch reads every candidate
-    expect(reported.map((r) => [r.view, r.columnType])).toEqual(VIEWS.map((v) => [v.name, 245]));
-    // mysql2 warned when the encoding asked for ("utf8") equals the reported
-    // one; a server that reports binary (63) for every candidate never warned
-    expect(
-      reported.filter((r) => r.characterSet !== 63).map((r) => r.view),
-      "no JSON column reports a non-binary charset: the spec no longer covers the case that warned",
-    ).not.toEqual([]);
-  });
+      // 245 = MYSQL_TYPE_JSON: the typeCast's JSON branch reads every candidate
+      expect(reported.map((r) => [r.view, r.columnType])).toEqual(VIEWS.map((v) => [v.name, 245]));
+      // mysql2 warned when the encoding asked for ("utf8") equals the reported
+      // one; a server that reports binary (63) for every candidate never warned
+      expect(
+        reported.filter((r) => r.characterSet !== 63).map((r) => r.view),
+        "no JSON column reports a non-binary charset: the spec no longer covers the case that warned",
+      ).not.toEqual([]);
+    },
+  );
 });

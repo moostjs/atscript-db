@@ -5,7 +5,12 @@ import { SchemaSync } from "@atscript/db/sync";
 import { MysqlAdapter } from "../mysql-adapter";
 import { Mysql2Driver } from "../mysql2-driver";
 import { prepareFixtures } from "./test-utils";
-import { mysqlReachable, recreateMysqlDatabase, dropMysqlDatabase } from "./live-server";
+import {
+  mysqlReachable,
+  mysqlIsMariaDb,
+  recreateMysqlDatabase,
+  dropMysqlDatabase,
+} from "./live-server";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 60_000 });
 
@@ -20,6 +25,7 @@ const DB = "uuid_keys";
 const DB_LONG = "uuid_keys_long";
 
 const reachable = await mysqlReachable();
+const mariaDb = reachable && (await mysqlIsMariaDb());
 
 let fx: Record<string, any>;
 
@@ -84,10 +90,12 @@ async function foreignKeys(driver: Mysql2Driver): Promise<string[]> {
       WHERE k.TABLE_SCHEMA = DATABASE()
       GROUP BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.REFERENCED_TABLE_NAME, r.DELETE_RULE, r.UPDATE_RULE`,
   );
+  // One rule for InnoDB. MariaDB reports a constraint without a rule as either of them
+  const rule = (r: string) => (mariaDb && r === "RESTRICT" ? "NO ACTION" : r);
   return rows
     .map(
       (r) =>
-        `${r.CONSTRAINT_NAME}: ${r.TABLE_NAME}(${r.COLS}) → ${r.REFERENCED_TABLE_NAME}(${r.REFS}) ON DELETE ${r.DELETE_RULE} ON UPDATE ${r.UPDATE_RULE}`,
+        `${r.CONSTRAINT_NAME}: ${r.TABLE_NAME}(${r.COLS}) → ${r.REFERENCED_TABLE_NAME}(${r.REFS}) ON DELETE ${rule(r.DELETE_RULE)} ON UPDATE ${rule(r.UPDATE_RULE)}`,
     )
     .toSorted();
 }

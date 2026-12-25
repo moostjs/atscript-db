@@ -5,7 +5,13 @@ import { syncSchema } from "@atscript/db/sync";
 import { MysqlAdapter } from "../mysql-adapter";
 import { Mysql2Driver } from "../mysql2-driver";
 import { prepareFixtures } from "./test-utils";
-import { mysqlReachable, recreateMysqlDatabase, dropMysqlDatabase } from "./live-server";
+import {
+  mysqlColumnType,
+  mysqlReachable,
+  mysqlIsMariaDb,
+  recreateMysqlDatabase,
+  dropMysqlDatabase,
+} from "./live-server";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 
@@ -22,6 +28,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 const DB = "r16_union_my";
 
 const reachable = await mysqlReachable();
+const mariaDb = reachable && (await mysqlIsMariaDb());
 
 let fx: Record<string, any>;
 let driver: Mysql2Driver;
@@ -38,7 +45,9 @@ async function columns(table: string): Promise<string[]> {
      WHERE TABLE_NAME = ? AND TABLE_SCHEMA = DATABASE() ORDER BY ORDINAL_POSITION`,
     [table],
   );
-  return rows.map((r) => `${r.name} ${r.type}${r.nullable === "NO" ? " NOT NULL" : ""}`);
+  return rows.map(
+    (r) => `${r.name} ${mysqlColumnType(r.type, mariaDb)}${r.nullable === "NO" ? " NOT NULL" : ""}`,
+  );
 }
 
 describe.skipIf(!reachable)("[mysql live] union columns", () => {

@@ -37,7 +37,7 @@ it.skipIf(!reachable)(
       expect(await driver.all("SELECT id FROM ra_items")).toEqual([{ id: 1 }]);
 
       await driver.exec("DROP TRIGGER own_delete");
-      await driver.exec("ALTER TABLE ra_items DROP CHECK own_positive");
+      await driver.exec("ALTER TABLE ra_items DROP CONSTRAINT own_positive");
       const { status, entries } = await sync("RaItemsGrown");
       expect([status, entries[0]!.errors, entries[0]!.recreated]).toEqual(["synced", [], true]);
     } finally {

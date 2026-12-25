@@ -3,13 +3,19 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { Mysql2Driver } from "../mysql2-driver";
 import { MysqlAdapter } from "../mysql-adapter";
-import { dropMysqlDatabase, mysqlReachable, recreateMysqlDatabase } from "./live-server";
+import {
+  dropMysqlDatabase,
+  mysqlIsMariaDb,
+  mysqlReachable,
+  recreateMysqlDatabase,
+} from "./live-server";
 import { caught, prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const DB = "rule_violation";
 const reachable = await mysqlReachable();
+const mariaDb = reachable && (await mysqlIsMariaDb());
 
 let driver: Mysql2Driver;
 let t: any;
@@ -42,10 +48,12 @@ afterAll(async () => {
 describe.skipIf(!reachable)("[mysql live] RULE_VIOLATION", () => {
   it("a CHECK: the server's text and the name", async () => {
     const error = await caught(t.insertOne({ id: 2, name: "much too long" }));
-    const message = "Check constraint 'short_name' is violated.";
+    const message = mariaDb
+      ? `CONSTRAINT \`short_name\` failed for \`${DB}\`.\`ce_households\``
+      : "Check constraint 'short_name' is violated.";
     expect(error).toMatchObject({ code: "RULE_VIOLATION", message });
     expect(error.errors).toEqual([{ path: "", message, params: { constraint: "short_name" } }]);
-    expect(error.cause).toMatchObject({ errno: 3819 });
+    expect(error.cause).toMatchObject({ errno: mariaDb ? 4025 : 3819 });
   });
 
   it("a trigger's SIGNAL, with an error number of its own too: its text", async () => {
