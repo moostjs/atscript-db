@@ -95,7 +95,7 @@ async function boot() {
   app.adapter(http);
   app.registerControllers(Acts);
   await app.init();
-  await http.listen(0);
+  await http.listen(0, "127.0.0.1"); // a port taken there by another program is given out for "all addresses"
   const server = http.getHttpApp().getServer() as { address(): { port: number } };
   const base = `http://127.0.0.1:${server.address().port}/${prefix}`;
   stop = async () => {
