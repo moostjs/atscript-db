@@ -29,7 +29,6 @@ import {
   numericToNumber,
 } from "@atscript/db";
 import type {
-  ComparisonOp,
   AtscriptDbView,
   DbErrorCode,
   TDbObjectKind,
@@ -38,6 +37,7 @@ import type {
   TReferencingForeignKey,
 } from "@atscript/db";
 import type { TFieldOps } from "@atscript/db";
+import type { ComparisonOp } from "@uniqu/core";
 import type {
   TDbDeleteResult,
   TDbIndex,
