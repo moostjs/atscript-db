@@ -132,15 +132,20 @@ describe("lift and restore", () => {
     );
   });
 
-  it("a rename lift takes the computed columns only, and puts back only the model's", async () => {
+  // WHY: `sp_rename` refuses a column that a filtered index's filter names (4922), and a unique
+  // index over an optional field is filtered: renaming it failed at every run.
+  it("a rename lift takes the managed indexes and the computed columns, and puts back only the model's", async () => {
     const { driver, ctx } = context(100);
     const lifted = await liftDependants(ctx, ["code"], "rename");
     expect(ddlOf(driver.calls)).toEqual([
       `DROP INDEX "atscript__plain__calc" ON "ss_parents"`,
+      `DROP INDEX "atscript__unique__ss_code_uq" ON "ss_parents"`,
       `ALTER TABLE "ss_parents" DROP COLUMN "calc"`,
     ]);
     driver.calls.length = 0;
     await restoreDependants(ctx, lifted);
-    expect(ddlOf(driver.calls)).toEqual([]);
+    expect(ddlOf(driver.calls)).toEqual([
+      `CREATE UNIQUE INDEX "atscript__unique__ss_code_uq" ON "ss_parents" ("code")`,
+    ]);
   });
 });

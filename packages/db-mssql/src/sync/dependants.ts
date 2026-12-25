@@ -24,8 +24,13 @@ import { addSql, alterColumnSql, dropColumnsSql, dropConstraintSql } from "./col
 import { boundTable, modelField, run } from "./context";
 import type { TMssqlSyncContext } from "./context";
 import { derivedColumnSql } from "./derived";
+import { fitKeyLengths } from "./key-length";
 
-/** What a lift drops: `alter` — everything of the adapter's; `rename` — the computed columns reading them. */
+/**
+ * What a lift drops: `alter` — everything of the adapter's; `rename` — the
+ * computed columns reading them and the managed indexes over them (a
+ * filtered index's filter names its column, and `sp_rename` refuses it).
+ */
 export type TLiftScope = "alter" | "rename";
 
 /** An inbound foreign key a lift dropped, and whether it fits the altered columns again. */
@@ -51,8 +56,6 @@ export interface TLifted {
   defaults: TColumnDependants["defaults"];
   /** The primary key, dropped to be added back. */
   pk?: TLivePrimaryKey;
-  /** The primary key, dropped to stay so: a key change follows (`rebuildPrimaryKey` adds the new one). */
-  keptPk?: TLivePrimaryKey;
   /** The managed (`atscript__…`) indexes dropped. */
   indexes: string[];
   computed: TColumnDependants["computed"];
@@ -75,13 +78,13 @@ const nothing = (columns: readonly string[], scope: TLiftScope): TLifted => ({
  * transaction), in this order: inbound foreign keys, own foreign keys,
  * the indexes on the computed columns reading them and those columns, the
  * other managed indexes, the primary key, the defaults. Scope `rename` drops
- * only the computed columns and their indexes.
+ * only the managed indexes over them, and the computed columns reading them
+ * with their indexes.
  */
 export async function liftDependants(
   ctx: TMssqlSyncContext,
   columns: readonly string[],
   scope: TLiftScope,
-  opts?: { keepPkDropped?: boolean },
 ): Promise<TLifted> {
   const table = boundTable(ctx);
   const lifted = nothing(columns, scope);
@@ -93,20 +96,18 @@ export async function liftDependants(
     computedCols.length > 0 ? await readManagedIndexesOver(ctx.exec(), q, computedCols) : [];
   lifted.computed = deps.computed;
 
+  const managed = deps.indexes.filter((i) => !i.pk && i.name.startsWith("atscript__"));
+  lifted.indexes = [...new Set([...computedIndexes, ...managed.map((i) => i.name)])];
   if (scope === "rename") {
-    lifted.indexes = computedIndexes;
-    for (const name of computedIndexes) await run(ctx, dropIndexSql(q, name));
+    for (const name of lifted.indexes) await run(ctx, dropIndexSql(q, name));
     if (computedCols.length > 0) await run(ctx, dropColumnsSql(q, computedCols));
     return lifted;
   }
 
-  const managed = deps.indexes.filter((i) => !i.pk && i.name.startsWith("atscript__"));
   // the primary key's index: named as the constraint, its columns in key order
   const pkIndex = deps.indexes.find((i) => i.pk);
   const pk = pkIndex && { name: pkIndex.name, columns: pkIndex.columns };
-  if (opts?.keepPkDropped) lifted.keptPk = pk;
-  else lifted.pk = pk;
-  lifted.indexes = [...new Set([...computedIndexes, ...managed.map((i) => i.name)])];
+  lifted.pk = pk;
   lifted.defaults = deps.defaults;
   lifted.ownForeignKeys = deps.ownForeignKeys;
 
@@ -206,25 +207,18 @@ async function heldOnlyBy(
 /** A referential action as `sys.foreign_keys` describes it (`NO_ACTION`) in DDL (`NO ACTION`). */
 const action = (desc: string): string => desc.replace(/_/g, " ");
 
-/** A foreign key over the primary key `pk` (which stays dropped). */
-const onKey = (fk: TLiveForeignKey, pk: TLivePrimaryKey | undefined): boolean =>
-  pk !== undefined && fkKey(fk.refColumns) === fkKey(pk.columns);
-
 /**
  * Re-adds the foreign keys {@link liftInbound} dropped, as they were, when
  * they fit — their referencing columns given the new collation first where
  * they follow; the others are left dropped with a warning (the referencing
- * table's own sync re-adds them once its column follows). One over `keptPk`
- * (which stays dropped) stays dropped too.
+ * table's own sync re-adds them once its column follows).
  */
 export async function restoreInbound(
   ctx: TMssqlSyncContext,
   inbound: readonly TLiftedInbound[],
-  keptPk?: TLivePrimaryKey,
 ): Promise<void> {
   const table = boundTable(ctx);
   for (const { fk, fits, follow } of inbound) {
-    if (onKey(fk, keptPk)) continue;
     const sql = addSql(
       ctx.qualify(fk.table, fk.schema),
       `CONSTRAINT ${qi(fk.name)} FOREIGN KEY (${fk.columns.map((c) => qi(c)).join(", ")}) ` +
@@ -246,13 +240,13 @@ export async function restoreInbound(
  * Re-creates what {@link liftDependants} dropped — from the model where the
  * model has it, else from the live definition — in this order: the defaults
  * as they were (not those of `replacedDefaults`: the caller sets the
- * model's), the primary key (unless kept dropped), the computed columns,
- * the managed indexes the model still declares, the own foreign keys the
- * model still declares, and the inbound foreign keys that fit (the others
- * are left dropped with a warning: the referencing table's own sync re-adds
- * them once its column follows). After a `rename` lift: the model's derived
- * columns and their indexes only (a computed column the model does not have
- * read the old name).
+ * model's), the primary key, the computed columns, the managed indexes the
+ * model still declares (a rule-3 member narrowed first, `fitKeyLengths`),
+ * the own foreign keys the model still declares, and the inbound foreign
+ * keys that fit (the others are left dropped with a warning: the
+ * referencing table's own sync re-adds them once its column follows).
+ * After a `rename` lift: the model's derived columns and the indexes only
+ * (a computed column the model does not have read the old name).
  */
 export async function restoreDependants(
   ctx: TMssqlSyncContext,
@@ -284,6 +278,7 @@ export async function restoreDependants(
   for (const name of lifted.indexes) {
     const index = table.readable.indexes.get(name);
     if (index && (index.type === "plain" || index.type === "unique")) {
+      await fitKeyLengths(ctx, index);
       await run(ctx, createIndexSql(q, index, name, table.unfiltered));
     }
   }
@@ -294,10 +289,9 @@ export async function restoreDependants(
   );
   for (const live of lifted.ownForeignKeys) {
     const fk = desired.get(fkKey(live.columns));
-    if (!fk || (live.refId === live.parentId && onKey(live, lifted.keptPk))) continue;
-    await run(ctx, addSql(q, foreignKeyDefinition(table.name, fk)));
+    if (fk) await run(ctx, addSql(q, foreignKeyDefinition(table.name, fk)));
   }
 
   // 6. inbound foreign keys that fit
-  await restoreInbound(ctx, lifted.inboundForeignKeys, lifted.keptPk);
+  await restoreInbound(ctx, lifted.inboundForeignKeys);
 }

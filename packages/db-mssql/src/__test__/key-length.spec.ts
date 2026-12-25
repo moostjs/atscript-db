@@ -140,6 +140,32 @@ describe("index sync and the key length", () => {
     ]);
   });
 
+  // WHY: the template throws when an index fails, and the widening after it never ran: a column
+  // whose last index went stayed NVARCHAR(255) while another index kept failing.
+  it("widens also when another index fails", async () => {
+    const cat = catalog(
+      { email: 255, nick: -1 },
+      {
+        '"kl_users"': [
+          { name: "PK_kl_users", columns: ["id"], pk: true },
+          { name: "atscript__unique__kl_email", columns: ["email"] },
+        ],
+      },
+    );
+    const { driver, table } = bindTable(fx.KlUser, {
+      answer: catalogAnswer(cat),
+      execError: (sql) => {
+        if (!sql.startsWith("DROP INDEX")) return undefined;
+        cat.indexes!['"kl_users"']!.pop();
+        return new Error("boom");
+      },
+    });
+    await expect(table.syncIndexes()).rejects.toThrow("boom");
+    expect(ddlOf(driver.calls).at(-1)).toBe(
+      `ALTER TABLE "kl_users" ALTER COLUMN "email" NVARCHAR(MAX) NOT NULL`,
+    );
+  });
+
   it("plans no widening", async () => {
     const { driver, table } = bindTable(fx.KlUser, {
       answer: catalogAnswer(catalog({ email: 255, nick: 255 })),

@@ -60,6 +60,23 @@ describe("canonicalTypeText", () => {
     ["double precision", "FLOAT"],
     ["money", "MONEY"],
     [" varchar(max) ", "VARCHAR(MAX)"],
+    // the size the server gives a type written without one
+    ["DATETIME2", "DATETIME2(7)"],
+    ["datetimeoffset", "DATETIMEOFFSET(7)"],
+    ["TIME", "TIME(7)"],
+    ["DECIMAL", "DECIMAL(18,0)"],
+    ["numeric", "NUMERIC(18,0)"],
+    ["dec", "DECIMAL(18,0)"],
+    ["DECIMAL(5)", "DECIMAL(5,0)"],
+    ["FLOAT", "FLOAT"],
+    ["VARCHAR", "VARCHAR(1)"],
+    ["NVARCHAR", "NVARCHAR(1)"],
+    ["CHAR", "CHAR(1)"],
+    ["NCHAR", "NCHAR(1)"],
+    ["BINARY", "BINARY(1)"],
+    ["VARBINARY", "VARBINARY(1)"],
+    ["DATETIME2(3)", "DATETIME2(3)"],
+    ["DATE", "DATE"],
   ])("%s → %s", (input, expected) => {
     expect(canonicalTypeText(input)).toBe(expected);
   });

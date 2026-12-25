@@ -216,27 +216,43 @@ export const TABLE_EXISTS_SQL = `SELECT CASE WHEN OBJECT_ID(?, N'U') IS NULL THE
 // ── indexes ─────────────────────────────────────────────────────────────────
 
 /**
+ * `i.name` (of `sys.indexes i`) is a managed index's: it begins with
+ * `atscript__` in this case — a hand-made `ATSCRIPT__x` is not, whatever the
+ * database's collation.
+ */
+export const MANAGED_INDEX = `i.name LIKE N'atscript\\_\\_%' COLLATE Latin1_General_100_BIN2 ESCAPE '\\'`;
+
+/**
  * The managed (`atscript__…`) indexes of the table named by the param: one
- * row per key column in key order (`name`, `col`, `filter` — the filter of
- * a filtered index, as the server prints it).
+ * row per key column in key order (`name`, `col`, `desc` — a descending
+ * key, `filter` — the filter of a filtered index, as the server prints it).
  */
 export const LIST_INDEXES_SQL =
-  `SELECT i.name AS "name", c.name AS "col", i.filter_definition AS "filter" ` +
+  `SELECT i.name AS "name", c.name AS "col", ic.is_descending_key AS "desc", i.filter_definition AS "filter" ` +
   `FROM sys.indexes i ` +
   `JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0 ` +
   `JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id ` +
-  `WHERE i.object_id = OBJECT_ID(?) AND i.is_primary_key = 0 AND i.name LIKE N'atscript\\_\\_%' ESCAPE '\\' ` +
+  `WHERE i.object_id = OBJECT_ID(?) AND i.is_primary_key = 0 AND ${MANAGED_INDEX} ` +
   `ORDER BY i.name, ic.key_ordinal`;
 
-/** {@link LIST_INDEXES_SQL}'s rows as indexes: name, key columns, filter (`""` for none). */
+/** A key part as the index diff compares it: the column, `"c DESC"` for a descending one. */
+export const indexPart = (column: string, desc: boolean): string =>
+  desc ? `${column} DESC` : column;
+
+/** {@link LIST_INDEXES_SQL}'s rows as indexes: name, key parts ({@link indexPart}), filter (`""` for none). */
 export function groupIndexRows(
-  rows: ReadonlyArray<{ name: string; col: string; filter: string | null }>,
+  rows: ReadonlyArray<{
+    name: string;
+    col: string;
+    desc?: boolean | number;
+    filter: string | null;
+  }>,
 ): Array<{ name: string; columns: string[]; definition: string }> {
   const byName = new Map<string, { name: string; columns: string[]; definition: string }>();
   for (const row of rows) {
     let index = byName.get(row.name);
     if (!index) byName.set(row.name, (index = { name: row.name, columns: [], definition: "" }));
-    index.columns.push(row.col);
+    index.columns.push(indexPart(row.col, Boolean(row.desc)));
     index.definition = row.filter ?? "";
   }
   return [...byName.values()];

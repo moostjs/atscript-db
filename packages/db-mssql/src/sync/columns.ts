@@ -17,6 +17,7 @@ import {
 } from "../ddl";
 import { mssqlCollateClause } from "../type-mapper";
 import { readColumns, readColumnsByName, readForeignKeys, readManagedIndexesOver } from "./catalog";
+import type { TLiveColumn } from "./catalog";
 import {
   addColumnSql,
   addDefaultSql,
@@ -25,14 +26,15 @@ import {
   backfillSql,
   dropColumnsSql,
   dropConstraintSql,
-  isLossyConversion,
   rebuildColumnSql,
   renameColumnSql,
 } from "./column-ddl";
 import { boundTable, run } from "./context";
 import type { TMssqlSyncContext, TMssqlSyncTable } from "./context";
+import { conversionGuardSql, isLossyConversion } from "./conversion";
 import { derivedColumnSql } from "./derived";
 import { liftDependants, restoreDependants } from "./dependants";
+import type { TLifted } from "./dependants";
 import { isRule3Text, reportedType } from "./key-length";
 import { modelDefault } from "./live-type";
 import { renameConstraints } from "./objects";
@@ -70,23 +72,102 @@ export async function existingColumns(
   });
 }
 
+/** A column `syncColumns` alters: the model's type, collation and nullability against the live column. */
+interface TAlter {
+  field: TDbFieldMeta;
+  col: TLiveColumn;
+  type: string;
+  collate: string;
+  /** Its type or collation changes. */
+  retype: boolean;
+  /** Rebuilt through a scratch column (`rebuildColumnSql`). */
+  rebuild: boolean;
+  nullable: boolean;
+}
+
+/**
+ * The columns `syncColumns` alters: those whose type, nullability or
+ * collation changes, an IDENTITY removed (rebuilt), and a rule-3 text column
+ * whose key length follows its default. A column leaving the primary key is
+ * left to `rebuildPrimaryKey`, which re-declares it once the key moved (a
+ * skipped rebuild then changes nothing). Nullability is the model's only
+ * where the diff changes it.
+ */
+function plannedAlters(
+  table: TMssqlSyncTable,
+  diff: TColumnDiff,
+  live: ReadonlyMap<string, TLiveColumn>,
+): Map<string, TAlter> {
+  const leaving = new Set(
+    diff.primaryKeyChanged?.from.filter((c) => !diff.primaryKeyChanged!.to.includes(c)),
+  );
+  const nullability = new Map(
+    diff.nullableChanged.map(({ field }) => [field.physicalName, isNullableField(field)]),
+  );
+  const collated = new Set((diff.collationChanged ?? []).map(({ field }) => field.physicalName));
+  const fields = new Map<string, TDbFieldMeta>();
+  const rebuilt = new Set<string>();
+  for (const { field } of [
+    ...diff.typeChanged,
+    ...diff.nullableChanged,
+    ...(diff.collationChanged ?? []),
+  ]) {
+    fields.set(field.physicalName, field);
+  }
+  for (const { field, oldDefault } of diff.defaultChanged) {
+    const col = live.get(field.physicalName);
+    if (oldDefault === "fn:increment" && !isIncrement(field)) {
+      fields.set(field.physicalName, field);
+      rebuilt.add(field.physicalName);
+    } else if (
+      col &&
+      isRule3Text(field) &&
+      isColumnTypeChanged(col.type, table.typeMapper(field))
+    ) {
+      // a rule-3 text column keyed by its default (or no longer)
+      fields.set(field.physicalName, field);
+    }
+  }
+  const alters = new Map<string, TAlter>();
+  for (const [name, field] of fields) {
+    const col = live.get(name);
+    if (!col || leaving.has(name)) continue;
+    const type = table.typeMapper(field);
+    const rebuild = rebuilt.has(name) || isLossyConversion(col.type, type);
+    alters.set(name, {
+      field,
+      col,
+      type,
+      collate: mssqlCollateClause(field, type, col.collation),
+      retype: rebuild || collated.has(name) || isColumnTypeChanged(col.type, type),
+      rebuild,
+      nullable: nullability.get(name) ?? col.nullable,
+    });
+  }
+  return alters;
+}
+
 /**
  * Applies a column diff in one transaction:
- * 1. renames (and the `DF_` / `FK_` names that follow them);
+ * 1. renames (and the `DF_` / `FK_` names that follow them), the computed
+ *    columns and managed indexes over them lifted till step 9;
  * 2. adds: the regular columns, then the derived ones in one statement;
- * 3. backfills of the columns becoming required;
- * 4. lifts the dependants of the columns whose type, collation,
- *    nullability or key length changes ({@link liftDependants});
- * 5. `ALTER COLUMN`, or the scratch-column rebuild of a float turning into
- *    text or of an IDENTITY removed;
- * 6. default changes;
- * 7. restores the lifted dependants (their defaults as they were, but those
- *    of step 6).
+ * 3. refuses a type change that would alter a stored value
+ *    (`conversionGuardSql`);
+ * 4. lifts the dependants of the columns whose type, collation, nullability
+ *    or key length changes ({@link liftDependants});
+ * 5. the type and collation (`ALTER COLUMN`, or the scratch-column rebuild
+ *    of a float turning into text or of an IDENTITY removed), a column
+ *    keeping its live nullability — so a backfill writes the new type;
+ * 6. backfills of the columns becoming required;
+ * 7. the nullability;
+ * 8. default changes;
+ * 9. restores the lifted dependants (their defaults as they were, but those
+ *    of step 8).
  *
  * The nullability and defaults change only as the diff says (safe mode
- * hands none over). A primary-key column keeps its live nullability here:
- * `rebuildPrimaryKey` owns the key, and with a key change pending the lifted
- * key stays dropped.
+ * hands none over); a primary-key column keeps its live nullability:
+ * `rebuildPrimaryKey` owns the key.
  */
 export async function syncColumns(
   ctx: TMssqlSyncContext,
@@ -96,11 +177,11 @@ export async function syncColumns(
   const q = table.quoted;
   return ctx.transaction(async () => {
     // 1. renames
-    const readds = await renameColumns(ctx, table, diff.renamed);
+    const renames = await renameColumns(ctx, table, diff.renamed);
 
     // 2. adds
     const derivedAdds: string[] = [];
-    for (const field of [...diff.added, ...readds]) {
+    for (const field of [...diff.added, ...renames.readds]) {
       if (field.derived) {
         derivedAdds.push(derivedColumnSql(field, table.typeMapper(field)));
       } else {
@@ -109,67 +190,45 @@ export async function syncColumns(
     }
     if (derivedAdds.length > 0) await run(ctx, addSql(q, ...derivedAdds));
 
-    // 3. backfills
+    // 3. conversions that would alter a value
+    const live = await readColumnsByName(ctx.exec(), q);
+    const alters = plannedAlters(table, diff, live);
+    for (const { col, type } of alters.values()) {
+      const guard = conversionGuardSql(q, col.name, col.type, type);
+      if (guard) await run(ctx, guard);
+    }
+
+    // 4. lift
+    const lifted = await liftDependants(ctx, [...alters.keys()], "alter");
+
+    // 5. type and collation
+    const nullableNow = new Map<string, boolean>();
+    for (const [name, a] of alters) {
+      if (!a.retype) {
+        nullableNow.set(name, a.col.nullable);
+        continue;
+      }
+      const nullable = a.rebuild || a.col.nullable || a.nullable;
+      const statements = a.rebuild
+        ? rebuildColumnSql(q, a.col, a.type, a.collate, true)
+        : [alterColumnSql(q, name, a.type, a.collate, nullable)];
+      for (const sql of statements) await run(ctx, sql);
+      nullableNow.set(name, nullable);
+    }
+
+    // 6. backfills
     for (const { field } of diff.nullableChanged) {
       if (!field.optional) await run(ctx, backfillSql(q, field));
     }
 
-    // 4. lift
-    const live = await readColumnsByName(ctx.exec(), q);
-    const keyColumns = new Set([
-      ...(diff.primaryKeyChanged?.from ?? []),
-      ...(diff.primaryKeyChanged?.to ?? []),
-    ]);
-    const altered = new Map<string, TDbFieldMeta>();
-    for (const { field } of [
-      ...diff.typeChanged,
-      ...diff.nullableChanged,
-      ...(diff.collationChanged ?? []),
-    ]) {
-      altered.set(field.physicalName, field);
-    }
-    const nullability = new Map(
-      diff.nullableChanged.map(({ field }) => [field.physicalName, isNullableField(field)]),
-    );
-    const rebuilt = new Set<string>();
-    for (const { field, oldDefault } of diff.defaultChanged) {
-      const col = live.get(field.physicalName);
-      if (oldDefault === "fn:increment" && !isIncrement(field)) {
-        altered.set(field.physicalName, field);
-        rebuilt.add(field.physicalName);
-      } else if (
-        col &&
-        isRule3Text(field) &&
-        isColumnTypeChanged(col.type, table.typeMapper(field))
-      ) {
-        // a rule-3 text column keyed by its default (or no longer)
-        altered.set(field.physicalName, field);
+    // 7. nullability
+    for (const [name, a] of alters) {
+      if (nullableNow.get(name) !== a.nullable) {
+        await run(ctx, alterColumnSql(q, name, a.type, a.collate, a.nullable));
       }
     }
-    for (const [name, field] of altered) {
-      const col = live.get(name);
-      if (col && isLossyConversion(col.type, table.typeMapper(field))) rebuilt.add(name);
-    }
-    const lifted = await liftDependants(ctx, [...altered.keys()], "alter", {
-      keepPkDropped: diff.primaryKeyChanged !== undefined,
-    });
 
-    // 5. alter
-    for (const [name, field] of altered) {
-      const col = live.get(name);
-      if (!col) continue;
-      const type = table.typeMapper(field);
-      const collate = mssqlCollateClause(field, type, col.collation);
-      const nullable = keyColumns.has(name)
-        ? col.nullable
-        : (nullability.get(name) ?? col.nullable);
-      const statements = rebuilt.has(name)
-        ? rebuildColumnSql(q, col, type, collate, nullable)
-        : [alterColumnSql(q, name, type, collate, nullable)];
-      for (const sql of statements) await run(ctx, sql);
-    }
-
-    // 6. default changes
+    // 8. default changes
     const replaced = new Set(diff.defaultChanged.map(({ field }) => field.physicalName));
     for (const { field } of diff.defaultChanged) {
       const name = field.physicalName;
@@ -183,8 +242,9 @@ export async function syncColumns(
       }
     }
 
-    // 7. restore
+    // 9. restore (the renames' last: their indexes as the model has them now)
     await restoreDependants(ctx, lifted, replaced);
+    if (renames.lifted) await restoreDependants(ctx, renames.lifted);
     return {
       added: diff.added.map((f) => f.physicalName),
       renamed: diff.renamed.map((r) => r.field.physicalName),
@@ -196,15 +256,18 @@ export async function syncColumns(
  * The renames, then the `DF_` / `FK_` constraints named after an old column
  * renamed along (a name that is not the adapter's, or whose target is taken,
  * stays). A derived column cannot be renamed (4928): it is dropped, and
- * returned to be added under its new name. A column computed columns read
- * cannot be renamed while they exist (15336): they are lifted and put back.
+ * returned to be added under its new name. A column that computed columns
+ * read, or that a filtered index's filter names, cannot be renamed while they
+ * exist (15336, 4922): they are lifted (with the other managed indexes over
+ * it), and the lift returned for the caller to restore once the column has
+ * its other changes too.
  */
 async function renameColumns(
   ctx: TMssqlSyncContext,
   table: TMssqlSyncTable,
   renames: TColumnDiff["renamed"],
-): Promise<TDbFieldMeta[]> {
-  if (renames.length === 0) return [];
+): Promise<{ readds: TDbFieldMeta[]; lifted?: TLifted }> {
+  if (renames.length === 0) return { readds: [] };
   const q = table.quoted;
   const live = await readColumnsByName(ctx.exec(), q);
   const readds: TDbFieldMeta[] = [];
@@ -243,8 +306,7 @@ async function renameColumns(
     }
   }
   await renameConstraints(ctx, moves);
-  await restoreDependants(ctx, lifted);
-  return readds;
+  return { readds, lifted };
 }
 
 /**

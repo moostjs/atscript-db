@@ -64,7 +64,7 @@ describe("recreateTable", () => {
         `"status" NVARCHAR(255) NOT NULL CONSTRAINT "DF_${TMP}_status" DEFAULT (N'active'), ` +
         `"priority" NVARCHAR(MAX) NULL, CONSTRAINT "PK_${TMP}" PRIMARY KEY ("id"))`,
       `SET IDENTITY_INSERT ${t} ON; INSERT INTO ${t} ("id", "title", "status", "priority") ` +
-        `SELECT "id", COALESCE("title", ''), COALESCE("status", N'active'), FORMAT("priority", 'R', 'en-US') FROM "rc_projects"; ` +
+        `SELECT "id", COALESCE("title", ''), COALESCE("status", N'active'), CASE WHEN CAST(FORMAT("priority", 'R', 'en-US') AS FLOAT) = "priority" THEN FORMAT("priority", 'R', 'en-US') ELSE FORMAT("priority", 'G17', 'en-US') END FROM "rc_projects"; ` +
         `SET IDENTITY_INSERT ${t} OFF`,
       `DECLARE @last NUMERIC(38, 0) = (SELECT CONVERT(NUMERIC(38, 0), last_value) FROM sys.identity_columns WHERE object_id = OBJECT_ID(N'"rc_projects"')); ` +
         `DECLARE @cur NUMERIC(38, 0) = (SELECT CONVERT(NUMERIC(38, 0), last_value) FROM sys.identity_columns WHERE object_id = OBJECT_ID(N'${t}')); ` +

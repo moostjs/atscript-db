@@ -394,6 +394,20 @@ describe("toDriverError", () => {
     expect(error.message).toBe("There are no primary or candidate keys in the referenced table …");
   });
 
+  it("4922 names the objects that access the column, as the errors before it do", () => {
+    const error = toDriverError(
+      requestError(
+        4922,
+        "ALTER TABLE DROP COLUMN cid failed because one or more objects access this column.",
+        [requestError(5074, "The index 'ATSCRIPT__hand' is dependent on column 'cid'.")],
+      ),
+    ) as MssqlDriverError;
+    expect(error).toMatchObject({ number: 4922 });
+    expect(error.message).toBe(
+      "The index 'ATSCRIPT__hand' is dependent on column 'cid'. ALTER TABLE DROP COLUMN cid failed because one or more objects access this column.",
+    );
+  });
+
   it("an aborted transaction reports the error that ended it", () => {
     const reason = requestError(1205, "deadlocked");
     const aborted = Object.assign(new Error("Transaction has been aborted."), {

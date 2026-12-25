@@ -180,15 +180,15 @@ export function catalogAnswer(catalog: TMockCatalog) {
       const kind = byTable(catalog.kinds, p[0]!) ?? (columnsOf(p[0]!) ? "U " : undefined);
       return kind ? [{ type: kind }] : [];
     }
-    if (sql.includes(`WHERE OBJECT_ID(?) IS NOT NULL`)) {
-      const rows: Array<{ n: string }> = [];
-      for (let i = 0; i < p.length; i += 2) if (exists(p[i]!)) rows.push({ n: p[i]! });
-      return rows;
+    if (sql.includes(`WHERE OBJECT_ID(v.n) IS NOT NULL`)) {
+      return p.filter((q) => exists(q)).map((n) => ({ n }));
     }
     if (sql.includes(`i.filter_definition AS "filter"`)) {
       return indexesOf(p[0]!)
         .filter((i) => !i.pk && i.name.startsWith("atscript__"))
-        .flatMap((i) => i.columns.map((col) => ({ name: i.name, col, filter: i.filter ?? null })));
+        .flatMap((i) =>
+          i.columns.map((col) => ({ name: i.name, col, desc: false, filter: i.filter ?? null })),
+        );
     }
     if (sql.startsWith(`SELECT DISTINCT i.name AS "name"`)) {
       const cols = new Set(p.slice(1));

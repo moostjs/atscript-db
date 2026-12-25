@@ -30,6 +30,31 @@ async function setup(type: unknown, catalog: TMockCatalog) {
   return { ...bound, diff, warn };
 }
 
+/** `IrItemV2.id` retyped over a live INT key, with `primaryKeyChanged`: the DDL. */
+const retype = async (primaryKeyChanged: TColumnDiff["primaryKeyChanged"]) => {
+  const { driver, adapter } = await setup(ss.IrItemV2, {
+    columns: {
+      '"ir_items"': [
+        { name: "id", type: "int", pk: true },
+        { name: "name", type: "nvarchar", len: -1, nullable: true },
+      ],
+    },
+    indexes: { '"ir_items"': [{ name: "PK_ir_items", columns: ["id"], pk: true }] },
+  });
+  const field = adapter["_table"].fieldDescriptors.find((f: any) => f.path === "id")!;
+  await adapter.syncColumns({
+    added: [],
+    removed: [],
+    renamed: [],
+    typeChanged: [{ field, existingType: "INT" }],
+    nullableChanged: [],
+    defaultChanged: [],
+    conflicts: [],
+    primaryKeyChanged,
+  });
+  return ddlOf(driver.calls);
+};
+
 /** `ss_parents` and `ss_children` as `SsParentV1` / `SsChildV1` created them. */
 const v1Catalog = (): TMockCatalog => ({
   columns: {
@@ -85,22 +110,22 @@ describe("syncColumns", () => {
       `ALTER TABLE "ss_parents" ADD "added" FLOAT NOT NULL CONSTRAINT "DF_ss_parents_added" DEFAULT (0)`,
       `ALTER TABLE "ss_parents" DROP CONSTRAINT "DF_ss_parents_added"`,
       `ALTER TABLE "ss_parents" ADD "note" NVARCHAR(255) NULL CONSTRAINT "DF_ss_parents_note" DEFAULT (N'n') WITH VALUES`,
-      // 3. backfills
-      `UPDATE "ss_parents" SET "flag" = 0 WHERE "flag" IS NULL`,
-      // 4. lift: the inbound foreign key, then the unique index over `code`
+      // 3. no conversion to refuse; 4. lift: the inbound foreign key, then the unique index over `code`
       `ALTER TABLE "dbo"."ss_children" DROP CONSTRAINT "FK_ss_children_parentCode"`,
       `DROP INDEX "atscript__unique__ss_code_uq" ON "ss_parents"`,
-      // 5. alter; the float rebuilt through a scratch column
+      // 5. type; the float rebuilt through a scratch column, as its round-trip text
       `ALTER TABLE "ss_parents" ALTER COLUMN "code" NVARCHAR(100) NOT NULL`,
       `ALTER TABLE "ss_parents" ADD "score__as_new" NVARCHAR(MAX) NULL`,
-      `UPDATE "ss_parents" SET "score__as_new" = FORMAT("score", 'R', 'en-US')`,
+      `UPDATE "ss_parents" SET "score__as_new" = CASE WHEN CAST(FORMAT("score", 'R', 'en-US') AS FLOAT) = "score" THEN FORMAT("score", 'R', 'en-US') ELSE FORMAT("score", 'G17', 'en-US') END`,
       `ALTER TABLE "ss_parents" DROP COLUMN "score"`,
       `EXEC sp_rename N'"ss_parents"."score__as_new"', N'score', N'COLUMN'`,
+      // 6. backfills, in the new type; 7. nullability
+      `UPDATE "ss_parents" SET "flag" = 0 WHERE "flag" IS NULL`,
       `ALTER TABLE "ss_parents" ALTER COLUMN "flag" BIT NOT NULL`,
-      // 6. a default-only change: the live constraint dropped by its name
+      // 8. a default-only change: the live constraint dropped by its name
       `ALTER TABLE "ss_parents" DROP CONSTRAINT "DF_ss_parents_label"`,
       `ALTER TABLE "ss_parents" ADD CONSTRAINT "DF_ss_parents_label" DEFAULT (N'y') FOR "label"`,
-      // 7. restore: the index; the inbound key no longer fits (its column is still 255)
+      // 9. restore: the index; the inbound key no longer fits (its column is still 255)
       `CREATE UNIQUE INDEX "atscript__unique__ss_code_uq" ON "ss_parents" ("code")`,
     ]);
     expect(warn).toHaveBeenCalledWith(
@@ -272,31 +297,15 @@ describe("syncColumns", () => {
     ]);
   });
 
-  it("leaves the lifted primary key dropped while a key change is pending", async () => {
-    const { driver, adapter } = await setup(ss.IrItemV2, {
-      columns: {
-        '"ir_items"': [
-          { name: "id", type: "int", pk: true },
-          { name: "name", type: "nvarchar", len: -1, nullable: true },
-        ],
-      },
-      indexes: { '"ir_items"': [{ name: "PK_ir_items", columns: ["id"], pk: true }] },
-    });
-    const field = adapter["_table"].fieldDescriptors.find((f: any) => f.path === "id")!;
-    await adapter.syncColumns({
-      added: [],
-      removed: [],
-      renamed: [],
-      typeChanged: [{ field, existingType: "INT" }],
-      nullableChanged: [],
-      defaultChanged: [],
-      conflicts: [],
-      primaryKeyChanged: { from: ["id"], to: ["id", "name"] },
-    });
-    expect(ddlOf(driver.calls)).toEqual([
+  // WHY: the lifted key stayed dropped for `rebuildPrimaryKey`, which safe mode skips: the table
+  // was left without a primary key.
+  it("puts the lifted primary key back while a key change is pending; a leaving column waits for the rebuild", async () => {
+    expect(await retype({ from: ["id"], to: ["id", "name"] })).toEqual([
       `ALTER TABLE "ir_items" DROP CONSTRAINT "PK_ir_items"`,
       `ALTER TABLE "ir_items" ALTER COLUMN "id" BIGINT NOT NULL`,
+      `ALTER TABLE "ir_items" ADD CONSTRAINT "PK_ir_items" PRIMARY KEY ("id")`,
     ]);
+    expect(await retype({ from: ["id"], to: ["name"] })).toEqual([]);
   });
 
   it("rolls back when a statement fails", async () => {

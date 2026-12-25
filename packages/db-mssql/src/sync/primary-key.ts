@@ -8,6 +8,7 @@ import type { TLiveColumn } from "./catalog";
 import { addSql, alterColumnSql, dropConstraintSql } from "./column-ddl";
 import { boundTable, modelField, run } from "./context";
 import type { TMssqlSyncContext, TMssqlSyncTable } from "./context";
+import { conversionGuardSql } from "./conversion";
 import { liftDependants, restoreDependants } from "./dependants";
 
 /** A model column to re-declare, with its live state. */
@@ -16,7 +17,8 @@ type TRedeclare = { field: TDbFieldMeta; col: TLiveColumn; nullable: boolean };
 /**
  * Re-declares columns at their model type and collation with `nullable`,
  * their dependants lifted and restored around the `ALTER`s (an indexed
- * column cannot change its nullability while indexed).
+ * column cannot change its nullability while indexed); a type change that
+ * would alter a stored value is refused first (`conversionGuardSql`).
  */
 async function redeclare(
   ctx: TMssqlSyncContext,
@@ -24,6 +26,10 @@ async function redeclare(
   columns: readonly TRedeclare[],
 ): Promise<void> {
   if (columns.length === 0) return;
+  for (const { field, col } of columns) {
+    const guard = conversionGuardSql(table.quoted, col.name, col.type, table.typeMapper(field));
+    if (guard) await run(ctx, guard);
+  }
   const lifted = await liftDependants(
     ctx,
     columns.map((c) => c.col.name),
@@ -40,11 +46,10 @@ async function redeclare(
 /**
  * Rewrites the primary key in one transaction:
  * 1. the entering columns become NOT NULL at their model type;
- * 2. the live key is dropped (when there is one: `syncColumns` may have
- *    left it dropped);
+ * 2. the live key is dropped (when there is one);
  * 3. `ADD CONSTRAINT "PK_<t>" PRIMARY KEY (…)`;
  * 4. the leaving columns still in the model take the model's nullability,
- *    type and collation (the column diff skipped them while they were keyed).
+ *    type and collation (`syncColumns` leaves them to this step).
  *
  * A live foreign key still referencing the old key makes the drop fail: the
  * core drops a retargeting child's first and refuses the other cases.

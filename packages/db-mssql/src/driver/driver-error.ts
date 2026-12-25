@@ -10,6 +10,9 @@ const MSSQL_ERROR_NAMES = new Set([
 /** "Could not create constraint or index. See previous errors." — the reason is the error before it. */
 const SEE_PREVIOUS_ERRORS = 1750;
 
+/** "ALTER TABLE ALTER COLUMN c failed because one or more objects access this column." — the errors before it (5074) name them. */
+const OBJECTS_ACCESS_COLUMN = 4922;
+
 /** What node-mssql's errors carry. */
 interface TMssqlErrorLike extends Error {
   /** SQL Server's error number (a server error only). */
@@ -58,6 +61,8 @@ export class MssqlDriverError extends Error {
  *
  * - "See previous errors" (1750, a failed CREATE of a constraint or index)
  *   reports the first preceding error instead: 1776, 1778, 1753, 1757, 1785…
+ * - "One or more objects access this column" (4922) is said after the
+ *   preceding errors that name each object (5074).
  * - A transaction the server ended (`EABORT` / `ENOTBEGUN` after a deadlock
  *   or a batch-aborting error) reports the error that ended it, so a
  *   deadlock stays error 1205.
@@ -72,8 +77,9 @@ export function toDriverError(error: unknown): unknown {
   if (source.number === SEE_PREVIOUS_ERRORS && source.precedingErrors?.[0]) {
     source = source.precedingErrors[0];
   }
+  const objects = source.number === OBJECTS_ACCESS_COLUMN ? (source.precedingErrors ?? []) : [];
   return new MssqlDriverError(
-    source.message,
+    [...objects.map((e) => e.message), source.message].join(" "),
     { number: source.number, state: source.state, class: source.class, code: err.code },
     error,
   );

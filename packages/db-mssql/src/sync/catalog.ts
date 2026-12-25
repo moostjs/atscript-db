@@ -6,6 +6,7 @@
  */
 import type { TDbObjectKind } from "@atscript/db";
 
+import { MANAGED_INDEX } from "../ddl";
 import type { TMssqlExecutor } from "../types";
 import { liveTypeText } from "./live-type";
 import type { TLiveTypeRow } from "./live-type";
@@ -229,17 +230,24 @@ export async function readObjectKind(
   }
 }
 
+/** Names per {@link readExistingObjects} statement: under the server's 2,100 parameters. */
+const OBJECTS_PER_READ = 2000;
+
 /** The objects (constraints, tables, …) among `quoted` that exist. */
 export async function readExistingObjects(
   exec: TMssqlExecutor,
   quoted: readonly string[],
 ): Promise<Set<string>> {
-  if (quoted.length === 0) return new Set();
-  const rows = await exec.all<{ n: string }>(
-    quoted.map(() => `SELECT ? AS "n" WHERE OBJECT_ID(?) IS NOT NULL`).join(" UNION ALL "),
-    quoted.flatMap((q) => [q, q]),
-  );
-  return new Set(rows.map((r) => r.n));
+  const found = new Set<string>();
+  for (let i = 0; i < quoted.length; i += OBJECTS_PER_READ) {
+    const names = quoted.slice(i, i + OBJECTS_PER_READ);
+    const rows = await exec.all<{ n: string }>(
+      `SELECT v.n AS "n" FROM (VALUES ${names.map(() => "(?)").join(", ")}) v(n) WHERE OBJECT_ID(v.n) IS NOT NULL`,
+      names,
+    );
+    for (const r of rows) found.add(r.n);
+  }
+  return found;
 }
 
 // ── indexes ─────────────────────────────────────────────────────────────────
@@ -256,7 +264,7 @@ export async function readManagedIndexesOver(
       `JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id ` +
       `JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id ` +
       `WHERE i.object_id = OBJECT_ID(?) AND i.is_primary_key = 0 ` +
-      `AND i.name LIKE N'atscript\\_\\_%' ESCAPE '\\' AND c.name IN (${cols.marks})`,
+      `AND ${MANAGED_INDEX} AND c.name IN (${cols.marks})`,
     [quoted, ...cols.params],
   );
   return rows.map((r) => r.name);

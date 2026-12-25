@@ -51,6 +51,7 @@ import {
   fkName,
   groupIndexRows,
   indexFilterDefinition,
+  indexPart,
   isIncrement,
   unreferenceable,
 } from "./ddl";
@@ -738,33 +739,40 @@ export class MssqlAdapter extends BaseDbAdapter {
    * Plain and unique indexes. A unique index over fields that may be empty
    * is filtered (`WHERE "a" IS NOT NULL …`), so many rows may leave them
    * empty — except a derived member, which a filtered index cannot name.
-   * A member that becomes required or optional rebuilds the index. Rule 3's
-   * key length moves with the indexes: a text member without a length is
-   * narrowed to `NVARCHAR(255)` right before its index is created, and
-   * widened back to `NVARCHAR(MAX)` once no index is left over it.
+   * A member that becomes required or optional, or a changed sort order,
+   * rebuilds the index. Rule 3's key length moves with the indexes: a text
+   * member without a length is narrowed to `NVARCHAR(255)` right before its
+   * index is created, and widened back to `NVARCHAR(MAX)` once no index is
+   * left over it (also when another index failed).
    */
   protected override async _syncIndexes(dryRun: boolean): Promise<TIndexChange[]> {
     const ctx = this._syncContext();
     const { quoted, unfiltered } = ctx.table!;
     const exec = this._exec();
-    const changes = await this.syncIndexesWithDiff({
-      dryRun,
-      skipIndex: (index) => (index.type === "plain" || index.type === "unique" ? undefined : null),
-      listExisting: async () =>
-        groupIndexRows(
-          await exec.all<{ name: string; col: string; filter: string | null }>(LIST_INDEXES_SQL, [
-            quoted,
-          ]),
-        ),
-      renderDesiredDefinition: (index) => indexFilterDefinition(index, unfiltered),
-      createIndex: async (index, name) => {
-        await fitKeyLengths(ctx, index);
-        await run(ctx, createIndexSql(quoted, index, name, unfiltered));
-      },
-      dropIndex: (name) => run(ctx, dropIndexSql(quoted, name)),
-    });
-    if (!dryRun) await widenKeyLengths(ctx);
-    return changes;
+    try {
+      return await this.syncIndexesWithDiff({
+        dryRun,
+        skipIndex: (index) =>
+          index.type === "plain" || index.type === "unique" ? undefined : null,
+        listExisting: async () =>
+          groupIndexRows(
+            await exec.all<{ name: string; col: string; desc: boolean; filter: string | null }>(
+              LIST_INDEXES_SQL,
+              [quoted],
+            ),
+          ),
+        renderDesiredDefinition: (index) => indexFilterDefinition(index, unfiltered),
+        renderDesiredColumn: (_index, f) => indexPart(f.name, f.sort === "desc"),
+        createIndex: async (index, name) => {
+          await fitKeyLengths(ctx, index);
+          await run(ctx, createIndexSql(quoted, index, name, unfiltered));
+        },
+        dropIndex: (name) => run(ctx, dropIndexSql(quoted, name)),
+      });
+    } finally {
+      // (also when an index failed: a column whose last index went is widened)
+      if (!dryRun) await widenKeyLengths(ctx);
+    }
   }
 
   // ── Schema sync ─────────────────────────────────────────────────────────

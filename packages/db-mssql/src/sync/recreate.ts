@@ -16,9 +16,10 @@ import {
 } from "../ddl";
 import { mssqlStringLiteral, qi } from "../dialect";
 import { readColumnsByName, readReferencingForeignKeys } from "./catalog";
-import { convertExpr, fallbackValueSql, renameObjectSql } from "./column-ddl";
+import { fallbackValueSql, renameObjectSql } from "./column-ddl";
 import { boundTable, run } from "./context";
 import type { TMssqlSyncContext } from "./context";
+import { conversionGuardSql, convertExpr } from "./conversion";
 import { liftInbound, restoreInbound } from "./dependants";
 import { renameConstraints } from "./objects";
 
@@ -49,10 +50,12 @@ function reseedSql(old: string, tmp: string): string {
  * 2. creates the model's table under a temporary name (its self-references
  *    left out: `syncForeignKeys` adds them after; a column whose field
  *    declares no collation keeps the old column's);
- * 3. copies the columns both have (not computed: a derived column is
- *    computed again), converted where the type changed, a required column's
- *    NULL replaced by its default or its type's empty value; `IDENTITY_INSERT` when
- *    the identity is among them;
+ * 3. copies the model's stored columns the old table has (a computed one
+ *    too: a field no longer derived keeps its values; a derived column is
+ *    computed again), converted where the type changed — refused first when
+ *    that would alter a value (`conversionGuardSql`) — a required column's
+ *    NULL replaced, in the new type, by its default or its type's empty
+ *    value; `IDENTITY_INSERT` when the identity is among them;
  * 4. moves the new identity past the old one's last value (an id of a
  *    deleted row is never given again);
  * 5. drops the old table, renames the new one and its `PK_` / `DF_` / `FK_`
@@ -87,10 +90,16 @@ export async function recreateTable(ctx: TMssqlSyncContext): Promise<void> {
     );
 
     // 3. copy
-    const copied = readable.storedDescriptors.filter((f) => {
-      const col = live.get(f.physicalName);
-      return col !== undefined && !col.computed;
-    });
+    const copied = readable.storedDescriptors.filter((f) => live.has(f.physicalName));
+    for (const f of copied) {
+      const guard = conversionGuardSql(
+        q,
+        f.physicalName,
+        live.get(f.physicalName)!.type,
+        table.typeMapper(f),
+      );
+      if (guard) await run(ctx, guard);
+    }
     if (copied.length > 0) {
       const columns = copied.map((f) => qi(f.physicalName)).join(", ");
       const values = copied
@@ -98,10 +107,11 @@ export async function recreateTable(ctx: TMssqlSyncContext): Promise<void> {
           const c = qi(f.physicalName);
           const from = live.get(f.physicalName)!.type;
           const to = table.typeMapper(f);
-          const value = isColumnTypeChanged(from, to) ? convertExpr(c, from, to) : c;
-          return !f.optional && !f.isPrimaryKey
-            ? `COALESCE(${value}, ${fallbackValueSql(f)})`
-            : value;
+          const retyped = isColumnTypeChanged(from, to);
+          const value = retyped ? convertExpr(c, from, to) : c;
+          if (f.optional || f.isPrimaryKey) return value;
+          // (the fallback in the new type: COALESCE takes the type of higher precedence)
+          return `COALESCE(${retyped ? `CAST(${value} AS ${to})` : value}, ${fallbackValueSql(f)})`;
         })
         .join(", ");
       const insert = `INSERT INTO ${tq} (${columns}) SELECT ${values} FROM ${q}`;

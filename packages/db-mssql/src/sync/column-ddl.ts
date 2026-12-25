@@ -2,11 +2,17 @@
 import type { TDbFieldMeta } from "@atscript/db";
 import { defaultValueToSqlLiteral, emptyValueLiteral } from "@atscript/db-sql-tools";
 
-import { columnDefaultSql, columnDefinition, defaultName, isNullableField } from "../ddl";
+import {
+  columnDefaultSql,
+  columnDefinition,
+  constraintName,
+  defaultName,
+  isNullableField,
+} from "../ddl";
 import { mssqlStringLiteral, qi } from "../dialect";
-import { isTextType } from "../type-mapper";
 import type { TLiveColumn } from "./catalog";
 import type { TMssqlSyncTable } from "./context";
+import { convertExpr } from "./conversion";
 
 /** ` NULL` / ` NOT NULL`. */
 const nullability = (nullable: boolean): string => (nullable ? " NULL" : " NOT NULL");
@@ -103,19 +109,12 @@ export function backfillSql(quotedTable: string, field: TDbFieldMeta): string {
   return `UPDATE ${quotedTable} SET ${c} = ${fallbackValueSql(field)} WHERE ${c} IS NULL`;
 }
 
-/** A float type: SQL Server's own conversion of one to text keeps 6 significant digits. */
-const isFloatType = (type: string): boolean => /^(FLOAT|REAL)\b/i.test(type);
-
-/** Whether `ALTER COLUMN` would lose digits going from `fromType` to `toType` (FLOAT / REAL → text). */
-export function isLossyConversion(fromType: string, toType: string): boolean {
-  return isFloatType(fromType) && isTextType(toType);
-}
-
 /**
  * Rebuilds `col` as `type` through a scratch column, its dependants already
  * lifted: for a float turning into text (`ALTER COLUMN` keeps 6 significant
- * digits; the value goes through {@link convertExpr}) and for an IDENTITY
- * removed (no `ALTER` can). The column moves to the end of the table.
+ * digits; the value goes through `convertExpr`) and for an IDENTITY removed
+ * (no `ALTER` can). The column moves to the end of the table. The scratch
+ * name is cut to 128 characters as constraint names are.
  */
 export function rebuildColumnSql(
   quotedTable: string,
@@ -124,7 +123,7 @@ export function rebuildColumnSql(
   collateClause: string,
   nullable: boolean,
 ): string[] {
-  const scratch = `${col.name}__as_new`;
+  const scratch = constraintName(`${col.name}__as_new`);
   const sql = [
     addSql(quotedTable, `${qi(scratch)} ${type}${collateClause} NULL`),
     `UPDATE ${quotedTable} SET ${qi(scratch)} = ${convertExpr(qi(col.name), col.type, type)}`,
@@ -133,14 +132,4 @@ export function rebuildColumnSql(
   ];
   if (!nullable) sql.push(alterColumnSql(quotedTable, col.name, type, collateClause, false));
   return sql;
-}
-
-/**
- * The value of `quotedCol` (of `fromType`) for a column of `toType`: the
- * round-trip text `FORMAT(c, 'R', 'en-US')` from a float to text
- * (`3.14159265358979`, `1E+21`), else the column itself (the server converts
- * it implicitly).
- */
-export function convertExpr(quotedCol: string, fromType: string, toType: string): string {
-  return isLossyConversion(fromType, toType) ? `FORMAT(${quotedCol}, 'R', 'en-US')` : quotedCol;
 }

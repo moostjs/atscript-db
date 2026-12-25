@@ -234,7 +234,9 @@ describe("indexes", () => {
     await table.syncIndexes();
     const list = driver.calls[0]!;
     expect(list.sql).toContain(`WHERE i.object_id = OBJECT_ID(?) AND i.is_primary_key = 0`);
-    expect(list.sql).toContain(`LIKE N'atscript\\_\\_%' ESCAPE '\\'`);
+    expect(list.sql).toContain(
+      `LIKE N'atscript\\_\\_%' COLLATE Latin1_General_100_BIN2 ESCAPE '\\'`,
+    );
     expect(list.params).toEqual([`"ms_items"`]);
     const ddl = driver.calls.filter((c) => c.method === "exec").map((c) => c.sql);
     expect(ddl).toEqual(

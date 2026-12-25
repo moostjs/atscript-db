@@ -2,7 +2,7 @@
  * Live column facts in the spelling the adapter's DDL writes, so schema sync
  * compares like with like: the column type (`liveTypeText`), a default
  * constraint's definition (`modelDefault`), and a `@db.mssql.type` override
- * (`canonicalTypeText`). Pure.
+ * (`canonicalTypeText`, the server's default sizes filled in). Pure.
  */
 import { NOW_MS_SQL, UUID_SQL } from "../dialect";
 
@@ -64,22 +64,41 @@ function floatType(bits: number): string {
   return bits <= 24 ? "REAL" : "FLOAT";
 }
 
+/** The size the server gives a type written without one (`DATETIME2` is `DATETIME2(7)`). */
+const DEFAULT_SIZES: Record<string, string> = {
+  DECIMAL: "(18,0)",
+  NUMERIC: "(18,0)",
+  DATETIME2: "(7)",
+  DATETIMEOFFSET: "(7)",
+  TIME: "(7)",
+  CHAR: "(1)",
+  NCHAR: "(1)",
+  VARCHAR: "(1)",
+  NVARCHAR: "(1)",
+  BINARY: "(1)",
+  VARBINARY: "(1)",
+};
+
 /**
  * A `@db.mssql.type` override in {@link liveTypeText}'s spelling: upper case,
  * no whitespace, `FLOAT(53)` → `FLOAT`, `FLOAT(1…24)` → `REAL`, `INTEGER` →
- * `INT`, `DEC(` → `DECIMAL(`, `DOUBLE PRECISION` → `FLOAT`. An override must
- * carry its size (`NVARCHAR(100)`, `DECIMAL(18,4)`): the server's defaults
- * are not filled in.
+ * `INT`, `DEC` → `DECIMAL`, `DOUBLE PRECISION` → `FLOAT`, and the size the
+ * server gives a type written without one: `DECIMAL` / `NUMERIC` →
+ * `(18,0)`, `DECIMAL(5)` → `(5,0)`, `DATETIME2` / `DATETIMEOFFSET` / `TIME`
+ * → `(7)`, the character and binary types → `(1)`.
  */
 export function canonicalTypeText(text: string): string {
   const upper = text
     .toUpperCase()
     .replace(/^\s*DOUBLE\s+PRECISION\s*$/, "FLOAT")
-    .replace(/\s+/g, "");
+    .replace(/\s+/g, "")
+    .replace(/^DEC(?=\(|$)/, "DECIMAL");
   if (upper === "INTEGER") return "INT";
   const float = /^FLOAT\((\d+)\)$/.exec(upper);
   if (float) return floatType(Number(float[1]));
-  return upper.replace(/^DEC\(/, "DECIMAL(");
+  const precisionOnly = /^(DECIMAL|NUMERIC)\((\d+)\)$/.exec(upper);
+  if (precisionOnly) return `${precisionOnly[1]}(${precisionOnly[2]},0)`;
+  return upper + (DEFAULT_SIZES[upper] ?? "");
 }
 
 /** A function default's text without spaces, brackets and case: the server stores its own spelling. */

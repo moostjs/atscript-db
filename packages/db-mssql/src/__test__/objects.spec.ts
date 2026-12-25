@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll } from "vite-plus/test";
 import { DbSpace } from "@atscript/db";
 
 import { MssqlAdapter } from "../mssql-adapter";
+import { readExistingObjects } from "../sync/catalog";
 import { bindTable, createMockDriver, prepareFixtures } from "./test-utils";
 import { catalogAnswer, ddlOf } from "./sync-catalog";
 import type { TMockCatalog } from "./sync-catalog";
@@ -75,6 +76,21 @@ describe("tables and views by name", () => {
       { table: "c", fields: ["a", "b"], targetFields: ["x", "y"] },
       { table: "d", fields: ["px"], targetFields: ["x"] },
     ]);
+  });
+});
+
+describe("readExistingObjects", () => {
+  // WHY: two parameters per name in one statement: past about 1,050 names the server's limit of
+  // 2,100 parameters refused it.
+  it("reads one parameter per name, in statements under the parameter limit", async () => {
+    const names = Array.from({ length: 4500 }, (_, i) => `"DF_t_c${i}"`);
+    const driver = createMockDriver({
+      answer: catalogAnswer({ objects: [names[0]!, names[4499]!] }),
+    });
+    expect(await readExistingObjects(driver, names)).toEqual(new Set([names[0], names[4499]]));
+    const reads = driver.calls.filter((c) => c.method === "all");
+    expect(reads.map((c) => c.params?.length)).toEqual([2000, 2000, 500]);
+    expect(await readExistingObjects(driver, [])).toEqual(new Set());
   });
 });
 
