@@ -57,7 +57,7 @@ The first argument is a text like `"customerId=1&$search=tea"`, or the object of
 That is why the example refuses a request without a query. The limit of 1,000 rows is a second safety net.
 :::
 
-`instantiate()` gives you the controller that is registered in the app. You can also [inject](https://moost.org/moost/di/) the class. Every table and view controller has the method, value-help controllers do not.
+[`instantiate()`](https://moost.org/moost/controller-context#create-an-instance-in-code) gives you the controller that is registered in the app. You can also [inject](https://moost.org/moost/di/) the class. Every table and view controller has the method, value-help controllers do not.
 
 ## Options
 

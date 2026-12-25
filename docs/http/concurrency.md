@@ -121,3 +121,4 @@ The `409` contains the current version. So check first that the caller may see t
 
 - [Row Versions](/api/versioning): the same check in your own code, with a helper that retries
 - [Errors](./errors): the other codes
+- [Edit Forms in Atscript UI](https://ui.atscript.dev/tables/edit-form-occ): a form that sends the version back

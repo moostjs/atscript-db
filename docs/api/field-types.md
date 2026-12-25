@@ -21,7 +21,7 @@ The type of a field decides what a write accepts and which column it gets. You r
 
 In memory, the values are kept as they are.
 
-Subtypes such as `string.email` add a check and use the column of their base type. [Vectors](/search/vector-search) have a column type of their own only with the vector extension of the database.
+[Subtypes](https://atscript.dev/packages/typescript/primitives-reference#text) such as `string.email` add a check and use the column of their base type. [Vectors](/search/vector-search) have a column type of their own only with the vector extension of the database.
 
 ## Text
 

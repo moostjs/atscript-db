@@ -6,12 +6,12 @@ description: Add values to the rows of an answer that the database does not have
 
 Some values are not in the database: the state of a delivery at the carrier, a signed download link. There are two hooks for them. They get the rows of an answer and add to them.
 
-|                          | `computeHost()`                                         | `decorateRows()`                               |
-| ------------------------ | ------------------------------------------------------- | ---------------------------------------------- |
-| Fills                    | a field that the model of a [view](/views/) declares    | extra keys that you invent, such as `$invoice` |
-| The client can select it | yes                                                     | no, it is always there                         |
-| Is in `/meta`            | yes, with its label, so a table can show it as a column | no                                             |
-| Works on                 | views                                                   | tables and views                               |
+|                          | `computeHost()`                                                                                                                 | `decorateRows()`                               |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Fills                    | a field that the model of a [view](/views/) declares                                                                            | extra keys that you invent, such as `$invoice` |
+| The client can select it | yes                                                                                                                             | no, it is always there                         |
+| Is in `/meta`            | yes, with its label, so a table can show it as [a column](https://ui.atscript.dev/tables/display-columns#host-computed-columns) | no                                             |
+| Works on                 | views                                                                                                                           | tables and views                               |
 
 Neither value can be filtered or sorted by, because the database does not know it.
 

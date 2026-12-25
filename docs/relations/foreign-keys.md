@@ -27,7 +27,7 @@ export interface OrderItem {
 }
 ```
 
-`Order.id` means "the field `id` of `Order`". For TypeScript it is the type of that field, here `number`. The field you refer to must be the primary key (`@meta.id`) or unique (`@db.index.unique`), and belong to a `@db.table`.
+`Order.id` means ["the field `id` of `Order`"](https://atscript.dev/packages/typescript/type-paths). For TypeScript it is the type of that field, here `number`. The field you refer to must be the primary key (`@meta.id`) or unique (`@db.index.unique`), and belong to a `@db.table`.
 
 A write with a key that does not exist is refused:
 
@@ -54,7 +54,7 @@ With `?`, a row can do without the other row:
 customerId?: Customer.id
 ```
 
-Then `customerId` may be left out or `null`: an order of a guest. `customerId: Customer.id | null` makes the same column. The only difference is the TypeScript type, in which the field is always there. If you use [Atscript UI](https://ui.atscript.dev), write `?`: its picker for related rows needs that form.
+Then `customerId` may be left out or `null`: an order of a guest. `customerId: Customer.id | null` makes the same column. The only difference is the TypeScript type, in which the field is always there. If you use [Atscript UI](https://ui.atscript.dev/forms/references#clearing-a-reference), write `?`: its picker for related rows needs that form.
 
 ## Two keys to the same table {#aliases}
 

@@ -44,7 +44,7 @@ curl -X POST http://localhost:3000/orders \
 
 **Decide by `statusCode` and `code`, never by `message`.** A body refused by the rules of the model lists at most ten problems, and has codes only on its entries.
 
-Errors of Moost itself have only `message`, `statusCode` and `error`: a body that is no valid JSON, a path that does not exist, an `HttpError` of your own.
+[Errors of Moost](https://moost.org/webapp/errors#the-body) itself have only `message`, `statusCode` and `error`: a body that is no valid JSON, a path that does not exist, an `HttpError` of your own.
 
 The [HTTP client](./client) throws these answers as errors with the same keys.
 
@@ -107,7 +107,7 @@ The `params` are what the database reports, so some may be missing. How to handl
 
 The answer is a `409` with the code `RULE_VIOLATION` and the text `A rule of the database refused the write`. It never contains [the text of the database](/api/db-errors#rule-violation), because that can name tables and values. The log has it.
 
-To tell the user more, let the trigger raise a fixed code, and answer it with an interceptor at the controller:
+To tell the user more, let the trigger raise a fixed code, and answer it with an [interceptor](https://moost.org/moost/interceptor-hooks#give-all-errors-one-format) at the controller:
 
 ```ts
 import { DbError } from "@atscript/db";

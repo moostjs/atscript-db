@@ -48,7 +48,7 @@ For tests, `@atscript/db-memory` keeps the tables [in memory](/adapters/memory).
 
 ## Configuration file
 
-`atscript.config.js` stands in the root of your project. `dbPlugin()` adds the `@db.*` annotations, and `db` says which database `asc db sync` works on:
+`atscript.config.js` stands in the root of your project. `dbPlugin()` adds the `@db.*` annotations, and `db` says which database `asc db sync` works on. The other fields are those of [Atscript](https://atscript.dev/packages/typescript/configuration):
 
 ```js
 // atscript.config.js
@@ -101,7 +101,7 @@ Neither Node.js nor TypeScript can read `.as` files. There are two ways:
 | without a bundler | `ts({ moduleExtension: ".as.js" })` | `npx asc -f dts,js` | `"./shop.as.js"` |
 
 - **With a bundler**, add [`unplugin-atscript`](https://atscript.dev/packages/typescript/build-setup) to Vite, webpack, Rollup or esbuild. It makes the running code. `npx asc` only writes the types.
-- **Without a bundler**, `asc` writes both, as in the [Quick Start](/guide/quick-start).
+- **Without a bundler**, [`asc`](https://atscript.dev/packages/typescript/cli) writes both, as in the [Quick Start](/guide/quick-start).
 
 Run the command again after each change of a model. The [VS Code extension](https://atscript.dev/packages/vscode/) updates the types when you save.
 

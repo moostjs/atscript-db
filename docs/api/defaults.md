@@ -42,6 +42,8 @@ const { row } = await orders.insertOne({}, { returning: true });
 
 A value that you send wins over the default. `null` is a value too: `{ status: null }` is refused here. `undefined` counts as left out. A field with a default needs no `?` for inserts.
 
+[`@meta.default`](https://atscript.dev/packages/typescript/create-data#write-defaults-and-examples) is something else: the value that a new form starts with. The database does not know it, and a form does not show the `@db.default`: see [Fields That the Database Fills](https://ui.atscript.dev/forms/optional-fields#fields-the-database-fills).
+
 ## Fixed values {#static-defaults}
 
 `@db.default` takes a text, a number, `true` or `false`:

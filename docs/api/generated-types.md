@@ -101,7 +101,7 @@ Views have the same members. Fields that come from `extends` or `annotate` are i
 
 ## When the compiler refuses a type {#recursive-merges}
 
-The list of paths must end. A type that contains itself is no problem here: it is listed once, and is `never` where it repeats. (SQL databases need [`@db.json`](/api/storage#working-with-json-fields) to store it.) But two types that contain each other **through `&`** never end:
+The list of paths must end. A type that contains itself is no problem here: it is listed once, and is `never` where it repeats. (SQL databases need [`@db.json`](/api/storage#working-with-json-fields) to store it.) But two types that contain each other **through [`&`](https://atscript.dev/packages/typescript/combine-types#combine-types-with)** never end:
 
 ```atscript
 interface Extra {

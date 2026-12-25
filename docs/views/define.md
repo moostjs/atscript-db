@@ -72,7 +72,7 @@ export interface OrderRow extends Order {
 - The fields come with all their annotations: the primary key, labels, rules. When you add a field to `Order`, the view has it too.
 - **The relations come along.** `$with: ["customer", "items"]` works on the view, and so do [filters by related rows](/api/related-filters).
 - An index stays an index of the table. The view does not get one.
-- To change a label only for the view, write an `annotate OrderRow { … }` block.
+- To change a label only for the view, write an [`annotate OrderRow { … }` block](https://atscript.dev/packages/typescript/ad-hoc-annotations).
 - A view extends the table of its `@db.view.for`, or interfaces that are neither table nor view. Everything else is refused: `A view extends only its @db.view.for entry or plain interfaces`.
 
 ::: warning Annotations of the table itself do not come along

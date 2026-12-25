@@ -28,7 +28,7 @@ export interface Order {
 }
 ```
 
-The type of the field says where the value comes from: `Order.source.customer.vip` is the field `vip` in `source.customer` of the same row.
+The [type of the field](https://atscript.dev/packages/typescript/type-paths) says where the value comes from: `Order.source.customer.vip` is the field `vip` in `source.customer` of the same row.
 
 ```ts
 import { Order } from "./order.as.js";

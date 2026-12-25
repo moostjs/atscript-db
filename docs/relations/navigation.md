@@ -202,7 +202,7 @@ Then `GET /orders/query?customer=$some(name=Ada)` works. Without the annotation 
 
 Some adapters read related rows by themselves, for example from a remote service that sends an order with its items. For them, `@db.rel.store` declares a relation without a foreign key. You can load it, but not write it: `NAV_STORE_WRITE`.
 
-None of the databases on this site works that way: there, each call to a table with such a field throws an error. [Atscript OData](https://odata.atscript.dev) does, and an [adapter of your own](/adapters/creating/relations#with-in-read) can.
+None of the databases on this site works that way: there, each call to a table with such a field throws an error. [Atscript OData](https://odata.atscript.dev/guide/relations#two-kinds-of-relation) does, and an [adapter of your own](/adapters/creating/relations#with-in-read) can.
 
 ## Find a relation in code {#foreign-key-of}
 

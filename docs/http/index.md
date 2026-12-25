@@ -4,7 +4,7 @@ description: "Serve a table or a view as a REST API with one Moost controller cl
 
 # HTTP API
 
-`@atscript/moost-db` serves a table or a view as a REST API. You write one class per table, and the requests to read, write, filter, page and search are there. It runs on [Moost](https://moost.org), a TypeScript framework for servers.
+`@atscript/moost-db` serves a table or a view as a REST API. You write one class per table, and the requests to read, write, filter, page and search are there. It runs on [Moost](https://moost.org/moost/what), a TypeScript framework for servers.
 
 ```ts
 import { AsDbController, TableController } from "@atscript/moost-db";

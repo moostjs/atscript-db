@@ -4,7 +4,7 @@ description: What a write checks before it touches the database, and how to chec
 
 # Validate Rows
 
-Every write checks its rows against the [rules in the model](https://atscript.dev/packages/typescript/validation), before the database is touched. A wrong row throws a `ValidatorError`, and nothing is written.
+Every write checks its rows against the [rules in the model](https://atscript.dev/packages/typescript/validation-rules), before the database is touched. A wrong row throws a `ValidatorError`, and nothing is written.
 
 With `validateRows` you check rows without writing them, for example to show all mistakes of an import at once:
 

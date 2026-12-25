@@ -78,7 +78,7 @@ Everything for SQL comes from the package `@atscript/db-sql-tools`, and all othe
 
 ## Report a failing store {#store-failures}
 
-An adapter for a remote service has codes for a store that fails, is slow or limits requests: see [Errors](./creating/errors#store-failures).
+An adapter for a remote service, such as the one of [Atscript OData](https://odata.atscript.dev/api/db-odata), has codes for a store that fails, is slow or limits requests: see [Errors](./creating/errors#store-failures).
 
 ## Create views again after a fix {#view-render-revision}
 

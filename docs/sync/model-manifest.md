@@ -37,7 +37,7 @@ await syncSchema(db, atscriptModels, { onError: "throw" });
 ```
 
 - **The path counts from `rootDir`.** `"models.ts"` is `src/models.ts` here.
-- `moduleExtension` is the same as in `ts()`. With a [bundler](/guide/setup#compile-the-models) leave out both, and write `dbPlugin({ manifest: "models.ts" })`.
+- [`moduleExtension`](https://atscript.dev/packages/typescript/plugin-options#moduleextension) is the same as in `ts()`. With a [bundler](/guide/setup#compile-the-models) leave out both, and write `dbPlugin({ manifest: "models.ts" })`.
 - `npx asc` and `npx asc -f dts` write the file. `asc -f js` alone does not, and neither does `asc db sync`.
 - Commit the file, and do not edit it.
 
