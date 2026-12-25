@@ -572,10 +572,11 @@ export class AsDbReadableController<
   private readonly _nativeSearchByRequest = new WeakMap<object, boolean>();
   /**
    * Id-resolution options: `{ isFieldVisible }` (the
-   * {@link fieldVisibility} check) when a subclass overrides {@link hasField},
+   * {@link fieldVisibility} check, and not `@db.writeOnly`) when a subclass
+   * overrides {@link hasField} or a unique key has a write-only field,
    * else `undefined` (the default accepts every real path, so resolution
-   * stays unfiltered). A unique index over a hidden field is never an
-   * identification.
+   * stays unfiltered). A unique index over a hidden or a write-only field is
+   * never an identification over HTTP.
    */
   protected readonly _idOpts: TIdResolveOptions | undefined;
   /** Narrowed id sources, one stable object per distinct visible-identification set. */
@@ -686,7 +687,14 @@ export class AsDbReadableController<
       leavesBelow: (path) => this._leavesBelow(resolved, path),
       bareParent: (path) => this._bareParent(path),
     };
-    this._idOpts = scoped ? { isFieldVisible: isVisible } : undefined;
+    // A write-only key names no row either: a client could try values, and act on the row it hits
+    const isSealed = (path: string): boolean =>
+      selfOrAncestor(path, this._writeOnlySet) !== undefined;
+    const sealsKey = resolved.identifications?.some((ident) => ident.fields.some(isSealed));
+    this._idOpts =
+      scoped || sealsKey
+        ? { isFieldVisible: (path) => !isSealed(path) && isVisible(path) }
+        : undefined;
     const invertible = this._invertibleFields;
     this._hostSource = {
       hostComputedFields: this._hostFields,
