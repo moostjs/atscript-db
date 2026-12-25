@@ -119,7 +119,7 @@ import {
   buildUpdate,
   buildAggregateSelect,
   buildAggregateCount,
-  defaultValueForType,
+  emptyValueLiteral,
   geoPointToMysqlInternal,
   EPOCH_MS_NOW_PRINTED,
   isMysqlTimestampColumn,
@@ -2974,7 +2974,7 @@ export class MysqlAdapter extends BaseDbAdapter {
                   const fallback =
                     field.defaultValue?.kind === "value"
                       ? mysqlValueLiteral(field.designType, field.defaultValue.value)
-                      : defaultValueForType(field.designType);
+                      : emptyValueLiteral(field);
                   return `COALESCE(${qi(c)}, ${fallback}) AS ${qi(c)}`;
                 }
                 return qi(c);

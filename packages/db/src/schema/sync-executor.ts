@@ -206,7 +206,9 @@ export function planTableInit(
     ...init,
     ...(diff && describeNullableDefaults(diff)),
     columnsToDrop: skipped.includes("drop-columns") ? init.columnsToDrop : [],
-    typeChanges: skipped.includes("recreate") ? init.typeChanges : (facts.deferredRetypes ?? []),
+    typeChanges: skipped.includes("recreate")
+      ? init.typeChanges
+      : [...(facts.diff ? describeTypeChanges(facts.diff) : []), ...(facts.deferredRetypes ?? [])],
     derivedChanges: skipped.includes("derived") ? init.derivedChanges : [],
     skipped: skipped.length > 0 ? skipped : undefined,
     recreated: false,

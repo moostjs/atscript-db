@@ -113,7 +113,7 @@ import {
   buildSelect,
   buildUpdate,
   autoIncrementKey,
-  defaultValueForType,
+  emptyValueLiteral,
   defaultValueToSqlLiteral,
   esc,
   haversineDistanceExpr,
@@ -1318,7 +1318,7 @@ export class SqliteAdapter extends BaseDbAdapter {
           if (field.defaultValue?.kind === "value") {
             ddl += ` DEFAULT ${defaultValueToSqlLiteral(field.designType, field.defaultValue.value)}`;
           } else if (!field.optional && !field.isPrimaryKey) {
-            ddl += ` DEFAULT ${defaultValueForType(field.designType)}`;
+            ddl += ` DEFAULT ${emptyValueLiteral(field)}`;
           }
           ddl += sqliteCollateClause(field);
         }
@@ -1379,7 +1379,7 @@ export class SqliteAdapter extends BaseDbAdapter {
                   const fallback =
                     field.defaultValue?.kind === "value"
                       ? defaultValueToSqlLiteral(field.designType, field.defaultValue.value)
-                      : defaultValueForType(field.designType);
+                      : emptyValueLiteral(field);
                   return `COALESCE("${esc(c)}", ${fallback}) AS "${esc(c)}"`;
                 }
                 return `"${esc(c)}"`;
@@ -1643,15 +1643,24 @@ export class SqliteAdapter extends BaseDbAdapter {
         dflt_value: string | null;
         hidden: number;
       }>(`PRAGMA table_xinfo("${esc(tableName)}")`);
+      const fields = new Map(this._table?.fieldDescriptors.map((f) => [f.physicalName, f]));
       return rows
         .filter((r) => r.hidden !== 1)
         .map((r) => {
+          // The default `syncColumns` had to give an added NOT NULL column stays in the DDL. The
+          // model has none, and dropping it would rebuild the table.
+          const field = fields.get(r.name);
+          const invented =
+            r.notnull === 1 &&
+            field !== undefined &&
+            !field.defaultValue &&
+            r.dflt_value === emptyValueLiteral(field);
           const column: TExistingColumn = {
             name: r.name,
             type: r.type,
             notnull: r.notnull === 1,
             pk: r.pk > 0,
-            dflt_value: normalizeSqliteDefault(r.dflt_value),
+            dflt_value: invented ? undefined : normalizeSqliteDefault(r.dflt_value),
           };
           if (r.hidden === 2 || r.hidden === 3) {
             column.generated = true;

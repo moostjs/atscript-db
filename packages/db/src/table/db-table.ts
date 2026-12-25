@@ -2406,9 +2406,24 @@ export class AtscriptDbTable<
     return this._normalizeWrite(() =>
       this.adapter.replaceMany(
         this._fieldMapper.translateFilter(filter as FilterExpr, this._meta),
-        this._prepareReplace(dataCopy),
+        this._prepareReplaceMany(dataCopy),
       ),
     );
+  }
+
+  /**
+   * A `replaceMany` row: a field `data` leaves out keeps each row's value, an object like a plain
+   * column — flattening writes NULL into the columns of an absent object.
+   */
+  private _prepareReplaceMany(data: Record<string, unknown>): Record<string, unknown> {
+    const omitted = this._meta.nestedObjects
+      ? []
+      : [...this._meta.flattenedParents].filter((p) => !p.includes(".") && data[p] === undefined);
+    const prepared = this._prepareReplace(data);
+    for (const { path, physicalName } of this._meta.storedDescriptors) {
+      if (omitted.some((parent) => path.startsWith(`${parent}.`))) delete prepared[physicalName];
+    }
+    return prepared;
   }
 
   /** The {@link planKeep} of a replace's `keep` option — refused on an adapter that cannot keep a field. */
@@ -3403,7 +3418,7 @@ export class AtscriptDbTable<
    * The SDK's maker of `field`'s default `def` — `undefined` when the SDK
    * leaves it alone: the version column, `increment`, `store` (the store
    * fills it), and function defaults the adapter generates
-   * natively (outside a JSON value).
+   * natively (outside a JSON value, see {@link TableMetadata.isGeneratedInCode}).
    */
   private _sdkDefaultMaker(
     field: string,
@@ -3417,11 +3432,17 @@ export class AtscriptDbTable<
     // update/replace paths where the field MUST stay absent from the payload.
     if (field === this._meta.versionField) return undefined;
     if (def.kind === "value") return () => this._valueDefault(field, def.value);
-    if (nativeFns.has(def.fn) && findAncestorInSet(field, this._meta.jsonParents) === undefined) {
+    if (
+      nativeFns.has(def.fn) &&
+      findAncestorInSet(field, this._meta.jsonParents) === undefined &&
+      !this._meta.isGeneratedInCode(field)
+    ) {
       return undefined;
     }
     // 'increment' is left to the DB (e.g. INTEGER PRIMARY KEY in SQLite), 'store' to the store
-    if (def.fn === "now") return () => now;
+    if (def.fn === "now") {
+      return this._meta.isTextField(field) ? () => new Date(now).toISOString() : () => now;
+    }
     if (def.fn === "uuid") {
       // `@normalize.*` applies to a generated value too
       const type = this._meta.flatMap.get(field);

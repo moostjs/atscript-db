@@ -128,7 +128,10 @@ describe("PostgresAdapter — COLLATE on ADD COLUMN", () => {
     });
     expect(execs(driver).filter((s) => s.startsWith("ALTER TABLE"))).toEqual([
       `ALTER TABLE "dv_orders" ADD COLUMN "code" TEXT NOT NULL DEFAULT '' COLLATE "C"`,
+      // (the value is for the rows that exist: the model has no default)
+      `ALTER TABLE "dv_orders" ALTER COLUMN "code" DROP DEFAULT`,
       `ALTER TABLE "dv_orders" ADD COLUMN "label" TEXT NOT NULL DEFAULT '' COLLATE "C"`,
+      `ALTER TABLE "dv_orders" ALTER COLUMN "label" DROP DEFAULT`,
     ]);
   });
 

@@ -63,8 +63,8 @@ export class AsJsonValueHelpController<
     controllerName?: string,
     opts?: { canonical?: boolean },
   ) {
-    const name =
-      controllerName || (boundType.metadata.get("db.table") as string | undefined) || "value-help";
+    const table = boundType.metadata.get("db.table") as string | true | undefined;
+    const name = controllerName || (typeof table === "string" && table) || "value-help";
     super(boundType, name, app, opts);
     this.rows = rows;
     if (this.primaryKey) {

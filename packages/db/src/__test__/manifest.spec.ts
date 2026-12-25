@@ -122,6 +122,15 @@ describe("generateModelManifest", () => {
     expect(content).toContain('"default": atscriptModels,');
   });
 
+  // WHY: a project without a bundler compiles `user.as` to `user.as.js`; Node cannot load `.as`.
+  it("imports the models with the configured module extension", async () => {
+    const repo = makeRepo("/proj", { "file:///proj/a.as": { T: table("t") } });
+    const output = makeOutput(["file:///proj/a.as"]);
+    const options = { path: "manifest.ts", moduleExtension: ".as.js" } as const;
+    await generateModelManifest(options, output, "dts", repo);
+    expect(output.at(-1)!.content).toContain('import { T } from "./a.as.js"');
+  });
+
   it("dedupes colliding export names across files with import aliases", async () => {
     const repo = makeRepo("/proj", {
       "file:///proj/a.as": { User: table("users_a") },

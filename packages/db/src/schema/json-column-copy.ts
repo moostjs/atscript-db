@@ -105,7 +105,7 @@ export function planJsonColumnMigration(
             ? `cannot fill ${problems.join(", ")} from it`
             : "the adapter cannot copy JSON values into columns";
         out.errors.push(
-          `Column "${source}" of ${name} holds "${parent}" as JSON text (the legacy single-column union layout) and ${why}. ` +
+          `Column "${source}" of ${name} holds "${parent}" as JSON text and ${why}. ` +
             `Annotate "${parent}" with @db.json to keep it in one column, or migrate the data and drop "${source}" manually.`,
         );
         continue;
@@ -140,6 +140,31 @@ export function planJsonColumnMigration(
     out.jsonify.push(fd.physicalName);
   }
   return out.copies.length > 0 || out.jsonify.length > 0 || out.errors.length > 0 ? out : NONE;
+}
+
+/**
+ * The objects whose `__` columns this sync would drop for one new column that keeps the whole
+ * value (`@db.json` or `@db.encrypted` was added to the field): nothing copies the values.
+ */
+export function objectsLosingColumns(diff: TColumnDiff): string[] {
+  if (diff.added.length === 0 || diff.removed.length === 0) return [];
+  return diff.added
+    .filter((fd) => {
+      const prefix = `${relationalColumnName(fd.path, undefined, fd.path.includes("."))}__`;
+      return diff.removed.some((column) => column.name.startsWith(prefix));
+    })
+    .map((fd) => fd.path);
+}
+
+/**
+ * The required `@db.encrypted` fields that rows without a value would get: the empty value a
+ * column is filled with is no ciphertext, so no read of those rows would succeed.
+ */
+export function encryptedWithoutValue(diff: TColumnDiff, encrypted: ReadonlySet<string>): string[] {
+  if (encrypted.size === 0) return [];
+  return [...diff.added, ...diff.nullableChanged.map((c) => c.field)]
+    .filter((fd) => encrypted.has(fd.path) && !fd.optional)
+    .map((fd) => fd.path);
 }
 
 /** The copy targets {@link applyJsonColumnMigration} adds: those not in the table yet. */

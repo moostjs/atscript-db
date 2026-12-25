@@ -21,7 +21,7 @@ import {
   toSqlValue,
   sqlStringLiteral,
   refActionToSql,
-  defaultValueForType,
+  emptyValueLiteral,
   defaultValueToSqlLiteral,
   derivedColumnExpr,
   parseRegexString,
@@ -31,7 +31,7 @@ import {
 } from "@atscript/db-sql-tools";
 
 // Re-export shared utilities for consumers that import from this package
-export { sqlStringLiteral, defaultValueForType, defaultValueToSqlLiteral };
+export { sqlStringLiteral, emptyValueLiteral, defaultValueToSqlLiteral };
 
 /**
  * The generated-column clause of a `@db.column.derived` field:
@@ -43,9 +43,14 @@ export function sqliteDerivedClause(field: TDbFieldMeta): string {
   return ` GENERATED ALWAYS AS (${derivedColumnExpr(sqliteDialect, field)}) VIRTUAL${sqliteCollateClause(field)}`;
 }
 
-/** The `COLLATE` clause of a `@db.column.collate` field (SQLite's built-in names) — `""` without one. */
+/**
+ * The `COLLATE` clause of a `@db.column.collate` field (SQLite's built-in names) — `""` without
+ * one, and for `unicode`: SQLite has no such collation, so the text sorts by code point.
+ */
 export function sqliteCollateClause(field: TDbFieldMeta): string {
-  return field.collate ? ` COLLATE ${field.collate.toUpperCase()}` : "";
+  return field.collate && field.collate !== "unicode"
+    ? ` COLLATE ${field.collate.toUpperCase()}`
+    : "";
 }
 export { toSqlValue as toSqliteValue };
 
