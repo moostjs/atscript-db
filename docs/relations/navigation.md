@@ -273,6 +273,8 @@ export interface Post {
 
 Loading `comments` returns all comments for a post. Loading `visibleComments` only returns comments where `visible` is `true`. The filter is applied at the database level, so filtered-out records are never fetched.
 
+Relations over the same key are allowed as long as a filter tells them apart, as `comments` and `visibleComments` here.
+
 `@db.rel.filter` works with all navigation types — `@db.rel.to`, `@db.rel.from`, `@db.rel.via` and `@db.rel.store`. A query-time `$with` filter is ANDed with it, and `{ visibleComments: { $some: {} } }` means "has a visible comment".
 
 On a `@db.rel.via` relation the expression may read the related type and the junction. Its top-level `and` conditions are split by the table they read: unqualified fields and the related type's fields filter the related rows, the junction's fields filter the links:

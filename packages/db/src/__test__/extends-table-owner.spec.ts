@@ -406,7 +406,7 @@ export interface EfBigOrder extends EfOrder {
     @db.rel.to
     buyer?: EoCustomer
 }`,
-      "Duplicate @db.rel.to 'EoCustomer' — only one forward navigational property per alias",
+      "Duplicate @db.rel.to 'EoCustomer' — only one forward navigational property per alias, unless a @db.rel.filter tells them apart",
     ],
     [
       "a second foreign key without alias to the target of an inherited one",
@@ -447,7 +447,7 @@ export interface EfOrder {
     @db.rel.FK
     vipId?: EfVipClient.id
 }`,
-      "Duplicate @db.rel.from 'EfOrder' — only one inverse navigational property per alias",
+      "Duplicate @db.rel.from 'EfOrder' — only one inverse navigational property per alias, unless a @db.rel.filter tells them apart",
     ],
     [
       "a referential action on two columns of one composite foreign key, one inherited",
