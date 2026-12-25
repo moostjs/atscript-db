@@ -3,7 +3,7 @@ import { DbSpace } from "@atscript/db";
 import { liveServer } from "../../../db/test-kit/live-server";
 import { MssqlDriver } from "../driver/mssql-driver";
 import { MssqlAdapter } from "../mssql-adapter";
-import type { TMssqlDriverOptions } from "../types";
+import type { TMssqlDriver, TMssqlDriverOptions } from "../types";
 
 /**
  * The live SQL Server the `*.live.spec.ts` suites run against: an admin
@@ -111,4 +111,21 @@ export async function openMssqlSpace(
   const driver = new MssqlDriver(url, { logger: quiet, pool });
   const space = new DbSpace(() => new MssqlAdapter(driver), { onClose: () => driver.close() });
   return { driver, space, url };
+}
+
+/** `driver` as it would answer on SQL Server 2022: no `vector` type. */
+export function as2022(driver: MssqlDriver): TMssqlDriver {
+  return {
+    run: (sql, params) => driver.run(sql, params),
+    all: (sql, params) => driver.all(sql, params),
+    get: (sql, params) => driver.get(sql, params),
+    exec: (sql) => driver.exec(sql),
+    begin: (isolation) => driver.begin(isolation),
+    serverInfo: async () => ({ ...(await driver.serverInfo()), vectorType: false }),
+    knownServerInfo: () => {
+      const info = driver.knownServerInfo();
+      return info && { ...info, vectorType: false };
+    },
+    close: async () => undefined,
+  } as TMssqlDriver;
 }

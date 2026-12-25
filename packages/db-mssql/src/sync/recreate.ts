@@ -15,6 +15,7 @@ import {
   pkName,
 } from "../ddl";
 import { mssqlStringLiteral, qi } from "../dialect";
+import { isVectorField } from "../vector";
 import { readColumnsByName, readReferencingForeignKeys } from "./catalog";
 import { fallbackValueSql, renameObjectSql } from "./column-ddl";
 import { boundTable, run } from "./context";
@@ -55,7 +56,8 @@ function reseedSql(old: string, tmp: string): string {
  *    computed again), converted where the type changed — refused first when
  *    that would alter a value (`conversionGuardSql`) — a required column's
  *    NULL replaced, in the new type, by its default or its type's empty
- *    value; `IDENTITY_INSERT` when the identity is among them;
+ *    value (but a vector's, which has none: `isVectorField`);
+ *    `IDENTITY_INSERT` when the identity is among them;
  * 4. moves the new identity past the old one's last value (an id of a
  *    deleted row is never given again);
  * 5. drops the old table, renames the new one and its `PK_` / `DF_` / `FK_`
@@ -110,7 +112,8 @@ export async function recreateTable(ctx: TMssqlSyncContext): Promise<void> {
           const to = table.typeMapper(f);
           const retyped = isColumnTypeChanged(from, to);
           const value = retyped ? convertExpr(c, from, to) : c;
-          if (f.optional || f.isPrimaryKey) return value;
+          // (a vector has no empty value: NOT NULL refuses a NULL)
+          if (f.optional || f.isPrimaryKey || isVectorField(f)) return value;
           // (the fallback in the new type: COALESCE takes the type of higher precedence)
           return `COALESCE(${retyped ? `CAST(${value} AS ${to})` : value}, ${fallbackValueSql(f)})`;
         })

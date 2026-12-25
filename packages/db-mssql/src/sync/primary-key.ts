@@ -1,9 +1,9 @@
 import { isColumnTypeChanged } from "@atscript/db";
 import type { TDbFieldMeta, TPrimaryKeyChange } from "@atscript/db";
 
-import { isNullableField, primaryKeyDefinition } from "../ddl";
+import { dropIndexSql, isNullableField, primaryKeyDefinition } from "../ddl";
 import { columnCollation, isTextType, mssqlCollateClause, sameCollation } from "../type-mapper";
-import { readColumnsByName, readPrimaryKey } from "./catalog";
+import { readColumnsByName, readManagedSpatialIndexes, readPrimaryKey } from "./catalog";
 import type { TLiveColumn } from "./catalog";
 import { addSql, alterColumnSql, dropConstraintSql } from "./column-ddl";
 import { boundTable, modelField, run } from "./context";
@@ -46,7 +46,9 @@ async function redeclare(
 /**
  * Rewrites the primary key in one transaction:
  * 1. the entering columns become NOT NULL at their model type;
- * 2. the live key is dropped (when there is one);
+ * 2. the live key is dropped (when there is one), its managed spatial
+ *    indexes first (SQL Server keeps a key a spatial index needs; index
+ *    sync creates them again);
  * 3. `ADD CONSTRAINT "PK_<t>" PRIMARY KEY (…)`;
  * 4. the leaving columns still in the model take the model's nullability,
  *    type and collation (`syncColumns` leaves them to this step).
@@ -87,7 +89,12 @@ export async function rebuildPrimaryKey(
         () => false,
       ),
     );
-    if (pk) await run(ctx, dropConstraintSql(q, pk.name));
+    if (pk) {
+      for (const name of await readManagedSpatialIndexes(ctx.exec(), q)) {
+        await run(ctx, dropIndexSql(q, name));
+      }
+      await run(ctx, dropConstraintSql(q, pk.name));
+    }
     if (change.to.length > 0) {
       await run(ctx, addSql(q, primaryKeyDefinition(table.name, change.to)));
     }

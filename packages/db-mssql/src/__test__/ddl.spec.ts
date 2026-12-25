@@ -139,11 +139,11 @@ describe("CREATE TABLE", () => {
 
   // WHY: a run threw at the CREATE TABLE; plan() said nothing.
   it("reports an increment that is not the primary key's as a refusal of the sync", async () => {
-    expect(await bindTable(fx.MsBadIncrement).adapter.syncRefusals()).toEqual([
+    expect(await bindTable(fx.MsBadIncrement).adapter.syncRefusals({ safe: false })).toEqual([
       expect.stringMatching(/ms_bad_increment\.n.*only the primary key's @db\.default\.increment/),
     ]);
-    expect(await bindTable(fx.MsRefSource).adapter.syncRefusals()).toEqual([]);
-    expect(await bindTable(fx.MsOrder).adapter.syncRefusals()).toEqual([]);
+    expect(await bindTable(fx.MsRefSource).adapter.syncRefusals({ safe: false })).toEqual([]);
+    expect(await bindTable(fx.MsOrder).adapter.syncRefusals({ safe: false })).toEqual([]);
   });
 
   it("tableExists asks OBJECT_ID with the quoted name", async () => {

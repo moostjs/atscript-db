@@ -25,8 +25,9 @@ export interface TLiveTypeRow {
 /**
  * The type text of a live column, as `mssqlTypeFromField` spells it:
  * `NVARCHAR(255)` / `NVARCHAR(MAX)`, `NCHAR(36)`, `VARCHAR(n)`, `DECIMAL(p,s)`,
- * `DATETIME2(s)`, `FLOAT` (`REAL` for a 4-byte float), and the upper-cased
- * name otherwise (`BIGINT`, `BIT`, `GEOGRAPHY`). An alias type reports its
+ * `DATETIME2(s)`, `FLOAT` (`REAL` for a 4-byte float), `VECTOR(n)` (8 bytes
+ * of header and 4 per dimension; SQL Server 2025), and the upper-cased name
+ * otherwise (`BIGINT`, `BIT`, `GEOGRAPHY`). An alias type reports its
  * built-in type.
  */
 export function liveTypeText(row: TLiveTypeRow): string {
@@ -52,6 +53,9 @@ export function liveTypeText(row: TLiveTypeRow): string {
     case "DATETIMEOFFSET":
     case "TIME": {
       return `${name}(${row.scale})`;
+    }
+    case "VECTOR": {
+      return `VECTOR(${(row.maxLength - 8) / 4})`;
     }
     default: {
       return name;

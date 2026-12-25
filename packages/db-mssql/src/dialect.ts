@@ -12,6 +12,7 @@ import type { TViewJsonType } from "@atscript/db";
 import { mssqlAggregateArg, mssqlAggregateResult, mssqlCountDistinctColumns } from "./aggregates";
 import { mssqlCalendarBucket, serverZoneError } from "./calendar/bucket";
 import { errorNumber } from "./driver/driver-error";
+import { mssqlGeoWithin } from "./geo";
 import { mssqlStringLiteral, qi, quoteTableName } from "./quote";
 import { readLockHint } from "./read-lock";
 import type { TMssqlServerInfo } from "./types";
@@ -152,7 +153,11 @@ export function invalidQuery(path: string, message: string, details: string): Db
  *   server without `REGEXP_LIKE`;
  * - 19300–19399: a pattern `REGEXP_LIKE` cannot compile;
  * - 9820: a calendar bucket's zone the server does not know
- *   (`BUCKET_TZ_UNAVAILABLE`; the adapter probes the zones first).
+ *   (`BUCKET_TZ_UNAVAILABLE`; the adapter probes the zones first);
+ * - 42204: a vector of other dimensions than its column's (the core checks
+ *   them first: reachable only before the sync ran);
+ * - 42241 / 13670: a vector value beyond the 32-bit float range (`1e39`),
+ *   one that is no finite number (`NaN` and `Infinity` are JSON `null`).
  */
 export function mapMssqlQueryError(error: unknown, arithmetic: boolean): Error | undefined {
   const n = errorNumber(error);
@@ -175,6 +180,15 @@ export function mapMssqlQueryError(error: unknown, arithmetic: boolean): Error |
     }
     case 9820: {
       return serverZoneError(message);
+    }
+    case 42204: {
+      return invalidQuery("", `Invalid value: ${message}`, message);
+    }
+    case 42241: {
+      return invalidQuery("", "Invalid vector: a value is beyond the 32-bit float range", message);
+    }
+    case 13670: {
+      return invalidQuery("", "Invalid vector: every value must be a finite number", message);
     }
     case 195: {
       return message.includes("REGEXP_LIKE")
@@ -240,6 +254,7 @@ export const mssqlDialect: SqlDialect = {
   },
   toParam: (value) => (value === undefined ? null : value),
   regex: mssqlRegex,
+  geoWithin: mssqlGeoWithin,
   inList(quotedCol, values, negated) {
     if (values.length <= IN_LIST_PARAMS) return undefined;
     return {

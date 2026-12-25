@@ -305,6 +305,22 @@ export async function readManagedIndexesOver(
   return rows.map((r) => r.name);
 }
 
+/**
+ * The names of the managed spatial indexes of `quoted`: SQL Server keeps a
+ * table's primary key while a spatial index needs it (3734), so they go
+ * before the key.
+ */
+export async function readManagedSpatialIndexes(
+  exec: TMssqlExecutor,
+  quoted: string,
+): Promise<string[]> {
+  const rows = await exec.all<{ name: string }>(
+    `SELECT i.name AS "name" FROM sys.indexes i WHERE i.object_id = OBJECT_ID(?) AND i.type = 4 AND ${MANAGED_INDEX}`,
+    [quoted],
+  );
+  return rows.map((r) => r.name);
+}
+
 /** The columns that are a key or included column of any index of `quoted`, the primary key included. */
 export async function readIndexedColumns(
   exec: TMssqlExecutor,
