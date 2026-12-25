@@ -3667,6 +3667,21 @@ describe("SchemaSync — dependency order", () => {
     expect(ddlIndex("ensureTable tasks")).toBeLessThan(ddlIndex("ensureTable task_tags"));
   });
 
+  // WHY: the key may point at a unique field, and the engine wants its index first.
+  it("adds the foreign key of a table to itself after the table's indexes", async () => {
+    const { SelfNode } = await import("./fixtures/self-node.as");
+    const sync = new SchemaSync(createSpace());
+    const result = await sync.run([SelfNode], { force: true, onError: "silent" });
+    expect(result.status).toBe("synced");
+    expect(sharedDdl).toEqual([
+      "ensureTable self_nodes defer(self_nodes)",
+      "syncForeignKeys self_nodes",
+    ]);
+    expect(sharedFks.get("self_nodes")).toEqual([
+      { fields: ["parentSlug"], targetTable: "self_nodes", targetFields: ["slug"] },
+    ]);
+  });
+
   it("creates a foreign-key cycle with deferred inline FKs and a deferred FK pass", async () => {
     const space = createSpace();
     const sync = new SchemaSync(space);

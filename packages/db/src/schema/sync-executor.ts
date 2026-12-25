@@ -347,9 +347,18 @@ export async function executeSyncTable(
     syncMethod: readable.syncMethod,
     dependsOn: exec.dependsOn,
   };
-  const ensureOpts: TEnsureTableOptions | undefined = exec.deferForeignKeysTo
-    ? { deferForeignKeysTo: exec.deferForeignKeysTo }
-    : undefined;
+  // Foreign keys that `syncForeignKeys` adds after the indexes instead of CREATE
+  // TABLE: those to a cycle, those to the table itself (they may point at a unique
+  // field, whose index does not exist before), and all of them when the constraints
+  // wait for data steps.
+  const later = new Set(exec.deferForeignKeysTo);
+  if (adapter.syncForeignKeys) {
+    for (const { targetTable } of readable.foreignKeys.values()) {
+      if (exec.deferConstraints || targetTable === readable.tableName) later.add(targetTable);
+    }
+  }
+  const ensureOpts: TEnsureTableOptions | undefined =
+    later.size > 0 ? { deferForeignKeysTo: later } : undefined;
   /** FK keys dropped before the statement that failed — named by the error entry. */
   const droppedFks: string[] = [...(exec.preDroppedFks ?? [])];
   let phase = "Rename";

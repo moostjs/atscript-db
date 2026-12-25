@@ -1324,7 +1324,8 @@ export interface TEnsureTableOptions {
    * Table names whose inline FOREIGN KEY constraints must be omitted from
    * CREATE TABLE — the constraints are added afterwards by `syncForeignKeys()`.
    * Schema sync passes the members of a foreign-key cycle so they can be
-   * created in any order.
+   * created in any order, and the table itself when it refers to itself (the key may
+   * point at a unique field, whose index comes after the table).
    */
   deferForeignKeysTo?: ReadonlySet<string>;
 }
