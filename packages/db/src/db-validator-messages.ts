@@ -31,6 +31,9 @@ export const DB_VALIDATOR_MESSAGES = Object.freeze({
   FIELD_OP_NOT_NUMERIC: "Field operations ($inc/$dec/$mul) can only be applied to numeric fields",
   /** A field operation's operand is `NaN` or an infinity. `{ operand }`: the operand as text. */
   FIELD_OP_NOT_FINITE: "Field operation operand must be a finite number, got {operand}",
+  /** A field operation's operand is a fraction on an integer field. */
+  FIELD_OP_NOT_INTEGER:
+    "Field operation operand must be an integer for an integer field, got {operand}",
   /** A navigation property set to `null`. */
   NAV_NULL: "Cannot process null navigation property '{field}'",
   /**

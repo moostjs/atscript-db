@@ -477,6 +477,9 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
           // (the operand as text: params are JSON-safe, `NaN` is not)
           return fail(ctx, "FIELD_OP_NOT_FINITE", { operand: String(operand) });
         }
+        if (def.metadata.has("expect.int") && !Number.isInteger(operand)) {
+          return fail(ctx, "FIELD_OP_NOT_INTEGER", { operand });
+        }
         return true;
       }
 

@@ -143,6 +143,30 @@ describe("db validator plugin — coded errors", () => {
     });
   });
 
+  it("FIELD_OP_NOT_INTEGER: a fraction on an integer field, whatever the operator", async () => {
+    const { FvItem }: any = await import("./fixtures/filter-values.as");
+    const { flatMap, navFields } = buildValidationContext(FvItem);
+    const passes = (change: Record<string, unknown>) =>
+      buildDbValidator(FvItem, "patch").validate({ id: 1, ...change }, true, {
+        mode: "patch",
+        flatMap,
+        navFields,
+      });
+    expect(passes({ qty: 0.5 })).toBe(false);
+    for (const op of ["$inc", "$dec", "$mul"]) {
+      expect(firstError(FvItem, "patch", { id: 1, qty: { [op]: 0.5 } })).toMatchObject({
+        path: "qty",
+        code: "FIELD_OP_NOT_INTEGER",
+        ...(op !== "$dec" && {
+          params: { operand: 0.5 },
+          message: "Field operation operand must be an integer for an integer field, got 0.5",
+        }),
+      });
+      expect(passes({ qty: { [op]: 2 } })).toBe(true);
+      expect(passes({ n: { [op]: 0.5 } })).toBe(true);
+    }
+  });
+
   it("ARRAY_OP_ON_JSON: array operators on a @db.json field (any operator, plain arrays pass)", async () => {
     const VcDoc: any = (await import("./fixtures/validator-codes.as")).VcDoc;
     for (const op of ["$insert", "$remove", "$upsert", "$update", "$replace"]) {
