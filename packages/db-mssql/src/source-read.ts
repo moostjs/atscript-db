@@ -34,7 +34,7 @@ export function sourceRead(
 // ── distance-ranked sources (geo and vector search) ─────────────────────────
 
 /** The distance column of {@link distanceSource}: renamed to `$distance` / turned into `$score` after the read. */
-export const DISTANCE = qi(GEO_DISTANCE_ALIAS);
+const DISTANCE = qi(GEO_DISTANCE_ALIAS);
 
 /** `"t"."col"`: a column of the searched table inside {@link distanceSource}. */
 export function sourceColumn(column: string): string {
@@ -46,7 +46,7 @@ export function sourceColumn(column: string): string {
  * WHERE <where>) AS "t"`: the rows of `table` matching `where` (rendered with
  * the qualifier `"t"`), each with its `distance` (its columns qualified by
  * {@link sourceColumn}). A geo or vector page reads it with
- * {@link sourceRead}, so its `$select`, decimal reads and order apply over
+ * {@link distanceRead}, so its `$select`, decimal reads and order apply over
  * the row's own columns.
  */
 export function distanceSource(
@@ -79,10 +79,26 @@ export function distanceWindow(window: TGeoWindow): TSqlFragment {
   return { sql, params };
 }
 
-/** The order of a distance-ranked page: closest first, rows at one distance by the primary key (stable pages). */
-export function distanceOrder(pkCols: readonly string[]): TSqlFragment {
-  return {
-    sql: [DISTANCE, ...pkCols.map((c) => qi(c))].map((k) => `${k} ASC`).join(", "),
-    params: [],
-  };
+/**
+ * A page of a {@link distanceSource} ({@link sourceRead}): within `window`,
+ * closest first, rows at one distance by the primary key (stable pages;
+ * `$sort` is not used); the distance column kept under a `$select` (`*` has
+ * it), before the `extra` columns.
+ */
+export function distanceRead(
+  source: TSqlFragment,
+  window: TGeoWindow,
+  controls: DbControls,
+  pkCols: readonly string[],
+  extra: string | undefined,
+): TSqlFragment {
+  const order = [DISTANCE, ...pkCols.map((c) => qi(c))].map((k) => `${k} ASC`).join(", ");
+  const kept = controls.$select?.asArray?.length ? DISTANCE : undefined;
+  return sourceRead(
+    source,
+    distanceWindow(window),
+    { ...controls, $sort: undefined },
+    { sql: order, params: [] },
+    kept && extra ? `${kept}, ${extra}` : (kept ?? extra),
+  );
 }

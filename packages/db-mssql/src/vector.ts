@@ -9,6 +9,7 @@ import { DbError } from "@atscript/db";
 import type { TDbFieldMeta } from "@atscript/db";
 import type { TSqlFragment, TVectorMetric } from "@atscript/db-sql-tools";
 
+import { MAX_TEXT_TYPE } from "./type-mapper";
 import type { TMssqlServerInfo } from "./types";
 
 /** A `@db.search.vector` field of a table. */
@@ -66,7 +67,7 @@ export function vectorColumnType(
   dimensions: number,
   info: Pick<TMssqlServerInfo, "vectorType"> | undefined,
 ): string {
-  return info?.vectorType ? `VECTOR(${dimensions})` : "NVARCHAR(MAX)";
+  return info?.vectorType ? `VECTOR(${dimensions})` : MAX_TEXT_TYPE;
 }
 
 /**
@@ -75,7 +76,7 @@ export function vectorColumnType(
  * (pgvector's `<#>`) — each the distance scale of its shared `$score`
  * metric.
  */
-export const VECTOR_FN: Record<TVectorMetric, "cosine" | "euclidean" | "dot"> = {
+const VECTOR_FN: Record<TVectorMetric, "cosine" | "euclidean" | "dot"> = {
   cosine: "cosine",
   euclidean: "euclidean",
   dotProduct: "dot",

@@ -79,7 +79,6 @@ import type {
   TGeoWindow,
   TSqlFragment,
   TSqlWriteLimit,
-  TVectorMetric,
 } from "@atscript/db-sql-tools";
 
 import { exactAliases, exactGroupKeys, pickComparands } from "./aggregates";
@@ -146,8 +145,7 @@ import * as objects from "./sync/objects";
 import { rebuildPrimaryKey } from "./sync/primary-key";
 import { recreateTable } from "./sync/recreate";
 import {
-  DISTANCE,
-  distanceOrder,
+  distanceRead,
   distanceSource,
   distanceWindow,
   sourceColumn,
@@ -187,6 +185,15 @@ import {
 interface TExactColumns {
   columns: Map<string, string>;
   where?: TFilterVisitorOptions;
+}
+
+/** A geo or vector search: its distance-ranked source (`distanceSource`), window and page controls. */
+interface TDistanceSearch {
+  source: TSqlFragment;
+  window: TGeoWindow;
+  controls: DbControls;
+  /** A read row with its distance column as `$distance` (geo) or `$score` (vector). */
+  row: (row: Record<string, unknown>) => Record<string, unknown>;
 }
 
 /** The bound of a one-row write that is no exact primary key: the first match. */
@@ -654,12 +661,26 @@ export class MssqlAdapter extends BaseDbAdapter {
     return this._countWhere(this._where(query.filter));
   }
 
-  /** `COUNT_BIG(*)` of the table's rows matching `where`. */
-  private async _countWhere(where: TSqlFragment): Promise<number> {
-    const sql = `SELECT COUNT_BIG(*) AS "cnt" FROM ${this._quotedTable()} WHERE ${where.sql}`;
-    this._log(sql, where.params);
-    const row = await this._mapped(() => this._exec().get<{ cnt: unknown }>(sql, where.params));
+  /** `COUNT_BIG(*)` of the rows of `from` (else the table) matching `where`. */
+  private async _countWhere(
+    where: TSqlFragment,
+    from: TSqlFragment = { sql: this._quotedTable(), params: [] },
+  ): Promise<number> {
+    const sql = `SELECT COUNT_BIG(*) AS "cnt" FROM ${from.sql} WHERE ${where.sql}`;
+    const params = [...from.params, ...where.params];
+    this._log(sql, params);
+    const row = await this._mapped(() => this._exec().get<{ cnt: unknown }>(sql, params));
     return Number(row?.cnt ?? 0);
+  }
+
+  /** A page and a count beside it, at once (one after the other in a transaction: one connection). */
+  private async _pageAndCount(
+    page: Promise<Array<Record<string, unknown>>>,
+    count: () => Promise<number>,
+  ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
+    if (this.inTransactionScope()) await page;
+    const [data, total] = await Promise.all([page, count()]);
+    return { data, count: total };
   }
 
   // ── Aggregates and calendar buckets ─────────────────────────────────────
@@ -800,8 +821,8 @@ export class MssqlAdapter extends BaseDbAdapter {
     return [...this._textSearchIndexes(), ...vectors];
   }
 
-  /** The text entries of {@link getSearchIndexes}. */
-  private _textSearchIndexes(): TSearchIndexInfo[] {
+  /** The text entries of {@link getSearchIndexes} (memoized: not to be changed). */
+  private _textSearchIndexes(): readonly TSearchIndexInfo[] {
     const fullText = canHaveFullText({
       isView: this._table.isView,
       pkCols: this._pkCols,
@@ -822,7 +843,7 @@ export class MssqlAdapter extends BaseDbAdapter {
       }));
       memo = this._searchIndexesMemo = { src, list };
     }
-    return [...memo.list];
+    return memo.list;
   }
 
   /**
@@ -849,14 +870,9 @@ export class MssqlAdapter extends BaseDbAdapter {
   ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
     if (!text.trim()) return { data: [], count: 0 };
     const search = await this._fullTextSearch(text, query, indexName);
-    const page = this._searchPage(search, query.controls);
-    // a transaction is one connection: one statement after the other
-    if (this.inTransactionScope()) await page;
-    const [data, count] = await Promise.all([
-      page,
+    return this._pageAndCount(this._searchPage(search, query.controls), () =>
       this._fullText(() => this._countWhere(search.where)),
-    ]);
-    return { data, count };
+    );
   }
 
   /**
@@ -1013,13 +1029,7 @@ export class MssqlAdapter extends BaseDbAdapter {
     query: DbQuery,
     indexName?: string,
   ): Promise<Array<Record<string, unknown>>> {
-    const source = this._geoSource(point, query, indexName);
-    const rows = await this._distancePage(
-      source,
-      geoWindowFromControls(query.controls as Record<string, unknown>),
-      query.controls,
-    );
-    return rows.map(renameGeoDistance);
+    return this._distancePage(this._geoSearch(point, query, indexName));
   }
 
   /** {@link geoSearch}'s page and the count of every row within the window. */
@@ -1028,20 +1038,22 @@ export class MssqlAdapter extends BaseDbAdapter {
     query: DbQuery,
     indexName?: string,
   ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
-    const source = this._geoSource(point, query, indexName);
-    const window = geoWindowFromControls(query.controls as Record<string, unknown>);
-    const { data, count } = await this._distancePageAndCount(source, window, query.controls);
-    return { data: data.map(renameGeoDistance), count };
+    return this._distancePageAndCount(this._geoSearch(point, query, indexName));
   }
 
-  /** The rows of the geo index's column (`_resolveGeoColumn`) with their distance from `point`. */
-  private _geoSource(point: [number, number], query: DbQuery, indexName?: string): TSqlFragment {
+  /** The rows of the geo index's column (`_resolveGeoColumn`) by their distance from `point`. */
+  private _geoSearch(point: [number, number], query: DbQuery, indexName?: string): TDistanceSearch {
     const column = this._resolveGeoColumn(indexName);
-    return distanceSource(
-      this.resolveTableName(),
-      geoDistanceSql(sourceColumn(column), point),
-      this._sourceWhere(query.filter),
-    );
+    return {
+      source: distanceSource(
+        this.resolveTableName(),
+        geoDistanceSql(sourceColumn(column), point),
+        this._sourceWhere(query.filter),
+      ),
+      window: geoWindowFromControls(query.controls as Record<string, unknown>),
+      controls: query.controls,
+      row: renameGeoDistance,
+    };
   }
 
   /**
@@ -1067,9 +1079,7 @@ export class MssqlAdapter extends BaseDbAdapter {
     query: DbQuery,
     indexName?: string,
   ): Promise<Array<Record<string, unknown>>> {
-    const search = await this._vectorSearch(vector, query, indexName);
-    const rows = await this._distancePage(search.source, search.window, search.controls);
-    return rows.map((row) => addVectorScore(row, search.metric));
+    return this._distancePage(await this._vectorSearch(vector, query, indexName));
   }
 
   /** {@link vectorSearch}'s page and the count of every row reaching the threshold. */
@@ -1078,26 +1088,15 @@ export class MssqlAdapter extends BaseDbAdapter {
     query: DbQuery,
     indexName?: string,
   ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
-    const search = await this._vectorSearch(vector, query, indexName);
-    const { data, count } = await this._distancePageAndCount(
-      search.source,
-      search.window,
-      search.controls,
-    );
-    return { data: data.map((row) => addVectorScore(row, search.metric)), count };
+    return this._distancePageAndCount(await this._vectorSearch(vector, query, indexName));
   }
 
-  /** The source, window, controls and metric of a vector search over the index `indexName` (else the first). */
+  /** The rows by their distance from `vector` over the index `indexName` (else the first). */
   private async _vectorSearch(
     vector: number[],
     query: DbQuery,
     indexName?: string,
-  ): Promise<{
-    source: TSqlFragment;
-    window: TGeoWindow;
-    controls: DbControls;
-    metric: TVectorMetric;
-  }> {
+  ): Promise<TDistanceSearch> {
     const field = indexName
       ? this._vectorFields.find((f) => f.indexName === indexName)
       : this._vectorFields[0];
@@ -1116,7 +1115,7 @@ export class MssqlAdapter extends BaseDbAdapter {
           threshold === undefined ? undefined : vectorMaxDistance(field.similarity, threshold),
       },
       controls: { ...controls, $limit: controls.$limit ?? (controls.$skip ? 1000 : 20) },
-      metric: field.similarity,
+      row: (row) => addVectorScore(row, field.similarity),
     };
   }
 
@@ -1125,48 +1124,22 @@ export class MssqlAdapter extends BaseDbAdapter {
     return buildWhere(filter, { ...this._exact.where, qualifier: qi(SEARCH_SOURCE_ALIAS) });
   }
 
-  /**
-   * A page of a distance-ranked source (`distanceSource`): within `window`,
-   * closest first, then by the primary key (`$sort` is not used); the
-   * distance column kept under a `$select`, decimals read exactly.
-   */
-  private _distancePage(
-    source: TSqlFragment,
-    window: TGeoWindow,
-    controls: DbControls,
-  ): Promise<Array<Record<string, unknown>>> {
-    const page = { ...controls, $sort: undefined };
-    const distance = controls.$select?.asArray?.length ? DISTANCE : undefined;
-    return this._read(page, (extra) =>
-      sourceRead(
-        source,
-        distanceWindow(window),
-        page,
-        distanceOrder(this._pkCols),
-        [distance, extra].filter(Boolean).join(", ") || undefined,
-      ),
+  /** A page of `search` (`distanceRead`), decimals read exactly. */
+  private async _distancePage(search: TDistanceSearch): Promise<Array<Record<string, unknown>>> {
+    const { source, window, controls } = search;
+    const rows = await this._read(controls, (extra) =>
+      distanceRead(source, window, controls, this._pkCols, extra),
     );
+    return rows.map(search.row);
   }
 
-  /** {@link _distancePage} and the count of every row of `source` within `window`. */
-  private async _distancePageAndCount(
-    source: TSqlFragment,
-    window: TGeoWindow,
-    controls: DbControls,
+  /** {@link _distancePage} and the count of every row of the search's source within its window. */
+  private _distancePageAndCount(
+    search: TDistanceSearch,
   ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
-    const where = distanceWindow(window);
-    const sql = `SELECT COUNT_BIG(*) AS "cnt" FROM ${source.sql} WHERE ${where.sql}`;
-    const params = [...source.params, ...where.params];
-    const countRows = async () => {
-      this._log(sql, params);
-      const row = await this._mapped(() => this._exec().get<{ cnt: unknown }>(sql, params));
-      return Number(row?.cnt ?? 0);
-    };
-    const page = this._distancePage(source, window, controls);
-    // a transaction is one connection: one statement after the other
-    if (this.inTransactionScope()) await page;
-    const [data, count] = await Promise.all([page, countRows()]);
-    return { data, count };
+    return this._pageAndCount(this._distancePage(search), () =>
+      this._countWhere(distanceWindow(search.window), search.source),
+    );
   }
 
   // ── Inserts ─────────────────────────────────────────────────────────────
@@ -1578,12 +1551,7 @@ export class MssqlAdapter extends BaseDbAdapter {
     };
     const changes = await this.syncIndexesWithDiff({
       dryRun,
-      skipIndex: (index) =>
-        index.type === "geo"
-          ? this._geoIndexSkip(index)
-          : isPlainOrUnique(index)
-            ? undefined
-            : null,
+      skipIndex: (index) => this._indexSkip(index),
       listExisting: async () => {
         const indexes = groupIndexRows(
           await exec.all<{ name: string; col: string; desc: boolean; filter: string | null }>(
@@ -1631,12 +1599,14 @@ export class MssqlAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Index sync's verdict on a geo index: built (`undefined`) on a table with
-   * a primary key (the adapter's are clustered), warned and skipped without
-   * one (12008), skipped silently over a column that is no `GEOGRAPHY` (an
-   * encrypted field).
+   * Index sync's verdict on `index`: a plain or unique one is built
+   * (`undefined`); a geo one too on a table with a primary key (the
+   * adapter's are clustered), warned and skipped without one (12008),
+   * skipped silently over a column that is no `GEOGRAPHY` (a `number[]`
+   * field, an encrypted one); any other kind is not this sync's (`null`).
    */
-  private _geoIndexSkip(index: TDbIndex): string | null | undefined {
+  private _indexSkip(index: TDbIndex): string | null | undefined {
+    if (index.type !== "geo") return isPlainOrUnique(index) ? undefined : null;
     const column = index.fields[0]?.name;
     const field = this._table.fieldDescriptors.find((f) => f.physicalName === column);
     if (!field?.isGeoPoint || field.encrypted) return null;
