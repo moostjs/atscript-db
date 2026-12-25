@@ -17,10 +17,12 @@ const MONEY_TYPE = /^(?:small)?money$/i;
  * The exact text of the rendered value `expr` of SQL Server type `sqlType`:
  * `CONVERT(VARCHAR(48), x)` prints a DECIMAL / NUMERIC at its scale
  * (`"12.50"`) and a BIGINT in full; a MONEY / SMALLMONEY takes style 2, all
- * 4 of its decimals (`"12.3456"`; the default style 0 rounds to 2).
+ * 4 of its decimals (`"12.3456"`; the default style 0 rounds to 2). Style 2
+ * prints a DECIMAL and a BIGINT the same way, so an exact value of unknown
+ * type (`sqlType` empty: a view's column, typed by its source) takes it too.
  */
 export function exactTextSql(expr: string, sqlType = ""): string {
-  const style = MONEY_TYPE.test(sqlType.trim()) ? ", 2" : "";
+  const style = sqlType === "" || MONEY_TYPE.test(sqlType.trim()) ? ", 2" : "";
   return `CONVERT(VARCHAR(48), ${expr}${style})`;
 }
 

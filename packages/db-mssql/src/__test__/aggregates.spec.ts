@@ -29,6 +29,13 @@ function fieldOf(path: string): TDbFieldMeta {
   return (table.fieldDescriptors as TDbFieldMeta[]).find((f) => f.path === path)!;
 }
 
+/** A view column over `AgOrder.<path>`: no annotations of its own, the table field as `viewSourceField`. */
+const viewField = (path: string): TDbFieldMeta => ({
+  ...fieldOf(path),
+  type: { metadata: new Map() } as never,
+  viewSourceField: fieldOf(path),
+});
+
 /** `mssqlAggregateArg` over the field `AgOrder.<path>`. */
 const arg = (fn: TDbAggregateFn, path: string) => {
   const field = fieldOf(path);
@@ -94,6 +101,25 @@ describe("results", () => {
       "CONVERT(VARCHAR(48), SUM(x), 2)",
     );
     expect(mssqlAggregateResult("sum", "SUM(x)", { field: fieldOf("qty") })).toBe("SUM(x)");
+  });
+});
+
+describe("over a view's columns", () => {
+  // WHY: a view field carries neither @db.mssql.type nor @db.column.precision: a MONEY column
+  // read with 2 decimals, and an average of a DECIMAL(24, 8) one was not widened
+  it("casts and results follow the column's table field (viewSourceField)", () => {
+    const fee = { field: viewField("fee"), exact: "decimal" as const };
+    expect(mssqlAggregateResult("max", "MAX(x)", fee)).toBe("CONVERT(VARCHAR(48), MAX(x), 2)");
+    expect(mssqlAggregateResult("sum", "SUM(x)", fee)).toBe("CONVERT(VARCHAR(48), SUM(x), 2)");
+    const rate = { field: viewField("rate"), exact: "decimal" as const };
+    expect(mssqlAggregateArg("avg", "x", rate)).toBe("CAST(x AS DECIMAL(38, 12))");
+    expect(mssqlAggregateArg("sum", "x", { field: viewField("tally") })).toBe(
+      "CAST(x AS DECIMAL(38, 0))",
+    );
+    // without a field the type is unknown: style 2 prints any exact type in full
+    expect(mssqlAggregateResult("sum", "SUM(x)", { exact: "decimal" })).toBe(
+      "CONVERT(VARCHAR(48), SUM(x), 2)",
+    );
   });
 });
 

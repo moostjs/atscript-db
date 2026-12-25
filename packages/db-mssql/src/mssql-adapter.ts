@@ -103,10 +103,17 @@ import type {
 import {
   VIEW_DEFINITION_SQL,
   exactColumns,
+  exactViewColumns,
   renderView,
   sameViewDefinition,
   viewCreateError,
 } from "./views";
+
+/** A table's exact columns (physical name → SQL type) and the filter options that cast their comparands. */
+interface TExactColumns {
+  columns: Map<string, string>;
+  where?: TFilterVisitorOptions;
+}
 
 /** The bound of a one-row write that is no exact primary key: the first match. */
 const FIRST_MATCH: TSqlWriteLimit = { count: 1 };
@@ -172,14 +179,8 @@ export class MssqlAdapter extends BaseDbAdapter {
   private _identity?: { column: string; start: number };
   /** Physical primary-key columns. */
   private _pkCols: string[] = [];
-  /**
-   * The exact columns (read as text, compared through a DECIMAL cast):
-   * physical name → SQL type. A table's `decimal` columns; a view's
-   * `decimal` and `long` columns (`exactColumns`).
-   */
-  private _exactColumns = new Map<string, string>();
-  /** The options of {@link _where}: the exact comparand casts, when there are exact columns. */
-  private _whereOpts?: TFilterVisitorOptions;
+  /** {@link _exact}, reset with the metadata. */
+  private _exactMemo?: TExactColumns;
 
   // ── Memos ───────────────────────────────────────────────────────────────
   private _poolExec?: TMssqlExecutor;
@@ -331,11 +332,27 @@ export class MssqlAdapter extends BaseDbAdapter {
       column: key.physicalName,
       start: (key.defaultValue as { start?: number }).start ?? 1,
     };
-    this._exactColumns = exactColumns(fields, this._table.isView);
-    this._whereOpts =
-      this._exactColumns.size > 0
-        ? { placeholder: decimalOperandPlaceholder(this._exactColumns) }
-        : undefined;
+    this._exactMemo = undefined;
+  }
+
+  /**
+   * The exact columns (read as text, compared through a DECIMAL cast):
+   * physical name → SQL type — a table's `decimal` columns
+   * (`exactColumns`), a view's `decimal` and `long` columns that hold an
+   * exact value (`exactViewColumns`) — and the options of {@link _where}
+   * that cast their comparands. Built on first use: a view asks the space
+   * for its aggregates' sources.
+   */
+  private get _exact(): TExactColumns {
+    if (!this._exactMemo) {
+      const columns = this._table.isView
+        ? exactViewColumns(this._table as AtscriptDbView, this._space, this.logger)
+        : exactColumns(this._table.fieldDescriptors);
+      const where =
+        columns.size > 0 ? { placeholder: decimalOperandPlaceholder(columns) } : undefined;
+      this._exactMemo = { columns, where };
+    }
+    return this._exactMemo;
   }
 
   /**
@@ -455,7 +472,7 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   /** The WHERE of a filter on this table, decimal comparands cast exactly. */
   private _where(filter: FilterExpr): TSqlFragment {
-    return buildWhere(filter, this._whereOpts);
+    return buildWhere(filter, this._exact.where);
   }
 
   async findOne(query: DbQuery): Promise<Record<string, unknown> | null> {
@@ -492,7 +509,7 @@ export class MssqlAdapter extends BaseDbAdapter {
     build: (table: string, where: TSqlFragment, extra: string | undefined) => TSqlFragment,
   ): Promise<Array<Record<string, unknown>>> {
     if (query.controls.$limit === 0) return [];
-    const reads = decimalReads(this._exactColumns, query.controls.$select);
+    const reads = decimalReads(this._exact.columns, query.controls.$select);
     const { sql, params } = build(this.resolveTableName(), this._where(query.filter), reads?.extra);
     this._log(sql, params);
     return restoreDecimals(await this._mapped(() => this._exec().all(sql, params)), reads);
@@ -559,7 +576,7 @@ export class MssqlAdapter extends BaseDbAdapter {
     if (!controls.$count && controls.$limit === 0) return [];
     const table = this.resolveTableName();
     const where = this._where(query.filter);
-    const exact = new Set([...this._exactColumns.keys(), ...exactAliases(controls)]);
+    const exact = new Set([...this._exact.columns.keys(), ...exactAliases(controls)]);
     const filterOptions = { placeholder: decimalOperandPlaceholder(exact) };
     if (controls.$count) {
       const { sql, params } = buildAggregateCount(
@@ -577,7 +594,7 @@ export class MssqlAdapter extends BaseDbAdapter {
       );
       return [{ count: Number(row?.count ?? 0) }];
     }
-    const reads = textReads(exactGroupKeys(controls, this._exactColumns));
+    const reads = textReads(exactGroupKeys(controls, this._exact.columns));
     const { sql, params } = buildAggregateSelect(
       mssqlDialect,
       table,
@@ -835,7 +852,7 @@ export class MssqlAdapter extends BaseDbAdapter {
    * statement; it runs alone (`CREATE VIEW` must start its batch).
    */
   private async _ensureView(view: AtscriptDbView): Promise<void> {
-    const ddl = renderView(view, this.resolveTableName(), mssqlDialect, this._space);
+    const ddl = renderView(view, this.resolveTableName(), mssqlDialect, this._space, this.logger);
     await this._ensureSchema();
     const exec = this._exec();
     const params = [this._quotedTable()];

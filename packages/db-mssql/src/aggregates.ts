@@ -30,8 +30,17 @@ function decimalAvgArg(arg: string, field: TDbFieldMeta | undefined): string {
 }
 
 /** Whether `field` is stored as a BIGINT (int64 / uint32 / uint64, timestamps, increments, `@db.mssql.type`). */
-function storedAsBigint(field: TDbFieldMeta | undefined): boolean {
+export function storedAsBigint(field: TDbFieldMeta | undefined): boolean {
   return field !== undefined && /^BIGINT\b/i.test(mssqlTypeFromField(field));
+}
+
+/**
+ * The field whose column holds the values of `field`: a view column's table
+ * field (`viewSourceField`), whose annotations (`@db.column.precision`,
+ * `@db.mssql.type`) a view field does not carry; else `field` itself.
+ */
+function storageField(field: TDbFieldMeta | undefined): TDbFieldMeta | undefined {
+  return field?.viewSourceField ?? field;
 }
 
 /**
@@ -50,22 +59,24 @@ function storedAsBigint(field: TDbFieldMeta | undefined): boolean {
  * - anything else as is.
  *
  * A view's aggregate gets its source field from `aggregateSourceFields`
- * (views.ts), so the same rules apply there; without a field (a JSON leaf)
- * only `src.exact` decides.
+ * (views.ts), so the same rules apply there; an aggregate over a view's
+ * column follows the column's table field ({@link storageField}); without a
+ * field (a JSON leaf) only `src.exact` decides.
  */
 export function mssqlAggregateArg(fn: TDbAggregateFn, arg: string, src: TAggregateSource): string {
+  const field = storageField(src.field);
   switch (fn) {
     case "sum": {
       if (src.exact === "decimal") return arg;
-      return `CAST(${arg} AS ${src.exact === "long" || storedAsBigint(src.field) ? WHOLE_SUM : "FLOAT"})`;
+      return `CAST(${arg} AS ${src.exact === "long" || storedAsBigint(field) ? WHOLE_SUM : "FLOAT"})`;
     }
     case "avg": {
-      if (src.exact === "decimal") return decimalAvgArg(arg, src.field);
+      if (src.exact === "decimal") return decimalAvgArg(arg, field);
       return `CAST(${arg} AS ${src.exact === "long" ? WHOLE_SUM : "FLOAT"})`;
     }
     case "min":
     case "max": {
-      return src.field?.designType === "boolean" ? `CAST(${arg} AS TINYINT)` : arg;
+      return field?.designType === "boolean" ? `CAST(${arg} AS TINYINT)` : arg;
     }
     default: {
       return arg;
@@ -84,8 +95,9 @@ function exactFn(fn: string): boolean {
 /**
  * The SELECT-list output of aggregate `fn` (`SqlDialect.aggregateResult`):
  * an exact one ({@link exactFn}) leaves the server as its exact text
- * (`exactTextSql`) — the driver reads DECIMAL as a lossy JS number. The
- * shared builder keeps the bare `expr` for ORDER BY and HAVING.
+ * (`exactTextSql`, by the type of its column's field, {@link storageField})
+ * — the driver reads DECIMAL as a lossy JS number. The shared builder keeps
+ * the bare `expr` for ORDER BY and HAVING.
  */
 export function mssqlAggregateResult(
   fn: TDbAggregateFn,
@@ -93,7 +105,8 @@ export function mssqlAggregateResult(
   src: TAggregateSource,
 ): string {
   if (!src.exact || !exactFn(fn)) return expr;
-  return exactTextSql(expr, src.field && mssqlTypeFromField(src.field));
+  const field = storageField(src.field);
+  return exactTextSql(expr, field && mssqlTypeFromField(field));
 }
 
 /**
@@ -159,7 +172,7 @@ export function exactGroupKeys(
   if (!inner) return pickColumns(decimalColumns, controls.$select?.asArray);
   const innerColumns = pickColumns(decimalColumns, inner.$select?.asArray);
   for (const [alias, field] of exactAliasSources(inner.$select)) {
-    innerColumns.set(alias, mssqlTypeFromField(field));
+    innerColumns.set(alias, mssqlTypeFromField(field.viewSourceField ?? field));
   }
   return pickColumns(innerColumns, controls.$select?.asArray);
 }

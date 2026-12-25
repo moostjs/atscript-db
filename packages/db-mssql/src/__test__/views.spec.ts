@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from "vite-plus/test";
+import { describe, it, expect, beforeAll, vi } from "vite-plus/test";
 import { ALL_VIEW_CAPABILITIES, DbSpace } from "@atscript/db";
 import type { TDbFieldMeta } from "@atscript/db";
 
@@ -7,6 +7,7 @@ import { MssqlAdapter } from "../mssql-adapter";
 import {
   VIEW_DEFINITION_SQL,
   exactColumns,
+  exactViewColumns,
   renderView,
   sameViewDefinition,
   viewCreateError,
@@ -160,21 +161,56 @@ describe("create or alter only when the definition differs", () => {
 });
 
 describe("reads", () => {
-  it("a view's decimal and long columns are exact: read as text, compared through a DECIMAL cast", async () => {
+  it("a table's decimal columns are exact (a long reads exactly anyway)", () => {
     expect([
-      ...exactColumns([field("d", "decimal"), field("l", "long"), field("n", "number")], true),
-    ]).toEqual([
-      ["d", "DECIMAL(10,2)"],
-      ["l", "BIGINT"],
-    ]);
+      ...exactColumns([field("d", "decimal"), field("l", "long"), field("n", "number")]),
+    ]).toEqual([["d", "DECIMAL(10,2)"]]);
+  });
+
+  it("a view's decimal and long columns are exact by what they hold: read as text (style 2), compared through a DECIMAL cast", async () => {
     const { driver, space } = bindSpace();
     await space
       .getView(fx.VwGrpBig)
       .findMany({ filter: { bigSum: "18014398509481986" }, controls: {} });
     const [read] = driver.calls;
     expect(read!.sql).toBe(
-      `SELECT *, CONVERT(VARCHAR(48), "bigSum") AS "__as_d0" FROM "vw_grp_big" WHERE "bigSum" = CAST(? AS DECIMAL(38, 0))`,
+      `SELECT *, CONVERT(VARCHAR(48), "bigSum", 2) AS "__as_d0" FROM "vw_grp_big" WHERE "bigSum" = CAST(? AS DECIMAL(38, 0))`,
     );
+  });
+
+  // WHY: a decimal / long view field over a number source holds a FLOAT, which
+  // CONVERT printed with 6 digits ("1.23457e+006"); a MONEY one lost 2 decimals
+  it("a view column holding a FLOAT is no exact column; a projected or aggregated MONEY is one", async () => {
+    const ve = await import("./fixtures/view-exact.as");
+    const space = new DbSpace(() => new MssqlAdapter(createMockDriver()));
+    void space.getTable(ve.VeItem);
+    const exact = (type: unknown) =>
+      [...exactViewColumns(space.getView(type as never), space)].map(([name]) => name);
+    expect(exact(ve.VeMoney)).toEqual(["amt", "tiny"]);
+    expect(exact(ve.VeMoneyAgg)).toEqual(["total", "low", "high", "mean"]);
+    // sums and averages of numbers are FLOATs; the sum of a BIGINT column is a DECIMAL(38, 0)
+    expect(exact(ve.VeFloatAgg)).toEqual(["stampSum"]);
+    // without the space the BIGINT source is not known
+    expect([...exactViewColumns(space.getView(ve.VeFloatAgg))]).toEqual([]);
+    expect(exactViewColumns(space.getView(ve.VeMoney)).get("amt")).toBe("");
+  });
+
+  it("a source the space refuses renders without its field types, with a warning", () => {
+    const { space } = bindSpace();
+    const totals = space.getView(fx.VwGrpTotals);
+    const refusing = {
+      get: () => {
+        throw new Error("space closed");
+      },
+    } as unknown as DbSpace;
+    const warn = vi.fn();
+    const ddl = renderView(totals, "vw_grp_totals", mssqlDialect, refusing, { warn } as never);
+    expect(ddl).toBe(renderView(totals, "vw_grp_totals", mssqlDialect));
+    expect(warn.mock.calls).toEqual([
+      [
+        `[atscript/db-mssql] View "vw_grp_totals": its source "vw_orders" is refused by the space, so its aggregates go without the source's field types (space closed)`,
+      ],
+    ]);
   });
 });
 

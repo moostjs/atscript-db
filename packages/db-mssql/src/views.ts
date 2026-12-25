@@ -4,13 +4,18 @@
  * an unchanged view untouched, and the exact columns a table or view reads
  * as text.
  */
-import { aliasTargetOf } from "@atscript/db";
-import type { AtscriptDbReadable, AtscriptDbView, DbSpace, TDbFieldMeta } from "@atscript/db";
+import { aliasTargetOf, exactKindOf } from "@atscript/db";
+import type {
+  AtscriptDbReadable,
+  AtscriptDbView,
+  DbSpace,
+  TDbFieldMeta,
+  TGenericLogger,
+} from "@atscript/db";
 import { buildCreateView } from "@atscript/db-sql-tools";
 import type { SqlDialect } from "@atscript/db-sql-tools";
-import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 
-import { mssqlAggregateArg } from "./aggregates";
+import { mssqlAggregateArg, storedAsBigint } from "./aggregates";
 import { errorNumber } from "./driver/driver-error";
 import { qi } from "./quote";
 import { mssqlTypeFromField } from "./type-mapper";
@@ -21,15 +26,27 @@ export const VIEW_DEFINITION_SQL = `SELECT OBJECT_DEFINITION(OBJECT_ID(?, N'V'))
 /** The keyword prefix SQL Server rewrites when it stores a view (`CREATE OR ALTER` → `CREATE   `). */
 const CREATE_VIEW_PREFIX = /^\s*CREATE\s+(?:OR\s+ALTER\s+)?VIEW\s+/i;
 
-/** The table or view of `type` in `space`; `undefined` without either, or when the space refuses it. */
+/**
+ * The table or view of `type` (the view's source `scope`) in `space`;
+ * `undefined` without either, or when the space refuses it — then with a
+ * warning on `logger`.
+ */
 function readableOf(
+  view: AtscriptDbView,
+  scope: string,
   space: DbSpace | undefined,
-  type: TAtscriptAnnotatedType | undefined,
+  logger: TGenericLogger | undefined,
 ): AtscriptDbReadable | undefined {
+  const { entryTable, entryType, joins } = view.viewPlan;
+  const type =
+    scope === entryTable ? entryType() : joins.find((join) => join.scope === scope)?.targetType();
   if (!space || !type) return undefined;
   try {
     return space.get(aliasTargetOf(type) ?? type);
-  } catch {
+  } catch (error) {
+    logger?.warn(
+      `[atscript/db-mssql] View "${view.tableName}": its source "${scope}" is refused by the space, so its aggregates go without the source's field types (${(error as Error).message})`,
+    );
     return undefined;
   }
 }
@@ -47,28 +64,33 @@ function readableOf(
 function aggregateSourceFields(
   view: AtscriptDbView,
   space: DbSpace | undefined,
+  logger?: TGenericLogger,
 ): Map<string, TDbFieldMeta> {
-  const { entryTable, entryType, joins } = view.viewPlan;
-  const typeOf = new Map([
-    [entryTable, entryType],
-    ...joins.map((join) => [join.scope, join.targetType] as const),
-  ]);
+  const readables = new Map<string, AtscriptDbReadable | undefined>();
   const fields = new Map<string, TDbFieldMeta>();
   for (const m of view.getViewColumnMappings()) {
     if (!m.aggFn || m.sourceColumn === "*" || m.json) continue;
-    const key = `${qi(m.sourceTable)}.${qi(m.sourceColumn)}`;
-    const field = readableOf(space, typeOf.get(m.sourceTable)?.())?.columnDescriptors.find(
-      (f) => f.physicalName === m.sourceColumn,
-    );
-    if (field) fields.set(key, field.viewSourceField ?? field);
+    if (!readables.has(m.sourceTable)) {
+      readables.set(m.sourceTable, readableOf(view, m.sourceTable, space, logger));
+    }
+    const field = readables
+      .get(m.sourceTable)
+      ?.columnDescriptors.find((f) => f.physicalName === m.sourceColumn);
+    if (field) fields.set(sourceKey(m.sourceTable, m.sourceColumn), field.viewSourceField ?? field);
   }
   return fields;
+}
+
+/** The rendered source of an aggregate, `"scope"."column"` (the key of {@link aggregateSourceFields}). */
+function sourceKey(scope: string, column: string): string {
+  return `${qi(scope)}.${qi(column)}`;
 }
 
 /**
  * `CREATE OR ALTER VIEW <name> AS <select>`: the shared builder
  * (`buildCreateView`) with `dialect`, its aggregates given their source
- * fields from `space` ({@link aggregateSourceFields}; none without it).
+ * fields from `space` ({@link aggregateSourceFields}; none without it, a
+ * source the space refuses with a warning on `logger`).
  *
  * @throws before anything runs, for what the builder cannot render (a
  *   `matches` predicate)
@@ -78,8 +100,9 @@ export function renderView(
   name: string,
   dialect: SqlDialect,
   space?: DbSpace,
+  logger?: TGenericLogger,
 ): string {
-  const fields = aggregateSourceFields(view, space);
+  const fields = aggregateSourceFields(view, space, logger);
   const viewDialect: SqlDialect = {
     ...dialect,
     aggregateArg: (fn, arg, src) => mssqlAggregateArg(fn, arg, { ...src, field: fields.get(arg) }),
@@ -111,22 +134,60 @@ export function viewCreateError(name: string, error: unknown): unknown {
   );
 }
 
+/** A `decimal` / `long` column that the core reads, writes and compares by its kind. */
+function exactField(f: TDbFieldMeta): boolean {
+  return (
+    exactKindOf(f.designType) !== undefined && !f.ignored && !f.encrypted && f.storage !== "json"
+  );
+}
+
 /**
- * The exact columns of a table or view (physical name → SQL Server type),
- * read through a text cast and compared through a DECIMAL cast: its
- * `decimal` columns, and a view's `long` columns too — one can be a
- * `DECIMAL(38, 0)` sum, which the driver reads as a lossy JS number.
+ * The exact columns of a table (physical name → SQL Server type), read
+ * through a text cast (`exactTextSql`) and compared through a DECIMAL cast:
+ * its `decimal` columns (a `long` reads exactly anyway).
  */
-export function exactColumns(fields: readonly TDbFieldMeta[], view: boolean): Map<string, string> {
+export function exactColumns(fields: readonly TDbFieldMeta[]): Map<string, string> {
   return new Map(
     fields
-      .filter(
-        (f) =>
-          (f.designType === "decimal" || (view && f.designType === "long")) &&
-          !f.ignored &&
-          !f.encrypted &&
-          f.storage !== "json",
-      )
+      .filter((f) => f.designType === "decimal" && exactField(f))
       .map((f) => [f.physicalName, mssqlTypeFromField(f)]),
   );
+}
+
+/**
+ * The exact columns of a view, like {@link exactColumns}: its `decimal` and
+ * `long` columns whose value is exact — a column of a managed view by what
+ * it holds:
+ *
+ * - a table field's values (`viewSourceField`: the column, or `min` / `max`
+ *   over it, through views over views) when that field is `decimal` / `long`;
+ * - else a value of its own over a `decimal` / `long` source (`exact`: a sum
+ *   or average), or the `sum` of a column stored as BIGINT (a
+ *   `DECIMAL(38, 0)`, `mssqlAggregateArg`).
+ *
+ * Any other holds a FLOAT (a sum or average of numbers, `min` / `max` of
+ * one): it reads as a number, which the core writes as the kind's text. The
+ * SQL type is left unknown (`""`): it follows the source, MONEY too, and
+ * `exactTextSql` prints any exact type in full. An external view's
+ * `decimal` and `long` columns are all exact (its SQL is not known).
+ */
+export function exactViewColumns(
+  view: AtscriptDbView,
+  space?: DbSpace,
+  logger?: TGenericLogger,
+): Map<string, string> {
+  let exact = view.fieldDescriptors.filter(exactField);
+  if (!view.isExternal && exact.length > 0) {
+    const mappings = new Map(view.getViewColumnMappings().map((m) => [m.viewColumn, m]));
+    const sources = aggregateSourceFields(view, space, logger);
+    exact = exact.filter((f) => {
+      if (f.viewSourceField) return exactKindOf(f.viewSourceField.designType) !== undefined;
+      const m = mappings.get(f.physicalName);
+      if (m?.exact) return true;
+      return (
+        m?.aggFn === "sum" && storedAsBigint(sources.get(sourceKey(m.sourceTable, m.sourceColumn)))
+      );
+    });
+  }
+  return new Map(exact.map((f) => [f.physicalName, ""]));
 }
