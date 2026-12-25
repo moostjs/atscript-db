@@ -3,7 +3,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { FilterExpr } from "@uniqu/core";
 
 import { type BaseDbAdapter } from "../base-adapter";
-import { DbError } from "../db-error";
+import { DbError, notSupported } from "../db-error";
+import { isDbFieldOp } from "../ops";
 import { fkMissingEntries, fkRestrictEntry } from "../table/error-utils";
 import { UniquSelect } from "../query/uniqu-select";
 import type { TableMetadata } from "../table/table-metadata";
@@ -49,7 +50,9 @@ export class ApplicationIntegrity extends IntegrityStrategy {
    * Collects the distinct keys across items, batches them into target-table
    * lookups, and throws FK_VIOLATION if any references are missing. An item
    * with a null or absent key part (a patch that does not name the key)
-   * references nothing.
+   * references nothing. A field operation (`$inc` / `$dec` / `$mul`) on a
+   * key is refused (`NOT_SUPPORTED`, at the key's path): its result is not
+   * known without reading the row.
    */
   async validateForeignKeys(
     items: Array<Record<string, unknown>>,
@@ -389,12 +392,29 @@ interface TKeyLookup {
   keys: unknown[];
 }
 
+/**
+ * `item`'s value of foreign-key field `field`.
+ * @throws `NOT_SUPPORTED` at `field` for a field operation, whose result
+ *   cannot be checked without reading the row
+ */
+function keyValue(item: Record<string, unknown>, field: string): unknown {
+  const value = fieldValue(item, field);
+  if (isDbFieldOp(value)) {
+    throw notSupported(
+      `Field operations ($inc/$dec/$mul) are not supported on foreign key "${field}": ` +
+        `its reference is checked before the write, which cannot know the result — set the value instead`,
+      field,
+    );
+  }
+  return value;
+}
+
 /** The lookup of a single-field foreign key: `{ target: { $in } }`. */
 function keyLookup(items: Array<Record<string, unknown>>, fk: TDbForeignKey): TKeyLookup[] {
   const field = fk.fields[0]!;
   const values = new Set<unknown>();
   for (const item of items) {
-    const value = fieldValue(item, field);
+    const value = keyValue(item, field);
     if (value !== null && value !== undefined) values.add(value);
   }
   if (values.size === 0) return [];
@@ -406,7 +426,7 @@ function keyLookup(items: Array<Record<string, unknown>>, fk: TDbForeignKey): TK
 function tupleLookups(items: Array<Record<string, unknown>>, fk: TDbForeignKey): TKeyLookup[] {
   const tuples = new Map<string, unknown[]>();
   for (const item of items) {
-    const tuple = fk.fields.map((field) => fieldValue(item, field));
+    const tuple = fk.fields.map((field) => keyValue(item, field));
     if (tuple.some((value) => value === null || value === undefined)) continue;
     tuples.set(JSON.stringify(tuple.map(keyString)), tuple);
   }

@@ -74,6 +74,7 @@ The database calculates. So two calls at the same time never lose a change, whic
 - They work on fields of type `number`, not on `decimal`, `long` or a text.
 - On a whole-number field such as `number.int`, the amount must be a whole number too: `$inc(0.5)` and `$mul(1.1)` are refused with the code `FIELD_OP_NOT_INTEGER`.
 - They work in `updateOne`, `bulkUpdate` and `updateMany`, at the top of the row and in an object with the [merge strategy](#merge-strategy).
+- On a [foreign key](/relations/foreign-keys), MongoDB and the memory adapter refuse them with the code `NOT_SUPPORTED`: there Atscript DB checks the key before the write, when the result is not known yet.
 
 ::: warning The result is not checked
 `$dec` can go below 0, even if the model says `@expect.min 0`: the rules are checked on the values that you send, and the new number exists only in the database. Put the condition into the filter:
