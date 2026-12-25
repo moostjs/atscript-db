@@ -13,14 +13,18 @@ const reachable = await mysqlReachable();
 
 let driver: Mysql2Driver;
 let t: any;
+let people: any;
 
 beforeAll(async () => {
   if (!reachable) return;
   await prepareFixtures();
   const fx = (await import("./fixtures/constraint-errors.as")) as any;
   driver = new Mysql2Driver(await recreateMysqlDatabase(DB));
-  t = new DbSpace(() => new MysqlAdapter(driver)).getTable(fx.CeHousehold);
+  const space = new DbSpace(() => new MysqlAdapter(driver));
+  t = space.getTable(fx.CeHousehold);
+  people = space.getTable(fx.CePerson);
   await t.ensureTable();
+  await people.ensureTable();
   await t.insertMany([
     { id: 1, name: "a" },
     { id: 2, name: "b" },
@@ -69,6 +73,46 @@ describe.skipIf(!reachable)("[mysql live] an error caught inside a transaction",
     }
     // The connections work again.
     await t.getAdapter().withTransaction(() => t.updateOne({ id: 1, name: "a" }));
+  });
+
+  it("writes started together with the one that hits the deadlock are not stored either", async () => {
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => (release = resolve));
+    let locked = 0;
+    const work = (own: number, other: number) =>
+      t.getAdapter().withTransaction(async () => {
+        await t.updateOne({ id: own, name: `by ${own}` });
+        if (++locked === 2) release();
+        await ready;
+        await Promise.all([
+          t.updateOne({ id: other, name: `by ${own}` }),
+          t.insertOne({ id: 20 + own, name: "with it" }),
+          people.insertOne({ id: 20 + own, name: "another table" }),
+        ]);
+      });
+    const results = await Promise.allSettled([work(1, 2), work(2, 1)]);
+    const lost = results.findIndex((r) => r.status === "rejected");
+    expect((results[lost] as PromiseRejectedResult).reason).toMatchObject({ code: "DEADLOCK" });
+    const winner = lost === 0 ? 2 : 1;
+    const ids = async (table: any) =>
+      (await table.findMany({ filter: { id: { $gt: 20 } }, controls: {} })).map((r: any) => r.id);
+    expect(await ids(t)).toEqual([20 + winner]);
+    expect(await ids(people)).toEqual([20 + winner]);
+  });
+
+  it("writes that wait behind another error are not stored either", async () => {
+    const run = t
+      .getAdapter()
+      .withTransaction(() =>
+        Promise.all([
+          t.insertOne({ id: 1, name: "used id" }),
+          ...[31, 32, 33, 34].map((id) => t.insertOne({ id, name: "waits" })),
+        ]),
+      );
+    await expect(run).rejects.toMatchObject({ code: "CONFLICT" });
+    // (late ones would arrive by now)
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await t.count({ filter: { id: { $gt: 30 } } })).toBe(0);
   });
 
   it("another refused write leaves it open", async () => {

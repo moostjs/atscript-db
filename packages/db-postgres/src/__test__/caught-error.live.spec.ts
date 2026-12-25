@@ -38,10 +38,34 @@ describe.skipIf(!reachable)("[pg live] an error caught inside a transaction", ()
       return "stored";
     });
     await expect(run).rejects.toThrow(/was not stored: an error in it was caught/);
+    await expect(run).rejects.toMatchObject({ cause: { code: "23505" } });
     expect(await t.count({ filter: {} })).toBe(1);
     // The connection goes back to the pool and works.
     await t.getAdapter().withTransaction(() => t.insertOne({ id: 3, name: "c" }));
     expect(await t.count({ filter: {} })).toBe(2);
+  });
+
+  it("a deadlock can be tried again", async () => {
+    await t.insertMany([
+      { id: 11, name: "a" },
+      { id: 12, name: "b" },
+    ]);
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => (release = resolve));
+    let locked = 0;
+    const work = (own: number, other: number) =>
+      t.getAdapter().withTransaction(async () => {
+        await t.updateOne({ id: own, name: `by ${own}` });
+        if (++locked === 2) release();
+        await ready;
+        await t.updateOne({ id: other, name: `by ${own}` }).catch(() => {});
+        // Refused, because the transaction is over: not the cause of anything.
+        await t.count({ filter: {} }).catch(() => {});
+      });
+    const results = await Promise.allSettled([work(11, 12), work(12, 11)]);
+    const failed = results.filter((r) => r.status === "rejected");
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.reason).toMatchObject({ code: "DEADLOCK", retryable: true });
   });
 
   it("conflicts that the insert itself ignores do not end it", async () => {

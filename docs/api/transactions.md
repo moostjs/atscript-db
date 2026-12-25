@@ -58,7 +58,7 @@ await db.getAdapter(Customer).withTransaction(async () => {
 });
 ```
 
-After a refused write, PostgreSQL accepts no further statement in this transaction. The next one throws `current transaction is aborted`, a plain error of the driver without a code. If there is no next one, `withTransaction` throws at its end, and nothing is stored. MongoDB starts the whole function again, and again, until it gives up after two minutes with `SERIALIZATION_FAILURE`. SQLite and MySQL go on, so you do not notice it in a test with SQLite. Only after a deadlock MySQL has undone everything: then each further call and `withTransaction` itself throw `DEADLOCK` again.
+After a refused write, PostgreSQL accepts no further statement in this transaction. The next one throws `current transaction is aborted`, a plain error of the driver without a code. If there is no next one, `withTransaction` throws at its end, with your error as `cause`, and nothing is stored. MongoDB starts the whole function again, and again, until it gives up after two minutes with `SERIALIZATION_FAILURE`. SQLite and MySQL go on, so you do not notice it in a test with SQLite. Only after a deadlock MySQL has undone everything: then each further call and `withTransaction` itself throw `DEADLOCK` again.
 
 To skip rows that exist, use [`onConflict: "ignore"`](/api/upsert). Otherwise catch the error outside of `withTransaction`. An error that the model finds, such as a missing field, does not reach the database and is harmless.
 
