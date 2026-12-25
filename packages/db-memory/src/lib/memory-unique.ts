@@ -48,8 +48,8 @@ export function recordUniqueIndex(
  * instant), so each component is type-tagged:
  *
  * - an optional member absent / `null` → `undefined` (present-only index);
- * - `NaN`, an invalid `Date`, or any other object (arrays included — compared
- *   by reference, and rows never share one) → `undefined`: equal to nothing;
+ * - `NaN`, an invalid `Date`, or any other object (arrays included) →
+ *   `undefined`: no unique key is made of one;
  * - a required member that is `null` or missing is a value like any other
  *   (`null` ≠ missing).
  */

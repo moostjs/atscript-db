@@ -954,7 +954,7 @@ function pathSourceOf(meta: TableMetadata): TQueryPathSource {
  *   anywhere else: it exists only after the read);
  * - a nested-object parent → only `$select`, and only when it expands to
  *   leaf columns (`selectExpansion`); an object stored whole (nested-object
- *   adapters) is no `$groupBy` key or aggregate `$field` either;
+ *   adapters) is only selected or null-tested as well;
  * - everything else is rejected.
  *
  * `predicate` is a filter entry's class and `ops` its operators (checked
@@ -1024,6 +1024,10 @@ export function guardPath(
           );
         }
         return;
+      }
+      // An object stored whole is no comparable value.
+      if ((op === "sort" || op === "filter") && fd.designType === "object" && !nullTest) {
+        throw nestedObjectError(path, op);
       }
       if (op === "sort") {
         if (!adapter.canSortField(fd)) {
