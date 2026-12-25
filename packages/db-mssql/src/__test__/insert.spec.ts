@@ -16,27 +16,46 @@ beforeAll(async () => {
 const items: TMssqlInsertTarget = {
   table: "shop.items",
   identity: "id",
-  keyColumns: ["id"],
+  keys: [{ column: "id", type: "BIGINT" }],
   fill: (column) => (column === "at" ? "CAST(5 AS BIGINT)" : "NULL"),
   inserts: new InsertSqlCache(mssqlDialect),
 };
 const plain: TMssqlInsertTarget = {
   table: "codes",
-  keyColumns: ["code"],
+  keys: [{ column: "code", type: "NVARCHAR(255)" }],
   fill: () => "NULL",
   inserts: new InsertSqlCache(mssqlDialect),
 };
 
+/** A generated-identity `insert` of `items`, its keys OUTPUT INTO a table variable and read back. */
+const keyed = (insert: string) =>
+  `DECLARE @keys TABLE ("id" BIGINT); ${insert}; SELECT "id" FROM @keys`;
+
 describe("planInsertOne", () => {
-  it("OUTPUTs the key when the identity is left to the server", () => {
+  it("OUTPUTs the key INTO a table variable when the identity is left to the server", () => {
     expect(planInsertOne({ a: 1, id: null }, items)).toEqual({
-      sql: `INSERT INTO "shop"."items" ("a") OUTPUT INSERTED."id" VALUES (?)`,
+      sql: keyed(`INSERT INTO "shop"."items" ("a") OUTPUT INSERTED."id" INTO @keys VALUES (?)`),
       params: [1],
       at: [0],
       generated: true,
     });
     expect(planInsertOne({}, items).sql).toBe(
-      `INSERT INTO "shop"."items" OUTPUT INSERTED."id" DEFAULT VALUES`,
+      keyed(`INSERT INTO "shop"."items" OUTPUT INSERTED."id" INTO @keys DEFAULT VALUES`),
+    );
+  });
+
+  it("declares every key column with its type", () => {
+    const seq: TMssqlInsertTarget = {
+      ...items,
+      keys: [
+        { column: "tenant", type: "NVARCHAR(255)" },
+        { column: "id", type: "BIGINT" },
+      ],
+    };
+    expect(planInsertOne({ tenant: "t" }, seq).sql).toBe(
+      `DECLARE @keys TABLE ("tenant" NVARCHAR(255), "id" BIGINT); ` +
+        `INSERT INTO "shop"."items" ("tenant") OUTPUT INSERTED."tenant", INSERTED."id" INTO @keys VALUES (?); ` +
+        `SELECT "tenant", "id" FROM @keys`,
     );
   });
 
@@ -67,10 +86,11 @@ describe("planInsertMany", () => {
     );
     expect(rest).toEqual([]);
     expect(statement).toEqual({
-      sql:
-        `INSERT INTO "shop"."items" ("a", "at", "b") OUTPUT INSERTED."id" ` +
-        `SELECT "a", "at", "b" FROM (VALUES (?, ?, NULL, 0), (?, CAST(5 AS BIGINT), NULL, 1), (NULL, CAST(5 AS BIGINT), ?, 2)) ` +
-        `AS "_v" ("a", "at", "b", "__as_ord") ORDER BY "__as_ord"`,
+      sql: keyed(
+        `INSERT INTO "shop"."items" ("a", "at", "b") OUTPUT INSERTED."id" INTO @keys ` +
+          `SELECT "a", "at", "b" FROM (VALUES (?, ?, NULL, 0), (?, CAST(5 AS BIGINT), NULL, 1), (NULL, CAST(5 AS BIGINT), ?, 2)) ` +
+          `AS "_v" ("a", "at", "b", "__as_ord") ORDER BY "__as_ord"`,
+      ),
       params: [1, 9, 2, "x"],
       at: [0, 1, 2],
       generated: true,
@@ -90,7 +110,9 @@ describe("planInsertMany", () => {
         false,
       ],
       [
-        `INSERT INTO "shop"."items" ("a") OUTPUT INSERTED."id" SELECT "a" FROM (VALUES (?, 0), (?, 1)) AS "_v" ("a", "__as_ord") ORDER BY "__as_ord"`,
+        keyed(
+          `INSERT INTO "shop"."items" ("a") OUTPUT INSERTED."id" INTO @keys SELECT "a" FROM (VALUES (?, 0), (?, 1)) AS "_v" ("a", "__as_ord") ORDER BY "__as_ord"`,
+        ),
         [3, 4],
         [2, 3],
         true,
@@ -112,9 +134,9 @@ describe("planInsertMany", () => {
   it("inserts rows without columns one statement each", () => {
     const statements = planInsertMany([{}, {}, { id: null }], items);
     expect(statements.map((s) => [s.sql, s.at])).toEqual([
-      [`INSERT INTO "shop"."items" OUTPUT INSERTED."id" DEFAULT VALUES`, [0]],
-      [`INSERT INTO "shop"."items" OUTPUT INSERTED."id" DEFAULT VALUES`, [1]],
-      [`INSERT INTO "shop"."items" OUTPUT INSERTED."id" DEFAULT VALUES`, [2]],
+      [keyed(`INSERT INTO "shop"."items" OUTPUT INSERTED."id" INTO @keys DEFAULT VALUES`), [0]],
+      [keyed(`INSERT INTO "shop"."items" OUTPUT INSERTED."id" INTO @keys DEFAULT VALUES`), [1]],
+      [keyed(`INSERT INTO "shop"."items" OUTPUT INSERTED."id" INTO @keys DEFAULT VALUES`), [2]],
     ]);
     expect(planInsertMany([{}, {}], plain).map((s) => s.sql)).toEqual([
       `INSERT INTO "codes" DEFAULT VALUES`,
@@ -143,7 +165,7 @@ describe("planInsertMany", () => {
 });
 
 describe("sortByIdentity", () => {
-  it("sorts OUTPUT rows by their identity as integers, past 2^53 too", () => {
+  it("sorts the key rows by their identity as integers, past 2^53 too", () => {
     const rows = [{ id: 10 }, { id: 9 }, { id: "9007199254740993" }, { id: "9007199254740992" }];
     expect(sortByIdentity(rows, "id")).toEqual([
       { id: 9 },
@@ -160,7 +182,10 @@ describe("the adapter's inserts", () => {
     expect(await adapter.insertOne({ sku: "a", active: true })).toEqual({ insertedId: 41 });
     expect(driver.calls[0]).toMatchObject({
       via: "pool",
-      sql: `INSERT INTO "ms_items" ("sku", "active") OUTPUT INSERTED."id" VALUES (?, ?)`,
+      sql:
+        `DECLARE @keys TABLE ("id" BIGINT); ` +
+        `INSERT INTO "ms_items" ("sku", "active") OUTPUT INSERTED."id" INTO @keys VALUES (?, ?); ` +
+        `SELECT "id" FROM @keys`,
       params: ["a", true],
     });
   });
@@ -214,7 +239,9 @@ describe("the adapter's inserts", () => {
       insertedId: { tenant: "t", seq: 100 },
     });
     expect(driver.calls[0]!.sql).toBe(
-      `INSERT INTO "ms_seq" ("tenant", "label") OUTPUT INSERTED."tenant", INSERTED."seq" VALUES (?, ?)`,
+      `DECLARE @keys TABLE ("tenant" NVARCHAR(255), "seq" BIGINT); ` +
+        `INSERT INTO "ms_seq" ("tenant", "label") OUTPUT INSERTED."tenant", INSERTED."seq" INTO @keys VALUES (?, ?); ` +
+        `SELECT "tenant", "seq" FROM @keys`,
     );
   });
 

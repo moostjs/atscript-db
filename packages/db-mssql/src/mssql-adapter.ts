@@ -1267,7 +1267,10 @@ export class MssqlAdapter extends BaseDbAdapter {
     return (this._insertTargetMemo ??= {
       table: this.resolveTableName(),
       identity: this._identity?.column,
-      keyColumns: this._pkCols,
+      keys: this._pkCols.map((column) => ({
+        column,
+        type: this.typeMapper(this._table.fieldDescriptors.find((f) => f.physicalName === column)!),
+      })),
       fill: defaultFill(this._table.fieldDescriptors, (field) => this.typeMapper(field)),
       inserts: new InsertSqlCache(mssqlDialect),
     });

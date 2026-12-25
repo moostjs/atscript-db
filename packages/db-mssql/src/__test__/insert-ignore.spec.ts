@@ -90,7 +90,9 @@ function setup(initial: Array<{ id: number; sku: string }> = [], hidden: string[
   return { fake, driver, table: table as any, statements, inserts, selects };
 }
 
-const kinds = (calls: CapturedCall[]) => calls.map((c) => c.sql.split(" ")[0]);
+/** Each call's first word; an insert reading its generated keys back (`DECLARE @keys …; INSERT …`) is an INSERT. */
+const kinds = (calls: CapturedCall[]) =>
+  calls.map((c) => c.sql.replace(/^DECLARE @keys TABLE .*?\); (?=INSERT)/, "").split(" ")[0]);
 const ids = (call: CapturedCall) => insertedRows(call.sql, call.params).map((r) => r.id);
 const ignore = { onConflict: "ignore" } as const;
 
@@ -394,7 +396,7 @@ function auto(storedSkus: string[] = [], fail?: (sql: string) => Error | undefin
         : undefined,
   });
   const statements = () =>
-    driver.calls.filter((c) => /^(INSERT|SELECT|SET IDENTITY_INSERT)/.test(c.sql));
+    driver.calls.filter((c) => /^(INSERT|SELECT|SET IDENTITY_INSERT|DECLARE @keys)/.test(c.sql));
   return { driver, table: table as any, statements };
 }
 
