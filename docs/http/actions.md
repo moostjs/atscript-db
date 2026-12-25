@@ -1278,7 +1278,7 @@ The meta builder enforces several rules. Every violation emits a console warning
 
 | Rule                                                                                | Outcome                          |
 | ----------------------------------------------------------------------------------- | -------------------------------- |
-| `@DbAction` method has no `@Post(...)`                                              | warn + drop                      |
+| `@DbAction` method has no route at all                                              | warn when the app starts + drop  |
 | `@DbAction` method's only verb is non-POST (`@Get`, `@Put`, …)                      | warn + drop                      |
 | Both `@DbActionID()` and `@DbActionIDs()` on the same method                        | warn + drop                      |
 | `@DbActionID*` / `@DbActionRow*` co-occurs with `@Body()`                           | warn + drop                      |

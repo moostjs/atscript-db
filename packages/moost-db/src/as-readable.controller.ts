@@ -45,7 +45,7 @@ import {
   PagesControlsDto,
   QueryControlsDto,
 } from "./dto/controls.dto.as";
-import { discoverActions, getControllerFormType } from "./actions/discover";
+import { discoverActions, getControllerFormType, warnUnroutedActions } from "./actions/discover";
 import { readRequestContext } from "./relation-predicates";
 import { localizeForm, localizeMeta } from "./meta/meta-i18n";
 import {
@@ -253,7 +253,7 @@ export abstract class AsReadableController<
     // Bookkeeping only: the path is derived per app from this controller's own
     // bound route once binding is complete (never from the ambient prefix).
     recordBoundType(app, this.constructor, boundType, opts?.canonical);
-    addPublishHook(app);
+    addPublishHook(app, warnUnroutedActions);
     try {
       const p = this.init();
       if (p instanceof Promise) {

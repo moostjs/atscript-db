@@ -602,13 +602,13 @@ interface TDbActionInfo {
 
 `requiredFields` is **server-internal only** — it never crosses the wire. Predicate field-deps are declared by the dev, drive server-side projection widening, and are surfaced to UIs implicitly via the row-level `$actions` overlay (see § `$actions=true`).
 
-`TMetaResponse.actions: TDbActionInfo[]`. Always present; `[]` when none declared. Discovery is **lazy** — runs on first `GET /meta`; warnings (greppable `[moost-db actions]`) emit then, not at `app.init()`.
+`TMetaResponse.actions: TDbActionInfo[]`. Always present; `[]` when none declared. Discovery is **lazy** — runs on first `GET /meta`; warnings (greppable `[moost-db actions]`) emit then, not at `app.init()`; only an action without any route is warned about at `app.init()`.
 
 `TMetaResponse.preferredId: string[]` is also part of the same envelope — see [moost-db.md § Meta endpoint shape](moost-db.md#meta-endpoint-shape).
 
 ## Validation drops (warn + remove from `/meta`)
 
-- `@DbAction` without `@Post(...)` (or with `@Get`/`@Put`/`@Patch`/`@Delete`).
+- `@DbAction` with `@Get`/`@Put`/`@Patch`/`@Delete` only, or without any route (that one warns at `app.init()`).
 - `@Body()` co-occurring with any `@DbActionID*` / `@DbActionRow*`.
 - Mixing row + rows cardinality on same method.
 - `@DbActionDefault()` without `@DbAction(name)` (stranded sugar).

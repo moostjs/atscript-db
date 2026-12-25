@@ -1,6 +1,6 @@
 import { isAnnotatedType, type TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import type { TDbActionInfo, TDbActionLevel } from "@atscript/db";
-import type { Moost, TConsoleBase } from "moost";
+import { getInstanceOwnMethods, type Moost, type TConsoleBase } from "moost";
 
 import { getAtscriptDbMate } from "../mate";
 import { isAsDbReadableControllerSubclass } from "./controller-registry";
@@ -116,6 +116,27 @@ export function discoverRowLevelActions(
   );
   rowLevelActionsCache.set(controllerCtor, filtered);
   return filtered;
+}
+
+/**
+ * Warns about each `@DbAction` method without any route: moost lists bound
+ * handlers only, so {@link discoverActions} never sees it.
+ */
+export function warnUnroutedActions(app: Moost): void {
+  const mate = getAtscriptDbMate();
+  for (const { type, handlers } of app.getControllersOverview()) {
+    const proto = type.prototype as Record<string, unknown>;
+    const routed = new Set(handlers.map((h) => h.method));
+    for (const method of getInstanceOwnMethods(proto)) {
+      const name = mate.read(proto, method)?.atscript_db_action?.name;
+      if (!name || routed.has(method)) continue;
+      app
+        .getLogger("moost-db")
+        .warn(
+          `${WARN_PREFIX} action "${name}" requires @Post(...); no route bound to ${type.name}.${method} — dropping`,
+        );
+    }
+  }
 }
 
 // ── Method-decorator actions ──────────────────────────────────────────────
