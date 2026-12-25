@@ -1,0 +1,52 @@
+import { DbSpace } from "@atscript/db";
+import { SchemaSync, type TSyncOptions } from "@atscript/db/sync";
+import { afterEach, beforeAll, beforeEach, expect, it } from "vite-plus/test";
+
+import { BetterSqlite3Driver } from "../better-sqlite3-driver";
+import { SqliteAdapter } from "../sqlite-adapter";
+import { prepareFixtures } from "./test-utils";
+
+let fx: any;
+let driver: BetterSqlite3Driver;
+beforeAll(async () => {
+  await prepareFixtures();
+  fx = await import("./fixtures/sync-keeps-rows.as");
+});
+beforeEach(() => {
+  driver = new BetterSqlite3Driver(":memory:");
+});
+afterEach(() => driver.close());
+
+const space = () => new DbSpace(() => new SqliteAdapter(driver));
+const sync = (types: string[], opts: TSyncOptions = {}) =>
+  new SchemaSync(space()).run(
+    types.map((t) => fx[t]),
+    { onError: "silent", ...opts },
+  );
+const rows = (table: string) => driver.all(`SELECT * FROM "${table}" ORDER BY id`);
+const tracked = () =>
+  JSON.parse(
+    driver.get<{ value: string }>(
+      "SELECT value FROM __atscript_control WHERE _id = 'synced_tables'",
+    )!.value,
+  ).map((t: { name: string }) => t.name);
+
+// WHY: a failed sync tracked the table all the same, so a sync without the model deleted a table
+// that sync had never managed.
+it("a table of the user's own with a model's name is not tracked when its sync fails", async () => {
+  driver.exec("CREATE TABLE sk_customers (id INT PRIMARY KEY, name TEXT, zip INT)");
+  driver.exec("INSERT INTO sk_customers VALUES (1, 'Ann', 1000)");
+  const own = rows("sk_customers");
+  expect((await sync(["SkCustomers", "SkOther"])).status).toBe("failed");
+  expect(tracked()).toEqual(["sk_other"]);
+  expect((await sync(["SkOther"])).status).toBe("synced");
+  expect(rows("sk_customers")).toEqual(own);
+});
+
+it("a table that sync manages stays tracked when a later sync of it fails", async () => {
+  await sync(["SkCustomers", "SkOther"]);
+  driver.exec("ALTER TABLE sk_customers DROP COLUMN zip");
+  driver.exec("ALTER TABLE sk_customers ADD COLUMN zip INT");
+  expect((await sync(["SkCustomers", "SkOther"], { force: true })).status).toBe("failed");
+  expect(tracked()).toEqual(["sk_customers", "sk_other"]);
+});
