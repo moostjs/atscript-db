@@ -97,7 +97,9 @@ describe.skipIf(!reachable)("[mssql live] schema sync of a populated table", () 
       "note nvarchar(255) null",
       "score nvarchar(max) null",
     ]);
+    // (the added required column keeps its empty value as its default: an older app still inserts)
     expect(await constraints("ss_parents")).toEqual([
+      "DF_ss_parents_added",
       "DF_ss_parents_label",
       "DF_ss_parents_note",
       "PK_ss_parents",
@@ -142,6 +144,7 @@ describe.skipIf(!reachable)("[mssql live] schema sync of a populated table", () 
     const result = await new SchemaSync(space).run(models, { force: true });
     expectSynced(result);
     expect(await constraints("ss_mothers")).toEqual([
+      "DF_ss_mothers_added",
       "DF_ss_mothers_label",
       "DF_ss_mothers_note",
       "PK_ss_mothers",

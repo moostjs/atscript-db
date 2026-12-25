@@ -6,6 +6,7 @@
  */
 import { isColumnTypeChanged } from "@atscript/db";
 import type { TColumnDiff, TDbFieldMeta, TExistingColumn, TSyncColumnResult } from "@atscript/db";
+import { isFillValue } from "@atscript/db-sql-tools";
 
 import {
   columnDefaultSql,
@@ -42,10 +43,12 @@ import { renameConstraints } from "./objects";
 /**
  * The live columns of `quoted` for the column diff: the type (a rule-3 text
  * column reports the model's, see `reportedType`), NOT NULL, key membership,
- * the default in the model's form (`modelDefault`), the collation of a text
- * column, `generated` for a computed column (no default: its expression is
- * compared through the stored snapshot). A column this sync renames is read
- * for the field under its old name.
+ * the default in the model's form (`modelDefault`) — but the empty value an
+ * added required column was given (`isFillValue`, see `addColumnSql`): it is
+ * none of the model's — the collation of a text column, `generated` for a
+ * computed column (no default: its expression is compared through the
+ * stored snapshot). A column this sync renames is read for the field under
+ * its old name.
  */
 export async function existingColumns(
   ctx: TMssqlSyncContext,
@@ -59,12 +62,14 @@ export async function existingColumns(
   }
   return (await readColumns(ctx.exec(), quoted)).map((col) => {
     const field = fields.get(col.name);
+    const dflt = col.computed ? undefined : modelDefault(col.dfDef ?? null, col.identity);
+    const filled = !col.nullable && dflt !== undefined && field && isFillValue(field, dflt);
     const existing: TExistingColumn = {
       name: col.name,
       type: reportedType(field, col, field && table!.typeMapper(field)),
       notnull: !col.nullable,
       pk: col.pk,
-      dflt_value: col.computed ? undefined : modelDefault(col.dfDef ?? null, col.identity),
+      dflt_value: filled ? undefined : dflt,
     };
     if (col.collation !== undefined) existing.collation = col.collation;
     if (col.computed) existing.generated = true;
@@ -185,7 +190,7 @@ export async function syncColumns(
       if (field.derived) {
         derivedAdds.push(derivedColumnSql(field, table.typeMapper(field)));
       } else {
-        for (const sql of addColumnSql(table, field)) await run(ctx, sql);
+        await run(ctx, addColumnSql(table, field));
       }
     }
     if (derivedAdds.length > 0) await run(ctx, addSql(q, ...derivedAdds));

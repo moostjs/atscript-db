@@ -107,8 +107,8 @@ describe("syncColumns", () => {
       // 1. renames
       `EXEC sp_rename N'"ss_parents"."old"', N'fresh', N'COLUMN'`,
       // 2. adds
+      // (the empty value stays the default: an older app version still inserts)
       `ALTER TABLE "ss_parents" ADD "added" FLOAT NOT NULL CONSTRAINT "DF_ss_parents_added" DEFAULT (0)`,
-      `ALTER TABLE "ss_parents" DROP CONSTRAINT "DF_ss_parents_added"`,
       `ALTER TABLE "ss_parents" ADD "note" NVARCHAR(255) NULL CONSTRAINT "DF_ss_parents_note" DEFAULT (N'n') WITH VALUES`,
       // 3. no conversion to refuse; 4. lift: the inbound foreign key, then the unique index over `code`
       `ALTER TABLE "dbo"."ss_children" DROP CONSTRAINT "FK_ss_children_parentCode"`,

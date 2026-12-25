@@ -45,21 +45,19 @@ export function addSql(quotedTable: string, ...definitions: string[]): string {
  *   (the existing rows get it, as on PostgreSQL and MySQL);
  * - required with a default: the existing rows get the default;
  * - required without one: added with its type's empty value as a default
- *   (`emptyValueLiteral`: `[]` / `{}` for a JSON list or object), which is
- *   dropped right after (the model has none).
+ *   (`emptyValueLiteral`: `[]` / `{}` for a JSON list or object). The
+ *   default stays, so a running older version of the app, which does not
+ *   write the column, can still insert; it is none of the model's
+ *   (`existingColumns` does not report it).
  */
-export function addColumnSql(table: TMssqlSyncTable, field: TDbFieldMeta): string[] {
-  const q = table.quoted;
+export function addColumnSql(table: TMssqlSyncTable, field: TDbFieldMeta): string {
   const def = columnDefinition(field, table);
-  if (table.identity?.column === field.physicalName) return [addSql(q, def)];
+  if (table.identity?.column === field.physicalName) return addSql(table.quoted, def);
   const hasDefault = columnDefaultSql(field) !== undefined;
-  if (isNullableField(field)) return [addSql(q, hasDefault ? `${def} WITH VALUES` : def)];
-  if (hasDefault) return [addSql(q, def)];
+  if (isNullableField(field)) return addSql(table.quoted, hasDefault ? `${def} WITH VALUES` : def);
+  if (hasDefault) return addSql(table.quoted, def);
   const df = defaultName(table.name, field.physicalName);
-  return [
-    addSql(q, `${def} CONSTRAINT ${qi(df)} DEFAULT (${emptyValueLiteral(field)})`),
-    dropConstraintSql(q, df),
-  ];
+  return addSql(table.quoted, `${def} CONSTRAINT ${qi(df)} DEFAULT (${emptyValueLiteral(field)})`);
 }
 
 /** `ALTER TABLE t DROP CONSTRAINT "name"` (a default, a key, a foreign key). */

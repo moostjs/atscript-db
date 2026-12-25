@@ -54,6 +54,16 @@ describe.skipIf(!reachable)("[mssql live] rows stay readable", () => {
     await expectInSync(space, [fx.RrItemV2]);
   });
 
+  // WHY: the empty value an added required column got was dropped as its default: a running
+  // older version of the app, which does not write the column, could not insert any more.
+  it("the previous model still inserts after a required field was added; that default is no drift", async () => {
+    await table("RrItemV1").insertOne({ id: 3, name: "c" });
+    expect(await table("RrItemV2").findById(3)).toEqual(
+      expect.objectContaining({ id: 3, name: "c", tags: [], meta: {} }),
+    );
+    await expectInSync(space, [fx.RrItemV2]);
+  });
+
   // WHY: the other changes of a renamed field were left out, and its hash stored.
   it("applies a renamed field's type and nullability in the same run", async () => {
     const { entries } = await sync("RrItemV3");
