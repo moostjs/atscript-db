@@ -55,6 +55,8 @@ import {
   typeChangeErrors,
   pkLabel,
   pkRebuildUnsupported,
+  definitionChangeUnsupported,
+  foreignKeysUnsupported,
   derivedRebuildUnsupported,
   describeDerivedChanges,
   describeTypeChanges,
@@ -1585,7 +1587,9 @@ export class SchemaSync {
       hasForeignKeyChanges(facts.fkDiff)
     ) {
       const fkDiff = facts.fkDiff;
-      init.status = "alter";
+      const unsupported = foreignKeysUnsupported(facts);
+      init.status = unsupported ? "error" : "alter";
+      if (unsupported) init.errors = [...(init.errors ?? []), unsupported];
       Object.assign(init, describeForeignKeyChanges(fkDiff));
     }
 
@@ -2582,6 +2586,17 @@ export class SchemaSync {
     if (diff.typeChanged.length > 0 && typeChangeStrategy(readable, diff) === "none") {
       init.status = "error";
       init.errors = [...(init.errors ?? []), ...typeChangeErrors(readable, diff)];
+    }
+    // Nor a nullable, default or collation change (an adapter without live
+    // columns only updates the snapshot)
+    if (
+      hasDefinitionChanges(diff) &&
+      adapter.getExistingColumns &&
+      !adapter.supportsColumnModify &&
+      !adapter.recreateTable
+    ) {
+      init.status = "error";
+      init.errors = [...(init.errors ?? []), definitionChangeUnsupported(name, diff)];
     }
     // A derived-column rebuild the adapter has no primitives for → error
     // (safe mode skips the rebuild instead, see `safeModeSkips`)

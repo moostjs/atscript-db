@@ -4368,6 +4368,22 @@ describe("SchemaSync — safe mode keeps nullable/default DDL pending", () => {
     expect((await sync.run([Sp.SpNoteV2])).status).toBe("up-to-date");
   });
 
+  it("in-place adapter: a new field is added, and the skipped change is not handed over with it", async () => {
+    const space = createModifySpace();
+    const sync = new SchemaSync(space);
+    await sync.run([Sp.SpNoteV1], { force: true, onError: "silent" });
+    const adapter = space.get(Sp.SpNoteV3).dbAdapter as ModifyMockAdapter;
+    adapter.setExistingColumns(spNotesV1Columns());
+
+    const result = await sync.run([Sp.SpNoteV3], { force: true, safe: true });
+    const entry = result.entries.find((e) => e.name === "sp_notes")!;
+    expect([entry.columnsAdded, entry.skipped]).toEqual([["extra"], ["nullable-defaults"]]);
+    expect(adapter.typeModified).toEqual([]);
+
+    await sync.run([Sp.SpNoteV3], { force: true });
+    expect(adapter.typeModified).toContain("body");
+  });
+
   it("snapshot-only adapter: nothing is pending — the snapshot is updated and the hash written", async () => {
     const { space, tables } = createSnapshotSpace();
     const sync = new SchemaSync(space);
@@ -4392,6 +4408,104 @@ describe("SchemaSync — safe mode keeps nullable/default DDL pending", () => {
     );
     expect(snapshot.fields.find((f: any) => f.physicalName === "body").optional).toBe(false);
     expect((await sync.run([Sp.SpNoteV2])).status).toBe("up-to-date");
+  });
+});
+
+// ── A change the adapter has no method for is an error, never reported as made ─
+
+describe("SchemaSync — an adapter that lacks the method for a change", () => {
+  let Sp: Record<string, any>;
+
+  beforeAll(async () => {
+    Sp = await import("./fixtures/sync-safe-pending.as");
+  });
+
+  class NativeFkAdapter extends TypedMockAdapter {
+    override supportsNativeForeignKeys() {
+      return true;
+    }
+  }
+
+  /** Syncs `before`, then plans and runs `after` on an adapter without `missing`. */
+  async function change(
+    before: any[],
+    after: any[],
+    missing: string[],
+    columns: Array<[any, TExistingColumn[]]>,
+  ) {
+    const space = createSpaceOf(() => new NativeFkAdapter());
+    const sync = new SchemaSync(space);
+    await sync.run(before, { force: true, onError: "silent" });
+    for (const type of after) {
+      const adapter = space.get(type).dbAdapter as any;
+      for (const method of missing) adapter[method] = undefined;
+    }
+    for (const [type, existing] of columns) {
+      (space.get(type).dbAdapter as MockAdapter).setExistingColumns(existing);
+    }
+    const name = space.get(after.at(-1)).tableName;
+    const plan = await sync.plan(after, { force: true });
+    const result = await sync.run(after, { force: true, onError: "silent" });
+    return [plan, result].map((r) => r.entries.find((e) => e.name === name)!);
+  }
+
+  const bookColumns = (): TExistingColumn[] => [
+    { name: "id", type: "REAL", notnull: true, pk: true },
+    { name: "shelfId", type: "REAL", notnull: false, pk: false },
+  ];
+
+  it.each([
+    [
+      "nullable, without column changes and rebuild",
+      () => [[Sp.SpNoteV1], [Sp.SpNoteV2]],
+      ["recreateTable"],
+      () => [[Sp.SpNoteV2, spNotesV1Columns()]],
+      'Nullable, default or collation of "body" in "sp_notes" changed but the adapter cannot alter columns or rebuild the table.',
+    ],
+    [
+      "a new foreign key, without syncForeignKeys and rebuild",
+      () => [
+        [Sp.SpShelf, Sp.SpBookV1],
+        [Sp.SpShelf, Sp.SpBookV2],
+      ],
+      ["recreateTable", "syncForeignKeys"],
+      () => [[Sp.SpBookV2, bookColumns()]],
+      'Foreign keys of "sp_books" changed but the adapter cannot add foreign keys to an existing table.',
+    ],
+    [
+      "another onDelete, without dropForeignKeys",
+      () => [
+        [Sp.SpShelf, Sp.SpBookV2],
+        [Sp.SpShelf, Sp.SpBookV3],
+      ],
+      ["dropForeignKeys"],
+      () => [[Sp.SpBookV3, bookColumns()]],
+      'Foreign keys of "sp_books" changed but the adapter cannot drop the old ones.',
+    ],
+  ] as Array<[string, () => any[][], string[], () => Array<[any, TExistingColumn[]]>, string]>)(
+    "%s",
+    async (_, types, missing, columns, message) => {
+      const [before, after] = types();
+      for (const entry of await change(before!, after!, missing, columns())) {
+        expect(entry.status).toBe("error");
+        expect(entry.errors.join()).toContain(message);
+      }
+    },
+  );
+
+  it("the same changes pass with the methods", async () => {
+    for (const types of [
+      [Sp.SpBookV1, Sp.SpBookV2],
+      [Sp.SpBookV2, Sp.SpBookV3],
+    ]) {
+      const entries = await change(
+        [Sp.SpShelf, types[0]],
+        [Sp.SpShelf, types[1]],
+        [],
+        [[types[1], bookColumns()]],
+      );
+      expect(entries.map((e) => e.status)).toEqual(["alter", "alter"]);
+    }
   });
 });
 

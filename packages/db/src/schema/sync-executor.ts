@@ -285,6 +285,36 @@ export function pkRebuildUnsupported(
   return `Primary key of "${name}" changed ${pkLabel(change)} but the adapter cannot rebuild primary keys. Migrate manually and re-run.`;
 }
 
+/** A nullable, default or collation change on an adapter that can neither alter a column nor rebuild the table. */
+export function definitionChangeUnsupported(name: string, diff: TColumnDiff): string {
+  const columns = [
+    ...diff.nullableChanged,
+    ...diff.defaultChanged,
+    ...(diff.collationChanged ?? []),
+  ];
+  return `Nullable, default or collation of ${quoteList([...new Set(columns.map((c) => c.field.physicalName))])} in "${name}" changed but the adapter cannot alter columns or rebuild the table. Migrate manually and re-run.`;
+}
+
+/**
+ * Why the adapter cannot bring the foreign keys of an existing table to
+ * the model, if so: it has none of the primitives, or none to drop the old
+ * one. An adapter without native foreign keys has nothing to bring.
+ */
+export function foreignKeysUnsupported(facts: TTableFacts): string | undefined {
+  const { fkDiff, name } = facts;
+  const adapter = facts.readable.dbAdapter;
+  if (!fkDiff || !adapter.supportsNativeForeignKeys() || fkChangeRecreates(facts)) return undefined;
+  const cannot = !adapter.syncForeignKeys
+    ? "add foreign keys to an existing table"
+    : fkDiff.changed.length > 0 && !adapter.dropForeignKeys
+      ? "drop the old ones"
+      : undefined;
+  return (
+    cannot &&
+    `Foreign keys of "${name}" changed but the adapter cannot ${cannot}. Migrate manually and re-run.`
+  );
+}
+
 // ── Table sync ───────────────────────────────────────────────────────────
 
 /**
@@ -1490,7 +1520,12 @@ async function applyColumnDiff(
     (diff.added.length > 0 || diff.renamed.length > 0 || needsSyncColumns) &&
     adapter.syncColumns
   ) {
-    const syncResult = await adapter.syncColumns(diff);
+    // (what safe mode skipped above is not handed over)
+    const syncResult = await adapter.syncColumns(
+      safe
+        ? { ...diff, nullableChanged: [], defaultChanged: [], collationChanged: undefined }
+        : diff,
+    );
     init.columnsAdded = [...(init.columnsAdded ?? []), ...syncResult.added];
     init.columnsRenamed = ownColumns(readable, syncResult.renamed);
     if (syncResult.added.length > 0 || (syncResult.renamed?.length ?? 0) > 0 || needsSyncColumns) {
