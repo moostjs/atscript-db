@@ -3,7 +3,7 @@ import type { TDbFieldMeta, TDbForeignKey, TDbIndex } from "@atscript/db";
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import { defaultValueToSqlLiteral, foreignKeySql } from "@atscript/db-sql-tools";
 
-import { mssqlStringLiteral, qi } from "./dialect";
+import { NOW_MS_SQL, UUID_SQL, mssqlStringLiteral, qi } from "./dialect";
 import { derivedColumnSql } from "./sync/derived";
 import { mssqlCollateClause } from "./type-mapper";
 
@@ -46,11 +46,15 @@ export const fkName = (table: string, columns: readonly string[]): string =>
 
 // ── defaults ────────────────────────────────────────────────────────────────
 
-/** `@db.default.now`: the current UTC time in whole epoch milliseconds. */
-const NOW_MS_SQL = "DATEDIFF_BIG(MILLISECOND, '19700101', SYSUTCDATETIME())";
+/** Whether `field` is `@db.default.increment`. */
+export function isIncrement(field: TDbFieldMeta): boolean {
+  return field.defaultValue?.kind === "fn" && field.defaultValue.fn === "increment";
+}
 
-/** `@db.default.uuid` for a row written by other means than the adapter (which generates uuids itself). */
-const UUID_SQL = "LOWER(CONVERT(NCHAR(36), NEWID()))";
+/** Whether the model lets `field`'s column hold NULL: optional, and no primary-key part. */
+export function isNullableField(field: TDbFieldMeta): boolean {
+  return field.optional && !field.isPrimaryKey;
+}
 
 /**
  * The SQL of `field`'s default, or `undefined` when it has none: a value
@@ -110,11 +114,9 @@ export function buildCreateTable(
       continue;
     }
     defs.push(columnDefinition(field, ctx));
-    if (field.isPrimaryKey) keys.push(qi(field.physicalName));
+    if (field.isPrimaryKey) keys.push(field.physicalName);
   }
-  if (keys.length > 0) {
-    defs.push(`CONSTRAINT ${qi(pkName(ctx.name))} PRIMARY KEY (${keys.join(", ")})`);
-  }
+  if (keys.length > 0) defs.push(primaryKeyDefinition(ctx.name, keys));
   for (const fk of foreignKeys.values()) {
     if (ctx.deferForeignKeysTo?.has(fk.targetTable)) continue;
     assertReferenceable(fk);
@@ -139,12 +141,20 @@ export function columnDefinition(
   let def = `${qi(column)} ${type}${mssqlCollateClause(field, type)}`;
   const identity = ctx.identity?.column === column;
   if (identity) def += ` IDENTITY(${ctx.identity!.start}, 1)`;
-  def += field.optional && !field.isPrimaryKey && !identity ? " NULL" : " NOT NULL";
+  def += isNullableField(field) && !identity ? " NULL" : " NOT NULL";
   const value = identity ? undefined : columnDefaultSql(field);
   if (value !== undefined) {
     def += ` CONSTRAINT ${qi(defaultName(ctx.name, column))} DEFAULT (${value})`;
   }
   return def;
+}
+
+/**
+ * `CONSTRAINT "PK_<table>" PRIMARY KEY ("a", …)`.
+ * @param table - the table's name without its schema
+ */
+export function primaryKeyDefinition(table: string, columns: readonly string[]): string {
+  return `CONSTRAINT ${qi(pkName(table))} PRIMARY KEY (${columns.map((c) => qi(c)).join(", ")})`;
 }
 
 /**

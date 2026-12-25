@@ -1,10 +1,9 @@
 import { describe, beforeAll, afterAll, beforeEach, afterEach, vi } from "vite-plus/test";
-import { DbSpace } from "@atscript/db";
+import type { DbSpace } from "@atscript/db";
 
 import { defineDefaultConvergenceCases } from "../../../db/test-kit/default-convergence-cases";
-import { MssqlDriver } from "../driver/mssql-driver";
-import { MssqlAdapter } from "../mssql-adapter";
-import { dropMssqlDatabase, mssqlReachable, quiet, recreateMssqlDatabase } from "./live-server";
+import type { MssqlDriver } from "../driver/mssql-driver";
+import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
 import { prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
@@ -29,8 +28,7 @@ describe.skipIf(!reachable)("[mssql live] forced sync converges over every defau
   });
 
   beforeEach(async () => {
-    driver = new MssqlDriver(await recreateMssqlDatabase(DB), { logger: quiet });
-    space = new DbSpace(() => new MssqlAdapter(driver), { onClose: () => driver.close() });
+    ({ driver, space } = await openMssqlSpace(DB));
   });
 
   afterEach(async () => {

@@ -4,7 +4,7 @@ import { SchemaSync } from "@atscript/db/sync";
 
 import type { MssqlDriver } from "../driver/mssql-driver";
 import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
-import { prepareFixtures } from "./test-utils";
+import { expectSynced, prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
 
@@ -135,8 +135,7 @@ describe.skipIf(!reachable)("[mssql live] primary-key changes", () => {
     await driver.exec(`DELETE FROM "pkc_enrollments"`);
     const to = async (model: unknown, key: string) => {
       const result = await new SchemaSync(space).run([model as any], { force: true });
-      expect(result.entries.flatMap((e) => e.errors ?? [])).toEqual([]);
-      expect(result.status).toBe("synced");
+      expectSynced(result);
       expect(await enrollmentKey()).toBe(key);
       expect(
         (await new SchemaSync(space).plan([model as any], { force: true })).entries[0]!.status,

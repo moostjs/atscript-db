@@ -4,7 +4,7 @@ import { SchemaSync } from "@atscript/db/sync";
 
 import type { MssqlDriver } from "../driver/mssql-driver";
 import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
-import { prepareFixtures } from "./test-utils";
+import { expectSynced, prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
 
@@ -39,8 +39,7 @@ describe.skipIf(!reachable)("[mssql live] tables and views by name", () => {
 
   it("creates a foreign-key cycle, then drops it as one when its tables leave the model", async () => {
     const created = await new SchemaSync(space).run([fx.ObA, fx.ObB, fx.ObKeep], { force: true });
-    expect(created.entries.flatMap((e) => e.errors ?? [])).toEqual([]);
-    expect(created.status).toBe("synced");
+    expectSynced(created);
     const fks = await driver.all<{ name: string }>(
       `SELECT name AS "name" FROM sys.foreign_keys WHERE parent_object_id IN (OBJECT_ID(N'ob_a'), OBJECT_ID(N'ob_b')) ORDER BY name`,
     );
@@ -50,8 +49,7 @@ describe.skipIf(!reachable)("[mssql live] tables and views by name", () => {
     );
 
     const dropped = await new SchemaSync(space).run([fx.ObKeep], { force: true });
-    expect(dropped.entries.flatMap((e) => e.errors ?? [])).toEqual([]);
-    expect(dropped.status).toBe("synced");
+    expectSynced(dropped);
     expect(await tableExists("ob_a")).toBe(false);
     expect(await tableExists("ob_b")).toBe(false);
     expect(await tableExists("ob_keep")).toBe(true);

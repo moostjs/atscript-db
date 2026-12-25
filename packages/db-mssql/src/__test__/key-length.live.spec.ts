@@ -4,7 +4,7 @@ import { SchemaSync } from "@atscript/db/sync";
 
 import type { MssqlDriver } from "../driver/mssql-driver";
 import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
-import { prepareFixtures } from "./test-utils";
+import { expectSynced, prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
 
@@ -80,8 +80,7 @@ describe.skipIf(!reachable)("[mssql live] the key length follows the indexes", (
     expect(planned.indexChanges).toEqual([{ name: "atscript__unique__kl_email", action: "add" }]);
 
     const result = await new SchemaSync(space).run([fx.KlUserIndexed]);
-    expect(result.entries.flatMap((e) => e.errors ?? [])).toEqual([]);
-    expect(result.status).toBe("synced");
+    expectSynced(result);
     expect(await email()).toBe("nvarchar(255)");
     await expect(
       driver.exec(`INSERT INTO "kl_users" ("id", "email") VALUES (3, N'a@x.io')`),

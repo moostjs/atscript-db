@@ -4,7 +4,7 @@ import { SchemaSync } from "@atscript/db/sync";
 
 import type { MssqlDriver } from "../driver/mssql-driver";
 import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
-import { prepareFixtures } from "./test-utils";
+import { expectInSync, expectSynced, prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
 
@@ -71,8 +71,7 @@ describe.skipIf(!reachable)("[mssql live] recreate", () => {
   it("rebuilds the table with its rows, names, identity and inbound foreign key", async () => {
     const models = [fx.RcProjectV2, fx.RcTaskV2];
     const result = await new SchemaSync(space).run(models, { force: true });
-    expect(result.entries.flatMap((e) => e.errors ?? [])).toEqual([]);
-    expect(result.status).toBe("synced");
+    expectSynced(result);
     expect(result.entries.find((e) => e.name === "rc_projects")!.recreated).toBe(true);
 
     expect(
@@ -95,8 +94,7 @@ describe.skipIf(!reachable)("[mssql live] recreate", () => {
       /FOREIGN KEY/,
     );
 
-    const again = await new SchemaSync(space).plan(models, { force: true });
-    expect(again.entries.every((e) => e.status === "in-sync")).toBe(true);
+    await expectInSync(space, models);
   });
 
   it("a copy that fails leaves the table, its rows and the foreign key as they were", async () => {

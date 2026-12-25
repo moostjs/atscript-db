@@ -4,7 +4,7 @@ import { SchemaSync } from "@atscript/db/sync";
 
 import type { MssqlDriver } from "../driver/mssql-driver";
 import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
-import { prepareFixtures } from "./test-utils";
+import { expectInSync, expectSynced, prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
 
@@ -27,13 +27,8 @@ const table = (type: unknown): any => space.getTable(type as any);
 
 /** Syncs `types`, expecting success, then a forced plan with nothing to do. */
 async function syncTo(types: unknown[]): Promise<void> {
-  const result = await new SchemaSync(space).run(types as any[], { force: true });
-  expect(result.entries.flatMap((e) => e.errors ?? [])).toEqual([]);
-  expect(result.status).toBe("synced");
-  const again = await new SchemaSync(space).plan(types as any[], { force: true });
-  expect(again.entries.filter((e) => e.status !== "in-sync").map((e) => e.print("plan"))).toEqual(
-    [],
-  );
+  expectSynced(await new SchemaSync(space).run(types as any[], { force: true }));
+  await expectInSync(space, types);
 }
 
 /** Whether `column` of `tableName` is a computed column (`undefined`: no such column). */

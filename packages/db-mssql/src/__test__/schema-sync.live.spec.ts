@@ -4,7 +4,7 @@ import { SchemaSync } from "@atscript/db/sync";
 
 import type { MssqlDriver } from "../driver/mssql-driver";
 import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
-import { prepareFixtures } from "./test-utils";
+import { expectInSync, expectSynced, prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
 
@@ -80,8 +80,7 @@ describe.skipIf(!reachable)("[mssql live] schema sync of a populated table", () 
   it("alters every column kind in one run, rows and names kept", async () => {
     const models = [fx.SsParentV2, fx.SsChildV2];
     const result = await new SchemaSync(space).run(models, { force: true });
-    expect(result.entries.flatMap((e) => e.errors ?? [])).toEqual([]);
-    expect(result.status).toBe("synced");
+    expectSynced(result);
     const parent = result.entries.find((e) => e.name === "ss_parents")!;
     expect(parent.status).toBe("alter");
     expect(parent.columnsRenamed).toEqual(["fresh"]);
@@ -141,8 +140,7 @@ describe.skipIf(!reachable)("[mssql live] schema sync of a populated table", () 
   it("renames the table with its constraints; the child's foreign key follows", async () => {
     const models = [fx.SsParentV3, fx.SsChildV3];
     const result = await new SchemaSync(space).run(models, { force: true });
-    expect(result.entries.flatMap((e) => e.errors ?? [])).toEqual([]);
-    expect(result.status).toBe("synced");
+    expectSynced(result);
     expect(await constraints("ss_mothers")).toEqual([
       "DF_ss_mothers_label",
       "DF_ss_mothers_note",
@@ -164,8 +162,7 @@ describe.skipIf(!reachable)("[mssql live] schema sync of a populated table", () 
     await driver.exec(`INSERT INTO "ir_refs" ("id", "itemId") VALUES (1, 2)`);
     const models = [fx.IrItemV2, fx.IrRefV2];
     const result = await new SchemaSync(space).run(models, { force: true });
-    expect(result.entries.flatMap((e) => e.errors ?? [])).toEqual([]);
-    expect(result.status).toBe("synced");
+    expectSynced(result);
     const identity = await driver.get<{ i: number }>(
       `SELECT COLUMNPROPERTY(OBJECT_ID(N'ir_items'), 'id', 'IsIdentity') AS "i"`,
     );
@@ -177,7 +174,6 @@ describe.skipIf(!reachable)("[mssql live] schema sync of a populated table", () 
     expect(await constraints("ir_items")).toEqual(["PK_ir_items"]);
     expect(await constraints("ir_refs")).toEqual(["FK_ir_refs_itemId", "PK_ir_refs"]);
     await driver.exec(`INSERT INTO "ir_items" ("id", "name") VALUES (10, N'c')`);
-    const again = await new SchemaSync(space).plan(models, { force: true });
-    expect(again.entries.every((e) => e.status === "in-sync")).toBe(true);
+    await expectInSync(space, models);
   });
 });

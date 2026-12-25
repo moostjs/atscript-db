@@ -4,6 +4,7 @@
  * constraint's definition (`modelDefault`), and a `@db.mssql.type` override
  * (`canonicalTypeText`). Pure.
  */
+import { NOW_MS_SQL, UUID_SQL } from "../dialect";
 
 /** The `sys.columns` / `sys.types` facts of one column that make its type. */
 export interface TLiveTypeRow {
@@ -81,11 +82,14 @@ export function canonicalTypeText(text: string): string {
   return upper.replace(/^DEC\(/, "DECIMAL(");
 }
 
-/** The default text of `@db.default.now` as the server stores it (spaces, brackets, case removed). */
-const NOW_DEFINITION = "datediff_big(millisecond,'19700101',sysutcdatetime())";
+/** A function default's text without spaces, brackets and case: the server stores its own spelling. */
+const fnText = (sql: string): string => sql.replace(/[\s[\]]/g, "").toLowerCase();
 
-/** The default text of `@db.default.uuid` as the server stores it (spaces, brackets, case removed). */
-const UUID_DEFINITION = "lower(convert(nchar(36),newid()))";
+/** The default text of `@db.default.now` (the DDL's {@link NOW_MS_SQL}) as {@link fnText} compares it. */
+const NOW_DEFINITION = fnText(NOW_MS_SQL);
+
+/** The default text of `@db.default.uuid` (the DDL's {@link UUID_SQL}) as {@link fnText} compares it. */
+const UUID_DEFINITION = fnText(UUID_SQL);
 
 /** A numeric literal as the server prints one (`-5`, `12.50`, `1.0e+021`, `9007199254740993.`). */
 const NUMERIC_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
@@ -140,7 +144,7 @@ export function modelDefault(definition: string | null, identity: boolean): stri
   if (identity) return "fn:increment";
   if (definition === null) return undefined;
   const text = stripOuterParens(definition);
-  const fn = text.replace(/[\s[\]]/g, "").toLowerCase();
+  const fn = fnText(text);
   if (fn === NOW_DEFINITION) return "fn:now";
   if (fn === UUID_DEFINITION) return "fn:uuid";
   const literal = unquote(text);

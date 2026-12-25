@@ -2,8 +2,11 @@
 import type { TDbFieldMeta } from "@atscript/db";
 import { defaultValueForType, defaultValueToSqlLiteral } from "@atscript/db-sql-tools";
 
+import { columnDefaultSql, columnDefinition, defaultName, isNullableField } from "../ddl";
 import { mssqlStringLiteral, qi } from "../dialect";
 import { isTextType } from "../type-mapper";
+import type { TLiveColumn } from "./catalog";
+import type { TMssqlSyncTable } from "./context";
 
 /** ` NULL` / ` NOT NULL`. */
 const nullability = (nullable: boolean): string => (nullable ? " NULL" : " NOT NULL");
@@ -22,6 +25,34 @@ export function alterColumnSql(
   nullable: boolean,
 ): string {
   return `ALTER TABLE ${quotedTable} ALTER COLUMN ${qi(column)} ${type}${collateClause}${nullability(nullable)}`;
+}
+
+/** `ALTER TABLE t ADD <definition>, …`: columns, computed columns, constraints. */
+export function addSql(quotedTable: string, ...definitions: string[]): string {
+  return `ALTER TABLE ${quotedTable} ADD ${definitions.join(", ")}`;
+}
+
+/**
+ * `ALTER TABLE … ADD` of a stored column:
+ * - the primary key's increment: an IDENTITY (the existing rows are numbered);
+ * - optional with a default: `… NULL CONSTRAINT "DF_…" DEFAULT (x) WITH VALUES`
+ *   (the existing rows get it, as on PostgreSQL and MySQL);
+ * - required with a default: the existing rows get the default;
+ * - required without one: added with its type's zero as a default, which is
+ *   dropped right after (the model has none).
+ */
+export function addColumnSql(table: TMssqlSyncTable, field: TDbFieldMeta): string[] {
+  const q = table.quoted;
+  const def = columnDefinition(field, table);
+  if (table.identity?.column === field.physicalName) return [addSql(q, def)];
+  const hasDefault = columnDefaultSql(field) !== undefined;
+  if (isNullableField(field)) return [addSql(q, hasDefault ? `${def} WITH VALUES` : def)];
+  if (hasDefault) return [addSql(q, def)];
+  const df = defaultName(table.name, field.physicalName);
+  return [
+    addSql(q, `${def} CONSTRAINT ${qi(df)} DEFAULT (${defaultValueForType(field.designType)})`),
+    dropConstraintSql(q, df),
+  ];
 }
 
 /** `ALTER TABLE t DROP CONSTRAINT "name"` (a default, a key, a foreign key). */
@@ -77,6 +108,30 @@ const isFloatType = (type: string): boolean => /^(FLOAT|REAL)\b/i.test(type);
 /** Whether `ALTER COLUMN` would lose digits going from `fromType` to `toType` (FLOAT / REAL → text). */
 export function isLossyConversion(fromType: string, toType: string): boolean {
   return isFloatType(fromType) && isTextType(toType);
+}
+
+/**
+ * Rebuilds `col` as `type` through a scratch column, its dependants already
+ * lifted: for a float turning into text (`ALTER COLUMN` keeps 6 significant
+ * digits; the value goes through {@link convertExpr}) and for an IDENTITY
+ * removed (no `ALTER` can). The column moves to the end of the table.
+ */
+export function rebuildColumnSql(
+  quotedTable: string,
+  col: Pick<TLiveColumn, "name" | "type">,
+  type: string,
+  collateClause: string,
+  nullable: boolean,
+): string[] {
+  const scratch = `${col.name}__as_new`;
+  const sql = [
+    addSql(quotedTable, `${qi(scratch)} ${type}${collateClause} NULL`),
+    `UPDATE ${quotedTable} SET ${qi(scratch)} = ${convertExpr(qi(col.name), col.type, type)}`,
+    dropColumnsSql(quotedTable, [col.name]),
+    renameColumnSql(quotedTable, scratch, col.name),
+  ];
+  if (!nullable) sql.push(alterColumnSql(quotedTable, col.name, type, collateClause, false));
+  return sql;
 }
 
 /**

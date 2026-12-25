@@ -28,6 +28,12 @@ export function mssqlStringLiteral(value: string): string {
   return `N'${value.replace(/'/g, "''")}'`;
 }
 
+/** `@db.default.now`: the current UTC time in whole epoch milliseconds. */
+export const NOW_MS_SQL = "DATEDIFF_BIG(MILLISECOND, '19700101', SYSUTCDATETIME())";
+
+/** `@db.default.uuid` for a row written by other means than the adapter (which generates uuids itself). */
+export const UUID_SQL = "LOWER(CONVERT(NCHAR(36), NEWID()))";
+
 /** The ORDER BY of a T-SQL OFFSET or window when nothing orders the rows. */
 const NO_ORDER = " ORDER BY (SELECT NULL)";
 

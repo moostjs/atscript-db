@@ -163,14 +163,22 @@ export function mssqlCollation(field: TDbFieldMeta): string | undefined {
 }
 
 /**
+ * The declared collation of `field`'s column (when text), `undefined` for
+ * the database's. A foreign key's column takes its target's collation,
+ * which SQL Server requires to match (1757).
+ */
+export function columnCollation(field: TDbFieldMeta): string | undefined {
+  let source = field;
+  while (source.fkTargetField) source = source.fkTargetField;
+  return mssqlCollation(source);
+}
+
+/**
  * The ` COLLATE <name>` clause of a column of type `sqlType`: none for a
- * non-text type or without a declared collation. A foreign key's column
- * takes its target's collation, which SQL Server requires to match (1757).
+ * non-text type or without a declared collation ({@link columnCollation}).
  */
 export function mssqlCollateClause(field: TDbFieldMeta, sqlType: string): string {
   if (!isTextType(sqlType)) return "";
-  let source = field;
-  while (source.fkTargetField) source = source.fkTargetField;
-  const collation = mssqlCollation(source);
+  const collation = columnCollation(field);
   return collation ? ` COLLATE ${collation}` : "";
 }

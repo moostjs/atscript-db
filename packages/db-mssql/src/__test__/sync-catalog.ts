@@ -50,7 +50,7 @@ export interface TMockCatalog {
   objects?: string[];
   /** `sys.objects.type` by quoted name (`U` when it has columns). */
   kinds?: Record<string, string>;
-  /** `sys.identity_columns.last_value`. */
+  /** The database's collation (default `SQL_Latin1_General_CP1_CI_AS`). */
   collation?: string;
 }
 
@@ -77,6 +77,10 @@ const canon = (quoted: string): string => {
 
 /** Whether two quoted names name the same table. */
 const same = (a: string, b: string): boolean => canon(a) === canon(b);
+
+/** The entry of `record` (by quoted table name) for the table `quoted`. */
+const byTable = <T>(record: Record<string, T> | undefined, quoted: string): T | undefined =>
+  Object.entries(record ?? {}).find(([k]) => same(k, quoted))?.[1];
 
 function columnRow(c: TMockColumn) {
   const n = c.type.startsWith("n");
@@ -124,16 +128,13 @@ function fkRows(fks: readonly TMockForeignKey[]) {
 
 /** The mock driver's `answer` for `catalog` (mutable: specs may change it between steps). */
 export function catalogAnswer(catalog: TMockCatalog) {
-  const columnsOf = (q: string) =>
-    Object.entries(catalog.columns ?? {}).find(([k]) => canon(k) === canon(q))?.[1];
-  const indexesOf = (q: string) =>
-    Object.entries(catalog.indexes ?? {}).find(([k]) => canon(k) === canon(q))?.[1] ?? [];
-  const computedOf = (q: string) =>
-    Object.entries(catalog.computed ?? {}).find(([k]) => canon(k) === canon(q))?.[1] ?? [];
+  const columnsOf = (q: string) => byTable(catalog.columns, q);
+  const indexesOf = (q: string) => byTable(catalog.indexes, q) ?? [];
+  const computedOf = (q: string) => byTable(catalog.computed, q) ?? [];
   const exists = (q: string) =>
     columnsOf(q) !== undefined ||
     (catalog.objects ?? []).some((o) => same(o, q)) ||
-    Object.keys(catalog.kinds ?? {}).some((k) => same(k, q));
+    byTable(catalog.kinds, q) !== undefined;
 
   return (sql: string, params: unknown[] = []): unknown[] | undefined => {
     const p = params as string[];
@@ -176,9 +177,7 @@ export function catalogAnswer(catalog: TMockCatalog) {
       return [{ id: exists(p[0]!) ? idOf(p[0]!) : null }];
     }
     if (sql.startsWith(`SELECT o.type AS "type"`)) {
-      const kind =
-        Object.entries(catalog.kinds ?? {}).find(([k]) => same(k, p[0]!))?.[1] ??
-        (columnsOf(p[0]!) ? "U " : undefined);
+      const kind = byTable(catalog.kinds, p[0]!) ?? (columnsOf(p[0]!) ? "U " : undefined);
       return kind ? [{ type: kind }] : [];
     }
     if (sql.includes(`WHERE OBJECT_ID(?) IS NOT NULL`)) {

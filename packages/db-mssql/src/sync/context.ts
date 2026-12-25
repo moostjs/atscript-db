@@ -21,7 +21,6 @@ export interface TMssqlSyncContext {
 export interface TMssqlSyncTable {
   /** Unqualified (constraint names are built from it). */
   name: string;
-  schema?: string;
   /** `"s"."t"`. */
   quoted: string;
   readable: AtscriptDbReadable;

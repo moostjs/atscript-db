@@ -7,6 +7,7 @@ import { fkColumns, fkKey, isColumnTypeChanged } from "@atscript/db";
 
 import {
   buildCreateTable,
+  columnDefaultSql,
   constraintName,
   createIndexSql,
   defaultName,
@@ -14,29 +15,13 @@ import {
   pkName,
 } from "../ddl";
 import { mssqlStringLiteral, qi } from "../dialect";
-import { readColumns, readReferencingForeignKeys } from "./catalog";
-import { convertExpr, dropConstraintSql, fallbackValueSql, renameObjectSql } from "./column-ddl";
+import { readColumnsByName, readReferencingForeignKeys } from "./catalog";
+import { convertExpr, fallbackValueSql, renameObjectSql } from "./column-ddl";
 import { boundTable, run } from "./context";
 import type { TMssqlSyncContext } from "./context";
-import { fitForeignKeys, inboundForeignKeySql, leftDroppedWarning } from "./dependants";
+import { liftInbound, restoreInbound } from "./dependants";
 import { renameConstraints } from "./objects";
 
-/**
- * Recreates the bound table losslessly:
- * 1. drops the foreign keys of other tables referencing it;
- * 2. creates the model's table under a temporary name (its self-references
- *    left out: `syncForeignKeys` adds them after);
- * 3. copies the columns both have (not computed: a derived column is
- *    computed again), converted where the type changed, a required column's
- *    NULL replaced by its default or its type's zero; `IDENTITY_INSERT` when
- *    the identity is among them;
- * 4. moves the new identity past the old one's last value (an id of a
- *    deleted row is never given again);
- * 5. drops the old table, renames the new one and its `PK_` / `DF_` / `FK_`
- *    constraints;
- * 6. creates the unique indexes the inbound foreign keys need, and re-adds
- *    those that fit the new columns (the others are left dropped, warned).
- */
 /** The last value the identity of the table `quoted` gave (NULL: none yet). */
 const lastIdentity = (quoted: string): string =>
   `(SELECT CONVERT(NUMERIC(38, 0), last_value) FROM sys.identity_columns WHERE object_id = OBJECT_ID(${mssqlStringLiteral(quoted)}))`;
@@ -58,6 +43,22 @@ function reseedSql(old: string, tmp: string): string {
   );
 }
 
+/**
+ * Recreates the bound table losslessly:
+ * 1. drops the foreign keys of other tables referencing it;
+ * 2. creates the model's table under a temporary name (its self-references
+ *    left out: `syncForeignKeys` adds them after);
+ * 3. copies the columns both have (not computed: a derived column is
+ *    computed again), converted where the type changed, a required column's
+ *    NULL replaced by its default or its type's zero; `IDENTITY_INSERT` when
+ *    the identity is among them;
+ * 4. moves the new identity past the old one's last value (an id of a
+ *    deleted row is never given again);
+ * 5. drops the old table, renames the new one and its `PK_` / `DF_` / `FK_`
+ *    constraints;
+ * 6. creates the unique indexes the inbound foreign keys need, and re-adds
+ *    those that fit the new columns (the others are left dropped, warned).
+ */
 export async function recreateTable(ctx: TMssqlSyncContext): Promise<void> {
   const table = boundTable(ctx);
   const readable = table.readable;
@@ -66,16 +67,13 @@ export async function recreateTable(ctx: TMssqlSyncContext): Promise<void> {
   const tq = ctx.qualify(tmp);
   await ctx.transaction(async () => {
     // 1. inbound foreign keys of other tables
-    const inbound = (await readReferencingForeignKeys(ctx.exec(), q)).filter(
-      (fk) => fk.parentId !== fk.refId,
+    const inbound = await liftInbound(
+      ctx,
+      (await readReferencingForeignKeys(ctx.exec(), q)).filter((fk) => fk.parentId !== fk.refId),
     );
-    const fits = await fitForeignKeys(ctx, table, inbound);
-    for (const fk of inbound) {
-      await run(ctx, dropConstraintSql(`${qi(fk.schema)}.${qi(fk.table)}`, fk.name));
-    }
 
     // 2. the new table
-    const live = new Map((await readColumns(ctx.exec(), q)).map((c) => [c.name, c]));
+    const live = await readColumnsByName(ctx.exec(), q);
     await run(
       ctx,
       buildCreateTable(tq, readable.fieldDescriptors, readable.foreignKeys, {
@@ -123,7 +121,8 @@ export async function recreateTable(ctx: TMssqlSyncContext): Promise<void> {
     await run(ctx, renameObjectSql(tq, table.name));
     const moves: Array<[string, string]> = [[pkName(tmp), pkName(table.name)]];
     for (const f of readable.fieldDescriptors) {
-      if (!f.ignored && !f.derived) {
+      // the columns the new table gave a `DF_`
+      if (!f.ignored && !f.derived && columnDefaultSql(f) !== undefined) {
         moves.push([defaultName(tmp, f.physicalName), defaultName(table.name, f.physicalName)]);
       }
     }
@@ -136,17 +135,10 @@ export async function recreateTable(ctx: TMssqlSyncContext): Promise<void> {
     // 6. inbound foreign keys (and the unique indexes they need)
     for (const index of readable.indexes.values()) {
       const columns = fkKey(index.fields.map((f) => f.name));
-      if (index.type === "unique" && inbound.some((fk) => fkKey(fk.refColumns) === columns)) {
+      if (index.type === "unique" && inbound.some(({ fk }) => fkKey(fk.refColumns) === columns)) {
         await run(ctx, createIndexSql(q, index, index.key, table.unfiltered));
       }
     }
-    for (const [i, fk] of inbound.entries()) {
-      const sql = inboundForeignKeySql(q, fk);
-      if (fits[i]) {
-        await run(ctx, sql);
-      } else {
-        ctx.logger.warn(leftDroppedWarning(table.name, fk, sql));
-      }
-    }
+    await restoreInbound(ctx, inbound);
   });
 }

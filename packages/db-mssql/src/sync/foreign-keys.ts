@@ -7,7 +7,7 @@ import type { TForeignKeyDiffOptions } from "@atscript/db";
 
 import { assertReferenceable, foreignKeyDefinition } from "../ddl";
 import { readForeignKeys } from "./catalog";
-import { dropConstraintSql } from "./column-ddl";
+import { addSql, dropConstraintSql } from "./column-ddl";
 import { boundTable, run } from "./context";
 import type { TMssqlSyncContext } from "./context";
 
@@ -27,7 +27,7 @@ export function foreignKeyDiffOptions(
     dropConstraint: (name) => run(ctx, dropConstraintSql(table.quoted, name)),
     addConstraint: (fk) => {
       assertReferenceable(fk);
-      return run(ctx, `ALTER TABLE ${table.quoted} ADD ${foreignKeyDefinition(table.name, fk)}`);
+      return run(ctx, addSql(table.quoted, foreignKeyDefinition(table.name, fk)));
     },
   };
 }

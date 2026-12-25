@@ -4,7 +4,7 @@ import { SchemaSync } from "@atscript/db/sync";
 
 import type { MssqlDriver } from "../driver/mssql-driver";
 import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
-import { prepareFixtures } from "./test-utils";
+import { expectInSync, expectSynced, prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
 
@@ -73,11 +73,7 @@ describe.skipIf(!reachable)("[mssql live] foreign-key sync", () => {
     expect(await childFks()).toEqual([
       "FK_fk_children_parentId: parentId → fk_parents.id NO_ACTION",
     ]);
-    expect(
-      (await new SchemaSync(space).plan(models, { force: true })).entries.every(
-        (e) => e.status === "in-sync",
-      ),
-    ).toBe(true);
+    await expectInSync(space, models);
   });
 
   it("re-adds a changed foreign key the same (NO ACTION: Atscript DB runs the cascade)", async () => {
@@ -92,11 +88,7 @@ describe.skipIf(!reachable)("[mssql live] foreign-key sync", () => {
     expect(
       (await driver.all(`SELECT "id" FROM "fk_children" ORDER BY "id"`)).map((r: any) => r.id),
     ).toEqual([2]);
-    expect(
-      (await new SchemaSync(space).plan(models, { force: true })).entries.every(
-        (e) => e.status === "in-sync",
-      ),
-    ).toBe(true);
+    await expectInSync(space, models);
   });
 
   it("retargets the foreign key to the parent's unique code", async () => {
@@ -109,11 +101,7 @@ describe.skipIf(!reachable)("[mssql live] foreign-key sync", () => {
     await expect(
       driver.exec(`INSERT INTO "fk_children" ("id", "parentCode") VALUES (5, N'nope')`),
     ).rejects.toThrow(/FOREIGN KEY/);
-    expect(
-      (await new SchemaSync(space).plan(models, { force: true })).entries.every(
-        (e) => e.status === "in-sync",
-      ),
-    ).toBe(true);
+    await expectInSync(space, models);
   });
 
   it("adds a cycle once both tables exist", async () => {
@@ -125,16 +113,11 @@ describe.skipIf(!reachable)("[mssql live] foreign-key sync", () => {
       `CREATE TABLE "ob_b" ("id" FLOAT NOT NULL CONSTRAINT "PK_ob_b" PRIMARY KEY, "aId" FLOAT NULL)`,
     );
     const result = await new SchemaSync(space).run([fx.ObA, fx.ObB], { force: true });
-    expect(result.entries.flatMap((e) => e.errors ?? [])).toEqual([]);
-    expect(result.status).toBe("synced");
+    expectSynced(result);
     const fks = await driver.all<{ name: string }>(
       `SELECT name AS "name" FROM sys.foreign_keys WHERE parent_object_id IN (OBJECT_ID(N'ob_a'), OBJECT_ID(N'ob_b')) ORDER BY name`,
     );
     expect(fks.map((f) => f.name)).toEqual(["FK_ob_a_bId", "FK_ob_b_aId"]);
-    expect(
-      (await new SchemaSync(space).plan([fx.ObA, fx.ObB], { force: true })).entries.every(
-        (e) => e.status === "in-sync",
-      ),
-    ).toBe(true);
+    await expectInSync(space, [fx.ObA, fx.ObB]);
   });
 });

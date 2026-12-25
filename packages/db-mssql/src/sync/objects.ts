@@ -8,7 +8,7 @@ import type { TDbObjectKind, TReferencingForeignKey } from "@atscript/db";
 import { buildKeyViolationCount } from "@atscript/db-sql-tools";
 
 import { defaultName, fkName, pkName } from "../ddl";
-import { mssqlDialect, qi } from "../dialect";
+import { mssqlDialect } from "../dialect";
 import {
   readColumns,
   readExistingObjects,
@@ -77,7 +77,7 @@ export async function dropTablesByName(
   const quoted = names.map((n, i) => ctx.qualify(n, schemas?.[i]));
   await ctx.transaction(async () => {
     for (const fk of await readForeignKeysAmong(ctx.exec(), quoted)) {
-      await run(ctx, dropConstraintSql(`${qi(fk.schema)}.${qi(fk.table)}`, fk.name));
+      await run(ctx, dropConstraintSql(ctx.qualify(fk.table, fk.schema), fk.name));
     }
     await run(ctx, `DROP TABLE IF EXISTS ${quoted.join(", ")}`);
   });

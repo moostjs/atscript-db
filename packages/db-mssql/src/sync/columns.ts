@@ -6,21 +6,27 @@
  */
 import { isColumnTypeChanged } from "@atscript/db";
 import type { TColumnDiff, TDbFieldMeta, TExistingColumn, TSyncColumnResult } from "@atscript/db";
-import { defaultValueForType } from "@atscript/db-sql-tools";
 
-import { columnDefaultSql, columnDefinition, defaultName, dropIndexSql, fkName } from "../ddl";
-import { qi } from "../dialect";
-import { mssqlCollateClause } from "../type-mapper";
-import { readColumns, readDependants, readForeignKeys, readManagedIndexesOver } from "./catalog";
-import type { TLiveColumn } from "./catalog";
 import {
+  columnDefaultSql,
+  defaultName,
+  dropIndexSql,
+  fkName,
+  isIncrement,
+  isNullableField,
+} from "../ddl";
+import { mssqlCollateClause } from "../type-mapper";
+import { readColumns, readColumnsByName, readForeignKeys, readManagedIndexesOver } from "./catalog";
+import {
+  addColumnSql,
   addDefaultSql,
+  addSql,
   alterColumnSql,
   backfillSql,
-  convertExpr,
   dropColumnsSql,
   dropConstraintSql,
   isLossyConversion,
+  rebuildColumnSql,
   renameColumnSql,
 } from "./column-ddl";
 import { boundTable, run } from "./context";
@@ -30,10 +36,6 @@ import { liftDependants, restoreDependants } from "./dependants";
 import { isRule3Text, reportedType } from "./key-length";
 import { modelDefault } from "./live-type";
 import { renameConstraints } from "./objects";
-
-/** Whether `field` is `@db.default.increment`. */
-const isIncrement = (field: TDbFieldMeta): boolean =>
-  field.defaultValue?.kind === "fn" && field.defaultValue.fn === "increment";
 
 /**
  * The live columns of `quoted` for the column diff: the type (a rule-3 text
@@ -66,14 +68,6 @@ export async function existingColumns(
   });
 }
 
-/** The live columns of the bound table by name. */
-async function liveColumns(
-  ctx: TMssqlSyncContext,
-  table: TMssqlSyncTable,
-): Promise<Map<string, TLiveColumn>> {
-  return new Map((await readColumns(ctx.exec(), table.quoted)).map((c) => [c.name, c]));
-}
-
 /**
  * Applies a column diff in one transaction:
  * 1. renames (and the `DF_` / `FK_` names that follow them);
@@ -96,12 +90,8 @@ export async function syncColumns(
   const table = boundTable(ctx);
   const q = table.quoted;
   return ctx.transaction(async () => {
-    const added: string[] = [];
-    const renamed: string[] = [];
-
     // 1. renames
     const readds = await renameColumns(ctx, table, diff.renamed);
-    renamed.push(...diff.renamed.map((r) => r.field.physicalName));
 
     // 2. adds
     const derivedAdds: string[] = [];
@@ -111,9 +101,8 @@ export async function syncColumns(
       } else {
         for (const sql of addColumnSql(table, field)) await run(ctx, sql);
       }
-      if (diff.added.includes(field)) added.push(field.physicalName);
     }
-    if (derivedAdds.length > 0) await run(ctx, `ALTER TABLE ${q} ADD ${derivedAdds.join(", ")}`);
+    if (derivedAdds.length > 0) await run(ctx, addSql(q, ...derivedAdds));
 
     // 3. backfills
     for (const { field } of diff.nullableChanged) {
@@ -121,7 +110,7 @@ export async function syncColumns(
     }
 
     // 4. lift
-    const live = await liveColumns(ctx, table);
+    const live = await readColumnsByName(ctx.exec(), q);
     const keyColumns = new Set([
       ...(diff.primaryKeyChanged?.from ?? []),
       ...(diff.primaryKeyChanged?.to ?? []),
@@ -159,12 +148,11 @@ export async function syncColumns(
       if (!col) continue;
       const type = table.typeMapper(field);
       const collate = mssqlCollateClause(field, type);
-      const nullable = keyColumns.has(name) ? col.nullable : field.optional && !field.isPrimaryKey;
-      if (rebuilt.has(name)) {
-        await rebuildColumn(ctx, table, col, type, collate, nullable);
-      } else {
-        await run(ctx, alterColumnSql(q, name, type, collate, nullable));
-      }
+      const nullable = keyColumns.has(name) ? col.nullable : isNullableField(field);
+      const statements = rebuilt.has(name)
+        ? rebuildColumnSql(q, col, type, collate, nullable)
+        : [alterColumnSql(q, name, type, collate, nullable)];
+      for (const sql of statements) await run(ctx, sql);
     }
 
     // 6. default-only changes
@@ -173,7 +161,7 @@ export async function syncColumns(
       if (altered.has(name)) continue;
       const col = live.get(name);
       if (col?.dfName) await run(ctx, dropConstraintSql(q, col.dfName));
-      const value = isIncrement(field) ? undefined : columnDefaultSql(field);
+      const value = columnDefaultSql(field);
       if (value !== undefined) {
         await run(ctx, addDefaultSql(q, defaultName(table.name, name), name, value));
       }
@@ -181,7 +169,10 @@ export async function syncColumns(
 
     // 7. restore
     await restoreDependants(ctx, lifted);
-    return { added, renamed };
+    return {
+      added: diff.added.map((f) => f.physicalName),
+      renamed: diff.renamed.map((r) => r.field.physicalName),
+    };
   });
 }
 
@@ -199,14 +190,12 @@ async function renameColumns(
 ): Promise<TDbFieldMeta[]> {
   if (renames.length === 0) return [];
   const q = table.quoted;
-  const live = await liveColumns(ctx, table);
+  const live = await readColumnsByName(ctx.exec(), q);
   const readds: TDbFieldMeta[] = [];
   const plain: TColumnDiff["renamed"] = [];
   for (const rename of renames) {
     if (live.get(rename.oldName)?.computed) {
-      for (const name of await readManagedIndexesOver(ctx.exec(), q, [rename.oldName])) {
-        await run(ctx, dropIndexSql(q, name));
-      }
+      await dropIndexesForColumns(ctx, [rename.oldName]);
       await run(ctx, dropColumnsSql(q, [rename.oldName]));
       readds.push(rename.field);
     } else {
@@ -243,54 +232,6 @@ async function renameColumns(
 }
 
 /**
- * `ALTER TABLE … ADD` of a stored column:
- * - the primary key's increment: an IDENTITY (the existing rows are numbered);
- * - optional with a default: `… NULL CONSTRAINT "DF_…" DEFAULT (x) WITH VALUES`
- *   (the existing rows get it, as on PostgreSQL and MySQL);
- * - required with a default: the existing rows get the default;
- * - required without one: added with its type's zero as a default, which is
- *   dropped right after (the model has none).
- */
-function addColumnSql(table: TMssqlSyncTable, field: TDbFieldMeta): string[] {
-  const q = table.quoted;
-  const def = columnDefinition(field, table);
-  const add = (sql: string) => `ALTER TABLE ${q} ADD ${sql}`;
-  if (table.identity?.column === field.physicalName) return [add(def)];
-  const required = !field.optional || field.isPrimaryKey;
-  const hasDefault = columnDefaultSql(field) !== undefined;
-  if (!required) return [add(hasDefault ? `${def} WITH VALUES` : def)];
-  if (hasDefault) return [add(def)];
-  const df = defaultName(table.name, field.physicalName);
-  return [
-    add(`${def} CONSTRAINT ${qi(df)} DEFAULT (${defaultValueForType(field.designType)})`),
-    dropConstraintSql(q, df),
-  ];
-}
-
-/**
- * Rebuilds `col` through a scratch column, its dependants already lifted:
- * for a float turning into text (`ALTER COLUMN` keeps 6 significant digits;
- * the value goes through `FORMAT(c, 'R')`) and for an IDENTITY removed (no
- * `ALTER` can). The column moves to the end of the table.
- */
-async function rebuildColumn(
-  ctx: TMssqlSyncContext,
-  table: TMssqlSyncTable,
-  col: TLiveColumn,
-  type: string,
-  collate: string,
-  nullable: boolean,
-): Promise<void> {
-  const q = table.quoted;
-  const scratch = `${col.name}__as_new`;
-  await run(ctx, `ALTER TABLE ${q} ADD ${qi(scratch)} ${type}${collate} NULL`);
-  await run(ctx, `UPDATE ${q} SET ${qi(scratch)} = ${convertExpr(qi(col.name), col.type, type)}`);
-  await run(ctx, dropColumnsSql(q, [col.name]));
-  await run(ctx, renameColumnSql(q, scratch, col.name));
-  if (!nullable) await run(ctx, alterColumnSql(q, col.name, type, collate, false));
-}
-
-/**
  * Drops columns in one transaction: only those that still exist; each one's
  * default, the table's foreign keys over it and its managed indexes first;
  * the computed columns before the others.
@@ -302,18 +243,18 @@ export async function dropColumns(
   const table = boundTable(ctx);
   const q = table.quoted;
   await ctx.transaction(async () => {
-    const live = await liveColumns(ctx, table);
+    const live = await readColumnsByName(ctx.exec(), q);
     const present = columns.filter((c) => live.has(c));
     if (present.length === 0) return;
-    const deps = await readDependants(ctx.exec(), q, present);
-    for (const fk of deps.ownForeignKeys) {
-      if (fk.columns.some((c) => present.includes(c)))
-        await run(ctx, dropConstraintSql(q, fk.name));
+    for (const [name, fkColumns] of await readForeignKeys(ctx.exec(), q)) {
+      if (fkColumns.some((c) => present.includes(c))) await run(ctx, dropConstraintSql(q, name));
     }
-    for (const name of await readManagedIndexesOver(ctx.exec(), q, present)) {
-      await run(ctx, dropIndexSql(q, name));
+    await dropIndexesForColumns(ctx, present);
+    for (const col of live.values()) {
+      if (col.dfName && present.includes(col.name)) {
+        await run(ctx, dropConstraintSql(q, col.dfName));
+      }
     }
-    for (const df of deps.defaults) await run(ctx, dropConstraintSql(q, df.name));
     const computed = present.filter((c) => live.get(c)!.computed);
     const stored = present.filter((c) => !live.get(c)!.computed);
     if (computed.length > 0) await run(ctx, dropColumnsSql(q, computed));

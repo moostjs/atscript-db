@@ -1,12 +1,11 @@
 import { isColumnTypeChanged } from "@atscript/db";
 import type { TDbFieldMeta, TPrimaryKeyChange } from "@atscript/db";
 
-import { pkName } from "../ddl";
-import { qi } from "../dialect";
+import { isNullableField, primaryKeyDefinition } from "../ddl";
 import { mssqlCollateClause } from "../type-mapper";
-import { readColumns, readPrimaryKey } from "./catalog";
+import { readColumnsByName, readPrimaryKey } from "./catalog";
 import type { TLiveColumn } from "./catalog";
-import { alterColumnSql, dropConstraintSql } from "./column-ddl";
+import { addSql, alterColumnSql, dropConstraintSql } from "./column-ddl";
 import { boundTable, modelField, run } from "./context";
 import type { TMssqlSyncContext, TMssqlSyncTable } from "./context";
 import { liftDependants, restoreDependants } from "./dependants";
@@ -59,7 +58,7 @@ export async function rebuildPrimaryKey(
   const table = boundTable(ctx);
   const q = table.quoted;
   await ctx.transaction(async () => {
-    const live = new Map((await readColumns(ctx.exec(), q)).map((c) => [c.name, c]));
+    const live = await readColumnsByName(ctx.exec(), q);
     const pk = await readPrimaryKey(ctx.exec(), q);
     const liveKey = new Set(pk?.columns ?? []);
     const differs = (names: readonly string[], nullable: (f: TDbFieldMeta) => boolean) =>
@@ -83,17 +82,14 @@ export async function rebuildPrimaryKey(
     );
     if (pk) await run(ctx, dropConstraintSql(q, pk.name));
     if (change.to.length > 0) {
-      await run(
-        ctx,
-        `ALTER TABLE ${q} ADD CONSTRAINT ${qi(pkName(table.name))} PRIMARY KEY (${change.to.map((c) => qi(c)).join(", ")})`,
-      );
+      await run(ctx, addSql(q, primaryKeyDefinition(table.name, change.to)));
     }
     await redeclare(
       ctx,
       table,
       differs(
         change.from.filter((c) => !change.to.includes(c)),
-        (f) => f.optional && !f.isPrimaryKey,
+        isNullableField,
       ),
     );
   });

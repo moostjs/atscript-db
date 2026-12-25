@@ -17,7 +17,7 @@ import {
   mssqlCollateClause,
   mssqlTypeFromField,
 } from "../type-mapper";
-import { readColumns, readIndexedColumns } from "./catalog";
+import { readColumnsByName, readIndexedColumns } from "./catalog";
 import type { TLiveColumn } from "./catalog";
 import { alterColumnSql } from "./column-ddl";
 import { boundTable, modelField, run } from "./context";
@@ -80,7 +80,7 @@ export async function fitKeyLengths(ctx: TMssqlSyncContext, index: TDbIndex): Pr
     .map((f) => modelField(table, f.name))
     .filter((f): f is TDbFieldMeta => f !== undefined && isRule3Text(f));
   if (members.length === 0) return;
-  const live = new Map((await readColumns(ctx.exec(), table.quoted)).map((c) => [c.name, c]));
+  const live = await readColumnsByName(ctx.exec(), table.quoted);
   for (const field of members) {
     const col = live.get(field.physicalName);
     if (col?.type !== MAX_TEXT_TYPE) continue;
@@ -114,7 +114,7 @@ export async function widenKeyLengths(ctx: TMssqlSyncContext): Promise<void> {
     (f) => isRule3Text(f) && table.typeMapper(f) === MAX_TEXT_TYPE,
   );
   if (unkeyed.length === 0) return;
-  const live = new Map((await readColumns(ctx.exec(), table.quoted)).map((c) => [c.name, c]));
+  const live = await readColumnsByName(ctx.exec(), table.quoted);
   const narrow = unkeyed.filter((f) => {
     const col = live.get(f.physicalName);
     return col?.type === KEY_TEXT_TYPE && col.dfName === undefined;

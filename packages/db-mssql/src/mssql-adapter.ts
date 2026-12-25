@@ -51,6 +51,7 @@ import {
   fkName,
   groupIndexRows,
   indexFilterDefinition,
+  isIncrement,
 } from "./ddl";
 import { decimalReads, restoreDecimals } from "./decimal-read";
 import { mssqlDialect, qi, quoteTableName } from "./dialect";
@@ -733,8 +734,7 @@ export class MssqlAdapter extends BaseDbAdapter {
    */
   protected override async _syncIndexes(dryRun: boolean): Promise<TIndexChange[]> {
     const ctx = this._syncContext();
-    const quoted = this._quotedTable();
-    const unfiltered = ctx.table!.unfiltered;
+    const { quoted, unfiltered } = ctx.table!;
     const exec = this._exec();
     const changes = await this.syncIndexesWithDiff({
       dryRun,
@@ -773,7 +773,6 @@ export class MssqlAdapter extends BaseDbAdapter {
       qualify: (name, inSchema = schema) => (inSchema ? `${qi(inSchema)}.${qi(name)}` : qi(name)),
       table: table && {
         name: table.tableName,
-        schema,
         quoted: this._quotedTable(),
         readable: table,
         identity: this._identity,
@@ -887,9 +886,4 @@ export class MssqlAdapter extends BaseDbAdapter {
   async dropForeignKeys(fkFieldKeys: string[]): Promise<void> {
     await foreignKeys.dropForeignKeys(this._syncContext(), fkFieldKeys);
   }
-}
-
-/** Whether `field` is `@db.default.increment`. */
-function isIncrement(field: TDbFieldMeta): boolean {
-  return field.defaultValue?.kind === "fn" && field.defaultValue.fn === "increment";
 }

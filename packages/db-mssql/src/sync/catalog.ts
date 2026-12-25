@@ -10,11 +10,11 @@ import type { TMssqlExecutor } from "../types";
 import { liveTypeText } from "./live-type";
 import type { TLiveTypeRow } from "./live-type";
 
-/** `?, ?, …` for `n` params (at least one: `IN ()` is no valid SQL). */
-const marks = (n: number): string => Array.from({ length: Math.max(n, 1) }, () => "?").join(", ");
-
-/** `IN (…)` params: `names`, or one that matches no column. */
-const names = (list: readonly string[]): string[] => (list.length > 0 ? [...list] : [""]);
+/** The `IN (…)` of `list`: its `?, ?, …` and params (one that matches no column for an empty list: `IN ()` is no valid SQL). */
+function inList(list: readonly string[]): { marks: string; params: string[] } {
+  const params = list.length > 0 ? [...list] : [""];
+  return { marks: params.map(() => "?").join(", "), params };
+}
 
 // ── columns ─────────────────────────────────────────────────────────────────
 
@@ -28,8 +28,6 @@ export interface TLiveColumn {
   computed: boolean;
   /** The column's collation (text columns only). */
   collation?: string;
-  /** Bytes; -1 for MAX. */
-  maxLength: number;
   /** A member of the primary key. */
   pk: boolean;
   /** The default constraint's name and definition, if any. */
@@ -73,11 +71,18 @@ export async function readColumns(exec: TMssqlExecutor, quoted: string): Promise
     identity: Boolean(r.identity),
     computed: Boolean(r.computed),
     collation: r.collation ?? undefined,
-    maxLength: r.maxLength,
     pk: r.pk === 1,
     dfName: r.dfName ?? undefined,
     dfDef: r.dfDef ?? undefined,
   }));
+}
+
+/** {@link readColumns} by name. */
+export async function readColumnsByName(
+  exec: TMssqlExecutor,
+  quoted: string,
+): Promise<Map<string, TLiveColumn>> {
+  return new Map((await readColumns(exec, quoted)).map((c) => [c.name, c]));
 }
 
 // ── keys ────────────────────────────────────────────────────────────────────
@@ -197,10 +202,7 @@ export async function readPrimaryKey(
 // ── objects ─────────────────────────────────────────────────────────────────
 
 /** `OBJECT_ID(quoted)`, `undefined` when nothing stands under it. */
-export async function readObjectId(
-  exec: TMssqlExecutor,
-  quoted: string,
-): Promise<number | undefined> {
+async function readObjectId(exec: TMssqlExecutor, quoted: string): Promise<number | undefined> {
   const row = await exec.get<{ id: number | null }>(`SELECT OBJECT_ID(?) AS "id"`, [quoted]);
   return row?.id ?? undefined;
 }
@@ -248,13 +250,14 @@ export async function readManagedIndexesOver(
   quoted: string,
   columns: readonly string[],
 ): Promise<string[]> {
+  const cols = inList(columns);
   const rows = await exec.all<{ name: string }>(
     `SELECT DISTINCT i.name AS "name" FROM sys.indexes i ` +
       `JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id ` +
       `JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id ` +
       `WHERE i.object_id = OBJECT_ID(?) AND i.is_primary_key = 0 ` +
-      `AND i.name LIKE N'atscript\\_\\_%' ESCAPE '\\' AND c.name IN (${marks(columns.length)})`,
-    [quoted, ...names(columns)],
+      `AND i.name LIKE N'atscript\\_\\_%' ESCAPE '\\' AND c.name IN (${cols.marks})`,
+    [quoted, ...cols.params],
   );
   return rows.map((r) => r.name);
 }
@@ -295,13 +298,12 @@ export async function readDependants(
   quoted: string,
   columns: readonly string[],
 ): Promise<TColumnDependants> {
-  const cols = names(columns);
-  const inList = marks(cols.length);
+  const { marks, params: cols } = inList(columns);
   const defaults = await exec.all<{ name: string; col: string; def: string }>(
     `SELECT dc.name AS "name", c.name AS "col", dc.definition AS "def" ` +
       `FROM sys.default_constraints dc ` +
       `JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id ` +
-      `WHERE dc.parent_object_id = OBJECT_ID(?) AND c.name IN (${inList})`,
+      `WHERE dc.parent_object_id = OBJECT_ID(?) AND c.name IN (${marks})`,
     [quoted, ...cols],
   );
   const indexRows = await exec.all<{ name: string; pk: boolean | number; col: string }>(
@@ -310,7 +312,7 @@ export async function readDependants(
       `JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id ` +
       `WHERE i.object_id = OBJECT_ID(?) AND i.index_id IN (SELECT ic2.index_id FROM sys.index_columns ic2 ` +
       `JOIN sys.columns c2 ON c2.object_id = ic2.object_id AND c2.column_id = ic2.column_id ` +
-      `WHERE ic2.object_id = OBJECT_ID(?) AND c2.name IN (${inList})) ` +
+      `WHERE ic2.object_id = OBJECT_ID(?) AND c2.name IN (${marks})) ` +
       `ORDER BY i.name, ic.key_ordinal`,
     [quoted, quoted, ...cols],
   );
@@ -325,8 +327,8 @@ export async function readDependants(
     `${FK_SELECT}WHERE fk.object_id IN (SELECT fkc2.constraint_object_id FROM sys.foreign_key_columns fkc2 ` +
       `JOIN sys.columns p2 ON p2.object_id = fkc2.parent_object_id AND p2.column_id = fkc2.parent_column_id ` +
       `JOIN sys.columns r2 ON r2.object_id = fkc2.referenced_object_id AND r2.column_id = fkc2.referenced_column_id ` +
-      `WHERE (fkc2.parent_object_id = OBJECT_ID(?) AND p2.name IN (${inList})) ` +
-      `OR (fkc2.referenced_object_id = OBJECT_ID(?) AND r2.name IN (${inList})))${FK_ORDER}`,
+      `WHERE (fkc2.parent_object_id = OBJECT_ID(?) AND p2.name IN (${marks})) ` +
+      `OR (fkc2.referenced_object_id = OBJECT_ID(?) AND r2.name IN (${marks})))${FK_ORDER}`,
     [quoted, ...cols, quoted, ...cols],
   );
   const computed = await exec.all<{ col: string; def: string; persisted: boolean | number }>(
@@ -335,11 +337,11 @@ export async function readDependants(
       `FROM sys.sql_expression_dependencies d ` +
       `JOIN sys.computed_columns cc ON cc.object_id = d.referencing_id AND cc.column_id = d.referencing_minor_id ` +
       `WHERE d.referencing_id = OBJECT_ID(?) AND d.referenced_id = OBJECT_ID(?) AND d.referencing_minor_id > 0 ` +
-      `AND COL_NAME(d.referenced_id, d.referenced_minor_id) IN (${inList})`,
+      `AND COL_NAME(d.referenced_id, d.referenced_minor_id) IN (${marks})`,
     [quoted, quoted, ...cols],
   );
   const fks = groupForeignKeys(fkRows);
-  const self = await readObjectId(exec, quoted);
+  const self = fks.length > 0 ? await readObjectId(exec, quoted) : undefined;
   return {
     defaults,
     indexes: [...indexes.values()],

@@ -5,6 +5,7 @@ import { DbError, DbSpace } from "@atscript/db";
 import type { TDbIsolationLevel } from "@atscript/db";
 import { prepareFixtures as prepare } from "@atscript/typescript/test-utils";
 import dbPlugin from "@atscript/db/plugin";
+import { SchemaSync } from "@atscript/db/sync";
 
 import { MssqlAdapter } from "../mssql-adapter";
 import MssqlPlugin from "../plugin/index";
@@ -154,4 +155,23 @@ export async function caught(p: Promise<unknown>): Promise<DbError> {
   );
   expect(error).toBeInstanceOf(DbError);
   return error as DbError;
+}
+
+// ── Schema sync ──────────────────────────────────────────────────────────────
+
+/** A schema-sync run that synced, no entry with an error. */
+export function expectSynced(result: {
+  status: string;
+  entries: ReadonlyArray<{ errors?: readonly string[] }>;
+}): void {
+  expect(result.entries.flatMap((e) => e.errors ?? [])).toEqual([]);
+  expect(result.status).toBe("synced");
+}
+
+/** A forced plan of `types` with nothing to do (an entry that has something prints). */
+export async function expectInSync(space: DbSpace, types: unknown[]): Promise<void> {
+  const plan = await new SchemaSync(space).plan(types as any[], { force: true });
+  expect(plan.entries.filter((e) => e.status !== "in-sync").map((e) => e.print("plan"))).toEqual(
+    [],
+  );
 }
