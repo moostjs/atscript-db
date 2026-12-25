@@ -62,3 +62,37 @@ export interface NestedCurrencyOrder {
         amount: decimal
     }
 }
+
+@db.table "minor_orders"
+export interface MinorOrder {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    @db.column.dimension
+    status: string
+
+    @db.column.dimension
+    currency: 'EUR' | 'JPY' | 'KWD'
+
+    @db.column.measure
+    @db.amount.minor.ref 'currency'
+    total: long
+
+    @db.amount.minor 'EUR'
+    shipping?: number.int | null
+
+    @db.amount.minor 'MILES', 0
+    miles: number.int
+}
+
+@db.view "minor_order_list"
+@db.view.for MinorOrder
+export interface MinorOrderList {
+    id: MinorOrder.id
+    currency: MinorOrder.currency
+    shipping: MinorOrder.shipping
+
+    @db.amount.minor.ref 'currency'
+    total: MinorOrder.total
+}

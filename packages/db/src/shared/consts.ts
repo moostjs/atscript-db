@@ -16,6 +16,8 @@ export const NOT_DIMENSION_REASON = "not a dimension";
 export const NUMBER_FORMAT_DB_KEYS = [
   "db.amount.currency",
   "db.amount.currency.ref",
+  "db.amount.minor",
+  "db.amount.minor.ref",
   "db.unit",
   "db.unit.ref",
   "db.column.precision",

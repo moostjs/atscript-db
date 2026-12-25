@@ -198,6 +198,9 @@ export interface LsPrice extends LsPricedBase {
     @db.unit.ref 'unit'
     weight: number
 
+    @db.amount.minor.ref 'currency'
+    total: number.int
+
     label: string
 
     note?: string
@@ -566,6 +569,7 @@ describe("db plugin editor scopes", () => {
   describe("@db.amount.currency.ref / @db.unit.ref", () => {
     it.each([
       ["db.amount.currency.ref", "currency"],
+      ["db.amount.minor.ref", "currency"],
       ["db.unit.ref", "unit"],
     ])(
       "@%s offers the string-valued fields of its table, inherited ones included, and goes to the one it names",

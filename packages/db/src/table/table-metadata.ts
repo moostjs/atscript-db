@@ -12,6 +12,7 @@ import type { TRelationFilterHost } from "../query/relation-filter";
 import type { TGenericLogger } from "../logger";
 import { isJsonValueField, jsonValueAncestor } from "../query/buckets";
 import { comparandOf } from "../query/filter-values";
+import { amountOf } from "../shared/amount";
 import { EXACT_STEPS, exactKindOf, type TExactKind } from "../shared/exact";
 import { hostComputeInputs } from "../query/host-select";
 import { computedOperands } from "../query/query-tree";
@@ -396,7 +397,7 @@ export class TableMetadata {
    * Empty when the table declares no `@db.column.version`.
    */
   versionExemptPaths: ReadonlySet<string> = new Set();
-  /** path → sibling-ref path for `@db.amount.currency.ref` / `@db.unit.ref`. */
+  /** path → sibling-ref path for `@db.amount.currency.ref` / `@db.amount.minor.ref` / `@db.unit.ref`. */
   quantityRefByField = new Map<string, string>();
   /** Logical paths annotated with `@db.encrypted` — stored as one opaque ciphertext column. */
   encryptedFields = new Set<string>();
@@ -1902,14 +1903,12 @@ export class TableMetadata {
         renamedFrom = isFlattened ? flattenedPrefix(path) + fromLocal : fromLocal;
       }
 
-      const currencyCode = type.metadata.get("db.amount.currency") as string | undefined;
-      const refField = (key: "db.amount.currency.ref" | "db.unit.ref") => {
-        const name = type.metadata.get(key) as string | undefined;
-        return name && siblingPath(path, name);
-      };
-      const currencyRefField = refField("db.amount.currency.ref");
+      const refField = (name: string | undefined) => name && siblingPath(path, name);
+      const amount = amountOf(type.metadata);
+      const currencyCode = amount?.currency;
+      const currencyRefField = refField(amount?.ref);
       const unitCode = type.metadata.get("db.unit") as string | undefined;
-      const unitRefField = refField("db.unit.ref");
+      const unitRefField = refField(type.metadata.get("db.unit.ref") as string | undefined);
       const quantityRef = currencyRefField ?? unitRefField;
       if (quantityRef) {
         this.quantityRefByField.set(path, quantityRef);

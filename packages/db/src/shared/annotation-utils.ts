@@ -355,6 +355,17 @@ export function validateIncompatible(
     }));
 }
 
+/** Whether a numeric field is an integer: `number.int`, an `integer` base or `@expect.int`. */
+export function isIntegerField(field: SemanticNode, doc: AtscriptDoc): boolean {
+  const def = field.getDefinition();
+  if (!def || !isRef(def)) return true;
+  const leaf = doc.unwindRef(def)?.def;
+  if (primitiveBaseType(leaf) !== "number") return true;
+  if (isPrimitive(leaf) && leaf.tags?.has("int")) return true;
+  // `@expect.int` on the field or on an alias it refers to
+  return effectiveAnnotationNames(field, doc).has("expect.int");
+}
+
 /** Whether a prop is a field of a view interface (`@db.view` / `@db.view.for`). */
 export function isViewField(field: SemanticNode): boolean {
   const struct = field.ownerNode;

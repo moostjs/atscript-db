@@ -25,6 +25,7 @@ import type {
 } from "@atscript/db";
 import type { AtscriptDbTable } from "@atscript/db";
 import {
+  amountOf,
   AGGREGATE_CONTROLS,
   DbError,
   andFilters,
@@ -384,7 +385,7 @@ interface TProjectedRead {
   kept(): string[] | null;
   /** The host-field step; `undefined` when the bound readable has no `@db.compute.host` field. */
   readonly host: THostRead | undefined;
-  /** Removes the objects a write-only field leaves empty — see `AsDbReadableController._emptiedBySeal`. */
+  /** Removes the objects this request sees nothing in — see `AsDbReadableController._emptiedBySeal`. */
   readonly emptied: TRowStrip | undefined;
 }
 
@@ -551,6 +552,7 @@ export class AsDbReadableController<
   private readonly _derivedSource: ReadonlyMap<string, readonly string[]>;
   /** `@db.writeOnly` paths of `$with` target readables, collected once per target. */
   private readonly _targetWriteOnly = new WeakMap<object, ReadonlySet<string>>();
+  private readonly _targetOptionalObjects = new WeakMap<object, Map<string, readonly string[]>>();
   /** The forced exclusion `$select` per sealed set (see {@link _sealSelect}). */
   private readonly _exclusionBySealed = new WeakMap<
     ReadonlySet<string>,
@@ -609,7 +611,7 @@ export class AsDbReadableController<
   private readonly _hasDelegations: boolean;
   /** `transformProjection` is overridden (a delegation's id paths are checked against it). */
   private readonly _hasProjectionHook: boolean;
-  /** path → sibling-ref path for `@db.amount.currency.ref` / `@db.unit.ref`. */
+  /** path → sibling-ref path for `@db.amount.currency.ref` / `@db.amount.minor.ref` / `@db.unit.ref`. */
   private readonly _quantityRefByPath: ReadonlyMap<string, string>;
   /** `@db.column.searchable` fields — the `$search` fallback when the adapter has no native search. */
   private readonly _searchFallbackFields: readonly TSearchFallbackField[];
@@ -747,9 +749,7 @@ export class AsDbReadableController<
     if (!this.readable.flatMap) return out;
     for (const [path, entry] of this.readable.flatMap) {
       const meta = entry?.metadata;
-      const ref =
-        (meta?.get("db.amount.currency.ref") as string | undefined) ??
-        (meta?.get("db.unit.ref") as string | undefined);
+      const ref = amountOf(meta)?.ref ?? (meta?.get("db.unit.ref") as string | undefined);
       if (ref) out.set(path, siblingPath(path, ref));
     }
     return out;
@@ -1478,26 +1478,25 @@ export class AsDbReadableController<
   }
 
   /**
-   * The strip that takes an object out of the rows — and of the related rows
-   * of `withRels` — when a sealed leaf was all it held: a document store
-   * returns `{}` for it, and no key for one without a value, which would tell
-   * that the sealed leaf has a value. A required object is in every row and
-   * stays. `undefined` when there is no such object, or the store has no
-   * nested objects.
+   * The strip that takes an optional object out of the rows — and of the
+   * related rows of `withRels` — when this request sees nothing in it, but it
+   * has a leaf the request may not see: a write-only one, or one `hasField`
+   * hides. A document store returns `{}` when only that leaf has a value,
+   * `null` or no key when none has, which would tell them apart. A required
+   * object is in every row and stays. `undefined` when there is no such
+   * object, or the store has no nested objects.
    */
   private _emptiedBySeal(withRels: unknown): TRowStrip | undefined {
-    const { sealedFor } = this.fieldVisibility;
-    const paths: string[] = [];
+    const { sealedFor, scoped } = this.fieldVisibility;
+    const paths = new Set<string>();
     const removable = new Set<string>();
     const add = (readable: AtscriptDbReadable<any>, prefix: string): void => {
-      for (const path of sealedFor(readable, prefix)) {
-        let optional = false;
-        for (let at = path.indexOf("."); at >= 0; at = path.indexOf(".", at + 1)) {
-          const parent = path.slice(0, at);
-          optional ||= readable.flatMap?.get(parent)?.optional === true;
-          if (optional) removable.add(prefix + parent);
-        }
-        if (optional) paths.push(prefix + path);
+      const sealed = sealedFor(readable, prefix);
+      for (const [leaf, parents] of this._optionalObjectsOf(readable)) {
+        if (removable.has(prefix + parents.at(-1)!)) continue;
+        if (!sealed.has(leaf) && (!scoped || this.hasField(prefix + leaf))) continue;
+        for (const parent of parents) removable.add(prefix + parent);
+        paths.add(`${prefix}${leaf.slice(0, leaf.lastIndexOf("."))}.`);
       }
     };
     add(this.readable, "");
@@ -1505,10 +1504,35 @@ export class AsDbReadableController<
       add(target, `${path}.`);
       return undefined;
     });
-    if (paths.length === 0 || !this.readable.dbAdapter.supportsNestedObjects()) return undefined;
-    return planStrip(paths, undefined, {
-      bareParent: (path) => (removable.has(path) ? "absent" : undefined),
+    if (paths.size === 0 || !this.readable.dbAdapter.supportsNestedObjects()) return undefined;
+    return planStrip([...paths], undefined, {
+      bareParent: (path) => (removable.has(path) ? "gone" : undefined),
     });
+  }
+
+  /**
+   * Each nested leaf of `readable` with the objects around it that a row may
+   * lack: the first optional one and those below it. Once per readable.
+   */
+  private _optionalObjectsOf(
+    readable: AtscriptDbReadable<any>,
+  ): ReadonlyMap<string, readonly string[]> {
+    let map = this._targetOptionalObjects.get(readable);
+    if (!map) {
+      map = new Map();
+      for (const leaf of [...this._leavesOf(readable), ...this._writeOnlyOf(readable)]) {
+        const parents: string[] = [];
+        for (let at = leaf.indexOf("."); at >= 0; at = leaf.indexOf(".", at + 1)) {
+          const parent = leaf.slice(0, at);
+          if (parents.length > 0 || readable.flatMap?.get(parent)?.optional === true) {
+            parents.push(parent);
+          }
+        }
+        if (parents.length > 0) map.set(leaf, parents);
+      }
+      this._targetOptionalObjects.set(readable, map);
+    }
+    return map;
   }
 
   /**
@@ -2249,7 +2273,7 @@ export class AsDbReadableController<
 
   /**
    * Auto-includes the sibling-ref field whenever its `@db.amount.currency.ref`
-   * / `@db.unit.ref` quantity is selected — UI must never get a value without
+   * / `@db.amount.minor.ref` / `@db.unit.ref` quantity is selected — UI must never get a value without
    * its dimension. A field the controller hides ({@link hasField}) is not
    * added. No-op when `$select` is undefined (full row covers it).
    */

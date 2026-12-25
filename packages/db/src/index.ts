@@ -4,6 +4,9 @@ export { DB_FULLTEXT_LANGUAGES, DB_FULLTEXT_MATCH_MODES } from "./shared/fulltex
 export { TableMetadata } from "./table/table-metadata";
 export { FieldMappingStrategy, DocumentFieldMapper } from "./strategies/field-mapping";
 export type { TReadControls } from "./strategies/field-mapping";
+// Amounts of money (`@db.amount.*`): what a field says, and the digits of a currency
+export { amountOf, currencyDigits } from "./shared/amount";
+export type { TAmount } from "./shared/amount";
 // Exact kinds (`decimal`, `long`): canonical long text, value identity and order,
 // and the core's per-cell read / write steps (for adapters that decode engine objects);
 // `toDecimalString`: a decimal as read from storage → its decimal string;

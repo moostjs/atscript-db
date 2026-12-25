@@ -31,7 +31,7 @@ import { applyTerminalRefs } from "./terminal-ref";
  * and `.token`, `db.column.derived`, `db.writable.create` / `.update`) and the
  * client-facing `db.http.path` /
  * `db.writeOnly` / `db.sort.nulls` and the quantity keys a UI formats a number with
- * (`db.amount.currency` / `.ref`, `db.unit` / `.ref`, `db.column.precision`), and
+ * (`db.amount.currency` / `.ref`, `db.amount.minor` / `.ref`, `db.unit` / `.ref`, `db.column.precision`), and
  * the computed-view-field markers (`db.compute` as `true`, `db.compute.host` as
  * its input list); strips every other `db.*` (table, column,
  * index, etc.). A custom whitelist composed

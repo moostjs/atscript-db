@@ -132,12 +132,14 @@ Each `@db.agg.*` takes a condition as its second value, for [only some rows](/vi
 
 ## Amounts and units {#quantity-tagging-currency-unit}
 
-| Annotation                        | At    | Meaning                                                    |
-| --------------------------------- | ----- | ---------------------------------------------------------- |
-| `@db.amount.currency 'EUR'`       | field | The [currency](/api/quantities) of all rows. For `decimal` |
-| `@db.amount.currency.ref 'field'` | field | The currency stands in another field of the row            |
-| `@db.unit 'kg'`                   | field | The [unit](/api/quantities) of all rows                    |
-| `@db.unit.ref 'field'`            | field | The unit stands in another field of the row                |
+| Annotation                              | At    | Meaning                                                                                        |
+| --------------------------------------- | ----- | ---------------------------------------------------------------------------------------------- |
+| `@db.amount.currency 'EUR'`             | field | The [currency](/api/quantities) of all rows. For `decimal`                                     |
+| `@db.amount.currency.ref 'field'`       | field | The currency stands in another field of the row                                                |
+| `@db.amount.minor 'EUR', digits?`       | field | The amount counts [cents](/api/quantities#minor) of this currency. For `number.int` and `long` |
+| `@db.amount.minor.ref 'field', digits?` | field | The same, with the currency in another field                                                   |
+| `@db.unit 'kg'`                         | field | The [unit](/api/quantities) of all rows                                                        |
+| `@db.unit.ref 'field'`                  | field | The unit stands in another field of the row                                                    |
 
 ## HTTP {#http}
 

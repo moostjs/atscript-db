@@ -1,18 +1,12 @@
 import { AnnotationSpec, annotationExample } from "@atscript/core";
 import type { TAnnotationsTree } from "@atscript/core";
 import { isArray, isGroup, isInterface, isRef, isStructure, isPrimitive } from "@atscript/core";
-import type {
-  AtscriptDoc,
-  SemanticNode,
-  SemanticPrimitiveNode,
-  SemanticRefNode,
-  Token,
-  TMessages,
-} from "@atscript/core";
+import type { AtscriptDoc, SemanticNode, SemanticRefNode, Token, TMessages } from "@atscript/core";
 import {
   annotationTarget,
   checkedAsFieldOf,
   effectiveAnnotationNames,
+  isIntegerField,
   getDbTableOwner,
   getParentStruct,
   getParentTypeName,
@@ -394,17 +388,6 @@ function writableSpec(key: string, description: string): AnnotationSpec {
       return validateWritable(token, doc, key);
     },
   });
-}
-
-/** Whether a numeric field is an integer: `number.int`, an `integer` base or `@expect.int`. */
-function isIntegerField(field: SemanticNode, doc: AtscriptDoc): boolean {
-  const def = field.getDefinition();
-  if (!def || !isRef(def)) return true;
-  const leaf = doc.unwindRef(def)?.def;
-  if (primitiveBaseType(leaf) !== "number") return true;
-  if ((leaf as SemanticPrimitiveNode).tags?.has("int")) return true;
-  // `@expect.int` on the field or on an alias it refers to
-  return effectiveAnnotationNames(field, doc).has("expect.int");
 }
 
 export const dbColumnAnnotations: TAnnotationsTree = {

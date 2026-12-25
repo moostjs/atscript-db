@@ -121,6 +121,7 @@ A [derived field](/api/derived-columns) is visible only while its source is. A [
 
 - It may be `async`.
 - The [currency or unit](/api/quantities#select) of a selected amount is already in the list, unless `hasField()` hides it.
+- An optional object in which nothing is left for the caller is missing in the row, also when `null` is stored. So nobody can tell that it holds a hidden value.
 - Afterwards the key is added again: every row has its [identifying fields](./crud#read-response-baseline).
 - It is not asked for totals. There only `hasField` protects the field.
 - With [`$snippet`](/search/snippets#visibility) it is called once more, with the field of the snippet. When your answer leaves the field out, there is no snippet.

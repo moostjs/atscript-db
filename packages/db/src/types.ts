@@ -1064,9 +1064,9 @@ export interface TDbFieldMeta {
    * constraints — even without an explicit `@db.index*`).
    */
   isIndexed?: boolean;
-  /** Literal currency code from `@db.amount.currency 'EUR'`. */
+  /** Literal currency code from `@db.amount.currency 'EUR'` / `@db.amount.minor 'EUR'`. */
   currencyCode?: string;
-  /** Sibling field path from `@db.amount.currency.ref 'fieldName'`. */
+  /** Sibling field path from `@db.amount.currency.ref 'fieldName'` / `@db.amount.minor.ref`. */
   currencyRefField?: string;
   /** Literal unit-of-measure from `@db.unit 'kg'`. */
   unitCode?: string;

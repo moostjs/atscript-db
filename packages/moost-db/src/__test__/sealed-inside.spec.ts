@@ -62,6 +62,7 @@ const VAULTS = [
     vault: { note: "n", pin: "PIN" },
     ownerId: 2,
   },
+  { id: 14, title: "v4", items: [], settings: {}, vault: null, ownerId: 2 },
 ];
 
 const REQUIRED = {
@@ -83,10 +84,12 @@ describe.each([
 
   beforeAll(async () => {
     await prepareFixtures();
-    const { SiOwner, SiAcct, SiDeclared } = await import("./fixtures/sealed-inside.as");
+    const { SiOwner, SiAcct, SiBadge, SiDeclared } = await import("./fixtures/sealed-inside.as");
     getMoostInfact()._cleanup();
     space = create() as ReturnType<typeof createSqlite>;
-    if (sql) for (const t of [SiOwner, SiAcct, SiDeclared]) await space.getAdapter(t).ensureTable();
+    if (sql)
+      for (const t of [SiOwner, SiAcct, SiBadge, SiDeclared])
+        await space.getAdapter(t).ensureTable();
     const accts = space.getTable(SiAcct);
     await space.getTable(SiOwner).insertMany([{ id: 1, name: "o" }] as never);
     await accts.insertMany(ROWS as never);
@@ -103,6 +106,25 @@ describe.each([
         return super.hasField(path) && !["pref.zone", "cfg.token", "title"].includes(path);
       }
     }
+
+    // a role that may not see `badge.code` of the related rows
+    @TableController(space.getTable(SiOwner), `${name}-veiled`)
+    @Inherit()
+    class Veiled extends AsDbController {
+      protected override hasField(path: string) {
+        return super.hasField(path) && path !== "badges.badge.code";
+      }
+      protected override validateControls(controls: any, type: any) {
+        for (const entry of controls.$with ?? []) {
+          entry.controls = { ...entry.controls, $select: { "badge.code": 0 } };
+        }
+        return super.validateControls(controls, type);
+      }
+    }
+
+    @TableController(space.getTable(SiBadge), `${name}-badges`)
+    @Inherit()
+    class Badges extends AsDbController {}
 
     @TableController(space.getTable(SiOwner), `${name}-owners`)
     @Inherit()
@@ -131,7 +153,7 @@ describe.each([
       }
       return Acting;
     });
-    send = await bootHttp(Accts, Hiding, Owners, Declared, ...acting);
+    send = await bootHttp(Accts, Hiding, Veiled, Badges, Owners, Declared, ...acting);
   });
 
   afterAll(() => space.close());
@@ -220,14 +242,16 @@ describe.each([
       "reads as one without a value: $with=accts(%s)",
       async (q) => {
         const rows = (await get(`owners/query?id=2&$with=accts(${q})`)).body[0].accts;
-        expect(rows).toHaveLength(3);
-        const [sealedOnly, none, both] = rows;
-        expect("vault" in sealedOnly).toBe("vault" in none);
-        expect(sealedOnly.vault).toEqual(none.vault);
+        expect(rows).toHaveLength(4);
+        const [sealedOnly, none, both, stored] = rows;
+        for (const row of [none, stored]) {
+          expect("vault" in sealedOnly).toBe("vault" in row);
+          expect(sealedOnly.vault).toEqual(row.vault);
+        }
         expect(both.vault).toEqual({ note: "n" });
         // (a required object is in every row, and stays there)
         if (!q.includes("=vault")) {
-          expect(rows.map((row: any) => row.settings)).toEqual([{}, {}, { color: "red" }]);
+          expect(rows.map((row: any) => row.settings)).toEqual([{}, {}, { color: "red" }, {}]);
         }
         expect("title" in both).toBe(!/-title|=vault/.test(q));
         expect("ownerId" in both).toBe(!q.includes("-ownerId"));
@@ -235,6 +259,24 @@ describe.each([
         expect(rows.map((row: any) => row.vault)).toEqual(root.map((row: any) => row.vault));
       },
     );
+  });
+
+  it("an object with a hidden value only reads as one without a value", async () => {
+    const { SiBadge } = await import("./fixtures/sealed-inside.as");
+    const badges = [{ code: "HID" }, undefined, null, { code: "HID", color: "red" }];
+    const rows = badges.map((badge, i) => ({ id: i + 1, badge, ownerId: 1 }));
+    await space.getTable(SiBadge).insertMany(rows as never);
+    const body = (await get("veiled/query?id=1&$with=badges($sort=id)")).body[0].badges;
+    expect(body).toHaveLength(4);
+    expect(JSON.stringify(body)).not.toContain("HID");
+    const [hiddenOnly, none, stored, both] = body;
+    for (const row of [none, stored]) {
+      expect("badge" in hiddenOnly).toBe("badge" in row);
+      expect(hiddenOnly.badge).toEqual(row.badge);
+    }
+    expect(both.badge).toEqual({ color: "red" });
+    // a caller who sees everything in it gets the object as it is stored
+    expect((await get("badges/query?$sort=id")).body[2].badge).toBeNull();
   });
 
   describe("a grouped query", () => {

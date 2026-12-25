@@ -35,12 +35,12 @@ export interface Order {
 
 `customerEmail` has the label, the maximum length and the check for an e-mail address. It has **no** unique index, and its column is `customerEmail`.
 
-| Comes along                                          | Stays where it is                                                                                                                         |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `@meta.label` and other `@meta.*`, except `@meta.id` | all other `@db.*` annotations of the field: indexes, defaults, column names, `@db.json`, `@db.encrypted`, `@db.ignore`, relations, search |
-| `@expect.*`                                          | `@db.amount.currency.ref` and `@db.unit.ref`, which name a field next to them                                                             |
-| `@ui.*`, including [`@ui.valueHelp`](./value-help)   | annotations of the interface, such as `@db.table` and `@db.http.path`                                                                     |
-| `@db.amount.currency 'EUR'`, `@db.unit 'kg'`         |                                                                                                                                           |
+| Comes along                                                            | Stays where it is                                                                                                                         |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `@meta.label` and other `@meta.*`, except `@meta.id`                   | all other `@db.*` annotations of the field: indexes, defaults, column names, `@db.json`, `@db.encrypted`, `@db.ignore`, relations, search |
+| `@expect.*`                                                            | `@db.amount.currency.ref`, `@db.amount.minor.ref` and `@db.unit.ref`, which name a field next to them                                     |
+| `@ui.*`, including [`@ui.valueHelp`](./value-help)                     | annotations of the interface, such as `@db.table` and `@db.http.path`                                                                     |
+| `@db.amount.currency 'EUR'`, `@db.amount.minor 'EUR'`, `@db.unit 'kg'` |                                                                                                                                           |
 
 So if the orders need an index on `customerEmail`, write it there. This is the same for a reference to a reference, and for the fields of a [view](/views/define).
 

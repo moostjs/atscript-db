@@ -32,25 +32,74 @@ export interface InvoiceItem {
 }
 ```
 
-| Annotation                           | Meaning                                         | Field                         |
-| ------------------------------------ | ----------------------------------------------- | ----------------------------- |
-| `@db.amount.currency 'EUR'`          | every row is in this currency                   | `decimal`                     |
-| `@db.amount.currency.ref 'currency'` | the currency stands in another field of the row | `decimal`                     |
-| `@db.unit 'kg'`                      | every row is in this unit. Any text is allowed  | `number`, `decimal` or `long` |
-| `@db.unit.ref 'quantityUnit'`        | the unit stands in another field of the row     | `number`, `decimal` or `long` |
+| Annotation                           | Meaning                                                          | Field                         |
+| ------------------------------------ | ---------------------------------------------------------------- | ----------------------------- |
+| `@db.amount.currency 'EUR'`          | every row is in this currency                                    | `decimal`                     |
+| `@db.amount.currency.ref 'currency'` | the currency stands in another field of the row                  | `decimal`                     |
+| `@db.amount.minor 'EUR'`             | the amount counts [cents](#minor), every row is in this currency | `number.int` or `long`        |
+| `@db.amount.minor.ref 'currency'`    | the same, and the currency stands in another field               | `number.int` or `long`        |
+| `@db.unit 'kg'`                      | every row is in this unit. Any text is allowed                   | `number`, `decimal` or `long` |
+| `@db.unit.ref 'quantityUnit'`        | the unit stands in another field of the row                      | `number`, `decimal` or `long` |
 
 The compiler checks the rules:
 
-- An amount of money must be a `decimal`, because a `number` [loses cents](/api/exact-numbers).
+- An amount of money is a `decimal`, or a whole number of [cents](#minor), because a `number` with a fraction [loses cents](/api/exact-numbers).
 - A currency code has 2 to 10 capital letters or digits, such as `EUR` or `BTC`. `db.currencyCode` is a text that allows only such codes, on every write.
 - The field that `.ref` names must be a text in the same interface. An inherited one counts too.
 - A field has either the fixed form or the `.ref` form, not both.
 
 The annotations change nothing in the database.
 
+## Amounts in cents {#minor}
+
+Payment services and many databases store `1999` for 19.99 euros. Say so with `@db.amount.minor`:
+
+```atscript
+// src/payment.as
+@db.table 'payments'
+export interface Payment {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    currency: db.currencyCode
+
+    @db.amount.minor.ref 'currency'
+    total: long
+
+    @db.amount.minor 'EUR'
+    fee: number.int
+
+    @db.amount.minor 'MILES', 0
+    miles: number.int
+}
+```
+
+**Everything works with the stored number:** inserts, filters, totals, `@expect.min`, the REST API. `total=1999` finds 19.99 euros. Only a user interface moves the point.
+
+- **The number of digits comes from the currency,** as ISO 4217 lists it: `EUR` 2, `JPY` 0, `KWD` 3. So `"1999"` is €19.99, ¥1,999 or KWD 1.999.
+- **For a code that ISO does not list, write the digits** as the second argument: `@db.amount.minor 'BTC', 8`. The compiler asks for them. If a payment service counts a currency in another way than ISO, write its digits too.
+- `number.int` is exact up to 9 quadrillion. A `long` has no such limit, and comes as a text.
+- `@db.column.precision` does not go together with it.
+
+In your own code, `amountOf()` reads the annotation, and `currencyDigits()` knows the list. Both also work in a browser:
+
+```ts
+import { amountOf, currencyDigits } from "@atscript/db/meta";
+import { Payment } from "./payment.as";
+
+const amount = amountOf(Payment.type.props.get("total")?.metadata);
+// { ref: "currency", minor: true }
+currencyDigits("KWD"); // 3
+```
+
+::: warning Do not take the digits from `Intl`
+Browsers do not agree: for `HUF` one says 0 digits and another 2. The same row would then differ by the factor 100.
+:::
+
 ## Totals
 
-A total over a field with `.ref` is refused, unless you group by the currency or unit:
+A total over a field with a `.ref` annotation is refused, unless you group by the currency or unit:
 
 ```ts
 await invoiceItems.aggregate({
