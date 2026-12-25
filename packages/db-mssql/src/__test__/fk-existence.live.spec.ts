@@ -73,9 +73,13 @@ describe.skipIf(!reachable)(
           fx.FxProject,
           fx.FxTask,
           fx.FxNote,
+          fx.FxInvoice,
+          fx.FxBadge,
           fx.FxTag,
           fx.FxProjectTag,
           fx.FxNode,
+          fx.FxFolder,
+          fx.FxFile,
           fx.FxOrder,
           fx.FxLine,
         ],
@@ -99,7 +103,8 @@ describe.skipIf(!reachable)(
       await driver.exec(
         `DELETE FROM "fx_lines"; DELETE FROM "fx_orders"; DELETE FROM "fx_project_tags"; ` +
           `DELETE FROM "fx_tags"; DELETE FROM "fx_tasks"; DELETE FROM "fx_notes"; ` +
-          `DELETE FROM "fx_projects"; UPDATE "fx_nodes" SET "parentId" = NULL; ` +
+          `DELETE FROM "fx_invoices"; DELETE FROM "fx_badges"; DELETE FROM "fx_files"; ` +
+          `DELETE FROM "fx_folders"; DELETE FROM "fx_projects"; UPDATE "fx_nodes" SET "parentId" = NULL; ` +
           `DELETE FROM "fx_nodes"; DELETE FROM "fx_owners"`,
       );
       await owners().insertMany([
@@ -253,6 +258,74 @@ describe.skipIf(!reachable)(
         ]);
         expect((await all(fx.FxOwner)).map((o) => o.id)).toEqual([1, 2]);
         expect(await all(fx.FxNote)).toHaveLength(1);
+      });
+
+      for (const [rule, type, name] of [
+        ["no action", "FxInvoice", "fx_invoices"],
+        ["noAction", "FxBadge", "fx_badges"],
+      ] as const) {
+        it(`a cascade child and a child whose key has ${rule}, in a caller's transaction that catches the refusal and commits: the projects are kept`, async () => {
+          await projects().insertMany([
+            { title: "p1", ownerId: 1 },
+            { title: "p2", ownerId: 1 },
+          ]);
+          await table(fx[type]).insertOne({ ownerId: 1 });
+          sent = [];
+          const errors: DbError[] = [];
+          await owners().dbAdapter.withTransaction(async () => {
+            errors.push(await caught(owners().deleteOne(1)));
+            errors.push(await caught(owners().deleteMany({ id: 1 })));
+          });
+          expect(errors.map((e) => e.code)).toEqual(["CONFLICT", "CONFLICT"]);
+          for (const error of errors) {
+            expect(error.errors).toEqual([
+              expect.objectContaining({
+                path: "fx_owners",
+                code: "FK_RESTRICT",
+                params: { table: "fx_owners", referencedBy: name, fields: ["ownerId"] },
+              }),
+            ]);
+          }
+          // counted before the cascade: no DELETE, no set-null UPDATE reached the server
+          expect(readsOf(name)).toHaveLength(2);
+          expect(sent.filter((sql) => /\b(DELETE|UPDATE)\b/i.test(sql))).toEqual([]);
+          expect((await all(fx.FxProject)).map((p) => [p.title, p.ownerId])).toEqual([
+            ["p1", 1],
+            ["p2", 1],
+          ]);
+          expect((await all(fx.FxOwner)).map((o) => o.id)).toEqual([1, 2]);
+          expect(await all(fx[type])).toHaveLength(1);
+        });
+      }
+
+      it("a self-reference: the server checks it at the end of the DELETE, so the core counts only the rows that stay", async () => {
+        const folders = () => table(fx.FxFolder);
+        await folders().insertMany([
+          { id: 1 },
+          { id: 2, parentId: 1 },
+          { id: 3 },
+          { id: 4, parentId: 3 },
+        ]);
+        await table(fx.FxFile).insertMany([{ folderId: 2 }, { folderId: 3 }]);
+        // a folder with its subfolder: one DELETE for both, its files first
+        await folders().deleteMany({ id: { $in: [1, 2] } });
+        expect((await all(fx.FxFolder)).map((f) => f.id)).toEqual([3, 4]);
+        expect((await all(fx.FxFile)).map((f) => f.folderId)).toEqual([3]);
+        // a folder without its subfolder: refused before its files go
+        const errors: DbError[] = [];
+        await folders().dbAdapter.withTransaction(async () => {
+          errors.push(await caught(folders().deleteOne(3)));
+        });
+        expect(errors.map((e) => e.code)).toEqual(["CONFLICT"]);
+        expect(errors[0]!.errors).toEqual([
+          expect.objectContaining({
+            path: "fx_folders",
+            code: "FK_RESTRICT",
+            params: { table: "fx_folders", referencedBy: "fx_folders", fields: ["parentId"] },
+          }),
+        ]);
+        expect((await all(fx.FxFile)).map((f) => f.folderId)).toEqual([3]);
+        expect((await all(fx.FxFolder)).map((f) => f.id)).toEqual([3, 4]);
       });
 
       it("cascade and set-null run in the core, before the delete", async () => {

@@ -26,6 +26,7 @@ beforeAll(async () => {
     ...(await import("./fixtures/restrict-project.as")),
     ...(await import("./fixtures/restrict-category.as")),
     ...(await import("./fixtures/fk-writes.as")),
+    ...(await import("./fixtures/refusing-keys.as")),
   };
 });
 
@@ -61,20 +62,20 @@ const methods = (table: { dbAdapter: unknown }) =>
 /** The integrity strategy of the `Post` table of `s`. */
 const integrityOf = (s: DbSpace) => (s.getTable(fx.Post) as any)._integrity;
 
-/** A cascade resolver answering one target per `onDelete` action. */
+/** A cascade resolver answering one target per `onDelete` action (`undefined`: none). */
 const resolverOf =
-  (...actions: string[]) =>
+  (...actions: Array<string | undefined>) =>
   () =>
     actions.map((onDelete) => ({ fk: { onDelete } }) as unknown as TCascadeTarget);
 
-/** `remove`, refused as SQL Server's 547 refuses a delete while a category references user 1. */
+/** `remove`, refused as SQL Server's 547 refuses a delete while a row of `by` references user 1. */
 const refusedWhileReferenced =
-  <A extends unknown[], R>(remove: (...args: A) => Promise<R>) =>
+  <A extends unknown[], R>(remove: (...args: A) => Promise<R>, by = "categories") =>
   async (...args: A): Promise<R> => {
-    if (store.get("categories")!.some((c) => c.ownerId === 1)) {
+    if (store.get(by)!.some((c) => c.ownerId === 1)) {
       throw constraintViolation(
         "FK_VIOLATION",
-        { referencedBy: "categories" },
+        { referencedBy: by },
         "The DELETE statement conflicted with the REFERENCE constraint",
       );
     }
@@ -308,12 +309,13 @@ describe("deletes: the database refuses restrict, the core cascades", () => {
     const integrity = new ApplicationCascadeIntegrity();
     expect(integrity.needsCascade(undefined, "t")).toBe(false);
     expect(integrity.needsCascade(resolverOf(), "t")).toBe(false);
-    expect(integrity.needsCascade(resolverOf("restrict", "noAction"), "t")).toBe(false);
+    expect(integrity.needsCascade(resolverOf("restrict", "noAction", undefined), "t")).toBe(false);
     expect(integrity.needsCascade(resolverOf("restrict", "cascade"), "t")).toBe(true);
     expect(integrity.needsCascade(resolverOf("setNull"), "t")).toBe(true);
     expect(integrity.needsCascade(resolverOf("setDefault"), "t")).toBe(true);
-    // the application mode runs a pass for restrict too
+    // the application mode runs a pass for restrict too, none for a key without an action
     expect(new ApplicationIntegrity().needsCascade(resolverOf("restrict"), "t")).toBe(true);
+    expect(new ApplicationIntegrity().needsCascade(resolverOf(undefined), "t")).toBe(false);
   });
 
   it("a delete with only restrict references runs one statement, outside a transaction", async () => {
@@ -329,5 +331,148 @@ describe("deletes: the database refuses restrict, the core cascades", () => {
       );
       expect(methods(categories)).toEqual(existence ? [] : ["count"]);
     }
+  });
+});
+
+/** The `CONFLICT` entry of the core's count of the children `table` refuses the delete for. */
+const refusedBy = (referencedBy: string, fields = ["ownerId"], table = "users") =>
+  expect.objectContaining({
+    path: table,
+    code: "FK_RESTRICT",
+    params: { table, referencedBy, fields },
+  });
+
+describe("deletes: every key the core does not run refuses, counted before any cascade", () => {
+  // SQL Server creates every key NO ACTION: a child whose key has no action,
+  // or noAction, refuses its parent's delete as a restrict one does.
+  const refusing = [
+    ["no action", "RrInvoice", "rr_invoices"],
+    ["noAction", "RrBadge", "rr_badges"],
+  ] as const;
+
+  for (const [rule, type, name] of refusing) {
+    it(`a cascade child and a child whose key has ${rule}: refused before any cascade`, async () => {
+      const s = space();
+      const users = s.getTable(fx.User);
+      const projects = s.getTable(fx.Project);
+      const children = s.getTable(fx[type]);
+      seedUsers();
+      store.set(name, [{ id: 1, ownerId: 1 }]);
+      for (const remove of [() => users.deleteOne(1), () => users.deleteMany({ id: 1 })]) {
+        const error = (await remove().catch((e: unknown) => e)) as DbError;
+        expect(error).toBeInstanceOf(DbError);
+        expect(error.code).toBe("CONFLICT");
+        expect(error.errors).toEqual([refusedBy(name)]);
+      }
+      expect(methods(children)).toEqual(["count", "count"]);
+      expect(methods(projects)).toEqual([]);
+      expect(methods(users)).not.toContain("deleteOne");
+      expect(methods(users)).not.toContain("deleteMany");
+      expect(store.get("projects")!.map((p) => p.id)).toEqual([10, 30]);
+      expect(store.get("users")!.map((u) => u.id)).toEqual([1, 2]);
+    });
+
+    it(`${rule}, inside a caller's transaction that goes on after the refusal: nothing is deleted`, async () => {
+      const s = space();
+      const users = s.getTable(fx.User);
+      s.getTable(fx.Project);
+      s.getTable(fx[type]);
+      seedUsers();
+      store.set(name, [{ id: 1, ownerId: 1 }]);
+      // the mock undoes nothing, as a joined transaction the caller commits
+      const adapter = users.dbAdapter as MockAdapter;
+      adapter.deleteOne = refusedWhileReferenced(adapter.deleteOne.bind(adapter), name);
+      adapter.deleteMany = refusedWhileReferenced(adapter.deleteMany.bind(adapter), name);
+      const errors: unknown[] = [];
+      await adapter.withTransaction(async () => {
+        await users.deleteOne(1).catch((e: unknown) => errors.push(e));
+        await users.deleteMany({ id: 1 }).catch((e: unknown) => errors.push(e));
+      });
+      expect(errors).toHaveLength(2);
+      for (const error of errors as DbError[]) {
+        expect(error.code).toBe("CONFLICT");
+        expect(error.errors).toEqual([refusedBy(name)]);
+      }
+      expect(store.get("projects")!.map((p) => p.id)).toEqual([10, 30]);
+      expect(store.get("users")!.map((u) => u.id)).toEqual([1, 2]);
+    });
+  }
+
+  it("a table referenced only by such keys: one DELETE, no read, no transaction", async () => {
+    for (const type of ["RrInvoice", "RrBadge"]) {
+      const s = space();
+      const users = s.getTable(fx.User);
+      const children = s.getTable(fx[type]);
+      store.set("users", [{ id: 2, name: "Bob" }]);
+      await users.deleteOne(2);
+      expect(methods(users)).toEqual(["deleteOne"]);
+      expect(methods(children)).toEqual([]);
+    }
+  });
+
+  it("a child another key of it cascades refuses nothing", async () => {
+    const s = space();
+    const users = s.getTable(fx.User);
+    s.getTable(fx.RrMessage);
+    store.set("users", [
+      { id: 1, name: "Alice" },
+      { id: 2, name: "Bob" },
+    ]);
+    store.set("rr_messages", [
+      { id: 1, senderId: 1, recipientId: 1 },
+      { id: 2, senderId: 2, recipientId: 1 },
+    ]);
+    // message 2 keeps Alice: refused, nothing written
+    const error = (await users.deleteOne(1).catch((e: unknown) => e)) as DbError;
+    expect(error.code).toBe("CONFLICT");
+    expect(error.errors).toEqual([refusedBy("rr_messages", ["recipientId"])]);
+    expect(store.get("rr_messages")).toHaveLength(2);
+    // Bob's message goes with him; then Alice's own message goes with her
+    await users.deleteOne(2);
+    await users.deleteOne(1);
+    expect(store.get("rr_messages")).toEqual([]);
+    expect(store.get("users")).toEqual([]);
+  });
+
+  it("a self-reference: a row the delete removes refuses nothing", async () => {
+    const s = space();
+    const notes = s.getTable(fx.RrNote);
+    s.getTable(fx.RrReaction);
+    store.set("rr_notes", [
+      { id: 1, thread: 1 },
+      { id: 2, thread: 1, replyTo: 1 },
+      { id: 3, thread: 2 },
+      { id: 4, thread: 2, replyTo: 3 },
+    ]);
+    store.set("rr_reactions", [
+      { id: 1, noteId: 2 },
+      { id: 2, noteId: 3 },
+    ]);
+    // a thread with its replies: the database checks at the end of the DELETE
+    await notes.deleteMany({ thread: 1 });
+    expect(store.get("rr_notes")!.map((n) => n.id)).toEqual([3, 4]);
+    expect(store.get("rr_reactions")!.map((r) => r.id)).toEqual([2]);
+    // a note without its reply: refused before its reactions go
+    const error = (await notes.deleteOne(3).catch((e: unknown) => e)) as DbError;
+    expect(error.code).toBe("CONFLICT");
+    expect(error.errors).toEqual([refusedBy("rr_notes", ["replyTo"], "rr_notes")]);
+    expect(store.get("rr_reactions")!.map((r) => r.id)).toEqual([2]);
+    expect(store.get("rr_notes")!.map((n) => n.id)).toEqual([3, 4]);
+  });
+
+  it("the application mode ignores keys without an action, as before", async () => {
+    const s = space(false);
+    const users = s.getTable(fx.User);
+    s.getTable(fx.Project);
+    const invoices = s.getTable(fx.RrInvoice);
+    const badges = s.getTable(fx.RrBadge);
+    seedUsers();
+    store.set("rr_invoices", [{ id: 1, ownerId: 1 }]);
+    store.set("rr_badges", [{ id: 1, ownerId: 1 }]);
+    await users.deleteOne(1);
+    expect(methods(invoices)).toEqual([]);
+    expect(methods(badges)).toEqual([]);
+    expect(store.get("projects")!.map((p) => p.id)).toEqual([30]);
+    expect(store.get("users")!.map((u) => u.id)).toEqual([2]);
   });
 });

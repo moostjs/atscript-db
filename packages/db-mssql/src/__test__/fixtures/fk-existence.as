@@ -69,6 +69,29 @@ export interface FxNote {
     text?: string
 }
 
+// Keeps its owner: a key without an onDelete action (NO ACTION on the server)
+@db.table 'fx_invoices'
+export interface FxInvoice {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    @db.rel.FK
+    ownerId: FxOwner.id
+}
+
+// Keeps its owner (noAction)
+@db.table 'fx_badges'
+export interface FxBadge {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    @db.rel.FK
+    @db.rel.onDelete 'noAction'
+    ownerId: FxOwner.id
+}
+
 @db.table 'fx_tags'
 export interface FxTag {
     @meta.id
@@ -103,6 +126,27 @@ export interface FxNode {
 
     @db.rel.FK
     parentId?: FxNode.id
+}
+
+// A self-reference without an onDelete action, with children the core cascades
+@db.table 'fx_folders'
+export interface FxFolder {
+    @meta.id
+    id: number.int
+
+    @db.rel.FK
+    parentId?: FxFolder.id
+}
+
+@db.table 'fx_files'
+export interface FxFile {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    @db.rel.FK
+    @db.rel.onDelete 'cascade'
+    folderId: FxFolder.id
 }
 
 // A key of two columns

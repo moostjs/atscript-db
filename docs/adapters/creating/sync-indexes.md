@@ -130,7 +130,7 @@ If `supportsNativeForeignKeys()` is `true`, write one of the two. Without both, 
 
 If `supportsNativeForeignKeys()` returns `false`, the default, you need nothing of this. The table then [checks the references itself](/relations/foreign-keys), and carries out `onDelete` with your `findMany`, `updateMany` and `deleteMany`.
 
-If your database has foreign keys but cannot carry out every `onDelete` (SQL Server refuses many cascades), create them without an action, keep `supportsNativeForeignKeys()` at `false` and return `true` from `enforcesForeignKeyExistence()`. The table then reads no referenced row before a write, leaves `restrict` and `noAction` to the database, and carries out `cascade`, `setNull` and `setDefault` before the delete, in its transaction. Before them it counts the `restrict` rows, so a delete they refuse changes nothing. Throw [`FK_VIOLATION`](./errors#constraints) for the database's refusals, as with native foreign keys.
+If your database has foreign keys but cannot carry out every `onDelete` (SQL Server refuses many cascades), create them without an action, keep `supportsNativeForeignKeys()` at `false` and return `true` from `enforcesForeignKeyExistence()`. The table then reads no referenced row before a write, leaves `restrict` and `noAction` to the database, and carries out `cascade`, `setNull` and `setDefault` before the delete, in its transaction. Before them it counts the rows the database will refuse, through every key with `restrict`, `noAction` or no action (not a row the delete removes anyway), so a delete they refuse changes nothing. Throw [`FK_VIOLATION`](./errors#constraints) for the database's refusals, as with native foreign keys.
 
 ## Next steps
 
