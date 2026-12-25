@@ -1671,6 +1671,20 @@ export class SchemaSync {
   private preflight(d: TDiscovery, safe: boolean): Map<string, string[]> {
     const refusals = new Map<string, string[]>();
 
+    // Sync tracks objects by their bare name: of two it would create one
+    const schemaOf = new Map<string, string>();
+    for (const { tableName, schema = "" } of d.allReadables) {
+      const other = schemaOf.get(tableName);
+      if (other === undefined) schemaOf.set(tableName, schema);
+      else if (other !== schema) {
+        addRefusal(
+          refusals,
+          tableName,
+          `Two models are named "${tableName}", in ${[other, schema].map((n) => (n ? `the schema "${n}"` : "the default schema")).join(" and ")} — sync knows an object by its name alone and cannot keep them apart. Give one of them another name`,
+        );
+      }
+    }
+
     for (const t of d.tables) {
       // The old name of a table to rename is declared again: that table would
       // be read as the one renamed away, and never created
