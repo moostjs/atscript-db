@@ -116,7 +116,7 @@ So this is the check for a table that is only read:
 const isReadOnly = !["insert", "update", "replace", "remove"].some((op) => op in meta.crud);
 ```
 
-A read-only controller lists the reads only. `geo` is there when the table has a geo index. A [time series](/adapters/mongodb-time-series) has `insert`, but no `one`, `update`, `replace` and `remove`.
+A read-only controller lists the reads only. `geo` is there when the table has a geo index. A [time series](/adapters/mongodb-time-series) has `insert`, but no `one`, `update`, `replace` and `remove`. An [append-only table](/api/append-only) has `insert` and all reads.
 
 ::: warning `crud` protects nothing
 It tells an interface what to show. A client can still send the request. To refuse it, see [Permissions](./permissions).

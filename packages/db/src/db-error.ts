@@ -20,11 +20,14 @@ export type DbErrorCode =
    */
   | "FIELD_NOT_WRITABLE"
   /**
-   * A write a `@db.mongo.timeseries` table does not take, on any database:
-   * its rows are inserted and deleted by filter. Refused: update, replace,
-   * patch, touch, delete by id, an insert that ignores conflicts or reads the
-   * row back, a nested write into or out of the table, and every write inside
-   * a transaction (the message names the reason). moost-db: 400.
+   * A write an insert-only table does not take, on any database (the message
+   * names the annotation and the reason). moost-db: 400.
+   * - `@db.table.appendOnly`: every update, replace, patch, touch and delete,
+   *   and a nested write that would change or remove its rows.
+   * - `@db.mongo.timeseries`: its rows are inserted and deleted by filter.
+   *   Refused: update, replace, patch, touch, delete by id, an insert that
+   *   ignores conflicts or reads the row back, a nested write into or out of
+   *   the table, and every write inside a transaction.
    */
   | "INSERT_ONLY"
   /**

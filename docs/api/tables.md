@@ -168,3 +168,4 @@ Clients of the [REST API](/http/) can filter and sort by every field of the tabl
 - [Defaults](/api/defaults) and [Indexes](/api/indexes)
 - <a id="generated-class"></a>[Types of a Table](/api/generated-types): what TypeScript knows about a table
 - [Relations](/relations/): connect tables
+- [Append-Only Tables](/api/append-only): rows that are never changed or deleted

@@ -194,6 +194,7 @@ The text is the English template of the code. The `message` of an answer is ofte
 | `STORE_TIMEOUT` (504)          | —                           | The data store did not answer in time                                                               |
 | `STORE_THROTTLED` (429)        | —                           | The data store is busy — try again later                                                            |
 
+- `INSERT_ONLY` is a write that an [append-only table](/api/append-only) or a [time series](/adapters/mongodb-time-series#http) does not take. The message names the rule.
 - `INVALID_QUERY` is every other mistake in a request: a URL that cannot be parsed, an unknown parameter, a value of the wrong type, a write without its key.
 - `op` is the place of the field: `filter`, `sort`, `select`, `groupBy`, `having`, `aggregate`, `bucket`, and `groupedSelect` for a host-computed field in the `$select` of totals.
 - A field that is hidden from the caller answers `UNKNOWN_FIELD`, like one that does not exist.

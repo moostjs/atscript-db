@@ -57,6 +57,7 @@ curl -X PATCH http://localhost:3000/orders \
 - **The view's own fields are ignored in a body**, here `customerName` and `total`. So a client can send a row back as it got it. Other unknown fields are a `400`, as always.
 - With [`Prefer: return=representation`](./crud#post-insert-representation) an insert answers with the row of the view.
 - In your own code `this.readable` is the view, and `this.table` is the table. It refuses the view's own fields. When you write a whole row there, remove them first: `writableViewReadOnlyFields(OrderRow)` from `@atscript/db` is the set of their names.
+- If the table is [append-only](/api/append-only), so is the view: only `POST` is left.
 - An `AsDbReadableController` over the view has no writes, but its [actions](./actions) can use `this.table`.
 
 ## `/meta` {#meta}

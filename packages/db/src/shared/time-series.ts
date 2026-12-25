@@ -1,6 +1,5 @@
 import type { TAtscriptAnnotatedType, TAtscriptTypeObject } from "@atscript/typescript/utils";
 
-import { DbError } from "../db-error";
 import type { TDbFieldMeta } from "../types";
 
 const SERIES = "db.mongo.timeseries";
@@ -49,31 +48,4 @@ export function holdsSeriesTime(fd: TDbFieldMeta | undefined): boolean {
 /** The refusal of a `sum` / `avg` of a series' time — a MongoDB date has neither. */
 export function seriesTimeSumMessage(fn: string, field: string): string {
   return `${fn}("${field}") — the time of a @db.mongo.timeseries table has no sum or average; use min, max, first, last or a calendar bucket`;
-}
-
-/** Why an insert-only table refuses a write. */
-export const INSERT_ONLY_REASON = {
-  update: "its rows are not updated or replaced",
-  ignore: "an insert cannot ignore conflicts, as the rows have no unique key",
-  readBack: "an inserted row cannot be read back, as it has no key",
-  deleteOne: "a row has no id to be deleted by",
-  nested: "its rows and related rows are written on their own, not in one nested write",
-  transaction: "it cannot be written inside a transaction",
-} as const;
-
-/** What to call instead — in the error's own message only: over HTTP there is no such call. */
-const WAY_OUT: { [reason in keyof typeof INSERT_ONLY_REASON]?: string } = {
-  update: "delete them by filter and insert them again",
-  deleteOne: "use deleteMany(filter)",
-};
-
-/** The `INSERT_ONLY` error of a write a `@db.mongo.timeseries` table refuses. */
-export function insertOnlyError(
-  tableName: string,
-  reason: keyof typeof INSERT_ONLY_REASON,
-  path = "",
-): DbError {
-  const message = `Table "${tableName}" is insert-only (@db.mongo.timeseries): ${INSERT_ONLY_REASON[reason]}`;
-  const wayOut = WAY_OUT[reason];
-  return new DbError("INSERT_ONLY", [{ path, message }], wayOut && `${message} — ${wayOut}`);
 }

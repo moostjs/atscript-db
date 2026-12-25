@@ -174,15 +174,14 @@ export class AsDbController<
       const { one: _one, ...reads } = super.buildCrud();
       return { ...reads, insert: [] };
     }
-    return {
+    const crud: TCrudPermissions = {
       ...super.buildCrud(),
       // `insert` lists the POST controls: `onConflict` (`?$onConflict=ignore`)
       // when the adapter implements `insertManyIgnore`.
       insert: source.dbAdapter?.supportsInsertIgnore() ? ["onConflict"] : [],
-      update: [],
-      replace: [],
-      remove: [],
     };
+    // No request changes or removes a row of an append-only table.
+    return source.appendOnly ? crud : { ...crud, update: [], replace: [], remove: [] };
   }
 
   // ── Hooks (overridable) ────────────────────────────────────────────────
@@ -665,8 +664,9 @@ export class AsDbController<
   @Delete("")
   async removeComposite(@OneIdQuery() query: Record<string, string>): Promise<unknown> {
     await this.parseRequest("remove");
-    // No query names a row of a time series: the table's own refusal answers.
-    const idObj = this.table.timeSeries ? query : this.extractIdShape(query);
+    // No query removes a row of an insert-only table: the table's own refusal answers.
+    const { timeSeries, appendOnly } = this.table;
+    const idObj = timeSeries || appendOnly ? query : this.extractIdShape(query);
     if (idObj instanceof HttpError) {
       throw idObj;
     }

@@ -23,6 +23,7 @@ import { mergeStrategyPaths } from "../shared/merge-paths";
 import { CREATE_ONLY_KEY, UPDATE_ONLY_KEY } from "../shared/server-stamped";
 import { isNavRelation, isUnstored, navTargetType, stopAtUnstored } from "../shared/nav-relation";
 import { isSealed } from "../shared/seals";
+import { insertOnlyBy, type TInsertOnlyBy } from "../shared/insert-only";
 import { timeSeriesOf, type TDbTimeSeries } from "../shared/time-series";
 import { inheritedFields, viewEntryType } from "../shared/view-entry";
 import { findAncestorInSet, selfOrAncestor, siblingPath } from "../shared/object";
@@ -373,6 +374,12 @@ export class TableMetadata {
    * an insert and a `deleteMany`, both outside a transaction.
    */
   timeSeries?: TDbTimeSeries;
+  /**
+   * The annotation that makes this table insert-only, on every adapter
+   * (`@db.mongo.timeseries` / `@db.table.appendOnly`), if any: the writes it
+   * refuses are in `shared/insert-only.ts`.
+   */
+  insertOnlyBy?: TInsertOnlyBy;
   /** Logical field name annotated with `@db.column.version`, if any. */
   versionField?: string;
   /**
@@ -864,6 +871,7 @@ export class TableMetadata {
     if (overrides) {
       this._applyOverrides(overrides);
     }
+    this.insertOnlyBy = insertOnlyBy(type, this.foreignKeys.values());
     if (this.timeSeries && this.primaryKeys.length > 0) {
       throw new Error(
         `A @db.mongo.timeseries table has no primary key, found "${this.primaryKeys.join('", "')}"`,

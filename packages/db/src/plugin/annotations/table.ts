@@ -5,9 +5,16 @@ import type { AtscriptDoc, SemanticNode } from "@atscript/core";
 import { isInterface } from "@atscript/core";
 import {
   annotationTarget,
+  effectiveAnnotations,
   getTypeFields,
   inheritedForeignRelations,
 } from "../../shared/annotation-utils";
+import {
+  APPEND_ONLY_DROP,
+  APPEND_ONLY_SERIES,
+  appendOnlyActionProblem,
+  WRITING_ACTIONS,
+} from "../../shared/insert-only";
 import { hasAnyViewAnnotation } from "../../shared/validation-utils";
 import { inheritedVersionProblems } from "./column";
 import { inheritedForeignKeyProblems } from "./rel";
@@ -83,6 +90,29 @@ export const dbTableAnnotations: TAnnotationsTree = {
         }
         return errors;
       },
+    }),
+
+    appendOnly: new AnnotationSpec({
+      description: annotationExample(
+        "Rows of this table are inserted and read, **never changed or removed**: for a ledger, an audit log, an inbox of events." +
+          "\n\n" +
+          "- Every update, replace, patch and delete throws `INSERT_ONLY`, on every adapter — also a nested write of a related table that would change or remove rows here. " +
+          "The HTTP controller offers `POST` and the reads.\n" +
+          "- Keys, unique indexes, transactions, `onConflict`, nested inserts and guards work as on any table.\n" +
+          "- A foreign key of the table takes no `cascade`, `setNull` or `setDefault`: use `@db.rel.onDelete 'restrict'`.\n" +
+          "- It holds for writes through Atscript DB. SQL of your own is not stopped: use a database trigger for that.",
+        '@db.table "ledger_entries"',
+        "@db.table.appendOnly",
+        "export interface LedgerEntry { ... }",
+      ),
+      nodeType: ["interface"],
+      passedWhenReferred: false,
+      validate: (token, _args, doc) =>
+        appendOnlyProblems(annotationTarget(token, doc), doc).map(([severity, message]) => ({
+          severity,
+          message,
+          range: token.range,
+        })),
     }),
 
     preferredId: {
@@ -316,6 +346,38 @@ export const dbTableAnnotations: TAnnotationsTree = {
     }),
   },
 };
+
+/** What an append-only table cannot be, over all of its fields (inherited ones included). */
+function appendOnlyProblems(
+  owner: SemanticNode | undefined,
+  doc: AtscriptDoc,
+): Array<[severity: 1 | 2, message: string]> {
+  if (!isInterface(owner)) return [];
+  if (owner.countAnnotations("db.table") === 0) {
+    return [[1, "@db.table.appendOnly requires @db.table on the same interface"]];
+  }
+  const out: Array<[1 | 2, string]> = [];
+  if (owner.countAnnotations("db.mongo.timeseries") > 0) out.push([1, APPEND_ONLY_SERIES]);
+  if (owner.annotations?.some((a) => a.name === "db.sync.method" && a.args[0]?.text === "drop")) {
+    out.push([1, APPEND_ONLY_DROP]);
+  }
+  for (const [field, prop] of getTypeFields(owner, doc) ?? []) {
+    for (const { name, args } of effectiveAnnotations(prop, doc)) {
+      const action = args[0]?.text;
+      if (name === "db.rel.onDelete" || name === "db.rel.onUpdate") {
+        if (action && WRITING_ACTIONS.has(action)) {
+          out.push([1, appendOnlyActionProblem(field, name.slice("db.rel.".length), action)]);
+        }
+      } else if (name === "db.writable.update") {
+        out.push([
+          2,
+          `Field "${field}" never gets a value: only an update may set it (@db.writable.update), and a @db.table.appendOnly table has none`,
+        ]);
+      }
+    }
+  }
+  return out;
+}
 
 /** The `@db.index.unique` groups of an interface's fields, inherited ones included, in order. */
 function collectUniqueIndexGroups(owner: SemanticNode | undefined, doc: AtscriptDoc): string[] {
