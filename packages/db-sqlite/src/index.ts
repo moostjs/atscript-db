@@ -5,7 +5,7 @@ import type { SqliteAdapterOptions } from "./tx-gate";
 
 export { SqliteAdapter } from "./sqlite-adapter";
 export { BetterSqlite3Driver } from "./better-sqlite3-driver";
-export type { TBetterSqlite3DriverOptions } from "./better-sqlite3-driver";
+export type { TBetterSqlite3Database, TBetterSqlite3DriverOptions } from "./better-sqlite3-driver";
 export { buildWhere } from "./filter-builder";
 export type { TSqlFragment } from "./filter-builder";
 export type { TSqliteDriver, TSqliteRunResult, TSqliteStatementOptions } from "./types";

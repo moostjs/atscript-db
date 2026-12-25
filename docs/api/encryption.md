@@ -54,7 +54,7 @@ const db = new DbSpace(() => new MongoAdapter(mongo, client), {
 | Option          | Description                                                                                                     |
 | --------------- | --------------------------------------------------------------------------------------------------------------- |
 | `defaultKeyId`  | Key used for all new writes                                                                                     |
-| `keys`          | Key registry: keyId → 32-byte key (`Buffer`, 64-char hex, base64, or 32-char string)                            |
+| `keys`          | Key registry: keyId → 32-byte key (a `Uint8Array` such as a `Buffer`, 64-char hex, base64, or 32-char string)   |
 | `resolveKey`    | Async resolver (KMS, Vault, env indirection) — called once per keyId, cached for the process lifetime           |
 | `onUnencrypted` | `'error'` (default) or `'passthrough'` — what to do when a stored value is not an encryption envelope (§ below) |
 
