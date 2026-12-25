@@ -77,6 +77,27 @@ describe.skipIf(!reachable)("[mssql live] rows stay readable", () => {
     await expectInSync(space, [fx.RrItemV3]);
   });
 
+  // WHY: an object stored as JSON could not become columns: the adapter copied no JSON values.
+  it("an object kept as JSON becomes columns once every value fits; a long text copies in full", async () => {
+    expectSynced(await sync("RrPlaceJson"));
+    const note = "n".repeat(5000);
+    const rome = { city: "Rome", zip: "N-2", note, on: true, tags: ['say "hi"'] };
+    await table("RrPlaceJson").insertMany([
+      { id: 1, addr: rome },
+      { id: 2, addr: { city: "Oslo", zip: "7", on: false } },
+    ]);
+    expect((await sync("RrPlace")).status).toBe("failed");
+    expect((await table("RrPlaceJson").findById(1)).addr).toEqual(rome);
+    await table("RrPlaceJson").updateOne({ id: 1, addr: { ...rome, zip: "22" } });
+    expectSynced(await sync("RrPlace"));
+    const rows = await table("RrPlace").findMany({ controls: { $sort: { id: 1 } } });
+    expect(rows.map((r: any) => r.addr)).toEqual([
+      { ...rome, zip: 22 },
+      { city: "Oslo", zip: 7, note: null, on: false, tags: null },
+    ]);
+    await expectInSync(space, [fx.RrPlace]);
+  });
+
   // WHY: text and JSON share NVARCHAR(MAX): the column stays, and its texts were read as JSON.
   it("turns a text field into a list only when its column holds JSON lists", async () => {
     expectSynced(await sync("RrNoteV1"));

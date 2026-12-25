@@ -32,6 +32,7 @@ import type {
   TFieldOps,
   TForeignKeyChange,
   TIndexChange,
+  TJsonCopyTarget,
   TPrimaryKeyChange,
   TReferencingForeignKey,
   TSyncColumnResult,
@@ -44,6 +45,7 @@ import {
   buildAggregateCount,
   buildAggregateSelect,
   buildDelete,
+  buildJsonColumnCopy,
   buildPartitionedSelect,
   buildSelect,
   buildUpdate,
@@ -1026,6 +1028,18 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   async dropIndexesForColumns(names: string[]): Promise<void> {
     await columns.dropIndexesForColumns(this._syncContext(), names);
+  }
+
+  /**
+   * Copies the values of the JSON text column `source` into the columns of
+   * its fields (`buildJsonColumnCopy`, read in full through OPENJSON): each
+   * converts to its column's type as it is written, so a value that does
+   * not convert, or text longer than its column, fails the sync.
+   */
+  async copyFromJsonColumn(source: string, targets: readonly TJsonCopyTarget[]): Promise<void> {
+    const sql = buildJsonColumnCopy(mssqlDialect, this.resolveTableName(), source, targets);
+    this._log(sql);
+    await this._exec().exec(sql);
   }
 
   /** Rebuilds the table under a temporary name and swaps it in, in one transaction. */

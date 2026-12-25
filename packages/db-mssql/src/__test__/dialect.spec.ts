@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vite-plus/test";
 import { DbError } from "@atscript/db";
-import { buildSelect, nullsOrderSql } from "@atscript/db-sql-tools";
+import { buildJsonColumnCopy, buildSelect, nullsOrderSql } from "@atscript/db-sql-tools";
 
 import { mssqlDialect, mssqlRegex, mssqlStringLiteral, qi, quoteTableName } from "../dialect";
 import { MssqlDriverError } from "../driver/driver-error";
@@ -117,6 +117,25 @@ describe("inList", () => {
     const list = [...values(200), 9_007_199_254_740_993n];
     expect(JSON.parse(d.inList!('"a"', list, false)!.params[0] as string).at(-1)).toBe(
       "9007199254740993",
+    );
+  });
+});
+
+describe("JSON values copied into columns", () => {
+  // WHY: an object kept as JSON could not become columns (no copy), and JSON_VALUE reads at most
+  // 4,000 characters of a string
+  it("reads each value in full from OPENJSON: text unquoted, JSON quoted again, booleans typed", () => {
+    const targets = [
+      { column: "addr__city", path: ["city"], kind: "text" },
+      { column: "addr__on", path: ["on"], kind: "boolean" },
+      { column: "addr__tags", path: ["x", "tags"], kind: "json" },
+    ] as never;
+    expect(buildJsonColumnCopy(d, "t", "addr", targets)).toBe(
+      `UPDATE "t" SET ` +
+        `"addr__city" = (SELECT "value" FROM OPENJSON("addr", N'$') WHERE "key" = N'city' AND "type" <> 0), ` +
+        `"addr__on" = CASE JSON_VALUE("addr", N'$."on"') WHEN 'true' THEN CAST(1 AS BIT) WHEN 'false' THEN CAST(0 AS BIT) END, ` +
+        `"addr__tags" = (SELECT CASE "type" WHEN 1 THEN N'"' + STRING_ESCAPE("value", 'json') + N'"' ELSE "value" END FROM OPENJSON("addr", N'$."x"') WHERE "key" = N'tags' AND "type" <> 0) ` +
+        `WHERE "addr" IS NOT NULL AND "addr__city" IS NULL AND "addr__on" IS NULL AND "addr__tags" IS NULL`,
     );
   });
 });

@@ -88,6 +88,27 @@ export function mssqlJsonExtract(
 }
 
 /**
+ * The value at `path` of the JSON text column `quotedCol` for schema sync's
+ * copy into columns (`SqlDialect.jsonExtractText` / `jsonExtractValue`,
+ * `json`), read from OPENJSON's key / value / type rows: in full (JSON_VALUE
+ * reads at most 4,000 characters), NULL when the path is missing or holds
+ * JSON `null`. As text a string is unquoted and any other value is its JSON
+ * text; as JSON a string is quoted again. A malformed value fails the
+ * statement.
+ */
+export function mssqlJsonCopyValue(
+  quotedCol: string,
+  path: readonly string[],
+  json: boolean,
+): string {
+  const rows = `OPENJSON(${quotedCol}, ${jsonDollarPath(path.slice(0, -1), mssqlStringLiteral)})`;
+  const value = json
+    ? `CASE "type" WHEN 1 THEN N'"' + STRING_ESCAPE("value", 'json') + N'"' ELSE "value" END`
+    : `"value"`;
+  return `(SELECT ${value} FROM ${rows} WHERE "key" = ${mssqlStringLiteral(path.at(-1)!)} AND "type" <> 0)`;
+}
+
+/**
  * A bigint as JSON text (`JSON.stringify` throws on one): the OPENJSON
  * value converts back exactly against a BIGINT column.
  */
@@ -206,6 +227,8 @@ export const mssqlDialect: SqlDialect = {
   },
   integerText: (expr) => `CAST(CAST(${expr} AS BIGINT) AS NVARCHAR(20))`,
   jsonExtract: mssqlJsonExtract,
+  jsonExtractText: (quotedCol, path) => mssqlJsonCopyValue(quotedCol, path, false),
+  jsonExtractValue: (quotedCol, path) => mssqlJsonCopyValue(quotedCol, path, true),
   predicateValue: (predicate) => `CASE WHEN ${predicate} THEN 1 ELSE 0 END`,
   mapQueryError: mapMssqlQueryError,
   createViewPrefix: "CREATE OR ALTER VIEW",

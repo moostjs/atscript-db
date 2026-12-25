@@ -71,3 +71,21 @@ export interface RrNoteV2 {
 
     labels?: string[]
 }
+
+// an object kept as JSON, then as columns of its own
+@db.table 'rr_places'
+export interface RrPlaceJson {
+    @meta.id
+    id: number
+
+    @db.json
+    addr: { city: string, zip: string, note?: string, on?: boolean, tags?: string[] }
+}
+
+@db.table 'rr_places'
+export interface RrPlace {
+    @meta.id
+    id: number
+
+    addr: { city: string, zip: number, note?: string, on?: boolean, tags?: string[] }
+}
