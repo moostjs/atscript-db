@@ -87,9 +87,16 @@ describe.skipIf(!reachable)("[mssql live] tables and views by name", () => {
     ]);
     await expect(space.dropTableByName("ob_keep")).rejects.toThrow(/FOREIGN KEY/);
     expect(await tableExists("ob_keep")).toBe(true);
-    // the core refuses removing it from the model before any DDL
-    const result = await new SchemaSync(space).run([], { force: true, onError: "silent" });
+    // the core refuses removing it from the model before any DDL (another
+    // model is given: an empty list is refused for itself)
+    const result = await new SchemaSync(space).run([fx.FkParent], {
+      force: true,
+      onError: "silent",
+    });
     expect(result.status).toBe("failed");
+    expect(result.entries.find((e) => e.name === "ob_keep")?.errors.join()).toMatch(
+      /still referenced by ob_ext\.keepId/,
+    );
     expect(await tableExists("ob_keep")).toBe(true);
   });
 });
