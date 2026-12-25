@@ -236,6 +236,12 @@ describe("recreateTable", () => {
 
   it.each([
     [
+      "a login without VIEW DEFINITION on it",
+      // (a DENY, a trigger's text: hidden from it)
+      { "VIEW DEFINITION": [{ granted: 0 }], "sys.database_permissions": [] },
+      `The login can't see all of "rc_nodes" (it has no VIEW DEFINITION on it), so a rebuild can't tell what the new table must keep: a DENY, a trigger's text. Grant its user VIEW DEFINITION on the table, its schema or the database, and sync again.`,
+    ],
+    [
       "a security policy",
       { "sys.security_predicates": [{ schema: "dbo", name: "pol" }] },
       `"rc_nodes" is under the security policy "dbo.pol" (row-level security), which a new table would not be. Change the columns by hand, or take the table out of the policy, sync, and add it back.`,

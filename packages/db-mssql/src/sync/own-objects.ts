@@ -14,6 +14,8 @@
  * the rebuild and names it; the transaction leaves the table as it was.
  *
  * Refused before anything changes, naming the object:
+ * - a login without VIEW DEFINITION on the table: the catalog hides from it
+ *   what a rebuild must keep (a DENY, a trigger's text);
  * - a table under a security policy (row-level security): a new table is
  *   under none;
  * - masked columns (dynamic data masking): a new table has no masks, and
@@ -51,6 +53,9 @@ export interface TOwnObject {
   name?: string;
   sql: string[];
 }
+
+/** Whether the login may see the table's whole definition (`0`: the catalog hides some of it). */
+const VIEW_DEFINITION_SQL = `SELECT HAS_PERMS_BY_NAME(?, 'OBJECT', 'VIEW DEFINITION') AS "granted"`;
 
 const POLICIES_SQL =
   `SELECT DISTINCT OBJECT_SCHEMA_NAME(p.object_id) AS "schema", OBJECT_NAME(p.object_id) AS "name" ` +
@@ -198,6 +203,12 @@ export async function readOwnObjects(ctx: TMssqlSyncContext): Promise<TOwnObject
       `${what} of "${table.name}" is not in the model, and ${why}, so a rebuilt table would not have it. Drop it, sync, and create it again.`,
     );
 
+  const access = await ctx.exec().get<{ granted: number | null }>(VIEW_DEFINITION_SQL, [q]);
+  if (access?.granted === 0) {
+    throw new Error(
+      `The login can't see all of "${table.name}" (it has no VIEW DEFINITION on it), so a rebuild can't tell what the new table must keep: a DENY, a trigger's text. Grant its user VIEW DEFINITION on the table, its schema or the database, and sync again.`,
+    );
+  }
   const policies = await ctx.exec().all<{ schema: string; name: string }>(POLICIES_SQL, [q]);
   if (policies.length > 0) {
     const names = policies.map((p) => `"${p.schema}.${p.name}"`).join(", ");

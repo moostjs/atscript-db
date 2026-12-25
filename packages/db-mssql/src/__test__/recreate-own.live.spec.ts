@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vite-plus/test";
-import type { DbSpace } from "@atscript/db";
+import { DbSpace } from "@atscript/db";
 import { SchemaSync } from "@atscript/db/sync";
 
 import { mssqlStringLiteral } from "../dialect";
 import type { MssqlDriver } from "../driver/mssql-driver";
+import { MssqlAdapter } from "../mssql-adapter";
+import type { TMssqlDriver, TMssqlTransaction } from "../types";
 import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
 import { expectInSync, prepareFixtures } from "./test-utils";
 
@@ -16,7 +18,7 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
 // table in the rebuild's transaction. One that does not fit stops the
 // rebuild and leaves the table as it was; a table under a security policy,
 // with a masked column or a DENY, a ledger table, a trigger whose head
-// can't be read are refused. A comment glued to the table's name in a
+// can't be read, a login that can't see all of the table are refused. A comment glued to the table's name in a
 // trigger's head stays a comment; inbound foreign keys keep their state.
 
 const DB = "atscript_sk_recreate_own";
@@ -94,6 +96,39 @@ const leftovers = async () =>
       `SELECT name AS "name" FROM sys.tables WHERE name LIKE N'ro\\_items\\_\\_tmp%' ESCAPE '\\'`,
     )
   ).map((r) => r.name);
+
+/**
+ * `driver` whose transactions read as the database user `user` (`EXECUTE AS
+ * USER` around each `all` / `get`): a rebuild sees the catalog as that
+ * user's login would.
+ */
+const readingAs = (user: string): TMssqlDriver => {
+  const as = (sql: string) => `EXECUTE AS USER = N'${user}'; ${sql}; REVERT`;
+  return {
+    run: (sql, params) => driver.run(sql, params),
+    all: (sql, params) => driver.all(sql, params),
+    get: (sql, params) => driver.get(sql, params),
+    exec: (sql) => driver.exec(sql),
+    begin: async (isolation) => {
+      const tx = await driver.begin(isolation);
+      return {
+        isolation: tx.isolation,
+        get ended() {
+          return tx.ended;
+        },
+        run: (sql, params) => tx.run(sql, params),
+        all: (sql, params) => tx.all(as(sql), params),
+        get: (sql, params) => tx.get(as(sql), params),
+        exec: (sql) => tx.exec(sql),
+        commit: () => tx.commit(),
+        rollback: () => tx.rollback(),
+      } as TMssqlTransaction;
+    },
+    serverInfo: () => driver.serverInfo(),
+    knownServerInfo: () => driver.knownServerInfo(),
+    close: async () => undefined,
+  } as TMssqlDriver;
+};
 
 /** `sql` run as a batch created with QUOTED_IDENTIFIER OFF. */
 const quotedOff = (sql: string) =>
@@ -320,6 +355,34 @@ describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand
       expect(await codeType(M)).toBe("int");
       await driver.exec(`REVOKE SELECT ON ${M} ("code") FROM ro_reader`);
       await driver.exec(`REVOKE DELETE ON ${M} FROM ro_reader`);
+    });
+
+    it("a login without VIEW DEFINITION (db_ddladmin, db_datareader, db_datawriter) is refused, unchanged: it would not see a DENY", async () => {
+      await driver.exec(`CREATE USER ro_ddl WITHOUT LOGIN`);
+      for (const role of ["db_ddladmin", "db_datareader", "db_datawriter"]) {
+        await driver.exec(`ALTER ROLE ${role} ADD MEMBER ro_ddl`);
+      }
+      await driver.exec(`CREATE USER ro_denied WITHOUT LOGIN`);
+      await driver.exec(`DENY DELETE ON ${M} TO ro_denied`);
+      const asDdl = new DbSpace(() => new MssqlAdapter(readingAs("ro_ddl")));
+      const syncAsDdl = () => new SchemaSync(asDdl).run([fx.RoMoreV2], { onError: "silent" });
+      const before = await objectId(M);
+      const refused = await syncAsDdl();
+      expect(refused.status).toBe("failed");
+      expect(errors(refused)).toContain(
+        `The login can't see all of "ro_more" (it has no VIEW DEFINITION on it), so a rebuild can't tell what the new table must keep: a DENY, a trigger's text. Grant its user VIEW DEFINITION on the table, its schema or the database, and sync again.`,
+      );
+      expect(await objectId(M)).toBe(before);
+      // granted, it sees the DENY
+      await driver.exec(`GRANT VIEW DEFINITION TO ro_ddl`);
+      const seen = await syncAsDdl();
+      expect(errors(seen)).toContain(
+        `"ro_more" has DENY DELETE to "ro_denied", which a rebuilt table`,
+      );
+      expect(await objectId(M)).toBe(before);
+      expect(await codeType(M)).toBe("int");
+      await driver.exec(`REVOKE VIEW DEFINITION FROM ro_ddl`);
+      await driver.exec(`REVOKE DELETE ON ${M} FROM ro_denied`);
     });
 
     it("a trigger whose head can't be read is refused, unchanged", async () => {
