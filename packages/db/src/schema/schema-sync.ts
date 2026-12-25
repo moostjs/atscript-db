@@ -1711,6 +1711,16 @@ export class SchemaSync {
       }
     }
 
+    // An empty list is a mistake in the start code, not a model without tables
+    const [firstTable] = d.removedTableSet;
+    if (!safe && d.allReadables.length === 0 && firstTable !== undefined) {
+      addRefusal(
+        refusals,
+        firstTable,
+        `No models given: this would delete every table that sync made (${[...d.removedTableSet].join(", ")}). Pass the models, or drop the tables yourself.`,
+      );
+    }
+
     // Neither renamed nor dropped, the old table would be forgotten with its rows
     for (const { tableName, renamedFrom } of d.renameConflicts) {
       addRefusal(

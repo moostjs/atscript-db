@@ -3695,7 +3695,7 @@ describe("SchemaSync — dependency order", () => {
     });
     sharedDdl = [];
 
-    const plan = await sync.plan([], { force: true });
+    const plan = await sync.plan([UsersTable], { force: true });
     const dropNames = plan.entries.filter((e) => e.status === "drop").map((e) => e.name);
     expect(dropNames.indexOf("task_tags")).toBeLessThan(dropNames.indexOf("tags"));
     expect(dropNames.indexOf("task_tags")).toBeLessThan(dropNames.indexOf("tasks"));
@@ -3704,7 +3704,7 @@ describe("SchemaSync — dependency order", () => {
     expect(cycleEntry.print("plan").join("\n")).toContain("· dropped with: cycle_b");
     expect(plan.entries.find((e) => e.name === "tags")!.dependsOn).toEqual(["task_tags"]);
 
-    const result = await sync.run([], { force: true, onError: "silent" });
+    const result = await sync.run([UsersTable], { force: true, onError: "silent" });
     expect(result.status).toBe("synced");
     expect(ddlIndex("dropTableByName task_tags")).toBeLessThan(ddlIndex("dropTableByName tags"));
     expect(ddlIndex("dropTableByName task_tags")).toBeLessThan(ddlIndex("dropTableByName tasks"));
@@ -3717,20 +3717,20 @@ describe("SchemaSync — dependency order", () => {
     for (const name of ["tags", "tasks", "task_tags", "cycle_a", "cycle_b"]) {
       expect(sharedTables.has(name)).toBe(false);
     }
-    expect(JSON.parse(controlValueOf("synced_tables")!)).toEqual([]);
+    expect(JSON.parse(controlValueOf("synced_tables")!).map((e: any) => e.name)).toEqual(["users"]);
   });
 
   it("blocks a drop that an UNMANAGED live FK still references (error entry, stays tracked, no hash)", async () => {
     const space = createSpace();
     const sync = new SchemaSync(space);
-    await sync.run([Rel.Tag], { force: true, onError: "silent" });
+    await sync.run([Rel.Tag, UsersTable], { force: true, onError: "silent" });
     // An unmanaged table references tags in the live DB
     sharedFks.set("legacy_tagging", [
       { fields: ["tag"], targetTable: "tags", targetFields: ["id"] },
     ]);
     sharedDdl = [];
 
-    const result = await sync.run([], { force: true, onError: "silent" });
+    const result = await sync.run([UsersTable], { force: true, onError: "silent" });
     expect(result.status).toBe("failed");
     const entry = result.entries.find((e) => e.name === "tags")!;
     expect(entry.status).toBe("error");
@@ -3738,11 +3738,14 @@ describe("SchemaSync — dependency order", () => {
     expect(entry.errors[0]).toContain(
       'Cannot drop "tags": it is still referenced by legacy_tagging.tag → tags',
     );
-    expect(sharedDdl).toEqual([]);
+    expect(sharedDdl.filter((d) => d.includes("tags"))).toEqual([]);
     expect(sharedTables.has("tags")).toBe(true);
-    expect(JSON.parse(controlValueOf("synced_tables")!).map((e: any) => e.name)).toEqual(["tags"]);
+    expect(JSON.parse(controlValueOf("synced_tables")!).map((e: any) => e.name)).toEqual([
+      "tags",
+      "users",
+    ]);
     // Hash withheld → the next non-force run retries (and errors again)
-    const retry = await sync.run([], { onError: "silent" });
+    const retry = await sync.run([UsersTable], { onError: "silent" });
     expect(retry.status).toBe("failed");
     expect(retry.entries.find((e) => e.name === "tags")!.status).toBe("error");
   });
@@ -3750,7 +3753,7 @@ describe("SchemaSync — dependency order", () => {
   it("turns a failing drop into an error entry and keeps the table tracked", async () => {
     const space = createSpace();
     const sync = new SchemaSync(space);
-    await sync.run([Rel.Tag], { force: true, onError: "silent" });
+    await sync.run([Rel.Tag, UsersTable], { force: true, onError: "silent" });
     const admin = space as unknown as {
       _adminAdapter?: MockAdapter;
       adapterFactory: () => MockAdapter;
@@ -3762,18 +3765,21 @@ describe("SchemaSync — dependency order", () => {
     };
     admin._adminAdapter = failing;
 
-    const result = await sync.run([], { force: true, onError: "silent" });
+    const result = await sync.run([UsersTable], { force: true, onError: "silent" });
     const entry = result.entries.find((e) => e.name === "tags")!;
     expect(entry.status).toBe("error");
     expect(entry.errors[0]).toBe('Drop of "tags" failed: boom-drop tags');
-    expect(JSON.parse(controlValueOf("synced_tables")!).map((e: any) => e.name)).toEqual(["tags"]);
+    expect(JSON.parse(controlValueOf("synced_tables")!).map((e: any) => e.name)).toEqual([
+      "tags",
+      "users",
+    ]);
   });
 
   // Since 0.1.137: before, DbSpace skipped the drop silently and the entry said "drop".
   it("a removed table the adapter cannot drop is an error entry, not a drop; it stays tracked", async () => {
     const space = createSpace();
     const sync = new SchemaSync(space);
-    await sync.run([Rel.Tag], { force: true, onError: "silent" });
+    await sync.run([Rel.Tag, UsersTable], { force: true, onError: "silent" });
     const admin = space as unknown as {
       _adminAdapter?: MockAdapter;
       adapterFactory: () => MockAdapter;
@@ -3784,14 +3790,17 @@ describe("SchemaSync — dependency order", () => {
       BaseDbAdapter.prototype.dropTableByName.call(incapable, name);
     admin._adminAdapter = incapable;
 
-    const result = await sync.run([], { force: true, onError: "silent" });
+    const result = await sync.run([UsersTable], { force: true, onError: "silent" });
     const entry = result.entries.find((e) => e.name === "tags")!;
     expect(entry.status).toBe("error");
     expect(entry.errors[0]).toBe(
       'Drop of "tags" failed: Cannot drop table "tags": dropTableByName is not supported by this adapter',
     );
     expect(sharedTables.has("tags")).toBe(true);
-    expect(JSON.parse(controlValueOf("synced_tables")!).map((e: any) => e.name)).toEqual(["tags"]);
+    expect(JSON.parse(controlValueOf("synced_tables")!).map((e: any) => e.name)).toEqual([
+      "tags",
+      "users",
+    ]);
   });
 
   it("drops a removed view before table ops", async () => {

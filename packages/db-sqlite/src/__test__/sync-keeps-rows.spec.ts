@@ -115,3 +115,24 @@ it("a rebuild fills the fields that the same sync adds", async () => {
   const plan = await new SchemaSync(space()).plan([fx.SkCustomersGrown], { force: true });
   expect([plan.entries[0].status, plan.entries[0].defaultChanges]).toEqual(["in-sync", []]);
 });
+
+// WHY: an empty list (a wrong import, a filter that finds nothing) deleted every table.
+it("a sync without models is refused while tables are tracked", async () => {
+  expect((await sync([])).status).toBe("synced");
+  await sync(["SkCustomers", "SkOther"]);
+  driver.exec("INSERT INTO sk_other (id) VALUES (1)");
+  const message =
+    "No models given: this would delete every table that sync made (sk_customers, sk_other). Pass the models, or drop the tables yourself.";
+  const plan = await new SchemaSync(space()).plan([]);
+  expect(plan.entries.flatMap((e) => e.errors)).toEqual([message]);
+  for (const force of [false, true]) {
+    const result = await sync([], { force });
+    expect(result.status).toBe("refused");
+    expect(result.entries.flatMap((e) => e.errors)).toEqual([message]);
+  }
+  expect(tracked()).toEqual(["sk_customers", "sk_other"]);
+  expect((await sync([], { safe: true })).status).toBe("synced");
+  expect(rows("sk_other")).toEqual([{ id: 1 }]);
+  expect((await sync(["SkOther"])).status).toBe("synced");
+  expect(tracked()).toEqual(["sk_other"]);
+});
