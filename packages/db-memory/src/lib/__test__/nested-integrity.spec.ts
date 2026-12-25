@@ -97,7 +97,7 @@ describe("MemoryAdapter — rejected nested writes leave no partial write", () =
   it("PATCH + FROM $update entry without a primary key", async () => {
     await expectRejectedUntouched(
       () => projects.updateOne({ id: 1, title: "changed", notes: { $update: [{ body: "x" }] } }),
-      { code: "NOT_FOUND" },
+      { code: "INVALID_QUERY" },
     );
   });
 

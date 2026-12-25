@@ -979,9 +979,9 @@ export interface TNestedFromViaPlan {
  * in apply order (`$replace` → `$update` → `$upsert`). `mode: "patch"`
  * checks the operators, `mode: "replace"` the plain arrays of a PUT:
  * - FROM: a keyed child that exists under another parent (or none) → `CONFLICT`;
- *   a `$update` entry without the child PK → `NOT_FOUND`;
+ *   a `$update` entry without the child PK → `INVALID_QUERY`;
  * - VIA: a keyed `$update` / `$upsert` target not linked to the parent →
- *   `CONFLICT`; a `$update` entry without the target PK → `NOT_FOUND`; an
+ *   `CONFLICT`; a `$update` entry without the target PK → `INVALID_QUERY`; an
  *   existing target a write links (PUT arrays, `$replace`, `$insert`) must be
  *   stored → else `FK_VIOLATION`.
  *
@@ -1753,7 +1753,7 @@ function requireKeys(
     const rec = entries[i] as Record<string, unknown>;
     const missing = pkFields.find((pk) => rec[pk] === undefined || rec[pk] === null);
     if (missing !== undefined) {
-      throw new DbError("NOT_FOUND", [
+      throw new DbError("INVALID_QUERY", [
         {
           path: `${navField}.${op}[${i}].${missing}`,
           message: `Missing primary key field "${missing}" in '${navField}' ${op} entry`,

@@ -58,6 +58,15 @@ for (const space of ["sqlite", "memory"] as const) {
       expect(await rows()).toEqual(before);
     });
 
+    it("a patch without its key is a malformed request, no missing row", async () => {
+      const { send } = await boot(space);
+      const message = 'Missing primary key field "id" in payload';
+      expect(await send("PATCH", { name: "x" })).toMatchObject({
+        status: 400,
+        body: { code: "INVALID_QUERY", errors: [{ path: "id", message, code: "INVALID_QUERY" }] },
+      });
+    });
+
     it("a null next to a key that names a row is a value to write", async () => {
       const { send, rows } = await boot(space);
       expect((await send("PATCH", { code: "a", rank: null, name: "x" })).status).toBe(200);

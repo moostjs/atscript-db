@@ -78,7 +78,7 @@ await tasks.updateOne({
 // DELETE FROM comments WHERE id = 5 AND taskId = 1
 ```
 
-Every entry must carry the child's primary key, otherwise the patch is refused (`NOT_FOUND`) and nothing is written. An entry that names no stored row is ignored. A child table without a primary key takes no `$remove` (`NOT_SUPPORTED`): send the remaining entries with `$replace` instead.
+Every entry must carry the child's primary key, otherwise the patch is refused (`INVALID_QUERY`) and nothing is written. An entry that names no stored row is ignored. A child table without a primary key takes no `$remove` (`NOT_SUPPORTED`): send the remaining entries with `$replace` instead.
 
 ### `$update` — Patch Children by PK
 
@@ -109,7 +109,7 @@ await tasks.updateOne({
 An item whose primary key names one of this record's children updates that child. Every other item is inserted, with the FK automatically set to the parent's PK — an item without a primary key, and one whose key names no stored row (inserted with that key).
 
 ::: warning Children of this record only
-`$update`, `$upsert`, `$replace` and `$remove` only ever touch children of the record being patched. A child primary key that exists under a **different** parent, or under no parent, is rejected with `CONFLICT` (HTTP 409) and nothing is written. The child is never re-parented or overwritten. `$update` entries must carry the child's primary key; an entry without it is rejected with `NOT_FOUND` (HTTP 400). Moving a child to another parent is a write on the child's own table.
+`$update`, `$upsert`, `$replace` and `$remove` only ever touch children of the record being patched. A child primary key that exists under a **different** parent, or under no parent, is rejected with `CONFLICT` (HTTP 409) and nothing is written. The child is never re-parented or overwritten. `$update` entries must carry the child's primary key; an entry without it is rejected with `INVALID_QUERY` (HTTP 400). Moving a child to another parent is a write on the child's own table.
 :::
 
 ### `$replace` — Replace All Children

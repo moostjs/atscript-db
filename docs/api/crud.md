@@ -168,7 +168,7 @@ const user = await users.findById(1);
 - A scalar — tried against the primary key and every single-field unique index
 - An object with primary-key fields, or with all fields of a compound unique index
 
-`null` never identifies a row: any number of rows may hold no value in an optional unique field. An update whose only key is `null`, or a field operator such as `$inc()`, fails with `NOT_FOUND` (`Missing primary key field "id" in payload`).
+`null` never identifies a row: any number of rows may hold no value in an optional unique field. An update whose only key is `null`, or a field operator such as `$inc()`, fails with `INVALID_QUERY` (`Missing primary key field "id" in payload`).
 
 Add [`@db.table.preferredId.uniqueIndex`](/api/tables#preferred-identifier) to a table to make a non-PK unique index the canonical id (e.g., `slug`). Scalar ids then resolve **only** against that index — no PK fallback — which keeps URLs and external references deterministic.
 
@@ -205,7 +205,7 @@ Public helpers that turn an id (or a write payload) into a filter or a row:
 | `resolveRowFilter(id, opts?)`  | `Promise<FilterExpr \| null>` — the one-row filter described above. Use it whenever an id must name a single row, e.g. before AND-ing it with a read scope. `null` when the id fits no identification. |
 | `findOneByRow(id, opts?)`      | `Promise<row \| null>` — the row that filter addresses, read with `opts.controls`; `null` when it is missing or outside `opts.scope`.                                                                  |
 | `resolveIdFilter(id, opts?)`   | `FilterExpr \| null` (sync) — the `$or` of every identification the id fits. It can match more than one row.                                                                                           |
-| `recordFilter(payload, opts?)` | `FilterExpr` (sync, tables only) — the filter `updateOne` / `replaceOne` of that payload target: primary key when complete, else a unique index. Throws `NOT_FOUND` without identifying fields.        |
+| `recordFilter(payload, opts?)` | `FilterExpr` (sync, tables only) — the filter `updateOne` / `replaceOne` of that payload target: primary key when complete, else a unique index. Throws `INVALID_QUERY` without identifying fields.    |
 
 All take `{ isFieldVisible }`: a unique index over a hidden field is skipped.
 
@@ -707,7 +707,7 @@ Database operations throw `DbError` with a `code` property indicating the error 
 | `FK_VIOLATION`            | Foreign key constraint violated                                                                                                                                                                                                                                                                  |
 | `NOT_FOUND`               | Record not found                                                                                                                                                                                                                                                                                 |
 | `CASCADE_CYCLE`           | Circular cascade detected                                                                                                                                                                                                                                                                        |
-| `INVALID_QUERY`           | Malformed query or filter                                                                                                                                                                                                                                                                        |
+| `INVALID_QUERY`           | Malformed query or filter; an update or replace without a key that names its row                                                                                                                                                                                                                 |
 | `DEPTH_EXCEEDED`          | Nested-write payload deeper than `@db.depth.limit N` (also a `DepthLimitExceededError`)                                                                                                                                                                                                          |
 | `VERSION_COLUMN_WRITE`    | Direct write to a `@db.column.version` column — use `$cas` instead. See [Versioning](/api/versioning#direct-write-rejection)                                                                                                                                                                     |
 | `FIELD_NOT_WRITABLE`      | A field the write may not set (`@db.writable.create` in a patch or replace, `@db.writable.update` in an insert), on a space with `unwritable: "reject"`; or a nested insert through a relation linked by an update-only key. HTTP 400. See [Write lifecycle](/api/write-lifecycle#unwritable)    |

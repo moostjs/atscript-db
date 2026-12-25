@@ -3565,7 +3565,7 @@ export class AtscriptDbTable<
    * — the write's own resolution (primary key first, then a unique index;
    * see {@link _extractRecordFilter}), so a caller explaining a write's
    * outcome (e.g. a CAS mismatch) reads exactly the row the write addressed.
-   * Throws `NOT_FOUND` when the payload carries no identifying fields.
+   * Throws `INVALID_QUERY` when the payload carries no identifying fields.
    */
   public recordFilter(payload: Record<string, unknown>, opts?: TIdResolveOptions): FilterExpr {
     this._ensureBuilt();
@@ -3595,7 +3595,7 @@ export class AtscriptDbTable<
     const pkFields = this.primaryKeys;
 
     const missingKey = () =>
-      new DbError("NOT_FOUND", [
+      new DbError("INVALID_QUERY", [
         { path: pkFields[0], message: `Missing primary key field "${pkFields[0]}" in payload` },
       ]);
 
@@ -3638,7 +3638,7 @@ export class AtscriptDbTable<
 
     // Nothing found — throw
     if (pkFields.length === 0) {
-      throw new DbError("NOT_FOUND", [
+      throw new DbError("INVALID_QUERY", [
         { path: "", message: "No primary key defined — cannot extract filter" },
       ]);
     }
