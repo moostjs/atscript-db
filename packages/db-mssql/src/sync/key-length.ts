@@ -88,7 +88,7 @@ export async function fitKeyLengths(ctx: TMssqlSyncContext, index: TDbIndex): Pr
       table.quoted,
       col.name,
       KEY_TEXT_TYPE,
-      mssqlCollateClause(field, KEY_TEXT_TYPE),
+      mssqlCollateClause(field, KEY_TEXT_TYPE, col.collation),
       col.nullable,
     );
     try {
@@ -130,7 +130,7 @@ export async function widenKeyLengths(ctx: TMssqlSyncContext): Promise<void> {
         table.quoted,
         col.name,
         MAX_TEXT_TYPE,
-        mssqlCollateClause(field, MAX_TEXT_TYPE),
+        mssqlCollateClause(field, MAX_TEXT_TYPE, col.collation),
         col.nullable,
       ),
     );

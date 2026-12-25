@@ -120,6 +120,17 @@ describe("CREATE TABLE", () => {
     );
   });
 
+  // WHY: a run threw at the CREATE TABLE; plan() said nothing.
+  it("reports both as refusals of the sync", async () => {
+    expect(await bindTable(fx.MsBadIncrement).adapter.syncRefusals()).toEqual([
+      expect.stringMatching(/ms_bad_increment\.n.*only the primary key's @db\.default\.increment/),
+    ]);
+    expect(await bindTable(fx.MsRefSource).adapter.syncRefusals()).toEqual([
+      `SQL Server cannot reference "ms_ref_targets.code": a unique field that may be empty has a filtered index, which a foreign key cannot use`,
+    ]);
+    expect(await bindTable(fx.MsOrder).adapter.syncRefusals()).toEqual([]);
+  });
+
   it("tableExists asks OBJECT_ID with the quoted name", async () => {
     const { driver, adapter } = bindTable(fx.MsOrder);
     expect(await adapter.tableExists()).toBe(false);

@@ -2,7 +2,7 @@ import { isColumnTypeChanged } from "@atscript/db";
 import type { TDbFieldMeta, TPrimaryKeyChange } from "@atscript/db";
 
 import { isNullableField, primaryKeyDefinition } from "../ddl";
-import { mssqlCollateClause } from "../type-mapper";
+import { columnCollation, isTextType, mssqlCollateClause, sameCollation } from "../type-mapper";
 import { readColumnsByName, readPrimaryKey } from "./catalog";
 import type { TLiveColumn } from "./catalog";
 import { addSql, alterColumnSql, dropConstraintSql } from "./column-ddl";
@@ -14,9 +14,9 @@ import { liftDependants, restoreDependants } from "./dependants";
 type TRedeclare = { field: TDbFieldMeta; col: TLiveColumn; nullable: boolean };
 
 /**
- * Re-declares columns at their model type with `nullable`, their
- * dependants lifted and restored around the `ALTER`s (an indexed column
- * cannot change its nullability while indexed).
+ * Re-declares columns at their model type and collation with `nullable`,
+ * their dependants lifted and restored around the `ALTER`s (an indexed
+ * column cannot change its nullability while indexed).
  */
 async function redeclare(
   ctx: TMssqlSyncContext,
@@ -31,10 +31,8 @@ async function redeclare(
   );
   for (const { field, col, nullable } of columns) {
     const type = table.typeMapper(field);
-    await run(
-      ctx,
-      alterColumnSql(table.quoted, col.name, type, mssqlCollateClause(field, type), nullable),
-    );
+    const collate = mssqlCollateClause(field, type, col.collation);
+    await run(ctx, alterColumnSql(table.quoted, col.name, type, collate, nullable));
   }
   await restoreDependants(ctx, lifted);
 }
@@ -45,8 +43,8 @@ async function redeclare(
  * 2. the live key is dropped (when there is one: `syncColumns` may have
  *    left it dropped);
  * 3. `ADD CONSTRAINT "PK_<t>" PRIMARY KEY (…)`;
- * 4. the leaving columns still in the model take the model's nullability
- *    and type (the column diff skipped them while they were keyed).
+ * 4. the leaving columns still in the model take the model's nullability,
+ *    type and collation (the column diff skipped them while they were keyed).
  *
  * A live foreign key still referencing the old key makes the drop fail: the
  * core drops a retargeting child's first and refuses the other cases.
@@ -67,8 +65,12 @@ export async function rebuildPrimaryKey(
         const col = live.get(name);
         if (!field || !col || field.derived) return [];
         const want = nullable(field);
+        const type = table.typeMapper(field);
+        const collation = isTextType(type) ? columnCollation(field) : undefined;
         const changed =
-          col.nullable !== want || isColumnTypeChanged(col.type, table.typeMapper(field));
+          col.nullable !== want ||
+          isColumnTypeChanged(col.type, type) ||
+          (collation !== undefined && !sameCollation(collation, col.collation));
         return changed ? [{ field, col, nullable: want }] : [];
       });
 

@@ -8,7 +8,7 @@ import type { TDbObjectKind, TReferencingForeignKey } from "@atscript/db";
 import { buildKeyViolationCount } from "@atscript/db-sql-tools";
 
 import { defaultName, fkName, pkName } from "../ddl";
-import { mssqlDialect } from "../dialect";
+import { mssqlDialect, qi } from "../dialect";
 import {
   readColumns,
   readExistingObjects,
@@ -157,4 +157,23 @@ export async function countKeyViolations(
   ctx.log(sql);
   const row = await ctx.exec().get<{ violations: number | string }>(sql);
   return Number(row?.violations ?? 0);
+}
+
+/**
+ * Whether the text column `column` of the table `name` holds a value that is
+ * no JSON list or object (`ISJSON(…, ARRAY | OBJECT)`, SQL Server 2022): text
+ * and JSON share NVARCHAR(MAX), so a field that becomes a list or an object
+ * keeps its column.
+ */
+export async function holdsPlainText(
+  ctx: TMssqlSyncContext,
+  column: string,
+  name: string,
+): Promise<boolean> {
+  const c = qi(column);
+  const sql =
+    `SELECT TOP (1) 1 AS "one" FROM ${ctx.qualify(name)} ` +
+    `WHERE ${c} IS NOT NULL AND ISJSON(${c}, ARRAY) = 0 AND ISJSON(${c}, OBJECT) = 0`;
+  ctx.log(sql);
+  return (await ctx.exec().get<{ one: number }>(sql)) != null;
 }

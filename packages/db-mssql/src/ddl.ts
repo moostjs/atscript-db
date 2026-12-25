@@ -86,6 +86,8 @@ export interface TMssqlCreateTableContext {
   identity?: { column: string; start: number };
   /** Tables whose foreign keys are left out (members of a foreign-key cycle). */
   deferForeignKeysTo?: ReadonlySet<string>;
+  /** The collation a column keeps when its field declares none (a table built again: the old column's). */
+  liveCollation?(column: string): string | undefined;
 }
 
 /**
@@ -134,11 +136,11 @@ export function buildCreateTable(
  */
 export function columnDefinition(
   field: TDbFieldMeta,
-  ctx: Pick<TMssqlCreateTableContext, "name" | "typeMapper" | "identity">,
+  ctx: Pick<TMssqlCreateTableContext, "name" | "typeMapper" | "identity" | "liveCollation">,
 ): string {
   const column = field.physicalName;
   const type = ctx.typeMapper(field);
-  let def = `${qi(column)} ${type}${mssqlCollateClause(field, type)}`;
+  let def = `${qi(column)} ${type}${mssqlCollateClause(field, type, ctx.liveCollation?.(column))}`;
   const identity = ctx.identity?.column === column;
   if (identity) def += ` IDENTITY(${ctx.identity!.start}, 1)`;
   def += isNullableField(field) && !identity ? " NULL" : " NOT NULL";
@@ -168,20 +170,23 @@ export function foreignKeyDefinition(table: string, fk: TDbForeignKey): string {
 }
 
 /**
- * Refuses a foreign key to a unique field that may be empty (rule 8): its
- * unique index is filtered (many rows may leave it empty), and SQL Server
- * cannot reference a filtered index. A primary key is never filtered.
+ * Why `fk` cannot be built, if so: it references a unique field that may be
+ * empty (rule 8) — its unique index is filtered (many rows may leave it
+ * empty), and SQL Server cannot reference a filtered index. A primary key is
+ * never filtered.
  */
-export function assertReferenceable(fk: TDbForeignKey): void {
+export function unreferenceable(fk: TDbForeignKey): string | undefined {
   const target = fk.targetTypeRef?.();
-  if (!target) return;
-  for (const field of fk.targetFields) {
-    if (mayBeEmpty(target, field)) {
-      throw new Error(
-        `SQL Server cannot reference "${fk.targetTable}.${field}": a unique field that may be empty has a filtered index, which a foreign key cannot use`,
-      );
-    }
-  }
+  const field = target && fk.targetFields.find((f) => mayBeEmpty(target, f));
+  return field === undefined
+    ? undefined
+    : `SQL Server cannot reference "${fk.targetTable}.${field}": a unique field that may be empty has a filtered index, which a foreign key cannot use`;
+}
+
+/** Throws {@link unreferenceable}'s reason. */
+export function assertReferenceable(fk: TDbForeignKey): void {
+  const reason = unreferenceable(fk);
+  if (reason) throw new Error(reason);
 }
 
 /** Whether the field at the dotted `path` of `type` is optional and no `@meta.id`. */

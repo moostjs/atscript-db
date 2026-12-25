@@ -40,20 +40,21 @@ import { renameConstraints } from "./objects";
 /**
  * The live columns of `quoted` for the column diff: the type (a rule-3 text
  * column reports the model's, see `reportedType`), NOT NULL, key membership,
- * the default in the model's form (`modelDefault`), `generated` for a
- * computed column (no default: its expression is compared through the
- * stored snapshot).
+ * the default in the model's form (`modelDefault`), the collation of a text
+ * column, `generated` for a computed column (no default: its expression is
+ * compared through the stored snapshot). A column this sync renames is read
+ * for the field under its old name.
  */
 export async function existingColumns(
   ctx: TMssqlSyncContext,
   quoted: string,
 ): Promise<TExistingColumn[]> {
   const table = ctx.table;
-  const fields = new Map(
-    (table?.readable.fieldDescriptors ?? [])
-      .filter((f) => !f.ignored)
-      .map((f) => [f.physicalName, f]),
-  );
+  const descriptors = (table?.readable.fieldDescriptors ?? []).filter((f) => !f.ignored);
+  const fields = new Map(descriptors.map((f) => [f.physicalName, f]));
+  for (const f of descriptors) {
+    if (f.renamedFrom && !fields.has(f.renamedFrom)) fields.set(f.renamedFrom, f);
+  }
   return (await readColumns(ctx.exec(), quoted)).map((col) => {
     const field = fields.get(col.name);
     const existing: TExistingColumn = {
@@ -63,6 +64,7 @@ export async function existingColumns(
       pk: col.pk,
       dflt_value: col.computed ? undefined : modelDefault(col.dfDef ?? null, col.identity),
     };
+    if (col.collation !== undefined) existing.collation = col.collation;
     if (col.computed) existing.generated = true;
     return existing;
   });
@@ -73,15 +75,18 @@ export async function existingColumns(
  * 1. renames (and the `DF_` / `FK_` names that follow them);
  * 2. adds: the regular columns, then the derived ones in one statement;
  * 3. backfills of the columns becoming required;
- * 4. lifts the dependants of the columns whose type, nullability or key
- *    length changes ({@link liftDependants});
+ * 4. lifts the dependants of the columns whose type, collation,
+ *    nullability or key length changes ({@link liftDependants});
  * 5. `ALTER COLUMN`, or the scratch-column rebuild of a float turning into
  *    text or of an IDENTITY removed;
- * 6. default-only changes;
- * 7. restores the lifted dependants.
+ * 6. default changes;
+ * 7. restores the lifted dependants (their defaults as they were, but those
+ *    of step 6).
  *
- * A primary-key column keeps its live nullability here: `rebuildPrimaryKey`
- * owns the key, and with a key change pending the lifted key stays dropped.
+ * The nullability and defaults change only as the diff says (safe mode
+ * hands none over). A primary-key column keeps its live nullability here:
+ * `rebuildPrimaryKey` owns the key, and with a key change pending the lifted
+ * key stays dropped.
  */
 export async function syncColumns(
   ctx: TMssqlSyncContext,
@@ -116,9 +121,16 @@ export async function syncColumns(
       ...(diff.primaryKeyChanged?.to ?? []),
     ]);
     const altered = new Map<string, TDbFieldMeta>();
-    for (const { field } of [...diff.typeChanged, ...diff.nullableChanged]) {
+    for (const { field } of [
+      ...diff.typeChanged,
+      ...diff.nullableChanged,
+      ...(diff.collationChanged ?? []),
+    ]) {
       altered.set(field.physicalName, field);
     }
+    const nullability = new Map(
+      diff.nullableChanged.map(({ field }) => [field.physicalName, isNullableField(field)]),
+    );
     const rebuilt = new Set<string>();
     for (const { field, oldDefault } of diff.defaultChanged) {
       const col = live.get(field.physicalName);
@@ -147,20 +159,24 @@ export async function syncColumns(
       const col = live.get(name);
       if (!col) continue;
       const type = table.typeMapper(field);
-      const collate = mssqlCollateClause(field, type);
-      const nullable = keyColumns.has(name) ? col.nullable : isNullableField(field);
+      const collate = mssqlCollateClause(field, type, col.collation);
+      const nullable = keyColumns.has(name)
+        ? col.nullable
+        : (nullability.get(name) ?? col.nullable);
       const statements = rebuilt.has(name)
         ? rebuildColumnSql(q, col, type, collate, nullable)
         : [alterColumnSql(q, name, type, collate, nullable)];
       for (const sql of statements) await run(ctx, sql);
     }
 
-    // 6. default-only changes
+    // 6. default changes
+    const replaced = new Set(diff.defaultChanged.map(({ field }) => field.physicalName));
     for (const { field } of diff.defaultChanged) {
       const name = field.physicalName;
-      if (altered.has(name)) continue;
-      const col = live.get(name);
-      if (col?.dfName) await run(ctx, dropConstraintSql(q, col.dfName));
+      const dfName = live.get(name)?.dfName;
+      if (dfName && !lifted.defaults.some((df) => df.name === dfName)) {
+        await run(ctx, dropConstraintSql(q, dfName));
+      }
       const value = columnDefaultSql(field);
       if (value !== undefined) {
         await run(ctx, addDefaultSql(q, defaultName(table.name, name), name, value));
@@ -168,7 +184,7 @@ export async function syncColumns(
     }
 
     // 7. restore
-    await restoreDependants(ctx, lifted);
+    await restoreDependants(ctx, lifted, replaced);
     return {
       added: diff.added.map((f) => f.physicalName),
       renamed: diff.renamed.map((r) => r.field.physicalName),

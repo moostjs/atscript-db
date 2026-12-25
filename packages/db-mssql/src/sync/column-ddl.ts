@@ -1,6 +1,6 @@
 /** The T-SQL text of schema sync's column steps. Pure. */
 import type { TDbFieldMeta } from "@atscript/db";
-import { defaultValueForType, defaultValueToSqlLiteral } from "@atscript/db-sql-tools";
+import { defaultValueToSqlLiteral, emptyValueLiteral } from "@atscript/db-sql-tools";
 
 import { columnDefaultSql, columnDefinition, defaultName, isNullableField } from "../ddl";
 import { mssqlStringLiteral, qi } from "../dialect";
@@ -38,7 +38,8 @@ export function addSql(quotedTable: string, ...definitions: string[]): string {
  * - optional with a default: `… NULL CONSTRAINT "DF_…" DEFAULT (x) WITH VALUES`
  *   (the existing rows get it, as on PostgreSQL and MySQL);
  * - required with a default: the existing rows get the default;
- * - required without one: added with its type's zero as a default, which is
+ * - required without one: added with its type's empty value as a default
+ *   (`emptyValueLiteral`: `[]` / `{}` for a JSON list or object), which is
  *   dropped right after (the model has none).
  */
 export function addColumnSql(table: TMssqlSyncTable, field: TDbFieldMeta): string[] {
@@ -50,7 +51,7 @@ export function addColumnSql(table: TMssqlSyncTable, field: TDbFieldMeta): strin
   if (hasDefault) return [addSql(q, def)];
   const df = defaultName(table.name, field.physicalName);
   return [
-    addSql(q, `${def} CONSTRAINT ${qi(df)} DEFAULT (${defaultValueForType(field.designType)})`),
+    addSql(q, `${def} CONSTRAINT ${qi(df)} DEFAULT (${emptyValueLiteral(field)})`),
     dropConstraintSql(q, df),
   ];
 }
@@ -89,11 +90,11 @@ export function renameObjectSql(quotedFrom: string, to: string, kind?: "OBJECT")
   return `EXEC sp_rename ${mssqlStringLiteral(quotedFrom)}, ${mssqlStringLiteral(to)}${kind ? `, N'${kind}'` : ""}`;
 }
 
-/** The value a required column takes where it holds none: the model's value default, else its type's zero. */
+/** The value a required column takes where it holds none: the model's value default, else its type's empty value (`emptyValueLiteral`). */
 export function fallbackValueSql(field: TDbFieldMeta): string {
   return field.defaultValue?.kind === "value"
     ? defaultValueToSqlLiteral(field.designType, field.defaultValue.value, mssqlStringLiteral)
-    : defaultValueForType(field.designType);
+    : emptyValueLiteral(field);
 }
 
 /** `UPDATE t SET "c" = <fallback> WHERE "c" IS NULL`: before a column becomes NOT NULL. */

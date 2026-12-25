@@ -173,12 +173,20 @@ export function columnCollation(field: TDbFieldMeta): string | undefined {
   return mssqlCollation(source);
 }
 
+/** Whether two collation names name the same collation (the server ignores their case). */
+export function sameCollation(a: string, b: string | undefined): boolean {
+  return b !== undefined && a.toLowerCase() === b.toLowerCase();
+}
+
 /**
  * The ` COLLATE <name>` clause of a column of type `sqlType`: none for a
- * non-text type or without a declared collation ({@link columnCollation}).
+ * non-text type. The declared collation ({@link columnCollation}), else
+ * `live` — the collation of the column the statement restates: a field
+ * without the annotation keeps the one its column has — else none (the
+ * database's).
  */
-export function mssqlCollateClause(field: TDbFieldMeta, sqlType: string): string {
+export function mssqlCollateClause(field: TDbFieldMeta, sqlType: string, live?: string): string {
   if (!isTextType(sqlType)) return "";
-  const collation = columnCollation(field);
+  const collation = columnCollation(field) ?? live;
   return collation ? ` COLLATE ${collation}` : "";
 }

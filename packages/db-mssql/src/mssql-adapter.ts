@@ -52,6 +52,7 @@ import {
   groupIndexRows,
   indexFilterDefinition,
   isIncrement,
+  unreferenceable,
 } from "./ddl";
 import { decimalReads, restoreDecimals } from "./decimal-read";
 import { mssqlDialect, qi, quoteTableName } from "./dialect";
@@ -69,7 +70,12 @@ import { fitKeyLengths, widenKeyLengths } from "./sync/key-length";
 import * as objects from "./sync/objects";
 import { rebuildPrimaryKey } from "./sync/primary-key";
 import { recreateTable } from "./sync/recreate";
-import { isTextType, mssqlCollation, mssqlTypeFromField } from "./type-mapper";
+import {
+  columnCollation as declaredCollation,
+  isTextType,
+  mssqlCollation,
+  mssqlTypeFromField,
+} from "./type-mapper";
 import type {
   TMssqlAdapterOptions,
   TMssqlDriver,
@@ -693,13 +699,18 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   /** Only the primary key's one increment part is supported: it is the table's one IDENTITY. */
   private _assertIncrements(): void {
-    for (const field of this._table.fieldDescriptors) {
-      if (!field.ignored && isIncrement(field) && field.physicalName !== this._identity?.column) {
-        throw new Error(
-          `"${this._table.tableName}.${field.path}": SQL Server supports only the primary key's @db.default.increment (one IDENTITY per table)`,
-        );
-      }
-    }
+    const [refusal] = this._incrementRefusals();
+    if (refusal) throw new Error(refusal);
+  }
+
+  /** Why each increment field other than the primary key's one part cannot be (one IDENTITY per table). */
+  private _incrementRefusals(): string[] {
+    return this._table.fieldDescriptors
+      .filter((f) => !f.ignored && isIncrement(f) && f.physicalName !== this._identity?.column)
+      .map(
+        (f) =>
+          `"${this._table.tableName}.${f.path}": SQL Server supports only the primary key's @db.default.increment (one IDENTITY per table)`,
+      );
   }
 
   /** Warns about a foreign-key column whose own collation is replaced by its target's (SQL Server requires them equal). */
@@ -760,6 +771,30 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   /** `ALTER COLUMN` changes a column's type in place (its dependants lifted and restored). */
   override supportsColumnModify = true;
+
+  /**
+   * What sync cannot build, reported by `plan()` too, for a new table as
+   * for one that exists: an increment field other than the primary key's one
+   * part, a foreign key to a unique field that may be empty (its index is
+   * filtered, which a foreign key cannot use).
+   */
+  override async syncRefusals(): Promise<string[]> {
+    if (this._table.isView) return [];
+    return [
+      ...this._incrementRefusals(),
+      ...[...this._table.foreignKeys.values()].flatMap((fk) => unreferenceable(fk) ?? []),
+    ];
+  }
+
+  /** The collation of a `@db.column.collate` field's column, as `sys.columns` names it (a foreign key's: its target's). */
+  override columnCollation(field: TDbFieldMeta): string | undefined {
+    return declaredCollation(field);
+  }
+
+  /** Whether the text column holds a value that is no JSON list or object (`ISJSON`). */
+  override async holdsPlainText(column: string, tableName: string): Promise<boolean> {
+    return objects.holdsPlainText(this._syncContext(), column, tableName);
+  }
 
   /** What the `sync/*` steps need of this adapter; the table part only when one is bound. */
   private _syncContext(): TMssqlSyncContext {

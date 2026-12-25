@@ -102,12 +102,22 @@ describe("lift and restore", () => {
     driver.calls.length = 0;
     await restoreDependants(ctx, lifted);
     expect(ddlOf(driver.calls)).toEqual([
+      // the default as it was (a default change is the caller's)
+      `ALTER TABLE "ss_parents" ADD CONSTRAINT "DF_x" DEFAULT (N'z') FOR "code"`,
       // a computed column the model does not have comes back as it was
       `ALTER TABLE "ss_parents" ADD "calc" AS ([code]+N'!') PERSISTED`,
       // the model's index; the model has neither the computed column's index nor FK_ss_parents_code
       `CREATE UNIQUE INDEX "atscript__unique__ss_code_uq" ON "ss_parents" ("code")`,
       `ALTER TABLE "dbo"."ss_children" ADD CONSTRAINT "FK_ss_children_parentCode" FOREIGN KEY ("parentCode") REFERENCES "ss_parents" ("code") ON DELETE NO ACTION ON UPDATE NO ACTION`,
     ]);
+  });
+
+  it("leaves out the defaults the caller replaces", async () => {
+    const { driver, ctx } = context(100);
+    const lifted = await liftDependants(ctx, ["code"], "alter");
+    driver.calls.length = 0;
+    await restoreDependants(ctx, lifted, new Set(["code"]));
+    expect(ddlOf(driver.calls).some((s) => s.includes("DF_x"))).toBe(false);
   });
 
   it("leaves an inbound foreign key dropped, with a warning, when its column no longer matches", async () => {

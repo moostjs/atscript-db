@@ -10,16 +10,9 @@
 import { fkColumns, fkKey, isColumnTypeChanged } from "@atscript/db";
 import type { TDbForeignKey } from "@atscript/db";
 
-import {
-  columnDefaultSql,
-  createIndexSql,
-  defaultName,
-  dropIndexSql,
-  foreignKeyDefinition,
-  primaryKeyDefinition,
-} from "../ddl";
+import { createIndexSql, dropIndexSql, foreignKeyDefinition, primaryKeyDefinition } from "../ddl";
 import { qi } from "../dialect";
-import { columnCollation, isTextType } from "../type-mapper";
+import { columnCollation, isTextType, sameCollation } from "../type-mapper";
 import {
   readColumnsByName,
   readDatabaseCollation,
@@ -27,7 +20,7 @@ import {
   readManagedIndexesOver,
 } from "./catalog";
 import type { TColumnDependants, TLiveColumn, TLiveForeignKey } from "./catalog";
-import { addDefaultSql, addSql, dropColumnsSql, dropConstraintSql } from "./column-ddl";
+import { addSql, alterColumnSql, dropColumnsSql, dropConstraintSql } from "./column-ddl";
 import { boundTable, modelField, run } from "./context";
 import type { TMssqlSyncContext } from "./context";
 import { derivedColumnSql } from "./derived";
@@ -38,8 +31,13 @@ export type TLiftScope = "alter" | "rename";
 /** An inbound foreign key a lift dropped, and whether it fits the altered columns again. */
 export interface TLiftedInbound {
   fk: TLiveForeignKey;
-  /** The referencing columns' live type and collation equal the referenced columns' new ones. */
+  /**
+   * The referencing columns' live type equals the referenced columns' new
+   * one, and so does their collation — or they take it ({@link follow}).
+   */
   fits: boolean;
+  /** The `ALTER COLUMN`s giving referencing columns the new collation, run before the re-add. */
+  follow: string[];
 }
 
 /** A live primary key: its name and columns in key order. */
@@ -128,10 +126,13 @@ export async function liftDependants(
 /**
  * Drops the foreign keys of other tables referencing the bound table (the
  * lift's first DDL), having read before whether each fits the table again
- * once its columns have their model type: every referencing column whose
- * referenced column is among `changed` (all of them without it) has the same
- * live type, and for text the same collation (a failing `ADD CONSTRAINT`
- * would end the transaction).
+ * once its columns have their model type and collation (a failing
+ * `ADD CONSTRAINT` would end the transaction): every referencing column
+ * whose referenced column is among `changed` (all of them without it) has
+ * the same live type and, for text, the same collation. A referencing
+ * column that differs in its collation alone takes the new one when
+ * nothing else holds it — no index, computed column or other foreign key —
+ * as SQL Server wants both ends equal (1757).
  */
 export async function liftInbound(
   ctx: TMssqlSyncContext,
@@ -139,8 +140,9 @@ export async function liftInbound(
   changed?: readonly string[],
 ): Promise<TLiftedInbound[]> {
   const table = boundTable(ctx);
+  const own = inbound.length > 0 ? await readColumnsByName(ctx.exec(), table.quoted) : undefined;
   let dbCollation: string | undefined;
-  /** The type and collation a column has after the change (the model's). */
+  /** The type and collation a column has after the change (the model's; an undeclared collation stays). */
   const target = async (
     column: string,
   ): Promise<{ type: string; collation?: string } | undefined> => {
@@ -148,8 +150,11 @@ export async function liftInbound(
     if (!field) return undefined;
     const type = table.typeMapper(field);
     if (!isTextType(type)) return { type };
-    dbCollation ??= await readDatabaseCollation(ctx.exec());
-    return { type, collation: columnCollation(field) ?? dbCollation };
+    const collation =
+      columnCollation(field) ??
+      own?.get(column)?.collation ??
+      (dbCollation ??= await readDatabaseCollation(ctx.exec()));
+    return { type, collation };
   };
   const childColumns = new Map<string, Map<string, TLiveColumn>>();
   const lifted: TLiftedInbound[] = [];
@@ -158,25 +163,44 @@ export async function liftInbound(
     let live = childColumns.get(child);
     if (!live) childColumns.set(child, (live = await readColumnsByName(ctx.exec(), child)));
     let fits = true;
+    const follow: string[] = [];
     for (const [i, refCol] of fk.refColumns.entries()) {
       if (changed && !changed.includes(refCol)) continue;
       const want = await target(refCol);
       const have = live.get(fk.columns[i]!);
-      if (
-        !want ||
-        !have ||
-        isColumnTypeChanged(have.type, want.type) ||
-        (want.collation !== undefined && have.collation !== want.collation)
-      ) {
+      if (!want || !have || isColumnTypeChanged(have.type, want.type)) {
         fits = false;
+      } else if (want.collation !== undefined && !sameCollation(want.collation, have.collation)) {
+        if (await heldOnlyBy(ctx, child, have.name, fk)) {
+          const collate = ` COLLATE ${want.collation}`;
+          follow.push(alterColumnSql(child, have.name, have.type, collate, have.nullable));
+        } else {
+          fits = false;
+        }
       }
     }
-    lifted.push({ fk, fits });
+    lifted.push({ fk, fits, follow });
   }
   for (const { fk } of lifted) {
     await run(ctx, dropConstraintSql(ctx.qualify(fk.table, fk.schema), fk.name));
   }
   return lifted;
+}
+
+/** Whether `fk` is the only dependant of `column` of `quoted` an `ALTER COLUMN` would stop at (a default is none). */
+async function heldOnlyBy(
+  ctx: TMssqlSyncContext,
+  quoted: string,
+  column: string,
+  fk: TLiveForeignKey,
+): Promise<boolean> {
+  const deps = await readDependants(ctx.exec(), quoted, [column]);
+  return (
+    deps.indexes.length === 0 &&
+    deps.computed.length === 0 &&
+    deps.inboundForeignKeys.length === 0 &&
+    deps.ownForeignKeys.every((f) => f.name === fk.name)
+  );
 }
 
 /** A referential action as `sys.foreign_keys` describes it (`NO_ACTION`) in DDL (`NO ACTION`). */
@@ -188,7 +212,8 @@ const onKey = (fk: TLiveForeignKey, pk: TLivePrimaryKey | undefined): boolean =>
 
 /**
  * Re-adds the foreign keys {@link liftInbound} dropped, as they were, when
- * they fit; the others are left dropped with a warning (the referencing
+ * they fit — their referencing columns given the new collation first where
+ * they follow; the others are left dropped with a warning (the referencing
  * table's own sync re-adds them once its column follows). One over `keptPk`
  * (which stays dropped) stays dropped too.
  */
@@ -198,7 +223,7 @@ export async function restoreInbound(
   keptPk?: TLivePrimaryKey,
 ): Promise<void> {
   const table = boundTable(ctx);
-  for (const { fk, fits } of inbound) {
+  for (const { fk, fits, follow } of inbound) {
     if (onKey(fk, keptPk)) continue;
     const sql = addSql(
       ctx.qualify(fk.table, fk.schema),
@@ -207,6 +232,7 @@ export async function restoreInbound(
         `ON DELETE ${action(fk.onDelete)} ON UPDATE ${action(fk.onUpdate)}`,
     );
     if (fits) {
+      for (const ddl of follow) await run(ctx, ddl);
       await run(ctx, sql);
     } else {
       ctx.logger.warn(
@@ -219,29 +245,27 @@ export async function restoreInbound(
 /**
  * Re-creates what {@link liftDependants} dropped — from the model where the
  * model has it, else from the live definition — in this order: the defaults
- * (the model's for every lifted column), the primary key (unless kept
- * dropped), the computed columns, the managed indexes the model still
- * declares, the own foreign keys the model still declares, and the inbound
- * foreign keys that fit (the others are left dropped with a warning: the
- * referencing table's own sync re-adds them once its column follows).
- * After a `rename` lift: the model's derived columns and their indexes only
- * (a computed column the model does not have read the old name).
+ * as they were (not those of `replacedDefaults`: the caller sets the
+ * model's), the primary key (unless kept dropped), the computed columns,
+ * the managed indexes the model still declares, the own foreign keys the
+ * model still declares, and the inbound foreign keys that fit (the others
+ * are left dropped with a warning: the referencing table's own sync re-adds
+ * them once its column follows). After a `rename` lift: the model's derived
+ * columns and their indexes only (a computed column the model does not have
+ * read the old name).
  */
-export async function restoreDependants(ctx: TMssqlSyncContext, lifted: TLifted): Promise<void> {
+export async function restoreDependants(
+  ctx: TMssqlSyncContext,
+  lifted: TLifted,
+  replacedDefaults?: ReadonlySet<string>,
+): Promise<void> {
   const table = boundTable(ctx);
   const q = table.quoted;
   const alter = lifted.scope === "alter";
 
   // 1. defaults
-  for (const column of alter ? lifted.columns : []) {
-    const field = modelField(table, column);
-    const value = field && !field.derived ? columnDefaultSql(field) : undefined;
-    if (value !== undefined) {
-      await run(ctx, addDefaultSql(q, defaultName(table.name, column), column, value));
-    }
-  }
   for (const df of lifted.defaults) {
-    if (modelField(table, df.col)) continue;
+    if (replacedDefaults?.has(df.col)) continue;
     await run(ctx, addSql(q, `CONSTRAINT ${qi(df.name)} DEFAULT ${df.def} FOR ${qi(df.col)}`));
   }
 

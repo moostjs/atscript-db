@@ -47,10 +47,11 @@ function reseedSql(old: string, tmp: string): string {
  * Recreates the bound table losslessly:
  * 1. drops the foreign keys of other tables referencing it;
  * 2. creates the model's table under a temporary name (its self-references
- *    left out: `syncForeignKeys` adds them after);
+ *    left out: `syncForeignKeys` adds them after; a column whose field
+ *    declares no collation keeps the old column's);
  * 3. copies the columns both have (not computed: a derived column is
  *    computed again), converted where the type changed, a required column's
- *    NULL replaced by its default or its type's zero; `IDENTITY_INSERT` when
+ *    NULL replaced by its default or its type's empty value; `IDENTITY_INSERT` when
  *    the identity is among them;
  * 4. moves the new identity past the old one's last value (an id of a
  *    deleted row is never given again);
@@ -81,6 +82,7 @@ export async function recreateTable(ctx: TMssqlSyncContext): Promise<void> {
         typeMapper: (f) => table.typeMapper(f),
         identity: table.identity,
         deferForeignKeysTo: new Set([table.name]),
+        liveCollation: (column) => live.get(column)?.collation,
       }),
     );
 
