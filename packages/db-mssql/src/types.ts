@@ -12,7 +12,10 @@ export interface TMssqlRunResult {
    * their counts before the statement that fired them, so they never count.
    */
   affectedRows: number;
-  /** The first result set (the rows of an `OUTPUT` clause, or of its table variable), `[]` when none. */
+  /**
+   * The last result set (the keys an insert read back from its table
+   * variable), `[]` when none: a trigger's own result sets come before it.
+   */
   rows: Record<string, unknown>[];
 }
 

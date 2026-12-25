@@ -29,9 +29,9 @@ interface TMssqlModule extends TMssqlTypes {
 
 /** A node-mssql `Request`. */
 interface TMssqlRequest extends TMssqlParamTarget {
-  /** Rows as value arrays, the columns in order on `recordset.columns`. */
+  /** Rows as value arrays, the columns in order on each recordset's `columns`. */
   arrayRowMode?: boolean;
-  query(sql: string): Promise<{ recordset?: TMssqlRecordset; rowsAffected?: number[] }>;
+  query(sql: string): Promise<{ recordsets?: TMssqlRecordset[]; rowsAffected?: number[] }>;
 }
 
 /** A node-mssql `Transaction`. */
@@ -61,10 +61,11 @@ async function loadMssql(): Promise<TMssqlModule> {
  * Runs `sql` on `request` through `sp_executesql` (node-mssql's `query()`,
  * never a raw batch: a `SET` in a batch would stay on the pooled session).
  * With `params` its `?` placeholders are numbered and bound with their
- * types; without, it runs as written (DDL). The rows are read in array
- * row mode and made objects by {@link rowObjects}. `affectedRows` is the
- * last row count: a trigger's statements (nested ones too) report theirs
- * before the statement that fired them, unless it says `SET NOCOUNT ON`.
+ * types; without, it runs as written (DDL). The rows are the last result
+ * set's, read in array row mode and made objects by {@link rowObjects};
+ * `affectedRows` is the last row count: a trigger's statements (nested ones
+ * too) report theirs before the statement that fired them, its SELECT's
+ * rows too, and its counts unless it says `SET NOCOUNT ON`.
  */
 async function execute(
   request: TMssqlRequest,
@@ -85,7 +86,8 @@ async function execute(
     throw toDriverError(error);
   }
   const affectedRows = result.rowsAffected?.at(-1) ?? 0;
-  return { affectedRows, rows: result.recordset ? rowObjects(result.recordset) : [] };
+  const recordset = result.recordsets?.at(-1);
+  return { affectedRows, rows: recordset ? rowObjects(recordset) : [] };
 }
 
 // ── session facts ───────────────────────────────────────────────────────────

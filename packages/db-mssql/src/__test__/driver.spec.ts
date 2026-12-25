@@ -17,15 +17,18 @@ interface TSent {
   arrayRowMode: boolean;
 }
 
-type TResult = { recordset?: Record<string, unknown>[] | unknown[][]; rowsAffected?: number[] };
+type TRecordset = Record<string, unknown>[] | unknown[][];
+
+/** An answer: its result set, or its result sets in order (a trigger's before the statement's). */
+type TResult = { recordset?: TRecordset; recordsets?: TRecordset[]; rowsAffected?: number[] };
 
 /**
  * `recordset` as node-mssql answers a request in array row mode (the
  * driver's): an answer of value arrays as it is; one of row objects as value
  * arrays, with untyped `columns`.
  */
-function inArrayRowMode(recordset: TResult["recordset"]): TResult["recordset"] {
-  if (!recordset || recordset.every((row) => Array.isArray(row))) return recordset;
+function inArrayRowMode(recordset: TRecordset): TRecordset {
+  if (recordset.every((row) => Array.isArray(row))) return recordset;
   const rows = recordset as Record<string, unknown>[];
   const names = [...new Set(rows.flatMap((row) => Object.keys(row)))];
   return Object.defineProperty(
@@ -91,15 +94,15 @@ function poolDouble(
       arrayRowMode: false,
       async query(sql: string): Promise<TResult> {
         pool.sent.push({ via, sql, inputs, arrayRowMode: this.arrayRowMode });
-        if (sql.includes("SESSIONPROPERTY")) {
-          return {
-            recordset: inArrayRowMode([{ ...SESSION_ROW, ...opts.session }]),
-            rowsAffected: [1],
-          };
-        }
-        const answer = opts.respond?.(sql, via) ?? { recordset: [], rowsAffected: [] };
+        const answer = sql.includes("SESSIONPROPERTY")
+          ? { recordset: [{ ...SESSION_ROW, ...opts.session }], rowsAffected: [1] }
+          : (opts.respond?.(sql, via) ?? { recordset: [], rowsAffected: [] });
         if (answer instanceof Error) throw answer;
-        return { ...answer, recordset: inArrayRowMode(answer.recordset) };
+        // as node-mssql answers: every result set, the first as `recordset`
+        const sets = (answer.recordsets ?? (answer.recordset ? [answer.recordset] : [])).map(
+          inArrayRowMode,
+        );
+        return { recordsets: sets, recordset: sets[0], rowsAffected: answer.rowsAffected };
       },
     };
   };
@@ -266,7 +269,7 @@ describe("MssqlDriver: statements", () => {
     ]);
   });
 
-  it("run returns the first result set, BIGINT values normalised, and the last row count", async () => {
+  it("run returns its result set, BIGINT values normalised, and the last row count", async () => {
     const recordset = Object.defineProperty([["7"], ["9007199254740993"]], "columns", {
       value: [{ name: "id", type: { declaration: "bigint" } }],
     });
@@ -276,6 +279,17 @@ describe("MssqlDriver: statements", () => {
       affectedRows: 2,
       rows: [{ id: 7 }, { id: "9007199254740993" }],
     });
+  });
+
+  it("run returns the last result set: a trigger's SELECT comes before its statement's", async () => {
+    const pool = poolDouble({
+      respond: () => ({ recordsets: [[{ msg: "hello" }], [{ id: 7 }]], rowsAffected: [1, 1, 1] }),
+    });
+    const driver = new MssqlDriver(pool);
+    expect(await driver.run("DECLARE @keys …", [])).toEqual({ affectedRows: 1, rows: [{ id: 7 }] });
+    const tx = await driver.begin();
+    expect(await tx.all("DECLARE @keys …", [])).toEqual([{ id: 7 }]);
+    await tx.commit();
   });
 
   // a trigger without SET NOCOUNT ON (nested ones too) reports its counts before its statement's

@@ -11,7 +11,8 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 // keys it generated back (an OUTPUT without INTO is refused on a table with
 // an enabled trigger, 334), and a write counts its own rows only: without
 // SET NOCOUNT ON, the statements of a trigger (and of the trigger it fires
-// in turn) report their counts too.
+// in turn) report their counts too; a trigger's SELECT returns its rows
+// before the statement's own.
 
 const DB = "atscript_sk_trigger_writes";
 
@@ -143,5 +144,26 @@ describe.skipIf(!reachable)("[mssql live] an identity table under triggers", () 
       });
       expect(await row(id)).toEqual([2, 1]);
     });
+  });
+
+  it("a trigger that returns rows: an insert reads its own keys, once, and a write counts its own rows", async () => {
+    await driver.exec(
+      `CREATE OR ALTER TRIGGER tw_count ON tw_items AFTER INSERT, UPDATE AS SELECT N'hello' AS msg`,
+    );
+    await t.deleteMany({});
+    const one = await t.insertOne({ qty: 1 });
+    expect(await row(one.insertedId)).toEqual([1, 0]);
+    // the ordered insert of generated keys
+    const many = await t.insertMany([{ qty: 2 }, { qty: 3 }]);
+    for (const [i, id] of many.insertedIds.entries()) expect(await row(id)).toEqual([2 + i, 0]);
+    // an explicit id (IDENTITY_INSERT), then a generated one
+    const mixed = await t.insertMany([{ id: 2000, qty: 4 }, { qty: 5 }]);
+    expect(mixed.insertedIds[0]).toBe(2000);
+    expect(await row(mixed.insertedIds[1])).toEqual([5, 0]);
+    expect(await t.updateOne({ id: one.insertedId, qty: 9 })).toMatchObject({
+      matchedCount: 1,
+      modifiedCount: 1,
+    });
+    expect(await t.count()).toBe(5);
   });
 });
