@@ -28,8 +28,8 @@
  */
 import { MANAGED_INDEX } from "../ddl";
 import { mssqlStringLiteral, qi } from "../dialect";
-import { FULLTEXT_CATALOG, LIVE_FULLTEXT_SQL, liveFullText } from "../fulltext/plan";
-import type { TLiveFullTextRow } from "../fulltext/plan";
+import { FULLTEXT_CATALOG } from "../fulltext/plan";
+import { readLiveFullText } from "../fulltext/sync";
 import { boundTable, run } from "./context";
 import type { TMssqlSyncContext } from "./context";
 
@@ -136,20 +136,19 @@ const TRIGGER_HEAD = new RegExp(
 export async function readOwnObjects(ctx: TMssqlSyncContext): Promise<TOwnObject[]> {
   const table = boundTable(ctx);
   const q = table.quoted;
-  const exec = ctx.exec();
   const cannot = (what: string, why: string) =>
     new Error(
       `${what} of "${table.name}" is not in the model, and ${why}, so a rebuilt table would not have it. Drop it, sync, and create it again.`,
     );
 
-  const policies = await exec.all<{ schema: string; name: string }>(POLICIES_SQL, [q]);
+  const policies = await ctx.exec().all<{ schema: string; name: string }>(POLICIES_SQL, [q]);
   if (policies.length > 0) {
     const names = policies.map((p) => `"${p.schema}.${p.name}"`).join(", ");
     throw new Error(
       `"${table.name}" is under the security policy ${names} (row-level security), which a new table would not be. Change the columns by hand, or take the table out of the policy, sync, and add it back.`,
     );
   }
-  const fullText = liveFullText(await exec.all<TLiveFullTextRow>(LIVE_FULLTEXT_SQL, [q]));
+  const fullText = await readLiveFullText(ctx, q);
   if (fullText && fullText.catalog !== FULLTEXT_CATALOG) {
     throw cannot(
       `The full-text index (catalog "${fullText.catalog}")`,
@@ -159,21 +158,21 @@ export async function readOwnObjects(ctx: TMssqlSyncContext): Promise<TOwnObject
 
   const own: TOwnObject[] = [];
   const indexes = new Map<string, TIndexRow[]>();
-  for (const row of await exec.all<TIndexRow>(INDEXES_SQL, [q])) {
+  for (const row of await ctx.exec().all<TIndexRow>(INDEXES_SQL, [q])) {
     const rows = indexes.get(row.name);
     if (rows) rows.push(row);
     else indexes.set(row.name, [row]);
   }
-  for (const [name, rows] of indexes) {
+  for (const rows of indexes.values()) {
     const index = rows[0]!;
     // 1: clustered, 2: nonclustered (rowstore)
     if (index.type !== 1 && index.type !== 2) {
-      throw cannot(`The ${index.typeDesc} index "${name}"`, "a rebuild can't make one again");
+      throw cannot(`The ${index.typeDesc} index "${index.name}"`, "a rebuild can't make one again");
     }
-    own.push(indexObject(q, name, rows));
+    own.push(indexObject(q, rows));
   }
 
-  for (const check of await exec.all<TCheckRow>(CHECKS_SQL, [q])) {
+  for (const check of await ctx.exec().all<TCheckRow>(CHECKS_SQL, [q])) {
     const name = qi(check.name);
     const sql = [
       `ALTER TABLE ${q} WITH ${check.untrusted ? "NOCHECK" : "CHECK"} ADD CONSTRAINT ${name} ` +
@@ -183,7 +182,7 @@ export async function readOwnObjects(ctx: TMssqlSyncContext): Promise<TOwnObject
     own.push({ kind: "CHECK constraint", name: check.name, sql });
   }
 
-  for (const trigger of await exec.all<TTriggerRow>(TRIGGERS_SQL, [q])) {
+  for (const trigger of await ctx.exec().all<TTriggerRow>(TRIGGERS_SQL, [q])) {
     if (trigger.definition == null) {
       throw cannot(
         `The trigger "${trigger.name}"`,
@@ -196,8 +195,9 @@ export async function readOwnObjects(ctx: TMssqlSyncContext): Promise<TOwnObject
 }
 
 /** The index (or unique constraint) of `rows` ({@link INDEXES_SQL}'s) as it was: key order, included columns, filter, IGNORE_DUP_KEY, disabled. */
-function indexObject(q: string, name: string, rows: readonly TIndexRow[]): TOwnObject {
+function indexObject(q: string, rows: readonly TIndexRow[]): TOwnObject {
   const index = rows[0]!;
+  const name = qi(index.name);
   const keys = rows
     .filter((r) => r.col !== null && !r.included)
     .map((r) => `${qi(r.col!)}${r.desc ? " DESC" : ""}`)
@@ -205,16 +205,16 @@ function indexObject(q: string, name: string, rows: readonly TIndexRow[]): TOwnO
   const included = rows.filter((r) => r.col !== null && r.included).map((r) => qi(r.col!));
   const clustered = index.type === 1 ? "CLUSTERED " : "";
   const options = index.ignoreDupKey ? " WITH (IGNORE_DUP_KEY = ON)" : "";
-  const sql = index.constraint
-    ? [`ALTER TABLE ${q} ADD CONSTRAINT ${qi(name)} UNIQUE ${clustered}(${keys})${options}`]
-    : [
-        `CREATE ${index.unique ? "UNIQUE " : ""}${clustered}INDEX ${qi(name)} ON ${q} (${keys})` +
-          (included.length > 0 ? ` INCLUDE (${included.join(", ")})` : "") +
-          (index.filter ? ` WHERE ${index.filter}` : "") +
-          options,
-      ];
-  if (index.disabled) sql.push(`ALTER INDEX ${qi(name)} ON ${q} DISABLE`);
-  return { kind: index.constraint ? "unique constraint" : "index", name, sql };
+  const sql = [
+    index.constraint
+      ? `ALTER TABLE ${q} ADD CONSTRAINT ${name} UNIQUE ${clustered}(${keys})${options}`
+      : `CREATE ${index.unique ? "UNIQUE " : ""}${clustered}INDEX ${name} ON ${q} (${keys})` +
+        (included.length > 0 ? ` INCLUDE (${included.join(", ")})` : "") +
+        (index.filter ? ` WHERE ${index.filter}` : "") +
+        options,
+  ];
+  if (index.disabled) sql.push(`ALTER INDEX ${name} ON ${q} DISABLE`);
+  return { kind: index.constraint ? "unique constraint" : "index", name: index.name, sql };
 }
 
 /**

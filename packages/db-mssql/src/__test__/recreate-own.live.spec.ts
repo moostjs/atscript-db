@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vite-plus/test";
 import type { DbSpace } from "@atscript/db";
 import { SchemaSync } from "@atscript/db/sync";
 
+import { mssqlStringLiteral } from "../dialect";
 import type { MssqlDriver } from "../driver/mssql-driver";
 import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
 import { expectInSync, prepareFixtures } from "./test-utils";
@@ -84,7 +85,7 @@ const leftovers = async () =>
 
 /** `sql` run as a batch created with QUOTED_IDENTIFIER OFF. */
 const quotedOff = (sql: string) =>
-  `EXEC sp_executesql N'SET QUOTED_IDENTIFIER OFF; EXEC sp_executesql @text', N'@text NVARCHAR(MAX)', @text = N'${sql.replace(/'/g, "''")}'`;
+  `EXEC sp_executesql N'SET QUOTED_IDENTIFIER OFF; EXEC sp_executesql @text', N'@text NVARCHAR(MAX)', @text = ${mssqlStringLiteral(sql)}`;
 
 const OWN_TRIGGERS = [
   { name: "ro_keep", disabled: true, quotedIdentifier: true, first: false },
@@ -127,6 +128,10 @@ const OWN_INDEXES = [
     included: null,
   },
 ];
+
+/** The table's triggers, CHECKs and indexes as read back, and as they were made by hand. */
+const ownObjects = async () => [await triggers(), await checks(), await indexes()];
+const OWN = [OWN_TRIGGERS, OWN_CHECKS, OWN_INDEXES];
 
 describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand", () => {
   beforeAll(async () => {
@@ -173,11 +178,7 @@ describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand
   });
 
   it("makes the triggers, CHECKs and indexes again on the new table, as they were", async () => {
-    expect([await triggers(), await checks(), await indexes()]).toEqual([
-      OWN_TRIGGERS,
-      OWN_CHECKS,
-      OWN_INDEXES,
-    ]);
+    expect(await ownObjects()).toEqual(OWN);
     const before = await objectId();
     const result = await sync("RoItemV2");
     expect([result.status, errors(result), result.entries[0]!.recreated]).toEqual([
@@ -189,11 +190,7 @@ describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand
     expect(await codeType()).toBe("float");
     expect(await rowCount()).toBe(3);
     expect(await leftovers()).toEqual([]);
-    expect([await triggers(), await checks(), await indexes()]).toEqual([
-      OWN_TRIGGERS,
-      OWN_CHECKS,
-      OWN_INDEXES,
-    ]);
+    expect(await ownObjects()).toEqual(OWN);
     // they work
     await expect(
       driver.exec(`INSERT INTO ${T} ("id", "name", "qty") VALUES (9, N'z', 1)`),

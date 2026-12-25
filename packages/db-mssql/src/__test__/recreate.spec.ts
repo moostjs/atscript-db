@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from "vite-plus/test";
 
 import { bindTable, prepareFixtures, serverError } from "./test-utils";
+import type { TMockDriverOptions } from "./test-utils";
 import { catalogAnswer, ddlOf } from "./sync-catalog";
 
 let fx: Record<string, any>;
@@ -18,20 +19,35 @@ const NOW = 1_700_000_000_000;
 const TMP = `rc_projects__tmp_${NOW.toString(36)}`;
 
 /** `RcNode`'s live table, with `own` answering the reads of its own objects (by a substring of their SQL). */
-const nodeTable = (own: Record<string, unknown[]>) =>
-  bindTable(fx.RcNode, {
-    answer: (sql, params) =>
-      Object.entries(own).find(([part]) => sql.includes(part))?.[1] ??
-      catalogAnswer({
-        columns: {
-          '"rc_nodes"': [
-            { name: "id", type: "int", pk: true },
-            { name: "parentId", type: "int", nullable: true },
-            { name: "label", type: "nvarchar", len: -1, nullable: true },
-          ],
-        },
-      })(sql, params),
+const nodeTable = (own: Record<string, unknown[]>, options: TMockDriverOptions = {}) => {
+  const catalog = catalogAnswer({
+    columns: {
+      '"rc_nodes"': [
+        { name: "id", type: "int", pk: true },
+        { name: "parentId", type: "int", nullable: true },
+        { name: "label", type: "nvarchar", len: -1, nullable: true },
+      ],
+    },
   });
+  return bindTable(fx.RcNode, {
+    ...options,
+    answer: (sql, params) =>
+      Object.entries(own).find(([part]) => sql.includes(part))?.[1] ?? catalog(sql, params),
+  });
+};
+
+/** A row of the read of the own indexes: a key column of a plain nonclustered index. */
+const INDEX_ROW = {
+  type: 2,
+  typeDesc: "NONCLUSTERED",
+  unique: 0,
+  constraint: 0,
+  ignoreDupKey: 0,
+  disabled: 0,
+  filter: null,
+  desc: 0,
+  included: 0,
+};
 
 describe("recreateTable", () => {
   it("rebuilds under a temporary name in one transaction and swaps it in", async () => {
@@ -98,51 +114,19 @@ describe("recreateTable", () => {
 
   it("makes the triggers, CHECKs and indexes added by hand again after the swap", async () => {
     vi.spyOn(Date, "now").mockReturnValue(NOW);
-    const index = { type: 2, typeDesc: "NONCLUSTERED", constraint: 0, ignoreDupKey: 0 };
     const { driver, adapter } = nodeTable({
       "i.is_unique_constraint": [
+        { ...INDEX_ROW, name: "ix_label", filter: "([id]>(0))", col: "label", desc: 1 },
+        { ...INDEX_ROW, name: "ix_label", filter: "([id]>(0))", col: "id", included: 1 },
+        { ...INDEX_ROW, name: "uq_label", unique: 1, constraint: 1, col: "parentId" },
         {
-          ...index,
-          name: "ix_label",
-          unique: 0,
-          disabled: 0,
-          filter: "([id]>(0))",
-          col: "label",
-          desc: 1,
-          included: 0,
-        },
-        {
-          ...index,
-          name: "ix_label",
-          unique: 0,
-          disabled: 0,
-          filter: "([id]>(0))",
-          col: "id",
-          desc: 0,
-          included: 1,
-        },
-        {
-          ...index,
-          name: "uq_label",
-          unique: 1,
-          constraint: 1,
-          disabled: 0,
-          filter: null,
-          col: "parentId",
-          desc: 0,
-          included: 0,
-        },
-        {
-          ...index,
+          ...INDEX_ROW,
           name: "ix_off",
           type: 1,
           unique: 1,
           disabled: 1,
           ignoreDupKey: 1,
-          filter: null,
           col: "id",
-          desc: 0,
-          included: 0,
         },
       ],
       "sys.check_constraints": [
@@ -207,25 +191,23 @@ describe("recreateTable", () => {
 
   it("names the object that does not fit the new table, and rolls the rebuild back", async () => {
     vi.spyOn(Date, "now").mockReturnValue(NOW);
-    const { driver, adapter } = bindTable(fx.RcNode, {
-      answer: (sql, params) =>
-        sql.includes("sys.check_constraints")
-          ? [
-              {
-                name: "ck_gone",
-                definition: "([gone]>(0))",
-                disabled: 0,
-                untrusted: 0,
-                notForReplication: 0,
-              },
-            ]
-          : catalogAnswer({ columns: { '"rc_nodes"': [{ name: "id", type: "int", pk: true }] } })(
-              sql,
-              params,
-            ),
-      execError: (sql) =>
-        sql.includes("ck_gone") ? serverError(207, "Invalid column name 'gone'.") : undefined,
-    });
+    const { driver, adapter } = nodeTable(
+      {
+        "sys.check_constraints": [
+          {
+            name: "ck_gone",
+            definition: "([gone]>(0))",
+            disabled: 0,
+            untrusted: 0,
+            notForReplication: 0,
+          },
+        ],
+      },
+      {
+        execError: (sql) =>
+          sql.includes("ck_gone") ? serverError(207, "Invalid column name 'gone'.") : undefined,
+      },
+    );
     await expect(adapter.recreateTable()).rejects.toThrow(
       `The CHECK constraint "ck_gone" of "rc_nodes" is not in the model and does not fit the new table: Invalid column name 'gone'. Drop it, then sync again.`,
     );
@@ -260,19 +242,7 @@ describe("recreateTable", () => {
       "an XML index",
       {
         "i.is_unique_constraint": [
-          {
-            name: "ix_xml",
-            type: 3,
-            typeDesc: "XML",
-            unique: 0,
-            constraint: 0,
-            ignoreDupKey: 0,
-            disabled: 0,
-            filter: null,
-            col: "label",
-            desc: 0,
-            included: 0,
-          },
+          { ...INDEX_ROW, name: "ix_xml", type: 3, typeDesc: "XML", col: "label" },
         ],
       },
       `The XML index "ix_xml" of "rc_nodes" is not in the model, and a rebuild can't make one again, so a rebuilt table would not have it. Drop it, sync, and create it again.`,
