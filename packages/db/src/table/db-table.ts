@@ -2374,11 +2374,12 @@ export class AtscriptDbTable<
    * Replaces the own fields of every row matching `filter` with `data`. The
    * payload is validated in `replace` mode — every required
    * field must be present — except the primary key, which the filter
-   * replaces as a row picker.
+   * replaces as a row picker. The types do not know which field is the key,
+   * so they ask for none.
    */
   public async replaceMany(
     filter: MutationFilter<FlatType, NavType>,
-    data: DbRow<DataType, NavType, VersionKeyOf<T>>,
+    data: DbInsert<DataType, NavType>,
   ): Promise<TDbUpdateResult> {
     this._ensureBuilt();
     this._assertInsertOnly("update");

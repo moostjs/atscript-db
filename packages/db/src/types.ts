@@ -1679,9 +1679,21 @@ type TDbWritePayload<D, Closed> = TDbOpenData<D> extends true ? object : Closed;
  */
 export type TDbArrayOps<E> = TArrayPatch<E[]>;
 
-/** A column value in a patch: the value, a numeric operator on number columns, array operators on arrays. */
+/**
+ * A part of a nested object in a patch, for `@db.patch.strategy 'merge'`. The types do not carry
+ * the strategy: elsewhere the validator refuses an object without its required fields.
+ */
+type TDbPatchPart<V> = V extends string | number | boolean | bigint | Date | readonly unknown[]
+  ? never
+  : { [K in keyof V]?: TDbPatchValue<V[K]> };
+
+/**
+ * A column value in a patch: the value, a numeric operator on number columns, array operators on
+ * arrays, a part of a nested object.
+ */
 type TDbPatchValue<V> =
   | TDbWriteValue<V>
+  | TDbPatchPart<NonNullable<V>>
   | (NonNullable<V> extends number ? TDbFieldOp : never)
   | (NonNullable<V> extends ReadonlyArray<infer E> ? TDbArrayOps<E> : never);
 
