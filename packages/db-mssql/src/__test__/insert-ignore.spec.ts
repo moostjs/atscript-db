@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll } from "vite-plus/test";
-import { isRetryableDbError } from "@atscript/db";
+import { DbError, isRetryableDbError } from "@atscript/db";
 
 import { buildWhere } from "../filter-builder";
-import { collisions, lockFilters, pkOrder, storedKeyFilters } from "../insert-ignore";
+import { collisions, ignoreGroup, lockFilters, pkOrder, storedKeyFilters } from "../insert-ignore";
+import type { TIgnoreRunner } from "../insert-ignore";
 import { MSSQL_MAX_PARAMS } from "../driver/params";
 import { bindTable, caught, prepareFixtures, serverError } from "./test-utils";
 import type { CapturedCall } from "./test-utils";
@@ -121,14 +122,14 @@ describe("MssqlAdapter insertManyIgnore, standalone", () => {
     expect(kinds(statements())).toEqual(["INSERT", "SELECT", "INSERT"]);
   });
 
-  it("the stored-key SELECT names every unique column: one UNION ALL branch per key set, IN lists", async () => {
+  it("the stored-key SELECT names every unique column: one UNION ALL branch per key set, IN lists, READCOMMITTED", async () => {
     const { table, selects } = setup([{ id: 99, sku: "b" }]);
     const result = await table.insertMany([item(1, "a"), item(2, "b"), item(3, "c")], ignore);
     expect(result).toMatchObject({ insertedIds: [1, 3], conflicts: [1] });
     expect(selects()).toHaveLength(1);
     expect(selects()[0]!.sql).toBe(
-      `SELECT "id", "sku", "pairA", "pairB" FROM "ig_items" WHERE "id" IN (?, ?, ?) UNION ALL ` +
-        `SELECT "id", "sku", "pairA", "pairB" FROM "ig_items" WHERE "sku" IN (?, ?, ?)`,
+      `SELECT "id", "sku", "pairA", "pairB" FROM "ig_items" WITH (READCOMMITTED) WHERE "id" IN (?, ?, ?) UNION ALL ` +
+        `SELECT "id", "sku", "pairA", "pairB" FROM "ig_items" WITH (READCOMMITTED) WHERE "sku" IN (?, ?, ?)`,
     );
     expect(selects()[0]!.params).toEqual([1, 2, 3, "a", "b", "c"]);
   });
@@ -169,8 +170,8 @@ describe("MssqlAdapter insertManyIgnore, standalone", () => {
     expect(statements()).toHaveLength(9 * 3 + 20);
     // a key list past 200 values is one OPENJSON parameter
     expect(selects()[0]!.sql).toBe(
-      `SELECT "id", "sku", "pairA", "pairB" FROM "ig_items" WHERE "id" IN (SELECT value FROM OPENJSON(?)) UNION ALL ` +
-        `SELECT "id", "sku", "pairA", "pairB" FROM "ig_items" WHERE "sku" IN (SELECT value FROM OPENJSON(?))`,
+      `SELECT "id", "sku", "pairA", "pairB" FROM "ig_items" WITH (READCOMMITTED) WHERE "id" IN (SELECT value FROM OPENJSON(?)) UNION ALL ` +
+        `SELECT "id", "sku", "pairA", "pairB" FROM "ig_items" WITH (READCOMMITTED) WHERE "sku" IN (SELECT value FROM OPENJSON(?))`,
     );
     expect(selects().every((c) => (c.params?.length ?? 0) === 2)).toBe(true);
   });
@@ -285,7 +286,7 @@ describe("MssqlAdapter insertManyIgnore inside a caller's transaction", () => {
     expect(inserts().map(ids)).toEqual([[1, 2, 3], [3], [2, 1], [2], [1]]);
   });
 
-  it("lockConflicts: XLOCK on the stored rows found, by their primary key, before the INSERT", async () => {
+  it("lockConflicts: XLOCK on the stored rows found, by their primary key, seeks only, before the INSERT", async () => {
     const { table, statements } = setup([
       { id: 7, sku: "x" },
       { id: 2, sku: "b" },
@@ -302,9 +303,32 @@ describe("MssqlAdapter insertManyIgnore inside a caller's transaction", () => {
     // (2, b) hit the primary key, (9, x) the sku of the row stored as id 7: an
     // XLOCK through the sku index would lock its index entry, not the row
     expect(sent[1]!.sql).toBe(
-      `SELECT "id" FROM "ig_items" WITH (XLOCK, ROWLOCK) WHERE "id" IN (?, ?) ORDER BY "id" ASC`,
+      `SELECT "id" FROM "ig_items" WITH (XLOCK, ROWLOCK, FORCESEEK) WHERE "id" IN (?, ?) ORDER BY "id" ASC`,
     );
-    expect(sent[1]!.params).toEqual([2, 7]);
+    expect(sent[1]!.params).toEqual([7, 2]);
+  });
+
+  it("lockConflicts locks every stored row the SELECT found: one equal to an input row only under the collation too", async () => {
+    // stored (1, 'a'); the server's SELECT finds it for 'A', the exact match does not
+    const { driver, table } = bindTable(fx.IgItem, {
+      run: (sql) => {
+        if (sql.startsWith("INSERT")) throw skuDup("A");
+        return undefined;
+      },
+      answer: (sql) =>
+        sql.startsWith("SELECT") && !sql.includes("XLOCK") ? [{ id: 1, sku: "a" }] : undefined,
+    });
+    const result = await table
+      .getAdapter()
+      .withTransaction(() =>
+        (table as any).insertMany([item(7, "A")], { ...ignore, lockConflicts: true }),
+      );
+    expect(result).toMatchObject({ insertedIds: [], conflicts: [0] });
+    const lock = driver.calls.find((c) => c.sql.includes("XLOCK"));
+    expect(lock?.sql).toBe(
+      `SELECT "id" FROM "ig_items" WITH (XLOCK, ROWLOCK, FORCESEEK) WHERE "id" IN (?) ORDER BY "id" ASC`,
+    );
+    expect(lock?.params).toEqual([1]);
   });
 
   it("lockConflicts with nothing stored takes no lock", async () => {
@@ -512,7 +536,7 @@ describe("insert-ignore helpers", () => {
     expect(tuples).toBe(1000);
   });
 
-  it("collisions: by value for exact columns, the first key set a row hits", () => {
+  it("collisions: by value for exact columns, on any key set", () => {
     const rows = [
       { id: 1, price: "1.5" },
       { id: 2, price: "2" },
@@ -523,48 +547,63 @@ describe("insert-ignore helpers", () => {
       { id: 3, price: "3.25" },
     ];
     const sets = [["id"], ["price"]];
-    expect(collisions(rows, stored, sets, new Set(["price"]))).toEqual(
-      new Map([
-        [0, { set: 1, stored: stored[0] }],
-        [2, { set: 0, stored: stored[1] }],
-      ]),
-    );
-    expect(collisions(rows, stored, sets, new Set())).toEqual(
-      new Map([[2, { set: 0, stored: stored[1] }]]),
-    );
+    expect(collisions(rows, stored, sets, new Set(["price"]))).toEqual(new Set([0, 2]));
+    expect(collisions(rows, stored, sets, new Set())).toEqual(new Set([2]));
   });
 
-  it("lockFilters: the stored rows by primary key, each once; by the key set hit without one", () => {
+  it("lockFilters: every stored row by primary key, each once; by its first key set with a value without one", () => {
+    // what the key SELECT returned: row 3 twice (through two key sets)
     const stored = [
+      { id: 3, a: 3, b: 3, c: 3 },
       { id: 1, a: 1, b: 1, c: 1 },
       { id: 3, a: 3, b: 3, c: 3 },
+      { id: 5, a: 5, b: null, c: 5 },
     ];
-    const hits = new Map([
-      [0, { set: 1, stored: stored[1]! }],
-      [1, { set: 0, stored: stored[0]! }],
-      [2, { set: 0, stored: stored[1]! }],
+    expect(lockFilters(stored, keySets, ["id"])).toEqual([
+      { filter: { id: { $in: [3, 1, 5] } }, columns: ["id"] },
     ]);
-    expect(lockFilters(hits, keySets, ["id"])).toEqual([
-      { filter: { id: { $in: [3, 1] } }, columns: ["id"] },
-    ]);
-    expect(lockFilters(hits, [["a", "b", "c"], ["id"]], [])).toEqual([
-      { filter: { id: { $in: [3] } }, columns: ["id"] },
+    expect(lockFilters(stored, [["a", "b", "c"], ["id"]], [])).toEqual([
       {
         filter: {
           $or: [
-            { a: 1, b: 1, c: 1 },
             { a: 3, b: 3, c: 3 },
+            { a: 1, b: 1, c: 1 },
           ],
         },
         columns: ["a", "b", "c"],
       },
+      { filter: { id: { $in: [5] } }, columns: ["id"] },
     ]);
     // a composite key: no filter binds more than 2,098 values
-    const many = new Map(
-      Array.from({ length: 1000 }, (_, i) => [i, { set: 0, stored: { a: i, b: i, c: i } }]),
-    );
+    const many = Array.from({ length: 1000 }, (_, i) => ({ a: i, b: i, c: i }));
     const filters = lockFilters(many, [["a", "b", "c"]], ["a", "b", "c"]);
     expect(filters.map((f) => buildWhere(f.filter).params.length)).toEqual([699 * 3, 301 * 3]);
+  });
+
+  it("ignoreGroup: a conflict that ended the transaction (XACT_ABORT ON) is thrown, never skipped", async () => {
+    const conflict = new DbError("CONFLICT", [{ path: "sku", message: "duplicate" }]);
+    let ended = false;
+    const runner: TIgnoreRunner = {
+      insert: async () => {
+        ended = true;
+        throw conflict;
+      },
+      findStored: async () => [],
+      lockStored: async () => undefined,
+      ended: () => ended,
+    };
+    const ctx = { runner, keySets: [["id"], ["sku"]], exact: new Set<string>(), pkCols: ["id"] };
+    const group = { rows: [item(7, "A"), item(8, "z")], generated: false };
+    for (const precheck of [false, true]) {
+      ended = false;
+      await expect(ignoreGroup(group, { precheck, lock: false }, ctx)).rejects.toBe(conflict);
+    }
+    // while the transaction lives, the same conflict is skipped
+    runner.ended = () => false;
+    await expect(ignoreGroup(group, { precheck: true, lock: false }, ctx)).resolves.toEqual([
+      null,
+      null,
+    ]);
   });
 
   it("pkOrder: ascending key, input order without a complete key", () => {

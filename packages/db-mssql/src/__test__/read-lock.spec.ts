@@ -36,6 +36,12 @@ describe("readLockHint", () => {
       " WITH (REPEATABLEREAD, ROWLOCK, NOWAIT)",
     );
   });
+
+  it("FORCESEEK only when asked (the adapter's own reads by whole keys)", () => {
+    expect(readLockHint({ mode: "update", wait: "block" }, true)).toBe(
+      " WITH (XLOCK, ROWLOCK, FORCESEEK)",
+    );
+  });
 });
 
 describe("locking reads", () => {

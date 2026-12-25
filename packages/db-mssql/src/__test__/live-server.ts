@@ -99,15 +99,16 @@ export async function recreateMssqlDatabase(database: string, rcsi = true): Prom
 /**
  * A fresh `database` ({@link recreateMssqlDatabase}, `rcsi` as there) and a
  * `DbSpace` of `MssqlAdapter`s over a {@link quiet} driver on it (`pool`:
- * its pool options); closing the space closes the driver.
+ * its pool options); closing the space closes the driver. `url` connects to
+ * the database (never print it).
  */
 export async function openMssqlSpace(
   database: string,
   pool?: TMssqlDriverOptions["pool"],
   rcsi = true,
-): Promise<{ driver: MssqlDriver; space: DbSpace }> {
+): Promise<{ driver: MssqlDriver; space: DbSpace; url: string }> {
   const url = await recreateMssqlDatabase(database, rcsi);
   const driver = new MssqlDriver(url, { logger: quiet, pool });
   const space = new DbSpace(() => new MssqlAdapter(driver), { onClose: () => driver.close() });
-  return { driver, space };
+  return { driver, space, url };
 }

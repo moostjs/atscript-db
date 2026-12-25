@@ -1,11 +1,11 @@
-import { UniquSelect, isConflict, uniqueKeyTuple } from "@atscript/db";
+import { isConflict, uniqueKeyTuple } from "@atscript/db";
 import type { FilterExpr, TDbInsertIgnoreSlot } from "@atscript/db";
-import { buildSelect } from "@atscript/db-sql-tools";
 import type { TSqlFragment } from "@atscript/db-sql-tools";
 
 import { inListParams, mssqlDialect } from "./dialect";
 import { MSSQL_MAX_PARAMS } from "./driver/params";
 import type { TInsertRun } from "./insert";
+import { readLockHint } from "./read-lock";
 
 /**
  * Conflict-ignoring insert (`insertMany(rows, { onConflict: "ignore" })`),
@@ -19,11 +19,16 @@ import type { TInsertRun } from "./insert";
  *   only the missing rows, in primary-key order. A failed duplicate INSERT
  *   keeps an exclusive lock on the stored row until the transaction ends,
  *   so it is avoided whenever the keys are known;
- * - `lock`: the stored rows found are locked by primary key
- *   (`WITH (XLOCK, ROWLOCK)`) before the survivors are inserted.
+ * - `lock`: every stored row the key SELECT found is locked by primary key
+ *   (`WITH (XLOCK, ROWLOCK, FORCESEEK)`) before the survivors are inserted.
+ *
+ * The key SELECT reads `WITH (READCOMMITTED)` at any isolation level, so no
+ * lock it takes outlives it ({@link keyRowsSql}).
  *
  * A failed statement ends only itself (XACT_ABORT OFF), so a skipped row
- * never aborts the transaction. Only uniqueness conflicts are skipped.
+ * never aborts the transaction. Only uniqueness conflicts are skipped; one
+ * that ended the transaction (an application's pool with XACT_ABORT ON) is
+ * thrown.
  */
 
 /** Rows one INSERT statement takes: one identity run of one chunk (`insertRuns`). */
@@ -47,8 +52,13 @@ export interface TIgnoreRunner {
     filters: readonly FilterExpr[],
     columns: readonly string[],
   ): Promise<Record<string, unknown>[]>;
-  /** Locks the stored rows of `filter` for update (`WITH (XLOCK, ROWLOCK)`), ordered by `columns`. */
+  /** Locks the stored rows of `filter` for update, ordered by `columns` ({@link lockRowsSql}). */
   lockStored(filter: FilterExpr, columns: readonly string[]): Promise<void>;
+  /**
+   * Whether the server has ended the transaction the statements run in: with
+   * XACT_ABORT ON a failed INSERT rolls the whole transaction back.
+   */
+  ended(): boolean;
 }
 
 /** The table facts and the runner of {@link ignoreGroup}. */
@@ -114,9 +124,34 @@ export function storedKeyFilters(
 }
 
 /**
- * `SELECT columns[, extra] FROM table WHERE w1 UNION ALL SELECT … WHERE w2`:
- * one branch per key set. OR-ed in one WHERE, two OPENJSON key lists are
- * read again for every row of the table (seconds per chunk on 10,000 rows).
+ * The key SELECT's table hint. In a REPEATABLE READ or SERIALIZABLE
+ * transaction a plain SELECT keeps a share lock on every row it reads (and
+ * SERIALIZABLE its ranges) until the transaction ends: a scanned key SELECT
+ * would lock the whole table, and two transactions that then lock the same
+ * row for update would deadlock. READCOMMITTED releases them with the
+ * statement; under READ_COMMITTED_SNAPSHOT it reads the last committed rows
+ * and takes none.
+ */
+const KEY_ROWS_HINT = " WITH (READCOMMITTED)";
+
+/** `SELECT columns[, extra] FROM table<hint> WHERE where`. */
+function hintedSelect(
+  table: string,
+  hint: string,
+  where: TSqlFragment,
+  columns: readonly string[],
+  extra?: string,
+): string {
+  const list = columns.map((column) => mssqlDialect.quoteIdentifier(column));
+  if (extra) list.push(extra);
+  return `SELECT ${list.join(", ")} FROM ${mssqlDialect.quoteTable(table)}${hint} WHERE ${where.sql}`;
+}
+
+/**
+ * `SELECT columns[, extra] FROM table WITH (READCOMMITTED) WHERE w1 UNION
+ * ALL SELECT … WHERE w2`: one branch per key set. OR-ed in one WHERE, two
+ * OPENJSON key lists are read again for every row of the table (seconds
+ * per chunk on 10,000 rows).
  */
 export function keyRowsSql(
   table: string,
@@ -124,71 +159,88 @@ export function keyRowsSql(
   columns: readonly string[],
   extra: string | undefined,
 ): TSqlFragment {
-  const controls = { $select: new UniquSelect([...columns]) };
-  const parts = wheres.map((where) =>
-    buildSelect(mssqlDialect, table, where, controls, undefined, undefined, extra),
-  );
   return {
-    sql: parts.map((part) => part.sql).join(" UNION ALL "),
-    params: parts.flatMap((part) => part.params),
+    sql: wheres
+      .map((where) => hintedSelect(table, KEY_ROWS_HINT, where, columns, extra))
+      .join(" UNION ALL "),
+    params: wheres.flatMap((where) => where.params),
   };
 }
 
-/** The stored row an input row collides with, and the index of the key set it collides on. */
-export interface TCollision {
-  set: number;
-  stored: Record<string, unknown>;
+/**
+ * `SELECT columns FROM table WITH (XLOCK, ROWLOCK, FORCESEEK) WHERE where
+ * ORDER BY columns`: rule 14's update lock, through index seeks only. A
+ * read keeps its exclusive lock on every row it passes, and the optimizer
+ * may scan for a composite key or for many keys of a small table, which
+ * would lock the whole table. `where` is an equality on a whole primary or
+ * unique key, so there is always an index to seek.
+ */
+export function lockRowsSql(
+  table: string,
+  where: TSqlFragment,
+  columns: readonly string[],
+): TSqlFragment {
+  const hint = readLockHint({ mode: "update", wait: "block" }, true);
+  const order = columns.map((column) => `${mssqlDialect.quoteIdentifier(column)} ASC`);
+  return {
+    sql: `${hintedSelect(table, hint, where, columns)} ORDER BY ${order.join(", ")}`,
+    params: where.params,
+  };
 }
 
 /**
- * The input rows whose key tuple (`uniqueKeyTuple`, `exact` columns by
- * value) is among `stored`, by position: the first key set each hits.
+ * The positions of the input rows whose key tuple (`uniqueKeyTuple`,
+ * `exact` columns by value) is among `stored`'s.
  */
 export function collisions(
   rows: readonly Record<string, unknown>[],
   stored: readonly Record<string, unknown>[],
   keySets: readonly (readonly string[])[],
   exact: { has(column: string): boolean },
-): Map<number, TCollision> {
-  const byTuple = keySets.map((fields) => {
-    const docs = new Map<string, Record<string, unknown>>();
+): Set<number> {
+  const tuples = keySets.map((fields) => {
+    const set = new Set<string>();
     for (const doc of stored) {
       const tuple = uniqueKeyTuple(doc, fields, exact);
-      if (tuple !== undefined) docs.set(tuple, doc);
+      if (tuple !== undefined) set.add(tuple);
     }
-    return docs;
+    return set;
   });
-  const hits = new Map<number, TCollision>();
+  const hits = new Set<number>();
   rows.forEach((row, i) => {
-    for (const [set, fields] of keySets.entries()) {
+    const hit = keySets.some((fields, k) => {
       const tuple = uniqueKeyTuple(row, fields, exact);
-      const doc = tuple === undefined ? undefined : byTuple[set]!.get(tuple);
-      if (doc) {
-        hits.set(i, { set, stored: doc });
-        return;
-      }
-    }
+      return tuple !== undefined && tuples[k]!.has(tuple);
+    });
+    if (hit) hits.add(i);
   });
   return hits;
 }
 
 /**
- * The locks of the stored rows `hits` names: by their primary key, since an
- * XLOCK read through a unique index locks the index entry and not the row
- * (an UPDATE of another column would not wait); on a table without one, by
- * the key set each row hit. Sliced as {@link storedKeyFilters} slices.
+ * The locks of `stored`, the rows the key SELECT found. Each equals an
+ * input row's key under the server's comparison (case and trailing spaces
+ * as the collation says), so each is a row the batch collides with, an
+ * exact match or not. By primary key, since an XLOCK read through a unique
+ * index locks the index entry and not the row (an UPDATE of another column
+ * would not wait); on a table without one, by the first key set the row
+ * has a value of. Each row once, sliced as {@link storedKeyFilters} slices.
  */
 export function lockFilters(
-  hits: ReadonlyMap<number, TCollision>,
+  stored: readonly Record<string, unknown>[],
   keySets: readonly (readonly string[])[],
   pkCols: readonly string[],
 ): Array<{ filter: FilterExpr; columns: readonly string[] }> {
   const bySet = new Map<readonly string[], Map<string, Record<string, unknown>>>();
-  for (const { set, stored } of hits.values()) {
-    const columns = pkCols.length > 0 ? pkCols : keySets[set]!;
+  for (const doc of stored) {
+    const columns =
+      pkCols.length > 0
+        ? pkCols
+        : keySets.find((fields) => uniqueKeyTuple(doc, fields) !== undefined);
+    if (!columns) continue;
     let docs = bySet.get(columns);
     if (!docs) bySet.set(columns, (docs = new Map()));
-    docs.set(uniqueKeyTuple(stored, columns)!, stored);
+    docs.set(uniqueKeyTuple(doc, columns)!, doc);
   }
   return [...bySet].flatMap(([columns, docs]) =>
     storedKeyFilters([...docs.values()], [columns]).map(([filter]) => ({
@@ -220,9 +272,11 @@ export function pkOrder(
 }
 
 /**
- * The group's INSERT; `undefined` on a uniqueness conflict. A conflict on
- * the primary key of rows that generate their identity is rethrown: an
- * IDENTITY collides only after a reseed, and skipping the row would lose it.
+ * The group's INSERT; `undefined` on a uniqueness conflict. Rethrown are a
+ * conflict that ended the transaction (XACT_ABORT ON: every later
+ * statement would fail with it too, nothing of the call is written) and a
+ * conflict on the primary key of rows that generate their identity (an
+ * IDENTITY collides only after a reseed, and skipping the row would lose it).
  */
 async function tryInsert(
   runner: TIgnoreRunner,
@@ -231,7 +285,7 @@ async function tryInsert(
   try {
     return await runner.insert(group);
   } catch (error) {
-    if (!isConflict(error)) throw error;
+    if (!isConflict(error) || runner.ended()) throw error;
     if (group.generated && error.hint?.primaryKey === true) throw error;
     return undefined;
   }
@@ -273,7 +327,7 @@ export async function ignoreGroup(
   }
   const skipped = collisions(group.rows, stored, keySets, exact);
   if (mode.lock) {
-    for (const lock of lockFilters(skipped, keySets, pkCols)) {
+    for (const lock of lockFilters(stored, keySets, pkCols)) {
       await runner.lockStored(lock.filter, lock.columns);
     }
   }

@@ -5,7 +5,6 @@ import {
   ALL_VIEW_CAPABILITIES,
   BaseDbAdapter,
   NoopLogger,
-  UniquSelect,
   describeFulltext,
   defaultFulltextIndex,
   fkColumns,
@@ -117,7 +116,7 @@ import {
   without,
 } from "./insert";
 import type { TMssqlInsertStatement, TMssqlInsertTarget } from "./insert";
-import { ignoreGroup, keyRowsSql } from "./insert-ignore";
+import { ignoreGroup, keyRowsSql, lockRowsSql } from "./insert-ignore";
 import type { TIgnoreContext } from "./insert-ignore";
 import { geoPointFormatter } from "./point-value";
 import { assertReadLock } from "./read-lock";
@@ -973,15 +972,15 @@ export class MssqlAdapter extends BaseDbAdapter {
           return restoreDecimals(await this._mapped(() => this._exec().all(sql, params)), reads);
         },
         lockStored: async (filter, columns) => {
-          await this.findMany({
-            filter,
-            controls: {
-              $select: new UniquSelect([...columns]),
-              $sort: Object.fromEntries(columns.map((c) => [c, 1 as const])),
-            },
-            lock: { mode: "update", wait: "block" },
-          });
+          const { sql, params } = lockRowsSql(
+            this.resolveTableName(),
+            this._where(filter),
+            columns,
+          );
+          this._log(sql, params);
+          await this._mapped(() => this._exec().all(sql, params));
         },
+        ended: () => this._transaction()?.ended === true,
       },
     };
   }

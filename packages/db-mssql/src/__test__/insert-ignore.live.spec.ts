@@ -195,8 +195,8 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
       conflicts: [1, 2, 4, 5],
     });
     expect(sent()).toEqual([
-      `SELECT "id", "sku", "pairA", "pairB" FROM "ig_items" WHERE "id" IN (?, ?, ?, ?) UNION ALL ` +
-        `SELECT "id", "sku", "pairA", "pairB" FROM "ig_items" WHERE "sku" IN (?, ?, ?, ?)`,
+      `SELECT "id", "sku", "pairA", "pairB" FROM "ig_items" WITH (READCOMMITTED) WHERE "id" IN (?, ?, ?, ?) UNION ALL ` +
+        `SELECT "id", "sku", "pairA", "pairB" FROM "ig_items" WITH (READCOMMITTED) WHERE "sku" IN (?, ?, ?, ?)`,
       `INSERT INTO "ig_items" ("id", "sku", "qty") VALUES (?, ?, ?), (?, ?, ?)`,
     ]);
     expect(await ids()).toEqual([100, 102, 104]);

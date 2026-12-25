@@ -14,10 +14,15 @@ import type { TDbIsolationLevel, TDbReadLock } from "@atscript/db";
  *   past it, as on PostgreSQL and MySQL;
  * - `share`: `REPEATABLEREAD` — share locks, which coexist;
  * - `ROWLOCK` always; `nowait`: `NOWAIT` (a held row fails at once with
- *   error 1222 → `LOCK_TIMEOUT`); `skipLocked`: `READPAST`.
+ *   error 1222 → `LOCK_TIMEOUT`); `skipLocked`: `READPAST`;
+ * - `seek`: `FORCESEEK`, so the read passes, and locks, only the rows it
+ *   seeks: a scan would lock every row of the table. Only for the adapter's
+ *   own reads by whole keys (insert-ignore's lock read). A general read's
+ *   filter may have no index to seek, and FORCESEEK then fails (error 8622).
  */
-export function readLockHint(lock: TDbReadLock): string {
+export function readLockHint(lock: TDbReadLock, seek = false): string {
   const hints = [lock.mode === "share" ? "REPEATABLEREAD" : "XLOCK", "ROWLOCK"];
+  if (seek) hints.push("FORCESEEK");
   if (lock.wait === "nowait") hints.push("NOWAIT");
   if (lock.wait === "skipLocked") hints.push("READPAST");
   return ` WITH (${hints.join(", ")})`;
