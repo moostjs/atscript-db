@@ -47,6 +47,7 @@ import type {
   TPrimaryKeyChange,
   TReferencingForeignKey,
   TSearchIndexInfo,
+  TSyncChanges,
   TSyncColumnResult,
   TSyncIndexesOptions,
   TTransactionOptions,
@@ -120,7 +121,7 @@ import {
 import type { TFullTextSearch } from "./fulltext/search";
 import { releaseFullText, restoreFullText, syncFullText, waitForFullText } from "./fulltext/sync";
 import type { TReleaseColumns } from "./fulltext/sync";
-import { geoDistanceSql, keylessGeoIndexWarning, spatialIndexSql } from "./geo";
+import { geoDistanceSql, geoIndexVerdict, spatialIndexSql } from "./geo";
 import {
   defaultFill,
   insertRuns,
@@ -1022,7 +1023,9 @@ export class MssqlAdapter extends BaseDbAdapter {
    * The rows by distance from `point` (`[lng, lat]`): closest first, then by
    * the primary key; `$distance` in meters, within `$maxDistance` /
    * `$minDistance`. A row without a point is never returned. Without a
-   * spatial index (a table without a primary key) the table is scanned.
+   * spatial index (a table without a primary key, or with one over 895
+   * bytes) the table is scanned; without `$maxDistance` SQL Server's
+   * optimizer scans and sorts too, and uses the spatial index with it.
    */
   override async geoSearch(
     point: [number, number],
@@ -1530,7 +1533,8 @@ export class MssqlAdapter extends BaseDbAdapter {
    * index is created, and widened back to `NVARCHAR(MAX)` once no index is
    * left over it (also when another index failed). A geo index is a spatial
    * index (`spatialIndexSql`), skipped with a warning on a table without a
-   * primary key (SQL Server needs a clustered one). The full-text index
+   * primary key or with one over 895 bytes (SQL Server needs a clustered one
+   * of at most that size: `geoIndexVerdict`). The full-text index
    * comes last (`fulltext/sync.ts`), reported as `atscript__fulltext`: a
    * key-length ALTER may have released it.
    */
@@ -1600,19 +1604,14 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   /**
    * Index sync's verdict on `index`: a plain or unique one is built
-   * (`undefined`); a geo one too on a table with a primary key (the
-   * adapter's are clustered), warned and skipped without one (12008),
-   * skipped silently over a column that is no `GEOGRAPHY` (a `number[]`
-   * field, an encrypted one); any other kind is not this sync's (`null`).
+   * (`undefined`); a geo one by `geoIndexVerdict` (built over a `GEOGRAPHY`
+   * column of a table with a primary key of at most 895 bytes, else warned
+   * and skipped, or skipped silently over a column that is no `GEOGRAPHY`);
+   * any other kind is not this sync's (`null`).
    */
   private _indexSkip(index: TDbIndex): string | null | undefined {
     if (index.type !== "geo") return isPlainOrUnique(index) ? undefined : null;
-    const column = index.fields[0]?.name;
-    const field = this._table.fieldDescriptors.find((f) => f.physicalName === column);
-    if (!field?.isGeoPoint || field.encrypted) return null;
-    return this._pkCols.length > 0
-      ? undefined
-      : keylessGeoIndexWarning(index, this._table.tableName);
+    return geoIndexVerdict(index, this._table, (field) => this.typeMapper(field));
   }
 
   // ── Schema sync ─────────────────────────────────────────────────────────
@@ -1621,12 +1620,18 @@ export class MssqlAdapter extends BaseDbAdapter {
   override supportsColumnModify = true;
 
   /**
-   * What sync cannot build, reported by `plan()` too, for a new table as
-   * for one that exists: an increment field other than the primary key's one
-   * part.
+   * What sync cannot build, reported by `plan()` too: an increment field
+   * other than the primary key's one part (for a new table as for one that
+   * exists), and a vector field it can't fill — a new required one on a
+   * table with rows, one becoming required while a row has none
+   * (`unfilledVectors`).
    */
-  override async syncRefusals(): Promise<string[]> {
-    return this._table.isView ? [] : this._incrementRefusals();
+  override async syncRefusals(changes: TSyncChanges): Promise<string[]> {
+    if (this._table.isView) return [];
+    return [
+      ...this._incrementRefusals(),
+      ...(await columns.unfilledVectors(this._syncContext(), changes)),
+    ];
   }
 
   /** The collation of a `@db.column.collate` field's column, as `sys.columns` names it (a foreign key's: its target's). */

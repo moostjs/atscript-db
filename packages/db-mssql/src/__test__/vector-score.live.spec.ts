@@ -4,7 +4,6 @@ import { SchemaSync } from "@atscript/db/sync";
 
 import type { MssqlDriver } from "../driver/mssql-driver";
 import { MssqlAdapter } from "../mssql-adapter";
-import type { TMssqlDriver } from "../types";
 import {
   ANGLES,
   ANGLE_SCORES,
@@ -18,7 +17,7 @@ import {
   ids,
   type Row,
 } from "../../../db/test-kit/vector-score-data";
-import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
+import { as2022, dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
 import { caught, expectInSync, expectSynced, prepareFixtures } from "./test-utils";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
@@ -55,23 +54,6 @@ async function columnType(driver: MssqlDriver, table: string, column: string): P
     [table, column],
   );
   return `${row!.t}(${row!.len === -1 ? "max" : row!.len})`;
-}
-
-/** `driver` as it would answer on SQL Server 2022: no `vector` type. */
-function as2022(driver: MssqlDriver): TMssqlDriver {
-  return {
-    run: (sql, params) => driver.run(sql, params),
-    all: (sql, params) => driver.all(sql, params),
-    get: (sql, params) => driver.get(sql, params),
-    exec: (sql) => driver.exec(sql),
-    begin: (isolation) => driver.begin(isolation),
-    serverInfo: async () => ({ ...(await driver.serverInfo()), vectorType: false }),
-    knownServerInfo: () => {
-      const info = driver.knownServerInfo();
-      return info && { ...info, vectorType: false };
-    },
-    close: async () => undefined,
-  } as TMssqlDriver;
 }
 
 afterAll(async () => {

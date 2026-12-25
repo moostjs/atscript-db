@@ -253,18 +253,32 @@ describe("MssqlAdapter — vector search", () => {
     });
   });
 
-  it("42204 (other dimensions) and 13609 (no JSON) are INVALID_QUERY, also from a write", async () => {
-    for (const n of [42204, 13609]) {
-      expect(mapMssqlQueryError(serverError(n, "bad vector"), false)).toMatchObject({
-        code: "INVALID_QUERY",
-      });
-    }
+  it("42204 (other dimensions), 42241 (beyond float32) and 13670 (no finite number) are INVALID_QUERY, also from a write; 13609 (malformed JSON anywhere) is not", async () => {
+    expect(mapMssqlQueryError(serverError(42204, "bad vector"), false)).toMatchObject({
+      code: "INVALID_QUERY",
+    });
+    expect(mapMssqlQueryError(serverError(42241, "out of range"), false)).toMatchObject({
+      code: "INVALID_QUERY",
+      errors: [
+        {
+          message: "Invalid vector: a value is beyond the 32-bit float range",
+          details: "out of range",
+        },
+      ],
+    });
+    expect(mapMssqlQueryError(serverError(13670, "Null Not Supported"), false)).toMatchObject({
+      code: "INVALID_QUERY",
+      errors: [{ message: "Invalid vector: every value must be a finite number" }],
+    });
+    expect(
+      mapMssqlQueryError(serverError(13609, "JSON text is not properly formatted"), false),
+    ).toBe(undefined);
     const { table } = setup("VsCos", {
       run: () => {
-        throw serverError(42204, "The vector dimensions 2 and 3 do not match.");
+        throw serverError(42241, "Input JSON contains out-of-range values for float32.");
       },
     });
-    const error = await caught(table.insertOne({ id: "a", title: "x", embedding: [1, 0] }));
+    const error = await caught(table.insertOne({ id: "a", title: "x", embedding: [1e39, 0] }));
     expect(error.code).toBe("INVALID_QUERY");
   });
 });

@@ -5,7 +5,13 @@
  * the transaction on the server).
  */
 import { isColumnTypeChanged } from "@atscript/db";
-import type { TColumnDiff, TDbFieldMeta, TExistingColumn, TSyncColumnResult } from "@atscript/db";
+import type {
+  TColumnDiff,
+  TDbFieldMeta,
+  TExistingColumn,
+  TSyncChanges,
+  TSyncColumnResult,
+} from "@atscript/db";
 import { isFillValue } from "@atscript/db-sql-tools";
 
 import {
@@ -17,7 +23,9 @@ import {
   isNullableField,
   isPlainOrUnique,
 } from "../ddl";
+import { qi } from "../dialect";
 import { MAX_TEXT_TYPE, mssqlCollateClause } from "../type-mapper";
+import { isVectorField } from "../vector";
 import { readColumns, readColumnsByName, readForeignKeys, readManagedIndexesOver } from "./catalog";
 import type { TLiveColumn } from "./catalog";
 import {
@@ -39,7 +47,7 @@ import { liftDependants, restoreDependants } from "./dependants";
 import type { TLifted } from "./dependants";
 import { isRule3Text, reportedType } from "./key-length";
 import { modelDefault } from "./live-type";
-import { renameConstraints } from "./objects";
+import { hasRows, renameConstraints } from "./objects";
 
 /**
  * The live columns of `quoted` for the column diff: the type (a rule-3 text
@@ -191,6 +199,59 @@ export async function structuralColumns(
   return names;
 }
 
+/** A required `@db.search.vector` field. */
+const isRequiredVector = (f: TDbFieldMeta): boolean => isVectorField(f) && !isNullableField(f);
+
+/**
+ * Why schema sync can't make the vector changes of `changes` (a vector has
+ * no empty value to fill in: `isVectorField`), one text each:
+ * - a new required vector field on a table with rows;
+ * - a vector field becoming required while a row has none (not in safe
+ *   mode, which keeps the nullability).
+ *
+ * None on a `drop` table that a type change creates afresh. Read under the
+ * names the table and columns have before the sync.
+ */
+export async function unfilledVectors(
+  ctx: TMssqlSyncContext,
+  changes: TSyncChanges,
+): Promise<string[]> {
+  const { diff } = changes;
+  if (!diff || (changes.syncMethod === "drop" && diff.typeChanged.length > 0)) return [];
+  const added = diff.added.filter(isRequiredVector);
+  const required = changes.safe
+    ? []
+    : diff.nullableChanged.map(({ field }) => field).filter(isRequiredVector);
+  if (added.length + required.length === 0) return [];
+  const table = boundTable(ctx);
+  const refusals: string[] = [];
+  if (added.length > 0 && (await hasRows(ctx, changes.renamedFrom))) {
+    for (const f of added) {
+      refusals.push(
+        `"${f.path}" of ${table.name} is a new required vector field, and the rows of the table have no vector for it (a vector has no empty value). Add it as optional, sync, fill it, then make it required.`,
+      );
+    }
+  }
+  const quoted =
+    changes.renamedFrom === undefined ? table.quoted : ctx.qualify(changes.renamedFrom);
+  for (const f of required) {
+    const column = diff.renamed.find((r) => r.field.physicalName === f.physicalName)?.oldName;
+    if (await holdsNull(ctx, quoted, column ?? f.physicalName)) {
+      refusals.push(
+        `"${f.path}" of ${table.name} becomes required, and some rows have no vector (a vector has no empty value). Fill the vectors first, then make it required.`,
+      );
+    }
+  }
+  return refusals;
+}
+
+/** Whether `column` of the table `quoted` holds a NULL. */
+async function holdsNull(ctx: TMssqlSyncContext, quoted: string, column: string): Promise<boolean> {
+  const sql = `SELECT CASE WHEN EXISTS (SELECT 1 FROM ${quoted} WHERE ${qi(column)} IS NULL) THEN 1 ELSE 0 END AS "present"`;
+  ctx.log(sql);
+  return (await ctx.exec().get<{ present: number }>(sql))?.present === 1;
+}
+
 /**
  * Applies a column diff in one transaction:
  * 1. renames (and the `DF_` / `FK_` names that follow them), the computed
@@ -203,7 +264,7 @@ export async function structuralColumns(
  * 5. the type and collation (`ALTER COLUMN`, or the scratch-column rebuild
  *    of a float turning into text or of an IDENTITY removed), a column
  *    keeping its live nullability — so a backfill writes the new type;
- * 6. backfills of the columns becoming required;
+ * 6. backfills of the columns becoming required (but a vector's);
  * 7. the nullability;
  * 8. default changes;
  * 9. restores the lifted dependants (their defaults as they were, but those
@@ -260,9 +321,10 @@ export async function syncColumns(
       nullableNow.set(name, nullable);
     }
 
-    // 6. backfills
+    // 6. backfills (none of a vector, which has no empty value: `syncRefusals`
+    // refuses the change while a row has none)
     for (const { field } of diff.nullableChanged) {
-      if (!field.optional) await run(ctx, backfillSql(q, field));
+      if (!field.optional && !isVectorField(field)) await run(ctx, backfillSql(q, field));
     }
 
     // 7. nullability

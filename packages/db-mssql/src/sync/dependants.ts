@@ -18,7 +18,7 @@ import {
   primaryKeyDefinition,
 } from "../ddl";
 import { qi } from "../dialect";
-import { spatialIndexSql } from "../geo";
+import { geoIndexVerdict, spatialIndexSql } from "../geo";
 import { columnCollation, isTextType, sameCollation } from "../type-mapper";
 import {
   readColumnsByName,
@@ -316,11 +316,16 @@ export async function restoreDependants(
   });
   if (computed.length > 0) await run(ctx, addSql(q, ...computed));
 
-  // 4. managed indexes the model still declares
+  // 4. managed indexes the model still declares (a geo one by index sync's
+  // verdict: one it skips is left out, and index sync warns)
   for (const name of lifted.indexes) {
     const index = table.readable.indexes.get(name);
-    if (index?.type === "geo") await run(ctx, spatialIndexSql(q, index, name));
-    else if (isPlainOrUnique(index)) await putIndex(ctx, index, name, false);
+    if (index?.type === "geo") {
+      const verdict = geoIndexVerdict(index, table.readable, (f) => table.typeMapper(f));
+      if (verdict === undefined) await run(ctx, spatialIndexSql(q, index, name));
+    } else if (isPlainOrUnique(index)) {
+      await putIndex(ctx, index, name, false);
+    }
   }
 
   // 5. own foreign keys the model still declares

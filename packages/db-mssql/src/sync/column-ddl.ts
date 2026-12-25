@@ -10,6 +10,7 @@ import {
   isNullableField,
 } from "../ddl";
 import { mssqlStringLiteral, qi } from "../dialect";
+import { isVectorField } from "../vector";
 import type { TLiveColumn } from "./catalog";
 import type { TMssqlSyncTable } from "./context";
 import { convertExpr } from "./conversion";
@@ -48,14 +49,17 @@ export function addSql(quotedTable: string, ...definitions: string[]): string {
  *   (`emptyValueLiteral`: `[]` / `{}` for a JSON list or object). The
  *   default stays, so a running older version of the app, which does not
  *   write the column, can still insert; it is none of the model's
- *   (`existingColumns` does not report it).
+ *   (`existingColumns` does not report it);
+ * - a required vector: without a default (it has no empty value:
+ *   `isVectorField`), so only to an empty table — the adapter's
+ *   `syncRefusals` refuses it on a table with rows.
  */
 export function addColumnSql(table: TMssqlSyncTable, field: TDbFieldMeta): string {
   const def = columnDefinition(field, table);
   if (table.identity?.column === field.physicalName) return addSql(table.quoted, def);
   const hasDefault = columnDefaultSql(field) !== undefined;
   if (isNullableField(field)) return addSql(table.quoted, hasDefault ? `${def} WITH VALUES` : def);
-  if (hasDefault) return addSql(table.quoted, def);
+  if (hasDefault || isVectorField(field)) return addSql(table.quoted, def);
   const df = defaultName(table.name, field.physicalName);
   return addSql(table.quoted, `${def} CONSTRAINT ${qi(df)} DEFAULT (${emptyValueLiteral(field)})`);
 }

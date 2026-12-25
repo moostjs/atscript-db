@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, vi } from "vite-plus/test";
 
 import { LIST_INDEXES_SQL } from "../ddl";
+import { keyColumnBytes } from "../geo";
 import { bindTable, prepareFixtures } from "./test-utils";
 import type { TMockDriverOptions } from "./test-utils";
 
@@ -10,10 +11,12 @@ import type { TMockDriverOptions } from "./test-utils";
 // index on a keyed table.
 
 let fx: Record<string, any>;
+let gv: Record<string, any>;
 
 beforeAll(async () => {
   await prepareFixtures();
   fx = await import("./fixtures/geo.as");
+  gv = await import("./fixtures/geo-vector-sync.as");
 });
 
 function setup(type: string, options?: TMockDriverOptions, logger?: unknown) {
@@ -21,6 +24,9 @@ function setup(type: string, options?: TMockDriverOptions, logger?: unknown) {
 }
 
 type Calls = { calls: Array<{ sql: string; method: string; params?: unknown[] }> };
+
+/** The spatial index statements of the calls. */
+const spatial = (driver: Calls) => driver.calls.filter((c) => c.sql.includes("SPATIAL"));
 
 /** The geo statements (page and count) of the calls. */
 const geoCalls = (driver: Calls) => driver.calls.filter((c) => c.sql.includes("STDistance"));
@@ -150,8 +156,6 @@ describe("MssqlAdapter — geo", () => {
 });
 
 describe("MssqlAdapter — spatial indexes", () => {
-  const spatial = (driver: Calls) => driver.calls.filter((c) => c.sql.includes("SPATIAL"));
-
   it("@db.index.geo on a keyed table: CREATE SPATIAL INDEX … USING GEOGRAPHY_AUTO_GRID", async () => {
     const { driver, table } = setup("GeoListing");
     await table.syncIndexes();
@@ -207,5 +211,60 @@ describe("MssqlAdapter — spatial indexes", () => {
     const { driver, table } = setup("GeoLog");
     await table.geoSearch([0, 0], { controls: {} } as any);
     expect(geoCalls(driver)[0]!.sql).toMatch(/ORDER BY "__atscript_distance" ASC$/);
+  });
+});
+
+/** `type`'s index sync: its spatial statements and the warnings. */
+async function syncIndexes(type: unknown) {
+  const warn = vi.fn();
+  const logger = { log: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn(), warn };
+  const { driver, table } = bindTable(type, undefined, logger);
+  await table.syncIndexes();
+  return {
+    spatial: spatial(driver).map((c) => c.sql),
+    warnings: warn.mock.calls.map((c) => c[0]),
+  };
+}
+
+describe("MssqlAdapter — the geo index verdict", () => {
+  it("a key's declared bytes: text and binary by length, decimals by precision, the fixed-size types", () => {
+    expect(
+      ["NVARCHAR(255)", "NCHAR(36)", "VARCHAR(10)", "VARBINARY(16)", "BINARY(8)"].map(
+        keyColumnBytes,
+      ),
+    ).toEqual([510, 72, 10, 16, 8]);
+    expect(
+      ["DECIMAL(9,2)", "DECIMAL(10,2)", "NUMERIC(28,0)", "DECIMAL(38,10)"].map(keyColumnBytes),
+    ).toEqual([5, 9, 13, 17]);
+    expect(
+      ["BIT", "TINYINT", "SMALLINT", "INT", "BIGINT", "REAL", "FLOAT"].map(keyColumnBytes),
+    ).toEqual([1, 1, 2, 4, 8, 4, 8]);
+    expect(keyColumnBytes("DATETIMEOFFSET(7)")).toBe(0);
+  });
+
+  // WHY: SQL Server refuses a spatial index on a table whose primary key may take over 895
+  // bytes (12016), also on an empty table: every sync failed.
+  it("a primary key over 895 bytes: no spatial index, a warning naming its size", async () => {
+    expect(await syncIndexes(gv.GvWideKey)).toEqual({
+      spatial: [],
+      warnings: [
+        `[atscript/db-mssql] geo index "geo" on "gv_wide_keys": SQL Server builds a spatial index only on a table with a clustered primary key of at most 895 bytes, and this one's columns take up to 1,020 — geo search scans the table`,
+      ],
+    });
+    expect((await syncIndexes(gv.GvLongKey)).warnings).toEqual([
+      expect.stringContaining("of at most 895 bytes, and this one's columns take up to 896"),
+    ]);
+    expect(await syncIndexes(gv.GvFitKey)).toEqual({
+      spatial: [
+        `CREATE SPATIAL INDEX "atscript__geo__geo" ON "gv_fit_keys" ("geo") USING GEOGRAPHY_AUTO_GRID`,
+      ],
+      warnings: [],
+    });
+  });
+
+  // WHY: the verdict read the field's kind, not its column: a point stored as text by
+  // @db.mssql.type got a CREATE SPATIAL INDEX (12002).
+  it("a point column that is no GEOGRAPHY (@db.mssql.type): no spatial index, no warning", async () => {
+    expect(await syncIndexes(gv.GvTextPoint)).toEqual({ spatial: [], warnings: [] });
   });
 });

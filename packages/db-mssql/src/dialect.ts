@@ -154,8 +154,10 @@ export function invalidQuery(path: string, message: string, details: string): Db
  * - 19300–19399: a pattern `REGEXP_LIKE` cannot compile;
  * - 9820: a calendar bucket's zone the server does not know
  *   (`BUCKET_TZ_UNAVAILABLE`; the adapter probes the zones first);
- * - 42204 / 13609: a vector of other dimensions than its column's, a
- *   vector that is no JSON array.
+ * - 42204: a vector of other dimensions than its column's (the core checks
+ *   them first: reachable only before the sync ran);
+ * - 42241 / 13670: a vector value beyond the 32-bit float range (`1e39`),
+ *   one that is no finite number (`NaN` and `Infinity` are JSON `null`).
  */
 export function mapMssqlQueryError(error: unknown, arithmetic: boolean): Error | undefined {
   const n = errorNumber(error);
@@ -179,9 +181,14 @@ export function mapMssqlQueryError(error: unknown, arithmetic: boolean): Error |
     case 9820: {
       return serverZoneError(message);
     }
-    case 42204:
-    case 13609: {
+    case 42204: {
       return invalidQuery("", `Invalid value: ${message}`, message);
+    }
+    case 42241: {
+      return invalidQuery("", "Invalid vector: a value is beyond the 32-bit float range", message);
+    }
+    case 13670: {
+      return invalidQuery("", "Invalid vector: every value must be a finite number", message);
     }
     case 195: {
       return message.includes("REGEXP_LIKE")

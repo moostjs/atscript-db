@@ -38,6 +38,18 @@ export function vectorDimensions(field: TDbFieldMeta): number | undefined {
   return vectorMeta(field)?.dimensions;
 }
 
+/**
+ * A `@db.search.vector` field. It has no empty value: SQL Server has no
+ * empty vector (`'[]'` is refused, 13670) and allows no default on a
+ * `VECTOR` column (1752), and on 2022 `[]` would be a vector of other
+ * dimensions. So schema sync never fills one in: a required vector column
+ * is added without a default, kept without a fallback in a recreate, and
+ * made NOT NULL without a backfill.
+ */
+export function isVectorField(field: TDbFieldMeta): boolean {
+  return vectorMeta(field) !== undefined;
+}
+
 /** The table's vector fields, in field order (the first is the default index). */
 export function vectorFields(fields: readonly TDbFieldMeta[]): TVectorField[] {
   return fields.flatMap((field): TVectorField[] => {
