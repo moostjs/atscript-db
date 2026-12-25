@@ -522,15 +522,17 @@ export class MssqlAdapter extends BaseDbAdapter {
    * A grouped read (`aggregates.ts`): `decimal` and `long` sums, averages and
    * picks leave the server as exact text, and so do decimal group keys (an
    * extra text column swapped in after the read); `$having` comparands of
-   * those aliases bind through a DECIMAL cast. `$limit: 0` reads nothing.
+   * those aliases bind through a DECIMAL cast. `$limit: 0` reads nothing,
+   * after the bucket zones are checked.
    */
   async aggregate(query: DbQuery): Promise<Array<Record<string, unknown>>> {
     const controls = query.controls;
-    if (!controls.$count && controls.$limit === 0) return [];
+    // Zones first: an unknown zone is a 501 even when no row is asked for (rule 15)
     await ensureBucketZones(controls, this.driver, (sql, params) => {
       this._log(sql, params);
       return this._exec().get<{ n: unknown }>(sql, params);
     });
+    if (!controls.$count && controls.$limit === 0) return [];
     const table = this.resolveTableName();
     const where = this._where(query.filter);
     const exact = new Set([...this._decimalColumns.keys(), ...exactAliases(controls)]);

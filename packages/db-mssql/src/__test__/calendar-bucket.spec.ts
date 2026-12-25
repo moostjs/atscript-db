@@ -153,6 +153,20 @@ describe("aggregate() with buckets", () => {
     expect(driver.calls).toEqual([]);
   });
 
+  it("an unknown zone is BUCKET_TZ_UNAVAILABLE with $limit: 0 too", async () => {
+    const { table } = bindTable(fx.AgOrder, { all: [["sys.time_zone_info", [{ n: 0 }]]] });
+    const query = (tz: string) => {
+      const q = byDay(tz);
+      return { ...q, controls: { ...q.controls, $limit: 0 } };
+    };
+    expect((await caught(table.aggregate(query("Antarctica/Troll") as never))).code).toBe(
+      "BUCKET_TZ_UNAVAILABLE",
+    );
+    expect((await caught(table.aggregate(query("Asia/Seoul") as never))).code).toBe(
+      "BUCKET_TZ_UNAVAILABLE",
+    );
+  });
+
   it("maps the server's 9820 to BUCKET_TZ_UNAVAILABLE", () => {
     const error = mapMssqlQueryError(
       serverError(
