@@ -48,19 +48,10 @@ export function DbAction<TRow = unknown, const R extends readonly FlatKey<TRow>[
       );
     }
 
-    const inherited = mate.read(Object.getPrototypeOf(target), propertyKey)?.params ?? [];
-    mate.decorate((current) => {
-      const { params } = current;
-      // `...args` has ONE design type, and moost merges the base's parameters by index:
-      // without the others here an `@InputForm()` behind the first would get lost.
-      if (params?.every((p) => Object.keys(p).every((key) => key === "type"))) {
-        for (const { type } of inherited.slice(params.length)) params.push({ type });
-      }
-      return {
-        ...current,
-        atscript_db_action: mergeActionMeta(current, { name, opts: opts as DbActionOpts }),
-      };
-    })(target, propertyKey, descriptor);
+    mate.decorate((current) => ({
+      ...current,
+      atscript_db_action: mergeActionMeta(current, { name, opts: opts as DbActionOpts }),
+    }))(target, propertyKey, descriptor);
 
     // Value-help controllers don't surface actions — and the `@Post` route
     // would run ungated — so an action there is a hard error.
