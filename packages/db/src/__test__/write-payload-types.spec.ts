@@ -88,6 +88,24 @@ describe("write payloads accept interface values", () => {
   });
 });
 
+describe("ids", () => {
+  it("an object id takes the fields of any identification", () => {
+    if (Math.random() > 2) {
+      void users.findById(1);
+      void users.findById({ email: "a@b.c" });
+      void users.findById({ id: 1 }, { controls: { $select: ["id"] } });
+      void users.deleteOne({ email: "a@b.c" });
+      void untyped.findById({ any: 1 });
+      // @ts-expect-error unknown field
+      void users.findById({ nope: 1 });
+      // @ts-expect-error of another type
+      void users.findById({ email: 1 });
+      // @ts-expect-error no key is a boolean
+      void users.findById(true);
+    }
+  });
+});
+
 describe("DbPatch field operators", () => {
   it("number fields take $inc / $dec / $mul", () => {
     const a: DbPatch<Product> = { id: 1, price: { $inc: 5 }, stock: { $dec: 1 } };

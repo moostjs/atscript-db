@@ -39,6 +39,7 @@ import { NoopLogger } from "../logger";
 import type {
   DbReadControls,
   DbReadQuery,
+  DbRowKey,
   DbSnippetRow,
   NullableOptional,
   TDbDefaultValue,
@@ -2677,7 +2678,7 @@ export class AtscriptDbReadable<
 
   /**
    * Finds a single record by any type-compatible identifier — primary key
-   * or single-field unique index.
+   * or unique index, a scalar or an object of its fields.
    * The return type excludes nav props unless `$with` is provided in controls.
    *
    * The id addresses exactly ONE row, primary key first —
@@ -2698,7 +2699,7 @@ export class AtscriptDbReadable<
   public async findById<
     Q extends { controls?: UniqueryControls<OwnProps, NavType> } = Record<string, never>,
   >(
-    id: IdType,
+    id: IdType | DbRowKey<OwnProps>,
     query?: Q & TReadLockOptions & ValidControls<UniqueryControls<OwnProps, NavType>, Q>,
   ): Promise<DbResponse<DataType, NavType, Q> | null> {
     return this.findOneByRow<{ controls?: UniqueryControls<OwnProps, NavType> }>(id, {

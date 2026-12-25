@@ -1653,6 +1653,14 @@ type TDbPatchValue<V> =
   | (NonNullable<V> extends number ? TDbFieldOp : never)
   | (NonNullable<V> extends ReadonlyArray<infer E> ? TDbArrayOps<E> : never);
 
+/**
+ * An id as an object: the fields of the primary key or of a unique index,
+ * `{ email }` / `{ tenantId, slug }`. The types do not carry which fields are
+ * unique, so any of the row's own (`Own`) compiles; a read by fields that
+ * identify nothing answers no row.
+ */
+export type DbRowKey<Own> = object & { [K in keyof Own]?: NonNullable<Own[K]> };
+
 /** `D`'s key `K` is a navigation property of the static map `Nav` ({@link NavPropsOf}). */
 type TDbNavKey<K, Nav> = string extends keyof Nav ? false : K extends keyof Nav ? true : false;
 

@@ -319,6 +319,7 @@ export type {
   DbPatch,
   TDbArrayOps,
   DbRow,
+  DbRowKey,
   VersionKeyOf,
   TDbWriteAction,
   TDbWriteGuardContext,

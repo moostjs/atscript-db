@@ -11,6 +11,7 @@ import type {
   AggregateControlsCheck,
   AggregateRows,
   DbAggregateControls,
+  DbRowKey,
   DbSnippetRow,
   TDbActionInfo,
   TDbActionTargetSummary,
@@ -58,7 +59,8 @@ import type {
 
 type Own<T> = OwnOf<T>;
 type Nav<T> = NavOf<T>;
-type Id<T> = IdOf<T>;
+/** The primary key, or any identification as an object. */
+type Id<T> = IdOf<T> | DbRowKey<OwnOf<T>>;
 type Response<T, Q> = ClientResponse<T, Q>;
 /** A read query `Q` with each control a keyword of `ReadControls<T>`. */
 type ReadArg<T, Q> = Q & ValidControls<ReadControls<T>, Q>;
@@ -317,7 +319,8 @@ export class Client<
   // ── GET /one/:id ───────────────────────────────────────────────────────────
 
   /**
-   * `GET /one/:id` or `GET /one?k1=v1&k2=v2` — single record by primary key.
+   * `GET /one/:id` or `GET /one?k1=v1&k2=v2` — single record by its primary
+   * key or a unique one: a scalar, or an object of the key's fields.
    *
    * Returns `null` on 404. Response narrows by the literal `$with` array in
    * `query.controls` — same algebra as {@link query}.
@@ -425,7 +428,7 @@ export class Client<
   // ── DELETE /:id ────────────────────────────────────────────────────────────
 
   /**
-   * `DELETE /:id` or `DELETE /?k1=v1&k2=v2` — remove a record by primary key.
+   * `DELETE /:id` or `DELETE /?k1=v1&k2=v2` — remove a record. Id forms as {@link one}.
    */
   async remove(id: Id<W>, opts?: O): Promise<TDbDeleteResult> {
     return this._request("DELETE", this._idUrl("", id), undefined, {

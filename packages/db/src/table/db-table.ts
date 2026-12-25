@@ -75,6 +75,7 @@ import type {
   DbInsert,
   DbPatch,
   DbRow,
+  DbRowKey,
   VersionKeyOf,
   TCascadeResolver,
   TDbDeleteResult,
@@ -2057,7 +2058,10 @@ export class AtscriptDbTable<
    * An id that resolves to no filter answers `{ deletedCount: 0 }` without
    * calling the guard.
    */
-  public async deleteOne(id: IdType, opts?: TDeleteOptions<DataType>): Promise<TDbDeleteResult> {
+  public async deleteOne(
+    id: IdType | DbRowKey<OwnProps>,
+    opts?: TDeleteOptions<DataType>,
+  ): Promise<TDbDeleteResult> {
     this._ensureBuilt();
     this._assertInsertOnly("deleteOne");
     const candidates = this._idCandidates(id, opts);
