@@ -4,7 +4,7 @@ description: "Use MySQL with Atscript DB: connection, TLS, strict mode, why text
 
 # MySQL
 
-Atscript DB runs on MySQL 8 and on MariaDB, with the driver `mysql2` 3.25 or newer ([Installation](/guide/setup)). With MySQL 8.0.28 or newer all features on these pages work.
+Atscript DB runs on MySQL 8 and on MariaDB 11.4 or newer, with the driver `mysql2` 3.25 or newer ([Installation](/guide/setup)). With MySQL 8.0.28 or newer all features on these pages work. The few differences on MariaDB are [listed below](#mariadb).
 
 Three things are different from other databases. Read about them before you create your tables:
 
@@ -103,7 +103,7 @@ export interface Customer {
 }
 ```
 
-It compares exactly, with the spaces at the end, and sorts as in a dictionary. MariaDB does not have this collation, take `utf8mb4_bin` there. For a single field, use [`@db.column.collate 'binary'`](/api/collation). These two sort capital letters first, and still ignore spaces at the end.
+It compares exactly, with the spaces at the end, and sorts as in a dictionary. If a MariaDB server does not know this collation, take `utf8mb4_bin`. For a single field, use [`@db.column.collate 'binary'`](/api/collation). These two sort capital letters first, and still ignore spaces at the end.
 
 ::: warning Set it before the table exists
 On a table that exists already, the annotation changes only fields that you add later. See [Change the collation](./mysql-schema#collation).
@@ -152,6 +152,16 @@ You can use any name that your server knows. A name it does not know fails the s
 | nested object                                                                               | [a column per field](/api/storage), such as `address__city`                      |
 | lists, `@db.json`, `@db.search.vector`                                                      | `JSON`                                                                           |
 | [`db.geoPoint`](/search/geo-search)                                                         | `POINT SRID 4326`                                                                |
+
+## MariaDB {#mariadb}
+
+You need no setting: the same models and the same code work on both. These things are different on MariaDB:
+
+- **[Calendar groups](/api/calendar-buckets) work in UTC only** on MariaDB 11.4. Its function for time zones ends in the year 2038, so another zone is refused with `BUCKET_TZ_UNAVAILABLE`, also when the time zone tables are loaded.
+- **Transactions**: with the server setting `innodb_snapshot_isolation` on, which is the default of newer versions, a transaction that changes or locks a row which another one has changed in the meantime ends with `SERIALIZATION_FAILURE`. [Try it again](/api/transactions#retrying).
+- **A filter with a date after the year 9999** gives wrong rows on a `TIMESTAMP` field, without an error. MySQL refuses it with `INVALID_QUERY`.
+- **`ONLY_FULL_GROUP_BY`** is off on MariaDB. Leave it off: with it, MariaDB refuses some [groups](/api/aggregation) that are sorted by a computed key.
+- **`JSON` columns** are `LONGTEXT` with a check in the table. Sync knows them, you need not do anything.
 
 ## Limits {#limitations}
 
