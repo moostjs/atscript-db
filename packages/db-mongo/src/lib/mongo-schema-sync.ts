@@ -20,6 +20,7 @@ import {
   type TExistingTableOption,
   type TSyncIndexesOptions,
   type TIndexChange,
+  type TGenericLogger,
 } from "@atscript/db";
 import {
   INDEX_PREFIX,
@@ -32,6 +33,7 @@ import {
   type TMongoSearchIndexDefinition,
   type TSearchFieldMapping,
 } from "./mongo-types";
+import { isSearchUnavailable } from "./mongo-errors";
 import { hasAncestorIn, isArrayPath, joinPath } from "./path-utils";
 import { buildViewPipeline } from "./mongo-view-pipeline";
 import {
@@ -80,6 +82,7 @@ export interface TMongoSchemaSyncHost {
   fieldCollation?(field: string): TDbCollation | undefined;
   _getSessionOpts(): Record<string, unknown>;
   _log(...args: unknown[]): void;
+  readonly logger: Pick<TGenericLogger, "warn">;
   resolveTableName(includeSchema?: boolean): string;
   collectionExists(): Promise<boolean>;
   ensureCollectionExists(): Promise<void>;
@@ -866,9 +869,18 @@ export async function syncIndexesImpl(
     existingSearchIndexes = (await host.collection
       .listSearchIndexes()
       .toArray()) as TRemoteMongoSearchIndex[];
-  } catch {
-    // listSearchIndexes is Atlas-only — silently skip on standalone or
-    // in-memory MongoDB.
+  } catch (error) {
+    const skipped = [...allIndexes.values()]
+      .filter(({ type }) => type === "dynamic_text" || type === "search_text" || type === "vector")
+      .map(({ name }) => `"${name}"`);
+    if (skipped.length > 0 && !dryRun) {
+      const reason = isSearchUnavailable(error)
+        ? "this server has no Atlas Search"
+        : `they cannot be listed (${String(error)})`;
+      host.logger.warn(
+        `[atscript-db-mongo] "${host._table.tableName}": the search indexes ${skipped.join(", ")} are skipped, ${reason}`,
+      );
+    }
   }
   if (existingSearchIndexes) {
     const toUpdate = new Set<string>();
