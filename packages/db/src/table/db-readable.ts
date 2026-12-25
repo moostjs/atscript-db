@@ -2499,7 +2499,7 @@ export class AtscriptDbReadable<
       maybeQuery,
     );
     this._ensureBuilt();
-    this._guardVectorQuery(query as Uniquery | undefined);
+    this._guardVectorQuery(query as Uniquery | undefined, vector, indexName);
     const read = this._translateRead(query as Uniquery | undefined);
     const results = await this.adapter.vectorSearch(vector, read.translated, indexName);
     const rows = await this._finishRead(results, read);
@@ -2528,7 +2528,7 @@ export class AtscriptDbReadable<
       maybeQuery,
     );
     this._ensureBuilt();
-    this._guardVectorQuery(query as Uniquery | undefined);
+    this._guardVectorQuery(query as Uniquery | undefined, vector, indexName);
     const read = this._translateRead(query as Uniquery | undefined);
     const result = await this.adapter.vectorSearchWithCount(vector, read.translated, indexName);
     const rows = await this._finishRead(result.data, read);
@@ -2542,13 +2542,30 @@ export class AtscriptDbReadable<
    * {@link _guardQuery} for a vector search, which also refuses `$rank: false`:
    * the nearest rows ARE the result, so there is no unranked
    * vector search; and a `$threshold` that is not a finite number
-   * (HTTP `$threshold=abc` arrives as `NaN`).
+   * (HTTP `$threshold=abc` arrives as `NaN`); and a vector of another length
+   * than the index's (the one named, else the first, as adapters choose it).
    */
-  private _guardVectorQuery(query: Uniquery | undefined): void {
+  private _guardVectorQuery(
+    query: Uniquery | undefined,
+    vector: number[],
+    indexName: string | undefined,
+  ): void {
     refuseUnranked(query?.controls, "vectorSearch results are similarity-ordered");
     const threshold = (query?.controls as { $threshold?: unknown } | undefined)?.$threshold;
     if (threshold !== undefined && !Number.isFinite(threshold)) {
       throw invalidQuery("$threshold", "$threshold must be a finite number");
+    }
+    for (const field of this._meta.fieldDescriptors) {
+      const index = field.type?.metadata.get("db.search.vector");
+      const name = index?.indexName || field.path;
+      if (!index || (indexName && indexName !== name)) continue;
+      if (Array.isArray(vector) && vector.length !== index.dimensions) {
+        throw invalidQuery(
+          "$vector",
+          `The vector index "${name}" takes ${index.dimensions} numbers, got ${vector.length}`,
+        );
+      }
+      break;
     }
     this._guardQuery(query);
   }

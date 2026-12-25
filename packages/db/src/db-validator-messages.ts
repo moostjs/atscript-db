@@ -13,6 +13,8 @@ export const DB_VALIDATOR_MESSAGES = Object.freeze({
   GEO_LONGITUDE_RANGE: "Longitude {value} out of range [-180, 180] (geo points are [lng, lat])",
   /** A `db.geoPoint` latitude outside [-90, 90]. */
   GEO_LATITUDE_RANGE: "Latitude {value} out of range [-90, 90] (geo points are [lng, lat])",
+  /** A vector whose length is not the `@db.search.vector` dimension of its field. */
+  VECTOR_LENGTH: "Expected a vector of {expected} numbers, got {actual}",
   /** `$inc` / `$dec` / `$mul` on a `@db.column.derived` field. */
   FIELD_OP_ON_DERIVED:
     "Field operations ($inc/$dec/$mul) are not allowed on a @db.column.derived field — it is computed from its @db.json source; patch the source leaf instead",
