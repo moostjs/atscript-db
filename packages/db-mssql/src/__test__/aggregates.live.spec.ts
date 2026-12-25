@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vite-plus/test";
-import { DbError } from "@atscript/db";
 import type { DbSpace } from "@atscript/db";
 import { SchemaSync } from "@atscript/db/sync";
 
@@ -314,14 +313,13 @@ describe.skipIf(!reachable)("[mssql live] aggregates", () => {
 
     it("a double overflow in an expression is 400 Arithmetic overflow", async () => {
       await insert([{ id: 1, region: "a", ratio: 1e308 }]);
-      const error = await run({
-        $groupBy: ["region"],
-        $select: ["region", { $fn: "sum", $expr: { $op: "*", $args: ["ratio", 10] }, $as: "x" }],
-      }).catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(DbError);
-      expect((error as DbError).errors).toEqual([
-        { path: "$select", message: "Arithmetic overflow" },
-      ]);
+      const error = await caught(
+        run({
+          $groupBy: ["region"],
+          $select: ["region", { $fn: "sum", $expr: { $op: "*", $args: ["ratio", 10] }, $as: "x" }],
+        }),
+      );
+      expect(error.errors).toEqual([{ path: "$select", message: "Arithmetic overflow" }]);
     });
   });
 });

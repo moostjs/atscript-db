@@ -1,6 +1,6 @@
 import type { UniquSelect } from "@atscript/db";
 
-import { qi } from "./dialect";
+import { qi } from "./quote";
 
 /** The exact columns (decimals, exact group keys) a read returns as text. */
 export interface TDecimalReads {
@@ -42,10 +42,17 @@ export function decimalReads(
 ): TDecimalReads | undefined {
   if (decimalColumns.size === 0) return undefined;
   const selected = select?.asArray;
-  const columns = selected?.length
-    ? selected.filter((c) => decimalColumns.has(c))
-    : [...decimalColumns.keys()];
-  return textReads(new Map(columns.map((column) => [column, decimalColumns.get(column)!])));
+  return textReads(selected?.length ? pickColumns(decimalColumns, selected) : decimalColumns);
+}
+
+/** The entries of `columns` (name → SQL Server type) that `names` lists, in that order. */
+export function pickColumns(
+  columns: ReadonlyMap<string, string>,
+  names: readonly string[] = [],
+): Map<string, string> {
+  return new Map(
+    names.filter((name) => columns.has(name)).map((name) => [name, columns.get(name)!]),
+  );
 }
 
 /**

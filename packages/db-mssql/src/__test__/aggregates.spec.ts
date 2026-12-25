@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll } from "vite-plus/test";
+import { exactKindOf } from "@atscript/db";
 import type { TDbFieldMeta } from "@atscript/db";
 import type { TDbAggregateFn } from "@atscript/db/agg";
 
@@ -31,11 +32,7 @@ function fieldOf(path: string): TDbFieldMeta {
 /** `mssqlAggregateArg` over the field `AgOrder.<path>`. */
 const arg = (fn: TDbAggregateFn, path: string) => {
   const field = fieldOf(path);
-  const exact = field.designType === "decimal" || field.designType === "long";
-  return mssqlAggregateArg(fn, "x", {
-    field,
-    exact: exact ? (field.designType as "decimal" | "long") : undefined,
-  });
+  return mssqlAggregateArg(fn, "x", { field, exact: exactKindOf(field.designType) });
 };
 
 describe("argument casts (rule 7)", () => {

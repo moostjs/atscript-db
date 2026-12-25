@@ -4,7 +4,7 @@ import { resolveAlias } from "@atscript/db/agg";
 import type { TDbAggregateFn } from "@atscript/db/agg";
 import type { TAggregateSource } from "@atscript/db-sql-tools";
 
-import { exactTextSql } from "./decimal-read";
+import { exactTextSql, pickColumns } from "./decimal-read";
 import { mssqlTypeFromField } from "./type-mapper";
 
 /** The exact sum (and `long` average) of whole numbers: no INT / BIGINT overflow (8115). */
@@ -73,17 +73,25 @@ export function mssqlAggregateArg(fn: TDbAggregateFn, arg: string, src: TAggrega
 }
 
 /**
+ * Whether aggregate `fn` over a `decimal` or `long` source is exact too: its
+ * value, exact sum or average — anything but a count.
+ */
+function exactFn(fn: string): boolean {
+  return fn !== "count" && fn !== "countDistinct";
+}
+
+/**
  * The SELECT-list output of aggregate `fn` (`SqlDialect.aggregateResult`):
- * a `decimal` or `long` value other than a count leaves the server as its
- * exact text (`exactTextSql`) — the driver reads DECIMAL as a lossy JS
- * number. The shared builder keeps the bare `expr` for ORDER BY and HAVING.
+ * an exact one ({@link exactFn}) leaves the server as its exact text
+ * (`exactTextSql`) — the driver reads DECIMAL as a lossy JS number. The
+ * shared builder keeps the bare `expr` for ORDER BY and HAVING.
  */
 export function mssqlAggregateResult(
   fn: TDbAggregateFn,
   expr: string,
   src: TAggregateSource,
 ): string {
-  if (!src.exact || fn === "count" || fn === "countDistinct") return expr;
+  if (!src.exact || !exactFn(fn)) return expr;
   return exactTextSql(expr, src.field && mssqlTypeFromField(src.field));
 }
 
@@ -99,9 +107,6 @@ export function mssqlCountDistinctColumns(columns: readonly string[], when?: str
   return `COUNT(DISTINCT CASE WHEN ${guard} THEN JSON_ARRAY(${columns.join(", ")}) END)`;
 }
 
-/** The aggregates whose value is one of their source's values, or its exact sum / average. */
-const VALUE_FNS: ReadonlySet<string> = new Set(["sum", "avg", "min", "max"]);
-
 /**
  * The aliases of one level's `sum`, `avg`, `min`, `max`, `first` and `last`
  * entries over a `decimal` or `long` source, each with that source's field.
@@ -114,7 +119,7 @@ function exactAliasSources(select: UniquSelect | undefined): Map<string, TDbFiel
     if (field && exactKindOf(field.designType)) out.set(alias, field);
   };
   for (const expr of select.aggregates ?? []) {
-    if (typeof expr.$field === "string" && VALUE_FNS.has(expr.$fn)) {
+    if (typeof expr.$field === "string" && exactFn(expr.$fn)) {
       add(resolveAlias(expr), expr.$field);
     }
   }
@@ -149,23 +154,11 @@ export function exactGroupKeys(
   controls: DbControls,
   decimalColumns: ReadonlyMap<string, string>,
 ): Map<string, string> {
-  let input = decimalColumns;
   const inner = controls.$from;
-  if (inner) {
-    const columns = new Map<string, string>();
-    for (const key of inner.$select?.asArray ?? []) {
-      const type = decimalColumns.get(key);
-      if (type !== undefined) columns.set(key, type);
-    }
-    for (const [alias, field] of exactAliasSources(inner.$select)) {
-      columns.set(alias, mssqlTypeFromField(field));
-    }
-    input = columns;
+  if (!inner) return pickColumns(decimalColumns, controls.$select?.asArray);
+  const innerColumns = pickColumns(decimalColumns, inner.$select?.asArray);
+  for (const [alias, field] of exactAliasSources(inner.$select)) {
+    innerColumns.set(alias, mssqlTypeFromField(field));
   }
-  const out = new Map<string, string>();
-  for (const column of controls.$select?.asArray ?? []) {
-    const type = input.get(column);
-    if (type !== undefined) out.set(column, type);
-  }
-  return out;
+  return pickColumns(innerColumns, controls.$select?.asArray);
 }

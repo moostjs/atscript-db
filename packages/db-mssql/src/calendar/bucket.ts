@@ -2,6 +2,7 @@ import { bucketTimeZoneUnavailable } from "@atscript/db";
 import type { DbControls, DbError, TResolvedBucket } from "@atscript/db";
 import { BUCKET_MAX_INSTANT, BUCKET_MIN_INSTANT } from "@uniqu/core";
 
+import { mssqlStringLiteral } from "../quote";
 import { windowsZoneOf } from "./windows-zones";
 
 /**
@@ -10,7 +11,7 @@ import { windowsZoneOf } from "./windows-zones";
  * @throws `BUCKET_TZ_UNAVAILABLE` (501) for a zone the list does not map
  *   (`Antarctica/Troll`) — the Java adapter's message
  */
-export function windowsZoneOrThrow(tz: string): string {
+function windowsZoneOrThrow(tz: string): string {
   const name = windowsZoneOf(tz);
   if (name === undefined) {
     throw bucketTimeZoneUnavailable(`SQL Server has no time zone for "${tz}"`);
@@ -45,11 +46,10 @@ const isoDate = (date: string) => `CONVERT(NVARCHAR(10), ${date}, 23)`;
 export function mssqlCalendarBucket(quotedCol: string, b: TResolvedBucket): string {
   const seconds = `CAST(FLOOR(${quotedCol} / 1000) AS BIGINT)`;
   const utc = `DATEADD(SECOND, ${seconds} % 86400, DATEADD(DAY, ${seconds} / 86400, CAST('1970-01-01' AS DATETIME2(3))))`;
-  // (`N'…'` as `mssqlStringLiteral` writes it: dialect.ts composes this module, so it is not imported)
   const wall =
     b.tz === "UTC"
       ? utc
-      : `CAST(${utc} AT TIME ZONE 'UTC' AT TIME ZONE N'${windowsZoneOrThrow(b.tz).replace(/'/g, "''")}' AS DATETIME2(3))`;
+      : `CAST(${utc} AT TIME ZONE 'UTC' AT TIME ZONE ${mssqlStringLiteral(windowsZoneOrThrow(b.tz))} AS DATETIME2(3))`;
   let label: string;
   switch (b.unit) {
     case "hour": {
@@ -91,7 +91,7 @@ const knownZones = new WeakMap<object, Set<string>>();
  *
  * @throws `BUCKET_TZ_UNAVAILABLE` for an IANA zone the list does not map
  */
-export function bucketZones(controls: DbControls): Map<string, string> {
+function bucketZones(controls: DbControls): Map<string, string> {
   const out = new Map<string, string>();
   for (const select of [controls.$select, controls.$from?.$select]) {
     for (const bucket of select?.buckets ?? []) {
@@ -115,14 +115,14 @@ export async function ensureBucketZones(
   driver: object,
   get: (sql: string, params: unknown[]) => Promise<{ n: unknown } | null>,
 ): Promise<void> {
+  let known = knownZones.get(driver);
+  if (!known) knownZones.set(driver, (known = new Set()));
   for (const [name, tz] of bucketZones(controls)) {
-    let known = knownZones.get(driver);
-    if (known?.has(name)) continue;
+    if (known.has(name)) continue;
     const row = await get(ZONE_PROBE_SQL, [name]);
     if (!(Number(row?.n) > 0)) {
       throw bucketTimeZoneUnavailable(`SQL Server does not know the time zone "${name}" (${tz})`);
     }
-    if (!known) knownZones.set(driver, (known = new Set()));
     known.add(name);
   }
 }

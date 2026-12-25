@@ -12,23 +12,10 @@ import type { TViewJsonType } from "@atscript/db";
 import { mssqlAggregateArg, mssqlAggregateResult, mssqlCountDistinctColumns } from "./aggregates";
 import { mssqlCalendarBucket, serverZoneError } from "./calendar/bucket";
 import { errorNumber } from "./driver/driver-error";
+import { mssqlStringLiteral, qi, quoteTableName } from "./quote";
 import { readLockHint } from "./read-lock";
 
-/** Double-quotes an identifier (`"` doubled); QUOTED_IDENTIFIER is ON on every session. */
-export function qi(name: string): string {
-  return `"${name.replace(/"/g, '""')}"`;
-}
-
-/** Double-quotes a table name, `schema.table` as `"schema"."table"` (split at the first dot). */
-export function quoteTableName(name: string): string {
-  const dot = name.indexOf(".");
-  return dot < 0 ? qi(name) : `${qi(name.slice(0, dot))}.${qi(name.slice(dot + 1))}`;
-}
-
-/** A Unicode string literal: `N'…'` with `'` doubled (T-SQL has no backslash escapes). */
-export function mssqlStringLiteral(value: string): string {
-  return `N'${value.replace(/'/g, "''")}'`;
-}
+export { mssqlStringLiteral, qi, quoteTableName } from "./quote";
 
 /** `@db.default.now`: the current UTC time in whole epoch milliseconds. */
 export const NOW_MS_SQL = "DATEDIFF_BIG(MILLISECOND, '19700101', SYSUTCDATETIME())";
