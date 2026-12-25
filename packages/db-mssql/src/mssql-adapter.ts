@@ -101,7 +101,7 @@ import {
 import { decimalReads, pickColumns, restoreDecimals, textReads } from "./decimal-read";
 import { ddlDialect, mssqlDialect, qi, quoteTableName } from "./dialect";
 import { withSavepoint } from "./driver/mssql-driver";
-import { mapWriteError, mssqlContention } from "./errors";
+import { mapWriteError, mssqlContention, mssqlRuleViolation } from "./errors";
 import { buildWhere, decimalOperandPlaceholder, plainDecimal } from "./filter-builder";
 import {
   DEFAULT_LCID,
@@ -296,9 +296,16 @@ export class MssqlAdapter extends BaseDbAdapter {
     return this.driver.begin(opts?.isolation);
   }
 
+  /**
+   * A transaction the server ended (a deadlock, a trigger's refusal) fails
+   * its COMMIT with the error that ended it: the retryable contention code,
+   * or `RULE_VIOLATION`, as the statement that met it answered.
+   */
   protected override async _commitTransaction(state: unknown): Promise<void> {
     this._log("COMMIT");
-    await (state as TMssqlTransaction).commit().catch(contention);
+    await (state as TMssqlTransaction).commit().catch((error: unknown) => {
+      throw mssqlRuleViolation(error) ?? mssqlContention(error);
+    });
   }
 
   /** Does nothing when the server has already ended the transaction (a deadlock victim). */

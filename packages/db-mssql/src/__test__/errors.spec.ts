@@ -2,7 +2,7 @@ import { describe, it, expect } from "vite-plus/test";
 import { DbError } from "@atscript/db";
 
 import { MssqlDriverError } from "../driver/driver-error";
-import { mapWriteError, mssqlContention } from "../errors";
+import { mapWriteError, mssqlContention, mssqlRuleViolation } from "../errors";
 
 // Messages as SQL Server 2022 / 2025 report them.
 const err = (number: number, message: string) =>
@@ -75,15 +75,28 @@ describe("mapWriteError", () => {
     }
   });
 
-  it("547 CHECK: INVALID_QUERY naming the constraint", () => {
-    const e = mapped(
-      err(
-        547,
-        'The INSERT statement conflicted with the CHECK constraint "CK_par_n". The conflict occurred in database "probe_sem", table "app.par", column \'n\'.',
-      ),
-    );
-    expect(e.code).toBe("INVALID_QUERY");
-    expect(e.errors[0]!.message).toBe('Check constraint "CK_par_n" failed');
+  it("547 CHECK: RULE_VIOLATION with the server's text and the constraint's name", () => {
+    const message =
+      'The INSERT statement conflicted with the CHECK constraint "CK_par_n". The conflict occurred in database "probe_sem", table "app.par", column \'n\'.';
+    const cause = err(547, message);
+    const e = mapped(cause);
+    expect(e).toMatchObject({ code: "RULE_VIOLATION", message, cause });
+    expect(e.errors).toEqual([{ path: "", message, params: { constraint: "CK_par_n" } }]);
+  });
+
+  it.each([50000, 50001, 2147483647])(
+    "a trigger's THROW / RAISERROR (%i): RULE_VIOLATION with its own text",
+    (n) => {
+      const cause = err(n, "rv:negative");
+      const e = mapped(cause);
+      expect(e).toMatchObject({ code: "RULE_VIOLATION", message: "rv:negative", cause });
+      expect(e.errors).toEqual([{ path: "", message: "rv:negative" }]);
+    },
+  );
+
+  it("3609, a trigger's ROLLBACK without an error of its own: RULE_VIOLATION", () => {
+    const message = "The transaction ended in the trigger. The batch has been aborted.";
+    expect(mapped(err(3609, message))).toMatchObject({ code: "RULE_VIOLATION", message });
   });
 
   it("515: INVALID_QUERY at the column", () => {
@@ -122,6 +135,20 @@ describe("mapWriteError", () => {
     expect(mapped(other)).toBe(other);
     const plain = new Error("bug");
     expect(mapped(plain)).toBe(plain);
+  });
+});
+
+describe("mssqlRuleViolation", () => {
+  it("only a rule's refusal", () => {
+    expect(mssqlRuleViolation(err(50000, "rv"))?.code).toBe("RULE_VIOLATION");
+    expect(
+      mssqlRuleViolation(
+        err(547, 'The INSERT statement conflicted with the FOREIGN KEY constraint "FK_kid_pid".'),
+      ),
+    ).toBeUndefined();
+    for (const other of [err(2627, "dup"), err(1205, "deadlocked"), new Error("bug"), undefined]) {
+      expect(mssqlRuleViolation(other)).toBeUndefined();
+    }
   });
 });
 

@@ -56,6 +56,30 @@ describe("transactions", () => {
     expect(error.code).toBe("DEADLOCK");
   });
 
+  it("a transaction a trigger ended: its COMMIT fails with RULE_VIOLATION, as the statement did", async () => {
+    const refused = serverError(50000, "rv:negative");
+    const { driver, adapter } = bind({
+      run: () => {
+        throw refused;
+      },
+    });
+    // the server ended it: COMMIT fails with the error that ended it (`MssqlTransaction`)
+    const begin = driver.begin.bind(driver);
+    driver.begin = async (isolation) =>
+      Object.assign(await begin(isolation), {
+        commit: async () => {
+          throw refused;
+        },
+      });
+    const error = await caught(
+      adapter.withTransaction(async () => {
+        const seen = await caught(adapter.insertOne({ code: "a", label: "x" }));
+        expect(seen).toMatchObject({ code: "RULE_VIOLATION", message: "rv:negative" });
+      }),
+    );
+    expect(error).toMatchObject({ code: "RULE_VIOLATION", message: "rv:negative", cause: refused });
+  });
+
   it("every isolation level", () => {
     expect(bind().adapter.isolationLevels()).toBe(ALL_ISOLATION_LEVELS);
   });

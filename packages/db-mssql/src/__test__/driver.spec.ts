@@ -454,6 +454,18 @@ describe("toDriverError", () => {
     );
   });
 
+  it("3609 (a trigger's ROLLBACK) reports the trigger's own error before it; alone it stays", () => {
+    const rolledBack = "The transaction ended in the trigger. The batch has been aborted.";
+    const error = toDriverError(
+      requestError(3609, rolledBack, [requestError(50000, "rv:negative")]),
+    ) as MssqlDriverError;
+    expect(error).toMatchObject({ number: 50000, message: "rv:negative", code: "EREQUEST" });
+    expect(toDriverError(requestError(3609, rolledBack))).toMatchObject({
+      number: 3609,
+      message: rolledBack,
+    });
+  });
+
   it("an aborted transaction reports the error that ended it", () => {
     const reason = requestError(1205, "deadlocked");
     const aborted = Object.assign(new Error("Transaction has been aborted."), {
