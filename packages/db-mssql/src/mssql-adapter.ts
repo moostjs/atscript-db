@@ -5,6 +5,7 @@ import {
   ALL_VIEW_CAPABILITIES,
   BaseDbAdapter,
   NoopLogger,
+  UniquSelect,
   describeFulltext,
   defaultFulltextIndex,
   fkColumns,
@@ -919,16 +920,9 @@ export class MssqlAdapter extends BaseDbAdapter {
   }
 
   /**
-   * Conflict-ignoring insert (`insert-ignore.ts`, MySQL's algorithm). Per
-   * chunk and identity run: standalone, one optimistic INSERT, and only on a
-   * duplicate key one SELECT of the stored keys and one INSERT of the
-   * survivors; inside a caller's transaction the SELECT first and only the
-   * missing rows, in primary-key order, since a failed duplicate INSERT keeps
-   * an exclusive lock on the stored row until the transaction ends.
-   * `lockConflicts` locks the stored rows found by primary key
-   * (`WITH (XLOCK, ROWLOCK)`).
-   * One row outside a transaction is one statement; anything else runs in one
-   * transaction.
+   * Conflict-ignoring insert: `ignoreGroup` (`insert-ignore.ts`, MySQL's
+   * algorithm) per chunk and identity run. One row outside a transaction is
+   * one statement; anything else runs in one transaction.
    */
   override async insertManyIgnore(
     data: Array<Record<string, unknown>>,
@@ -940,39 +934,20 @@ export class MssqlAdapter extends BaseDbAdapter {
       precheck: opts?.inCallerTransaction ?? inTx,
       lock: opts?.lockConflicts === true,
     };
-    const runs = insertRuns(data, this._identity?.column);
     const ctx = this._ignoreContext();
-    if (data.length === 1 && !inTx) return ignoreGroup(runs[0]!, mode, ctx);
-    return this.withTransaction(async () => {
+    const run = async () => {
       const slots: TDbInsertIgnoreSlot[] = Array.from({ length: data.length }, () => null);
-      for (const run of runs) {
-        const groupSlots = await ignoreGroup(run, mode, ctx);
-        groupSlots.forEach((slot, k) => (slots[run.at[k]!] = slot));
+      for (const group of insertRuns(data, this._identity?.column)) {
+        const groupSlots = await ignoreGroup(group, mode, ctx);
+        groupSlots.forEach((slot, k) => (slots[group.at[k]!] = slot));
       }
       return slots;
-    });
+    };
+    return data.length === 1 && !inTx ? run() : this.withTransaction(run);
   }
 
   /** What `ignoreGroup` needs of this table: its key sets and the statements it runs. */
   private _ignoreContext(): TIgnoreContext {
-    /** The rows of `filters` (`keyRowsSql`), `columns` read, decimals exact. */
-    const keyRows = async (
-      filters: readonly FilterExpr[],
-      columns: readonly string[],
-      lock = false,
-    ) => {
-      const reads = textReads(pickColumns(this._exact.columns, columns));
-      const wheres = filters.map((filter) => this._where(filter));
-      const { sql, params } = keyRowsSql(
-        this.resolveTableName(),
-        wheres,
-        columns,
-        reads?.extra,
-        lock,
-      );
-      this._log(sql, params);
-      return restoreDecimals(await this._mapped(() => this._exec().all(sql, params)), reads);
-    };
     return {
       keySets: this._table.uniqueKeySets.filter((set) => set.length > 0),
       exact: this._table.getMetadata().exactFields,
@@ -989,8 +964,24 @@ export class MssqlAdapter extends BaseDbAdapter {
               : await run();
           return ids.map((insertedId) => ({ insertedId }));
         },
-        findStored: (filters, columns) => keyRows(filters, columns),
-        lockStored: async (filter, columns) => void (await keyRows([filter], columns, true)),
+        findStored: async (filters, columns) => {
+          const reads = textReads(pickColumns(this._exact.columns, columns));
+          const wheres = filters.map((filter) => this._where(filter));
+          const table = this.resolveTableName();
+          const { sql, params } = keyRowsSql(table, wheres, columns, reads?.extra);
+          this._log(sql, params);
+          return restoreDecimals(await this._mapped(() => this._exec().all(sql, params)), reads);
+        },
+        lockStored: async (filter, columns) => {
+          await this.findMany({
+            filter,
+            controls: {
+              $select: new UniquSelect([...columns]),
+              $sort: Object.fromEntries(columns.map((c) => [c, 1 as const])),
+            },
+            lock: { mode: "update", wait: "block" },
+          });
+        },
       },
     };
   }

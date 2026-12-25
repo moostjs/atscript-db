@@ -1,10 +1,11 @@
 import { UniquSelect, isConflict, uniqueKeyTuple } from "@atscript/db";
-import type { DbControls, FilterExpr, TDbInsertIgnoreSlot } from "@atscript/db";
+import type { FilterExpr, TDbInsertIgnoreSlot } from "@atscript/db";
 import { buildSelect } from "@atscript/db-sql-tools";
 import type { TSqlFragment } from "@atscript/db-sql-tools";
 
-import { IN_LIST_PARAMS, mssqlDialect } from "./dialect";
+import { inListParams, mssqlDialect } from "./dialect";
 import { MSSQL_MAX_PARAMS } from "./driver/params";
+import type { TInsertRun } from "./insert";
 
 /**
  * Conflict-ignoring insert (`insertMany(rows, { onConflict: "ignore" })`),
@@ -25,12 +26,8 @@ import { MSSQL_MAX_PARAMS } from "./driver/params";
  * never aborts the transaction. Only uniqueness conflicts are skipped.
  */
 
-/** Rows one INSERT statement takes: one identity run of one chunk. */
-export interface TIgnoreGroup {
-  rows: Record<string, unknown>[];
-  /** Whether the rows leave the identity to the server. */
-  generated: boolean;
-}
+/** Rows one INSERT statement takes: one identity run of one chunk (`insertRuns`). */
+export type TIgnoreGroup = Omit<TInsertRun, "at">;
 
 /** `precheck`: look the stored keys up before inserting; `lock`: lock the stored rows found. */
 export interface TIgnoreMode {
@@ -67,8 +64,7 @@ export interface TIgnoreContext {
 
 /** The parameters {@link keySetFilter} binds for `n` rows. */
 function keyParams(fields: readonly string[], n: number): number {
-  if (fields.length > 1) return n * fields.length;
-  return n > IN_LIST_PARAMS ? 1 : n;
+  return fields.length > 1 ? n * fields.length : inListParams(n);
 }
 
 /**
@@ -121,20 +117,16 @@ export function storedKeyFilters(
  * `SELECT columns[, extra] FROM table WHERE w1 UNION ALL SELECT … WHERE w2`:
  * one branch per key set. OR-ed in one WHERE, two OPENJSON key lists are
  * read again for every row of the table (seconds per chunk on 10,000 rows).
- * `lock`: `WITH (XLOCK, ROWLOCK)`, ordered by `columns` (one WHERE).
  */
 export function keyRowsSql(
   table: string,
   wheres: readonly TSqlFragment[],
   columns: readonly string[],
   extra: string | undefined,
-  lock: boolean,
 ): TSqlFragment {
-  const controls: DbControls = { $select: new UniquSelect([...columns]) };
-  if (lock) controls.$sort = Object.fromEntries(columns.map((c) => [c, 1 as const]));
-  const hint = lock ? ({ mode: "update", wait: "block" } as const) : undefined;
+  const controls = { $select: new UniquSelect([...columns]) };
   const parts = wheres.map((where) =>
-    buildSelect(mssqlDialect, table, where, controls, hint, undefined, extra),
+    buildSelect(mssqlDialect, table, where, controls, undefined, undefined, extra),
   );
   return {
     sql: parts.map((part) => part.sql).join(" UNION ALL "),
@@ -184,7 +176,7 @@ export function collisions(
  * The locks of the stored rows `hits` names: by their primary key, since an
  * XLOCK read through a unique index locks the index entry and not the row
  * (an UPDATE of another column would not wait); on a table without one, by
- * the key set each row hit. Sliced under `MSSQL_MAX_PARAMS`.
+ * the key set each row hit. Sliced as {@link storedKeyFilters} slices.
  */
 export function lockFilters(
   hits: ReadonlyMap<number, TCollision>,
@@ -198,15 +190,12 @@ export function lockFilters(
     if (!docs) bySet.set(columns, (docs = new Map()));
     docs.set(uniqueKeyTuple(stored, columns)!, stored);
   }
-  return [...bySet].flatMap(([columns, docs]) => {
-    const rows = [...docs.values()];
-    const size = columns.length > 1 ? Math.floor(MSSQL_MAX_PARAMS / columns.length) : rows.length;
-    const out: Array<{ filter: FilterExpr; columns: readonly string[] }> = [];
-    for (let at = 0; at < rows.length; at += size) {
-      out.push({ filter: keySetFilter(columns, rows.slice(at, at + size)), columns });
-    }
-    return out;
-  });
+  return [...bySet].flatMap(([columns, docs]) =>
+    storedKeyFilters([...docs.values()], [columns]).map(([filter]) => ({
+      filter: filter!,
+      columns,
+    })),
+  );
 }
 
 /** `at` in ascending primary-key order (input order when a row has no complete key). */
@@ -250,15 +239,12 @@ async function tryInsert(
 
 /** Retries the halves of a group whose INSERT collides, in input order; a lone colliding row is skipped. */
 async function bisect(runner: TIgnoreRunner, group: TIgnoreGroup): Promise<TDbInsertIgnoreSlot[]> {
+  if (group.rows.length === 1) return [null];
   const mid = group.rows.length >> 1;
   const out: TDbInsertIgnoreSlot[] = [];
   for (const rows of [group.rows.slice(0, mid), group.rows.slice(mid)]) {
-    if (rows.length === 0) continue;
     const half = { rows, generated: group.generated };
-    out.push(
-      ...((await tryInsert(runner, half)) ??
-        (rows.length === 1 ? [null] : await bisect(runner, half))),
-    );
+    out.push(...((await tryInsert(runner, half)) ?? (await bisect(runner, half))));
   }
   return out;
 }
@@ -273,7 +259,8 @@ export async function ignoreGroup(
   ctx: TIgnoreContext,
 ): Promise<TDbInsertIgnoreSlot[]> {
   const { runner, keySets, exact, pkCols } = ctx;
-  if (!mode.precheck && !mode.lock) {
+  const optimistic = !mode.precheck && !mode.lock;
+  if (optimistic) {
     const direct = await tryInsert(runner, group);
     if (direct) return direct;
     if (group.rows.length === 1) return [null];
@@ -291,24 +278,25 @@ export async function ignoreGroup(
     }
   }
   // Standalone with nothing known stored: a value equal under the collation, or a race
-  if (skipped.size === 0 && !mode.precheck && !mode.lock) return bisect(runner, group);
+  if (skipped.size === 0 && optimistic) return bisect(runner, group);
 
+  const slots: TDbInsertIgnoreSlot[] = group.rows.map(() => null);
   const keep = group.rows.map((_, i) => i).filter((i) => !skipped.has(i));
+  if (keep.length === 0) return slots;
+  const rowsAt = (at: number[]) => ({
+    rows: at.map((i) => group.rows[i]!),
+    generated: group.generated,
+  });
   // In a caller's transaction the new keys go in by primary key, so two
   // transactions inserting overlapping keys lock them in the same order
   const ordered = mode.precheck && !group.generated ? pkOrder(group.rows, keep, pkCols) : keep;
-  const inserted = new Map<number, TDbInsertIgnoreSlot>();
-  if (ordered.length > 0) {
-    const sorted = { rows: ordered.map((i) => group.rows[i]!), generated: group.generated };
-    const slots = await tryInsert(runner, sorted);
-    if (slots) {
-      slots.forEach((slot, k) => inserted.set(ordered[k]!, slot));
-    } else {
-      // A race or a collation-equal value: halves in INPUT order, so an earlier row wins
-      const survivors = { rows: keep.map((i) => group.rows[i]!), generated: group.generated };
-      const halves = keep.length === 1 ? [null] : await bisect(runner, survivors);
-      halves.forEach((slot, k) => inserted.set(keep[k]!, slot));
-    }
+  const inserted = await tryInsert(runner, rowsAt(ordered));
+  if (inserted) {
+    inserted.forEach((slot, k) => (slots[ordered[k]!] = slot));
+  } else {
+    // A race or a collation-equal value: halves in INPUT order, so an earlier row wins
+    const halves = await bisect(runner, rowsAt(keep));
+    halves.forEach((slot, k) => (slots[keep[k]!] = slot));
   }
-  return group.rows.map((_, i) => (skipped.has(i) ? null : inserted.get(i)!));
+  return slots;
 }

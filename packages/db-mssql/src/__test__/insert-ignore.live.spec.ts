@@ -31,6 +31,7 @@ const logger = {
 };
 const t = (type: unknown): any => space.getTable(type as never);
 const item = (id: number, sku: string) => ({ id, sku, qty: 1 });
+const ignore = { onConflict: "ignore" } as const;
 const sent = () => statements.filter((s) => /^(INSERT|SELECT|SET IDENTITY_INSERT)/.test(s));
 const items = () => t(fx.IgItem);
 const ids = async () =>
@@ -78,20 +79,21 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
     const renamed = t(fx.IgRenamed);
     const a = await renamed.insertOne({ label: "a" });
     const b = await renamed.insertMany([{ label: "b" }, { label: "c" }]);
-    const c = await renamed.insertMany([{ label: "d" }], { onConflict: "ignore" });
+    const c = await renamed.insertMany([{ label: "d" }], ignore);
     expect(typeof a.insertedId).toBe("number");
     expect(new Set([a.insertedId, ...b.insertedIds, ...c.insertedIds]).size).toBe(4);
   });
 
   it("all-new, mixed and all-conflict batches", async () => {
-    expect(
-      await items().insertMany([item(1, "a"), item(2, "b")], { onConflict: "ignore" }),
-    ).toEqual({ insertedCount: 2, insertedIds: [1, 2], inserted: [0, 1], conflicts: [] });
-    const mixed = await items().insertMany([item(3, "c"), item(4, "a"), item(2, "z")], {
-      onConflict: "ignore",
+    expect(await items().insertMany([item(1, "a"), item(2, "b")], ignore)).toEqual({
+      insertedCount: 2,
+      insertedIds: [1, 2],
+      inserted: [0, 1],
+      conflicts: [],
     });
+    const mixed = await items().insertMany([item(3, "c"), item(4, "a"), item(2, "z")], ignore);
     expect(mixed).toEqual({ insertedCount: 1, insertedIds: [3], inserted: [0], conflicts: [1, 2] });
-    const none = await items().insertMany([item(1, "a")], { onConflict: "ignore" });
+    const none = await items().insertMany([item(1, "a")], ignore);
     expect(none).toEqual({ insertedCount: 0, insertedIds: [], inserted: [], conflicts: [0] });
     expect(await ids()).toEqual([1, 2, 3]);
   });
@@ -105,7 +107,7 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
         { sku: "s2", label: "two" },
         { sku: "s3", label: "three" },
       ],
-      { onConflict: "ignore" },
+      ignore,
     );
     const stored = await idsBySku(auto);
     expect(result.conflicts).toEqual([0]);
@@ -121,7 +123,7 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
         { sku: "g2", label: "gen" },
         { sku: "g1", label: "dup" },
       ],
-      { onConflict: "ignore" },
+      ignore,
     );
     const stored = await idsBySku(auto);
     expect(ignored.conflicts).toEqual([3]);
@@ -137,7 +139,7 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
         { sku: "CiWins", label: "earlier, generated" },
         { id: 900, sku: "ciwins", label: "later, explicit" },
       ],
-      { onConflict: "ignore" },
+      ignore,
     );
     expect(result.conflicts).toEqual([1]);
     const rows = (await auto.findMany({ filter: { sku: "CiWins" }, controls: {} })) as any[];
@@ -146,10 +148,10 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
 
   it("'A' against a stored 'a' is skipped, standalone and in a caller's transaction", async () => {
     await items().insertOne(item(1, "a"));
-    const alone = await items().insertMany([item(2, "A"), item(3, "c")], { onConflict: "ignore" });
+    const alone = await items().insertMany([item(2, "A"), item(3, "c")], ignore);
     expect(alone).toMatchObject({ insertedIds: [3], conflicts: [0] });
     const inTx = await items().dbAdapter.withTransaction(() =>
-      items().insertMany([item(5, "e"), item(4, "A")], { onConflict: "ignore" }),
+      items().insertMany([item(5, "e"), item(4, "A")], ignore),
     );
     expect(inTx).toMatchObject({ insertedIds: [5], conflicts: [1] });
     expect(await ids()).toEqual([1, 3, 5]);
@@ -158,9 +160,7 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
   it("inside an outer transaction a skipped row never aborts it", async () => {
     await items().insertMany([item(1, "a")]);
     await items().dbAdapter.withTransaction(async () => {
-      const result = await items().insertMany([item(2, "a"), item(3, "c")], {
-        onConflict: "ignore",
-      });
+      const result = await items().insertMany([item(2, "a"), item(3, "c")], ignore);
       expect(result.conflicts).toEqual([0]);
       // the optimistic path too (a failed INSERT ends only itself)
       const optimistic = await items().dbAdapter.insertManyIgnore([item(1, "x"), item(6, "f")], {
@@ -185,7 +185,7 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
           item(102, "s102b"),
           item(103, "s102"),
         ],
-        { onConflict: "ignore" },
+        ignore,
       ),
     );
     expect(result).toEqual({
@@ -205,7 +205,7 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
   it("an all-new batch is ONE statement", async () => {
     await items().insertMany(
       Array.from({ length: 50 }, (_, i) => item(i + 1, `n${i}`)),
-      { onConflict: "ignore" },
+      ignore,
     );
     expect(sent()).toHaveLength(1);
   });
@@ -216,7 +216,7 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
     const rows = Array.from({ length: 64 }, (_, i) => item(i + 1, `s${i}`));
     rows[10] = item(11, "dup1");
     rows[40] = item(1001, "s40");
-    const result = await items().insertMany(rows, { onConflict: "ignore" });
+    const result = await items().insertMany(rows, ignore);
     expect(result.conflicts).toEqual([10, 40]);
     expect(result.insertedCount).toBe(62);
     expect(result.insertedIds).toEqual(
@@ -230,7 +230,7 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
     await items().insertMany(Array.from({ length: 3000 }, (_, i) => item(2 * i + 1, `old${i}`)));
     statements.length = 0;
     const rows = Array.from({ length: 20_000 }, (_, i) => item(i + 1, `n${i + 1}`));
-    const result = await items().insertMany(rows, { onConflict: "ignore" });
+    const result = await items().insertMany(rows, ignore);
     expect(result.insertedCount).toBe(17_000);
     expect(result.conflicts).toHaveLength(3000);
     expect(result.conflicts[0]).toBe(0);
@@ -242,12 +242,10 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
   it("a decimal unique key collides by value (1.5 against a stored 1.50)", async () => {
     const prices = t(fx.IgPrice);
     await prices.insertOne({ price: "1.50" });
-    const alone = await prices.insertMany([{ price: "1.5" }, { price: "2.25" }], {
-      onConflict: "ignore",
-    });
+    const alone = await prices.insertMany([{ price: "1.5" }, { price: "2.25" }], ignore);
     expect(alone.conflicts).toEqual([0]);
     const inTx = await prices.dbAdapter.withTransaction(() =>
-      prices.insertMany([{ price: "3" }, { price: "2.250" }], { onConflict: "ignore" }),
+      prices.insertMany([{ price: "3" }, { price: "2.250" }], ignore),
     );
     expect(inTx.conflicts).toEqual([1]);
     const stored = (await prices.findMany({
@@ -269,12 +267,10 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
         { left: 3, right: "c", label: "D" },
         { left: 4, right: "d", label: "same code", code: 7 },
       ],
-      { onConflict: "ignore" },
+      ignore,
     );
     expect(result).toMatchObject({ insertedIds: [{ left: 3, right: "c" }], conflicts: [0, 2] });
-    const one = await pairs.insertMany([{ left: 1, right: "a", label: "again" }], {
-      onConflict: "ignore",
-    });
+    const one = await pairs.insertMany([{ left: 1, right: "a", label: "again" }], ignore);
     expect(one.conflicts).toEqual([0]);
   });
 

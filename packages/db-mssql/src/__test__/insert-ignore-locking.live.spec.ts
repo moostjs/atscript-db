@@ -26,6 +26,7 @@ let space: DbSpace;
 let driver: MssqlDriver;
 const t = (type: unknown): any => space.getTable(type as never);
 const item = (id: number, sku: string, qty = 1) => ({ id, sku, qty });
+const ignore = { onConflict: "ignore" } as const;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const items = () => t(fx.IgItem);
 const adapter = (): MssqlAdapter => items().dbAdapter;
@@ -98,7 +99,7 @@ describe.skipIf(!reachable)("[mssql live] onConflict: ignore row locks", () => {
     const inserted = signal();
     const release = signal();
     const t1 = adapter().withTransaction(async () => {
-      const r = await items().insertMany([item(1, "a"), item(2, "b")], { onConflict: "ignore" });
+      const r = await items().insertMany([item(1, "a"), item(2, "b")], ignore);
       expect(r.conflicts).toEqual([0]);
       inserted.fire();
       await release.wait; // T1 stays open while the update runs
@@ -115,9 +116,7 @@ describe.skipIf(!reachable)("[mssql live] onConflict: ignore row locks", () => {
     const meet = barrier(2);
     const run = (newId: number) =>
       adapter().withTransaction(async () => {
-        await items().insertMany([item(1, "a"), item(newId, `n${newId}`)], {
-          onConflict: "ignore",
-        });
+        await items().insertMany([item(1, "a"), item(newId, `n${newId}`)], ignore);
         await meet();
         await items().updateOne({ id: 1, qty: newId });
       });
@@ -136,7 +135,7 @@ describe.skipIf(!reachable)("[mssql live] onConflict: ignore row locks", () => {
     const locked = signal();
     const t1 = adapter().withTransaction(async () => {
       const r = await items().insertMany([item(1, "a"), item(2, "b")], {
-        onConflict: "ignore",
+        ...ignore,
         lockConflicts: true,
       });
       expect(r.conflicts).toEqual([0]);
@@ -149,7 +148,7 @@ describe.skipIf(!reachable)("[mssql live] onConflict: ignore row locks", () => {
     const started = Date.now();
     const t2 = adapter().withTransaction(async () => {
       const r = await items().insertMany([item(1, "a"), item(3, "c")], {
-        onConflict: "ignore",
+        ...ignore,
         lockConflicts: true,
       });
       events.push("t2 locked");
@@ -168,10 +167,7 @@ describe.skipIf(!reachable)("[mssql live] onConflict: ignore row locks", () => {
     const release = signal();
     const t1 = adapter().withTransaction(async () => {
       // 1 is stored (locked), 9 is new (looked up without a lock, then inserted)
-      await items().insertMany([item(1, "a"), item(9, "i")], {
-        onConflict: "ignore",
-        lockConflicts: true,
-      });
+      await items().insertMany([item(1, "a"), item(9, "i")], { ...ignore, lockConflicts: true });
       locked.fire();
       await release.wait;
     });
@@ -200,10 +196,7 @@ describe.skipIf(!reachable)("[mssql live] onConflict: ignore row locks", () => {
     const release = signal();
     const t1 = adapter().withTransaction(async () => {
       // 7 is new, its sku "a" is row 1's
-      const r = await items().insertMany([item(7, "a")], {
-        onConflict: "ignore",
-        lockConflicts: true,
-      });
+      const r = await items().insertMany([item(7, "a")], { ...ignore, lockConflicts: true });
       expect(r.conflicts).toEqual([0]);
       locked.fire();
       await release.wait;
@@ -224,7 +217,7 @@ describe.skipIf(!reachable)("[mssql live] onConflict: ignore row locks", () => {
     await other.run(`INSERT INTO "ig_items" ("id", "sku", "qty") VALUES (?, ?, ?)`, [9, "late", 1]);
     const t1 = adapter().withTransaction(() =>
       // the SELECT does not see the uncommitted row; the INSERT waits for its lock
-      items().insertMany([item(10, "j"), item(9, "late")], { onConflict: "ignore" }),
+      items().insertMany([item(10, "j"), item(9, "late")], ignore),
     );
     await sleep(500);
     await other.commit();
@@ -234,9 +227,7 @@ describe.skipIf(!reachable)("[mssql live] onConflict: ignore row locks", () => {
 
   it("explicit ids in a caller's transaction: inserted in key order, ids reported in input order", async () => {
     const r = await adapter().withTransaction(() =>
-      items().insertMany([item(5, "e"), item(1, "a"), item(3, "c"), item(4, "d")], {
-        onConflict: "ignore",
-      }),
+      items().insertMany([item(5, "e"), item(1, "a"), item(3, "c"), item(4, "d")], ignore),
     );
     expect(r).toEqual({
       insertedCount: 3,
@@ -256,7 +247,7 @@ describe.skipIf(!reachable)("[mssql live] onConflict: ignore row locks", () => {
           { sku: "s1", label: "dup" },
           { sku: "s3", label: "three" },
         ],
-        { onConflict: "ignore" },
+        ignore,
       ),
     );
     const stored = Object.fromEntries(
