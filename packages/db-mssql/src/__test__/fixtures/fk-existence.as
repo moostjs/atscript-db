@@ -53,8 +53,6 @@ export interface FxTask {
     @db.rel.FK
     @db.rel.onDelete 'setNull'
     reviewerId?: FxOwner.id
-
-    hours?: number.int
 }
 
 // Keeps its owner (restrict)
@@ -127,6 +125,4 @@ export interface FxLine {
 
     @db.rel.FK 'order'
     no: FxOrder.no
-
-    qty?: number.int
 }

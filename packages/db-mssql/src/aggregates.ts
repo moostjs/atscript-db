@@ -1,4 +1,4 @@
-import { exactKindOf } from "@atscript/db";
+import { exactKindOf, isPlainObject } from "@atscript/db";
 import type { DbControls, TDbFieldMeta, UniquSelect } from "@atscript/db";
 import { resolveAlias } from "@atscript/db/agg";
 import type { TDbAggregateFn } from "@atscript/db/agg";
@@ -121,29 +121,27 @@ export function mssqlCountDistinctColumns(columns: readonly string[], when?: str
   return `COUNT(DISTINCT CASE WHEN ${guard} THEN JSON_ARRAY(${columns.join(", ")}) END)`;
 }
 
-/** Whether aggregate `fn`'s value is one of its column's own: `min` / `max` (`first` / `last` are picks too). */
-function pickFn(fn: string): boolean {
-  return fn === "min" || fn === "max";
-}
+/** The aggregates whose value is one of its column's own. */
+const PICK_FNS = new Set(["min", "max", "first", "last"]);
 
 /**
- * The aliases of one level's aggregates over a field whose `$fn` passes
- * `fns`, and of its `first` / `last` picks, each with its source field.
+ * The aliases of one level's aggregates over a field (`first` / `last`
+ * included) that `keep` accepts, each with its source field.
  */
 function aliasSources(
   select: UniquSelect | undefined,
-  fns: (fn: string) => boolean,
+  keep: (fn: string, field: TDbFieldMeta) => boolean,
 ): Map<string, TDbFieldMeta> {
   const out = new Map<string, TDbFieldMeta>();
   if (!select) return out;
-  const add = (alias: string, column: string) => {
+  const add = (fn: string, alias: string, column: string) => {
     const field = select.sources.get(column);
-    if (field) out.set(alias, field);
+    if (field && keep(fn, field)) out.set(alias, field);
   };
   for (const expr of select.aggregates ?? []) {
-    if (typeof expr.$field === "string" && fns(expr.$fn)) add(resolveAlias(expr), expr.$field);
+    if (typeof expr.$field === "string") add(expr.$fn, resolveAlias(expr), expr.$field);
   }
-  for (const fl of select.firstLast ?? []) add(fl.alias, fl.column);
+  for (const fl of select.firstLast ?? []) add(fl.fn, fl.alias, fl.column);
   return out;
 }
 
@@ -152,9 +150,7 @@ function aliasSources(
  * entries over a `decimal` or `long` source, each with that source's field.
  */
 function exactAliasSources(select: UniquSelect | undefined): Map<string, TDbFieldMeta> {
-  const out = aliasSources(select, exactFn);
-  for (const [alias, field] of out) if (!exactKindOf(field.designType)) out.delete(alias);
-  return out;
+  return aliasSources(select, (fn, field) => exactFn(fn) && !!exactKindOf(field.designType));
 }
 
 /**
@@ -196,33 +192,32 @@ export function exactGroupKeys(
 /** The operators whose operand is compared with the values (each `$in` / `$nin` item). */
 const COMPARE_OPS = new Set(["$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin"]);
 
-/** `having` with `format` of a key applied to each of that key's comparands; `$and` / `$or` / `$not` walked. */
+/** A `$having` entry (a bare value or an operator map) with `format` applied to each comparand. */
+function formatEntry(value: unknown, format: (value: unknown) => unknown): unknown {
+  if (!isPlainObject(value)) return format(value);
+  const out: Record<string, unknown> = {};
+  for (const [op, operand] of Object.entries(value)) {
+    if (!COMPARE_OPS.has(op)) out[op] = operand;
+    else out[op] = Array.isArray(operand) ? operand.map(format) : format(operand);
+  }
+  return out;
+}
+
+/** `having` with each entry of a key in `formats` formatted by it; `$and` / `$or` / `$not` walked. */
 function formatComparands(
   having: unknown,
   formats: ReadonlyMap<string, (value: unknown) => unknown>,
 ): unknown {
-  if (typeof having !== "object" || having === null || Array.isArray(having)) return having;
+  if (!isPlainObject(having)) return having;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(having)) {
-    const format = formats.get(key);
     if (key === "$and" || key === "$or") {
-      out[key] = Array.isArray(value) ? value.map((f) => formatComparands(f, formats)) : value;
+      out[key] = (value as unknown[]).map((f) => formatComparands(f, formats));
     } else if (key === "$not") {
       out[key] = formatComparands(value, formats);
-    } else if (!format) {
-      out[key] = value;
-    } else if (typeof value !== "object" || value === null || value instanceof Date) {
-      out[key] = format(value);
     } else {
-      const ops: Record<string, unknown> = {};
-      for (const [op, operand] of Object.entries(value)) {
-        ops[op] = !COMPARE_OPS.has(op)
-          ? operand
-          : Array.isArray(operand)
-            ? operand.map(format)
-            : format(operand);
-      }
-      out[key] = ops;
+      const format = formats.get(key);
+      out[key] = format ? formatEntry(value, format) : value;
     }
   }
   return out;
@@ -241,21 +236,18 @@ export function pickComparands(
   controls: DbControls,
   toStorage: (field: TDbFieldMeta) => ((value: unknown) => unknown) | undefined,
 ): DbControls {
+  if (!controls.$having && !controls.$from?.$having) return controls;
   const formats = new Map<string, (value: unknown) => unknown>();
   for (const select of [controls.$from?.$select, controls.$select]) {
-    for (const [alias, field] of aliasSources(select, pickFn)) {
+    for (const [alias, field] of aliasSources(select, (fn) => PICK_FNS.has(fn))) {
       const format = toStorage(field);
       if (format) formats.set(alias, format);
     }
   }
   if (formats.size === 0) return controls;
+  const rewrite = (having: unknown) => formatComparands(having, formats) as DbControls["$having"];
   const out = { ...controls };
-  if (out.$having) out.$having = formatComparands(out.$having, formats) as DbControls["$having"];
-  if (out.$from?.$having) {
-    out.$from = {
-      ...out.$from,
-      $having: formatComparands(out.$from.$having, formats) as DbControls["$having"],
-    };
-  }
+  if (out.$having) out.$having = rewrite(out.$having);
+  if (out.$from?.$having) out.$from = { ...out.$from, $having: rewrite(out.$from.$having) };
   return out;
 }

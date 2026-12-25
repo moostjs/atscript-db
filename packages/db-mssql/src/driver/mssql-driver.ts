@@ -62,8 +62,7 @@ async function loadMssql(): Promise<TMssqlModule> {
  * never a raw batch: a `SET` in a batch would stay on the pooled session).
  * With `params` its `?` placeholders are numbered and bound with their
  * types; without, it runs as written (DDL). The rows are read in array
- * row mode and made objects by {@link rowObjects}: a repeated column name
- * has one value, as on pg and mysql2.
+ * row mode and made objects by {@link rowObjects}.
  */
 async function execute(
   request: TMssqlRequest,

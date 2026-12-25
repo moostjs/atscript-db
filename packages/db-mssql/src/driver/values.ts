@@ -1,5 +1,5 @@
 /** One column of a result set, as node-mssql describes it in array row mode. */
-export interface TColumnMeta {
+interface TColumnMeta {
   name: string;
   type?: { declaration?: string };
 }
@@ -26,17 +26,14 @@ export function rowObjects(recordset: TMssqlRecordset): Record<string, unknown>[
   const columns = recordset.columns ?? [];
   const names = columns.map((column) => column.name);
   const bigint = columns.map((column) => column.type?.declaration === "bigint");
-  const rows: Record<string, unknown>[] = Array.from({ length: recordset.length });
-  for (let r = 0; r < recordset.length; r++) {
-    const values = recordset[r]!;
+  return recordset.map((values) => {
     const row: Record<string, unknown> = {};
     for (let i = 0; i < names.length; i++) {
       const value = values[i];
       row[names[i]!] = bigint[i] && typeof value === "string" ? bigintValue(value) : value;
     }
-    rows[r] = row;
-  }
-  return rows;
+    return row;
+  });
 }
 
 /** BIGINT text as a number while it is a safe integer, else as is. */

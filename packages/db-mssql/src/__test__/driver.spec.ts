@@ -19,22 +19,19 @@ interface TSent {
 
 type TResult = { recordset?: Record<string, unknown>[] | unknown[][]; rowsAffected?: number[] };
 
-type TColumns = Record<string, { type: { declaration: string } }>;
-
 /**
  * `recordset` as node-mssql answers a request in array row mode (the
  * driver's): an answer of value arrays as it is; one of row objects as value
- * arrays, its `columns` (a name → type map, if any) as the ordered list.
+ * arrays, with untyped `columns`.
  */
 function inArrayRowMode(recordset: TResult["recordset"]): TResult["recordset"] {
   if (!recordset || recordset.every((row) => Array.isArray(row))) return recordset;
   const rows = recordset as Record<string, unknown>[];
   const names = [...new Set(rows.flatMap((row) => Object.keys(row)))];
-  const types = (rows as { columns?: TColumns }).columns;
   return Object.defineProperty(
     rows.map((row) => names.map((name) => row[name])),
     "columns",
-    { value: names.map((name) => ({ name, type: types?.[name]?.type })) },
+    { value: names.map((name) => ({ name })) },
   );
 }
 
@@ -100,9 +97,8 @@ function poolDouble(
             rowsAffected: [1],
           };
         }
-        const answer = opts.respond?.(sql, via);
+        const answer = opts.respond?.(sql, via) ?? { recordset: [], rowsAffected: [] };
         if (answer instanceof Error) throw answer;
-        if (!answer) return { recordset: inArrayRowMode([]), rowsAffected: [] };
         return { ...answer, recordset: inArrayRowMode(answer.recordset) };
       },
     };
@@ -271,8 +267,8 @@ describe("MssqlDriver: statements", () => {
   });
 
   it("run sums the row counts and returns the first result set; BIGINT values normalised", async () => {
-    const recordset = Object.defineProperty([{ id: "7" }, { id: "9007199254740993" }], "columns", {
-      value: { id: { type: { declaration: "bigint" } } },
+    const recordset = Object.defineProperty([["7"], ["9007199254740993"]], "columns", {
+      value: [{ name: "id", type: { declaration: "bigint" } }],
     });
     const pool = poolDouble({ respond: () => ({ recordset, rowsAffected: [2, 0] }) });
     const driver = new MssqlDriver(pool);
