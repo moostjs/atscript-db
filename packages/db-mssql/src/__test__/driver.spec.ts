@@ -469,17 +469,22 @@ describe("toDriverError", () => {
     );
   });
 
-  it("3609 (a trigger's ROLLBACK) reports the trigger's own error before it; alone it stays", () => {
-    const rolledBack = "The transaction ended in the trigger. The batch has been aborted.";
-    const error = toDriverError(
-      requestError(3609, rolledBack, [requestError(50000, "rv:negative")]),
-    ) as MssqlDriverError;
-    expect(error).toMatchObject({ number: 50000, message: "rv:negative", code: "EREQUEST" });
-    expect(toDriverError(requestError(3609, rolledBack))).toMatchObject({
-      number: 3609,
-      message: rolledBack,
-    });
-  });
+  it.each([
+    [3609, "The transaction ended in the trigger. The batch has been aborted."],
+    [
+      3616,
+      "An error was raised during trigger execution. The batch has been aborted and the user transaction, if any, has been rolled back.",
+    ],
+  ])(
+    "%i (a trigger ended the transaction) reports the trigger's own error before it; alone it stays",
+    (n, ended) => {
+      const error = toDriverError(
+        requestError(n, ended, [requestError(50000, "rv:negative")]),
+      ) as MssqlDriverError;
+      expect(error).toMatchObject({ number: 50000, message: "rv:negative", code: "EREQUEST" });
+      expect(toDriverError(requestError(n, ended))).toMatchObject({ number: n, message: ended });
+    },
+  );
 
   it("an aborted transaction reports the error that ended it", () => {
     const reason = requestError(1205, "deadlocked");

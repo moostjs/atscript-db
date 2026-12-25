@@ -164,4 +164,43 @@ describe.skipIf(!reachable)("[mssql live] RULE_VIOLATION", () => {
       await driver.exec(`DROP TRIGGER rv_raise`);
     }
   });
+
+  // 3616: an error in a trigger dooms the transaction; its CATCH raises it again, or swallows it
+  it("a trigger's CATCH that raises again (3616): its own text, the transaction ended there", async () => {
+    const catching = (handler: string) =>
+      `CREATE OR ALTER TRIGGER rv_catch ON rv_items AFTER INSERT AS BEGIN SET NOCOUNT ON; ` +
+      `BEGIN TRY IF EXISTS (SELECT 1 FROM inserted WHERE qty > 100) THROW 50001, 'rv:caught', 1; END TRY ` +
+      `BEGIN CATCH ${handler} END CATCH END`;
+    await driver.exec(
+      catching(`DECLARE @m NVARCHAR(200) = ERROR_MESSAGE(); RAISERROR(@m, 16, 1);`),
+    );
+    try {
+      const CAUGHT = { code: "RULE_VIOLATION", message: "rv:caught" };
+      const error = await caught(t.insertOne({ id: 2, qty: 101 }));
+      expect(error).toMatchObject(CAUGHT);
+      expect(error.cause).toMatchObject({ number: 50000 });
+      expect(await rows()).toEqual([[1, 5]]);
+      const commit = await caught(
+        t.getAdapter().withTransaction(async () => {
+          await t.insertOne({ id: 10, qty: 1 });
+          expect(await caught(t.insertOne({ id: 11, qty: 101 }))).toMatchObject(CAUGHT);
+          expect(await caught(t.insertOne({ id: 12, qty: 1 }))).toMatchObject(CAUGHT);
+        }),
+      );
+      expect(commit).toMatchObject(CAUGHT);
+      expect(await rows()).toEqual([[1, 5]]);
+
+      // swallowed: SQL Server's own text
+      await driver.exec(catching(`DECLARE @x INT = 1;`));
+      const swallowed = await caught(t.insertOne({ id: 2, qty: 101 }));
+      expect(swallowed).toMatchObject({
+        code: "RULE_VIOLATION",
+        message: expect.stringContaining("An error was raised during trigger execution"),
+      });
+      expect(swallowed.cause).toMatchObject({ number: 3616 });
+      expect(await rows()).toEqual([[1, 5]]);
+    } finally {
+      await driver.exec(`DROP TRIGGER rv_catch`);
+    }
+  });
 });

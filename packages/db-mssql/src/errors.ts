@@ -50,14 +50,19 @@ const USER_ERROR = 50000;
 /** "The transaction ended in the trigger. The batch has been aborted.": a trigger's `ROLLBACK TRANSACTION`. */
 const TRIGGER_ENDED_TRANSACTION = 3609;
 
+/** "An error was raised during trigger execution. The batch has been aborted…": an error that doomed the transaction in a trigger. */
+const TRIGGER_RAISED_ERROR = 3616;
+
 /**
  * A rule of the database that refused a write, as `RULE_VIOLATION` with
  * SQL Server's text, else `undefined`:
  *
  * - a trigger's error, a user error number: `THROW`, or `RAISERROR` at
  *   severity 11 or more — its own text;
- * - 3609, a trigger's `ROLLBACK TRANSACTION` (after a `RAISERROR`, the
- *   driver reports that one: `toDriverError`);
+ * - 3609, a trigger's `ROLLBACK TRANSACTION`, and 3616, an error that
+ *   doomed the transaction in a trigger (its CATCH's `RAISERROR`, or one
+ *   it swallowed): after an error of the trigger's own, the driver
+ *   reports that one (`toDriverError`);
  * - 547 of a CHECK constraint, with the constraint's name.
  *
  * A `THROW` or `ROLLBACK` in a trigger undoes the write and ends the
@@ -68,7 +73,9 @@ export function mssqlRuleViolation(error: unknown): DbError | undefined {
   const n = errorNumber(error);
   if (n === undefined) return undefined;
   const message = (error as Error).message;
-  if (n >= USER_ERROR || n === TRIGGER_ENDED_TRANSACTION) return ruleViolation(message, error);
+  if (n >= USER_ERROR || n === TRIGGER_ENDED_TRANSACTION || n === TRIGGER_RAISED_ERROR) {
+    return ruleViolation(message, error);
+  }
   const check = n === 547 ? quoted(message, "CHECK constraint ", '"') : undefined;
   return check === undefined ? undefined : ruleViolation(message, error, check);
 }
@@ -78,9 +85,13 @@ export function mssqlRuleViolation(error: unknown): DbError | undefined {
  *
  * - 2627 (PRIMARY KEY / UNIQUE constraint), 2601 (unique index) → `CONFLICT`
  *   with the constraint or index name (the table layer resolves it);
- * - a trigger's refusal, a CHECK (547) → `RULE_VIOLATION`
- *   ({@link mssqlRuleViolation}); in a transaction the server ended, every
- *   later statement fails with the same error, so answers the same;
+ * - a trigger's refusal (its `THROW` or `RAISERROR`, its `ROLLBACK`: 3609,
+ *   an error that doomed the transaction: 3616), a CHECK (547) →
+ *   `RULE_VIOLATION` ({@link mssqlRuleViolation}); in a transaction the
+ *   server ended, every later statement fails with the same error, so
+ *   answers the same. A trigger's `RAISERROR` without `ROLLBACK` answers
+ *   `RULE_VIOLATION` too, though the row stays written (SQL Server reports
+ *   the error and goes on);
  * - 547 → a child naming no parent: `FK_VIOLATION` with the constraint's
  *   columns from `ctx.fkByName`; a parent still referenced:
  *   `FK_VIOLATION` with the referencing table;

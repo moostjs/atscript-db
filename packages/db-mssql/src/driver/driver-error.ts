@@ -13,6 +13,9 @@ const SEE_PREVIOUS_ERRORS = 1750;
 /** "The transaction ended in the trigger. The batch has been aborted." (a trigger's ROLLBACK) — after the trigger's own error, when it raised one. */
 const TRIGGER_ENDED_TRANSACTION = 3609;
 
+/** "An error was raised during trigger execution. The batch has been aborted…" (a trigger's error that doomed the transaction, its CATCH's RAISERROR) — after the trigger's own error, when it raised one. */
+const TRIGGER_RAISED_ERROR = 3616;
+
 /** "ALTER TABLE ALTER COLUMN c failed because one or more objects access this column." — the errors before it (5074) name them. */
 const OBJECTS_ACCESS_COLUMN = 4922;
 
@@ -64,8 +67,10 @@ export class MssqlDriverError extends Error {
  *
  * - "See previous errors" (1750, a failed CREATE of a constraint or index)
  *   reports the first preceding error instead: 1776, 1778, 1753, 1757, 1785…;
- *   so does "The transaction ended in the trigger" (3609, a trigger's
- *   ROLLBACK): the trigger's own error, its `RAISERROR` text.
+ *   so do "The transaction ended in the trigger" (3609, a trigger's
+ *   ROLLBACK) and "An error was raised during trigger execution" (3616, a
+ *   trigger's error in a transaction it doomed, its CATCH's `RAISERROR`):
+ *   the trigger's own error, its `THROW` / `RAISERROR` text.
  * - "One or more objects access this column" (4922) is said after the
  *   preceding errors that name each object (5074).
  * - A transaction the server ended (`EABORT` / `ENOTBEGUN` after a deadlock
@@ -80,7 +85,9 @@ export function toDriverError(error: unknown): unknown {
     source = err.originalError;
   }
   const reasonBefore =
-    source.number === SEE_PREVIOUS_ERRORS || source.number === TRIGGER_ENDED_TRANSACTION;
+    source.number === SEE_PREVIOUS_ERRORS ||
+    source.number === TRIGGER_ENDED_TRANSACTION ||
+    source.number === TRIGGER_RAISED_ERROR;
   if (reasonBefore && source.precedingErrors?.[0]) {
     source = source.precedingErrors[0];
   }

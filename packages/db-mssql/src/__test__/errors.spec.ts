@@ -94,10 +94,18 @@ describe("mapWriteError", () => {
     },
   );
 
-  it("3609, a trigger's ROLLBACK without an error of its own: RULE_VIOLATION", () => {
-    const message = "The transaction ended in the trigger. The batch has been aborted.";
-    expect(mapped(err(3609, message))).toMatchObject({ code: "RULE_VIOLATION", message });
-  });
+  it.each([
+    [3609, "The transaction ended in the trigger. The batch has been aborted."],
+    [
+      3616,
+      "An error was raised during trigger execution. The batch has been aborted and the user transaction, if any, has been rolled back.",
+    ],
+  ])(
+    "%i, a trigger ended the transaction without an error of its own: RULE_VIOLATION",
+    (n, message) => {
+      expect(mapped(err(n, message))).toMatchObject({ code: "RULE_VIOLATION", message });
+    },
+  );
 
   it("515: INVALID_QUERY at the column", () => {
     const message =
