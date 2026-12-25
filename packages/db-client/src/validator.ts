@@ -249,13 +249,14 @@ function readOnlyPaths(fields: MetaResponse["fields"]): ReadonlySet<string> {
   return out;
 }
 
-/** An error entry at `path`, keeping its `code` / `params` (never `details`). */
+/** An error entry at `path`, keeping its `code` / `params` / `custom` (never `details`). */
 function toEntry(
-  { message, code, params }: Pick<ServerErrorEntry, "message" | "code" | "params">,
+  { message, code, params, custom }: Omit<ServerErrorEntry, "path" | "details">,
   path: string,
 ): ServerErrorEntry {
   const entry: ServerErrorEntry = { path, message };
   if (code !== undefined) entry.code = code;
   if (params !== undefined) entry.params = params;
+  if (custom) entry.custom = true;
   return entry;
 }

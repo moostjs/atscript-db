@@ -79,6 +79,8 @@ describe.skipIf(!reachable)("[mysql live] locking reads and isolation", () => {
     );
     expect(rc).toEqual([1, 20]);
 
+    // asked first: nobody would handle `repeatable` while the answer is on its way
+    const refuses = await mysqlRefusesChangedRows();
     const repeatable = adapter().withTransaction(async () => {
       const before = ((await items().findById(2)) as any).qty;
       await bump(30);
@@ -86,7 +88,7 @@ describe.skipIf(!reachable)("[mysql live] locking reads and isolation", () => {
       const locking = ((await items().findById(2, { lock: "share" })) as any).qty;
       return [before, plain, locking];
     });
-    if (await mysqlRefusesChangedRows()) {
+    if (refuses) {
       await expect(repeatable).rejects.toMatchObject({ code: "SERIALIZATION_FAILURE" });
     } else {
       expect(await repeatable).toEqual([20, 20, 30]);

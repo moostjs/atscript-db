@@ -57,15 +57,15 @@ No database promises an order without `$sort`.
 
 ## Writes and transactions {#writes}
 
-|                                                                                 | SQLite              | PostgreSQL              | MySQL      | MongoDB                                              | Memory            |
-| ------------------------------------------------------------------------------- | ------------------- | ----------------------- | ---------- | ---------------------------------------------------- | ----------------- |
-| An error in a [transaction](/api/transactions) undoes everything                | yes                 | yes                     | yes        | only with a replica set                              | **no**            |
-| An error that you catch inside the transaction                                  | it goes on          | **the next call fails** | it goes on | **the function starts again**, for up to two minutes | it goes on        |
-| Two transactions at the same time                                               | one after the other | yes                     | yes        | yes                                                  | nothing is undone |
-| [`lock`](/api/locking-reads) when reading                                       | no effect           | yes                     | yes        | **refused**                                          | one lock for all  |
-| [`isolation: "serializable"`](/api/isolation)                                   | always              | yes                     | yes        | **refused**                                          | no effect         |
-| [`noAction`](/relations/referential-actions): delete a row that others refer to | refused             | refused                 | refused    | **deleted**                                          | **deleted**       |
-| `setDefault` in such a rule                                                     | yes                 | yes                     | **no**     | yes                                                  | yes               |
+|                                                                                 | SQLite              | PostgreSQL                                 | MySQL                               | MongoDB                                              | Memory            |
+| ------------------------------------------------------------------------------- | ------------------- | ------------------------------------------ | ----------------------------------- | ---------------------------------------------------- | ----------------- |
+| An error in a [transaction](/api/transactions) undoes everything                | yes                 | yes                                        | yes                                 | only with a replica set                              | **no**            |
+| An error that you catch inside the transaction                                  | it goes on          | **the next call and the transaction fail** | it goes on, except after a deadlock | **the function starts again**, for up to two minutes | it goes on        |
+| Two transactions at the same time                                               | one after the other | yes                                        | yes                                 | yes                                                  | nothing is undone |
+| [`lock`](/api/locking-reads) when reading                                       | no effect           | yes                                        | yes                                 | **refused**                                          | one lock for all  |
+| [`isolation: "serializable"`](/api/isolation)                                   | always              | yes                                        | yes                                 | **refused**                                          | no effect         |
+| [`noAction`](/relations/referential-actions): delete a row that others refer to | refused             | refused                                    | refused                             | **deleted**                                          | **deleted**       |
+| `setDefault` in such a rule                                                     | yes                 | yes                                        | **no**                              | yes                                                  | yes               |
 
 ## Text search {#search}
 

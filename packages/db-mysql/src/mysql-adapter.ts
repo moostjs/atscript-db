@@ -296,6 +296,12 @@ type TMysqlExecutor = Pick<TMysqlDriver, "run" | "all" | "get" | "exec">;
 /** Connections whose COMMIT failed: the transaction is over, no ROLLBACK may follow. */
 const endedTx = new WeakSet<object>();
 
+/** After these the server has undone the whole transaction; what follows would run on its own. */
+const WHOLE_TX_CODES: ReadonlySet<unknown> = new Set<DbErrorCode>([
+  "DEADLOCK",
+  "SERIALIZATION_FAILURE",
+]);
+
 /**
  * ER_LOCK_DEADLOCK rolled the whole transaction back; ER_LOCK_WAIT_TIMEOUT /
  * ER_LOCK_NOWAIT (3572, a `NOWAIT` locking read) failed the statement. ER_CHECKREAD (1020):
@@ -410,14 +416,62 @@ async function releaseFailed(conn: TMysqlConnection, error: unknown): Promise<vo
 
 /** `exec` whose statements reject with the retryable `DbError` on contention (any statement can be the deadlock victim). */
 function contentionExec(exec: TMysqlExecutor): TMysqlExecutor {
-  const contention = (error: unknown): never => {
-    throw mapContention(error);
+  return wrapExec(exec, (statement) =>
+    statement().catch((error: unknown): never => {
+      throw mapContention(error);
+    }),
+  );
+}
+
+/** An open transaction: its statements, in the order they came, and why no further one may run. */
+interface TOpenTx {
+  exec: TMysqlExecutor;
+  last: Promise<unknown>;
+  over?: unknown;
+}
+
+/** The open transaction on each connection, shared by the tables that write in it. */
+const openTxs = new WeakMap<TMysqlConnection, TOpenTx>();
+
+/**
+ * The transaction on `conn`. It runs one statement at a time (the connection
+ * does so anyway): what waits behind a deadlock, or behind the error that
+ * makes the caller roll back, must not run after it on its own.
+ */
+function openTx(conn: TMysqlConnection): TOpenTx {
+  const known = openTxs.get(conn);
+  if (known) return known;
+  const tx: TOpenTx = {
+    last: Promise.resolve(),
+    exec: wrapExec(conn, (statement) => {
+      const next = tx.last.then(async () => {
+        if (tx.over) throw tx.over;
+        try {
+          return await statement();
+        } catch (error) {
+          const mapped = mapContention(error);
+          if (mapped instanceof DbError && WHOLE_TX_CODES.has(mapped.code)) tx.over = mapped;
+          throw mapped;
+        }
+      });
+      tx.last = next.catch(() => {});
+      return next;
+    }),
   };
+  openTxs.set(conn, tx);
+  return tx;
+}
+
+/** `exec` with every statement started by `run`. */
+function wrapExec(
+  exec: TMysqlExecutor,
+  run: <T>(statement: () => Promise<T>) => Promise<T>,
+): TMysqlExecutor {
   return {
-    run: (sql, params) => exec.run(sql, params).catch(contention),
-    all: <T>(sql: string, params?: unknown[]) => exec.all<T>(sql, params).catch(contention),
-    get: <T>(sql: string, params?: unknown[]) => exec.get<T>(sql, params).catch(contention),
-    exec: (sql) => exec.exec(sql).catch(contention),
+    run: (sql, params) => run(() => exec.run(sql, params)),
+    all: <T>(sql: string, params?: unknown[]) => run(() => exec.all<T>(sql, params)),
+    get: <T>(sql: string, params?: unknown[]) => run(() => exec.get<T>(sql, params)),
+    exec: (sql) => run(() => exec.exec(sql)),
   };
 }
 
@@ -561,7 +615,6 @@ export class MysqlAdapter extends BaseDbAdapter {
   private _charsetFields = new Map<string, string>();
   private _space?: DbSpace;
   private _poolExec?: TMysqlExecutor;
-  private _txExecs = new WeakMap<TMysqlConnection, TMysqlExecutor>();
   /** Memo of {@link _keyTableCharsets} — it also makes its warning fire once. */
   private _keyTableCharsetsMemo?: ReadonlyMap<string, TMysqlCharset>;
 
@@ -675,6 +728,11 @@ export class MysqlAdapter extends BaseDbAdapter {
 
   protected override async _commitTransaction(state: unknown): Promise<void> {
     const conn = state as TMysqlConnection;
+    const tx = openTx(conn);
+    await tx.last;
+    // (the caller rolls back, which releases the connection)
+    if (tx.over) throw tx.over;
+    openTxs.delete(conn);
     try {
       this._log("COMMIT");
       await conn.exec("COMMIT");
@@ -692,6 +750,10 @@ export class MysqlAdapter extends BaseDbAdapter {
   protected override async _rollbackTransaction(state: unknown): Promise<void> {
     const conn = state as TMysqlConnection;
     if (endedTx.delete(conn)) return;
+    const tx = openTx(conn);
+    tx.over ??= new Error("The transaction was rolled back");
+    await tx.last;
+    openTxs.delete(conn);
     try {
       this._log("ROLLBACK");
       await conn.exec("ROLLBACK");
@@ -711,9 +773,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     if (!conn) {
       return (this._poolExec ??= contentionExec(this.driver));
     }
-    let exec = this._txExecs.get(conn);
-    if (!exec) this._txExecs.set(conn, (exec = contentionExec(conn)));
-    return exec;
+    return openTx(conn).exec;
   }
 
   /**

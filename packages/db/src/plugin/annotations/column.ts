@@ -1114,10 +1114,10 @@ export const dbColumnAnnotations: TAnnotationsTree = {
       const errors = [] as TMessages;
       const definition = annotationTarget(token, doc)?.getDefinition();
 
-      // J1: warning on primitive types
+      // J1: warning on primitive types; `unknown` has no typed column to use instead
       if (definition && isRef(definition)) {
         const unwound = doc.unwindRef(definition);
-        if (unwound && isPrimitive(unwound.def)) {
+        if (unwound && isPrimitive(unwound.def) && unwound.def.id !== "unknown") {
           errors.push({
             message:
               "@db.json on a primitive field stores it as one JSON column — filterable only with $exists and never sortable; drop @db.json for a typed scalar column",

@@ -136,6 +136,10 @@ const { matchedCount } = await this.table.updateMany(
 
 An entry of [`@DbRowActions`](./action-buttons) takes `requiredFields` and `disabled` too. There they decide only what is shown. The handler behind it needs the rule once more.
 
+## Rules in a subclass
+
+An override without a `disabled` of its own keeps the rule of the base. With one, only that one counts: see [Change an action in a subclass](./action-reference#overrides).
+
 ## Next steps
 
 - [Limit the Rows of an Action](./action-access): rules that depend on the user

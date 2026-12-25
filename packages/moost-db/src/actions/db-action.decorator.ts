@@ -2,28 +2,25 @@ import { Intercept, Pipe } from "moost";
 
 import { getAtscriptDbMate } from "../mate";
 import { isAsValueHelpControllerSubclass, valueHelpActionError } from "./controller-registry";
-import {
-  buildGateInterceptor,
-  buildTargetInterceptor,
-  buildThinInterceptor,
-} from "./gate-interceptor";
+import { ownMethodMeta } from "./current-action";
+import { actionInterceptor } from "./gate-interceptor";
 import { markHandlerStartPipe } from "./handler-start";
 import { WARN_PREFIX, mergeActionMeta } from "./keys";
-import { scanParamLevel } from "./param-level";
-import { actionPrepareInterceptor } from "./prepare-request";
-import type { DbActionOpts, FlatKey, TOnDisabledRows } from "./types";
-import { disabledRuleOf } from "./verdict";
+import type { DbActionOpts, FlatKey } from "./types";
 
 /**
  * Mark a controller method as a database action surfaced via `/meta`. Writes
- * `atscript_db_action` metadata and, for every `'row'` / `'rows'` action,
- * registers a Moost interceptor: the batch gate for a `@DbActionTarget()`
- * handler, the gate when `disabled` is set, else the
- * bound-table injector that also verifies the ids against the controller's
- * row overlay. Either first awaits the controller's
+ * `atscript_db_action` metadata and registers {@link actionInterceptor}, which
+ * at each request awaits the controller's
  * `prepareRequest({ endpoint: "action", action })` when it defines one —
- * before any id is validated or row loaded; a `'table'`-level action on an
- * `AsReadableController` subclass gets an interceptor for that alone.
+ * before any id is validated or row loaded — and then, for a `'row'` /
+ * `'rows'` action, runs the gate: `disabled` when it is set, batch by batch
+ * for a `@DbActionTarget()` handler, else only the check of the ids against
+ * the controller's row overlay.
+ *
+ * On an override of a base's action (under `@Inherit()`) the options merge
+ * with those of the base, and the base's parameter decorators count where the
+ * override has none — see `actionMetaOf`.
  * Stacking two `@DbAction` on the same method
  * is undefined and emits a warning. Throws on a value-help controller
  * (value-help controllers do not support actions).
@@ -39,81 +36,43 @@ export function DbAction<TRow = unknown, const R extends readonly FlatKey<TRow>[
   opts: DbActionOpts<TRow, R> = {} as DbActionOpts<TRow, R>,
 ): MethodDecorator {
   const mate = getAtscriptDbMate();
-  return ((target: object, propertyKey: string | symbol, descriptor: PropertyDescriptor) => {
-    // Read before mate.decorate so mergeActionMeta doesn't overwrite the prior name.
-    const priorName = mate.read(target, propertyKey as string)?.atscript_db_action?.name;
-    if (priorName) {
+  return ((target: object, propertyKey: string, descriptor: PropertyDescriptor) => {
+    const ctor = typeof target === "function" ? target : target.constructor;
+    const prior = ownMethodMeta(ctor, propertyKey);
+    const stacked = prior?.interceptors?.some((i) => i.handler === actionInterceptor);
+    if (stacked) {
       // eslint-disable-next-line no-console
       console.warn(
         `${WARN_PREFIX} stacking @DbAction on the same method is undefined; declare one per method. ` +
-          `Detected: "${priorName}" and "${name}".`,
+          `Detected: "${prior?.atscript_db_action?.name}" and "${name}".`,
       );
     }
 
-    mate.decorate((current) => ({
-      ...current,
-      atscript_db_action: mergeActionMeta(current, {
-        name,
-        opts: opts as DbActionOpts,
-      }),
-    }))(target, propertyKey, descriptor);
+    const inherited = mate.read(Object.getPrototypeOf(target), propertyKey)?.params ?? [];
+    mate.decorate((current) => {
+      const { params } = current;
+      // `...args` has ONE design type, and moost merges the base's parameters by index:
+      // without the others here an `@InputForm()` behind the first would get lost.
+      if (params?.every((p) => Object.keys(p).every((key) => key === "type"))) {
+        for (const { type } of inherited.slice(params.length)) params.push({ type });
+      }
+      return {
+        ...current,
+        atscript_db_action: mergeActionMeta(current, { name, opts: opts as DbActionOpts }),
+      };
+    })(target, propertyKey, descriptor);
 
     // Value-help controllers don't surface actions — and the `@Post` route
     // would run ungated — so an action there is a hard error.
-    const ctor = typeof target === "function" ? target : target.constructor;
     if (isAsValueHelpControllerSubclass(ctor)) {
       throw valueHelpActionError(ctor.name, [name]);
     }
 
-    // Marks the moment the handler starts (every argument resolved): a
-    // query target counts a batch as run only from there.
-    Pipe(markHandlerStartPipe)(target, propertyKey, descriptor);
-
-    const merged = mate.read(target, propertyKey as string);
-    const scan = scanParamLevel(merged?.params ?? []);
-    const rawOpts = opts as {
-      onDisabledRows?: TOnDisabledRows;
-      table?: unknown;
-    };
-    const disabled = disabledRuleOf(opts);
-
-    if (scan.hasTarget && scan.level === "rows") {
-      // `@DbActionTarget()`: the target is gated batch by batch.
-      Intercept(
-        buildTargetInterceptor({
-          action: name,
-          disabled,
-          table: rawOpts.table,
-        }),
-      )(target, propertyKey, descriptor);
-    } else if (disabled && (scan.level === "row" || scan.level === "rows")) {
-      const def = buildGateInterceptor({
-        action: name,
-        level: scan.level,
-        disabled,
-        onDisabledRows: rawOpts.onDisabledRows ?? "reject",
-        table: rawOpts.table,
-      });
-      Intercept(def)(target, propertyKey, descriptor);
-    } else if (scan.level !== "table" || scan.hasRowParam) {
-      const scope =
-        scan.level === "table"
-          ? undefined
-          : {
-              action: name,
-              level: scan.level,
-              onDisabledRows: rawOpts.onDisabledRows ?? "reject",
-            };
-      Intercept(buildThinInterceptor({ table: rawOpts.table, scope }))(
-        target,
-        propertyKey,
-        descriptor,
-      );
-    } else if (typeof (target as { parseRequest?: unknown }).parseRequest === "function") {
-      // An `AsReadableController` subclass (the prototype chain is fixed, so
-      // only these can carry `prepareRequest`); the interceptor returns
-      // without awaiting when none is defined.
-      Intercept(actionPrepareInterceptor)(target, propertyKey, descriptor);
+    if (!stacked) {
+      Intercept(actionInterceptor)(target, propertyKey, descriptor);
+      // Marks the moment the handler starts (every argument resolved): a
+      // query target counts a batch as run only from there.
+      Pipe(markHandlerStartPipe)(target, propertyKey, descriptor);
     }
 
     return descriptor;

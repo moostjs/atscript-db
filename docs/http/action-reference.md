@@ -58,6 +58,42 @@ Entries of `@DbRowActions`, `@DbRowsActions`, `@DbTableActions` and `@DbActions`
 | `inputForm` | a [form](./action-forms#class-level-input-form), or `{ name, url }`. Not for `navigate`    |
 | `level`     | `row`, `rows` or `table`, only in `@DbActions`                                             |
 
+## Change an action in a subclass {#overrides}
+
+A subclass can override the method of an action. The `@DbAction` of the override says only what changes:
+
+```ts
+import { Inherit } from "moost";
+
+@Inherit()
+export class OrdersBase extends AsDbController<typeof Order> {
+  @Post("actions/ship")
+  @DbAction<typeof Order, ["status"]>("ship", {
+    label: "Ship",
+    requiredFields: ["status"],
+    disabled: perRow((order) => order.status !== "new"),
+  })
+  async ship(@DbActionID() id: { id: number }, @InputForm(ShipForm) input: ShipForm) {
+    await this.table.updateOne({ ...id, status: "shipped", trackingCode: input.trackingCode });
+  }
+}
+
+@TableController(Order)
+export class OrdersController extends OrdersBase {
+  @DbAction("ship", { label: "Send" })
+  override ship(...args: Parameters<OrdersBase["ship"]>) {
+    return super.ship(...args);
+  }
+}
+```
+
+- What you leave out comes from the base: the route, the options, the decorators of the parameters with the form. Here the rule stays.
+- **One rule counts: the last one given.** With a `disabled` of your own, that of the base does not run. Repeat its conditions if they should stay.
+- Your `requiredFields` are added to those of the base, so the method of the base still gets its fields.
+- To switch something off, write it: `queryTarget: false`, or `disabled: perRow(() => false)`.
+- Decorators on your parameters replace those of the base, and can change the level.
+- With [`@Inherit(false)`](https://moost.org/moost/subclassing#overriding-decorated-methods) nothing comes from the base. Write the route and all decorators again.
+
 ## Entry in `/meta` {#meta-entry}
 
 `meta.actions` is a list of `TDbActionInfo`. The options `label`, `description`, `icon`, `intent`, `order`, `default`, `promptText` and `shortcut` are sent as they are, together with:
@@ -106,7 +142,7 @@ Its route is there. If its rule was the mistake, the action has no rule or a wro
 | -------------------------------------------------------------------------------------------- | ------------------------ |
 | no route, or a route other than `POST`                                                       | not listed               |
 | no label; in `@DbActions` no `level`; an unknown `processor`                                 | not listed               |
-| `@DbActionDefault()` without `@DbAction()`                                                   | not listed               |
+| `@DbActionDefault()` without `@DbAction()`, also none in the base                            | not listed               |
 | parameters for one and for several rows together; `@DbActionTarget()` with an id or a row    | not listed               |
 | an id or a row together with `@Body()`. Use a [form](./action-forms) or `useDbActionInput()` | not listed               |
 | `disabled` without `requiredFields`, or on an action for the table                           | not listed               |
@@ -136,7 +172,7 @@ A [value-help controller](./dictionaries) has no actions, and its `actions` in `
 | `ActionDisabledError`, `ActionDisabledErrorBody`                       | [the `409` of a rule](./action-requests#action-disabled-error)                           |
 | `ActionTargetError`, `ActionTargetErrorBody`, `TActionTargetErrorCode` | [the errors of query targets](./query-targets#errors)                                    |
 
-For a [decorator](https://moost.org/moost/custom-decorators) or a tool of your own, `getAtscriptDbMate()` reads what these decorators have stored, for example `getAtscriptDbMate().read(OrdersController.prototype, "ship")?.atscript_db_action`. Its keys are typed: `AtscriptDbMeta` for a class or method, `AtscriptDbParamsMeta` for a parameter.
+For a [decorator](https://moost.org/moost/custom-decorators) or a tool of your own, `getAtscriptDbMate()` reads what these decorators have stored, for example `getAtscriptDbMate().read(OrdersController.prototype, "ship")?.atscript_db_action`. For [an override](#overrides) these are only its own options. The keys are typed: `AtscriptDbMeta` for a class or method, `AtscriptDbParamsMeta` for a parameter.
 
 ## Next steps
 

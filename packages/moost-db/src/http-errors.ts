@@ -346,11 +346,20 @@ export function invalidRequest(errors: ValidatorError["errors"]): ValidatorError
 }
 
 /**
+ * `http` with the error it answers as its `cause`, for the log. Not enumerable, as in
+ * `new Error(message, { cause })`: `JSON.stringify(http)` must not tell what the answer hides.
+ * @internal
+ */
+export function withCause(http: HttpError, cause: Error): HttpError {
+  return Object.defineProperty(http, "cause", { value: cause, configurable: true, writable: true });
+}
+
+/**
  * The HTTP answer (`400`) of a `ValidatorError`, as a controller gives it; `undefined` for any
- * other error. `dbErrorToHttp()` is the same for a `DbError`.
+ * other error. `dbErrorToHttp()` is the same for a `DbError`. `error` is the answer's `cause`.
  */
 export function validatorErrorToHttp(error: unknown): HttpError | undefined {
   if (!(error instanceof ValidatorError)) return undefined;
   const code = error.errors[0]?.code === "INVALID_QUERY" ? "INVALID_QUERY" : undefined;
-  return errorEnvelope(400, error.message, error.errors, code);
+  return withCause(errorEnvelope(400, error.message, error.errors, code), error);
 }

@@ -66,8 +66,13 @@ export interface TPgConnection {
   all<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
   /** Execute a query and return the first matching row, or null. */
   get<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T | null>;
-  /** Execute raw SQL without returning results. */
-  exec(sql: string): Promise<void>;
+  /**
+   * Execute raw SQL without returning results. For `COMMIT` give the server's
+   * command tag as `command`: PostgreSQL answers `ROLLBACK` when an error that
+   * the app caught had ended the transaction, and nothing was stored. Without
+   * it the adapter cannot tell.
+   */
+  exec(sql: string): Promise<{ command?: string } | void>;
   /** Release this connection back to the pool. */
   release(): void;
   /**
