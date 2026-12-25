@@ -463,6 +463,10 @@ export class ViewReadThroughAdapter extends BaseDbAdapter {
     return this.entryAdapter.supportsNativeForeignKeys();
   }
 
+  override enforcesForeignKeyExistence(): boolean {
+    return this.entryAdapter.enforcesForeignKeyExistence();
+  }
+
   override sharesStoreWith(other: BaseDbAdapter): boolean {
     return this.entryAdapter.sharesStoreWith(other);
   }

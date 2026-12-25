@@ -70,7 +70,11 @@ import { dbValidatorOptions, type ValidatorMode } from "../validator";
 import { normalizeWritePayload } from "../shared/normalize-write";
 import type { IntegrityStrategy } from "../strategies/integrity";
 import { NativeIntegrity } from "../strategies/integrity";
-import { ApplicationIntegrity, pinByPrimaryKey } from "../strategies/application-integrity";
+import {
+  ApplicationCascadeIntegrity,
+  ApplicationIntegrity,
+  pinByPrimaryKey,
+} from "../strategies/application-integrity";
 import type {
   DbInsert,
   DbPatch,
@@ -578,7 +582,9 @@ export class AtscriptDbTable<
     }
     this._integrity = adapter.supportsNativeForeignKeys()
       ? new NativeIntegrity()
-      : new ApplicationIntegrity();
+      : adapter.enforcesForeignKeyExistence()
+        ? new ApplicationCascadeIntegrity()
+        : new ApplicationIntegrity();
   }
 
   /**
@@ -2858,9 +2864,10 @@ export class AtscriptDbTable<
    * Whether a `*One` / `bulk*` write of `payloads` is a single statement that
    * needs no wrapping transaction: one root-level row, no
    * `guard` / `check` (their reads and the write must share one snapshot),
-   * no nested navigation data (multi-table phases), and FK integrity enforced
-   * by the database (application-level FK checks read before writing). The
-   * write then calls the adapter outside any transaction of its own — one
+   * no nested navigation data (multi-table phases), and FK references checked
+   * by the database (`enforcesForeignKeyExistence()`; application-level FK
+   * checks read before writing). The write then calls the adapter outside
+   * any transaction of its own — one
    * `insertMany([row])` / `insertManyIgnore([row])` /
    * `replaceOne` / `updateOne` / `nativePatch`, or a read-only `count` for an
    * empty patch; the array-operator read-modify-write still opens a
@@ -2875,7 +2882,8 @@ export class AtscriptDbTable<
     // An insert-only table is written outside any transaction, however many rows
     if (this._meta.timeSeries) return true;
     if (payloads.length !== 1 || depth !== 0 || guard || check) return false;
-    if (this._meta.foreignKeys.size > 0 && !this.adapter.supportsNativeForeignKeys()) return false;
+    if (this._meta.foreignKeys.size > 0 && !this.adapter.enforcesForeignKeyExistence())
+      return false;
     const payload = payloads[0];
     if (!payload || typeof payload !== "object") return false;
     for (const navField of this._meta.navFields) {

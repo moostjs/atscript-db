@@ -230,36 +230,7 @@ export class ApplicationIntegrity extends IntegrityStrategy {
     try {
       await cascadeStorage.run({ visited, depth }, async () => {
         // Pass 1: RESTRICT pre-check — block the delete before any side effects.
-        // One count at a time, like the FK checks (see validateForeignKeys).
-        for (const target of targets) {
-          if (!blocksDelete(target, records)) {
-            continue;
-          }
-          const childFilter = this.buildCascadeChildFilter(records, target.fk);
-          if (!childFilter) {
-            continue;
-          }
-          let count = await target.count(childFilter);
-          if (count > 0 && target.fk.onDelete === "setDefault") {
-            // A child another key of it cascades goes with the delete.
-            const cascaded = targets
-              .filter((t) => t.childTable === target.childTable && t.fk.onDelete === "cascade")
-              .map((t) => this.buildCascadeChildFilter(records, t.fk))
-              .filter((f) => f !== undefined);
-            if (cascaded.length > 0) {
-              count -= await target.count({ $and: [childFilter, { $or: cascaded }] });
-            }
-          }
-          if (count > 0) {
-            throw new DbError("CONFLICT", [
-              fkRestrictEntry(tableName, {
-                referencedBy: target.childTable,
-                count,
-                fields: target.fk.fields,
-              }),
-            ]);
-          }
-        }
+        await this.checkRestrict(tableName, targets, records);
 
         // Pass 2: CASCADE / SET NULL / SET DEFAULT — safe to execute now that RESTRICT passed
         for (const target of targets) {
@@ -299,6 +270,49 @@ export class ApplicationIntegrity extends IntegrityStrategy {
       }
     }
     return pin;
+  }
+
+  /**
+   * Pass 1 of {@link cascadeBeforeDelete}: throws `CONFLICT` (`FK_RESTRICT`)
+   * when children block the delete of `records` — a `restrict` key, or a
+   * `setDefault` one whose default is a record being deleted — before any
+   * side effect. One count at a time, like the FK checks (see
+   * validateForeignKeys).
+   */
+  protected async checkRestrict(
+    tableName: string,
+    targets: TCascadeTarget[],
+    records: Array<Record<string, unknown>>,
+  ): Promise<void> {
+    for (const target of targets) {
+      if (!blocksDelete(target, records)) {
+        continue;
+      }
+      const childFilter = this.buildCascadeChildFilter(records, target.fk);
+      if (!childFilter) {
+        continue;
+      }
+      let count = await target.count(childFilter);
+      if (count > 0 && target.fk.onDelete === "setDefault") {
+        // A child another key of it cascades goes with the delete.
+        const cascaded = targets
+          .filter((t) => t.childTable === target.childTable && t.fk.onDelete === "cascade")
+          .map((t) => this.buildCascadeChildFilter(records, t.fk))
+          .filter((f) => f !== undefined);
+        if (cascaded.length > 0) {
+          count -= await target.count({ $and: [childFilter, { $or: cascaded }] });
+        }
+      }
+      if (count > 0) {
+        throw new DbError("CONFLICT", [
+          fkRestrictEntry(tableName, {
+            referencedBy: target.childTable,
+            count,
+            fields: target.fk.fields,
+          }),
+        ]);
+      }
+    }
   }
 
   /**
@@ -369,6 +383,46 @@ export class ApplicationIntegrity extends IntegrityStrategy {
       return undefined;
     }
     return storedValuesFilter(orFilters.length === 1 ? orFilters[0]! : { $or: orFilters });
+  }
+}
+
+/**
+ * Integrity strategy for adapters whose database checks foreign keys but
+ * leaves their `onDelete` actions to Atscript DB
+ * (`enforcesForeignKeyExistence()` without `supportsNativeForeignKeys()`,
+ * e.g. SQL Server): the database refuses a key naming no row
+ * (`FK_VIOLATION`) and the delete of a referenced row (`CONFLICT`,
+ * `FK_RESTRICT`), as with native foreign keys; the generic layer runs
+ * `cascade`, `setNull` and `setDefault` before the delete, in its
+ * transaction.
+ */
+export class ApplicationCascadeIntegrity extends ApplicationIntegrity {
+  /** No look-up: the database checks the references on the write. */
+  override async validateForeignKeys(): Promise<void> {
+    // No-op: the database refuses a key naming no row
+  }
+
+  /**
+   * A resolver is set and — when `tableName` is given — some table
+   * references `tableName` with an action the generic layer runs
+   * (`cascade`, `setNull`, `setDefault`).
+   */
+  override needsCascade(
+    cascadeResolver: TCascadeResolver | undefined,
+    tableName?: string,
+  ): boolean {
+    if (!cascadeResolver) return false;
+    return (
+      tableName === undefined ||
+      cascadeResolver(tableName).some(
+        ({ fk }) => fk.onDelete !== "restrict" && fk.onDelete !== "noAction",
+      )
+    );
+  }
+
+  /** No pre-check: the database refuses the delete of a referenced row. */
+  protected override async checkRestrict(): Promise<void> {
+    // No-op: restrict / noAction (and a default naming a deleted row) fail the delete
   }
 }
 

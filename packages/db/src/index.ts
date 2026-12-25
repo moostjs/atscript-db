@@ -28,7 +28,10 @@ export type { TAliasKind } from "./query/aggregate-fns";
 export type { TNestedFormatter } from "./table/table-metadata";
 export { RelationalFieldMapper } from "./strategies/relational-field-mapper";
 export { IntegrityStrategy, NativeIntegrity } from "./strategies/integrity";
-export { ApplicationIntegrity } from "./strategies/application-integrity";
+export {
+  ApplicationCascadeIntegrity,
+  ApplicationIntegrity,
+} from "./strategies/application-integrity";
 export {
   DbError,
   CasExhaustedError,

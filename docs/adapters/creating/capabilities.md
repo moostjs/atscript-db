@@ -107,6 +107,7 @@ All are optional, and sync does without the change or refuses it if they are mis
 | `_syncIndexes(dryRun, opts?)`, `fulltextEngineConfig?(index)`                                                                                | [Indexes](./sync-indexes#indexes)              |
 | `syncForeignKeys?()`, `planForeignKeys?()`, `dropForeignKeys?(keys)`                                                                         | [Foreign keys](./sync-indexes#foreign-keys)    |
 | `supportsNativeForeignKeys()`, default `false`: the table checks references itself                                                           | [Foreign keys](./sync-indexes#app-level)       |
+| `enforcesForeignKeyExistence()`, default `supportsNativeForeignKeys()`: the database checks references, the table runs `onDelete`            | [Foreign keys](./sync-indexes#app-level)       |
 
 `syncIndexes(opts?)` and `planIndexes(opts?)` call `_syncIndexes`. You do not override them.
 
