@@ -52,6 +52,9 @@ describe.each(["OcEncrypted", "OcJson"])("an object that becomes one column: %s"
       .insertOne({ id: 1, cred: { user: "u", pwd: "p" } } as never);
     await sync(fx[next], { safe: true });
     expect(columns()).toEqual(["id", "cred__user", "cred__pwd", "cred"]);
+    // WHY: the new column, still empty, took the place of the object the old model reads
+    const old = space().getTable(fx.OcPlain) as any;
+    expect(await old.findById(1)).toEqual({ id: 1, cred: { user: "u", pwd: "p" } });
     expect((await sync(fx[next])).status).toBe("synced");
     expect(columns()).toEqual(["id", "cred"]);
   });

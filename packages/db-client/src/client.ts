@@ -31,6 +31,7 @@ import {
   ActionNotFoundError,
   ActionUnsupportedError,
   ClientError,
+  ClientValidationError,
   TransportError,
   type ActionDisabledErrorBody,
   type ActionTargetErrorBody,
@@ -596,6 +597,7 @@ export class Client<
    * {@link TDbActionTargetSummary}. Refusals arrive as
    * {@link ActionTargetError}: `TARGET_TOO_LARGE` (`cap`), `TARGET_CHANGED`
    * (`matched` differs from `expectCount`), `TARGET_INVALID`. Throws
+   * `ClientValidationError` for a key `target` does not know, and
    * {@link ActionUnsupportedError} when the action takes no query target.
    */
   async actionOnQuery<R = TDbActionTargetSummary>(
@@ -1174,8 +1176,24 @@ function mapDelegatedIds(action: TDbActionInfo, id: unknown): unknown {
   return Array.isArray(id) ? id.map(map) : map(id);
 }
 
+const QUERY_TARGET_KEYS: Record<keyof TDbQueryTarget, true> = {
+  filter: true,
+  search: true,
+  index: true,
+  exclude: true,
+  expectCount: true,
+  maxRows: true,
+};
+
 /** The wire `query` of a {@link TDbQueryTarget}. */
 function queryTargetBody(target: TDbQueryTarget<any>): Record<string, unknown> {
+  // An ignored key may be the caller's filter: the action would run on every row.
+  const unknown = Object.keys(target).filter((key) => !Object.hasOwn(QUERY_TARGET_KEYS, key));
+  if (unknown.length > 0) {
+    throw new ClientValidationError(
+      unknown.map((path) => ({ path, message: `Unknown key "${path}" in the query target` })),
+    );
+  }
   const controls: Record<string, unknown> = {};
   if (target.search !== undefined) controls.$search = target.search;
   if (target.index !== undefined) controls.$index = target.index;

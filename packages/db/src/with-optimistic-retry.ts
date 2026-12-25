@@ -48,11 +48,12 @@ export interface WithOptimisticRetryOptions<
  *   successful commit.
  */
 
-export async function withOptimisticRetry<TRow extends Record<string, unknown>>(
-  table: AtscriptDbTable,
+export async function withOptimisticRetry<TRow>(
+  table: AtscriptDbTable<any, TRow> | AtscriptDbTable,
   filter: Record<string, unknown>,
   mutator: (
-    row: TRow,
+    // `any` on an untyped table
+    row: unknown extends TRow ? any : TRow,
   ) => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined,
   opts?: WithOptimisticRetryOptions<TRow>,
 ): Promise<TDbUpdateResult> {
@@ -65,13 +66,14 @@ export async function withOptimisticRetry<TRow extends Record<string, unknown>>(
     );
   }
 
+  const target = table as AtscriptDbTable;
   const { maxAttempts = 5, delay, ...write } = opts ?? {};
   let lastSeenVersion: TDbVersion | undefined;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const row = (await table.findOne({
+    const row = (await target.findOne({
       filter: filter as FilterExpr,
-    } as never)) as TRow | null;
+    })) as Record<string, unknown> | null;
 
     if (row === null) {
       throw new DbError("NOT_FOUND", [
@@ -85,7 +87,7 @@ export async function withOptimisticRetry<TRow extends Record<string, unknown>>(
     }
 
     lastSeenVersion = row[versionColumn] as TDbVersion;
-    const patch = await mutator(row);
+    const patch = await mutator(row as TRow);
 
     // Explicit no-write: a mutator returning `undefined` or `{}`
     // decided there is nothing to change. Nothing is written and nothing bumps
@@ -96,7 +98,7 @@ export async function withOptimisticRetry<TRow extends Record<string, unknown>>(
       return { matchedCount: 1, modifiedCount: 0 };
     }
 
-    const result = await table.updateOne(
+    const result = await target.updateOne(
       {
         ...rowKey(table.primaryKeys, row, filter),
         ...patch,

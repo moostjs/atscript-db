@@ -114,6 +114,7 @@ import type {
   TDbForeignKey,
   TDbRelation,
   TFkLookupTarget,
+  FilterFields,
 } from "../types";
 import {
   findRowsByKeys,
@@ -530,8 +531,8 @@ export type MutationFilter<
   FlatType,
   NavType extends Record<string, unknown>,
 > = string extends keyof NavType
-  ? FilterExpr<FlatType>
-  : FilterExpr<Omit<FlatType, keyof NavType>, NavType>;
+  ? FilterExpr<FilterFields<FlatType>>
+  : FilterExpr<FilterFields<Omit<FlatType, keyof NavType>>, NavType>;
 
 /** The write mode a standard validator purpose validates in when called without a context. */
 /** The validator purpose a write mode validates with (`validateRows`, the write paths). */
@@ -1214,7 +1215,9 @@ export class AtscriptDbTable<
       checkDepthOverflow(payloads as Array<Record<string, unknown>>, maxDepth, this._meta);
     }
 
-    const singleStatement = this._isSingleStatementWrite(payloads, depth, guard, check);
+    const singleStatement =
+      this._isSingleStatementWrite(payloads, depth, guard, check) ||
+      (depth === 0 && !check && this._isCappedBatch(payloads as Array<Record<string, unknown>>));
     return this._normalizeWrite(() =>
       this._inWriteTransaction(singleStatement, async () => {
         // Clone (dropping `undefined` props — deep at the root call only, the
@@ -1427,7 +1430,7 @@ export class AtscriptDbTable<
           kept: keep?.optional,
         };
         this._applyDepthCtx(ctx, depth, opts?.countToLevels);
-        validateBatch(validator, items, ctx);
+        validateBatch(validator, this._withoutInjected(items), ctx);
 
         let guardCtx: WriteGuardContext<DataType> | undefined;
         if (guard) {
@@ -1441,7 +1444,7 @@ export class AtscriptDbTable<
           );
           if (canNest) await this._gateCallerNestedTo(items, guardCtx, expectedVersions);
           await guard(guardCtx);
-          validateBatch(validator, items, ctx);
+          validateBatch(validator, this._withoutInjected(items), ctx);
         }
         this._assertRequiredFks(items, "replace", keep?.paths);
 
@@ -1457,6 +1460,7 @@ export class AtscriptDbTable<
         // The one row each item targets — identified exactly like the main
         // replace below (primary key first).
         const rowFilters = this._rowFilters(items, opts);
+        for (const item of items) for (const f of this._meta.injectedFields) delete item[f];
 
         // FROM ownership checks BEFORE any write: a rejected nested operation
         // never leaves a partial write, transactions or not.
@@ -1645,7 +1649,7 @@ export class AtscriptDbTable<
           navFields: this._meta.navFields,
         };
         this._applyDepthCtx(ctx, depth, opts?.countToLevels);
-        validateBatch(validator, cloned, ctx);
+        validateBatch(validator, this._withoutInjected(cloned), ctx);
 
         let guardCtx: WriteGuardContext<DataType> | undefined;
         if (guard) {
@@ -1657,7 +1661,7 @@ export class AtscriptDbTable<
             opts,
           );
           await guard(guardCtx);
-          validateBatch(validator, cloned, ctx);
+          validateBatch(validator, this._withoutInjected(cloned), ctx);
         }
 
         // Preserve originals for FROM/VIA phase (nav fields are stripped in Phase 2).
@@ -2059,7 +2063,7 @@ export class AtscriptDbTable<
    * calling the guard.
    */
   public async deleteOne(
-    id: IdType | DbRowKey<OwnProps>,
+    id: IdType | DbRowKey<OwnProps> | { toHexString(): string },
     opts?: TDeleteOptions<DataType>,
   ): Promise<TDbDeleteResult> {
     this._ensureBuilt();
@@ -2373,11 +2377,12 @@ export class AtscriptDbTable<
    * Replaces the own fields of every row matching `filter` with `data`. The
    * payload is validated in `replace` mode — every required
    * field must be present — except the primary key, which the filter
-   * replaces as a row picker.
+   * replaces as a row picker. The types do not know which field is the key,
+   * so they ask for none.
    */
   public async replaceMany(
     filter: MutationFilter<FlatType, NavType>,
-    data: DbRow<DataType, NavType, VersionKeyOf<T>>,
+    data: DbInsert<DataType, NavType>,
   ): Promise<TDbUpdateResult> {
     this._ensureBuilt();
     this._assertInsertOnly("update");
@@ -2385,7 +2390,8 @@ export class AtscriptDbTable<
     const dataCopy = this._normalizeRow(_cloneWritePayload(data), "replace");
     this._rejectNavWrite(dataCopy, "replaceMany");
     this._gateUnwritable([dataCopy], "update");
-    this._stampOnUpdate(dataCopy, Date.now(), true);
+    // (an empty record writes nothing, below)
+    if (!isEmptyObject(dataCopy)) this._stampOnUpdate(dataCopy, Date.now(), true);
     validateBatch(this.getValidator("bulkReplace"), [dataCopy], {
       mode: "replace",
       navFields: this._meta.navFields,
@@ -2403,12 +2409,13 @@ export class AtscriptDbTable<
       assertNoVersionWrites(dataCopy, versionColumn);
     }
     await this._toStored([dataCopy], "write");
-    return this._normalizeWrite(() =>
-      this.adapter.replaceMany(
-        this._fieldMapper.translateFilter(filter as FilterExpr, this._meta),
-        this._prepareReplaceMany(dataCopy),
-      ),
-    );
+    const translated = this._fieldMapper.translateFilter(filter as FilterExpr, this._meta);
+    const row = this._prepareReplaceMany(dataCopy);
+    if (isEmptyObject(row)) {
+      const matchedCount = await this.adapter.count({ filter: translated, controls: {} });
+      return { matchedCount, modifiedCount: 0 };
+    }
+    return this._normalizeWrite(() => this.adapter.replaceMany(translated, row));
   }
 
   /**
@@ -2836,6 +2843,18 @@ export class AtscriptDbTable<
   }
 
   /**
+   * `rows` as their validator knows them: without what the store adds to a row it reads (the
+   * `_id` of a MongoDB model that does not declare it), which only names the row in a write.
+   */
+  private _withoutInjected(rows: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+    const { injectedFields } = this._meta;
+    if (!rows.some((row) => injectedFields.some((field) => field in row))) return rows;
+    return rows.map((row) =>
+      Object.fromEntries(Object.entries(row).filter(([key]) => !injectedFields.includes(key))),
+    );
+  }
+
+  /**
    * Whether a `*One` / `bulk*` write of `payloads` is a single statement that
    * needs no wrapping transaction: one root-level row, no
    * `guard` / `check` (their reads and the write must share one snapshot),
@@ -2864,6 +2883,16 @@ export class AtscriptDbTable<
       if (value !== undefined && value !== null) return false;
     }
     return true;
+  }
+
+  /**
+   * Whether `payloads` are rows of a `@db.mongo.capped` table alone: MongoDB
+   * takes no write to a capped collection in a transaction, so they are
+   * inserted outside of one.
+   */
+  private _isCappedBatch(payloads: Array<Record<string, unknown>>): boolean {
+    const metadata = this.type.metadata as unknown as ReadonlyMap<string, unknown>;
+    return metadata.has("db.mongo.capped") && !this._carriesNav(payloads);
   }
 
   /** Runs a write body inside the adapter transaction — or directly for a single-statement write. */
@@ -3227,6 +3256,7 @@ export class AtscriptDbTable<
     const data = { ...payload };
     for (const navField of this._meta.navFields) delete data[navField];
     for (const key of Object.keys(filter)) delete data[key];
+    for (const field of this._meta.injectedFields) delete data[field];
     this._meta.stripDerived(data);
     if (!serverWrite) for (const field of this._meta.insertOnly) delete data[field];
     return data;
@@ -3619,14 +3649,16 @@ export class AtscriptDbTable<
   ): FilterExpr {
     const pkFields = this.primaryKeys;
 
-    const missingKey = () =>
-      new DbError("INVALID_QUERY", [
-        { path: pkFields[0], message: `Missing primary key field "${pkFields[0]}" in payload` },
+    const names = (field: string) => payload[field] != null && !getDbFieldOp(payload[field]);
+    const missingKey = () => {
+      const path = pkFields.find((field) => !names(field)) ?? pkFields[0];
+      return new DbError("INVALID_QUERY", [
+        { path, message: `Missing primary key field "${path}" in payload` },
       ]);
+    };
 
     // 1. Try primary key
     if (pkFields.some((field) => getDbFieldOp(payload[field]))) throw missingKey();
-    const names = (field: string) => payload[field] != null && !getDbFieldOp(payload[field]);
     const pkFilter = pkFields.some(names) ? this._pkFilterFrom(payload) : null;
     if (pkFilter) {
       return pkFilter;

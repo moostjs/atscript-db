@@ -27,8 +27,13 @@ import {
   viewSnapshotSources,
 } from "./schema-hash";
 import type { TTableSnapshot, TViewSnapshot } from "./schema-hash";
-import { computeColumnDiff, renameConflictMessage } from "./column-diff";
-import { objectsLosingColumns, planJsonColumnMigration } from "./json-column-copy";
+import { computeColumnDiff, hasDefinitionChanges, renameConflictMessage } from "./column-diff";
+import {
+  encryptedWithoutValue,
+  objectsLosingColumns,
+  planJsonColumnMigration,
+  textsReadAsJson,
+} from "./json-column-copy";
 import { computeForeignKeyDiff, fkColumns, hasForeignKeyChanges, fkKey } from "./fk-diff";
 import { computeTableOptionDiff } from "./table-option-diff";
 import { topoOrder, reachable, stableTopo, type TDependencyEdge } from "./dependency-order";
@@ -50,6 +55,8 @@ import {
   typeChangeErrors,
   pkLabel,
   pkRebuildUnsupported,
+  definitionChangeUnsupported,
+  foreignKeysUnsupported,
   derivedRebuildUnsupported,
   describeDerivedChanges,
   describeTypeChanges,
@@ -272,6 +279,8 @@ interface TDiscovery {
   views: AtscriptDbView[];
   externalViews: AtscriptDbView[];
   allReadables: AtscriptDbReadable[];
+  /** Tables of a `@db.table.renamed` whose old and new name both exist. */
+  renameConflicts: AtscriptDbReadable[];
   hash: string;
   trackedNames: Set<string>;
   /** The renames unfinished runs recorded. */
@@ -399,7 +408,7 @@ const SKIPPED_LABELS: Record<TSyncSkippedWork, string> = {
   recreate: "table recreate",
   "foreign-keys": "foreign-key change",
   "table-options": "table-option change",
-  "nullable-defaults": "nullable/default change",
+  "nullable-defaults": "nullable/default/collation change",
   "drop-columns": "column drop",
   derived: "derived-column rebuild",
   retype: "type change waiting for a removed table",
@@ -1104,6 +1113,14 @@ export class SchemaSync {
     const trackedNames = new Set(previouslyTracked.map((e) => e.name));
     const pendingRenames = pendingTableRenames(tables, allReadables, trackedNames, renames);
     const removedTracked = this.detectRemoved(allReadables, previouslyTracked, pendingRenames);
+    const wanted = new Set(allReadables.map((r) => r.tableName));
+    const renameConflicts = tables.filter(
+      ({ tableName, renamedFrom }) =>
+        renamedFrom &&
+        trackedNames.has(tableName) &&
+        trackedNames.has(renamedFrom) &&
+        !wanted.has(renamedFrom),
+    );
     // A drop-and-recreate's inbound FKs matter only when a removed table
     // could block it (safe mode drops nothing early); a key rebuild's are
     // always probed (pre-flight checks retargeting).
@@ -1371,6 +1388,7 @@ export class SchemaSync {
       removedViewOrder,
       viewObjectKinds,
       externalEntries,
+      renameConflicts,
       removed,
       removedByName,
       removedTableSet,
@@ -1457,7 +1475,32 @@ export class SchemaSync {
         // the table's data up)
         const losing =
           safe || readable.syncMethod === "drop" ? [] : objectsLosingColumns(facts.diff);
-        if (losing.length > 0 && (await adapter.hasRows(dbName)) !== false) {
+        const unfilled =
+          readable.syncMethod === "drop"
+            ? []
+            : await encryptedWithoutValue(
+                facts.diff,
+                readable.getMetadata().encryptedFields,
+                // (a renamed table is not there yet under the name that `count` reads)
+                async (column) =>
+                  !!pendingRename ||
+                  (await adapter.count({ filter: { [column]: null }, controls: {} })) > 0,
+              );
+        const texts = await textsReadAsJson(readable, facts.diff, storedSnapshot, dbName);
+        if (
+          losing.length + unfilled.length + texts.length > 0 &&
+          (await adapter.hasRows(dbName)) !== false
+        ) {
+          for (const field of texts) {
+            refused.push(
+              `"${field}" of ${name} becomes a list or an object, and its column holds plain text, which is no JSON. Add the new field under another name, move the values, then remove the old one.`,
+            );
+          }
+          for (const field of unfilled) {
+            refused.push(
+              `"${field}" of ${name} is a required @db.encrypted field, and the rows of the table have no value for it. Make it optional, sync, fill it, then make it required.`,
+            );
+          }
           for (const field of losing) {
             refused.push(
               `"${field}" of ${name} moves from one column per nested field to a single column. Sync does not copy the values, and dropping the old columns would lose them. ` +
@@ -1501,21 +1544,23 @@ export class SchemaSync {
     // Detect table option drift (e.g. MySQL engine/charset, MongoDB capped) —
     // diffed once, under the table's current name (the old name of a pending
     // rename, as the columns above); the executor applies this diff.
-    if (init.status !== "create") {
-      facts.optionDiff = await this.diffTableOptions(readable, pendingRename);
-      const optionDiff = facts.optionDiff;
-      const refusals = await adapter.syncRefusals?.({
-        diff: facts.diff,
-        options: optionDiff,
-        renamedFrom: pendingRename,
-        syncMethod: readable.syncMethod,
-        safe,
-      });
-      if (refusals && refusals.length > 0) {
-        init.status = "error";
-        init.errors = [...(init.errors ?? []), ...refusals];
-      }
-      const rebuild = safe ? undefined : optionDiff?.changed.find((c) => c.destructive);
+    const exists = init.status !== "create";
+    if (exists) facts.optionDiff = await this.diffTableOptions(readable, pendingRename);
+    const refusals = await adapter.syncRefusals?.({
+      diff: facts.diff,
+      options: facts.optionDiff,
+      renamedFrom: pendingRename,
+      syncMethod: readable.syncMethod,
+      safe,
+    });
+    if (refusals && refusals.length > 0) {
+      init.status = "error";
+      init.errors = [...(init.errors ?? []), ...refusals];
+    }
+    if (exists) {
+      const { optionDiff } = facts;
+      const rebuild =
+        safe || refusals?.length ? undefined : optionDiff?.changed.find((c) => c.destructive);
       if (rebuild && !readable.syncMethod && (await adapter.hasRows(dbName)) !== false) {
         init.status = "error";
         init.errors = [
@@ -1549,7 +1594,9 @@ export class SchemaSync {
       hasForeignKeyChanges(facts.fkDiff)
     ) {
       const fkDiff = facts.fkDiff;
-      init.status = "alter";
+      const unsupported = foreignKeysUnsupported(facts);
+      init.status = unsupported ? "error" : "alter";
+      if (unsupported) init.errors = [...(init.errors ?? []), unsupported];
       Object.assign(init, describeForeignKeyChanges(fkDiff));
     }
 
@@ -1656,6 +1703,39 @@ export class SchemaSync {
    */
   private preflight(d: TDiscovery, safe: boolean): Map<string, string[]> {
     const refusals = new Map<string, string[]>();
+
+    // Sync tracks objects by their bare name: of two it would create one
+    const schemaOf = new Map<string, string>();
+    for (const { tableName, schema = "" } of d.allReadables) {
+      const other = schemaOf.get(tableName);
+      if (other === undefined) schemaOf.set(tableName, schema);
+      else if (other !== schema) {
+        addRefusal(
+          refusals,
+          tableName,
+          `Two models are named "${tableName}", in ${[other, schema].map((n) => (n ? `the schema "${n}"` : "the default schema")).join(" and ")} — sync knows an object by its name alone and cannot keep them apart. Give one of them another name`,
+        );
+      }
+    }
+
+    // An empty list is a mistake in the start code, not a model without tables
+    const [firstTable] = d.removedTableSet;
+    if (!safe && d.allReadables.length === 0 && firstTable !== undefined) {
+      addRefusal(
+        refusals,
+        firstTable,
+        `No models given: this would delete every table that sync made (${[...d.removedTableSet].join(", ")}). Pass the models, or drop the tables yourself.`,
+      );
+    }
+
+    // Neither renamed nor dropped, the old table would be forgotten with its rows
+    for (const { tableName, renamedFrom } of d.renameConflicts) {
+      addRefusal(
+        refusals,
+        tableName,
+        `Table "${tableName}" is renamed from "${renamedFrom}", and both exist. If the rename is done, remove the leftover @db.table.renamed from the model ("${renamedFrom}" is then dropped as a removed table); otherwise move the rows by hand.`,
+      );
+    }
 
     for (const t of d.tables) {
       // The old name of a table to rename is declared again: that table would
@@ -2290,10 +2370,22 @@ export class SchemaSync {
       }
     }
 
+    // A table that sync neither made nor completed is not its own: tracked, it
+    // would be dropped with its rows once the model is gone
+    const notOwn = new Set<string>();
+    for (const { name, pendingRename, planEntry, readable } of d.tables) {
+      if (d.trackedNames.has(name) || pendingRename) continue;
+      if (pending.get(name)?.status !== "error") continue;
+      const made =
+        planEntry.status === "create" &&
+        (await this.space.objectExists(name, readable.schema)) !== false;
+      if (!made) notOwn.add(name);
+    }
+
     // Tracking = what sync believes exists: current readables (a pending
     // rename that did not run under its OLD name) + undropped removals
     await this.store.writeTrackedList(
-      allReadables.filter((r) => !stillUnderOldName.has(r.tableName)),
+      allReadables.filter((r) => !stillUnderOldName.has(r.tableName) && !notOwn.has(r.tableName)),
       [...retained, ...stillUnderOldName.values()],
     );
 
@@ -2501,8 +2593,7 @@ export class SchemaSync {
       diff.added.length > 0 ||
       diff.renamed.length > 0 ||
       diff.typeChanged.length > 0 ||
-      diff.nullableChanged.length > 0 ||
-      diff.defaultChanged.length > 0 ||
+      hasDefinitionChanges(diff) ||
       diff.removed.length > 0 ||
       init.derivedChanges.length > 0 ||
       diff.primaryKeyChanged !== undefined;
@@ -2524,6 +2615,17 @@ export class SchemaSync {
     if (diff.typeChanged.length > 0 && typeChangeStrategy(readable, diff) === "none") {
       init.status = "error";
       init.errors = [...(init.errors ?? []), ...typeChangeErrors(readable, diff)];
+    }
+    // Nor a nullable, default or collation change (an adapter without live
+    // columns only updates the snapshot)
+    if (
+      hasDefinitionChanges(diff) &&
+      adapter.getExistingColumns &&
+      !adapter.supportsColumnModify &&
+      !adapter.recreateTable
+    ) {
+      init.status = "error";
+      init.errors = [...(init.errors ?? []), definitionChangeUnsupported(name, diff)];
     }
     // A derived-column rebuild the adapter has no primitives for → error
     // (safe mode skips the rebuild instead, see `safeModeSkips`)

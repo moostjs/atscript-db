@@ -752,17 +752,9 @@ export function buildAggregateCount(
   if (!groupFields?.length && !having) {
     // Ungrouped aggregates are ONE result row whatever the input (even none): that is
     // what the row query returns, so that is what is counted.
-    if ((controls.$select?.computedAliases.length ?? 0) > 0) {
-      return finalizeParams(dialect, {
-        sql: `SELECT 1 AS ${dialect.quoteIdentifier("count")}`,
-        params: [],
-      });
-    }
-    // No aggregates at all — just count all matching rows
-    const sql = `SELECT ${fromSourceHint(table)}${countCol} FROM ${fromSourceSql(dialect, table)} WHERE ${where.sql}`;
     return finalizeParams(dialect, {
-      sql,
-      params: [...fromSourceParams(table), ...where.params],
+      sql: `SELECT 1 AS ${dialect.quoteIdentifier("count")}`,
+      params: [],
     });
   }
   const from = aggSource(

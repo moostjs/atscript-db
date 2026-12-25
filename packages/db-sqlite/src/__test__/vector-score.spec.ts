@@ -153,6 +153,25 @@ describe.skipIf(!sqliteVecAvailable)("[sqlite] vector $score (since 0.1.183)", (
     ]);
   });
 
+  // WHY: only the rows read for the page were counted, so `/pages` never offered a second page
+  it("vectorSearchWithCount counts every match, not the page's", async () => {
+    const table = await seeded(fx.VsCos, ANGLES);
+    const query = { filter: {}, controls: { $limit: 1 } } as never;
+    const page = await table.vectorSearchWithCount(Q_ANGLE, query);
+    expect(page.data).toHaveLength(1);
+    expect(page.count).toBe(ANGLES.length);
+  });
+
+  // WHY: a filter took its rows off the four times `$limit` nearest ones: the page came back empty
+  it("a filter that drops the nearest rows still fills the page", async () => {
+    const near = Array.from({ length: 30 }, (_, i) => ({ ...ANGLES[0]!, id: `n${i}` }));
+    const far = { ...ANGLES.at(-1)!, id: "far", title: "wanted" };
+    const table = await seeded(fx.VsCos, [...near, far]);
+    const query = { filter: { title: "wanted" }, controls: { $limit: 1 } } as never;
+    const page = await table.vectorSearchWithCount(Q_ANGLE, query);
+    expect([ids(page.data as never), page.count]).toEqual([["far"], 1]);
+  });
+
   // Since 0.1.184 the distance rides in an internal column: a stored field
   // named `_distance` (or `_score`) is an ordinary column. Before, SQLite
   // ordered by the stored `_distance`, scored from it, and returned the

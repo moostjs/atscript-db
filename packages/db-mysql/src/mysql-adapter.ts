@@ -119,7 +119,7 @@ import {
   buildUpdate,
   buildAggregateSelect,
   buildAggregateCount,
-  defaultValueForType,
+  emptyValueLiteral,
   geoPointToMysqlInternal,
   EPOCH_MS_NOW_PRINTED,
   isMysqlTimestampColumn,
@@ -2359,11 +2359,12 @@ export class MysqlAdapter extends BaseDbAdapter {
       COLUMN_TYPE: string;
       IS_NULLABLE: string;
       COLUMN_DEFAULT: string | null;
+      COLLATION_NAME: string | null;
       SRS_ID: number | null;
       EXTRA: string | null;
       IS_PK: number | boolean | null;
     }>(
-      `SELECT c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE, c.COLUMN_DEFAULT, c.SRS_ID, c.EXTRA,
+      `SELECT c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE, c.COLUMN_DEFAULT, c.COLLATION_NAME, c.SRS_ID, c.EXTRA,
               (k.COLUMN_NAME IS NOT NULL) AS IS_PK
        FROM INFORMATION_SCHEMA.COLUMNS c
        LEFT JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE k
@@ -2385,6 +2386,7 @@ export class MysqlAdapter extends BaseDbAdapter {
         notnull: r.IS_NULLABLE === "NO",
         pk: Boolean(Number(r.IS_PK ?? 0)),
         dflt_value: normalizeMysqlDefault(r.COLUMN_DEFAULT, r.EXTRA),
+        collation: r.COLLATION_NAME ?? undefined,
       };
       // `VIRTUAL GENERATED` / `STORED GENERATED` (MySQL and MariaDB) — not
       // `DEFAULT_GENERATED`, which marks an expression default.
@@ -2393,6 +2395,16 @@ export class MysqlAdapter extends BaseDbAdapter {
       }
       return column;
     });
+  }
+
+  override columnCollation(field: TDbFieldMeta): string | undefined {
+    const { collateClause } = mysqlColumnCharsetClauses(
+      field,
+      this.typeMapper(field),
+      this._columnCtx("modify"),
+    );
+    // (the server reports the set `utf8` as `utf8mb3`)
+    return /COLLATE\s+`?(\w+)`?/i.exec(collateClause)?.[1]?.replace(/^utf8_/i, "utf8mb3_");
   }
 
   async syncColumns(diff: TColumnDiff): Promise<TSyncColumnResult> {
@@ -2437,6 +2449,22 @@ export class MysqlAdapter extends BaseDbAdapter {
       // An increment column is added WITHOUT AUTO_INCREMENT (it would need a key
       // in the same statement) — the primary-key rebuild declares it.
       for (const field of diff.added) {
+        if (field.defaultValue?.kind === "fn" && field.defaultValue.fn === "uuid") {
+          // An ADD with DEFAULT (UUID()) is refused (ER 1674, unsafe for the binary log): added
+          // empty, filled, then declared
+          const bare = { ...field, optional: true, defaultValue: undefined };
+          const col = qi(field.physicalName);
+          for (const sql of [
+            `ALTER TABLE ${quotedTable} ADD COLUMN ${buildColumnDefinition(bare, this._columnCtx("add")).def}`,
+            `UPDATE ${quotedTable} SET ${col} = UUID()`,
+            `ALTER TABLE ${quotedTable} MODIFY COLUMN ${buildColumnDefinition(field, this._columnCtx("modify")).def}`,
+          ]) {
+            this._log(sql);
+            await conn.exec(sql);
+          }
+          added.push(field.physicalName);
+          continue;
+        }
         const { def, inventedDefault } = buildColumnDefinition(field, this._columnCtx("add"));
         const ddl = `ALTER TABLE ${quotedTable} ADD COLUMN ${def}`;
         this._log(ddl);
@@ -2524,6 +2552,11 @@ export class MysqlAdapter extends BaseDbAdapter {
           await conn.exec(backfill);
         }
         modified.set(field.physicalName, field);
+      }
+      for (const { field } of diff.collationChanged ?? []) {
+        if (rekeyed(field)) continue;
+        modified.set(field.physicalName, field);
+        retyped.push(field);
       }
       for (const { field } of diff.defaultChanged ?? []) {
         if (!rekeyed(field)) {
@@ -2974,7 +3007,7 @@ export class MysqlAdapter extends BaseDbAdapter {
                   const fallback =
                     field.defaultValue?.kind === "value"
                       ? mysqlValueLiteral(field.designType, field.defaultValue.value)
-                      : defaultValueForType(field.designType);
+                      : emptyValueLiteral(field);
                   return `COALESCE(${qi(c)}, ${fallback}) AS ${qi(c)}`;
                 }
                 return qi(c);
@@ -3224,6 +3257,17 @@ export class MysqlAdapter extends BaseDbAdapter {
   }
 
   // ── FK sync ───────────────────────────────────────────────────────────────
+
+  override async syncRefusals(): Promise<string[]> {
+    return [...this._table.foreignKeys.values()].flatMap((fk) =>
+      (["onDelete", "onUpdate"] as const)
+        .filter((rule) => fk[rule] === "setDefault")
+        .map(
+          (rule) =>
+            `@db.rel.${rule} 'setDefault' of "${fk.fields.join(", ")}": MySQL (InnoDB) has no SET DEFAULT and would refuse every change of the row it references. Use 'setNull', 'cascade' or 'restrict'.`,
+        ),
+    );
+  }
 
   async syncForeignKeys(): Promise<TForeignKeyChange[]> {
     return this._syncForeignKeys(false);

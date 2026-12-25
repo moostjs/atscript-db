@@ -21,7 +21,8 @@ import {
   toSqlValue,
   sqlStringLiteral,
   refActionToSql,
-  defaultValueForType,
+  emptyValueLiteral,
+  isFillValue,
   defaultValueToSqlLiteral,
   derivedColumnExpr,
   parseRegexString,
@@ -31,7 +32,7 @@ import {
 } from "@atscript/db-sql-tools";
 
 // Re-export shared utilities for consumers that import from this package
-export { sqlStringLiteral, defaultValueForType, defaultValueToSqlLiteral };
+export { sqlStringLiteral, emptyValueLiteral, isFillValue, defaultValueToSqlLiteral };
 
 /**
  * The generated-column clause of a `@db.column.derived` field:
@@ -41,6 +42,21 @@ export { sqlStringLiteral, defaultValueForType, defaultValueToSqlLiteral };
  */
 export function sqliteDerivedClause(field: TDbFieldMeta): string {
   return ` GENERATED ALWAYS AS (${derivedColumnExpr(sqliteDialect, field)}) VIRTUAL${sqliteCollateClause(field)}`;
+}
+
+/** The `COLLATE` of each column a stored `CREATE TABLE` gives one: no PRAGMA tells it. */
+export function declaredCollations(createSql: string): Map<string, string> {
+  // Texts and nested parentheses out, so that a comma ends a column
+  let body = createSql.slice(createSql.indexOf("(") + 1).replace(/'(?:[^']|'')*'/g, "");
+  while (/\([^()]*\)/.test(body)) body = body.replace(/\([^()]*\)/g, "");
+  const out = new Map<string, string>();
+  for (const column of body.split(",")) {
+    const [, quoted, bare] = /^\s*(?:"((?:[^"]|"")+)"|(\w+))/.exec(column) ?? [];
+    const collation = /\sCOLLATE\s+"?(\w+)/i.exec(column)?.[1];
+    const name = quoted?.replaceAll('""', '"') ?? bare;
+    if (name && collation) out.set(name, collation.toUpperCase());
+  }
+  return out;
 }
 
 /**

@@ -354,6 +354,11 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
       return true;
     }
 
+    const dimensions = def.metadata.get("db.search.vector")?.dimensions;
+    if (dimensions !== undefined && Array.isArray(value) && value.length !== dimensions) {
+      return fail(ctx, "VECTOR_LENGTH", { expected: dimensions, actual: value.length });
+    }
+
     // ── Nav field handling ──────────────────────────────────────────────────
     if (isNavRelation(def)) {
       // A store navigation is read by the store and never written: the one
@@ -471,6 +476,9 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
         if (!Number.isFinite(operand)) {
           // (the operand as text: params are JSON-safe, `NaN` is not)
           return fail(ctx, "FIELD_OP_NOT_FINITE", { operand: String(operand) });
+        }
+        if (def.metadata.has("expect.int") && !Number.isInteger(operand)) {
+          return fail(ctx, "FIELD_OP_NOT_INTEGER", { operand });
         }
         return true;
       }

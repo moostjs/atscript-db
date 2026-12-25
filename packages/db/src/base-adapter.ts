@@ -882,6 +882,20 @@ export abstract class BaseDbAdapter {
   reportedDefault?(desired: string, field: TDbFieldMeta): string;
 
   /**
+   * Whether the text column holds a value that is no JSON list or object. Schema sync asks it when
+   * the field becomes one while its column stays the same (SQLite). Optional — without it, sync
+   * refuses the change while the table has rows.
+   */
+  holdsPlainText?(column: string, tableName: string): Promise<boolean>;
+
+  /**
+   * The collation this adapter gives the column of a `@db.column.collate` field, named as
+   * `getExistingColumns` reports the live one (`TExistingColumn.collation`). Schema sync compares
+   * the two. Optional — omit when the adapter's columns have no collation.
+   */
+  columnCollation?(field: TDbFieldMeta): string | undefined;
+
+  /**
    * Calendar-bucket units (`{ $bucket, $field }` in an aggregate `$select`)
    * this adapter can group by, over IANA time zones. Empty (the default) =
    * calendar buckets unsupported: the core rejects them with
@@ -2093,7 +2107,7 @@ export abstract class BaseDbAdapter {
   /**
    * Why the changes schema sync found cannot be made to this table, one text
    * each: `plan()` and `run()` report them as the table's errors and issue no
-   * DDL for it. Called for every table that exists. Default: none.
+   * DDL for it. Called for every table, a new one without changes. Default: none.
    */
   syncRefusals?(changes: TSyncChanges): Promise<string[]>;
 

@@ -3,6 +3,7 @@ import { describe, it, expect } from "vite-plus/test";
 import { DbSpace } from "@atscript/db";
 
 import { MemoryAdapter, createAdapter } from "../index.js";
+import { prepareFixtures } from "./test-utils";
 
 describe("MemoryAdapter scaffold", () => {
   it("reports native nested-object support", () => {
@@ -11,6 +12,18 @@ describe("MemoryAdapter scaffold", () => {
 
   it("createAdapter() returns a DbSpace", () => {
     expect(createAdapter()).toBeInstanceOf(DbSpace);
+  });
+
+  it("findMany() and count() without a query read every row", async () => {
+    await prepareFixtures();
+    const { NiUser } = await import("./fixtures/nested-integrity.as");
+    const users = createAdapter().getTable(NiUser);
+    await users.insertMany([
+      { id: 1, name: "a" },
+      { id: 2, name: "b" },
+    ]);
+    expect(await users.findMany()).toHaveLength(2);
+    expect(await users.count()).toBe(2);
   });
 
   it("aggregates in memory instead of inheriting the base adapter's throw", async () => {

@@ -1351,8 +1351,8 @@ export interface TNestedToPatchPlan {
  * (nothing written): a payload that changes that foreign key AND carries a
  * nested object for the same relation, and a nested object whose own key
  * names a different row. An item whose source row does not exist is skipped
- * (the main patch matches nothing for it). A stored `null` foreign key (or a
- * composite one) → `FK_VIOLATION`.
+ * (the main patch matches nothing for it). A stored `null` foreign key →
+ * `FK_VIOLATION`, a composite one → `INVALID_QUERY`.
  */
 export async function planPatchNestedTo(
   host: TNestedWriterHost,
@@ -1374,10 +1374,10 @@ export async function planPatchNestedTo(
     }
     const fkField = to.fk.localFields[0]!;
     if (to.fk.localFields.length !== 1) {
-      throw new DbError("FK_VIOLATION", [
+      throw new DbError("INVALID_QUERY", [
         {
-          path: fkField,
-          message: `Cannot patch relation '${navField}' — foreign key '${fkField}' is null`,
+          path: navField,
+          message: `Cannot patch relation '${navField}' — its foreign key has several fields (${to.fk.localFields.join(", ")}). Patch the row in its own table`,
         },
       ]);
     }

@@ -314,13 +314,21 @@ function backtickFieldRefs(token: Token): SemanticQueryFieldRefNode[] {
   return (token.exprNode ?? token.orderNode)?.fieldRefs() ?? [];
 }
 
+/** Whether `path` steps into a list or a union: a document database reads the elements' fields. */
+function readsIntoList(doc: AtscriptDoc, target: string, path: string[]): boolean {
+  return path.some((_, i) => {
+    const def = i > 0 && doc.unwindType(target, path.slice(0, i))?.def;
+    return !!def && !(isInterface(def) || isStructure(def) || isPrimitive(def));
+  });
+}
+
 /**
  * Validate that all field refs in a backtick argument (a query, an `expr` or
  * an `order`) are within `scope` — the same {@link TQueryScope} the editor
  * completes (`lsp-scopes`):
- * qualified refs must name one of `scope.allowedTypes`; an unqualified ref
- * (a dotted path included) must be a field of `scope.unqualifiedTarget`, or
- * is rejected outright when that is `null`.
+ * a qualified ref must name one of `scope.allowedTypes` and a field of it; an
+ * unqualified ref (a dotted path included) must be a field of
+ * `scope.unqualifiedTarget`, or is rejected outright when that is `null`.
  *
  * @param queryToken - The backtick arg token (with `.queryNode`, `.exprNode` or `.orderNode`)
  * @param scope - The scope of the argument
@@ -346,6 +354,7 @@ export function validateQueryScope(
           severity: 1,
           range: ref.typeRef.range,
         });
+        continue;
       }
     } else if (unqualifiedTarget === null) {
       // Unqualified refs not allowed in this context
@@ -354,21 +363,23 @@ export function validateQueryScope(
         severity: 1,
         range: ref.fieldRef.range,
       });
-    } else {
-      // Validate an unqualified ref (a dotted path included) against the
-      // target type — a type that is not an object is not checked here
-      const targetDef = doc.unwindType(unqualifiedTarget)?.def;
-      if (
-        targetDef &&
-        (isInterface(targetDef) || isStructure(targetDef)) &&
-        !doc.unwindType(unqualifiedTarget, ref.fieldRef.text.split("."))
-      ) {
-        errors.push({
-          message: `Field '${ref.fieldRef.text}' does not exist on '${unqualifiedTarget}'`,
-          severity: 1,
-          range: ref.fieldRef.range,
-        });
-      }
+      continue;
+    }
+    // The field (a dotted path included) must be one of its type — a type
+    // that is not an object is not checked here
+    const target = ref.typeRef?.text ?? unqualifiedTarget!;
+    const targetDef = doc.unwindType(target)?.def;
+    if (
+      targetDef &&
+      (isInterface(targetDef) || isStructure(targetDef)) &&
+      !doc.unwindType(target, ref.fieldRef.text.split(".")) &&
+      !(ref.typeRef && readsIntoList(doc, target, ref.fieldRef.text.split(".")))
+    ) {
+      errors.push({
+        message: `Field '${ref.fieldRef.text}' does not exist on '${target}'`,
+        severity: 1,
+        range: ref.fieldRef.range,
+      });
     }
   }
 

@@ -572,10 +572,11 @@ export class AsDbReadableController<
   private readonly _nativeSearchByRequest = new WeakMap<object, boolean>();
   /**
    * Id-resolution options: `{ isFieldVisible }` (the
-   * {@link fieldVisibility} check) when a subclass overrides {@link hasField},
+   * {@link fieldVisibility} check, and not `@db.writeOnly`) when a subclass
+   * overrides {@link hasField} or a unique key has a write-only field,
    * else `undefined` (the default accepts every real path, so resolution
-   * stays unfiltered). A unique index over a hidden field is never an
-   * identification.
+   * stays unfiltered). A unique index over a hidden or a write-only field is
+   * never an identification over HTTP.
    */
   protected readonly _idOpts: TIdResolveOptions | undefined;
   /** Narrowed id sources, one stable object per distinct visible-identification set. */
@@ -686,7 +687,14 @@ export class AsDbReadableController<
       leavesBelow: (path) => this._leavesBelow(resolved, path),
       bareParent: (path) => this._bareParent(path),
     };
-    this._idOpts = scoped ? { isFieldVisible: isVisible } : undefined;
+    // A write-only key names no row either: a client could try values, and act on the row it hits
+    const isSealed = (path: string): boolean =>
+      selfOrAncestor(path, this._writeOnlySet) !== undefined;
+    const sealsKey = resolved.identifications?.some((ident) => ident.fields.some(isSealed));
+    this._idOpts =
+      scoped || sealsKey
+        ? { isFieldVisible: (path) => !isSealed(path) && isVisible(path) }
+        : undefined;
     const invertible = this._invertibleFields;
     this._hostSource = {
       hostComputedFields: this._hostFields,
@@ -721,9 +729,12 @@ export class AsDbReadableController<
   private _collectInvertibleFields(): string[] {
     const out: string[] = [];
     const nav = FieldCapabilityIndex.navPathsOf(this.readable);
+    const encrypted = new Set<string>();
     for (const fd of this.readable.fieldDescriptors) {
       if (fd.ignored) continue;
       if (selfOrAncestor(fd.path, nav) !== undefined) continue;
+      if (selfOrAncestor(fd.path, encrypted) !== undefined) continue;
+      if (fd.encrypted) encrypted.add(fd.path);
       out.push(fd.path);
     }
     return out;
@@ -3200,19 +3211,19 @@ export class AsDbReadableController<
   /**
    * The own fields of `readable` a read takes one by one, once per readable:
    * its columns, or on a document adapter the leaves outside arrays (an array
-   * counts as one).
+   * counts as one, an encrypted object too).
    */
   private _columnsOf(readable: AtscriptDbReadable<any>): ReadonlySet<string> {
     let columns = this._targetColumns.get(readable);
     if (!columns) {
       const nav = FieldCapabilityIndex.navPathsOf(readable);
-      const arrays = new Set<string>();
+      const whole = new Set<string>();
       const parents = new Set<string>();
       const paths: string[] = [];
-      for (const { path, ignored, designType } of readable.fieldDescriptors) {
+      for (const { path, ignored, designType, encrypted } of readable.fieldDescriptors) {
         if (ignored || selfOrAncestor(path, nav) !== undefined) continue;
-        if (selfOrAncestor(path, arrays) !== undefined) continue;
-        if (designType === "array") arrays.add(path);
+        if (selfOrAncestor(path, whole) !== undefined) continue;
+        if (designType === "array" || encrypted) whole.add(path);
         paths.push(path);
         for (let at = path.indexOf("."); at >= 0; at = path.indexOf(".", at + 1)) {
           parents.add(path.slice(0, at));

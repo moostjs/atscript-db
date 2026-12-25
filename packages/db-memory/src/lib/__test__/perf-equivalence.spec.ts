@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { DbError, UniquSelect, type BaseDbAdapter, type DbSpace } from "@atscript/db";
 import { describe, it, expect, beforeAll, beforeEach } from "vite-plus/test";
 
@@ -30,8 +31,12 @@ const pick = <T>(r: () => number, xs: readonly T[]): T => xs[Math.floor(r() * xs
 
 function refValuesEqual(a: unknown, b: unknown): boolean {
   if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
+  if (a && b && typeof a === "object" && typeof b === "object") return isDeepStrictEqual(a, b);
   return a === b;
 }
+/** An object or array is part of no unique key. */
+const refUniqueEqual = (a: unknown, b: unknown) =>
+  (a === b || a instanceof Date) && refValuesEqual(a, b);
 function refMatchesScalar(fv: unknown, v: unknown): boolean {
   if (v === null) return fv == null || (Array.isArray(fv) && fv.includes(null));
   if (Array.isArray(fv) && !Array.isArray(v)) return fv.some((el) => refValuesEqual(el, v));
@@ -333,7 +338,7 @@ describe("MemoryAdapter writes/reads ≡ the scan-based model", () => {
       if (skip) continue;
       for (const [k, existing] of rows) {
         if (k === excludeKey) continue;
-        if (index.fields.every((f, i) => refValuesEqual(existing[f], tuple[i]))) {
+        if (index.fields.every((f, i) => refUniqueEqual(existing[f], tuple[i]))) {
           return `Duplicate value for unique index "${index.name}"`;
         }
       }

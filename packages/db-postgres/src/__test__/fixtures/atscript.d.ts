@@ -39,6 +39,9 @@ declare global {
     "normalize.uppercase": boolean
     "emit.jsonSchema": boolean
     "emit.compiledValidator": boolean
+    "db.pg.type": string
+    "db.pg.schema": string
+    "db.pg.collate": string
     "db.patch.strategy": string
     "db.table": string | true
     "db.table.filterable": string | true
@@ -116,9 +119,6 @@ declare global {
     "db.amount.currency.ref": string
     "db.unit": string
     "db.unit.ref": string
-    "db.pg.type": string
-    "db.pg.schema": string
-    "db.pg.collate": string
   }
   type AtscriptPrimitiveTags = "never" | "string" | "email" | "phone" | "date" | "isoDate" | "uuid" | "url" | "ipv4" | "ipv6" | "ip" | "char" | "required" | "trimmed" | "number" | "positive" | "negative" | "single" | "double" | "int" | "int8" | "int16" | "int32" | "int64" | "uint8" | "byte" | "uint16" | "port" | "uint32" | "uint64" | "timestamp" | "created" | "updated" | "decimal" | "long" | "boolean" | "true" | "false" | "null" | "void" | "undefined" | "unknown" | "phantom" | "db" | "vector" | "geoPoint" | "currencyCode"
 }

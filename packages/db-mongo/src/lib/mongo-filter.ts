@@ -43,10 +43,12 @@ const RANGE_OPS = new Set(["$gt", "$gte", "$lt", "$lte"]);
 
 const mongoVisitor: FilterVisitor<Filter<any>> = {
   comparison(field: string, op: string, value: unknown): Filter<any> {
+    // (a client with `ignoreUndefined` would drop the condition)
+    if (value === undefined) value = null;
     if (op === "$eq") {
       return { [field]: value };
     }
-    if (RANGE_OPS.has(op) && (value === null || value === undefined)) {
+    if (RANGE_OPS.has(op) && value === null) {
       // Nothing orders against null, as in SQL — natively `$gte` / `$lte: null` match null / missing
       return NO_ROWS;
     }

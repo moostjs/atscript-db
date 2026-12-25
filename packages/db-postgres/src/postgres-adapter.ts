@@ -118,7 +118,8 @@ import {
   buildUpdate,
   buildAggregateSelect,
   buildAggregateCount,
-  defaultValueForType,
+  isFillValue,
+  pgEmptyValue,
   defaultValueToSqlLiteral,
   geoPointToEwkt,
   parseEwkbPointHex,
@@ -426,6 +427,9 @@ function truncateBytes(s: string, bytes: number): string {
   }
   return out;
 }
+
+/** The longest vector pgvector builds an HNSW index over. */
+const HNSW_MAX_DIMENSIONS = 2000;
 
 /** Name prefix of the pgvector HNSW indexes (managed outside the model's `indexes`). */
 const PG_VECTOR_INDEX_PREFIX = "atscript__vec_";
@@ -1729,6 +1733,10 @@ export class PostgresAdapter extends BaseDbAdapter {
     return this.getExistingColumnsForTable(this._table.tableName);
   }
 
+  override columnCollation(field: TDbFieldMeta): string | undefined {
+    return /COLLATE "([^"]+)"/.exec(pgCollateClause(field))?.[1];
+  }
+
   async getExistingColumnsForTable(tableName: string): Promise<TExistingColumn[]> {
     return this._readColumns(this._exec(), tableName);
   }
@@ -1748,12 +1756,13 @@ export class PostgresAdapter extends BaseDbAdapter {
       numeric_scale: number | null;
       is_nullable: string;
       column_default: string | null;
+      collation_name: string | null;
       is_identity: string;
       is_generated: string;
       formatted_type: string;
       is_pk: boolean;
     }>(
-      `SELECT c.column_name, c.data_type, c.udt_name, c.character_maximum_length, c.numeric_precision, c.numeric_scale, c.is_nullable, c.column_default, c.is_identity, c.is_generated,
+      `SELECT c.column_name, c.data_type, c.udt_name, c.character_maximum_length, c.numeric_precision, c.numeric_scale, c.is_nullable, c.column_default, c.collation_name, c.is_identity, c.is_generated,
               format_type(a.atttypid, a.atttypmod) AS formatted_type,
               EXISTS (
                 SELECT 1 FROM pg_index i
@@ -1771,7 +1780,14 @@ export class PostgresAdapter extends BaseDbAdapter {
       return this._readMaterializedViewColumns(exec, tableName, schema);
     }
 
+    const fields = new Map(this._table?.fieldDescriptors.map((f) => [f.physicalName, f]));
     return rows.map((r) => {
+      const notnull = r.is_nullable === "NO";
+      const dflt = normalizePgDefault(r.column_default, r.is_identity);
+      // The default `syncColumns` gave an added required column stays, so that a running older
+      // version of the app can still insert. It is none of the model's: no change to report.
+      const field = notnull && dflt !== undefined ? fields.get(r.column_name) : undefined;
+      const invented = field && isFillValue(field, dflt!);
       const column: TExistingColumn = {
         name: r.column_name,
         type: normalizePgType(
@@ -1782,9 +1798,11 @@ export class PostgresAdapter extends BaseDbAdapter {
           r.udt_name,
           r.formatted_type,
         ),
-        notnull: r.is_nullable === "NO",
+        notnull,
         pk: r.is_pk,
-        dflt_value: normalizePgDefault(r.column_default, r.is_identity),
+        dflt_value: invented ? undefined : dflt,
+        // (NULL: the default collation of the database)
+        collation: r.collation_name === null ? "default" : r.collation_name,
       };
       if (r.is_generated === "ALWAYS") {
         column.generated = true;
@@ -1868,7 +1886,7 @@ export class PostgresAdapter extends BaseDbAdapter {
             ddl += " DEFAULT (extract(epoch from now()) * 1000)::bigint";
           }
         } else if (!field.optional && !field.isPrimaryKey) {
-          ddl += ` DEFAULT ${defaultValueForType(field.designType)}`;
+          ddl += ` DEFAULT ${pgEmptyValue(field)}`;
         }
       }
       ddl += pgCollateClause(field);
@@ -1890,7 +1908,15 @@ export class PostgresAdapter extends BaseDbAdapter {
     for (const { field, existingType } of diff.typeChanged ?? []) {
       const sqlType = this.typeMapper(field);
       const col = qi(field.physicalName);
-      const ddl = `ALTER TABLE ${quoteTableName(tableName)} ALTER COLUMN ${col} TYPE ${sqlType} USING ${convertColumnExpr(col, field, sqlType, existingType)}`;
+      const ddl = `ALTER TABLE ${quoteTableName(tableName)} ALTER COLUMN ${col} TYPE ${sqlType}${pgCollateClause(field)} USING ${convertColumnExpr(col, field, sqlType, existingType)}`;
+      this._log(ddl);
+      await this._exec().exec(ddl);
+    }
+
+    // Collation changes (a type change above carried its own)
+    for (const { field } of diff.collationChanged ?? []) {
+      if (diff.typeChanged?.some((c) => c.field === field)) continue;
+      const ddl = `ALTER TABLE ${quoteTableName(tableName)} ALTER COLUMN ${qi(field.physicalName)} TYPE ${this.typeMapper(field)}${pgCollateClause(field)}`;
       this._log(ddl);
       await this._exec().exec(ddl);
     }
@@ -1902,7 +1928,7 @@ export class PostgresAdapter extends BaseDbAdapter {
         const fallback =
           field.defaultValue?.kind === "value"
             ? defaultValueToSqlLiteral(field.designType, field.defaultValue.value)
-            : defaultValueForType(field.designType);
+            : pgEmptyValue(field);
         const backfill = `UPDATE ${quoteTableName(tableName)} SET ${qi(field.physicalName)} = ${fallback} WHERE ${qi(field.physicalName)} IS NULL`;
         this._log(backfill);
         await this._exec().exec(backfill);
@@ -2097,7 +2123,7 @@ export class PostgresAdapter extends BaseDbAdapter {
               const fallback =
                 field.defaultValue?.kind === "value"
                   ? defaultValueToSqlLiteral(field.designType, field.defaultValue.value)
-                  : defaultValueForType(field.designType);
+                  : pgEmptyValue(field);
               return `COALESCE(${value}, ${fallback}) AS ${c}`;
             }
             return changed ? `${value} AS ${c}` : c;
@@ -2549,6 +2575,12 @@ export class PostgresAdapter extends BaseDbAdapter {
     const vector = createChangeRecorder<TIndexChange>(dryRun);
     if (this._supportsVector) {
       for (const [field, vec] of this._vectorFields) {
+        if (vec.dimensions > HNSW_MAX_DIMENSIONS) {
+          this.logger.warn?.(
+            `[postgres] "${field}" of ${tableName} has ${vec.dimensions} numbers and pgvector indexes at most ${HNSW_MAX_DIMENSIONS}: no index, a vector search reads every row`,
+          );
+          continue;
+        }
         const key = `${PG_VECTOR_INDEX_PREFIX}_${vec.indexName}`;
         const name = tableIndexName(tableName, key);
         desiredVector.add(name);

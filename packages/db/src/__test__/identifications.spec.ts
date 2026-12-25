@@ -53,6 +53,16 @@ describe("TableMetadata.getIdentifications()", () => {
   });
 });
 
+it("a composite key without all its parts names the part that is missing", async () => {
+  await prepareFixtures();
+  const { FwArticleTag } = await import("./fixtures/fk-writes.as");
+  const table = new AtscriptDbTable(FwArticleTag, new MockAdapter());
+  await expect(table.updateOne({ articleId: 1 } as never)).rejects.toMatchObject({
+    code: "INVALID_QUERY",
+    errors: [{ path: "tagId", message: 'Missing primary key field "tagId" in payload' }],
+  });
+});
+
 const hide =
   (...hidden: string[]) =>
   (path: string) =>

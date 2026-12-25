@@ -105,7 +105,7 @@ export function planJsonColumnMigration(
             ? `cannot fill ${problems.join(", ")} from it`
             : "the adapter cannot copy JSON values into columns";
         out.errors.push(
-          `Column "${source}" of ${name} holds "${parent}" as JSON text (the legacy single-column union layout) and ${why}. ` +
+          `Column "${source}" of ${name} holds "${parent}" as JSON text and ${why}. ` +
             `Annotate "${parent}" with @db.json to keep it in one column, or migrate the data and drop "${source}" manually.`,
         );
         continue;
@@ -154,6 +154,63 @@ export function objectsLosingColumns(diff: TColumnDiff): string[] {
       return diff.removed.some((column) => column.name.startsWith(prefix));
     })
     .map((fd) => fd.path);
+}
+
+/**
+ * The required `@db.encrypted` fields that rows without a value would get: the empty value a
+ * column is filled with is no ciphertext, so no read of those rows would succeed.
+ */
+export async function encryptedWithoutValue(
+  diff: TColumnDiff,
+  encrypted: ReadonlySet<string>,
+  holdsNull: (liveColumn: string) => Promise<boolean>,
+): Promise<string[]> {
+  const out: string[] = [];
+  const unfilled = (fd: TDbFieldMeta) => encrypted.has(fd.path) && !fd.optional;
+  for (const fd of diff.added) if (unfilled(fd)) out.push(fd.path);
+  for (const { field } of diff.nullableChanged) {
+    if (unfilled(field) && (await holdsNull(liveColumnOf(diff, field)))) out.push(field.path);
+  }
+  return out;
+}
+
+/** The column's name in the database right now, before a rename of this sync. */
+function liveColumnOf(diff: TColumnDiff, { physicalName }: TDbFieldMeta): string {
+  return diff.renamed.find((r) => r.field.physicalName === physicalName)?.oldName ?? physicalName;
+}
+
+/**
+ * The fields that become a list or an object while their column stays the same text column
+ * (SQLite has one type for both), and which holds a text that no read would take as JSON.
+ */
+export async function textsReadAsJson(
+  readable: AtscriptDbReadable,
+  diff: TColumnDiff,
+  snapshot: TTableSnapshot | undefined | null,
+  tableName: string,
+): Promise<string[]> {
+  const adapter = readable.dbAdapter;
+  const { storedDescriptors, flatMap, nestedObjects } = readable.getMetadata();
+  if (nestedObjects || !snapshot) return [];
+  const old = new Map(snapshot.fields.map((f) => [f.physicalName, f]));
+  const converted = new Set(diff.typeChanged.map((tc) => tc.field.physicalName));
+  const out: string[] = [];
+  for (const fd of storedDescriptors) {
+    const column = liveColumnOf(diff, fd);
+    const was = old.get(column);
+    if (
+      fd.storage === "json" &&
+      !converted.has(fd.physicalName) &&
+      !hasStringMember(flatMap.get(fd.path)) &&
+      was !== undefined &&
+      was.storage !== "json" &&
+      !JSON_TEXT_DESIGN_TYPES.has(was.designType) &&
+      (await adapter.holdsPlainText?.(column, tableName)) !== false
+    ) {
+      out.push(fd.path);
+    }
+  }
+  return out;
 }
 
 /** The copy targets {@link applyJsonColumnMigration} adds: those not in the table yet. */

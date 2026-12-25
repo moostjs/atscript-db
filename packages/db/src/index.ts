@@ -339,7 +339,10 @@ export type {
   TReadLockOptions,
   // The controls / query of a typed read (the db-client's `ReadControls` build on them)
   DbReadControls,
+  DbRowControls,
+  DbWithRelation,
   DbReadQuery,
+  FilterFields,
   TDbIsolationLevel,
   TTransactionOptions,
 } from "./types";
@@ -355,7 +358,7 @@ export type { FilterVisitor } from "@uniqu/core";
 export { isRelationOp, RELATION_OPS } from "@uniqu/core";
 // Text form of an arithmetic `$expr` (`"a*2 + b"` → node tree), for aggregate
 // `$select` entries built in code.
-export { parseArith } from "@uniqu/core";
+export { parseArith } from "./query/parse-arith";
 export type { ArithExpr } from "@uniqu/core";
 export type { RelationOp } from "@uniqu/core";
 export {

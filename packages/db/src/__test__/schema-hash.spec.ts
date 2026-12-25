@@ -574,14 +574,14 @@ describe("computeTableSnapshot — collated fields", () => {
     ...(collate ? { collate } : {}),
   });
 
-  it("emits `collate` for a non-binary collation only, so other snapshots are byte-identical", () => {
+  it("emits `collate` for an annotated field only, so other snapshots are byte-identical", () => {
     const plain = mockReadable();
     const snap = (collate?: string) =>
       computeTableSnapshot(
         mockReadable({ fieldDescriptors: [...plain.fieldDescriptors, field(collate)] }),
       );
     const byteWise = snap();
-    expect(snap("binary")).toEqual(byteWise);
+    expect(computeTableHash(snap("binary"))).not.toBe(computeTableHash(byteWise));
     const nocase = snap("nocase");
     expect(nocase.fields.find((f) => f.physicalName === "email")!.collate).toBe("nocase");
     expect(computeTableHash(nocase)).not.toBe(computeTableHash(byteWise));

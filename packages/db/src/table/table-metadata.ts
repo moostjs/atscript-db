@@ -1,5 +1,6 @@
 import {
   flattenAnnotatedType,
+  isPhantomType,
   type AtscriptQueryNode,
   type TAtscriptAnnotatedType,
   type TAtscriptTypeObject,
@@ -38,6 +39,7 @@ import {
   soleUnionMember,
   unionValueMembers,
   type TPathPresence,
+  storedObjectType,
 } from "../shared/union-shape";
 import type {
   TDbCollation,
@@ -320,6 +322,8 @@ export class TableMetadata {
    */
   hostComputed = new Map<string, readonly string[]>();
   uniqueProps = new Set<string>();
+  /** Fields the store adds to every row, not in the model (`TMetadataOverrides.injectFields`). */
+  injectedFields: string[] = [];
   /** Adapter-contributed multi-field unique keys (logical paths) — see `TMetadataOverrides.addUniqueKeys`. */
   uniqueKeys: string[][] = [];
   defaults = new Map<string, TDbDefaultValue>();
@@ -1025,6 +1029,7 @@ export class TableMetadata {
     if (overrides.injectFields) {
       for (const { path, type } of overrides.injectFields) {
         this.flatMap.set(path, type);
+        this.injectedFields.push(path);
       }
     }
 
@@ -1664,6 +1669,17 @@ export class TableMetadata {
     for (const path of this.flattenedParents) {
       if (findAncestorInSet(path, this.jsonFields) !== undefined) {
         this.flattenedParents.delete(path);
+        continue;
+      }
+      // (the flatten stops at a type that repeats on its own path)
+      const props = this.navFields.has(path)
+        ? []
+        : storedObjectType(this.flatMap.get(path))?.type.props;
+      for (const [name, prop] of props ?? []) {
+        if (isPhantomType(prop) || this.flatMap.has(`${path}.${name}`)) continue;
+        throw new Error(
+          `"${path}": its type contains itself, which has no end as columns — store it as one value with @db.json`,
+        );
       }
     }
 

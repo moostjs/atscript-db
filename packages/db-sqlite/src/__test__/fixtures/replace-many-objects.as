@@ -13,3 +13,20 @@ export interface RmItem {
         geo?: { lat: number }
     }
 }
+
+@db.table 'rm_loose'
+export interface RmLoose {
+    @meta.id
+    id: number
+
+    note?: string
+}
+
+@db.table 'rm_stamped'
+export interface RmStamped extends RmLoose {
+    @db.onUpdate.now
+    updatedAt?: number.timestamp
+
+    @db.column.version
+    version: number
+}

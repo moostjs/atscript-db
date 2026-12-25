@@ -16,6 +16,7 @@ let ApOrder: any;
 let Post: any;
 let Task: any;
 let DvOrder: any;
+let VsDoc: any;
 
 beforeAll(async () => {
   await prepareFixtures();
@@ -23,6 +24,7 @@ beforeAll(async () => {
   Post = (await import("./fixtures/test-relations.as")).Post;
   Task = (await import("./fixtures/rel-task.as")).Task;
   DvOrder = (await import("./fixtures/derived.as")).DvOrder;
+  VsDoc = (await import("./fixtures/vector-snapshot.as")).VsDoc;
 });
 
 function firstError(type: any, mode: ValidatorMode, payload: Record<string, unknown>) {
@@ -55,6 +57,12 @@ describe("db validator plugin — coded errors", () => {
         firstError(ApOrder, "insert", { id: 1, title: "t", items: [{ ...item, loc: [0, 99] }] }),
       { value: 99 },
       "Latitude 99 out of range [-90, 90] (geo points are [lng, lat])",
+    ],
+    [
+      "VECTOR_LENGTH",
+      () => firstError(VsDoc, "patch", { id: 1, embedding: [1, 2] }),
+      { expected: 3, actual: 2 },
+      "Expected a vector of 3 numbers, got 2",
     ],
     [
       "FIELD_OP_ON_DERIVED",
@@ -133,6 +141,30 @@ describe("db validator plugin — coded errors", () => {
       params: { operand: "NaN" },
       message: "Field operation operand must be a finite number, got NaN",
     });
+  });
+
+  it("FIELD_OP_NOT_INTEGER: a fraction on an integer field, whatever the operator", async () => {
+    const { FvItem }: any = await import("./fixtures/filter-values.as");
+    const { flatMap, navFields } = buildValidationContext(FvItem);
+    const passes = (change: Record<string, unknown>) =>
+      buildDbValidator(FvItem, "patch").validate({ id: 1, ...change }, true, {
+        mode: "patch",
+        flatMap,
+        navFields,
+      });
+    expect(passes({ qty: 0.5 })).toBe(false);
+    for (const op of ["$inc", "$dec", "$mul"]) {
+      expect(firstError(FvItem, "patch", { id: 1, qty: { [op]: 0.5 } })).toMatchObject({
+        path: "qty",
+        code: "FIELD_OP_NOT_INTEGER",
+        ...(op !== "$dec" && {
+          params: { operand: 0.5 },
+          message: "Field operation operand must be an integer for an integer field, got 0.5",
+        }),
+      });
+      expect(passes({ qty: { [op]: 2 } })).toBe(true);
+      expect(passes({ n: { [op]: 0.5 } })).toBe(true);
+    }
   });
 
   it("ARRAY_OP_ON_JSON: array operators on a @db.json field (any operator, plain arrays pass)", async () => {

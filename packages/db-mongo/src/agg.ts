@@ -450,21 +450,21 @@ function selectionStage(controls: DbControls): Document | undefined {
  * `$group` emits nothing there, while SQL (and the memory adapter) always
  * yield the one group — counts 0, every other aggregate, `first` / `last` and
  * the expressions over them `null`. `undefined` when the query is grouped or
- * computes nothing. The row is BEFORE `$having` / `$skip` — see
+ * neither computes anything nor counts its groups. The row is BEFORE `$having` / `$skip` — see
  * {@link emptyGroupStages}.
  */
 export function emptyGroupRow(query: DbQuery): Document | undefined {
   const controls = query.controls;
   const select = controls?.$select;
   if (!controls || (controls.$groupBy as string[] | undefined)?.length) return undefined;
-  if (!select?.computedAliases.length) return undefined;
+  if (!select?.computedAliases.length && !controls.$count) return undefined;
   const row: Document = {};
-  for (const expr of select.aggregates ?? []) {
+  for (const expr of select?.aggregates ?? []) {
     row[resolveAlias(expr)] = expr.$fn === "count" || expr.$fn === "countDistinct" ? 0 : null;
   }
-  for (const e of select.exprAggregates ?? []) row[e.alias] = null;
-  for (const fl of select.firstLast ?? []) row[fl.alias] = null;
-  for (const e of select.exprs ?? []) {
+  for (const e of select?.exprAggregates ?? []) row[e.alias] = null;
+  for (const fl of select?.firstLast ?? []) row[fl.alias] = null;
+  for (const e of select?.exprs ?? []) {
     row[e.alias] = evaluateExpr(e.expr, (name) => row[name]);
   }
   return row;

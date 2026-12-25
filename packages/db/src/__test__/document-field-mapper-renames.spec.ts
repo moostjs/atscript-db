@@ -229,12 +229,12 @@ describe("a nested-leaf @db.column on a document adapter renames nothing (since 
     expect(adapter.calls.find((c) => c.method === "insertMany")!.args[0]).toEqual([
       { id: 1, title: "a", address: { city: "Paris", zip: "75001" } },
     ]);
-    // A top-level `zip_code` key is not the nested leaf — it is not reverse-mapped
+    // A top-level `zip_code` key is not the nested leaf, and no field of the model: not read
     adapter.store.set("doc_renames", [
       { id: 2, title: "b", address: { zip: "1" }, zip_code: "other" },
     ]);
     const rows = await table.findMany({ filter: {}, controls: {} });
-    expect(rows[0]).toEqual({ id: 2, title: "b", address: { zip: "1" }, zip_code: "other" });
+    expect(rows[0]).toEqual({ id: 2, title: "b", address: { zip: "1" } });
   });
 });
 

@@ -20,3 +20,49 @@ export interface SpNoteV2 {
 
     body: string
 }
+
+// `body` becomes required and a field is added: the field is added in safe
+// mode too, the nullable change waits
+@db.table 'sp_notes'
+export interface SpNoteV3 {
+    @meta.id
+    @db.default.increment
+    id: number
+
+    body: string
+
+    extra?: string
+}
+
+@db.table 'sp_shelves'
+export interface SpShelf {
+    @meta.id
+    id: number
+}
+
+@db.table 'sp_books'
+export interface SpBookV1 {
+    @meta.id
+    id: number
+
+    shelfId?: number
+}
+
+@db.table 'sp_books'
+export interface SpBookV2 {
+    @meta.id
+    id: number
+
+    @db.rel.FK
+    shelfId?: SpShelf.id
+}
+
+@db.table 'sp_books'
+export interface SpBookV3 {
+    @meta.id
+    id: number
+
+    @db.rel.FK
+    @db.rel.onDelete 'cascade'
+    shelfId?: SpShelf.id
+}

@@ -123,6 +123,7 @@ export interface TSyncEntryInit {
   typeChanges?: TSyncTypeChange[];
   nullableChanges?: Array<{ column: string; toNullable: boolean }>;
   defaultChanges?: Array<{ column: string; oldDefault?: string; newDefault?: string }>;
+  collationChanges?: Array<{ column: string; from: string; to: string }>;
   columnsToDrop?: string[];
   optionChanges?: TTableOptionDiff["changed"];
   fkAdded?: Array<{ fields: string[]; targetTable: string }>;
@@ -224,6 +225,7 @@ export class SyncEntry {
   readonly typeChanges: TSyncTypeChange[];
   readonly nullableChanges: Array<{ column: string; toNullable: boolean }>;
   readonly defaultChanges: Array<{ column: string; oldDefault?: string; newDefault?: string }>;
+  readonly collationChanges: Array<{ column: string; from: string; to: string }>;
   readonly columnsToDrop: string[];
   readonly optionChanges: TTableOptionDiff["changed"];
   readonly fkAdded: Array<{ fields: string[]; targetTable: string }>;
@@ -270,6 +272,7 @@ export class SyncEntry {
     this.typeChanges = init.typeChanges ?? [];
     this.nullableChanges = init.nullableChanges ?? [];
     this.defaultChanges = init.defaultChanges ?? [];
+    this.collationChanges = init.collationChanges ?? [];
     this.columnsToDrop = init.columnsToDrop ?? [];
     this.optionChanges = init.optionChanges ?? [];
     this.fkAdded = init.fkAdded ?? [];
@@ -409,7 +412,10 @@ export class SyncEntry {
       if (mode === "result") {
         return `      ${c.yellow(`~ ${tc.column}: ${tc.fromType} → ${tc.toType} — type changed`)}`;
       }
-      const action = this.syncMethod ? ` — ${this.syncMethod}` : " — requires migration";
+      const action =
+        this.status === "error"
+          ? " — requires migration"
+          : ` — ${this.syncMethod ?? "changed in place, values are converted"}`;
       return `      ${c.red(`! ${tc.column}: ${tc.fromType} → ${tc.toType}${action}`)}`;
     });
   }
@@ -451,7 +457,7 @@ export class SyncEntry {
     ];
   }
 
-  /** `~ col — nullable` / `~ col — default a → b`, `— skipped (safe mode)` when pending. */
+  /** `~ col — nullable` / `~ col — default a → b` / `~ col — collation a → b`, `— skipped (safe mode)` when pending. */
   private printNullableDefaults(c: TSyncColors): string[] {
     const suffix = this.skipped.includes("nullable-defaults") ? " — skipped (safe mode)" : "";
     return [
@@ -462,6 +468,9 @@ export class SyncEntry {
       ...this.defaultChanges.map(
         (dc) =>
           `      ${c.yellow(`~ ${dc.column} — default ${dc.oldDefault ?? "none"} → ${dc.newDefault ?? "none"}${suffix}`)}`,
+      ),
+      ...this.collationChanges.map(
+        (cc) => `      ${c.yellow(`~ ${cc.column} — collation ${cc.from} → ${cc.to}${suffix}`)}`,
       ),
     ];
   }
@@ -636,6 +645,7 @@ export class SyncEntry {
       this.typeChanges.length > 0 ||
       this.nullableChanges.length > 0 ||
       this.defaultChanges.length > 0 ||
+      this.collationChanges.length > 0 ||
       this.fkAdded.length > 0 ||
       this.fkRemoved.length > 0 ||
       this.fkChanged.length > 0 ||
