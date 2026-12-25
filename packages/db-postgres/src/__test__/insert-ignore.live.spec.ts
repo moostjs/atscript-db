@@ -239,6 +239,29 @@ describe.skipIf(!reachable)("[postgres live] insert onConflict: ignore", () => {
     expect(statements.filter((s) => s.startsWith("INSERT"))).toHaveLength(1);
   });
 
+  // WHY: a batch with uuid keys of which one is taken is undone to a savepoint and
+  // stored row by row. Writes of parallel calls that ran in between were undone, too,
+  // although they had reported their ids and the COMMIT succeeded.
+  it("writes that run in parallel in the same transaction are kept", async () => {
+    const uuid = (n: number) => `00000000-0000-0000-0000-00000000000${n}`;
+    const rows = (...n: number[]) => n.map((i) => ({ id: uuid(i), label: `row ${i}` }));
+    const uuids = t(fx.IgUuid);
+    await uuids.insertOne(rows(1)[0]);
+    await items()
+      .getAdapter()
+      .withTransaction(() =>
+        Promise.all([
+          uuids.insertMany(rows(1, 2, 3), { onConflict: "ignore" }),
+          items().insertOne(item(1, "a")),
+          items().insertOne(item(2, "b")),
+          uuids.insertMany(rows(3, 4), { onConflict: "ignore" }),
+          items().insertOne(item(3, "c")),
+        ]),
+      );
+    expect(await ids()).toEqual([1, 2, 3]);
+    expect(await uuids.count({ filter: {} })).toBe(4);
+  });
+
   it("NOT NULL still raises", async () => {
     await expect(items().dbAdapter.insertManyIgnore([{ id: 9, sku: "n" }])).rejects.toBeTruthy();
     expect(await ids()).toEqual([]);
