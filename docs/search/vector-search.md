@@ -169,7 +169,7 @@ curl "http://localhost:3000/products/query?\$search=hot+drink&\$vector=embedding
 
 ## When it goes wrong
 
-- **A vector of another length** than in the model is refused, when you write and when you search. Keep one model for all rows. If you change the model, make all vectors again.
+- **A vector of another length** than in the model is refused, when you write and when you search. An empty list is refused too: if you compute the vector after the row is stored, make the field optional. Keep one model for all rows. If you change the model, make all vectors again.
 - `Vector index "x" not found`: you used the name of the field instead of the index.
 - A vector is a normal field: a read without `$select` returns all its numbers. Leave it out with `$select: { embedding: 0 }`.
 - Vectors read from SQLite are slightly rounded, `0.8999999761581421` for `0.9`.
