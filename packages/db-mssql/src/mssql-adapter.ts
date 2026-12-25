@@ -317,12 +317,22 @@ export class MssqlAdapter extends BaseDbAdapter {
   }
 
   /**
-   * SQL Server enforces the foreign keys, but they are created `NO ACTION`:
-   * it refuses many cascades (every self-reference, every table reachable by
-   * two paths), so Atscript DB runs cascades and set-null itself.
+   * The foreign keys are created `NO ACTION`: SQL Server refuses many
+   * cascades (every self-reference, every table reachable by two paths), so
+   * Atscript DB runs cascades and set-null itself (rule 9).
    */
   override supportsNativeForeignKeys(): boolean {
     return false;
+  }
+
+  /**
+   * SQL Server checks the foreign keys (error 547), as PostgreSQL and MySQL
+   * do: a key naming no row is `FK_VIOLATION`, the delete of a referenced
+   * row `CONFLICT` (`FK_RESTRICT`) — Atscript DB reads no parent before a
+   * write and leaves restrict / no action to the server.
+   */
+  override enforcesForeignKeyExistence(): boolean {
+    return true;
   }
 
   /** `$some` / `$none` as correlated `[NOT] EXISTS`, in reads and writes alike. */
