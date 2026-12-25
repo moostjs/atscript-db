@@ -129,7 +129,12 @@ export async function recreateMssqlDatabase(database: string, rcsi = true): Prom
   const db = databaseName(database);
   await dropMssqlDatabase(db);
   await withAdmin(async (driver) => {
-    await driver.exec(createDatabaseSql(db, await isAzureSql(driver)));
+    const azure = await isAzureSql(driver);
+    await driver.exec(createDatabaseSql(db, azure));
+    // Azure SQL creates it with READ_COMMITTED_SNAPSHOT ON already; there an
+    // ALTER right after the CREATE fails now and then (5069), or makes the
+    // first login fail — so it runs only to turn it OFF
+    if (azure && rcsi) return;
     await driver.exec(
       `ALTER DATABASE [${db}] SET READ_COMMITTED_SNAPSHOT ${rcsi ? "ON" : "OFF"} WITH ROLLBACK IMMEDIATE`,
     );
