@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from "vite-plus/test";
-import type { DbError, DbSpace } from "@atscript/db";
+import { DbSpace, type DbError } from "@atscript/db";
 import { SchemaSync } from "@atscript/db/sync";
 
 import type { MssqlDriver } from "../driver/mssql-driver";
+import { MssqlAdapter } from "../mssql-adapter";
 import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
 import { caught, prepareFixtures } from "./test-utils";
 
@@ -82,6 +83,9 @@ describe.skipIf(!reachable)(
           fx.FxFile,
           fx.FxOrder,
           fx.FxLine,
+          fx.FxPost,
+          fx.FxComment,
+          fx.FxReaction,
         ],
         { force: true },
       );
@@ -101,7 +105,9 @@ describe.skipIf(!reachable)(
 
     beforeEach(async () => {
       await driver.exec(
-        `DELETE FROM "fx_lines"; DELETE FROM "fx_orders"; DELETE FROM "fx_project_tags"; ` +
+        `DELETE FROM "fx_reactions"; UPDATE "fx_comments" SET "parentId" = NULL; ` +
+          `DELETE FROM "fx_comments"; DELETE FROM "fx_posts"; ` +
+          `DELETE FROM "fx_lines"; DELETE FROM "fx_orders"; DELETE FROM "fx_project_tags"; ` +
           `DELETE FROM "fx_tags"; DELETE FROM "fx_tasks"; DELETE FROM "fx_notes"; ` +
           `DELETE FROM "fx_invoices"; DELETE FROM "fx_badges"; DELETE FROM "fx_files"; ` +
           `DELETE FROM "fx_folders"; DELETE FROM "fx_projects"; UPDATE "fx_nodes" SET "parentId" = NULL; ` +
@@ -326,6 +332,40 @@ describe.skipIf(!reachable)(
         ]);
         expect((await all(fx.FxFile)).map((f) => f.folderId)).toEqual([3]);
         expect((await all(fx.FxFolder)).map((f) => f.id)).toEqual([3, 4]);
+      });
+
+      it("a tree in one table with other cascade children: the post, both comments and the reaction go, in either order of registration", async () => {
+        // comment 2 answers comment 1 and has a reaction: its reactions must be
+        // gone before a statement deletes it (the server checks at its end)
+        const seed = async () => {
+          await table(fx.FxPost).insertOne({ id: 1 });
+          await table(fx.FxComment).insertMany([
+            { id: 1, postId: 1 },
+            { id: 2, postId: 1, parentId: 1 },
+          ]);
+          await table(fx.FxReaction).insertOne({ id: 1, commentId: 2 });
+        };
+        // a space per order of registration: the comments' self-reference
+        // first among the keys to fx_comments, or the reactions' key first
+        for (const order of [
+          [fx.FxPost, fx.FxComment, fx.FxReaction],
+          [fx.FxPost, fx.FxReaction, fx.FxComment],
+        ]) {
+          const ordered = new DbSpace(() => new MssqlAdapter(driver));
+          for (const type of order) ordered.getTable(type);
+          const tableOf = (type: unknown): any => ordered.getTable(type as any);
+          await seed();
+          await expect(tableOf(fx.FxPost).deleteOne(1)).resolves.toEqual({ deletedCount: 1 });
+          for (const type of [fx.FxPost, fx.FxComment, fx.FxReaction]) {
+            expect(await all(type)).toEqual([]);
+          }
+          await seed();
+          await tableOf(fx.FxComment).deleteMany({ postId: 1 });
+          expect(await all(fx.FxComment)).toEqual([]);
+          expect(await all(fx.FxReaction)).toEqual([]);
+          expect((await all(fx.FxPost)).map((p) => p.id)).toEqual([1]);
+          await table(fx.FxPost).deleteOne(1);
+        }
       });
 
       it("cascade and set-null run in the core, before the delete", async () => {

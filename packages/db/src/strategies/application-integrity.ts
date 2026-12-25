@@ -148,7 +148,7 @@ export class ApplicationIntegrity extends IntegrityStrategy {
       ]);
     }
 
-    const targets = this.references(cascadeResolver(tableName));
+    const targets = this.references(cascadeResolver(tableName), tableName);
     if (targets.length === 0) {
       return undefined;
     }
@@ -311,13 +311,18 @@ export class ApplicationIntegrity extends IntegrityStrategy {
    */
   needsCascade(cascadeResolver: TCascadeResolver | undefined, tableName?: string): boolean {
     if (!cascadeResolver) return false;
-    return tableName === undefined || this.references(cascadeResolver(tableName)).length > 0;
+    return (
+      tableName === undefined || this.references(cascadeResolver(tableName), tableName).length > 0
+    );
   }
 
   // ── Mode hooks ───────────────────────────────────────────────────────────
 
-  /** The references a delete acts on: those with an `onDelete` action. */
-  protected references(targets: TCascadeTarget[]): TCascadeTarget[] {
+  /**
+   * The references to `tableName` a delete acts on, in the order it acts on
+   * them: those with an `onDelete` action.
+   */
+  protected references(targets: TCascadeTarget[], _tableName: string): TCascadeTarget[] {
     return targets.filter((t) => t.fk.onDelete !== undefined);
   }
 
@@ -424,10 +429,16 @@ export class ApplicationIntegrity extends IntegrityStrategy {
  * (`FK_VIOLATION`) and the delete of a referenced row (`CONFLICT`,
  * `FK_RESTRICT`), as with native foreign keys; the generic layer runs
  * `cascade`, `setNull` and `setDefault` before the delete, in its
- * transaction. Before any of them it counts the children the database will
+ * transaction, never `onUpdate` (the database refuses to change a key in
+ * use). Before any of them it counts the direct children the database will
  * refuse — through every other key (`restrict`, `noAction` or none), checked
- * at the end of the DELETE — so a delete they refuse changes nothing (a
- * caller's transaction it joins has no savepoint to undo the cascades).
+ * at the end of the DELETE — so a delete they refuse changes nothing. A
+ * refusing row further down is counted only when the cascade reaches its
+ * table, after the cascades before it: customer ← addresses (cascade),
+ * customer ← orders (cascade) ← invoices (restrict) can have deleted the
+ * addresses when the invoices refuse. The delete's own transaction undoes
+ * that; a caller's transaction it joins (no savepoint) keeps it when the
+ * caller catches the refusal and commits.
  */
 export class ApplicationCascadeIntegrity extends ApplicationIntegrity {
   /** No look-up: the database checks the references on the write. */
@@ -448,9 +459,20 @@ export class ApplicationCascadeIntegrity extends ApplicationIntegrity {
     return tableName === undefined || cascadeResolver(tableName).some(({ fk }) => runs(fk));
   }
 
-  /** Every reference: the database refuses one without an action too (NO ACTION). */
-  protected override references(targets: TCascadeTarget[]): TCascadeTarget[] {
-    return targets;
+  /**
+   * Every reference (the database refuses one without an action too: NO
+   * ACTION), a self-reference last: its cascade deletes, without cascading
+   * them again, the rows being deleted that answer another of them, so their
+   * other children must be gone first — the database checks each statement
+   * at its end. Not covered: a delete that picks a row with children and an
+   * ancestor of it but leaves out a row between them (the row goes before
+   * its children; refused).
+   */
+  protected override references(targets: TCascadeTarget[], tableName: string): TCascadeTarget[] {
+    return [
+      ...targets.filter((t) => t.childTable !== tableName),
+      ...targets.filter((t) => t.childTable === tableName),
+    ];
   }
 
   /** Every key the core does not run refuses, as a `setDefault` naming a deleted record does. */

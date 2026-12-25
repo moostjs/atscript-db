@@ -149,6 +149,38 @@ export interface FxFile {
     folderId: FxFolder.id
 }
 
+// A post's comments form a tree: a reply goes with the comment it answers (a
+// self-reference with cascade), its reactions go with it too
+@db.table 'fx_posts'
+export interface FxPost {
+    @meta.id
+    id: number.int
+}
+
+@db.table 'fx_comments'
+export interface FxComment {
+    @meta.id
+    id: number.int
+
+    @db.rel.FK
+    @db.rel.onDelete 'cascade'
+    postId: FxPost.id
+
+    @db.rel.FK
+    @db.rel.onDelete 'cascade'
+    parentId?: FxComment.id
+}
+
+@db.table 'fx_reactions'
+export interface FxReaction {
+    @meta.id
+    id: number.int
+
+    @db.rel.FK
+    @db.rel.onDelete 'cascade'
+    commentId: FxComment.id
+}
+
 // A key of two columns
 @db.table 'fx_orders'
 export interface FxOrder {
