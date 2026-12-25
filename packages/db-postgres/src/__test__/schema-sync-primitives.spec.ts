@@ -425,6 +425,8 @@ function recreateDriver(opts: {
       if (sql.includes("c.confdeltype")) {
         return opts.inbound;
       }
+      // (what somebody added by hand: recreate-own.live.spec.ts)
+      if (sql.includes("pg_get_triggerdef")) return [];
       if (sql.includes("information_schema.columns")) {
         return (
           opts.columns ?? [colRow("id", "bigint"), colRow("code", "text"), colRow("label", "text")]
@@ -583,8 +585,7 @@ describe("PostgresAdapter — recreateTable", () => {
     expect(sql.indexOf(renames[1])).toBeLessThan(sql.indexOf("COMMIT"));
     // The constraint query targets the renamed table; the PK/UNIQUE targets were checked in pg_class
     const query = driver.calls.find(
-      (c) =>
-        c.method === "all" && c.sql.includes("pg_constraint") && !c.sql.includes("c.confdeltype"),
+      (c) => c.method === "all" && c.sql.includes("c.contype") && !c.sql.includes("c.confdeltype"),
     )!;
     expect(query.params).toEqual(["pf_tokens", null]);
     const checks = driver.calls.filter((c) => c.method === "get" && c.sql.includes("pg_class"));

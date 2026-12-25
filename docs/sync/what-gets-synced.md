@@ -62,7 +62,7 @@ A view has no rows of its own. If it changes, sync creates it again, and with it
 
 - **Values.** Sync changes tables. To fill or correct rows, add a [data step](./data-steps).
 - **Users, rights, triggers, procedures, sequences, partitions.** They are not in the model.
-- **What you created yourself.** Your own tables and views stay, unless a model has the same name. An index, a trigger or a column of your own on a synced table [can get lost](./keys-and-indexes#by-hand).
+- **What you created yourself.** Your own tables and views stay, unless a model has the same name. An index, a trigger or a column of your own on a synced table [can get lost](./keys-and-indexes#own-rules).
 - **Settings of the server**, such as time zone and character set of the database.
 - **An annotation for the collation that you remove.** The column keeps what it has. To change it, write `@db.column.collate` with another value.
 

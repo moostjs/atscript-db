@@ -2151,6 +2151,8 @@ export class PostgresAdapter extends BaseDbAdapter {
         await conn.exec(seqSql);
       }
 
+      const own = await this._ownObjects(conn);
+
       // 4. Drop old, rename new. Never CASCADE: an object outside the sync
       //    inventory (a user view, an unmanaged FK) still depending on the
       //    table makes PostgreSQL refuse (2BP01) — the transaction rolls back
@@ -2198,6 +2200,20 @@ export class PostgresAdapter extends BaseDbAdapter {
         await conn.exec(ddl);
       }
 
+      // 6. What somebody added by hand: the model's indexes are made again by
+      //    the index pass, nobody makes these.
+      for (const { kind, name, sql } of own) {
+        try {
+          this._log(sql);
+          await conn.exec(sql);
+        } catch (error) {
+          throw new Error(
+            `The ${kind} "${name}" of "${tableName}" is not in the model and does not fit the new table: ${(error as Error).message}. Drop it, then sync again.`,
+            { cause: error },
+          );
+        }
+      }
+
       await conn.exec("COMMIT");
       this._geoSchemaChanged();
 
@@ -2224,6 +2240,43 @@ export class PostgresAdapter extends BaseDbAdapter {
       if (rollbackFailure) await releaseFailed(conn, rollbackFailure.error);
       else conn.release();
     }
+  }
+
+  /**
+   * The constraints, indexes and triggers of the table that are not the
+   * model's, with the statements that make them again. Foreign keys are left
+   * out: sync brings them in line with the model.
+   * @throws for row-level security: its policies would go with the old table.
+   */
+  private async _ownObjects(
+    conn: TPgConnection,
+  ): Promise<Array<{ kind: string; name: string; sql: string }>> {
+    const table = quoteTableName(this.resolveTableName());
+    const regclass = `${sqlStringLiteral(table)}::regclass`;
+    const own = await conn.all<{ kind: string; name: string; sql: string }>(
+      `SELECT 'constraint' AS kind, conname::text AS name,
+              format('ALTER TABLE %s ADD CONSTRAINT %I %s', ${sqlStringLiteral(table)}, conname, pg_get_constraintdef(oid)) AS sql
+       FROM pg_constraint WHERE conrelid = ${regclass} AND contype IN ('c', 'u', 'x')
+       UNION ALL
+       SELECT 'index', i.relname::text, pg_get_indexdef(i.oid)
+       FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+       WHERE x.indrelid = ${regclass} AND i.relname NOT LIKE 'atscript\\_\\_%'
+         AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = i.oid AND c.conrelid = x.indrelid)
+       UNION ALL
+       SELECT 'trigger', tgname::text, pg_get_triggerdef(oid) || CASE tgenabled WHEN 'O' THEN '' ELSE
+              format('; ALTER TABLE %s %s TRIGGER %I', ${sqlStringLiteral(table)},
+                CASE tgenabled WHEN 'D' THEN 'DISABLE' WHEN 'A' THEN 'ENABLE ALWAYS' ELSE 'ENABLE REPLICA' END, tgname) END
+       FROM pg_trigger WHERE tgrelid = ${regclass} AND NOT tgisinternal
+       UNION ALL
+       SELECT 'security', relname::text, '' FROM pg_class c
+       WHERE c.oid = ${regclass} AND (relrowsecurity OR EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid))`,
+    );
+    if (own.some((o) => o.kind === "security")) {
+      throw new Error(
+        `"${this.resolveTableName()}" has row-level security, which a new table would not have. Change the columns by hand, or drop the policies and disable it, sync, and set it up again.`,
+      );
+    }
+    return own;
   }
 
   /**

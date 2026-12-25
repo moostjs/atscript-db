@@ -49,7 +49,7 @@ SQLite, PostgreSQL, MySQL; MongoDB below.
 - `@db.column.precision 10, 3` → `10, 1` rounds stored values without a message, in safe mode too.
 - An object stored in columns cannot be renamed on SQL (its columns are created new, the old ones dropped).
 - A table that exists already and has the name of a model belongs to the model from the first sync of it that succeeds: columns it does not declare are dropped, and the table is dropped with the model.
-- Own indexes and triggers survive on SQLite (one that no longer fits → an error that names it); on PostgreSQL / MySQL they are lost with `'recreate'`. A column added by hand is dropped (kept with `safe`).
+- A rebuild (SQLite: ordinary; PostgreSQL / MySQL: `'recreate'` only) and what was added by hand: SQLite and PostgreSQL make own indexes and triggers again, PostgreSQL `CHECK`s too (one that no longer fits → an error that names it); PostgreSQL refuses a table with row-level security; MySQL refuses one with triggers or `CHECK`s and loses own indexes; SQLite loses `CHECK`s. A column added by hand is dropped (kept with `safe`).
 - Two models of one table name in different `@db.schema` are refused.
 
 **MongoDB** fills only a fixed `@db.default` (and version / `@db.onUpdate.inc`): every other new required field stays MISSING, also with `.now` / `.uuid` and for optional → required. A type change needs `@db.sync.method`, and `'recreate'` copies documents as they are: nothing is converted. A removed field is deleted, also inside lists and JSON. More → [adapters-mongo.md](adapters-mongo.md).

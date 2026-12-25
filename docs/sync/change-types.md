@@ -44,7 +44,7 @@ export interface Customer {
 - For a table with many rows the copy takes time, and writes wait meanwhile.
 - If the copy fails, the old table stays with all rows. New and renamed fields of the same sync may be in it already. On MySQL there is [one exception](/adapters/mysql-schema#failed-run).
 - **MongoDB converts nothing.** `'recreate'` copies the documents as they are, and the run says that all is well. The text `"12"` stays a text in a field that is a number now. Use [a second field](#second-field) there.
-- **Indexes and triggers that you created yourself** on this table are gone afterwards on PostgreSQL and MySQL. SQLite keeps them. Those from the model are created again everywhere.
+- **Indexes, triggers and `CHECK` rules that you created yourself** are [not treated alike](./keys-and-indexes#own-rules): PostgreSQL creates them again, MySQL refuses the change if there are any triggers or rules.
 
 ### `'drop'` deletes all rows {#drop}
 

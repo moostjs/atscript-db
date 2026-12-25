@@ -2998,6 +2998,27 @@ export class MysqlAdapter extends BaseDbAdapter {
     await conn.exec(ddl);
   }
 
+  /**
+   * Refuses a rebuild of a table with triggers or CHECK constraints: they are
+   * not in the model and would go with the old table, and MySQL cannot roll
+   * back when one does not fit the new one.
+   */
+  private async _refuseOwnRules(conn: TMysqlExecutor): Promise<void> {
+    const own = await conn.all<{ kind: string; name: string }>(
+      `SELECT 'trigger' AS kind, TRIGGER_NAME AS name FROM INFORMATION_SCHEMA.TRIGGERS
+       WHERE EVENT_OBJECT_TABLE = ? AND EVENT_OBJECT_SCHEMA = COALESCE(?, DATABASE())
+       UNION ALL
+       SELECT 'constraint', CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
+       WHERE CONSTRAINT_TYPE = 'CHECK' AND TABLE_NAME = ? AND TABLE_SCHEMA = COALESCE(?, DATABASE())`,
+      [this._table.tableName, this._schema, this._table.tableName, this._schema],
+    );
+    if (own.length === 0) return;
+    const list = own.map(({ kind, name }) => `the ${kind} "${name}"`).join(", ");
+    throw new Error(
+      `"${this.resolveTableName()}" has ${list}, not in the model: a new table would not have them. Drop them, sync, and create them again.`,
+    );
+  }
+
   async recreateTable(): Promise<void> {
     const tableName = this.resolveTableName();
     // In the table's database, like the table itself
@@ -3008,6 +3029,7 @@ export class MysqlAdapter extends BaseDbAdapter {
     // hand the DROP to a connection where checks are still on), in strict mode
     // so a copied value that does not convert fails the copy.
     return this._withStrictSession(async (conn) => {
+      await this._refuseOwnRules(conn);
       await conn.exec("SET FOREIGN_KEY_CHECKS = 0");
       await withSessionRestore(conn, "SET FOREIGN_KEY_CHECKS = 1", async () => {
         // MySQL DDL auto-commits, so nothing rolls the temp table back: a failure

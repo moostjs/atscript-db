@@ -114,7 +114,7 @@ Somebody changed the database without the model:
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | a table of your own                        | nothing, as long as no model has its name                                                                                                      |
 | **a column of your own in a synced table** | **deletes it**, unless you use `--safe`. Add it to the model instead                                                                           |
-| an index or a trigger of your own          | keeps it. On PostgreSQL and MySQL it is gone after [`'recreate'`](./change-types#recreate)                                                     |
+| an index or a trigger of your own          | keeps it, see [below](#own-rules) for a table that is built again                                                                              |
 | a view of your own                         | nothing. On PostgreSQL it [blocks a change](./views#postgresql) of the columns it reads, on MySQL it stops working when one of them is deleted |
 | an index of the model is missing           | creates it again                                                                                                                               |
 | a foreign key is missing, or one too many  | PostgreSQL and MySQL: corrects it. SQLite does not notice                                                                                      |
@@ -126,7 +126,19 @@ It does so only when the models have changed, or with `--force`. `npx asc db syn
 After its first successful sync, the table belongs to the model. Sync **deletes the columns that the model does not have**, and the whole table when you remove the model later. So before you describe an existing table in a model, write down all its columns, look at the plan with `--dry-run`, and sync with `--safe`.
 :::
 
-**On SQLite** a table is built again when a field changes between optional and required, and when a default, a collation, a foreign key, the primary key or a type changes. Your own indexes and triggers are created again too. If one of them no longer fits the table, the sync fails and names it: delete it, and sync again. An index can often be written in the [model](/api/indexes).
+### When the table is built again {#own-rules}
+
+Indexes and triggers that you created yourself belong to the old table. So do `CHECK` rules:
+
+| Database   | What happens to them                                                                                                                                             |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL | They are created again. If one does not fit the new table, the sync fails and names it: delete it, and sync again. A table with row-level security is refused    |
+| MySQL      | A table with triggers or `CHECK` rules is refused, and nothing changes: drop them, sync, and create them again. **Your own indexes are gone**: create them again |
+| SQLite     | Indexes and triggers are created again, as on PostgreSQL. **A `CHECK` rule is gone**: write it as a trigger                                                      |
+
+On PostgreSQL and MySQL this happens only with [`'recreate'`](./change-types#recreate).
+
+**On SQLite** a table is built again when a field changes between optional and required, and when a default, a collation, a foreign key, the primary key or a type changes. An index can often be written in the [model](/api/indexes).
 
 ## Next steps
 
