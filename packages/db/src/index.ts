@@ -40,6 +40,7 @@ export {
   aggregateExpressionsNotSupported,
   unknownWithRelation,
   constraintViolation,
+  ruleViolation,
 } from "./db-error";
 export type { DbErrorCode, TDbErrorEntry, TDbErrorEntryCode, TDbConstraintHint } from "./db-error";
 export { DbEncryption } from "./encryption";

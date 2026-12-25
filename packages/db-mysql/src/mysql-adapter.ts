@@ -7,6 +7,7 @@ import {
   BaseDbAdapter,
   DbError,
   constraintViolation,
+  ruleViolation,
   isConflict,
   NoopLogger,
   uniqueKeyTuple,
@@ -1049,6 +1050,8 @@ export class MysqlAdapter extends BaseDbAdapter {
    * - 1586 = ER_DUP_ENTRY_WITH_KEY_NAME (same, for a multi-row INSERT)
    * - 1451 = ER_ROW_IS_REFERENCED_2 (FK violation on delete)
    * - 1452 = ER_NO_REFERENCED_ROW_2 (FK violation on insert/update)
+   * - 3819 = ER_CHECK_CONSTRAINT_VIOLATED (MariaDB: 4025), and 1644 =
+   *   ER_SIGNAL_EXCEPTION / SQLSTATE 45000 (a trigger's `SIGNAL`)
    * - a value it refuses: see `mysqlDialect.mapQueryError`
    */
   private async _wrapConstraintError<R>(fn: () => Promise<R>): Promise<R> {
@@ -1059,10 +1062,15 @@ export class MysqlAdapter extends BaseDbAdapter {
     }
   }
 
-  /** Rethrows `error` as a structured `DbError` when it is a unique / FK violation, a refused value or a deadlock / lock wait timeout, else as is. */
+  /** Rethrows `error` as a structured `DbError` when it is a unique / FK violation, a refusal of a CHECK or a trigger, a refused value or a deadlock / lock wait timeout, else as is. */
   private _mapConstraintError(error: unknown): never {
     if (error && typeof error === "object" && "errno" in error) {
-      const err = error as { errno: number; message: string; sqlMessage?: string };
+      const err = error as {
+        errno: number;
+        message: string;
+        sqlMessage?: string;
+        sqlState?: string;
+      };
 
       // Duplicate key (unique constraint): the key name; the table layer resolves it.
       if (err.errno === 1062 || err.errno === 1586) {
@@ -1090,6 +1098,15 @@ export class MysqlAdapter extends BaseDbAdapter {
           err.errno === 1451 ? { referencedBy: referencing } : { columns },
           message,
         );
+      }
+
+      // A CHECK: "Check constraint 'x' is violated." (MariaDB: "CONSTRAINT `x` failed for …"),
+      // else a trigger's SIGNAL: its own text
+      const check = err.errno === 3819 || err.errno === 4025;
+      if (check || err.errno === 1644 || err.sqlState === "45000") {
+        const message = err.sqlMessage ?? err.message;
+        const name = check ? /constraint ['`](.+?)['`]/i.exec(message)?.[1] : undefined;
+        throw ruleViolation(message, error, name);
       }
 
       // Row-lock contention: retryable; a value the server refuses: INVALID_QUERY

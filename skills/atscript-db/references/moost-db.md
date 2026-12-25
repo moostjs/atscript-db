@@ -204,15 +204,15 @@ With `@db.column.version` ([versioning.md](versioning.md)):
 
 Body: `{ statusCode, message, code?, params?, errors?: [{ path, message, code?, params? }], error }`. **Decide by `statusCode` and `code`**, never by `message` or `error`.
 
-| Status        | Codes                                                                                                                            |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| 400           | validation (codes on the entries), `INVALID_QUERY`, `UNKNOWN_FIELD`, `FIELD_…`, `FK_VIOLATION`, `NOT_SUPPORTED`, most `DbError`s |
-| 403 / 404     | `ACTION_FORBIDDEN` / `NOT_FOUND` (hidden row = missing row)                                                                      |
-| 409           | `CONFLICT` (entry `UNIQUE` or `FK_RESTRICT`), `VERSION_MISMATCH`, `CAS_…`, `ActionDisabledError`, `TARGET_CHANGED`               |
-| 429, 502, 504 | `STORE_THROTTLED`, `STORE_FAILED`, `STORE_TIMEOUT`                                                                               |
-| 500           | `ENC_…`, `SCHEMA_MISMATCH`, `ISOLATION_MISMATCH`, `ACTION_TABLE_NOT_BOUND`: cause only in the log                                |
-| 501           | `LOCK_NOT_SUPPORTED`, `ISOLATION_NOT_SUPPORTED`, `BUCKET_TZ_UNAVAILABLE`, `$vector` without `computeEmbedding`                   |
-| 503           | try again: `DEADLOCK`, `LOCK_TIMEOUT`, `SERIALIZATION_FAILURE`, `TX_WAIT_TIMEOUT`, `SPACE_CLOSED`                                |
+| Status        | Codes                                                                                                                                                                                                                                                      |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400           | validation (codes on the entries), `INVALID_QUERY`, `UNKNOWN_FIELD`, `FIELD_…`, `FK_VIOLATION`, `NOT_SUPPORTED`, most `DbError`s                                                                                                                           |
+| 403 / 404     | `ACTION_FORBIDDEN` / `NOT_FOUND` (hidden row = missing row)                                                                                                                                                                                                |
+| 409           | `CONFLICT` (entry `UNIQUE` or `FK_RESTRICT`), `RULE_VIOLATION` (trigger / CHECK; neutral text, the database's only in the log; own text: `defineErrorInterceptor` at the controller), `VERSION_MISMATCH`, `CAS_…`, `ActionDisabledError`, `TARGET_CHANGED` |
+| 429, 502, 504 | `STORE_THROTTLED`, `STORE_FAILED`, `STORE_TIMEOUT`                                                                                                                                                                                                         |
+| 500           | `ENC_…`, `SCHEMA_MISMATCH`, `ISOLATION_MISMATCH`, `ACTION_TABLE_NOT_BOUND`: cause only in the log                                                                                                                                                          |
+| 501           | `LOCK_NOT_SUPPORTED`, `ISOLATION_NOT_SUPPORTED`, `BUCKET_TZ_UNAVAILABLE`, `$vector` without `computeEmbedding`                                                                                                                                             |
+| 503           | try again: `DEADLOCK`, `LOCK_TIMEOUT`, `SERIALIZATION_FAILURE`, `TX_WAIT_TIMEOUT`, `SPACE_CLOSED`                                                                                                                                                          |
 
 To refuse: `new HttpError(403, "…")` (`@moostjs/event-http`), or from `@atscript/moost-db` `badRequest(path, message, code, { params })`, `unknownFieldError(path)`, `unknownRelationError(name, visible)`, `notFoundError()`, `versionMismatchError(v)`, `errorEnvelope(status, message, entries, code)`, `dbErrorToHttp(dbError)`. All codes: https://db.atscript.dev/http/errors
 

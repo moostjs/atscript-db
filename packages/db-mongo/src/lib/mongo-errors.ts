@@ -1,4 +1,4 @@
-import { DbError, bucketTimeZoneUnavailable } from "@atscript/db";
+import { DbError, bucketTimeZoneUnavailable, ruleViolation } from "@atscript/db";
 
 /** Server code for an unrecognized `timezone` in a date expression (verified on MongoDB 7.0 and 8.0). */
 const UNKNOWN_TIME_ZONE = 40485;
@@ -179,3 +179,26 @@ export function duplicateKeyViolation(
   );
   return { message: message ?? "E11000 duplicate key error", keyPattern: e.keyPattern };
 }
+
+/** `DocumentValidationFailure`: the collection's validator refused the document. */
+const VALIDATION_FAILED = 121;
+
+/**
+ * The refusal of a collection's validator as `RULE_VIOLATION`, or `undefined`
+ * — in the shapes of {@link duplicateKeyViolation}. Duplicate keys next to it
+ * in an unordered batch do not hide it; any other failure does.
+ */
+export function mapRuleViolation(error: unknown): DbError | undefined {
+  if (!(error instanceof Error) || hasWriteConcernError(error)) return undefined;
+  const writeErrors = bulkWriteErrors(error);
+  const failures: Array<{ code?: unknown; errmsg?: unknown }> =
+    writeErrors.length > 0 ? writeErrors : [{ code: serverErrorCode(error) }];
+  const refused = failures.find((f) => f.code === VALIDATION_FAILED);
+  if (!refused || !failures.every((f) => isRuleOrDuplicate(f.code))) {
+    return undefined;
+  }
+  const { errmsg } = refused;
+  return ruleViolation(typeof errmsg === "string" ? errmsg : error.message, error);
+}
+
+const isRuleOrDuplicate = (code: unknown) => code === VALIDATION_FAILED || isDuplicateKeyCode(code);

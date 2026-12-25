@@ -59,7 +59,7 @@ To correct an entry, insert a second one that takes the first one back.
 - `entries.appendOnly` is `true` for such a table.
 
 ::: warning Only writes through Atscript DB are refused
-SQL of your own, or another program, can still change the rows. If that must not happen, add a trigger to the database, or take the rights from the database user. When sync builds a table again, it [keeps your triggers](/sync/keys-and-indexes#own-rules), or on MySQL refuses.
+SQL of your own, or another program, can still change the rows. If that must not happen, add a [trigger](/api/db-errors#rule-violation) to the database, or take the rights from the database user. When sync builds a table again, it [keeps your triggers](/sync/keys-and-indexes#own-rules), or on MySQL refuses.
 :::
 
 ## Deleting the other row

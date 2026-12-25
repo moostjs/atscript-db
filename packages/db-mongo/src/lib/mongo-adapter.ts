@@ -84,6 +84,7 @@ import {
   bulkWriteErrors,
   duplicateKeyViolation,
   mapInvalidQuery,
+  mapRuleViolation,
   mapTransientTransactionError,
   wrapInvalidQuery,
 } from "./mongo-errors";
@@ -1797,7 +1798,8 @@ export class MongoAdapter extends BaseDbAdapter {
   /**
    * Rethrows a duplicate-key error as `CONFLICT` — whatever driver error class
    * carries it (see {@link duplicateKeyViolation}) — a refused filter as
-   * `INVALID_QUERY` ({@link mapInvalidQuery}), anything else as is.
+   * `INVALID_QUERY` ({@link mapInvalidQuery}), the collection validator's
+   * refusal as `RULE_VIOLATION` ({@link mapRuleViolation}), anything else as is.
    */
   private _mapConstraintError(error: unknown): never {
     const duplicate = duplicateKeyViolation(error);
@@ -1817,7 +1819,7 @@ export class MongoAdapter extends BaseDbAdapter {
         duplicate.message,
       );
     }
-    throw mapInvalidQuery(error);
+    throw mapRuleViolation(error) ?? mapInvalidQuery(error);
   }
 
   /** An update-shaped write under {@link _wrapDuplicateKeyError}, reduced to `TDbUpdateResult`. */

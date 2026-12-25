@@ -148,10 +148,11 @@ export async function send(url: string, init: RequestInit = {}): Promise<Respons
 
 ## Other errors with a function of their own
 
-| Function                             | Use it when                                                                                    | Code of the error       | REST API |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------- | ----------------------- | -------- |
-| `bucketTimeZoneUnavailable(message)` | the database does not know the time zone of a [calendar bucket](./aggregates#calendar-buckets) | `BUCKET_TZ_UNAVAILABLE` | 501      |
-| `unknownWithRelation(name)`          | [your own loader](./relations#native-relations) does not know a relation                       | `INVALID_QUERY`         | 400      |
+| Function                                     | Use it when                                                                                    | Code of the error       | REST API |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------- | -------- |
+| `bucketTimeZoneUnavailable(message)`         | the database does not know the time zone of a [calendar bucket](./aggregates#calendar-buckets) | `BUCKET_TZ_UNAVAILABLE` | 501      |
+| `ruleViolation(message, cause, constraint?)` | a trigger or `CHECK` of the database refused the write. `message` goes to the log only         | `RULE_VIOLATION`        | 409      |
+| `unknownWithRelation(name)`                  | [your own loader](./relations#native-relations) does not know a relation                       | `INVALID_QUERY`         | 400      |
 
 ## Next steps
 

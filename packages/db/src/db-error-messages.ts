@@ -41,6 +41,8 @@ export const DB_ERROR_MESSAGES = /* @__PURE__ */ Object.freeze({
   CONFLICT: "The write conflicts with the stored data",
   /** A foreign key names no row, or a key other rows reference would change. */
   FK_VIOLATION: "The write breaks a reference between records",
+  /** A trigger, a CHECK constraint or a document validator of the database refused the write. */
+  RULE_VIOLATION: "A rule of the database refused the write",
   /** A delete cascades through too many levels. */
   CASCADE_CYCLE: "The delete cascades through too many levels",
   /** A nested write is deeper than `@db.depth.limit` allows. */

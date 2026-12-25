@@ -7,6 +7,7 @@ import {
   BaseDbAdapter,
   DbError,
   constraintViolation,
+  ruleViolation,
   createChangeRecorder,
   searchIndexNotFound,
   vectorIndexNotFound,
@@ -193,6 +194,24 @@ function mapBusy(error: unknown): unknown {
  */
 function mapStatementError(error: unknown): unknown {
   return sqliteDialect.mapQueryError?.(error, false) ?? mapBusy(error);
+}
+
+/**
+ * The refusal of a CHECK constraint or a trigger (`RAISE(ABORT | FAIL |
+ * ROLLBACK, text)`) as `RULE_VIOLATION`, by its extended result code: `code`
+ * (better-sqlite3) or `errcode` (node:sqlite) 275 / 1811. A foreign key's
+ * RESTRICT carries the trigger's code too — ask for it first.
+ */
+function mapRuleViolation(error: Error): DbError | undefined {
+  const { code, errcode, message } = error as Error & { code?: unknown; errcode?: unknown };
+  if (code === "SQLITE_CONSTRAINT_CHECK" || errcode === 275) {
+    // The name of the constraint, or the text of one without a name
+    const name = /^CHECK constraint failed: ([\w$]+)$/.exec(message)?.[1];
+    return ruleViolation(message, error, name);
+  }
+  return code === "SQLITE_CONSTRAINT_TRIGGER" || errcode === 1811
+    ? ruleViolation(message, error)
+    : undefined;
 }
 
 /** The {@link TSqliteStatementOptions} of a row read / insert of a table with a `long` column. */
@@ -834,6 +853,7 @@ export class SqliteAdapter extends BaseDbAdapter {
             .filter(Boolean);
           throw constraintViolation("CONFLICT", { columns }, error.message);
         }
+        throw mapRuleViolation(error) ?? error;
       }
       throw error;
     }
