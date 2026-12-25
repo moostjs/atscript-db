@@ -554,6 +554,10 @@ export class MongoAdapter extends BaseDbAdapter {
     const fieldType = _fieldType as TAtscriptAnnotatedType;
     const tags = fieldType.type.tags;
     if ((tags as Set<string>)?.has("objectId") && (tags as Set<string>)?.has("mongo")) {
+      if (typeof id === "string" && !OBJECT_ID_HEX.test(id)) {
+        const message = `${JSON.stringify(id)} is no ObjectId`;
+        throw new DbError("INVALID_QUERY", [{ path: "", message }]);
+      }
       return id instanceof ObjectId ? id : new ObjectId(id as string);
     }
     // The field's column type decides (`T | null` is a `T`, number literals

@@ -1428,7 +1428,7 @@ export class AtscriptDbTable<
           kept: keep?.optional,
         };
         this._applyDepthCtx(ctx, depth, opts?.countToLevels);
-        validateBatch(validator, items, ctx);
+        validateBatch(validator, this._withoutInjected(items), ctx);
 
         let guardCtx: WriteGuardContext<DataType> | undefined;
         if (guard) {
@@ -1442,7 +1442,7 @@ export class AtscriptDbTable<
           );
           if (canNest) await this._gateCallerNestedTo(items, guardCtx, expectedVersions);
           await guard(guardCtx);
-          validateBatch(validator, items, ctx);
+          validateBatch(validator, this._withoutInjected(items), ctx);
         }
         this._assertRequiredFks(items, "replace", keep?.paths);
 
@@ -1458,6 +1458,7 @@ export class AtscriptDbTable<
         // The one row each item targets — identified exactly like the main
         // replace below (primary key first).
         const rowFilters = this._rowFilters(items, opts);
+        for (const item of items) for (const f of this._meta.injectedFields) delete item[f];
 
         // FROM ownership checks BEFORE any write: a rejected nested operation
         // never leaves a partial write, transactions or not.
@@ -1646,7 +1647,7 @@ export class AtscriptDbTable<
           navFields: this._meta.navFields,
         };
         this._applyDepthCtx(ctx, depth, opts?.countToLevels);
-        validateBatch(validator, cloned, ctx);
+        validateBatch(validator, this._withoutInjected(cloned), ctx);
 
         let guardCtx: WriteGuardContext<DataType> | undefined;
         if (guard) {
@@ -1658,7 +1659,7 @@ export class AtscriptDbTable<
             opts,
           );
           await guard(guardCtx);
-          validateBatch(validator, cloned, ctx);
+          validateBatch(validator, this._withoutInjected(cloned), ctx);
         }
 
         // Preserve originals for FROM/VIA phase (nav fields are stripped in Phase 2).
@@ -2840,6 +2841,18 @@ export class AtscriptDbTable<
   }
 
   /**
+   * `rows` as their validator knows them: without what the store adds to a row it reads (the
+   * `_id` of a MongoDB model that does not declare it), which only names the row in a write.
+   */
+  private _withoutInjected(rows: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+    const { injectedFields } = this._meta;
+    if (!rows.some((row) => injectedFields.some((field) => field in row))) return rows;
+    return rows.map((row) =>
+      Object.fromEntries(Object.entries(row).filter(([key]) => !injectedFields.includes(key))),
+    );
+  }
+
+  /**
    * Whether a `*One` / `bulk*` write of `payloads` is a single statement that
    * needs no wrapping transaction: one root-level row, no
    * `guard` / `check` (their reads and the write must share one snapshot),
@@ -3231,6 +3244,7 @@ export class AtscriptDbTable<
     const data = { ...payload };
     for (const navField of this._meta.navFields) delete data[navField];
     for (const key of Object.keys(filter)) delete data[key];
+    for (const field of this._meta.injectedFields) delete data[field];
     this._meta.stripDerived(data);
     if (!serverWrite) for (const field of this._meta.insertOnly) delete data[field];
     return data;

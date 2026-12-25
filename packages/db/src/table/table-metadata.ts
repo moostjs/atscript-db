@@ -322,6 +322,8 @@ export class TableMetadata {
    */
   hostComputed = new Map<string, readonly string[]>();
   uniqueProps = new Set<string>();
+  /** Fields the store adds to every row, not in the model (`TMetadataOverrides.injectFields`). */
+  injectedFields: string[] = [];
   /** Adapter-contributed multi-field unique keys (logical paths) — see `TMetadataOverrides.addUniqueKeys`. */
   uniqueKeys: string[][] = [];
   defaults = new Map<string, TDbDefaultValue>();
@@ -1027,6 +1029,7 @@ export class TableMetadata {
     if (overrides.injectFields) {
       for (const { path, type } of overrides.injectFields) {
         this.flatMap.set(path, type);
+        this.injectedFields.push(path);
       }
     }
 
