@@ -129,6 +129,24 @@ describe("a null key", () => {
   });
 });
 
+describe("an ObjectId instance as an id", () => {
+  it("addresses the document in every place that takes an id", async () => {
+    expect(await T("OwJot").findById(oid(1))).toMatchObject({ slug: "one" });
+    expect(await T("OwJot").findById({ _id: oid(1) })).toMatchObject({ slug: "one" });
+    expect(await T("OwJot").findById(oid(9))).toBeNull();
+    expect(await T("OwJot").deleteOne(oid(1))).toEqual({ deletedCount: 1 });
+    expect(await stored(1)).toBeNull();
+    expect(await T("OwJot").count()).toBe(1);
+  });
+
+  it("an object of a class still names its row by its fields", async () => {
+    class Jot {
+      constructor(readonly slug: string) {}
+    }
+    expect(await T("OwJot").findById(new Jot("two"))).toMatchObject({ _id: id(2) });
+  });
+});
+
 describe("a required foreign key of type mongo.objectId", () => {
   it("may be left out when the related row comes nested, like one of another type", async () => {
     await T("OwMember").insertOne({ id: 1, team: { id: 5, name: "t" } });

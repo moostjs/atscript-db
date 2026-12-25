@@ -2060,7 +2060,7 @@ export class AtscriptDbTable<
    * calling the guard.
    */
   public async deleteOne(
-    id: IdType | DbRowKey<OwnProps>,
+    id: IdType | DbRowKey<OwnProps> | { toHexString(): string },
     opts?: TDeleteOptions<DataType>,
   ): Promise<TDbDeleteResult> {
     this._ensureBuilt();

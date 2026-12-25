@@ -473,9 +473,16 @@ function keyPartValue(
       return typeof raw === "object" && raw !== null ? raw : undefined;
     }
     default: {
-      return typeof raw === "string" ? normalizeForType(fieldType, raw) : undefined;
+      const text = objectIdText(raw);
+      return typeof text === "string" ? normalizeForType(fieldType, text) : undefined;
     }
   }
+}
+
+/** An `ObjectId` as its hex text, which names the same document; any other value as it is. */
+function objectIdText(value: unknown): unknown {
+  const { toHexString } = Object(value) as { toHexString?: unknown };
+  return typeof toHexString === "function" ? toHexString.call(value) : value;
 }
 
 /**
@@ -2753,7 +2760,7 @@ export class AtscriptDbReadable<
   public async findById<
     Q extends { controls?: DbRowControls<OwnProps, NavType> } = Record<string, never>,
   >(
-    id: IdType | DbRowKey<OwnProps>,
+    id: IdType | DbRowKey<OwnProps> | { toHexString(): string },
     query?: Q & TReadLockOptions & ValidControls<DbRowControls<OwnProps, NavType>, Q>,
   ): Promise<DbResponse<DataType, NavType, Q> | null> {
     return this.findOneByRow<{ controls?: DbRowControls<OwnProps, NavType> }>(id, {
@@ -2885,6 +2892,7 @@ export class AtscriptDbReadable<
    * primary-key filter alone.
    */
   protected _idCandidates(id: unknown, opts?: TIdResolveOptions, pkWins = true): FilterExpr[] {
+    id = objectIdText(id);
     const pkFields = this.primaryKeys;
     const preferredFields = this.preferredId;
     const isExplicitPreferred =

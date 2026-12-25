@@ -111,6 +111,8 @@ describe("ids", () => {
       void users.findById({ id: 1 }, { controls: { $select: ["id"] } });
       void users.deleteOne({ email: "a@b.c" });
       void untyped.findById({ any: 1 });
+      // a MongoDB ObjectId
+      void users.findById({ toHexString: () => "665fa0000000000000000001" });
       // @ts-expect-error unknown field
       void users.findById({ nope: 1 });
       // @ts-expect-error of another type
