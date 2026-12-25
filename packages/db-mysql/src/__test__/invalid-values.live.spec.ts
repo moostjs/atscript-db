@@ -78,8 +78,8 @@ describe.skipIf(!reachable)("[mysql live] values the server judges", () => {
     const refused = invalid(/^Invalid date or time: ./);
     const at = Date.UTC(2026, 0, 2, 3, 4, 5);
     await items().updateOne({ id: 1, seenAt: at });
-    // no calendar date at all; past the end of TIMESTAMP (2038)
-    for (const seenAt of [2 ** 53, Date.UTC(2100, 0, 1)]) {
+    // no calendar date at all; past the end of TIMESTAMP (2038, on newer versions of MariaDB 2106)
+    for (const seenAt of [2 ** 53, Date.UTC(2110, 0, 1)]) {
       await expect(items().updateOne({ id: 1, seenAt })).rejects.toMatchObject(refused);
       await expect(items().insertOne({ id: 9, seenAt })).rejects.toMatchObject(refused);
     }

@@ -57,6 +57,18 @@ export async function mysqlIsMariaDb(): Promise<boolean> {
 }
 
 /**
+ * Whether the server ends a REPEATABLE READ transaction that locks or changes a row which another
+ * one changed after its snapshot (MariaDB's `innodb_snapshot_isolation`, on by default in newer
+ * versions). MySQL waits for the other one and goes on.
+ */
+export async function mysqlRefusesChangedRows(): Promise<boolean> {
+  const rows = (await run("SHOW VARIABLES LIKE 'innodb_snapshot_isolation'")) as Array<{
+    Value: string;
+  }>;
+  return rows[0]?.Value === "ON";
+}
+
+/**
  * A `COLUMN_TYPE` in MySQL's words: MariaDB reports a display width (`int(11)`) and the
  * `LONGTEXT` that its `JSON` is.
  */
