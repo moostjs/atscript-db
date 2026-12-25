@@ -74,7 +74,7 @@ Your method runs only if they follow the rules of the interface. Otherwise the a
 - Without `input` an empty form `{}` is checked, so your method always gets an object. But a request without any body is a `400`: send at least `{}`.
 - There is one form per action. For more, put several objects into one interface.
 
-`@InputForm(ShipForm, { … })` takes [options of the validator](https://atscript.dev/packages/typescript/validation) as second argument, for example `{ partial: true }`.
+`@InputForm(ShipForm, { … })` takes [options of the validator](https://atscript.dev/packages/typescript/validation-reference#options) as second argument, for example `{ partial: true }`.
 
 ## The import of the form
 

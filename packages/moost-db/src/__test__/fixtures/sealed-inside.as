@@ -12,6 +12,9 @@ export interface SiOwner {
     @db.rel.from
     @db.rel.filterable
     accts?: SiAcct[]
+
+    @db.rel.from
+    badges?: SiBadge[]
 }
 
 @db.table 'si_accts'
@@ -42,7 +45,7 @@ export interface SiAcct {
 
         @db.writeOnly
         pin?: string
-    }
+    } | null
 
     items: {
         name: string
@@ -71,6 +74,22 @@ export interface SiAcct {
 
     @db.rel.to
     owner?: SiOwner
+}
+
+// No write-only leaf: a role hides one.
+@db.table 'si_badges'
+export interface SiBadge {
+    @meta.id
+    id: number
+
+    badge?: {
+        code?: string
+
+        color?: string
+    } | null
+
+    @db.rel.FK
+    ownerId?: SiOwner.id
 }
 
 // Does not declare the write-only leaf of the array it takes whole.

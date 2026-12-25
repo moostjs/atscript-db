@@ -24,7 +24,8 @@ export interface TRowShape {
   bareParent(path: string): TBareParent | undefined;
 }
 
-type TBareParent = "absent" | "null" | "empty";
+/** `"absent"`: no key instead of `{}`; `"gone"`: no key instead of `null` either. */
+type TBareParent = "absent" | "null" | "empty" | "gone";
 
 /** A nested path to remove (dot-split). */
 interface TDropPath {
@@ -36,11 +37,12 @@ interface TDropPath {
    * read whose client selected nothing at or below it — `"gone"`, a `null`
    * parent included; so is a parent an exclusion read excluded whole.
    */
-  readonly bare: readonly (TBareParent | "gone" | undefined)[];
+  readonly bare: readonly (TBareParent | undefined)[];
 }
 
 /**
- * Plans the removal of `paths` from the rows of a read — `selected`: the
+ * Plans the removal of `paths` from the rows of a read (a path that ends with a
+ * dot names no key: only the objects on its way are judged) — `selected`: the
  * client's own paths, for an inclusion read; `isEmptied`: whether an exclusion
  * read leaves nothing of an object.
  */

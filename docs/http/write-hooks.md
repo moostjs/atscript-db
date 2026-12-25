@@ -46,7 +46,7 @@ export class OrdersController extends AsDbController<typeof Order> {
 | the write                            | yes         |                                         |                                      |
 | `checkWrite`                         | yes         | the rows as they are stored now         | refuse by the result                 |
 
-To refuse, throw an `HttpError` with the status that you want. Inside the transaction that undoes everything, also what the hook itself has written.
+To refuse, throw an [`HttpError`](https://moost.org/webapp/errors) with the status that you want. Inside the transaction that undoes everything, also what the hook itself has written.
 
 ## Change the body: `onWrite` {#onwrite}
 

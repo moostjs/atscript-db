@@ -46,6 +46,7 @@ declare global {
     "db.table.filterable": string | true
     "db.table.sortable": string | true
     "db.table.renamed": string
+    "db.table.appendOnly": boolean
     "db.table.preferredId.uniqueIndex": string | true
     "db.schema": string
     "db.space": string
@@ -116,6 +117,8 @@ declare global {
     "db.sort.nulls": string
     "db.amount.currency": string
     "db.amount.currency.ref": string
+    "db.amount.minor": { currency: string, digits?: number }
+    "db.amount.minor.ref": { fieldName: string, digits?: number }
     "db.unit": string
     "db.unit.ref": string
   }

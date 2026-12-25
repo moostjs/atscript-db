@@ -129,7 +129,7 @@ import {
 } from "../shared/keys";
 import { navTargetType } from "../shared/nav-relation";
 import { SERVER_WRITE } from "../shared/consts";
-import { insertOnlyError, type INSERT_ONLY_REASON } from "../shared/time-series";
+import { assertInsertOnly, type TInsertOnlyWrite } from "../shared/insert-only";
 import { pathPresence, soleUnionMember, unionValueMembers } from "../shared/union-shape";
 import {
   fieldValue,
@@ -689,15 +689,17 @@ export class AtscriptDbTable<
   }
 
   /**
-   * The one rule of an insert-only table (`@db.mongo.timeseries`), first in
-   * every write: `INSERT_ONLY` for what the write asks that such a table does
-   * not take (`refused`), and for any write inside a transaction — a
-   * pass-through scope too, so every database refuses the same calls.
+   * The one rule of an insert-only table (`@db.mongo.timeseries`,
+   * `@db.table.appendOnly`), first in every write: `INSERT_ONLY` for what the
+   * `write` asks that such a table does not take, or for being inside a
+   * transaction — a pass-through scope too, so every database refuses the
+   * same calls.
    */
-  private _assertInsertOnly(refused?: keyof typeof INSERT_ONLY_REASON): void {
-    if (!this._meta.timeSeries) return;
-    refused ??= this.adapter.inTransactionScope() ? "transaction" : undefined;
-    if (refused) throw insertOnlyError(this.tableName, refused);
+  private _assertInsertOnly(write?: TInsertOnlyWrite): void {
+    const by = this._meta.insertOnlyBy;
+    if (!by) return;
+    if (write) assertInsertOnly(this.tableName, by, write);
+    if (this.adapter.inTransactionScope()) assertInsertOnly(this.tableName, by, "transaction");
   }
 
   /** {@link _rowFilters} of one row — `{}` when the row names no key. */
@@ -1600,7 +1602,8 @@ export class AtscriptDbTable<
     opts?: TWriteOptions<DataType>,
   ): Promise<TDbUpdateResult> {
     this._ensureBuilt();
-    this._assertInsertOnly("update");
+    // (a data step of a sync rewrites rows as the library itself)
+    if (opts !== SERVER_WRITE) this._assertInsertOnly("update");
     const {
       _depth,
       _action,
@@ -2492,7 +2495,7 @@ export class AtscriptDbTable<
     opts?: TBulkWriteOptions<FlatType>,
   ): Promise<TDbDeleteResult> {
     this._ensureBuilt();
-    this._assertInsertOnly();
+    this._assertInsertOnly("deleteMany");
     this._guardMutationFilter(filter as FilterExpr);
     const bound = this._writeBound(filter as FilterExpr, opts);
     const translate = (f: FilterExpr) => this._fieldMapper.translateFilter(f, this._meta);

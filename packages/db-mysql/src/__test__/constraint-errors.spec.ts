@@ -86,4 +86,18 @@ describe("[mysql] constraint errors", () => {
       }),
     ]);
   });
+
+  it.each([
+    [3819, "Check constraint 'own_rule' is violated.", "own_rule"],
+    [4025, "CONSTRAINT `own_rule` failed for `db`.`ce_households`", "own_rule"], // MariaDB
+    [1644, "constraint 'x' of the app", undefined],
+  ])("a CHECK or a trigger's SIGNAL (%i): RULE_VIOLATION", async (errno, message, constraint) => {
+    const error = await caught(
+      failingWith(errno, message)(fx.CeHousehold).insertOne({ id: 2, name: "x" }),
+    );
+    expect(error).toMatchObject({ code: "RULE_VIOLATION", message, cause: { errno } });
+    expect(error.errors).toEqual([
+      { path: "", message, ...(constraint && { params: { constraint } }) },
+    ]);
+  });
 });

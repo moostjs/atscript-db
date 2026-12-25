@@ -98,7 +98,7 @@ In every metadata block of the payload (the root, properties, members, shallow t
    | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
    | Checking a write     | `db.json`, `db.encrypted`, `db.patch.strategy`, `db.onUpdate.now`, `db.onUpdate.inc`, `db.column.version`, `db.column.version.token`, `db.column.derived`, `db.writable.create`, `db.writable.update`, `db.writeOnly` |
    | Finding the endpoint | `db.http.path`                                                                                                                                                                                                        |
-   | Showing a value      | `db.sort.nulls`, `db.amount.currency`, `db.amount.currency.ref`, `db.unit`, `db.unit.ref`, `db.column.precision`                                                                                                      |
+   | Showing a value      | `db.sort.nulls`, `db.amount.currency`, `db.amount.currency.ref`, `db.amount.minor`, `db.amount.minor.ref`, `db.unit`, `db.unit.ref`, `db.column.precision`                                                            |
 
 5. `db.compute`, served as `true`: the expression is not sent;
 6. `db.compute.host`, served as the list of its inputs: `string[]`, and `[]` when it names none.

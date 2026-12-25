@@ -197,6 +197,60 @@ describe("MysqlAdapter — schema sync", () => {
       expect(cols.map((c) => c.dflt_value)).toEqual(rows.map(([, , value]) => value));
     });
 
+    it("reads the catalog of MariaDB: JSON, display widths, SRIDs, defaults as SQL", async () => {
+      // [name, COLUMN_TYPE, COLUMN_DEFAULT, type, default]
+      const rows: Array<[string, string, string | null, string, string?]> = [
+        ["id", "int(11)", null, "INT"],
+        ["big", "bigint(20) unsigned", "NULL", "BIGINT UNSIGNED"],
+        ["flag", "tinyint(1)", "1", "TINYINT(1)", "1"],
+        ["small", "tinyint(4)", "NULL", "TINYINT"],
+        ["price", "decimal(10,2)", "0.00", "DECIMAL(10,2)", "0.00"],
+        ["name", "varchar(20)", String.raw`'it''s \\ x'`, "VARCHAR(20)", String.raw`it's \ x`],
+        ["word", "varchar(20)", "'NULL'", "VARCHAR(20)", "NULL"],
+        ["latin", "varchar(20)", "'Ã¼'", "VARCHAR(20)", "Ã¼"],
+        ["body", "longtext", "NULL", "LONGTEXT"],
+        ["doc", "longtext", String.raw`'{"a":"it\'s"}'`, "JSON", `{"a":"it's"}`],
+        ["spot", "point", null, "POINT SRID 4326"],
+        ["token", "char(36)", "uuid()", "CHAR(36)", "fn:uuid"],
+        ["at", "timestamp(3)", "current_timestamp(3)", "TIMESTAMP(3)", "fn:now"],
+        [
+          "ms",
+          "bigint(20)",
+          "(cast(unix_timestamp(current_timestamp(3)) * 1000 as signed))",
+          "BIGINT",
+          "fn:now",
+        ],
+      ];
+      const driver = createSyncMockDriver({
+        allResults: new Map<string, unknown[]>([
+          [
+            "INFORMATION_SCHEMA.COLUMNS",
+            rows.map(([name, type, def]) => ({
+              COLUMN_NAME: name,
+              COLUMN_TYPE: type,
+              IS_NULLABLE: "NO",
+              IS_PK: 0,
+              COLUMN_DEFAULT: def,
+              EXTRA: "",
+              IS_MARIADB: 1,
+            })),
+          ],
+          [
+            "INFORMATION_SCHEMA.CHECK_CONSTRAINTS",
+            [{ CHECK_CLAUSE: "json_valid(`doc`)" }, { CHECK_CLAUSE: "char_length(`body`) < 9" }],
+          ],
+          ["INFORMATION_SCHEMA.GEOMETRY_COLUMNS", [{ name: "spot", srid: 4326 }]],
+        ]),
+      });
+      const adapter = new MysqlAdapter(driver);
+      new AtscriptDbTable(UsersTable, adapter);
+
+      const cols = await adapter.getExistingColumns();
+      expect(cols.map((c) => [c.name, c.type, c.dflt_value])).toEqual(
+        rows.map(([name, , , type, def]) => [name, type, def]),
+      );
+    });
+
     it("keeps a literal default as is when it is not an expression default", async () => {
       const driver = createSyncMockDriver({
         allResults: new Map([

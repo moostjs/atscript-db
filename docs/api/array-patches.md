@@ -76,7 +76,7 @@ All items are checked against the model, and [normalized](/api/normalization), a
 
 In a list of texts or numbers, an item matches if it is the same value. `$remove(["draft"])` removes every `"draft"`. `$update` has no use here.
 
-With `@expect.array.uniqueItems`, `$insert` skips a value that is stored already:
+With [`@expect.array.uniqueItems`](https://atscript.dev/packages/typescript/validation-rules#unique-items), `$insert` skips a value that is stored already:
 
 ```ts
 // stored: ["tea", "draft"]
@@ -87,7 +87,7 @@ A value that is twice in your own list is refused: `Duplicate items are not allo
 
 ### Lists of objects with a key {#keyed-object-arrays}
 
-`@expect.array.key` marks the field that tells the items apart. Then the key is enough to remove an item, and to find the one to change:
+`@expect.array.key` marks the field that tells the items apart. Then the key is enough to remove an item, and to find the one to change. A form of [Atscript UI](https://ui.atscript.dev/forms/patch-rules#lists) can send such changes by itself:
 
 ```ts
 import { $insert, $remove, $update, $upsert } from "@atscript/db/ops";

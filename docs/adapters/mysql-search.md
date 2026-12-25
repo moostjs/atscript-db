@@ -48,13 +48,12 @@ export interface Product {
 }
 ```
 
-This is a `JSON` column on every server. With `@db.search.vector` it depends on the version:
+This is a `JSON` column on every server. With `@db.search.vector` it depends on the server:
 
-| Server                | Column      | Write a vector | `vectorSearch()`                                 |
-| --------------------- | ----------- | -------------- | ------------------------------------------------ |
-| MySQL 8               | `JSON`      | works          | `NOT_SUPPORTED`                                  |
-| MySQL 9, MariaDB 11.7 | `VECTOR(N)` | fails          | fails, although `isVectorSearchable()` is `true` |
-| older MariaDB         | sync fails  |                |                                                  |
+| Server           | Column      | Write a vector | `vectorSearch()`                                 |
+| ---------------- | ----------- | -------------- | ------------------------------------------------ |
+| MySQL 8, MariaDB | `JSON`      | works          | `NOT_SUPPORTED`                                  |
+| MySQL 9          | `VECTOR(N)` | fails          | fails, although `isVectorSearchable()` is `true` |
 
 ## Next steps
 

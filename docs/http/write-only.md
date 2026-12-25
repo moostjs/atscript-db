@@ -38,7 +38,7 @@ Your own code still reads it: `users.findOne()` returns the key. To store it unr
 - **Finding a row by it.** A unique field usually works like an id: `/users/one/<value>`, or the key of a `PATCH`, a `DELETE` or an action. A write-only one does not, so nobody can try values.
 - **Search.** A text or vector index that reads the field is not available over HTTP.
 
-In [`/meta`](./meta) the field is there, marked `writeOnly: true`. A form shows an empty input for it, without the current value.
+In [`/meta`](./meta) the field is there, marked `writeOnly: true`. A [form](https://ui.atscript.dev/forms/patch-rules#write-only-fields) shows an empty input for it, without the current value.
 
 ::: warning `PUT` clears it
 A client cannot send back what it cannot read. `PUT` replaces the whole row, so a write-only field that is missing in the body becomes empty. Save changes with `PATCH`.

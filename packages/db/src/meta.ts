@@ -15,6 +15,9 @@ export type {
   THostComputeContext,
   THostComputeFn,
 } from "./query/host-select";
+// Amounts of money (`@db.amount.*`): what a field says, and the digits of a currency.
+export { amountOf, currencyDigits } from "./shared/amount";
+export type { TAmount } from "./shared/amount";
 // Exact kinds (`decimal`, `long`): canonical long text, value identity and order.
 export { canonicalLong, compareExact, exactKey, toDecimalString } from "./shared/exact";
 export type { TExactKind } from "./shared/exact";

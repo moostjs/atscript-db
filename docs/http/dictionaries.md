@@ -62,7 +62,7 @@ GET /countries/query?$search=land&$sort=name
 ```
 
 ::: warning Do not forget `@Inherit()`
-Without it the controller has no routes, and every request is a 404. Moost warns at the start: `CountriesController does not bind the route handler(s) …`.
+[Without it](https://moost.org/moost/subclassing#controller-inheritance) the controller has no routes, and every request is a 404. Moost warns at the start: `CountriesController does not bind the route handler(s) …`.
 :::
 
 - Register it like every other controller. Forms that point to `Country` then get the path `/countries` in [`/meta`](./meta).
@@ -85,7 +85,7 @@ Without it the controller has no routes, and every request is a 404. Moost warns
 
 ## What the list offers {#hints}
 
-Three annotations of `@atscript/ui` tell the browser which controls to show. **They are only hints**: the server accepts every filter and sort.
+Three annotations of [`@atscript/ui`](https://ui.atscript.dev/forms/annotations#foreign-keys-asref-value-help) tell the browser which controls to show. **They are only hints**: the server accepts every filter and sort.
 
 | Annotation            | At                 | Meaning                                                                                            |
 | --------------------- | ------------------ | -------------------------------------------------------------------------------------------------- |

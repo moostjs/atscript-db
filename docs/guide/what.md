@@ -72,15 +72,15 @@ The `.as` language is a project of its own. If you do not know it, read [What is
 - **Loads and saves [related rows](/relations/)**: an order with its customer and its items in one call.
 - **Makes [views](/views/) and [totals](/api/aggregation)**: joins, sums per group, computed columns.
 - **Searches** [texts](/search/), [vectors](/search/vector-search) and [places](/search/geo-search), as far as the database can do it.
-- **Serves tables as a [REST API](/http/)** with the framework [Moost](https://moost.org), and brings a [typed client](/http/client) for it.
+- **Serves tables as a [REST API](/http/)** with the framework [Moost](https://moost.org/moost/what), and brings a [typed client](/http/client) for it.
 
 ## What it is not
 
 - **Not a database.** Your rows are in ordinary tables that other tools can read.
 - **Not a query builder for any SQL.** You filter, sort, group and load relations. Joins belong in a [view](/views/).
 - **Not a web framework.** The REST API is made of Moost controllers.
-- **Not a login or a role system.** [Aooth](https://aooth.moost.org) adds users, roles and permissions.
-- **Not a user interface.** [Atscript UI](https://ui.atscript.dev) builds tables and forms from the same models.
+- **Not a login or a role system.** [Aooth](https://aooth.moost.org/guide/what) adds users, roles and permissions.
+- **Not a user interface.** [Atscript UI](https://ui.atscript.dev/guide/what) builds tables and forms from the same models.
 
 ## Packages
 

@@ -1083,10 +1083,16 @@ export abstract class BaseDbAdapter {
    * referenced row before a write (a missing one fails the write:
    * `FK_VIOLATION`), leaves `restrict` / `noAction` on delete to the database
    * (`CONFLICT`, `FK_RESTRICT`), and runs `cascade`, `setNull` and
-   * `setDefault` before the delete, in its transaction, after counting the
-   * `restrict` children (a delete they refuse changes nothing). The adapter
-   * maps the database's foreign-key errors to `FK_VIOLATION`, as with native
-   * keys.
+   * `setDefault` before the delete, in its transaction; it does not run
+   * `onUpdate` (the database refuses to change a key in use). It first counts
+   * the direct children the database will refuse (`restrict`, `noAction` or
+   * no action), so a delete they refuse changes nothing; a refusing row
+   * further down is counted when the cascade reaches its table, after the
+   * cascades before it — the delete's own transaction undoes those, a
+   * caller's transaction that catches the refusal and commits keeps them.
+   * Schema sync then needs `syncForeignKeys` or `recreateTable` for a changed
+   * foreign key. The adapter maps the database's foreign-key errors to
+   * `FK_VIOLATION`, as with native keys.
    */
   enforcesForeignKeyExistence(): boolean {
     return this.supportsNativeForeignKeys();

@@ -7,6 +7,7 @@ import { Mysql2Driver } from "../mysql2-driver";
 import { prepareFixtures } from "./test-utils";
 import {
   mysqlReachable,
+  mysqlRefusesChangedRows,
   mysqlDbUrl,
   recreateMysqlDatabase,
   dropMysqlDatabase,
@@ -25,6 +26,11 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 const DB = "insert_ignore_locking";
 
 const reachable = await mysqlReachable();
+/** There the transactions that wait for each other run at a level where they do. */
+const refusesChanged = reachable && (await mysqlRefusesChangedRows());
+const waiting: { isolation?: "read committed" } = refusesChanged
+  ? { isolation: "read committed" }
+  : {};
 
 let fx: Record<string, any>;
 let space: DbSpace;
@@ -76,6 +82,7 @@ describe.skipIf(!reachable)("[mysql live] onConflict: ignore row locks", () => {
   let nextId = 100;
   async function overlapThenUpdate(
     insert: (rows: Array<Record<string, unknown>>) => Promise<unknown>,
+    opts = waiting,
   ): Promise<PromiseSettledResult<void>[]> {
     const meet = barrier(2);
     const run = (newId: number) =>
@@ -83,7 +90,7 @@ describe.skipIf(!reachable)("[mysql live] onConflict: ignore row locks", () => {
         await insert([item(1, "a"), item(newId, `n${newId}`)]);
         await meet();
         await items().updateOne({ id: 1, qty: newId });
-      });
+      }, opts);
     return Promise.allSettled([run(nextId++), run(nextId++)]);
   }
 
@@ -113,6 +120,19 @@ describe.skipIf(!reachable)("[mysql live] onConflict: ignore row locks", () => {
     expect(stored.map((r) => r.id)).toEqual([1, nextId - 2, nextId - 1]);
     expect([nextId - 2, nextId - 1]).toContain(stored[0].qty);
   });
+
+  it.runIf(refusesChanged)(
+    "MariaDB: at the default level the later one of the two is told to try again",
+    async () => {
+      const results = await overlapThenUpdate(
+        (rows) => items().insertMany(rows, { onConflict: "ignore" }),
+        {},
+      );
+      expect(results.map((r) => r.status).toSorted()).toEqual(["fulfilled", "rejected"]);
+      const failed = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+      expect(failed.reason).toMatchObject({ code: "SERIALIZATION_FAILURE", retryable: true });
+    },
+  );
 
   it("A: the conflicting row is not locked — a concurrent transaction updates it without waiting", async () => {
     let inserted!: () => void;
@@ -146,7 +166,7 @@ describe.skipIf(!reachable)("[mysql live] onConflict: ignore row locks", () => {
       await sleep(700);
       await items().updateOne({ id: 1, qty: 10 });
       events.push("t1 done");
-    });
+    }, waiting);
     await t1Locked;
     const started = Date.now();
     const t2 = adapter().withTransaction(async () => {
@@ -158,7 +178,7 @@ describe.skipIf(!reachable)("[mysql live] onConflict: ignore row locks", () => {
       expect(r.conflicts).toEqual([0]);
       expect(r.insertedIds).toEqual([3]);
       await items().updateOne({ id: 1, qty: { $inc: 1 } });
-    });
+    }, waiting);
     await Promise.all([t1, t2]);
     expect(events).toEqual(["t1 done", "t2 locked"]);
     expect(Date.now() - started).toBeGreaterThanOrEqual(500);
@@ -203,7 +223,7 @@ describe.skipIf(!reachable)("[mysql live] onConflict: ignore row locks", () => {
   });
 
   it("a row committed after the transaction's snapshot still reports a conflict (race path)", async () => {
-    await adapter().withTransaction(async () => {
+    const insertLate = adapter().withTransaction(async () => {
       // the first consistent read fixes the snapshot
       await items().findMany({ filter: {}, controls: {} });
       // committed outside the transaction: invisible to the pre-check
@@ -223,6 +243,11 @@ describe.skipIf(!reachable)("[mysql live] onConflict: ignore row locks", () => {
       expect(r.conflicts).toEqual([0]);
       expect(r.insertedIds).toEqual([10]);
     });
+    if (refusesChanged) {
+      await expect(insertLate).rejects.toMatchObject({ code: "SERIALIZATION_FAILURE" });
+    } else {
+      await insertLate;
+    }
   });
 
   it("explicit ids in a caller's transaction: inserted in key order, ids reported in input order", async () => {

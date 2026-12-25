@@ -55,9 +55,10 @@ import type { TCapabilityVerdict } from "./meta/field-capabilities";
  * - `NOT_SUPPORTED` — the core's code for what the adapter cannot perform
  *   when no more specific code exists; the English message
  *   names the capability, no `params`;
- * - `INSERT_ONLY` — a write a `@db.mongo.timeseries` table does not take: its
- *   rows are inserted and read, never updated, replaced or removed by a
- *   request; the English message says which rule, no `params`;
+ * - `INSERT_ONLY` — a write a `@db.mongo.timeseries` or `@db.table.appendOnly`
+ *   table does not take: its rows are inserted and read, never updated,
+ *   replaced or removed by a request; the English message says which rule, no
+ *   `params`;
  * - `SCHEMA_MISMATCH` — the 500 of a table under whose name something else is
  *   stored: a fault of the deployment (schema sync puts it right). The details
  *   are in the server's log only, no `params`;
@@ -345,8 +346,8 @@ export function invalidRequest(errors: ValidatorError["errors"]): ValidatorError
 }
 
 /**
- * The 400 envelope of a `ValidatorError`; `undefined` for any other error.
- * @internal Not part of the public API (not re-exported from the barrel).
+ * The HTTP answer (`400`) of a `ValidatorError`, as a controller gives it; `undefined` for any
+ * other error. `dbErrorToHttp()` is the same for a `DbError`.
  */
 export function validatorErrorToHttp(error: unknown): HttpError | undefined {
   if (!(error instanceof ValidatorError)) return undefined;

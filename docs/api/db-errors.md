@@ -32,17 +32,19 @@ Both have `errors`, a list with one entry per problem: `path` names the field, `
 
 ## The codes you will meet
 
-| `error.code`                                        | What happened                                                                | What to do                                                                     |
-| --------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `CONFLICT`                                          | a unique value is taken, or other rows refer to the row that you delete      | tell the user, or [skip such rows](/api/upsert)                                |
-| `FK_VIOLATION`                                      | a foreign key names a row that does not exist                                | tell the user                                                                  |
-| `INVALID_QUERY`                                     | a mistake in the call: an unknown field in a filter, an update without a key | correct your code                                                              |
-| `NOT_SUPPORTED` and other codes with this ending    | this database cannot do it                                                   | see [the differences](/adapters/differences)                                   |
-| `VERSION_COLUMN_WRITE`, `FIELD_NOT_WRITABLE`        | the write sets a field that it [may not set](/api/write-lifecycle)           | leave the field out                                                            |
-| `DEPTH_EXCEEDED`                                    | more [related rows](/relations/nested-write-rules#levels) than allowed       | allow it in the model                                                          |
-| `CAS_EXHAUSTED`, `CAS_MISMATCH`                     | the row [changed meanwhile](/api/versioning)                                 | read it again                                                                  |
-| `DEADLOCK`, `LOCK_TIMEOUT`, `SERIALIZATION_FAILURE` | two transactions got in each other's way                                     | [try again](/api/transactions#retrying): `isRetryableDbError(error)` is `true` |
-| `SPACE_CLOSED`                                      | the `DbSpace` was [closed](/guide/connect#closing)                           | stop your work before you close it                                             |
+| `error.code`                                        | What happened                                                                                                                                                  | What to do                                                                     |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `CONFLICT`                                          | a unique value is taken, or other rows refer to the row that you delete                                                                                        | tell the user, or [skip such rows](/api/upsert)                                |
+| `FK_VIOLATION`                                      | a foreign key names a row that does not exist                                                                                                                  | tell the user                                                                  |
+| `RULE_VIOLATION`                                    | a trigger or a `CHECK` rule of [your database](#rule-violation) refused the write                                                                              | tell the user                                                                  |
+| `INVALID_QUERY`                                     | a mistake in the call: an unknown field in a filter, an update without a key                                                                                   | correct your code                                                              |
+| `NOT_SUPPORTED` and other codes with this ending    | this database cannot do it                                                                                                                                     | see [the differences](/adapters/differences)                                   |
+| `VERSION_COLUMN_WRITE`, `FIELD_NOT_WRITABLE`        | the write sets a field that it [may not set](/api/write-lifecycle)                                                                                             | leave the field out                                                            |
+| `INSERT_ONLY`                                       | a write would change or delete rows of an [append-only table](/api/append-only), or is not possible in a [time series](/adapters/mongodb-time-series#contract) | insert a new row instead                                                       |
+| `DEPTH_EXCEEDED`                                    | more [related rows](/relations/nested-write-rules#levels) than allowed                                                                                         | allow it in the model                                                          |
+| `CAS_EXHAUSTED`, `CAS_MISMATCH`                     | the row [changed meanwhile](/api/versioning)                                                                                                                   | read it again                                                                  |
+| `DEADLOCK`, `LOCK_TIMEOUT`, `SERIALIZATION_FAILURE` | two transactions got in each other's way                                                                                                                       | [try again](/api/transactions#retrying): `isRetryableDbError(error)` is `true` |
+| `SPACE_CLOSED`                                      | the `DbSpace` was [closed](/guide/connect#closing)                                                                                                             | stop your work before you close it                                             |
 
 All codes, with their status in the REST API, are in [Errors](/http/errors).
 
@@ -60,7 +62,7 @@ For these, each entry has a more exact code, and one entry per field of the key:
 | `FK_MISSING`        | `FK_VIOLATION`             | `target`: the other table; `fields`                         | the row that the key names does not exist                                       |
 | `FK_RESTRICT`       | `CONFLICT`, `FK_VIOLATION` | `table`, and `referencedBy`, `fields` if the database tells | other rows refer to this one, so it cannot be deleted, or its key cannot change |
 
-So you can show the message at the right field of a form:
+So you can show the message at the right [field of a form](https://ui.atscript.dev/forms/errors):
 
 ```ts
 import { isConflict } from "@atscript/db";
@@ -74,6 +76,41 @@ export function takenFields(error: unknown): string[] {
 - The text of the database is in `details` of the entry. Keep it for your logs: it can contain stored values.
 - `FK_MISSING` has `params.ambiguous: true` if the database did not say which of several keys failed.
 - `isConflict` is also `true` for `FK_RESTRICT`, so look at the code of the entry when both can happen.
+
+## A rule of your own in the database {#rule-violation}
+
+A trigger or a `CHECK` that you added to the database refuses a write with `RULE_VIOLATION`:
+
+| Database   | Refused by                                                                                       |
+| ---------- | ------------------------------------------------------------------------------------------------ |
+| PostgreSQL | `CHECK`, and `RAISE EXCEPTION '…'` without an `ERRCODE`                                          |
+| MySQL      | `CHECK`, and `SIGNAL SQLSTATE '45000'`                                                           |
+| SQLite     | `CHECK`, and `RAISE(ABORT, '…')`. `RAISE(ROLLBACK, …)` ends the whole transaction: do not use it |
+| MongoDB    | the [validator](https://www.mongodb.com/docs/manual/core/schema-validation/) of the collection   |
+
+`error.message` is the text of the database, and `error.cause` is the error of the driver. For a `CHECK`, `errors[0].params.constraint` is its name.
+
+Let a trigger raise a fixed code instead of a sentence, and turn it into a text in your code:
+
+```sql
+-- SQLite
+CREATE TRIGGER orders_shipped BEFORE UPDATE ON orders
+WHEN OLD.status = 'shipped'
+BEGIN SELECT RAISE(ABORT, 'ORDER_SHIPPED'); END;
+```
+
+```ts
+import { DbError } from "@atscript/db";
+
+const texts: Record<string, string> = { ORDER_SHIPPED: "A shipped order cannot be changed" };
+
+export function ruleText(error: unknown): string | undefined {
+  if (!(error instanceof DbError) || error.code !== "RULE_VIOLATION") return undefined;
+  return texts[error.message] ?? "The database refused this";
+}
+```
+
+The REST API answers `409` without the text of the database: see [how to send your own](/http/errors#rule-violation). [Schema sync](/sync/keys-and-indexes#own-rules) does not know your triggers and `CHECK` rules, but keeps most of them.
 
 ## Paths {#paths}
 

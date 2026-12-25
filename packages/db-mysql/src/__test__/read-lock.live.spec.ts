@@ -8,6 +8,7 @@ import { prepareFixtures } from "./test-utils";
 import {
   mysqlDbUrl,
   mysqlReachable,
+  mysqlRefusesChangedRows,
   recreateMysqlDatabase,
   dropMysqlDatabase,
 } from "./live-server";
@@ -78,14 +79,18 @@ describe.skipIf(!reachable)("[mysql live] locking reads and isolation", () => {
     );
     expect(rc).toEqual([1, 20]);
 
-    const rr = await adapter().withTransaction(async () => {
+    const repeatable = adapter().withTransaction(async () => {
       const before = ((await items().findById(2)) as any).qty;
       await bump(30);
       const plain = ((await items().findById(2)) as any).qty;
       const locking = ((await items().findById(2, { lock: "share" })) as any).qty;
       return [before, plain, locking];
     });
-    expect(rr).toEqual([20, 20, 30]);
+    if (await mysqlRefusesChangedRows()) {
+      await expect(repeatable).rejects.toMatchObject({ code: "SERIALIZATION_FAILURE" });
+    } else {
+      expect(await repeatable).toEqual([20, 20, 30]);
+    }
   });
 
   it("SET TRANSACTION applies to the next transaction only — a reused pooled connection is back at the default", async () => {

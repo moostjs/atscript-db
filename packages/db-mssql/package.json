@@ -1,6 +1,6 @@
 {
   "name": "@atscript/db-mssql",
-  "version": "0.1.251",
+  "version": "0.1.253",
   "private": true,
   "description": "Microsoft SQL Server adapter for @atscript/db with mssql (tedious) driver support.",
   "keywords": [

@@ -62,7 +62,7 @@ describe.skipIf(!reachable)("[mysql live] string literals with backslashes", () 
 
   it("JSON paths: a key with a quote reads its leaf; a backslash key is refused before any SQL", async () => {
     const doc = mysqlStringLiteral(JSON.stringify({ "it's": "a\\b", plain: "p" }));
-    const expr = mysqlDialect.jsonExtract!(`CAST(${doc} AS JSON)`, ["it's"], "string");
+    const expr = mysqlDialect.jsonExtract!(doc, ["it's"], "string");
     const [row] = await driver.all<{ v: string }>(`SELECT ${expr} AS v`);
     expect(row!.v).toBe("a\\b");
     expect(() => mysqlDialect.jsonExtract!("`attrs`", ["a\\b"], "string")).toThrow(

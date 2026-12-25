@@ -143,6 +143,25 @@ function landBlock(block: SemanticAnnotateNode, doc: AtscriptDoc): TLanding | un
 }
 
 /**
+ * The fields `owner` inherits that an `annotate` block of its document writes:
+ * the {@link landBlock landed copy} by name, with the annotations the block
+ * gives it ({@link effectiveAnnotations} reads the base's field without them).
+ */
+export function overriddenInherited(
+  owner: SemanticNode,
+  doc: AtscriptDoc,
+): ReadonlyMap<string, SemanticPropNode> {
+  const out = new Map<string, SemanticPropNode>();
+  for (const node of doc.nodes) {
+    if (!isAnnotate(node) || !node.isMutating || doc.blockTarget(node)?.node !== owner) continue;
+    for (const [entry, copy] of landBlock(node, doc)?.fields ?? []) {
+      if (!declaredFields.has(copy)) out.set(entry.id!, copy);
+    }
+  }
+  return out;
+}
+
+/**
  * What `block` writes into ({@link landBlock}): the declared interface
  * (`decl`) and the interface its annotations go over (`base`), declared in
  * `doc` — `decl` itself, or the landed copy when the block's target is an
@@ -334,6 +353,17 @@ export function validateIncompatible(
       severity: 1 as const,
       range: token.range,
     }));
+}
+
+/** Whether a numeric field is an integer: `number.int`, an `integer` base or `@expect.int`. */
+export function isIntegerField(field: SemanticNode, doc: AtscriptDoc): boolean {
+  const def = field.getDefinition();
+  if (!def || !isRef(def)) return true;
+  const leaf = doc.unwindRef(def)?.def;
+  if (primitiveBaseType(leaf) !== "number") return true;
+  if (isPrimitive(leaf) && leaf.tags?.has("int")) return true;
+  // `@expect.int` on the field or on an alias it refers to
+  return effectiveAnnotationNames(field, doc).has("expect.int");
 }
 
 /** Whether a prop is a field of a view interface (`@db.view` / `@db.view.for`). */

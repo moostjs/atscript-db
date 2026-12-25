@@ -17,6 +17,7 @@ This page lists every annotation of Atscript DB, with a link to the page that ex
 | `@db.table name?`                          | interface | A [table](/api/tables). Without a name it is called like the interface                                                    |
 | `@db.table.renamed 'old'`                  | interface | The former name, so that [sync](/sync/rename#table) renames the table                                                     |
 | `@db.table.preferredId.uniqueIndex index?` | interface | [A unique field as the id](/api/tables#preferred-identifier) of a row, instead of the primary key                         |
+| `@db.table.appendOnly`                     | interface | Rows are inserted and read, [never changed or deleted](/api/append-only)                                                  |
 | `@db.table.filterable 'manual'`            | interface | Clients filter only by [fields that you mark](/http/query-gate). The default is `'auto'`                                  |
 | `@db.table.sortable 'manual'`              | interface | The same for sorting                                                                                                      |
 | `@db.schema 'name'`                        | interface | The [schema](/api/tables#database-schemas) of the table                                                                   |
@@ -24,7 +25,7 @@ This page lists every annotation of Atscript DB, with a link to the page that ex
 | `@db.sync.method 'recreate'` or `'drop'`   | interface | What [sync](/sync/change-types#recreate) does when a change needs a new table: copy the rows, or **delete them**          |
 | `@db.depth.limit n`                        | interface | How many levels of [related rows](/relations/deep-operations#depth-limit) one write may contain. The default is `0`: none |
 
-`@meta.id` marks the [primary key](/api/tables). It belongs to Atscript, like `@expect.array.key`, the key of [an item in a list](/api/array-patches#keyed-object-arrays).
+`@meta.id` marks the [primary key](/api/tables). It belongs to [Atscript](https://atscript.dev/packages/typescript/annotations-reference), like `@expect.array.key`, the key of [an item in a list](/api/array-patches#keyed-object-arrays).
 
 ## Columns {#columns}
 
@@ -68,7 +69,7 @@ This page lists every annotation of Atscript DB, with a link to the page that ex
 | `@db.column.version.exempt`  | field | A change of this field [does not raise the version](/api/version-exempt)                                      |
 | `@db.column.version.token`   | field | The version is [a text from the store](/api/version-tokens)                                                   |
 
-`@normalize.trim`, `@normalize.lowercase` and the others of this kind belong to Atscript. What they do in a table is on [Trim and Lowercase Values](/api/normalization).
+`@normalize.trim`, `@normalize.lowercase` and [the others of this kind](https://atscript.dev/packages/typescript/annotations-reference#normalize-annotations-normalize) belong to Atscript. What they do in a table is on [Trim and Lowercase Values](/api/normalization).
 
 ## Indexes and search {#indexes}
 
@@ -131,12 +132,14 @@ Each `@db.agg.*` takes a condition as its second value, for [only some rows](/vi
 
 ## Amounts and units {#quantity-tagging-currency-unit}
 
-| Annotation                        | At    | Meaning                                                    |
-| --------------------------------- | ----- | ---------------------------------------------------------- |
-| `@db.amount.currency 'EUR'`       | field | The [currency](/api/quantities) of all rows. For `decimal` |
-| `@db.amount.currency.ref 'field'` | field | The currency stands in another field of the row            |
-| `@db.unit 'kg'`                   | field | The [unit](/api/quantities) of all rows                    |
-| `@db.unit.ref 'field'`            | field | The unit stands in another field of the row                |
+| Annotation                              | At    | Meaning                                                                                        |
+| --------------------------------------- | ----- | ---------------------------------------------------------------------------------------------- |
+| `@db.amount.currency 'EUR'`             | field | The [currency](/api/quantities) of all rows. For `decimal`                                     |
+| `@db.amount.currency.ref 'field'`       | field | The currency stands in another field of the row                                                |
+| `@db.amount.minor 'EUR', digits?`       | field | The amount counts [cents](/api/quantities#minor) of this currency. For `number.int` and `long` |
+| `@db.amount.minor.ref 'field', digits?` | field | The same, with the currency in another field                                                   |
+| `@db.unit 'kg'`                         | field | The [unit](/api/quantities) of all rows                                                        |
+| `@db.unit.ref 'field'`                  | field | The unit stands in another field of the row                                                    |
 
 ## HTTP {#http}
 
@@ -146,7 +149,7 @@ Each `@db.agg.*` takes a condition as its second value, for [only some rows](/vi
 
 <a id="normalization-contract"></a>A client reads the path in [`/meta`](/http/routes#value-help). There it is always complete, `/api/orders` for example: with all prefixes, a `/` at the start and none at the end, whatever you write in the model.
 
-`@ui.valueHelp` and `@ui.dict.*` come from `@atscript/ui`: see [Value Help](./value-help) and [Serve a Dictionary](/http/dictionaries#hints).
+`@ui.valueHelp` and `@ui.dict.*` come from [`@atscript/ui`](https://ui.atscript.dev/forms/annotations#foreign-keys-asref-value-help): see [Value Help](./value-help) and [Serve a Dictionary](/http/dictionaries#hints).
 
 ## PostgreSQL {#postgresql}
 

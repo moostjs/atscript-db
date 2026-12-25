@@ -9,6 +9,7 @@
 | `@db.table 'name'?` (I)                                                                     | table; without a name it is called like the interface                                                                                                                                    |
 | `@db.table.renamed 'old'` (I), `@db.column.renamed 'old'` (F), `@db.view.renamed 'old'` (I) | former name for sync. Without it a rename loses the values. Only the field name, also inside an object                                                                                   |
 | `@db.table.preferredId.uniqueIndex 'index'?` (I)                                            | a unique index as the id of the row (URLs, `/meta.preferredId`, actions) instead of the primary key; a plain value in `findById` / `/one/x` is then compared only with it. Not inherited |
+| `@db.table.appendOnly` (I)                                                                  | rows are inserted and read, never changed or deleted: everything else `INSERT_ONLY`, on every adapter → [crud.md](crud.md#append-only-tables)                                            |
 | `@db.schema 'x'` (I)                                                                        | PostgreSQL: created by sync. MySQL: another database that must EXIST. SQLite, MongoDB, memory ignore it. Table names must be unique across schemas (sync refuses)                        |
 | `@db.space 'x'` (I)                                                                         | database of the model in a multi-database app: `modelsBySpace`, `provideDbSpace(db, 'x')`; ignored by `asc db sync`. A view needs its own                                                |
 | `@db.sync.method 'recreate' \| 'drop'` (I)                                                  | what sync does when a change needs a new table: copy or DELETE the rows → [schema-sync.md](schema-sync.md#dbsyncmethod)                                                                  |
@@ -145,14 +146,15 @@ Digits only (`-18`, `18a`, `007` find nothing); set `@expect.min` / `.max` for c
 
 ## Quantity tagging (currency / unit)
 
-`@db.amount.currency 'EUR'` or `.ref 'currencyField'` on a `decimal`; `@db.unit 'kg'` or `.ref 'unitField'` on `number` / `decimal` / `long`. `.ref` names a text field of the same interface (`db.currencyCode` = 2–10 capitals / digits).
+`@db.amount.currency 'EUR'` or `.ref 'currencyField'` on a `decimal`; `@db.amount.minor 'EUR'` or `.ref 'currencyField'` on `number.int` / `long` when the number counts the smallest unit (`1999` = 19.99); `@db.unit 'kg'` or `.ref 'unitField'` on `number` / `decimal` / `long`. `.ref` names a text field of the same interface (`db.currencyCode` = 2–10 capitals / digits).
 
 - A total over a `.ref` field needs that field in `$groupBy` (`INVALID_QUERY`; `count` is free).
+- `@db.amount.minor`: storage, filters, totals, validation and HTTP all use the stored integer; only a UI moves the point (yours has to: atscript-ui shows the stored integer). Digits come from ISO 4217 (`EUR` 2, `JPY` 0, `KWD` 3); a code outside of it needs them: `@db.amount.minor 'BTC', 8`. Read it with `amountOf(metadata)` and `currencyDigits(code)` from `@atscript/db/meta`, never the digits from `Intl` (engines differ).
 - HTTP adds the currency / unit field to a `$select` (not inside `$with`: name both).
 
 ## Ref-inheritance rule
 
-`email: Customer.email` takes along what describes the VALUE: `@meta.*` (not `@meta.id`), `@expect.*`, `@normalize.*`, `@ui.*`, `@db.amount.currency 'x'`, `@db.unit 'x'`. All other `@db.*` stay behind (indexes, defaults, column names, JSON, encryption, relations, search, `.ref`): write them again. `extends` takes over every field with everything, but nothing that stands above the interface. `export type Admin = User` IS `User`, not a second table.
+`email: Customer.email` takes along what describes the VALUE: `@meta.*` (not `@meta.id` / `.required` / `.default` / `.readonly`), `@expect.*`, `@normalize.*`, `@ui.*` (not order / hidden / disabled / exclude, `@ui.dict.*`, `@ui.nav.*`, `@ui.valueLabel`), `@db.amount.currency 'x'`, `@db.amount.minor 'x'`, `@db.unit 'x'`. All other `@db.*` stay behind (indexes, defaults, column names, JSON, encryption, relations, search, `.ref`): write them again. `extends` takes over every field with everything, but nothing that stands above the interface. `export type Admin = User` IS `User`, not a second table.
 
 A form (interface without `@db.table`) made of references restates `@db.json` / `@db.encrypted` on lists and `@db.patch.strategy 'merge'` (the compiler warns).
 

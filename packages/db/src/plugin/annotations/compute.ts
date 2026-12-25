@@ -371,7 +371,7 @@ export const dbComputeAnnotations: TAnnotationsTree = {
           "`@db.compute.host` has no inputs.\n\n" +
           "Only on a top-level, optional field of a `@db.view`. It cannot be filtered, sorted, " +
           "grouped or aggregated (it exists only after the read). Display annotations " +
-          "(`@meta.*`, `@ui.*`, `@db.amount.currency`, `@db.unit`, `@db.column.precision`) are " +
+          "(`@meta.*`, `@ui.*`, `@db.amount.*`, `@db.unit`, `@db.column.precision`) are " +
           "allowed; other `@db.*` describe a column and are not.",
         "@db.compute.host 'ownerId'",
         "@db.compute.host 'status'",

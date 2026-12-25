@@ -43,7 +43,7 @@ curl -X PATCH http://localhost:3000/orders \
 }
 ```
 
-The write is undone. A form shows the message at the field, because the entry names it. An empty text is a value: to refuse it too, add `{ trackingCode: "" }` with `$or`.
+The write is undone. A [form](https://ui.atscript.dev/forms/errors) shows the message at the field, because the entry names it. An empty text is a value: to refuse it too, add `{ trackingCode: "" }` with `$or`.
 
 When a filter cannot say it, read the written rows. That is also the way for [encrypted](/api/encryption) fields, and for what is inside a list or a JSON field:
 

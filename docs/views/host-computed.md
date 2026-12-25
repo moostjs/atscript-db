@@ -95,7 +95,7 @@ You can name any field of the view that has a column, also a nested one, `'addre
 | a filter, `$sort`, a group or a total with it | refused: `400`, code `FIELD_HOST_COMPUTED` |
 | `$select` or a filter with a part of it       | refused: an unknown field                  |
 
-In [`/meta`](/http/meta#read-only-fields) it has `hostComputed: true` and `readOnly: true`, and it is neither sortable nor filterable.
+In [`/meta`](/http/meta#read-only-fields) it has `hostComputed: true` and `readOnly: true`, and it is neither sortable nor filterable. A table of [Atscript UI](https://ui.atscript.dev/tables/display-columns#host-computed-columns) shows it as a normal column.
 
 ::: warning Only the controller fills it
 In your own code, `findMany()` on the view returns rows without the field. Fill it there yourself, with the same function.

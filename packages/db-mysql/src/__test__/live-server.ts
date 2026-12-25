@@ -1,7 +1,7 @@
 import { liveServer } from "../../../db/test-kit/live-server";
 
 /**
- * The live MySQL the `*.live.spec.ts` suites run against: an admin connection
+ * The live MySQL or MariaDB the `*.live.spec.ts` suites run against: an admin connection
  * from `ATSCRIPT_MYSQL_TEST_URL` (or `MYSQL_TEST_URI`), else a local server.
  * Each suite creates and drops its own database(s). Helpers never throw a
  * driver error as is, and never print the URL — see `liveServer`.
@@ -15,7 +15,7 @@ export const mysqlServer = liveServer(
 export const mysqlDbUrl = (database: string): string => mysqlServer.dbUrl(database);
 
 /** One statement over a fresh admin connection (no database). @throws a redacted `Error` */
-async function run(sql: string, connectTimeoutMs = 15_000): Promise<void> {
+async function run(sql: string, connectTimeoutMs = 15_000): Promise<unknown> {
   try {
     const mysql = await import("mysql2/promise");
     // a short connect timeout only for the reachability probe — a slow (remote)
@@ -25,7 +25,7 @@ async function run(sql: string, connectTimeoutMs = 15_000): Promise<void> {
       connectTimeout: connectTimeoutMs,
     });
     try {
-      await conn.query(sql);
+      return (await conn.query(sql))[0];
     } finally {
       await conn.end();
     }
@@ -48,6 +48,33 @@ export function mysqlReachable(): Promise<boolean> {
     () => true,
     () => false,
   );
+}
+
+/** Whether the live server is a MariaDB, where a spec's expectation differs. */
+export async function mysqlIsMariaDb(): Promise<boolean> {
+  const rows = (await run("SELECT VERSION() AS v")) as Array<{ v: string }>;
+  return /mariadb/i.test(rows[0]!.v);
+}
+
+/**
+ * Whether the server ends a REPEATABLE READ transaction that locks or changes a row which another
+ * one changed after its snapshot (MariaDB's `innodb_snapshot_isolation`, on by default in newer
+ * versions). MySQL waits for the other one and goes on.
+ */
+export async function mysqlRefusesChangedRows(): Promise<boolean> {
+  const rows = (await run("SHOW VARIABLES LIKE 'innodb_snapshot_isolation'")) as Array<{
+    Value: string;
+  }>;
+  return rows[0]?.Value === "ON";
+}
+
+/**
+ * A `COLUMN_TYPE` in MySQL's words: MariaDB reports a display width (`int(11)`) and the
+ * `LONGTEXT` that its `JSON` is.
+ */
+export function mysqlColumnType(type: string, mariaDb: boolean): string {
+  if (!mariaDb || type === "tinyint(1)") return type;
+  return type === "longtext" ? "json" : type.replace(/int\(\d+\)/, "int");
 }
 
 /** `DROP DATABASE IF EXISTS`; best effort. */

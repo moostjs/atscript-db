@@ -84,7 +84,7 @@ There are never more rows than the request has: one page of a list, the ids of t
 
 ## What runs in which order
 
-1. Your guards
+1. Your [guards](https://moost.org/webapp/guards)
 2. `prepareRequest()`, with `endpoint: "action"`, also for actions on the whole table
 3. The filter of the controller
 4. The ids of the body are checked, and [renamed ids](./old-ids) replaced
@@ -104,3 +104,4 @@ If there is no filter, no limit and no rule, step 5 loads nothing. A missing id 
 - [Allow an Action by the State of a Row](./action-rules)
 - [Which Actions a Row Allows](./action-availability)
 - [Permissions](./permissions)
+- [Actions in Aooth](https://aooth.moost.org/moost/db-actions): a role says who runs which action on which rows

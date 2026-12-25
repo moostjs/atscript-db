@@ -12,6 +12,7 @@ import type { TRelationFilterHost } from "../query/relation-filter";
 import type { TGenericLogger } from "../logger";
 import { isJsonValueField, jsonValueAncestor } from "../query/buckets";
 import { comparandOf } from "../query/filter-values";
+import { amountOf } from "../shared/amount";
 import { EXACT_STEPS, exactKindOf, type TExactKind } from "../shared/exact";
 import { hostComputeInputs } from "../query/host-select";
 import { computedOperands } from "../query/query-tree";
@@ -23,6 +24,7 @@ import { mergeStrategyPaths } from "../shared/merge-paths";
 import { CREATE_ONLY_KEY, UPDATE_ONLY_KEY } from "../shared/server-stamped";
 import { isNavRelation, isUnstored, navTargetType, stopAtUnstored } from "../shared/nav-relation";
 import { isSealed } from "../shared/seals";
+import { insertOnlyBy, type TInsertOnlyBy } from "../shared/insert-only";
 import { timeSeriesOf, type TDbTimeSeries } from "../shared/time-series";
 import { inheritedFields, viewEntryType } from "../shared/view-entry";
 import { findAncestorInSet, selfOrAncestor, siblingPath } from "../shared/object";
@@ -373,6 +375,12 @@ export class TableMetadata {
    * an insert and a `deleteMany`, both outside a transaction.
    */
   timeSeries?: TDbTimeSeries;
+  /**
+   * The annotation that makes this table insert-only, on every adapter
+   * (`@db.mongo.timeseries` / `@db.table.appendOnly`), if any: the writes it
+   * refuses are in `shared/insert-only.ts`.
+   */
+  insertOnlyBy?: TInsertOnlyBy;
   /** Logical field name annotated with `@db.column.version`, if any. */
   versionField?: string;
   /**
@@ -389,7 +397,7 @@ export class TableMetadata {
    * Empty when the table declares no `@db.column.version`.
    */
   versionExemptPaths: ReadonlySet<string> = new Set();
-  /** path → sibling-ref path for `@db.amount.currency.ref` / `@db.unit.ref`. */
+  /** path → sibling-ref path for `@db.amount.currency.ref` / `@db.amount.minor.ref` / `@db.unit.ref`. */
   quantityRefByField = new Map<string, string>();
   /** Logical paths annotated with `@db.encrypted` — stored as one opaque ciphertext column. */
   encryptedFields = new Set<string>();
@@ -864,6 +872,7 @@ export class TableMetadata {
     if (overrides) {
       this._applyOverrides(overrides);
     }
+    this.insertOnlyBy = insertOnlyBy(type, this.foreignKeys.values());
     if (this.timeSeries && this.primaryKeys.length > 0) {
       throw new Error(
         `A @db.mongo.timeseries table has no primary key, found "${this.primaryKeys.join('", "')}"`,
@@ -1894,14 +1903,12 @@ export class TableMetadata {
         renamedFrom = isFlattened ? flattenedPrefix(path) + fromLocal : fromLocal;
       }
 
-      const currencyCode = type.metadata.get("db.amount.currency") as string | undefined;
-      const refField = (key: "db.amount.currency.ref" | "db.unit.ref") => {
-        const name = type.metadata.get(key) as string | undefined;
-        return name && siblingPath(path, name);
-      };
-      const currencyRefField = refField("db.amount.currency.ref");
+      const refField = (name: string | undefined) => name && siblingPath(path, name);
+      const amount = amountOf(type.metadata);
+      const currencyCode = amount?.currency;
+      const currencyRefField = refField(amount?.ref);
       const unitCode = type.metadata.get("db.unit") as string | undefined;
-      const unitRefField = refField("db.unit.ref");
+      const unitRefField = refField(type.metadata.get("db.unit.ref") as string | undefined);
       const quantityRef = currencyRefField ?? unitRefField;
       if (quantityRef) {
         this.quantityRefByField.set(path, quantityRef);

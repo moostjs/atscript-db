@@ -6,7 +6,7 @@ description: What /meta tells a user interface about a table - fields, labels, w
 
 `GET /orders/meta` describes the table, so that a user interface can build itself: the columns of a table, the inputs of a form, the buttons. When the model changes, the interface follows.
 
-[Atscript UI](https://ui.atscript.dev) does this for you. You need this page when you build an interface yourself. For a program in another language, the exact rules are in [The `/meta` Contract](./meta-contract).
+[Atscript UI](https://ui.atscript.dev/tables/hello-world) does this for you. You need this page when you build an interface yourself. For a program in another language, the exact rules are in [The `/meta` Contract](./meta-contract).
 
 ```json
 {
@@ -116,7 +116,7 @@ So this is the check for a table that is only read:
 const isReadOnly = !["insert", "update", "replace", "remove"].some((op) => op in meta.crud);
 ```
 
-A read-only controller lists the reads only. `geo` is there when the table has a geo index. A [time series](/adapters/mongodb-time-series) has `insert`, but no `one`, `update`, `replace` and `remove`.
+A read-only controller lists the reads only. `geo` is there when the table has a geo index. A [time series](/adapters/mongodb-time-series) has `insert`, but no `one`, `update`, `replace` and `remove`. An [append-only table](/api/append-only) has `insert` and all reads.
 
 ::: warning `crud` protects nothing
 It tells an interface what to show. A client can still send the request. To refuse it, see [Permissions](./permissions).
@@ -149,4 +149,4 @@ When nothing changed for this user, the answer is a `304` without a body. The `E
 
 - [The `/meta` Contract](./meta-contract): every key and rule, exactly
 - [HTTP Client](./client): typed requests from the browser
-- [Atscript UI](https://ui.atscript.dev): tables and forms built from `/meta`
+- [A Server for Tables and Forms](https://ui.atscript.dev/guide/server): Atscript UI builds both from `/meta`

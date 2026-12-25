@@ -68,7 +68,7 @@ Create one driver per database file, and give it to all adapters, as here.
 
 - **SQLite must be version 3.25 or newer.** `better-sqlite3` and Node.js bring one that is.
 - **The driver must be synchronous.** `better-sqlite3` and `node:sqlite` are, clients for a remote database are not.
-- **Errors need `code` or `errcode`.** The adapter sees from them that [another process](./sqlite-concurrency#processes) uses the file: `code` begins with `SQLITE_BUSY`, or the lowest byte of `errcode` is 5. `better-sqlite3` sets the first, `node:sqlite` the second. Without them you get the plain error of the driver instead of `LOCK_TIMEOUT`, and it is not marked as `retryable`.
+- **Errors need `code` or `errcode`.** The adapter sees from them that [another process](./sqlite-concurrency#processes) uses the file: `code` begins with `SQLITE_BUSY`, or the lowest byte of `errcode` is 5. `better-sqlite3` sets the first, `node:sqlite` the second. Without them you get the plain error of the driver instead of `LOCK_TIMEOUT`, and it is not marked as `retryable`. [`RULE_VIOLATION`](/api/db-errors#rule-violation) needs them too, as the extended code: `SQLITE_CONSTRAINT_CHECK` or 275, `SQLITE_CONSTRAINT_TRIGGER` or 1811.
 - **Do not register a function called `atscript_bucket`.** The adapter uses this name.
 - Turn on [WAL mode](./sqlite#wal-mode-and-pragma-tuning) in your driver if you need it. `foreign_keys` is set by the adapter.
 

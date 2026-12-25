@@ -237,6 +237,15 @@ await adapter.withTransaction(
 | 8   | MongoDB: `serializable`, or any level without a replica set, → `ISOLATION_NOT_SUPPORTED` (501).                                                                                                                                                                                                                                     |
 | 9   | `repeatable read` on MySQL does not protect read-change-write.                                                                                                                                                                                                                                                                      |
 
+## Append-only tables
+
+`@db.table.appendOnly` under `@db.table`: ledgers, audit logs, incoming events.
+
+- Works: inserts (`onConflict`, `returning`, `guard`, `check`, transactions, nested: parent with rows, `$insert`), reads, unique indexes. **`INSERT_ONLY`, on every adapter**: update, replace, `touchMany`, `deleteOne`, `deleteMany`, and a nested write that changes, removes or replaces its rows (a list in a replace always counts as removing) or its links (append-only junction).
+- Does not compile with `'cascade'` / `'setNull'` / `'setDefault'` at a foreign key of the table (use `@db.rel.onDelete 'restrict'`; without a rule MongoDB and memory delete the parent), `@db.sync.method 'drop'`, `@db.mongo.timeseries`.
+- HTTP, also through a writable view: reads and `POST`; the rest 400, and not in `/meta.crud`. In code: `table.appendOnly`.
+- SQL of your own is NOT stopped: add a database trigger. Sync may rewrite rows with `rewriteRowsStep`.
+
 ## Row versions
 
 `updateOne` / `replaceOne` / `bulkUpdate` / `bulkReplace` take `$cas: { version }` on tables with `@db.column.version`; a mismatch is `matchedCount: 0`, no error → [versioning.md](versioning.md).
@@ -257,16 +266,18 @@ import { DbError, isConflict, isRetryableDbError } from "@atscript/db";
 
 `isConflict(e)` is true for `FK_RESTRICT` too. The engine's text is in `details` (may hold stored values; never sent over HTTP).
 
-| `error.code`                                                                  | Meaning                                                                                           |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `INVALID_QUERY`                                                               | mistake in the call: unknown field, a write without a key, a wrong `$sort` shape                  |
-| `NOT_FOUND`                                                                   | only `withOptimisticRetry` on a missing row                                                       |
-| `CONFLICT`                                                                    | unique value taken, row still referenced, or a nested write that names a row outside the relation |
-| `DEPTH_EXCEEDED`, `CASCADE_CYCLE`                                             | too many nested levels in a write / in an application cascade                                     |
-| `VERSION_COLUMN_WRITE`, `FIELD_NOT_WRITABLE`, `CAS_EXHAUSTED`, `CAS_MISMATCH` | versions and write rules                                                                          |
-| `NOT_SUPPORTED`, `…_NOT_SUPPORTED`                                            | this database cannot do it                                                                        |
-| `SCHEMA_MISMATCH`                                                             | something else is stored under the table's name (MongoDB time series): sync                       |
-| `SPACE_CLOSED`, `TX_WAIT_TIMEOUT`                                             | space closed; waited too long for SQLite's transaction                                            |
-| `STORE_FAILED`, `STORE_TIMEOUT`, `STORE_THROTTLED`                            | remote store behind a custom adapter; a timed-out write may have applied                          |
+| `error.code`                                                                  | Meaning                                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INVALID_QUERY`                                                               | mistake in the call: unknown field, a write without a key, a wrong `$sort` shape                                                                                                                                                                              |
+| `NOT_FOUND`                                                                   | only `withOptimisticRetry` on a missing row                                                                                                                                                                                                                   |
+| `CONFLICT`                                                                    | unique value taken, row still referenced, or a nested write that names a row outside the relation                                                                                                                                                             |
+| `RULE_VIOLATION`                                                              | a trigger (`RAISE EXCEPTION`, `SIGNAL SQLSTATE '45000'`, SQLite `RAISE(ABORT, …)`), a CHECK or a MongoDB validator refused the write: `message` = the database's text, `params.constraint` = name of the CHECK. Raise fixed codes and map them in server code |
+| `DEPTH_EXCEEDED`, `CASCADE_CYCLE`                                             | too many nested levels in a write / in an application cascade                                                                                                                                                                                                 |
+| `VERSION_COLUMN_WRITE`, `FIELD_NOT_WRITABLE`, `CAS_EXHAUSTED`, `CAS_MISMATCH` | versions and write rules                                                                                                                                                                                                                                      |
+| `NOT_SUPPORTED`, `…_NOT_SUPPORTED`                                            | this database cannot do it                                                                                                                                                                                                                                    |
+| `INSERT_ONLY`                                                                 | [append-only table](#append-only-tables) or MongoDB time series: this write is not taken                                                                                                                                                                      |
+| `SCHEMA_MISMATCH`                                                             | something else is stored under the table's name (MongoDB time series): sync                                                                                                                                                                                   |
+| `SPACE_CLOSED`, `TX_WAIT_TIMEOUT`                                             | space closed; waited too long for SQLite's transaction                                                                                                                                                                                                        |
+| `STORE_FAILED`, `STORE_TIMEOUT`, `STORE_THROTTLED`                            | remote store behind a custom adapter; a timed-out write may have applied                                                                                                                                                                                      |
 
 HTTP statuses → [moost-db.md § Errors](moost-db.md#errors). Custom adapters throw `constraintViolation(…)` → [creating-adapters.md](creating-adapters.md).

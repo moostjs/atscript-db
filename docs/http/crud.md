@@ -254,7 +254,7 @@ A field that clients may set but never read, such as a password: see [Write-Only
 
 ## Leave requests out {#serving-some-operations}
 
-A table controller has every request of this page. To remove some, override their methods with `@Inherit(false)` and without a route decorator. `buildCrud()` removes them from `/meta`:
+A table controller has every request of this page. To remove some, override their methods with [`@Inherit(false)`](https://moost.org/moost/subclassing#overriding-decorated-methods) and without a route decorator. `buildCrud()` removes them from `/meta`:
 
 ```ts
 import { AsDbController, TableController } from "@atscript/moost-db";

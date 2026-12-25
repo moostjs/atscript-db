@@ -127,6 +127,13 @@ describe("buildSelect", () => {
     expect(readLockSql({ mode: "share", wait: "block" })).toBe(" FOR SHARE");
     expect(readLockSql({ mode: "update", wait: "nowait" })).toBe(" FOR UPDATE NOWAIT");
     expect(readLockSql({ mode: "share", wait: "skipLocked" })).toBe(" FOR SHARE SKIP LOCKED");
+    // a dialect's own words (`SqlDialect.shareLock`)
+    const lock = { mode: "share", wait: "nowait" } as const;
+    expect(readLockSql(lock, "LOCK IN SHARE MODE")).toBe(" LOCK IN SHARE MODE NOWAIT");
+    const dialect = { ...mockDialect, shareLock: "LOCK IN SHARE MODE" };
+    expect(buildSelect(dialect, "users", emptyWhere, undefined, lock).sql).toMatch(
+      / LOCK IN SHARE MODE NOWAIT$/,
+    );
   });
 
   it("includes limit", () => {

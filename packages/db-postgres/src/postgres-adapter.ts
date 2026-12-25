@@ -8,6 +8,7 @@ import {
   DB_FULLTEXT_LANGUAGES,
   DbError,
   constraintViolation,
+  ruleViolation,
   createChangeRecorder,
   isColumnTypeChanged,
   vectorIndexNotFound,
@@ -373,6 +374,22 @@ function invalidVectorError(error: unknown): DbError | undefined {
 }
 
 /**
+ * The refusal of a CHECK constraint (23514, with its name) or of a trigger's
+ * `RAISE EXCEPTION` without an SQLSTATE of its own (P0001) as
+ * `RULE_VIOLATION`. For writes only.
+ */
+function mapRuleViolation(error: unknown): DbError | undefined {
+  const { code, constraint, message } = (error ?? {}) as {
+    code?: unknown;
+    constraint?: string;
+    message: string;
+  };
+  return code === "23514" || code === "P0001"
+    ? ruleViolation(message, error, constraint)
+    : undefined;
+}
+
+/**
  * Whether the server reported `error` (a 5-character SQLSTATE `code`), as
  * opposed to a client-side failure — a timeout, a lost socket (`EPIPE`) —
  * after which the server's transaction state is unknown.
@@ -625,8 +642,9 @@ export class PostgresAdapter extends BaseDbAdapter {
       // it back): the released connection must not see the caller's ROLLBACK.
       endedTx.add(conn);
       await releaseFailed(conn, error);
-      // A SERIALIZABLE / REPEATABLE READ conflict can fail the COMMIT itself
-      throw mapContention(error);
+      // A deferred constraint trigger, and a SERIALIZABLE / REPEATABLE READ
+      // conflict, can fail the COMMIT itself
+      throw mapRuleViolation(error) ?? mapContention(error);
     }
     conn.release();
   }
@@ -1000,12 +1018,12 @@ export class PostgresAdapter extends BaseDbAdapter {
 
   // ── Error mapping ─────────────────────────────────────────────────────────
 
-  /** Runs a write, rethrowing a driver error as {@link invalidVectorError} or {@link rethrowPgError} maps it. */
+  /** Runs a write, rethrowing a driver error as {@link invalidVectorError}, {@link mapRuleViolation} or {@link rethrowPgError} maps it. */
   private async _wrapConstraintError<R>(fn: () => Promise<R>): Promise<R> {
     try {
       return await fn();
     } catch (error: unknown) {
-      throw invalidVectorError(error) ?? rethrowPgError(error);
+      throw invalidVectorError(error) ?? mapRuleViolation(error) ?? rethrowPgError(error);
     }
   }
 

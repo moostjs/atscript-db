@@ -1039,6 +1039,15 @@ export class AtscriptDbReadable<
   }
 
   /**
+   * Whether the table is append-only (`@db.table.appendOnly`): its rows are
+   * inserted and read, never changed or removed, on every adapter.
+   */
+  public get appendOnly(): boolean {
+    this._ensureBuilt();
+    return this._meta.insertOnlyBy === "db.table.appendOnly";
+  }
+
+  /**
    * Physical column name of the `@db.column.version` field (after any
    * `@db.column` rename), or `undefined` when the table has no version column.
    * Adapters use it for the auto-bump, the CAS predicate, and the insert-time

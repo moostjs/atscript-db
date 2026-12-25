@@ -119,4 +119,18 @@ describe("[postgres] constraint errors", () => {
       }),
     ]);
   });
+
+  it("a CHECK or a trigger's RAISE EXCEPTION: RULE_VIOLATION with the server's text", async () => {
+    const row = { id: 2, name: "x" };
+    const check = await caught(
+      failingWith({ code: "23514", constraint: "own_rule" })(fx.CeHousehold).insertOne(row),
+    );
+    expect(check.code).toBe("RULE_VIOLATION");
+    expect(check.errors).toEqual([
+      { path: "", message: "pg error", params: { constraint: "own_rule" } },
+    ]);
+    const raised = await caught(failingWith({ code: "P0001" })(fx.CeHousehold).insertOne(row));
+    expect(raised).toMatchObject({ code: "RULE_VIOLATION", cause: { code: "P0001" } });
+    expect(raised.errors).toEqual([{ path: "", message: "pg error" }]);
+  });
 });

@@ -44,7 +44,7 @@ curl -X POST http://localhost:3000/orders \
 
 **Decide by `statusCode` and `code`, never by `message`.** A body refused by the rules of the model lists at most ten problems, and has codes only on its entries.
 
-Errors of Moost itself have only `message`, `statusCode` and `error`: a body that is no valid JSON, a path that does not exist, an `HttpError` of your own.
+[Errors of Moost](https://moost.org/webapp/errors#the-body) itself have only `message`, `statusCode` and `error`: a body that is no valid JSON, a path that does not exist, an `HttpError` of your own.
 
 The [HTTP client](./client) throws these answers as errors with the same keys.
 
@@ -55,14 +55,14 @@ The [HTTP client](./client) throws these answers as errors with the same keys.
 | 400      | the request is wrong: a value, a field, a parameter                                                          | [codes of the validator](https://atscript.dev/packages/typescript/validation-reference#error-codes), [requests](#request-error-codes), [writes](#db-validator-codes), [database](#db-error-codes) |
 | 403      | the action is not allowed; also what your own checks throw                                                   | `ACTION_FORBIDDEN`                                                                                                                                                                                |
 | 404      | no such row, form or action, see [below](#not-found)                                                         | `NOT_FOUND`                                                                                                                                                                                       |
-| 409      | the data says no: a value is taken, the row changed meanwhile, other rows refer to it, an action is disabled | `CONFLICT`, `VERSION_MISMATCH`, `CAS_MISMATCH`, `CAS_EXHAUSTED`, `ACTION_DISABLED`, `TARGET_CHANGED`                                                                                              |
+| 409      | the data says no: a value is taken, the row changed meanwhile, other rows refer to it, an action is disabled | `CONFLICT`, `RULE_VIOLATION`, `VERSION_MISMATCH`, `CAS_MISMATCH`, `CAS_EXHAUSTED`, `ACTION_DISABLED`, `TARGET_CHANGED`                                                                            |
 | 429      | the store refuses more calls. `Retry-After` when it names a time                                             | `STORE_THROTTLED`                                                                                                                                                                                 |
 | 500      | a fault of the server: set-up, stored data, your code                                                        | `SCHEMA_MISMATCH`, `ENC_…`, `ISOLATION_MISMATCH`, `ACTION_TABLE_NOT_BOUND`                                                                                                                        |
 | 501      | this database cannot do it                                                                                   | `LOCK_NOT_SUPPORTED`, `ISOLATION_NOT_SUPPORTED`, `BUCKET_TZ_UNAVAILABLE`                                                                                                                          |
 | 502, 504 | the store behind the adapter failed, or did not answer in time                                               | `STORE_FAILED`, `STORE_TIMEOUT`                                                                                                                                                                   |
 | 503      | busy, or shutting down. The same request may work a moment later                                             | `DEADLOCK`, `LOCK_TIMEOUT`, `SERIALIZATION_FAILURE`, `TX_WAIT_TIMEOUT`, `SPACE_CLOSED`                                                                                                            |
 
-The server logs each of its 5xx answers with the cause, under the name `moost-db`. What the database said is only in that log, never in the answer.
+The server logs each of its 5xx answers with the cause, and each `RULE_VIOLATION`, under the name `moost-db`. What the database said is only in that log, never in the answer.
 
 ## Not found {#not-found}
 
@@ -102,6 +102,30 @@ The database checks unique fields and foreign keys. Such an answer has the code 
 | an order for a customer who does not exist                               | 400    | `FK_VIOLATION` | `FK_MISSING`      |
 
 The `params` are what the database reports, so some may be missing. How to handle these errors in your own code is in [Handle Errors](/api/db-errors).
+
+## A trigger or `CHECK` refuses the write {#rule-violation}
+
+The answer is a `409` with the code `RULE_VIOLATION` and the text `A rule of the database refused the write`. It never contains [the text of the database](/api/db-errors#rule-violation), because that can name tables and values. The log has it.
+
+To tell the user more, let the trigger raise a fixed code, and answer it with an [interceptor](https://moost.org/moost/interceptor-hooks#give-all-errors-one-format) at the controller:
+
+```ts
+import { DbError } from "@atscript/db";
+import { AsDbController, TableController } from "@atscript/moost-db";
+import { HttpError } from "@moostjs/event-http";
+import { defineErrorInterceptor, Intercept } from "moost";
+import { Order } from "./shop.as";
+
+const shipped = defineErrorInterceptor((error, reply) => {
+  if (error instanceof DbError && error.message === "ORDER_SHIPPED") {
+    reply(new HttpError(409, "A shipped order cannot be changed"));
+  }
+});
+
+@Intercept(shipped)
+@TableController(Order, "orders")
+export class OrdersController extends AsDbController<typeof Order> {}
+```
 
 ## Answer like this from your own code
 
@@ -194,6 +218,7 @@ The text is the English template of the code. The `message` of an answer is ofte
 | `STORE_TIMEOUT` (504)          | —                           | The data store did not answer in time                                                               |
 | `STORE_THROTTLED` (429)        | —                           | The data store is busy — try again later                                                            |
 
+- `INSERT_ONLY` is a write that an [append-only table](/api/append-only) or a [time series](/adapters/mongodb-time-series#http) does not take. The message names the rule.
 - `INVALID_QUERY` is every other mistake in a request: a URL that cannot be parsed, an unknown parameter, a value of the wrong type, a write without its key.
 - `op` is the place of the field: `filter`, `sort`, `select`, `groupBy`, `having`, `aggregate`, `bucket`, and `groupedSelect` for a host-computed field in the `$select` of totals.
 - A field that is hidden from the caller answers `UNKNOWN_FIELD`, like one that does not exist.
@@ -233,6 +258,7 @@ The text is the English template of the code. The `message` of an answer is ofte
 | Code                           | Status | Text                                                                |
 | ------------------------------ | ------ | ------------------------------------------------------------------- |
 | `CONFLICT`                     | 409    | The write conflicts with the stored data                            |
+| `RULE_VIOLATION`               | 409    | A rule of the database refused the write                            |
 | `FK_VIOLATION`                 | 400    | The write breaks a reference between records                        |
 | `CASCADE_CYCLE`                | 400    | The delete cascades through too many levels                         |
 | `DEPTH_EXCEEDED`               | 400    | The nested data is too deep                                         |

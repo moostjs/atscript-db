@@ -17,11 +17,14 @@ function makeFieldEntry(annotations: Partial<AtscriptMetadata> = {}) {
   } as any;
 }
 
-function makeMockTable(currency: Partial<AtscriptMetadata> = {}) {
+function makeMockTable(
+  currency: Partial<AtscriptMetadata> = {},
+  amount: object = { "db.amount.currency.ref": "currency" },
+) {
   const flatMap = new Map<string, unknown>();
   flatMap.set("id", makeFieldEntry({ "meta.id": true }));
   flatMap.set("currency", makeFieldEntry(currency));
-  flatMap.set("amount", makeFieldEntry({ "db.amount.currency.ref": "currency" } as any));
+  flatMap.set("amount", makeFieldEntry(amount as any));
   flatMap.set("name", makeFieldEntry());
 
   const fieldDescriptors = Array.from(flatMap.entries()).map(([path, type]) => ({
@@ -218,5 +221,13 @@ describe("AsDbController — @db.unit.ref auto-widens $select via the shared pat
     const select = selectOf(table) as readonly string[];
     expect(select).toContain("weight");
     expect(select).toContain("unit");
+  });
+});
+
+describe("AsDbController — @db.amount.minor.ref auto-widens $select via the shared path", () => {
+  it("adds the currency field when $select includes the amount", async () => {
+    const table = makeMockTable({}, { "db.amount.minor.ref": { fieldName: "currency" } });
+    await new AsDbController(makeApp(), table).query("?$select=amount");
+    expect(selectOf(table)).toEqual(expect.arrayContaining(["amount", "currency"]));
   });
 });

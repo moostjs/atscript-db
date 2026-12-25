@@ -16,6 +16,9 @@ const dbErrorCodeToStatus: Record<string, number> = {
   CAS_MISMATCH: 409,
   // The row kept changing until the retries of the write were used up.
   CAS_EXHAUSTED: 409,
+  // A trigger or CHECK constraint of the database refused the write: the data
+  // says no, as with a unique key.
+  RULE_VIOLATION: 409,
   // SQLite transaction-gate waiter timed out (`transactionWaitTimeoutMs`) —
   // the store is busy, not the request malformed.
   TX_WAIT_TIMEOUT: 503,
@@ -43,10 +46,12 @@ const dbErrorCodeToStatus: Record<string, number> = {
 };
 
 /**
- * Faults of the server's data or settings: a 500 with a neutral text. What is wrong, and in
- * which table, field or key, is for the log.
+ * Codes answered with a neutral text: what is wrong, and in which table, field or key, is for
+ * the log. Faults of the server's data or settings (500), and the refusal of a rule in the
+ * database, whose text is the database's.
  */
-const SERVER_FAULT_MESSAGES: Record<string, string> = {
+const NEUTRAL_MESSAGES: Record<string, string> = {
+  RULE_VIOLATION: DB_ERROR_MESSAGES.RULE_VIOLATION,
   SCHEMA_MISMATCH: MOOST_DB_MESSAGES.SCHEMA_MISMATCH,
   ENC_CONFIG_MISSING: DB_ERROR_MESSAGES.ENC_CONFIG_MISSING,
   ENC_KEY_INVALID: DB_ERROR_MESSAGES.ENC_KEY_INVALID,
@@ -96,10 +101,10 @@ export function dbErrorToHttp(error: DbError): HttpError {
   if (error.code === "INVALID_QUERY" && first?.code === "ISOLATION_MISMATCH") {
     return errorEnvelope(500, error.message, errors, first.code, first.params);
   }
-  const fault = SERVER_FAULT_MESSAGES[error.code];
-  if (fault !== undefined) {
-    const entry = { path: "", message: fault, code: error.code };
-    return errorEnvelope(500, fault, [entry], error.code);
+  const neutral = NEUTRAL_MESSAGES[error.code];
+  if (neutral !== undefined) {
+    const entry = { path: "", message: neutral, code: error.code };
+    return errorEnvelope(dbErrorCodeToStatus[error.code] ?? 500, neutral, [entry], error.code);
   }
   // The message of an `INSERT_ONLY` error also names the call to make instead,
   // which HTTP does not offer; its entry does not.
@@ -118,7 +123,7 @@ function transformValidationError(error: unknown, reply: (response: unknown) => 
     const ctx = tryGetCurrent();
     if (ctx) {
       // An `HttpError` reply is not logged by the HTTP layer — without this
-      // line a 5xx would leave no trace.
+      // line a 5xx would leave no trace, nor would the text a neutral answer hides.
       logServerFault(ctx, error, status);
       if (status === 429) setRetryAfter(ctx, error.errors[0]?.params?.retryAfter);
     }

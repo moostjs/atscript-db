@@ -20,13 +20,24 @@ export type DbErrorCode =
    */
   | "FIELD_NOT_WRITABLE"
   /**
-   * A write a `@db.mongo.timeseries` table does not take, on any database:
-   * its rows are inserted and deleted by filter. Refused: update, replace,
-   * patch, touch, delete by id, an insert that ignores conflicts or reads the
-   * row back, a nested write into or out of the table, and every write inside
-   * a transaction (the message names the reason). moost-db: 400.
+   * A write an insert-only table does not take, on any database (the message
+   * names the annotation and the reason). moost-db: 400.
+   * - `@db.table.appendOnly`: every update, replace, patch, touch and delete,
+   *   and a nested write that would change or remove its rows.
+   * - `@db.mongo.timeseries`: its rows are inserted and deleted by filter.
+   *   Refused: update, replace, patch, touch, delete by id, an insert that
+   *   ignores conflicts or reads the row back, a nested write into or out of
+   *   the table, and every write inside a transaction.
    */
   | "INSERT_ONLY"
+  /**
+   * A rule in the database refused the write: a trigger that raised an error
+   * without a code of its own, a CHECK constraint, MongoDB's document
+   * validation. `message` is the database's text, `cause` its error; the entry
+   * has the name of the constraint in `params.constraint` when the database
+   * gives one. moost-db: 409 with a neutral text, the message in the log only.
+   */
+  | "RULE_VIOLATION"
   /**
    * Something else than the table is stored under its name: for a
    * `@db.mongo.timeseries` table an ordinary collection, or a time series over
@@ -308,6 +319,17 @@ export function constraintViolation(
   const error = new DbError(code, [{ path: hint.columns?.[0] ?? "", message: raw, details: raw }]);
   error.hint = hint;
   return error;
+}
+
+/**
+ * The error an adapter throws when a trigger, a CHECK constraint or a document
+ * validator of the database refused a write: `RULE_VIOLATION` with the
+ * engine's text as `message`, the driver's error as `cause` and, when the
+ * engine names it, the violated `constraint` in the entry's `params`.
+ */
+export function ruleViolation(message: string, cause: unknown, constraint?: string): DbError {
+  const params = constraint === undefined ? {} : { params: { constraint } };
+  return new DbError("RULE_VIOLATION", [{ path: "", message, ...params }], undefined, { cause });
 }
 
 /** @internal An `INVALID_QUERY` error with a single `{ path, message }` entry. */

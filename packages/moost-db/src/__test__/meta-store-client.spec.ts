@@ -49,7 +49,7 @@ async function boot() {
   app.adapter(http);
   app.registerControllers(["tenant/:tenantId/accounts", TenantAccounts]);
   await app.init();
-  await http.listen(0);
+  await http.listen(0, "127.0.0.1"); // a port taken there by another program is given out for "all addresses"
   const server = http.getHttpApp().getServer() as { address(): { port: number } };
   stop = async () => {
     await http.getHttpApp().close();

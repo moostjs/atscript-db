@@ -87,7 +87,7 @@ Now the update above throws a `DbError` before anything is written, and [`valida
 - They are not possible on fields that already have a rule of their own: the primary key, the version, `number.timestamp.created`, `@db.onUpdate.inc`, derived columns and relations. `@db.writable.create` cannot be on a `number.timestamp.updated` field.
 - **Make an update-only field optional, or give it a default.** An insert never sets it, and a SQL database refuses an empty required column. The compiler warns you.
 
-The compiler reports all of these. The annotations are kept by `extends` and by a copy with `annotate … as`. Remove one there with `@annotate.reset`:
+The compiler reports all of these. The annotations are kept by `extends` and by a copy with `annotate … as`. Remove one there with [`@annotate.reset`](https://atscript.dev/packages/typescript/remove-annotations):
 
 ```atscript
 export annotate Order as OrderImport {
@@ -119,7 +119,7 @@ writableIn(channel.metadata, "insert"); // true
 writableIn(channel.metadata, "update"); // false: show it, but do not let the user change it
 ```
 
-`@meta.readonly` is only a hint for the display. It does not change what a write accepts.
+Forms of [Atscript UI](https://ui.atscript.dev/forms/optional-fields#read-only) do this by themselves. `@meta.readonly` is only a hint for the display. It does not change what a write accepts.
 
 ## Next steps
 

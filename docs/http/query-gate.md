@@ -48,7 +48,7 @@ The code of both errors is `FIELD_NOT_PERMITTED`. The two annotations are indepe
 
 ## What a user interface sees {#meta}
 
-[`/meta`](./meta) says for each field what is possible, so that a table offers no filter that would be refused:
+[`/meta`](./meta) says for each field what is possible, so that [a table](https://ui.atscript.dev/tables/filtering#filterable-columns) offers no filter that would be refused:
 
 ```json
 {

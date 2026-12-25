@@ -11,6 +11,8 @@ import { createMockDriver, prepareFixtures } from "./test-utils";
 
 const SF: [number, number] = [-122.42, 37.77];
 const LA: [number, number] = [-118.24, 34.05];
+/** Each server skips the comment of the other. */
+const POINT_SQL = "POINT /*!80003 SRID 4326 */ /*M! REF_SYSTEM_ID=4326 */";
 
 let GeoPlace: any;
 let GeoPlaceOpt: any;
@@ -50,11 +52,11 @@ describe("[mysql] geo support", () => {
 
   // ── Schema ────────────────────────────────────────────────────────────────
 
-  it("maps db.geoPoint to POINT SRID 4326 in CREATE TABLE", async () => {
+  it("maps db.geoPoint to POINT SRID 4326 in CREATE TABLE (REF_SYSTEM_ID on MariaDB)", async () => {
     const { driver, table } = makeTable(GeoPlace);
     await table.ensureTable();
     const create = driver.calls.find((c) => c.sql.includes("CREATE TABLE"));
-    expect(create!.sql).toContain("`geo` POINT SRID 4326 NOT NULL");
+    expect(create!.sql).toContain(`\`geo\` ${POINT_SQL} NOT NULL`);
   });
 
   it("folds SRS_ID into introspected column types", async () => {
@@ -104,19 +106,20 @@ describe("[mysql] geo support", () => {
       typeChanged: [{ field: geoField, oldType: "JSON" }],
     } as any);
     const sqls = driver.calls.map((c) => c.sql);
-    expect(sqls.some((s) => s.includes("ADD COLUMN `geo__geo_mig` POINT SRID 4326 NULL"))).toBe(
+    expect(sqls.some((s) => s.includes(`ADD COLUMN \`geo__geo_mig\` ${POINT_SQL} NULL`))).toBe(
       true,
     );
     expect(
       sqls.some(
         (s) =>
-          s.includes("SET `geo__geo_mig` = ST_SRID(POINT(CAST(`geo`->>'$[0]' AS DOUBLE)") &&
-          s.includes("WHERE `geo` IS NOT NULL"),
+          s.includes(
+            "SET `geo__geo_mig` = CONCAT(X'E6100000', ST_AsWKB(POINT(CAST(JSON_UNQUOTE(JSON_EXTRACT(`geo`, '$[0]')) AS DOUBLE)",
+          ) && s.includes("WHERE `geo` IS NOT NULL"),
       ),
     ).toBe(true);
     expect(sqls.some((s) => s.includes("DROP COLUMN `geo`"))).toBe(true);
     expect(sqls.some((s) => s.includes("RENAME COLUMN `geo__geo_mig` TO `geo`"))).toBe(true);
-    expect(sqls.some((s) => s.includes("MODIFY COLUMN `geo` POINT SRID 4326 NOT NULL"))).toBe(true);
+    expect(sqls.some((s) => s.includes(`MODIFY COLUMN \`geo\` ${POINT_SQL} NOT NULL`))).toBe(true);
     // Every step runs on the strict-mode connection, never a second pool one (since 0.1.140)
     const steps = driver.calls.filter((c) => c.method === "exec");
     expect(steps.map((c) => c.via)).toEqual(steps.map(() => "conn"));
@@ -152,7 +155,9 @@ describe("[mysql] geo support", () => {
       controls: { $maxDistance: 600_000, $limit: 5 },
     })) as any[];
     const search = driver.calls.find((c) => c.sql.includes("ST_Distance_Sphere"));
-    expect(search!.sql).toContain("ST_Distance_Sphere(`geo`, ST_SRID(POINT(?, ?), 4326))");
+    expect(search!.sql).toContain(
+      "ST_Distance_Sphere(`geo`, /*!80003 ST_SRID( */ POINT(?, ?) /*!80003 , 4326) */)",
+    );
     expect(search!.sql).toContain("`__atscript_distance` IS NOT NULL");
     expect(search!.sql).toContain("`__atscript_distance` <= ?");
     expect(search!.sql).toContain("ORDER BY `__atscript_distance` ASC, `id` ASC LIMIT ?");
@@ -181,7 +186,9 @@ describe("[mysql] geo support", () => {
       controls: {},
     });
     const select = driver.calls.find((c) => c.sql.startsWith("SELECT"));
-    expect(select!.sql).toContain("ST_Distance_Sphere(`geo`, ST_SRID(POINT(?, ?), 4326)) <= ?");
+    expect(select!.sql).toContain(
+      "ST_Distance_Sphere(`geo`, /*!80003 ST_SRID( */ POINT(?, ?) /*!80003 , 4326) */) <= ?",
+    );
     expect(select!.params).toEqual([SF[0], SF[1], 1000]);
   });
 });

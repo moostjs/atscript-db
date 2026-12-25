@@ -4,7 +4,7 @@ description: "Use MySQL with Atscript DB: connection, TLS, strict mode, why text
 
 # MySQL
 
-Atscript DB runs on MySQL 8 and on MariaDB, with the driver `mysql2` 3.25 or newer ([Installation](/guide/setup)). With MySQL 8.0.28 or newer all features on these pages work.
+Atscript DB runs on MySQL 8 and on MariaDB 11.4 or newer, with the driver `mysql2` 3.25 or newer ([Installation](/guide/setup)). With MySQL 8.0.28 or newer all features on these pages work. The few differences on MariaDB are [listed below](#mariadb).
 
 Three things are different from other databases. Read about them before you create your tables:
 
@@ -103,7 +103,7 @@ export interface Customer {
 }
 ```
 
-It compares exactly, with the spaces at the end, and sorts as in a dictionary. MariaDB does not have this collation, take `utf8mb4_bin` there. For a single field, use [`@db.column.collate 'binary'`](/api/collation). These two sort capital letters first, and still ignore spaces at the end.
+It compares exactly, with the spaces at the end, and sorts as in a dictionary. If a MariaDB server does not know this collation, take `utf8mb4_bin`. For a single field, use [`@db.column.collate 'binary'`](/api/collation). These two sort capital letters first, and still ignore spaces at the end.
 
 ::: warning Set it before the table exists
 On a table that exists already, the annotation changes only fields that you add later. See [Change the collation](./mysql-schema#collation).
@@ -152,6 +152,16 @@ You can use any name that your server knows. A name it does not know fails the s
 | nested object                                                                               | [a column per field](/api/storage), such as `address__city`                      |
 | lists, `@db.json`, `@db.search.vector`                                                      | `JSON`                                                                           |
 | [`db.geoPoint`](/search/geo-search)                                                         | `POINT SRID 4326`                                                                |
+
+## MariaDB {#mariadb}
+
+You need no setting: the same models and the same code work on both. These things are different on MariaDB:
+
+- **Transactions**: with the server setting `innodb_snapshot_isolation` on, which is the default of newer versions, a transaction that changes or locks a row which another one has changed in the meantime ends with `SERIALIZATION_FAILURE`. [Try it again](/api/transactions#retrying). Or run it with [`isolation: "read committed"`](/api/isolation): then it waits for the other one and goes on, as on MySQL.
+- **`ONLY_FULL_GROUP_BY`** is off on MariaDB. Leave it off: with it, MariaDB refuses some [groups](/api/aggregation) that are sorted by a computed key.
+- **Storage engines** such as `ARCHIVE` can be a plugin that the server must load first. Without it the sync fails: `Unknown storage engine 'ARCHIVE'`.
+- **Other tools show the tables in other words.** A `JSON` column is `LONGTEXT` with a check, an `INT` is `int(11)`, and a foreign key without a rule is `RESTRICT` or `NO ACTION`, which are the same there. Sync knows this.
+- **The text of an error** comes from the server, so it can differ. The [code](/api/db-errors) is the same.
 
 ## Limits {#limitations}
 

@@ -45,7 +45,7 @@ const near = await stores.geoSearch([13.4, 52.5], {
 // ]
 ```
 
-The nearest row comes first. `$distance` is in **meters**, in a straight line. It is always there, whatever you select.
+The nearest row comes first. `$distance` is in **meters**, in a straight line. It is always there, whatever you select. Databases use slightly different sizes of the earth, so the last digits differ, also between MySQL and MariaDB.
 
 | Control                        | Meaning                                                                                                            |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------ |

@@ -298,12 +298,15 @@ export function definitionChangeUnsupported(name: string, diff: TColumnDiff): st
 /**
  * Why the adapter cannot bring the foreign keys of an existing table to
  * the model, if so: it has none of the primitives, or none to drop the old
- * one. An adapter without native foreign keys has nothing to bring.
+ * one. An adapter whose database holds no foreign keys
+ * (`enforcesForeignKeyExistence()` false) has nothing to bring.
  */
 export function foreignKeysUnsupported(facts: TTableFacts): string | undefined {
   const { fkDiff, name } = facts;
   const adapter = facts.readable.dbAdapter;
-  if (!fkDiff || !adapter.supportsNativeForeignKeys() || fkChangeRecreates(facts)) return undefined;
+  if (!fkDiff || !adapter.enforcesForeignKeyExistence() || fkChangeRecreates(facts)) {
+    return undefined;
+  }
   const cannot = !adapter.syncForeignKeys
     ? "add foreign keys to an existing table"
     : fkDiff.changed.length > 0 && !adapter.dropForeignKeys

@@ -159,6 +159,11 @@ describe("@db.mongo.timeseries — errors", () => {
       { head: "@db.mongo.capped 1000" },
       "cannot coexist with @db.mongo.capped",
     ],
+    [
+      "an append-only table",
+      { head: "@db.table.appendOnly" },
+      "@db.table.appendOnly cannot coexist with @db.mongo.timeseries",
+    ],
     ["@db.mongo.collection", { head: "@db.mongo.collection" }, "with @db.mongo.collection"],
     ["a dynamic search index", { head: "@db.mongo.search.dynamic" }, "@db.mongo.search.dynamic"],
     [

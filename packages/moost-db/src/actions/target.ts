@@ -21,7 +21,7 @@ import {
 } from "./query-target";
 import { asFetchTable, dbActionRowsSlot, seedActionFields } from "./row-cache";
 import { applyActionScope, dbActionOverlaySlot } from "./row-scope";
-import { logServerFault } from "../server-fault";
+import { isLogged, logServerFault } from "../server-fault";
 import { errorEntry, type TErrorFailure, type TFailedRow } from "./action-target-error";
 import { actionHandlerStarted } from "./handler-start";
 import { findRowsByIds, identityKey, type TRequestedId } from "./rows-by-id";
@@ -122,7 +122,7 @@ class TargetBase {
   /** Identities of every id handed to the handler so far. */
   protected readonly handedKeys = new Set<string>();
   private readonly failedKeys = new Set<string>();
-  /** The 5xx answers (status, code, message) this run logged — see {@link failureOf}. */
+  /** The logged failures (status, code, message) of this run — see {@link failureOf}. */
   private readonly loggedFaults = new Set<string>();
 
   constructor(
@@ -150,7 +150,7 @@ class TargetBase {
   }
 
   /**
-   * {@link errorEntry} of `error`, logged ({@link logServerFault}, 5xx only)
+   * {@link errorEntry} of `error`, logged ({@link logServerFault})
    * once per distinct error of this run: rows failed by the same store
    * outage — one error object or a fresh one per row — then perhaps the
    * run's abort, log one line. The request answers a summary, so nothing
@@ -158,7 +158,7 @@ class TargetBase {
    */
   protected failureOf(error: unknown): TErrorFailure {
     const failure = errorEntry(error);
-    if (failure.status >= 500) {
+    if (isLogged(error, failure.status)) {
       // (the answer can be neutral where the errors differ)
       const text = error instanceof Error ? error.message : failure.reason;
       const key = JSON.stringify([failure.status, failure.code ?? null, text]);

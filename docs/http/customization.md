@@ -83,7 +83,7 @@ To give users a button like "Ship" or "Cancel", write an [action](./actions) ins
 
 ## Add your own routes
 
-Add a method with a route decorator of Moost. This one answers `GET /orders/stats`:
+Add a method with a [route decorator of Moost](https://moost.org/webapp/routing#http-method-decorators). This one answers `GET /orders/stats`:
 
 ```ts
 import { AsDbController, TableController } from "@atscript/moost-db";

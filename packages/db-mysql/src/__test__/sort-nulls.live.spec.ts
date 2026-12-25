@@ -5,7 +5,12 @@ import { syncSchema } from "@atscript/db/sync";
 import { MysqlAdapter } from "../mysql-adapter";
 import { Mysql2Driver } from "../mysql2-driver";
 import { prepareFixtures } from "./test-utils";
-import { mysqlReachable, recreateMysqlDatabase, dropMysqlDatabase } from "./live-server";
+import {
+  mysqlReachable,
+  mysqlIsMariaDb,
+  recreateMysqlDatabase,
+  dropMysqlDatabase,
+} from "./live-server";
 
 // Live DDL against a real server is slow under the parallel workspace run.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
@@ -23,6 +28,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 const DB = "r15_nulls_mysql";
 
 const reachable = await mysqlReachable();
+const mariaDb = reachable && (await mysqlIsMariaDb());
 
 let fx: Record<string, any>;
 let driver: Mysql2Driver;
@@ -49,7 +55,7 @@ describe.skipIf(!reachable)("[mysql live] NULL placement in sort", () => {
 
   defineCases({ nullsLargest: false });
 
-  it("sessions run with ONLY_FULL_GROUP_BY", async () => {
+  it.skipIf(mariaDb)("sessions run with ONLY_FULL_GROUP_BY", async () => {
     const [row] = await driver.all<{ m: string }>("SELECT @@SESSION.sql_mode AS m");
     expect(row!.m).toContain("ONLY_FULL_GROUP_BY");
   });
@@ -86,9 +92,11 @@ describe.skipIf(!reachable)("[mysql live] NULL placement in sort", () => {
 /**
  * Adds `ONLY_FULL_GROUP_BY` (MySQL's default, absent from some managed
  * servers' parameter groups) to every session, so grouped ORDER BY keys are
- * checked as strictly as on a stock server.
+ * checked as strictly as on a stock server. Not on MariaDB: its servers run
+ * without, and there the mode refuses a grouped key inside `(… IS NULL)`.
  */
 async function onlyFullGroupBy(d: Mysql2Driver): Promise<void> {
+  if (mariaDb) return;
   type TRawConn = { query(sql: string, cb: () => void): unknown };
   const pool = (await (d as any).getPool()) as {
     on(event: "connection", listener: (conn: TRawConn) => void): void;

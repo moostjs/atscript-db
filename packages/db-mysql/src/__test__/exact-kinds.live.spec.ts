@@ -7,7 +7,13 @@ import { MysqlAdapter } from "../mysql-adapter";
 import { Mysql2Driver } from "../mysql2-driver";
 import { MysqlExactNumber } from "../sql-builder";
 import { prepareFixtures } from "./test-utils";
-import { mysqlReachable, recreateMysqlDatabase, dropMysqlDatabase } from "./live-server";
+import {
+  mysqlColumnType,
+  mysqlReachable,
+  mysqlIsMariaDb,
+  recreateMysqlDatabase,
+  dropMysqlDatabase,
+} from "./live-server";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 
@@ -19,6 +25,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 const DB = "exactkinds_live";
 const RETYPE_DB = "exactkinds_retype_live";
 const reachable = await mysqlReachable();
+const mariaDb = reachable && (await mysqlIsMariaDb());
 
 let fx: Record<string, any>;
 let driver: Mysql2Driver;
@@ -115,7 +122,7 @@ describe.skipIf(!reachable)("[mysql live] long / exact decimal", () => {
         `SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type FROM INFORMATION_SCHEMA.COLUMNS
           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'xk_retype' ORDER BY ORDINAL_POSITION`,
       );
-      expect(columns.map((c) => [c.name, c.type.toLowerCase()])).toEqual([
+      expect(columns.map((c) => [c.name, mysqlColumnType(c.type.toLowerCase(), mariaDb)])).toEqual([
         ["id", "double"],
         ["v", "bigint"],
         ["d", "decimal(30,4)"],

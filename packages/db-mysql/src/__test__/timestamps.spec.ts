@@ -60,6 +60,14 @@ describe("[mysql] TIMESTAMP / DATETIME precision", () => {
     );
   });
 
+  // MariaDB compares with a text that is no date without an error: wrong rows
+  it.each([Date.UTC(10000, 0, 1), 2 ** 53])("refuses a time after the year 9999: %s", (ms) => {
+    expect(() => epochMsToUtcDatetime(ms)).toThrow(
+      /^Invalid date or time: \d+ is after the year 9999$/,
+    );
+    expect(epochMsToUtcDatetime(Date.UTC(9999, 11, 31))).toBe("9999-12-31 00:00:00");
+  });
+
   it.each(ZONES)("reads fractional seconds back under TZ=%s", (tz) => {
     process.env.TZ = tz;
     expect(utcDatetimeToEpochMs("2024-07-15 23:59:59")).toBe(Date.UTC(2024, 6, 15, 23, 59, 59));

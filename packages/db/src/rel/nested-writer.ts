@@ -13,7 +13,7 @@ import type {
 } from "../types";
 import type { TableMetadata } from "../table/table-metadata";
 import { insertedIdPart, keyString, pkTupleKey, sameKey } from "../shared/keys";
-import { insertOnlyError } from "../shared/time-series";
+import { assertInsertOnly, type TInsertOnlyWrite } from "../shared/insert-only";
 import { isExistingTarget, VIA_ENTRY_OPS, viaEntryWrite } from "../shared/via-entry";
 import { resolveRelationTargetTable, tableNameOf } from "./relation-helpers";
 import { wrapNestedError } from "../table/error-utils";
@@ -1012,7 +1012,7 @@ export async function planNestedFromVia(
     }
     if (relation.direction === "from") {
       const from = resolveFromRelation(host, relation);
-      if (from) assertNotInsertOnly(host, navField, relation, from.targetTable, originals, mode);
+      if (from) assertNestable(host, navField, relation, from.targetTable, originals, mode);
       childUpdateOnly ||= !!from && from.targetTable.getMetadata().updateOnly.size > 0;
       if (!from?.remoteFK || from.remoteFK.fields.length !== 1) {
         continue;
@@ -1032,7 +1032,7 @@ export async function planNestedFromVia(
     }
     const via = resolveViaRelation(host, relation, navField);
     if (!via) continue;
-    assertNotInsertOnly(host, navField, relation, via.targetTable, originals, mode);
+    assertNestable(host, navField, relation, via.targetTable, originals, mode);
     // VIA — only the patch operators are restricted to linked targets.
     if (mode === "patch") {
       await checkViaLinks(via, originals, parentPKField, navField);
@@ -1090,12 +1090,12 @@ function assertInsertLinkable(set: TNestedLevelSet): void {
 }
 
 /**
- * A nested write runs in one transaction, which an insert-only table
+ * A nested write runs in one transaction, which a time series
  * (`@db.mongo.timeseries`) takes no part in — as the related table or as a
  * VIA relation's junction: `INSERT_ONLY` at the navigation, before any write.
  * An empty list asks an insert for nothing; a replace would delete rows.
  */
-function assertNotInsertOnly(
+function assertNestable(
   host: TNestedWriterHost,
   navField: string,
   relation: TDbRelation,
@@ -1106,10 +1106,38 @@ function assertNotInsertOnly(
   if (mode === "insert" && !hasNavData(originals, navField)) return;
   const junction = relation.viaType && host._writeTableResolver?.(relation.viaType());
   for (const written of [table, junction]) {
-    if (written?.getMetadata().timeSeries) {
-      throw insertOnlyError(writableTableName(written), "nested", navField);
-    }
+    if (written) assertInsertOnlyAt(written, "nested", navField);
   }
+}
+
+/** The rule of an insert-only `table` ({@link assertInsertOnly}) in a nested write through `navField`. */
+function assertInsertOnlyAt(
+  table: TWritableTable,
+  write: TInsertOnlyWrite,
+  navField: string,
+): void {
+  assertInsertOnly(writableTableName(table), table.getMetadata().insertOnlyBy, write, navField);
+}
+
+/**
+ * An append-only table takes the rows a nested write inserts, no other write:
+ * `INSERT_ONLY` at the navigation, before any write, when `set` changes rows
+ * of its table, or `removes` rows — the children of a FROM relation, the
+ * junction rows of a VIA one. A replaced list counts as removing, whatever is
+ * stored.
+ */
+function assertOnlyInserts(
+  host: TNestedWriterHost,
+  relation: TDbRelation,
+  set: TNestedLevelSet,
+  removes: boolean,
+): void {
+  const { navField, direction, table } = set;
+  if (set.replace.length > 0 || set.patch.length > 0 || (removes && direction === "from")) {
+    assertInsertOnlyAt(table, "nestedChange", navField);
+  }
+  const junction = removes && relation.viaType && host._writeTableResolver?.(relation.viaType());
+  if (junction) assertInsertOnlyAt(junction, "nestedChange", navField);
 }
 
 /** The object entries of an operator list. */
@@ -1146,7 +1174,7 @@ function nestedLevelSets(
           ? from?.targetTable
           : requireViaRelation(host, relation, navField, originals)?.targetTable;
     if (!table) continue;
-    assertNotInsertOnly(host, navField, relation, table, originals, mode);
+    assertNestable(host, navField, relation, table, originals, mode);
     const set: TNestedLevelSet = {
       navField,
       direction,
@@ -1159,6 +1187,7 @@ function nestedLevelSets(
     sets.push(set);
     if (direction === "to") {
       set[mode].push(...nestedToObjects(originals, navField).parents);
+      assertOnlyInserts(host, relation, set, false);
       continue;
     }
     const pk = table.primaryKeys;
@@ -1167,6 +1196,7 @@ function nestedLevelSets(
     const ownedKeys = owned?.get(navField);
     const stored = (rec: Record<string, unknown>) =>
       owned === undefined || (ownedKeys?.has(pkTupleKey(rec, pk)) ?? false);
+    let removes = false;
     for (const original of originals) {
       const value = original[navField];
       if (value === undefined || value === null) continue;
@@ -1174,6 +1204,7 @@ function nestedLevelSets(
         mode === "insert" && Array.isArray(value)
           ? { insert: value as unknown[] }
           : extractNavPatchOps(value);
+      removes ||= ops.replace !== undefined || (ops.remove?.length ?? 0) > 0;
       if (direction === "via") {
         for (const op of VIA_ENTRY_OPS) {
           for (const rec of records(ops[op])) {
@@ -1192,6 +1223,7 @@ function nestedLevelSets(
         (isKeyed(rec, pk) && stored(rec) ? set.patch : set.insert).push(rec);
       }
     }
+    assertOnlyInserts(host, relation, set, removes);
   }
   return sets;
 }
