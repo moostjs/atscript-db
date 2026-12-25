@@ -1072,6 +1072,26 @@ export abstract class BaseDbAdapter {
     return false;
   }
 
+  /**
+   * Whether the database checks foreign keys itself — refuses a key naming no
+   * row and the delete of a referenced row — when {@link supportsNativeForeignKeys}
+   * is `false` because it leaves the `onDelete` actions to the generic layer
+   * (e.g. SQL Server, which refuses many cascades). Default: the answer of
+   * {@link supportsNativeForeignKeys}.
+   *
+   * When `true` without native foreign keys, the generic layer reads no
+   * referenced row before a write (a missing one fails the write:
+   * `FK_VIOLATION`), leaves `restrict` / `noAction` on delete to the database
+   * (`CONFLICT`, `FK_RESTRICT`), and runs `cascade`, `setNull` and
+   * `setDefault` before the delete, in its transaction, after counting the
+   * `restrict` children (a delete they refuse changes nothing). The adapter
+   * maps the database's foreign-key errors to `FK_VIOLATION`, as with native
+   * keys.
+   */
+  enforcesForeignKeyExistence(): boolean {
+    return this.supportsNativeForeignKeys();
+  }
+
   // ── Per-field capability (overridable) ────────────────────────────────────
 
   /**

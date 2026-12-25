@@ -97,6 +97,46 @@ describe("FK Validation", () => {
     );
   });
 
+  it("refuses a field operation on a foreign key: its result cannot be checked before the write", async () => {
+    const space = createSpace();
+    space.getTable(AuthorType);
+    const posts = space.getTable(PostType);
+    seedData();
+
+    for (const write of [
+      () => posts.updateOne({ id: 10, authorId: { $mul: 3 } } as any),
+      () => posts.bulkUpdate([{ id: 10, authorId: { $inc: 1 } }] as any),
+      () => posts.updateMany({ status: "draft" }, { authorId: { $dec: 1 } } as any),
+    ]) {
+      const error = (await write().catch((e: unknown) => e)) as DbError;
+      expect(error).toBeInstanceOf(DbError);
+      expect(error.code).toBe("NOT_SUPPORTED");
+      expect(error.errors).toEqual([
+        {
+          path: "authorId",
+          message: expect.stringContaining('not supported on foreign key "authorId"'),
+        },
+      ]);
+    }
+    // nothing was written
+    expect(sharedStore.get("posts")!.map((p) => p.authorId)).toEqual([1, 1]);
+  });
+
+  it("a field operation on a foreign key passes to an adapter that checks references itself", async () => {
+    const space = new DbSpace(() => {
+      const adapter = new MockAdapter();
+      adapter.store = sharedStore;
+      adapter.supportsNativeForeignKeys = () => true;
+      return adapter;
+    });
+    space.getTable(AuthorType);
+    const posts = space.getTable(PostType);
+    seedData();
+    await expect(posts.updateOne({ id: 10, authorId: { $inc: 1 } } as any)).resolves.toMatchObject({
+      matchedCount: 1,
+    });
+  });
+
   it("should allow bulkUpdate that does not touch FK fields", async () => {
     const space = createSpace();
     space.getTable(AuthorType);

@@ -1,36 +1,39 @@
-/** Column metadata node-mssql attaches to a result set (`recordset.columns`). */
+/** One column of a result set, as node-mssql describes it in array row mode. */
 interface TColumnMeta {
+  name: string;
   type?: { declaration?: string };
 }
 
-/** A node-mssql result set: its rows, plus the column metadata. */
-export type TMssqlRecordset = Record<string, unknown>[] & {
-  columns?: Record<string, TColumnMeta>;
-};
+/**
+ * A node-mssql result set read in array row mode: each row the values in
+ * column order, `columns` (not enumerable) the columns in that order.
+ */
+export type TMssqlRecordset = unknown[][] & { columns?: readonly TColumnMeta[] };
 
 /**
- * The rows of `recordset` as the adapter reads them: a BIGINT value
- * (tedious reads it as text: BIGINT columns, `COUNT_BIG`, BIGINT identities
- * from `OUTPUT`) becomes a number while it is a safe integer, and stays text
- * beyond, so a `long` stays exact. Every other value is as node-mssql reads
- * it: BIT a boolean, NVARCHAR / NCHAR text, FLOAT a number, GEOGRAPHY a
- * parsed point. The rows are converted in place.
+ * The rows of `recordset` as the adapter reads them, one object per row:
+ *
+ * - a name the result repeats (`SELECT "id", "id"`, `$groupBy=id,id`) has
+ *   one value, the last one's, as on pg and mysql2 (node-mssql's own row
+ *   objects would gather them into an array);
+ * - a BIGINT value (tedious reads it as text: BIGINT columns, `COUNT_BIG`,
+ *   BIGINT identities from `OUTPUT`) becomes a number while it is a safe
+ *   integer, and stays text beyond, so a `long` stays exact;
+ * - every other value is as node-mssql reads it: BIT a boolean, NVARCHAR /
+ *   NCHAR text, FLOAT a number, GEOGRAPHY a parsed point.
  */
-export function normalizeRows(recordset: TMssqlRecordset): Record<string, unknown>[] {
-  const columns = recordset.columns;
-  if (!columns) return recordset;
-  const bigints: string[] = [];
-  for (const name in columns) {
-    if (columns[name]?.type?.declaration === "bigint") bigints.push(name);
-  }
-  if (bigints.length === 0) return recordset;
-  for (const row of recordset) {
-    for (const name of bigints) {
-      const value = row[name];
-      if (typeof value === "string") row[name] = bigintValue(value);
+export function rowObjects(recordset: TMssqlRecordset): Record<string, unknown>[] {
+  const columns = recordset.columns ?? [];
+  const names = columns.map((column) => column.name);
+  const bigint = columns.map((column) => column.type?.declaration === "bigint");
+  return recordset.map((values) => {
+    const row: Record<string, unknown> = {};
+    for (let i = 0; i < names.length; i++) {
+      const value = values[i];
+      row[names[i]!] = bigint[i] && typeof value === "string" ? bigintValue(value) : value;
     }
-  }
-  return recordset;
+    return row;
+  });
 }
 
 /** BIGINT text as a number while it is a safe integer, else as is. */

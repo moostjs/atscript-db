@@ -428,8 +428,10 @@ export class DbSpace implements AsyncDisposable {
   }
 
   /**
-   * Finds all child tables with FKs pointing to the given parent table name.
-   * Accesses `table.foreignKeys` which triggers `_flatten()` if needed.
+   * Finds all child tables with FKs pointing to the given parent table name —
+   * every key, with or without an `onDelete` action (the integrity strategy
+   * picks the ones it acts on). Accesses `table.foreignKeys` which triggers
+   * `_flatten()` if needed.
    */
   private _getCascadeTargets(tableName: string): TCascadeTarget[] {
     let targets = this._cascadeTargets.get(tableName);
@@ -444,7 +446,7 @@ export class DbSpace implements AsyncDisposable {
     const targets: TCascadeTarget[] = [];
     for (const table of this._allTables) {
       for (const fk of table.foreignKeys.values()) {
-        if (fk.targetTable === tableName && fk.onDelete) {
+        if (fk.targetTable === tableName) {
           targets.push({
             fk,
             childTable: table.tableName,

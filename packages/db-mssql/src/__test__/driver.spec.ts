@@ -13,9 +13,27 @@ interface TSent {
   sql: string;
   /** `[name, type, value]`, the type as `nvarchar(4000)`, `int`, … */
   inputs: Array<[string, string, unknown]>;
+  /** Whether the request read its rows as value arrays. */
+  arrayRowMode: boolean;
 }
 
-type TResult = { recordset?: Record<string, unknown>[]; rowsAffected?: number[] };
+type TResult = { recordset?: Record<string, unknown>[] | unknown[][]; rowsAffected?: number[] };
+
+/**
+ * `recordset` as node-mssql answers a request in array row mode (the
+ * driver's): an answer of value arrays as it is; one of row objects as value
+ * arrays, with untyped `columns`.
+ */
+function inArrayRowMode(recordset: TResult["recordset"]): TResult["recordset"] {
+  if (!recordset || recordset.every((row) => Array.isArray(row))) return recordset;
+  const rows = recordset as Record<string, unknown>[];
+  const names = [...new Set(rows.flatMap((row) => Object.keys(row)))];
+  return Object.defineProperty(
+    rows.map((row) => names.map((name) => row[name])),
+    "columns",
+    { value: names.map((name) => ({ name })) },
+  );
+}
 
 interface TPoolDouble extends TMssqlPoolLike {
   sent: TSent[];
@@ -70,14 +88,18 @@ function poolDouble(
       input(name: string, type: unknown, value: unknown) {
         inputs.push([name, typeText(type), value]);
       },
+      arrayRowMode: false,
       async query(sql: string): Promise<TResult> {
-        pool.sent.push({ via, sql, inputs });
+        pool.sent.push({ via, sql, inputs, arrayRowMode: this.arrayRowMode });
         if (sql.includes("SESSIONPROPERTY")) {
-          return { recordset: [{ ...SESSION_ROW, ...opts.session }], rowsAffected: [1] };
+          return {
+            recordset: inArrayRowMode([{ ...SESSION_ROW, ...opts.session }]),
+            rowsAffected: [1],
+          };
         }
-        const answer = opts.respond?.(sql, via);
+        const answer = opts.respond?.(sql, via) ?? { recordset: [], rowsAffected: [] };
         if (answer instanceof Error) throw answer;
-        return answer ?? { recordset: [], rowsAffected: [] };
+        return { ...answer, recordset: inArrayRowMode(answer.recordset) };
       },
     };
   };
@@ -245,8 +267,8 @@ describe("MssqlDriver: statements", () => {
   });
 
   it("run sums the row counts and returns the first result set; BIGINT values normalised", async () => {
-    const recordset = Object.defineProperty([{ id: "7" }, { id: "9007199254740993" }], "columns", {
-      value: { id: { type: { declaration: "bigint" } } },
+    const recordset = Object.defineProperty([["7"], ["9007199254740993"]], "columns", {
+      value: [{ name: "id", type: { declaration: "bigint" } }],
     });
     const pool = poolDouble({ respond: () => ({ recordset, rowsAffected: [2, 0] }) });
     const driver = new MssqlDriver(pool);
@@ -254,6 +276,25 @@ describe("MssqlDriver: statements", () => {
       affectedRows: 2,
       rows: [{ id: 7 }, { id: "9007199254740993" }],
     });
+  });
+
+  it("every request reads its rows as value arrays; a repeated column name has one value", async () => {
+    // as node-mssql answers `SELECT "id", "id", "name"` in array row mode
+    const recordset = Object.defineProperty([["1", "1", "a"]], "columns", {
+      value: [
+        { name: "id", type: { declaration: "bigint" } },
+        { name: "id", type: { declaration: "bigint" } },
+        { name: "name", type: { declaration: "nvarchar" } },
+      ],
+    });
+    const pool = poolDouble({ respond: () => ({ recordset, rowsAffected: [1] }) });
+    const driver = new MssqlDriver(pool);
+    expect(await driver.all(`SELECT "id", "id", "name" FROM "t"`)).toEqual([{ id: 1, name: "a" }]);
+    await driver.exec(`CREATE TABLE "x" ("a" INT)`);
+    const tx = await driver.begin("serializable");
+    expect(await tx.get(`SELECT "id", "id", "name" FROM "t"`)).toEqual({ id: 1, name: "a" });
+    await tx.commit();
+    expect(pool.sent.map((s) => s.arrayRowMode)).toEqual(pool.sent.map(() => true));
   });
 
   it("exec runs DDL as written, without numbering", async () => {

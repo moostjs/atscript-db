@@ -246,11 +246,16 @@ describe("the view's model checks are its entry adapter's", () => {
     await expect(view.findMany({ filter: {}, controls: {} })).resolves.toEqual([]);
   });
 
-  it("supportsNativeForeignKeys and supportsNativeValueDefaults answer the entry's", () => {
-    const space = new DbSpace(() => new StoreKeyedNoViewsAdapter());
+  it("supportsNativeForeignKeys, enforcesForeignKeyExistence and supportsNativeValueDefaults answer the entry's", () => {
+    const space = new DbSpace(() => {
+      const adapter = new StoreKeyedNoViewsAdapter();
+      adapter.enforcesForeignKeyExistence = () => true;
+      return adapter;
+    });
     const view = space.getView(fx.RtStoreKeyedRows);
     const entry = space.getTable(fx.RtStoreKeyed).dbAdapter;
     expect(view.dbAdapter.supportsNativeForeignKeys()).toBe(entry.supportsNativeForeignKeys());
+    expect(view.dbAdapter.enforcesForeignKeyExistence()).toBe(true);
     expect(view.dbAdapter.supportsNativeValueDefaults()).toBe(entry.supportsNativeValueDefaults());
   });
 });
