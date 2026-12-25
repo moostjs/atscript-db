@@ -75,6 +75,9 @@ const canon = (quoted: string): string => {
   return `"${schema}"."${table}"`;
 };
 
+/** A column list in a form that ignores its order. */
+const columnSet = (cols: readonly string[]): string => cols.toSorted().join(",");
+
 /** Whether two quoted names name the same table. */
 const same = (a: string, b: string): boolean => canon(a) === canon(b);
 
@@ -149,6 +152,18 @@ export function catalogAnswer(catalog: TMockCatalog) {
     }
     if (sql.includes("fk.delete_referential_action_desc")) {
       const fks = catalog.foreignKeys ?? [];
+      if (sql.includes("fk.key_index_id")) {
+        // [quoted, index]: the foreign keys referencing exactly the index's columns
+        const index = indexesOf(p[0]!).find((i) => i.name === p[1]);
+        return fkRows(
+          fks.filter(
+            (fk) =>
+              index &&
+              same(fk.refTable, p[0]!) &&
+              columnSet(fk.refColumns) === columnSet(index.columns),
+          ),
+        );
+      }
       if (sql.includes("WHERE fk.referenced_object_id = OBJECT_ID(?)")) {
         return fkRows(fks.filter((fk) => same(fk.refTable, p[0]!)));
       }
@@ -172,6 +187,9 @@ export function catalogAnswer(catalog: TMockCatalog) {
     if (sql.includes("sys.key_constraints")) {
       const pk = indexesOf(p[0]!).find((i) => i.pk);
       return pk ? pk.columns.map((col) => ({ name: pk.name, col })) : [];
+    }
+    if (sql.startsWith(`SELECT OBJECT_ID(v.n) AS "id"`)) {
+      return p.filter((q) => exists(q)).map((q) => ({ id: idOf(q) }));
     }
     if (sql.startsWith(`SELECT OBJECT_ID(?) AS "id"`)) {
       return [{ id: exists(p[0]!) ? idOf(p[0]!) : null }];

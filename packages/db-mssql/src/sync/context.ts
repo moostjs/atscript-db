@@ -1,4 +1,4 @@
-import type { AtscriptDbReadable, TDbFieldMeta, TGenericLogger } from "@atscript/db";
+import type { AtscriptDbReadable, TDbFieldMeta, TDbIndex, TGenericLogger } from "@atscript/db";
 import type { SqlDialect } from "@atscript/db-sql-tools";
 
 import type { TLiveFullText } from "../fulltext/plan";
@@ -23,6 +23,12 @@ export interface TMssqlSyncContext {
    * against its definition; a failed step re-creates it as it was.
    */
   releasedFullText(index: TLiveFullText): void;
+  /**
+   * The quoted names of the tables in the adapter's space (the bound one
+   * among them): their foreign keys are the model's, which sync may drop for
+   * an index — their own sync puts back the ones their model declares.
+   */
+  spaceTables(): string[];
 }
 
 /** The bound table of a {@link TMssqlSyncContext}. */
@@ -39,10 +45,10 @@ export interface TMssqlSyncTable {
   /** The dialect derived columns are created with (`ddlDialect`: JSON leaves typed or lax, rule 23). */
   dialect: SqlDialect;
   /**
-   * Physical columns a unique index never filters on (`createIndexSql`): the
-   * index allows one empty value there (the adapter's `_unfilteredMembers`).
+   * The physical columns of `index` it never filters on (`createIndexSql`):
+   * the index allows one empty value there (the adapter's `_unfilteredMembers`).
    */
-  unfiltered: ReadonlySet<string>;
+  unfiltered: (index: TDbIndex) => ReadonlySet<string>;
 }
 
 /** Logs and runs one DDL statement. */

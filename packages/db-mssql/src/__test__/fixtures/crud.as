@@ -114,7 +114,7 @@ export interface MsBadIncrement {
     n: number
 }
 
-// A foreign key to a unique field that may be empty: refused
+// A foreign key to a unique field that may be empty (rule 22: its index is plain)
 @db.table 'ms_ref_targets'
 export interface MsRefTarget {
     @meta.id
@@ -131,6 +131,58 @@ export interface MsRefSource {
 
     @db.rel.FK
     targetCode?: MsRefTarget.code
+}
+
+// The same source without the foreign key
+@db.table 'ms_ref_sources'
+export interface MsRefSourceFree {
+    @meta.id
+    id: number.int
+
+    @expect.maxLength 255
+    targetCode?: string
+}
+
+// A self-reference to a unique field: its foreign key waits for the index
+@db.table 'ms_slug_nodes'
+export interface MsSlugNode {
+    @meta.id
+    id: number.int
+
+    @db.index.unique 'ms_slug_nodes_slug'
+    slug?: string
+
+    @db.rel.FK
+    parentSlug?: MsSlugNode.slug
+}
+
+// Two unique pairs sharing "a"; a foreign key references the first pair only
+@db.table 'ms_pair_parents'
+export interface MsPairParent {
+    @meta.id
+    id: number.int
+
+    @db.index.unique 'ms_pair_ab'
+    @db.index.unique 'ms_pair_ac'
+    a?: string
+
+    @db.index.unique 'ms_pair_ab'
+    b?: string
+
+    @db.index.unique 'ms_pair_ac'
+    c?: string
+}
+
+@db.table 'ms_pair_children'
+export interface MsPairChild {
+    @meta.id
+    id: number.int
+
+    @db.rel.FK 'pab'
+    pa?: MsPairParent.a
+
+    @db.rel.FK 'pab'
+    pb?: MsPairParent.b
 }
 
 // A self-reference (NO ACTION; the core sets children's parent to NULL)

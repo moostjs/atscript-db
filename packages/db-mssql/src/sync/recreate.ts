@@ -149,7 +149,7 @@ export async function recreateTable(ctx: TMssqlSyncContext): Promise<void> {
     for (const index of readable.indexes.values()) {
       const columns = fkKey(index.fields.map((f) => f.name));
       if (index.type === "unique" && inbound.some(({ fk }) => fkKey(fk.refColumns) === columns)) {
-        await run(ctx, createIndexSql(q, index, index.key, table.unfiltered));
+        await run(ctx, createIndexSql(q, index, index.key, table.unfiltered(index)));
       }
     }
     await restoreInbound(ctx, inbound);

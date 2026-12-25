@@ -10,7 +10,13 @@
 import { fkColumns, fkKey, isColumnTypeChanged } from "@atscript/db";
 import type { TDbForeignKey } from "@atscript/db";
 
-import { dropIndexSql, foreignKeyDefinition, isPlainOrUnique, primaryKeyDefinition } from "../ddl";
+import {
+  dropIndexSql,
+  filteredMembers,
+  foreignKeyDefinition,
+  isPlainOrUnique,
+  primaryKeyDefinition,
+} from "../ddl";
 import { qi } from "../dialect";
 import { columnCollation, isTextType, sameCollation } from "../type-mapper";
 import {
@@ -22,9 +28,9 @@ import {
 import type { TColumnDependants, TLiveColumn, TLiveForeignKey } from "./catalog";
 import { addSql, alterColumnSql, dropColumnsSql, dropConstraintSql } from "./column-ddl";
 import { boundTable, modelField, run } from "./context";
-import type { TMssqlSyncContext } from "./context";
+import type { TMssqlSyncContext, TMssqlSyncTable } from "./context";
 import { derivedColumnSql } from "./derived";
-import { putIndex } from "./indexes";
+import { putIndex, refuseOutsideForeignKeys } from "./indexes";
 
 /**
  * What a lift drops: `alter` — everything of the adapter's; `rename` — the
@@ -134,6 +140,15 @@ export async function liftDependants(
  * column that differs in its collation alone takes the new one when
  * nothing else holds it — no index, computed column or other foreign key —
  * as SQL Server wants both ends equal (1757).
+ *
+ * A foreign key whose referenced columns get a filtered unique index (no
+ * foreign key of the model references them any more, rule 22) cannot be
+ * added back: it is dropped for good, as index sync drops it
+ * (`dropForeignKeysUsing`), and not returned. One of a table outside the
+ * space refuses the change instead.
+ *
+ * @throws naming a foreign key of a table outside the space that references
+ *   columns whose unique index becomes filtered
  */
 export async function liftInbound(
   ctx: TMssqlSyncContext,
@@ -141,7 +156,17 @@ export async function liftInbound(
   changed?: readonly string[],
 ): Promise<TLiftedInbound[]> {
   const table = boundTable(ctx);
-  const own = inbound.length > 0 ? await readColumnsByName(ctx.exec(), table.quoted) : undefined;
+  const gone = inbound.filter((fk) => getsFilteredIndex(table, fk.refColumns));
+  if (gone.length > 0) {
+    const columns = gone[0]!.refColumns.map((c) => `"${c}"`).join(", ");
+    await refuseOutsideForeignKeys(
+      ctx,
+      gone,
+      `"${table.name}" is not changed: its unique index over ${columns} becomes filtered, as no foreign key of the model points at it any more (a foreign key can't use a filtered index)`,
+    );
+  }
+  const kept = inbound.filter((fk) => !gone.includes(fk));
+  const own = kept.length > 0 ? await readColumnsByName(ctx.exec(), table.quoted) : undefined;
   let dbCollation: string | undefined;
   /** The type and collation a column has after the change (the model's; an undeclared collation stays). */
   const target = async (
@@ -159,7 +184,7 @@ export async function liftInbound(
   };
   const childColumns = new Map<string, Map<string, TLiveColumn>>();
   const lifted: TLiftedInbound[] = [];
-  for (const fk of inbound) {
+  for (const fk of kept) {
     const child = ctx.qualify(fk.table, fk.schema);
     let live = childColumns.get(child);
     if (!live) childColumns.set(child, (live = await readColumnsByName(ctx.exec(), child)));
@@ -182,10 +207,20 @@ export async function liftInbound(
     }
     lifted.push({ fk, fits, follow });
   }
-  for (const { fk } of lifted) {
+  for (const fk of inbound) {
     await run(ctx, dropConstraintSql(ctx.qualify(fk.table, fk.schema), fk.name));
   }
   return lifted;
+}
+
+/** Whether the model's unique index over exactly `columns` is filtered (as `putIndex` creates it). */
+function getsFilteredIndex(table: TMssqlSyncTable, columns: readonly string[]): boolean {
+  const key = fkKey(columns);
+  for (const index of table.readable.indexes.values()) {
+    if (index.type !== "unique" || fkKey(index.fields.map((f) => f.name)) !== key) continue;
+    return filteredMembers(index, table.unfiltered(index)).length > 0;
+  }
+  return false;
 }
 
 /** Whether `fk` is the only dependant of `column` of `quoted` an `ALTER COLUMN` would stop at (a default is none). */

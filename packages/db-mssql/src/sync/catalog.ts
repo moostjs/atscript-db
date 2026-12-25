@@ -172,6 +172,24 @@ export async function readReferencingForeignKeys(
   return groupForeignKeys(rows);
 }
 
+/**
+ * The foreign keys (of any table, itself included) that use the index
+ * `index` of `quoted`: SQL Server ties each to one unique index (or the
+ * primary key) of the referenced table, its `key_index_id`.
+ */
+export async function readForeignKeysUsing(
+  exec: TMssqlExecutor,
+  quoted: string,
+  index: string,
+): Promise<TLiveForeignKey[]> {
+  const rows = await exec.all<TFkRow>(
+    `${FK_SELECT}WHERE fk.referenced_object_id = OBJECT_ID(?) ` +
+      `AND fk.key_index_id = INDEXPROPERTY(fk.referenced_object_id, ?, 'IndexID')${FK_ORDER}`,
+    [quoted, index],
+  );
+  return groupForeignKeys(rows);
+}
+
 /** The foreign keys whose two tables are both among `quoted` (a cycle being dropped). */
 export async function readForeignKeysAmong(
   exec: TMssqlExecutor,
@@ -246,6 +264,23 @@ export async function readExistingObjects(
       names,
     );
     for (const r of rows) found.add(r.n);
+  }
+  return found;
+}
+
+/** The `object_id`s of the objects among `quoted` that exist. */
+export async function readObjectIds(
+  exec: TMssqlExecutor,
+  quoted: readonly string[],
+): Promise<Set<number>> {
+  const found = new Set<number>();
+  for (let i = 0; i < quoted.length; i += OBJECTS_PER_READ) {
+    const names = quoted.slice(i, i + OBJECTS_PER_READ);
+    const rows = await exec.all<{ id: number }>(
+      `SELECT OBJECT_ID(v.n) AS "id" FROM (VALUES ${names.map(() => "(?)").join(", ")}) v(n) WHERE OBJECT_ID(v.n) IS NOT NULL`,
+      names,
+    );
+    for (const r of rows) found.add(r.id);
   }
   return found;
 }

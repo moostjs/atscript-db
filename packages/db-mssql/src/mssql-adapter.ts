@@ -8,6 +8,7 @@ import {
   describeFulltext,
   defaultFulltextIndex,
   fkColumns,
+  fkKey,
   resolveFulltextIndex,
   searchIndexNotFound,
   splitFulltextFields,
@@ -38,6 +39,7 @@ import type {
   TExistingColumn,
   TFieldOps,
   TForeignKeyChange,
+  TGenericLogger,
   TIndexChange,
   TJsonCopyTarget,
   TPrimaryKeyChange,
@@ -119,11 +121,12 @@ import { ignoreGroup, keyRowsSql, lockRowsSql } from "./insert-ignore";
 import type { TIgnoreContext } from "./insert-ignore";
 import { geoPointFormatter } from "./point-value";
 import { assertReadLock } from "./read-lock";
+import { referencedColumnSets, registerSpaceTable, spaceTableNames } from "./space-tables";
 import * as columns from "./sync/columns";
 import { run } from "./sync/context";
 import type { TMssqlSyncContext } from "./sync/context";
 import * as foreignKeys from "./sync/foreign-keys";
-import { putIndex } from "./sync/indexes";
+import { dropForeignKeysUsing, putIndex } from "./sync/indexes";
 import { widenKeyLengths } from "./sync/key-length";
 import * as objects from "./sync/objects";
 import { rebuildPrimaryKey } from "./sync/primary-key";
@@ -365,6 +368,15 @@ export class MssqlAdapter extends BaseDbAdapter {
     this._space = space;
   }
 
+  /** Also adds the table to its space's tables (`space-tables.ts`). */
+  override registerReadable(
+    readable: Parameters<BaseDbAdapter["registerReadable"]>[0],
+    logger?: TGenericLogger,
+  ): void {
+    super.registerReadable(readable, logger);
+    if (this._space) registerSpaceTable(this._space, readable);
+  }
+
   override onAfterFlatten(): void {
     const fields = this._table.fieldDescriptors;
     this._pkCols = this._table.primaryKeys.map((key) => this._table.physicalPath(key));
@@ -415,16 +427,23 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   /**
    * The physical columns a unique index never filters on, so the index
-   * allows one empty value there: the derived columns (a filtered index
-   * cannot name a computed column, rule 20) and the fields a foreign key
-   * references (a foreign key cannot use a filtered index, rule 22).
+   * allows one empty value there: every member when a foreign key (of a
+   * table in the space) references exactly its columns (a foreign key
+   * cannot use a filtered index, rule 22), else the derived ones (a filtered
+   * index cannot name a computed column, rule 20).
    */
-  private _unfilteredMembers(): ReadonlySet<string> {
-    return new Set(
-      this._table.fieldDescriptors
-        .filter((f) => f.derived || this._isForeignKeyTarget(f))
-        .map((f) => f.physicalName),
-    );
+  private _unfilteredMembers(): (index: TDbIndex) => ReadonlySet<string> {
+    let derived: ReadonlySet<string> | undefined;
+    let referenced: ReadonlySet<string> | undefined;
+    return (index) => {
+      const members = index.fields.map((f) => f.name);
+      referenced ??= referencedColumnSets(this._space, this._table);
+      if (referenced.has(fkKey(members))) return new Set(members);
+      derived ??= new Set(
+        this._table.fieldDescriptors.filter((f) => f.derived).map((f) => f.physicalName),
+      );
+      return derived;
+    };
   }
 
   /** Whether a foreign key (of any table in the space) references `field`. */
@@ -1165,6 +1184,8 @@ export class MssqlAdapter extends BaseDbAdapter {
    * Creates the table when it does not exist (and its `@db.schema`), with
    * its primary key, defaults, derived (persisted computed) columns and
    * foreign keys (`NO ACTION`); the indexes come from {@link syncIndexes}.
+   * A foreign key to the table's own unique fields waits for their index:
+   * {@link syncForeignKeys} adds it after index sync (`buildCreateTable`).
    * A managed view is created, or altered when its definition changed
    * ({@link _ensureView}).
    *
@@ -1185,6 +1206,7 @@ export class MssqlAdapter extends BaseDbAdapter {
       this._table.foreignKeys,
       {
         name: this._table.tableName,
+        schema: this._table.schema,
         typeMapper: (field) => this.typeMapper(field),
         dialect: ddlDialect(await this.driver.serverInfo()),
         identity: this._identity,
@@ -1270,11 +1292,15 @@ export class MssqlAdapter extends BaseDbAdapter {
    * Plain and unique indexes. A unique index over fields that may be empty
    * is filtered (`WHERE "a" IS NOT NULL …`), so many rows may leave them
    * empty — except a derived member, which a filtered index cannot name,
-   * and a member a foreign key references, which a foreign key cannot use
-   * filtered. A member that becomes required, optional or a foreign key's
-   * target, or a changed sort order, rebuilds the index: replaced in one
-   * statement (`putIndex`), so a rebuild SQL Server refuses keeps the old
-   * index. Rule 3's key length moves with the indexes: a text
+   * and an index whose columns a foreign key references, which a foreign
+   * key cannot use filtered. A member that becomes required or optional, a
+   * foreign key that starts or stops referencing the index's columns, or a
+   * changed sort order rebuilds the index: replaced in one statement
+   * (`putIndex`), so a rebuild SQL Server refuses keeps the old index. A
+   * stale index a foreign key uses (a renamed one) loses it first, in the
+   * same transaction (`dropForeignKeysUsing`: only a foreign key of the
+   * space's tables, whose own sync adds it back to the new index; another
+   * is refused). Rule 3's key length moves with the indexes: a text
    * member without a length is narrowed to `NVARCHAR(255)` right before its
    * index is created, and widened back to `NVARCHAR(MAX)` once no index is
    * left over it (also when another index failed). The full-text index
@@ -1309,12 +1335,20 @@ export class MssqlAdapter extends BaseDbAdapter {
         for (const { name } of indexes) live.add(name);
         return indexes;
       },
-      renderDesiredDefinition: (index) => indexFilterDefinition(index, unfiltered),
+      renderDesiredDefinition: (index) => indexFilterDefinition(index, unfiltered(index)),
       renderDesiredColumn: (_index, f) => indexPart(f.name, f.sort === "desc"),
       createIndex: (index, name) => putIndex(ctx, index, name, live.has(name)),
       dropIndex: async (name) => {
         if (isPlainOrUnique(this._table.indexes.get(name))) return; // (see `live`)
-        await run(ctx, dropIndexSql(quoted, name));
+        // (an index a foreign key uses loses those foreign keys first: a renamed one)
+        await ctx.transaction(async () => {
+          await dropForeignKeysUsing(
+            ctx,
+            name,
+            `Index "${name}" of "${this._table.tableName}" can't be dropped (SQL Server keeps an index a foreign key uses)`,
+          );
+          await run(ctx, dropIndexSql(quoted, name));
+        });
       },
     }).catch(failed);
     // (also when an index failed: a column whose last index went is widened)
@@ -1372,6 +1406,7 @@ export class MssqlAdapter extends BaseDbAdapter {
         // the first release of the run: the index the table had
         this._released ??= index;
       },
+      spaceTables: () => (table ? spaceTableNames(this._space, table) : []),
       table: table && {
         name: table.tableName,
         quoted: this._quotedTable(),

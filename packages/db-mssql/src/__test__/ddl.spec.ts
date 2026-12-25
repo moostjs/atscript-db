@@ -11,6 +11,7 @@ import {
   indexFilterDefinition,
 } from "../ddl";
 import { MssqlAdapter } from "../mssql-adapter";
+import { ddlOf } from "./sync-catalog";
 import { bindTable, createMockDriver, prepareFixtures } from "./test-utils";
 
 let fx: Record<string, any>;
@@ -103,6 +104,19 @@ describe("CREATE TABLE", () => {
     expect(driver.calls[0]!.sql).toContain(
       `CONSTRAINT "FK_ms_nodes_parentId" FOREIGN KEY ("parentId") REFERENCES "ms_nodes" ("id") ON DELETE NO ACTION ON UPDATE NO ACTION`,
     );
+  });
+
+  // WHY: the inline foreign key came before index sync created the unique index it needs:
+  // CREATE TABLE failed with 1776 on every run.
+  it("leaves out a self-reference to a unique field: foreign-key sync adds it after index sync", async () => {
+    const { driver, table, adapter } = bindTable(fx.MsSlugNode);
+    await table.ensureTable();
+    expect(driver.calls[0]!.sql).not.toContain("FOREIGN KEY");
+    driver.calls.length = 0;
+    await adapter.syncForeignKeys();
+    expect(ddlOf(driver.calls)).toEqual([
+      `ALTER TABLE "ms_slug_nodes" ADD CONSTRAINT "FK_ms_slug_nodes_parentSlug" FOREIGN KEY ("parentSlug") REFERENCES "ms_slug_nodes" ("slug") ON DELETE NO ACTION ON UPDATE NO ACTION`,
+    ]);
   });
 
   it("refuses an increment that is not the primary key's", async () => {
@@ -253,78 +267,96 @@ describe("indexes", () => {
   });
 });
 
-/** A `sys.foreign_keys` row of `table.targetCode` referencing `ms_ref_targets.<refCol>`. */
-const fk = (name: string, table: string, refCol: string) => ({
+/**
+ * A `sys.foreign_keys` row of `<table>.targetCode` (object id `parentId`)
+ * referencing `ms_ref_targets.code`.
+ */
+const fk = (name: string, table: string, parentId = 2) => ({
   name,
-  parentId: 2,
+  parentId,
   refId: 1,
   schema: "dbo",
   table,
   col: "targetCode",
   refSchema: "dbo",
   refTable: "ms_ref_targets",
-  refCol,
+  refCol: "code",
   onDelete: "NO_ACTION",
   onUpdate: "NO_ACTION",
 });
 
+/** The object ids of the tables the mock knows (`readObjectIds`); another table, such as `ext` (9), is outside the space. */
+const IDS: Record<string, number> = { '"ms_ref_targets"': 1, '"ms_ref_sources"': 2 };
+
 describe("rule 22: the unique index of a field a foreign key points at", () => {
   const CODE_INDEX = "atscript__unique__ms_ref_targets_code";
+  const STALE_INDEX = "atscript__unique__ms_ref_targets_old_code";
   const keyed = [col("id", "int"), col("code", "nvarchar", 510)];
 
-  /** `MsRefTarget` (and `MsRefSource` with `withSource`) over a live index `filter` (none: `undefined`), its sync's DDL. */
+  /**
+   * `MsRefTarget` over a live index `filter` (none: `undefined`), in a space
+   * with `source` (a model of `ms_ref_sources`; none: `undefined`): its index
+   * sync's error, DDL and calls. `extra.uses`: the live foreign keys using
+   * each index; `extra.stale`: a live index over "code" the model has not.
+   */
   async function syncTarget(
     filter: string | null | undefined,
-    withSource: boolean,
-    extra?: { foreignKeys?: unknown[]; execError?: (sql: string) => Error | undefined },
+    source: unknown,
+    extra?: {
+      uses?: Record<string, unknown[]>;
+      stale?: boolean;
+      execError?: (sql: string) => Error | undefined;
+    },
   ) {
+    const live = filter === undefined ? [] : [{ name: CODE_INDEX, col: "code", filter }];
+    if (extra?.stale) live.push({ name: STALE_INDEX, col: "code", filter: null });
     const driver = createMockDriver({
       execError: extra?.execError,
-      answer: (sql) =>
-        sql.includes("WHERE fk.referenced_object_id = OBJECT_ID(?)")
-          ? ((extra?.foreignKeys as unknown[]) ?? [])
-          : undefined,
+      answer: (sql, params) => {
+        if (sql.includes("fk.key_index_id")) return extra?.uses?.[params![1] as string] ?? [];
+        if (sql.startsWith(`SELECT OBJECT_ID(v.n) AS "id"`)) {
+          return (params as string[]).filter((q) => IDS[q]).map((q) => ({ id: IDS[q] }));
+        }
+        return undefined;
+      },
       all: [
         ["sys.default_constraints", keyed],
-        ["sys.indexes", filter === undefined ? [] : [{ name: CODE_INDEX, col: "code", filter }]],
+        ["sys.indexes", live],
       ],
     });
     const space = new DbSpace(() => new MssqlAdapter(driver));
-    if (withSource) void space.getTable(fx.MsRefSource);
+    if (source) void space.getTable(source as any);
     const table = space.getTable(fx.MsRefTarget);
     const result = await table.syncIndexes().then(
       () => undefined,
       (error: unknown) => error as Error,
     );
     return {
+      driver,
       error: result,
       ddl: driver.calls.filter((c) => c.method === "exec").map((c) => c.sql),
     };
   }
 
   it("is plain, never filtered, while a foreign key points at the field", async () => {
-    expect((await syncTarget(undefined, true)).ddl).toEqual([
+    expect((await syncTarget(undefined, fx.MsRefSource)).ddl).toEqual([
       `CREATE UNIQUE INDEX "${CODE_INDEX}" ON "ms_ref_targets" ("code")`,
     ]);
-    expect((await syncTarget(undefined, false)).ddl).toEqual([
+    expect((await syncTarget(undefined, undefined)).ddl).toEqual([
       `CREATE UNIQUE INDEX "${CODE_INDEX}" ON "ms_ref_targets" ("code") WHERE "code" IS NOT NULL`,
     ]);
   });
 
   it("a filtered index becomes plain in one statement when a foreign key starts pointing at it", async () => {
-    const { ddl } = await syncTarget("([code] IS NOT NULL)", true);
+    const { ddl } = await syncTarget("([code] IS NOT NULL)", fx.MsRefSource);
     expect(ddl).toEqual([
       `CREATE UNIQUE INDEX "${CODE_INDEX}" ON "ms_ref_targets" ("code") WITH (DROP_EXISTING = ON)`,
     ]);
   });
 
-  it("becomes filtered again when no foreign key points at it, the live foreign keys that use it dropped first", async () => {
-    const { ddl } = await syncTarget(null, false, {
-      foreignKeys: [
-        fk("FK_ms_ref_sources_targetCode", "ms_ref_sources", "code"),
-        // another referenced key keeps its foreign key
-        fk("FK_other_targetId", "other", "id"),
-      ],
+  it("becomes filtered again when no foreign key points at it, the live foreign keys of the model's tables that use it dropped first", async () => {
+    const { ddl } = await syncTarget(null, fx.MsRefSourceFree, {
+      uses: { [CODE_INDEX]: [fk("FK_ms_ref_sources_targetCode", "ms_ref_sources")] },
     });
     expect(ddl).toEqual([
       `ALTER TABLE "dbo"."ms_ref_sources" DROP CONSTRAINT "FK_ms_ref_sources_targetCode"`,
@@ -332,9 +364,61 @@ describe("rule 22: the unique index of a field a foreign key points at", () => {
     ]);
   });
 
+  // WHY: the switch dropped every foreign key using the index, also one of a hand-made table
+  // (or of a table safe mode keeps) — lost for good, as no later sync adds it back.
+  it("a foreign key of a table outside the model is never dropped: the switch is refused, the index as it was", async () => {
+    const outside = await syncTarget(null, fx.MsRefSourceFree, {
+      uses: {
+        [CODE_INDEX]: [
+          fk("FK_ms_ref_sources_targetCode", "ms_ref_sources"),
+          fk("FK_ext_code", "ext", 9),
+        ],
+      },
+    });
+    expect(outside.error?.message).toContain(
+      `Unique index "${CODE_INDEX}" of "ms_ref_targets" can't become filtered, as no foreign key of the model points at it any more (a foreign key can't use a filtered index): foreign key "FK_ext_code" of "dbo.ext" uses it. Schema sync drops only the foreign keys of the model's tables: drop that foreign key (or add its table to the model), then sync again.`,
+    );
+    expect(outside.ddl).toEqual([]);
+
+    // a table the space does not know (safe mode keeps it, say) is outside too
+    const unknown = await syncTarget(null, undefined, {
+      uses: { [CODE_INDEX]: [fk("FK_ms_ref_sources_targetCode", "ms_ref_sources")] },
+    });
+    expect(unknown.error?.message).toContain(
+      `foreign key "FK_ms_ref_sources_targetCode" of "dbo.ms_ref_sources" uses it`,
+    );
+    expect(unknown.ddl).toEqual([]);
+  });
+
   it("an unchanged index is left alone", async () => {
-    expect((await syncTarget(null, true)).ddl).toEqual([]);
-    expect((await syncTarget("([code] IS NOT NULL)", false)).ddl).toEqual([]);
+    expect((await syncTarget(null, fx.MsRefSource)).ddl).toEqual([]);
+    expect((await syncTarget("([code] IS NOT NULL)", undefined)).ddl).toEqual([]);
+  });
+
+  // WHY: a renamed unique index is created under its new name and the old one dropped, but
+  // SQL Server refuses to drop an index a foreign key uses (3723): every run failed.
+  it("a stale index a foreign key uses loses it first, in the same transaction; another table's is refused", async () => {
+    const { driver, ddl, error } = await syncTarget(null, fx.MsRefSource, {
+      stale: true,
+      uses: { [STALE_INDEX]: [fk("FK_ms_ref_sources_targetCode", "ms_ref_sources")] },
+    });
+    expect(error).toBeUndefined();
+    // (the source's own foreign-key sync adds it back, to the index there now)
+    expect(ddl).toEqual([
+      `ALTER TABLE "dbo"."ms_ref_sources" DROP CONSTRAINT "FK_ms_ref_sources_targetCode"`,
+      `DROP INDEX "${STALE_INDEX}" ON "ms_ref_targets"`,
+    ]);
+    expect(driver.calls.filter((c) => c.method === "exec").map((c) => c.via)).toEqual(["tx", "tx"]);
+    expect(driver.commits()).toBe(1);
+
+    const outside = await syncTarget(null, fx.MsRefSource, {
+      stale: true,
+      uses: { [STALE_INDEX]: [fk("FK_ext_code", "ext", 9)] },
+    });
+    expect(outside.error?.message).toContain(
+      `Index "${STALE_INDEX}" of "ms_ref_targets" can't be dropped (SQL Server keeps an index a foreign key uses): foreign key "FK_ext_code" of "dbo.ext" uses it.`,
+    );
+    expect(outside.ddl).toEqual([]);
   });
 
   // WHY: several rows leaving the field empty make the plain index fail (1505 on a NULL key);
@@ -346,7 +430,7 @@ describe("rule 22: the unique index of a field a foreign key points at", () => {
       ),
       { number: 1505 },
     );
-    const { error, ddl } = await syncTarget("([code] IS NOT NULL)", true, {
+    const { error, ddl } = await syncTarget("([code] IS NOT NULL)", fx.MsRefSource, {
       execError: (sql) => (sql.includes("DROP_EXISTING") ? refused : undefined),
     });
     expect(error?.message).toContain(
@@ -354,6 +438,26 @@ describe("rule 22: the unique index of a field a foreign key points at", () => {
     );
     expect(ddl).toEqual([
       `CREATE UNIQUE INDEX "${CODE_INDEX}" ON "ms_ref_targets" ("code") WITH (DROP_EXISTING = ON)`,
+    ]);
+  });
+
+  // WHY: the decision was per field — "a" stayed unfiltered in "ac" too, which a foreign key to
+  // ("a", "b") never uses, so "ac" refused two rows leaving "a" empty with the same "c".
+  it("decides per index: only the index whose columns a foreign key references is plain", async () => {
+    const driver = createMockDriver({
+      all: [
+        [
+          "sys.default_constraints",
+          [col("id", "int"), ...["a", "b", "c"].map((c) => col(c, "nvarchar", 510))],
+        ],
+      ],
+    });
+    const space = new DbSpace(() => new MssqlAdapter(driver));
+    void space.getTable(fx.MsPairChild);
+    await space.getTable(fx.MsPairParent).syncIndexes();
+    expect(ddlOf(driver.calls)).toEqual([
+      `CREATE UNIQUE INDEX "atscript__unique__ms_pair_ab" ON "ms_pair_parents" ("a", "b")`,
+      `CREATE UNIQUE INDEX "atscript__unique__ms_pair_ac" ON "ms_pair_parents" ("a", "c") WHERE "a" IS NOT NULL AND "c" IS NOT NULL`,
     ]);
   });
 });

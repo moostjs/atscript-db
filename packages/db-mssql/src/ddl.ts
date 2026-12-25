@@ -1,4 +1,4 @@
-import { fkColumns } from "@atscript/db";
+import { fkColumns, fkKey } from "@atscript/db";
 import type { TDbFieldMeta, TDbForeignKey, TDbIndex } from "@atscript/db";
 import { defaultValueToSqlLiteral, foreignKeySql } from "@atscript/db-sql-tools";
 
@@ -83,6 +83,8 @@ export function columnDefaultSql(field: TDbFieldMeta): string | undefined {
 export interface TMssqlCreateTableContext extends Pick<TMssqlSyncTable, "typeMapper" | "dialect"> {
   /** The table's name, without its schema (constraint names are built from it). */
   name: string;
+  /** The table's `@db.schema` (a foreign key to the table itself names it). */
+  schema?: string;
   /** The physical IDENTITY column and its first value. */
   identity?: { column: string; start: number };
   /** Tables whose foreign keys are left out (members of a foreign-key cycle). */
@@ -97,7 +99,10 @@ export interface TMssqlCreateTableContext extends Pick<TMssqlSyncTable, "typeMap
  * IDENTITY), a persisted computed column per `@db.column.derived` field
  * (`derivedColumnSql`), a named primary key, and a named foreign key per
  * reference — always `NO ACTION`: Atscript DB runs cascades and set-null
- * itself.
+ * itself. A foreign key to fields of the table itself other than its primary
+ * key is left out: the unique index it needs comes with index sync, after
+ * the table, and `syncForeignKeys` adds the foreign key then (a foreign key
+ * to another table finds that table's unique index: parents sync first).
  */
 export function buildCreateTable(
   quotedTable: string,
@@ -117,8 +122,11 @@ export function buildCreateTable(
     if (field.isPrimaryKey) keys.push(field.physicalName);
   }
   if (keys.length > 0) defs.push(primaryKeyDefinition(ctx.name, keys));
+  const ownKey = fkKey(fields.filter((f) => f.isPrimaryKey && !f.ignored).map((f) => f.path));
   for (const fk of foreignKeys.values()) {
     if (ctx.deferForeignKeysTo?.has(fk.targetTable)) continue;
+    const self = fk.targetTable === ctx.name && fk.targetSchema === ctx.schema;
+    if (self && fkKey(fk.targetFields) !== ownKey) continue;
     defs.push(foreignKeyDefinition(ctx.name, fk));
   }
   return (
@@ -230,8 +238,9 @@ export function isPlainOrUnique(index: TDbIndex | undefined): index is TDbIndex 
 /**
  * The members of a unique index its filter names: those that may be empty,
  * except the `unfiltered` ones (a derived column: a filtered index cannot
- * name a computed column; a foreign key's target: a foreign key cannot use
- * a filtered index). A plain index has no filter.
+ * name a computed column; every member of an index whose columns a foreign
+ * key references: a foreign key cannot use a filtered index). A plain index
+ * has no filter.
  */
 export function filteredMembers(index: TDbIndex, unfiltered: ReadonlySet<string>): string[] {
   if (index.type !== "unique") return [];
@@ -242,8 +251,8 @@ export function filteredMembers(index: TDbIndex, unfiltered: ReadonlySet<string>
  * `CREATE [UNIQUE ]INDEX "name" ON t ("a"[ DESC], …)[ WHERE "a" IS NOT NULL AND …]`.
  * A unique index leaves out the rows where a member that may be empty is
  * NULL, so many rows may leave it empty. `unfiltered`: the physical columns
- * never filtered on, which allow one empty value (derived columns and
- * foreign-key targets, see `filteredMembers`).
+ * of the index never filtered on, which allow one empty value (derived
+ * columns, or all of them for a foreign key's target, see `filteredMembers`).
  */
 export function createIndexSql(
   quotedTable: string,
