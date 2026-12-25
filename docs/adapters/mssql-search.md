@@ -8,14 +8,14 @@ description: "Text search on SQL Server: what it needs, why new rows are found a
 
 ## What it needs {#setup}
 
-- **The Full-Text Search feature of SQL Server.** It is an optional part of the server, chosen when the server is installed. Without it, sync creates no full-text index, and the table works as one without a full-text index (next item). Only a search that is the very first query of your app answers `NOT_SUPPORTED`: `Full-Text Search is not installed on this SQL Server`.
+- **The Full-Text Search feature of SQL Server.** It is an optional part of the server, chosen when the server is installed. Azure SQL Database has it built in. Without it, sync creates no full-text index, and the table works as one without a full-text index (next item). Only a search that is the very first query of your app answers `NOT_SUPPORTED`: `Full-Text Search is not installed on this SQL Server`.
 - **A primary key of one field.** On other tables `@db.index.fulltext` is not used: `$search` searches the [`@db.column.searchable`](/search/fallback) fields (a match anywhere in the text), and without such fields the table is not searchable.
-
-<!-- AZURE: Azure SQL Database has Full-Text Search built in (IsFullTextInstalled = 1 in the master probe); the pass checks search and its timing there. -->
 
 ## New rows are found a few seconds later {#delay}
 
 SQL Server's full-text index takes in changes in the background, usually within five seconds. Until then a new row is not found, and a changed row is still found by its old words. A deleted row is never returned.
+
+On Azure SQL Database a change was found after about 4 seconds. A new full-text index takes longer: one of a small table was filled after about 25 seconds.
 
 For tests and imports, wait until the index has caught up:
 
@@ -72,8 +72,6 @@ On SQL Server 2022, a group in Finnish or Hungarian is indexed without a languag
 [atscript/db-mssql] fulltext index "catalog": this SQL Server has no finnish word breaker (LCID 1035) — its fields are indexed without a language (no word forms)
 ```
 
-<!-- AZURE: Finnish and Hungarian word breakers on Azure SQL (sys.fulltext_languages) are checked in the pass. -->
-
 ### Stop words {#stop-words}
 
 Without `@db.index.fulltext.language`, very common English words such as `the` and `of`, and single letters, are not in the index. A language has its own list. A search for only such words finds nothing.
@@ -89,8 +87,6 @@ With `match 'all'`, a stop word is left out instead of matching nothing, so `the
 ## Vector search {#vector-search}
 
 [Vector search](/search/vector-search) needs a server with the `VECTOR` type: SQL Server 2025 or Azure SQL. There each `@db.search.vector` field is a `VECTOR(n)` column. Nothing needs to be installed.
-
-<!-- AZURE: the VECTOR type and VECTOR_DISTANCE on Azure SQL are checked in the pass. -->
 
 - **The search compares the query with every row.** It is exact, without a vector index: quick for tens of thousands of rows, slower beyond.
 - **All three metrics** work: `cosine`, `euclidean` and `dotProduct`.

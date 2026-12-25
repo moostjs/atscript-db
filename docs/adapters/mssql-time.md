@@ -33,9 +33,7 @@ A zone without a Windows name, such as `Antarctica/Troll`, is refused with `BUCK
 SQL Server has no time zone for "Antarctica/Troll"
 ```
 
-So is a zone that your server does not know: `SQL Server does not know the time zone "…"`. The query never falls back to UTC.
-
-<!-- AZURE: Azure SQL's zone list (sys.time_zone_info: 144 zones in the master probe) is checked in the pass. -->
+So is a zone that your server does not know: `SQL Server does not know the time zone "…"`. The query never falls back to UTC. Azure SQL Database knows the same zones as SQL Server 2022 and 2025.
 
 ## Where the labels differ from IANA {#zone-differences}
 

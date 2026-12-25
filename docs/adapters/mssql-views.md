@@ -22,8 +22,6 @@ This is about derived fields, and about view columns that read a value inside a 
 | a list or an object                                          | empty                                                            | empty                                                           |
 | a string of more than 4,000 characters                       | empty                                                            | empty                                                           |
 
-<!-- AZURE: the typed read on Azure SQL (JSON_QUERY … WITH ARRAY WRAPPER at level 170) is checked in the pass. -->
-
 Rows that Atscript DB writes always hold the types of the model, so this shows only for JSON that other programs write.
 
 - **Keep the level at 170 or higher.** Views and derived fields made at level 170 fail to read (error 319) if you lower the level below 170, or move the database to SQL Server 2022.

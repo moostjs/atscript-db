@@ -46,8 +46,6 @@ What to install is on [Installation](/guide/setup), the address for each databas
 | Several [schemas](/api/tables) with `@db.schema`                 | ignored                                       | yes                                             | databases                                         | yes                                                               | ignored                                                   | ignored       |
 | [Change the type](/sync/change-types) of a field                 | builds a new table                            | in place                                        | in place                                          | in place                                                          | refused without `@db.sync.method`, which converts nothing | nothing to do |
 
-<!-- AZURE: "Azure SQL Database" in the SQL Server bullet and "2025 and Azure SQL" in the vector cell wait for the Azure pass. -->
-
 The same query can also give a different result, for example in the order of rows or for upper and lower case. That is on [What Differs Between Databases](./differences).
 
 Is your database missing? You can [write an adapter](./creating-adapters).

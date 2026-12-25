@@ -55,11 +55,9 @@ export const db = new DbSpace(() => new MssqlAdapter(driver), {
 
 `MssqlDriver` takes an address, an ADO connection string, a [settings object of `mssql`](https://github.com/tediousjs/node-mssql#readme), or a `ConnectionPool` of `mssql` that you made. Its second argument takes `pool` and `logger`, the same options as `createAdapter()`.
 
-- **A settings object** is the way to other logins, such as Microsoft Entra ID. It gets the defaults of the driver: no time limit for queries (`requestTimeout: 0`), `options.abortTransactionOnError: false`, which keeps [`XACT_ABORT`](#database-settings) off, and `options.useUTC: true`. Your own values win.
+- **A settings object** is the way to other kinds of login, such as Microsoft Entra ID with its `authentication` option. Atscript DB is tested with SQL logins, a user and a password, on SQL Server and on Azure SQL Database. A settings object gets the defaults of the driver: no time limit for queries (`requestTimeout: 0`), `options.abortTransactionOnError: false`, which keeps [`XACT_ABORT`](#database-settings) off, and `options.useUTC: true`. Your own values win.
 - **A pool of your own** keeps its settings. Give it the same values.
 - `driver.close()` closes your pool too.
-
-<!-- AZURE: Microsoft Entra ID logins through a settings object of mssql (its `authentication` option) are not tested yet; the Azure pass uses a SQL login. Keep "such as Microsoft Entra ID" only if the pass or a probe confirms it. -->
 
 The `logger` of the driver gets the errors of the pool. The `logger` of the [`DbSpace`](/guide/connect#space-options) gets the warnings about the settings below, at schema sync.
 

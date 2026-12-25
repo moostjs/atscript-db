@@ -1,12 +1,10 @@
 ---
-description: "Use SQL Server and Azure SQL with Atscript DB: install, connect, versions, why text ignores case, who runs the delete rules, annotations of SQL Server, column types and limits."
+description: "Use SQL Server and Azure SQL with Atscript DB: install, connect, versions, what is special on Azure SQL Database, why text ignores case, who runs the delete rules, annotations of SQL Server, column types, triggers and limits."
 ---
 
 # SQL Server
 
 Atscript DB runs on SQL Server 2022 and newer, and on Azure SQL Database, with the driver `mssql` 12 or newer. Where the server has the newer features of SQL Server 2025, Atscript DB uses them: see [Versions](#versions).
-
-<!-- AZURE: "and on Azure SQL Database" and every "Azure SQL" on these pages wait for the Azure pass (azure-checklist.md). Master probe so far: EngineEdition 5, compatibility level 170, IsFullTextInstalled 1, 144 time zones. -->
 
 Four things work differently than on other databases. Read about them before you create your tables:
 
@@ -54,12 +52,22 @@ Atscript DB asks the server what it has, and uses the newer features where they 
 
 |                                                                              | SQL Server 2022                                  | SQL Server 2025, Azure SQL Database                                                          |
 | ---------------------------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| A [`$regex`](#regex) that a `LIKE` cannot express                            | refused with `400`                               | yes                                                                                          |
+| A [`$regex`](#regex) that a `LIKE` cannot express                            | refused with `400`                               | yes. Needs the compatibility level 170                                                       |
 | [Values inside JSON](./mssql-views#json-values), in derived fields and views | converted to the type of the model: `"5"` is `5` | read by their JSON type: `"5"` in a number field is empty. Needs the compatibility level 170 |
 | [Finnish and Hungarian](./mssql-search#matching) in text search              | indexed without the language                     | yes                                                                                          |
 | [Vector search](./mssql-search#vector-search)                                | no. Vectors are stored as JSON text              | yes, without a vector index                                                                  |
 
-<!-- AZURE: the right column (REGEXP_LIKE, typed JSON at level 170, Finnish / Hungarian word breakers, the VECTOR type) is checked on Azure SQL in the pass. The code detects each feature on the server itself, not by the product name. -->
+A new database has the compatibility level 170 on SQL Server 2025 and on Azure SQL Database. A database that you move there from an older server keeps its level until you raise it: `ALTER DATABASE shop SET COMPATIBILITY_LEVEL = 170`.
+
+### Azure SQL Database {#azure}
+
+A new database on Azure SQL Database has the level 170, [`READ_COMMITTED_SNAPSHOT`](./mssql-transactions#read-committed-snapshot) on, and [full-text search](./mssql-search#setup) built in. So everything on these pages works there as on SQL Server 2025. A few things are different:
+
+- **Optimized locking and accelerated database recovery are on.** Atscript DB works the same with them. A skipped row of `onConflict: "ignore"` [keeps no lock](./mssql-transactions#insert-ignore) there.
+- **`USE` and `sp_configure` do not exist, and a name cannot reach into another database**, such as `other.dbo.orders`. Atscript DB needs none of this. Name the database in the [address](./mssql-connect#url).
+- **Schema sync is much slower on small tiers.** A sync with many changes took about 25 times as long in an elastic pool of 50 eDTU as on a local server. Give it time in your deploy.
+- **Full-text search** takes a few seconds for each change, as on a server of your own. The times measured there are on [Full-Text Search](./mssql-search#delay).
+- **Microsoft Entra ID** and other kinds of login go through a [settings object](./mssql-connect#own-pool).
 
 ## Text ignores case {#text}
 
@@ -83,13 +91,11 @@ So `'unicode'` ignores case on SQL Server, unlike on PostgreSQL. `@db.mssql.coll
 
 ### Patterns {#regex}
 
-A `$regex` follows the collation of the column. With the flag `i` it always ignores upper and lower case. A pattern that a `LIKE` can express, such as `^Ann` or `[ab]`, works on every version. Other patterns need SQL Server 2025 or Azure SQL. SQL Server 2022 refuses them with `INVALID_QUERY`, a `400` in the REST API:
+A `$regex` follows the collation of the column. With the flag `i` it always ignores upper and lower case. A pattern that a `LIKE` can express, such as `^Ann` or `[ab]`, works on every version. Other patterns need SQL Server 2025 or Azure SQL, at the compatibility level 170. Below that level, and on SQL Server 2022, they are refused with `INVALID_QUERY`, a `400` in the REST API:
 
 ```text
 This $regex pattern needs SQL Server 2025 or Azure SQL (REGEXP_LIKE); a LIKE cannot express it
 ```
-
-<!-- CHECK: whether REGEXP_LIKE also needs the database compatibility level 170 on SQL Server 2025 (Microsoft's REGEXP_LIKE page says so). The adapter does not look at the level: it runs REGEXP_LIKE and answers a server without it with the 400 above. If confirmed, add "at the compatibility level 170" to the row of the Versions table and to this paragraph. -->
 
 ## Foreign keys and delete rules {#foreign-keys}
 
@@ -150,8 +156,7 @@ They need `MssqlPlugin()` from `@atscript/db-mssql/plugin` in the [configuration
 - **`countDistinct` over several fields** compares in the collation of the database, so a `'binary'` field in the list ignores case on a database that does. It tells numbers apart only to 16 digits.
 - **A `decimal` with `@db.mssql.type 'FLOAT'`** or `'REAL'` is stored as a float. It reads back with the precision of a float.
 - **SQL Server takes at most 2,100 values in one statement.** A long `$in` list is fine: it is sent as one value. But a filter that lists more than about 1,000 keys of several fields at once, as Atscript DB builds it to load related rows, is refused: `Too many values in one statement: SQL Server takes at most 2,100 parameters`. `touchMany` takes at most 419 rows per call with a key of four fields, 349 with five.
-
-<!-- CHECK: rule 18, tables with triggers. At b3e3cb75 an insert that lets SQL Server count the id reads it back with OUTPUT, which SQL Server refuses on a table with an enabled trigger (error 334), and a trigger without SET NOCOUNT ON adds its own row counts to a write's count. The uncommitted work on insert.ts / driver (OUTPUT … INTO a table variable, the last row count only; trigger-writes.live.spec.ts) lifts both. If it lands, write nothing here. If not, add: "**A table with a trigger** cannot report the ids of new rows. Atscript DB creates no triggers. Do not add one to a table whose `id` the database counts." -->
+- **Triggers of your own** work: an insert reports the ids that SQL Server counted, and a write counts only its own rows, whatever a trigger writes or returns. But an `INSTEAD OF INSERT` trigger on a table with a counted `id` decides itself what is stored. The insert then reports the id `0`, and the rows that the trigger stores get other ids. How a trigger refuses a write is on [Errors](/api/db-errors#rule-violation).
 
 ## Next steps
 

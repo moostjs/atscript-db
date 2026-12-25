@@ -1,5 +1,5 @@
 ---
-description: "What a table rebuild with @db.sync.method 'recreate' keeps on SQL Server of what you added by hand: triggers, CHECK rules, indexes, change tracking; what it refuses, and what makes it fail."
+description: "What a table rebuild with @db.sync.method 'recreate' keeps on SQL Server of what you added by hand: triggers, CHECK rules, indexes, foreign keys of other tables, change tracking; what is lost, what it refuses, such as a DENY or a login without VIEW DEFINITION, and what makes it fail."
 ---
 
 # Rebuild a Table on SQL Server
@@ -9,26 +9,26 @@ description: "What a table rebuild with @db.sync.method 'recreate' keeps on SQL 
 - **triggers**, with their own text and settings, their first or last place, and disabled ones disabled. They do not fire on the copied rows,
 - **`CHECK` rules**, trusted or not, and disabled ones,
 - **indexes and unique constraints** of your own: the order of the keys, `INCLUDE`, the filter, `IGNORE_DUP_KEY`, and disabled ones,
-- **change tracking**, with its `TRACK_COLUMNS_UPDATED`. Its history starts again, so a reader of the changes must read the table in full once.
+- **foreign keys of other tables** that refer to it, untrusted and disabled ones as they were,
+- **change tracking**, with its `TRACK_COLUMNS_UPDATED`. Its history starts at the rebuild. A reader of the changes that was up to date goes on as before. One that was behind cannot get the changes that it missed: `CHANGE_TRACKING_MIN_VALID_VERSION` tells it to read the table in full, as after a cleanup. The copied rows are no changes, so a value that the rebuild converted is not reported.
 
-<!-- CHECK: change tracking after a rebuild: "a reader of the changes must read the table in full once" (its consumers re-sync from CHANGE_TRACKING_MIN_VALID_VERSION) is not checked live. -->
-
-Your own foreign keys and defaults are brought in line with the model. These are not carried, as on PostgreSQL: rights given with `GRANT`, extended properties, sensitivity classifications, statistics of your own, and the other options of an index, such as the fill factor, compression, a filegroup or partitions. Give them again after the sync.
+The foreign keys and defaults of the table itself follow the model, also where you changed them by hand: a foreign key that you disabled is enabled and checked again. These are not carried, as on PostgreSQL: rights given with `GRANT`, extended properties, sensitivity classifications, statistics of your own, `NOT FOR REPLICATION` of the foreign keys of other tables, and the other options of an index, such as the fill factor, compression, a filegroup or partitions. Give them again after the sync. A lost right only closes access. A `DENY` would open it, so that is [refused](#refused).
 
 ## Refused before any change {#refused}
 
 The sync of the table stops before it changes anything, with a message that names the reason:
 
-| The table has                                                                                                   | Do this                                                                                |
-| --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| a security policy (row-level security)                                                                          | change the columns by hand, or take the table out of the policy, sync, and add it back |
-| masked columns (dynamic data masking)                                                                           | remove the masks, sync, and add them back                                              |
-| change data capture                                                                                             | disable it for the table, sync, and enable it again                                    |
-| a trigger whose text cannot be read: encrypted, CLR, or the login of the sync lacks the right `VIEW DEFINITION` | drop it, sync, and create it again                                                     |
-| an index of your own that is no plain one, such as an XML, spatial, columnstore or vector index                 | drop it, sync, and create it again                                                     |
-| a full-text index in another catalog than the one of Atscript DB                                                | drop it, sync, and create it again                                                     |
-
-<!-- CHECK: uncommitted work on sync/own-objects.ts also refuses a DENY on the table or one of its columns, a ledger table, and a trigger whose first line (CREATE TRIGGER <name> ON <table>) can't be read. If it lands, add rows: "a DENY on the table or one of its columns | revoke it, sync, and deny it again", "a ledger table | change its columns by hand", and add "or whose first line cannot be read" to the trigger row. -->
+| The sync stops for                                                                                                                                 | Do this                                                                                |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| a login of the sync without the right `VIEW DEFINITION` on the table, such as one with only `db_ddladmin`, `db_datareader` and `db_datawriter`     | `GRANT VIEW DEFINITION` on the table, its schema or the database, and sync again       |
+| a security policy (row-level security)                                                                                                             | change the columns by hand, or take the table out of the policy, sync, and add it back |
+| masked columns (dynamic data masking)                                                                                                              | remove the masks, sync, and add them back                                              |
+| a `DENY` on the table or one of its columns                                                                                                        | revoke it, sync, and deny it again                                                     |
+| a ledger table                                                                                                                                     | change its columns by hand                                                             |
+| change data capture                                                                                                                                | disable it for the table, sync, and enable it again                                    |
+| a trigger whose text cannot be read: encrypted, CLR, or one whose `CREATE TRIGGER … ON …` cannot be read, such as after a comment inside a comment | drop it, sync, and create it again                                                     |
+| an index of your own that is no plain one, such as an XML, spatial, columnstore or vector index                                                    | drop it, sync, and create it again                                                     |
+| a full-text index in another catalog than the one of Atscript DB                                                                                   | drop it, sync, and create it again                                                     |
 
 ## When an object does not fit {#does-not-fit}
 
