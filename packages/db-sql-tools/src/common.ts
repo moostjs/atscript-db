@@ -183,7 +183,7 @@ export function emptyValueLiteral(
  * quotes, a boolean as `0`), is the {@link emptyValueLiteral} an added required column was given.
  */
 export function isFillValue(field: TDbFieldMeta, stored: string): boolean {
-  if (field.optional || field.defaultValue) return false;
+  if (field.optional || field.defaultValue?.kind === "value") return false;
   const literal = emptyValueLiteral(field);
   return stored === (unquoteSqlStringLiteral(literal) ?? literal);
 }

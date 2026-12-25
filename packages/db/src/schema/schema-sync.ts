@@ -32,6 +32,7 @@ import {
   encryptedWithoutValue,
   objectsLosingColumns,
   planJsonColumnMigration,
+  textsReadAsJson,
 } from "./json-column-copy";
 import { computeForeignKeyDiff, fkColumns, hasForeignKeyChanges, fkKey } from "./fk-diff";
 import { computeTableOptionDiff } from "./table-option-diff";
@@ -276,6 +277,8 @@ interface TDiscovery {
   views: AtscriptDbView[];
   externalViews: AtscriptDbView[];
   allReadables: AtscriptDbReadable[];
+  /** Tables of a `@db.table.renamed` whose old and new name both exist. */
+  renameConflicts: AtscriptDbReadable[];
   hash: string;
   trackedNames: Set<string>;
   /** The renames unfinished runs recorded. */
@@ -1108,6 +1111,14 @@ export class SchemaSync {
     const trackedNames = new Set(previouslyTracked.map((e) => e.name));
     const pendingRenames = pendingTableRenames(tables, allReadables, trackedNames, renames);
     const removedTracked = this.detectRemoved(allReadables, previouslyTracked, pendingRenames);
+    const wanted = new Set(allReadables.map((r) => r.tableName));
+    const renameConflicts = tables.filter(
+      ({ tableName, renamedFrom }) =>
+        renamedFrom &&
+        trackedNames.has(tableName) &&
+        trackedNames.has(renamedFrom) &&
+        !wanted.has(renamedFrom),
+    );
     // A drop-and-recreate's inbound FKs matter only when a removed table
     // could block it (safe mode drops nothing early); a key rebuild's are
     // always probed (pre-flight checks retargeting).
@@ -1375,6 +1386,7 @@ export class SchemaSync {
       removedViewOrder,
       viewObjectKinds,
       externalEntries,
+      renameConflicts,
       removed,
       removedByName,
       removedTableSet,
@@ -1465,7 +1477,16 @@ export class SchemaSync {
           readable.syncMethod === "drop"
             ? []
             : encryptedWithoutValue(facts.diff, readable.getMetadata().encryptedFields);
-        if (losing.length + unfilled.length > 0 && (await adapter.hasRows(dbName)) !== false) {
+        const texts = textsReadAsJson(readable, facts.diff, storedSnapshot);
+        if (
+          losing.length + unfilled.length + texts.length > 0 &&
+          (await adapter.hasRows(dbName)) !== false
+        ) {
+          for (const field of texts) {
+            refused.push(
+              `"${field}" of ${name} becomes a list or an object, and its column holds plain text, which is no JSON. Add the new field under another name, move the values, then remove the old one.`,
+            );
+          }
           for (const field of unfilled) {
             refused.push(
               `"${field}" of ${name} is a required @db.encrypted field, and the rows of the table have no value for it. Make it optional, sync, fill it, then make it required.`,
@@ -1683,6 +1704,15 @@ export class SchemaSync {
           `Two models are named "${tableName}", in ${[other, schema].map((n) => (n ? `the schema "${n}"` : "the default schema")).join(" and ")} — sync knows an object by its name alone and cannot keep them apart. Give one of them another name`,
         );
       }
+    }
+
+    // Neither renamed nor dropped, the old table would be forgotten with its rows
+    for (const { tableName, renamedFrom } of d.renameConflicts) {
+      addRefusal(
+        refusals,
+        tableName,
+        `Table "${tableName}" is renamed from "${renamedFrom}", and both exist. If the rename is done, remove the leftover @db.table.renamed from the model ("${renamedFrom}" is then dropped as a removed table); otherwise move the rows by hand.`,
+      );
     }
 
     for (const t of d.tables) {

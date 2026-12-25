@@ -291,6 +291,58 @@ export function computeColumnDiff(
     return true;
   };
 
+  /** Type, nullability and default of a field against the column it has now. */
+  const compare = (field: TDbFieldMeta, existingCol: TExistingColumn): void => {
+    // Check type change (requires typeMapper)
+    const mappedType = typeMapper?.(field);
+    if (mappedType !== undefined && isColumnTypeChanged(existingCol.type, mappedType)) {
+      typeChanged.push({ field, existingType: existingCol.type });
+    }
+
+    // Check nullable change — skip primary keys (SQLite PRAGMA reports notnull=0
+    // for INTEGER PRIMARY KEY even though it enforces non-null on them)
+    if (!field.isPrimaryKey && !existingCol.pk) {
+      const desiredNotNull = !field.optional;
+      if (existingCol.notnull !== desiredNotNull) {
+        nullableChanged.push({ field, wasNullable: !existingCol.notnull });
+      }
+    }
+
+    // Check default value change — only when a baseline exists.
+    // When existingCol.dflt_value is undefined, we have no baseline
+    // (e.g., old DDL without DEFAULT clause) and can't detect changes —
+    // except a `now` / `uuid` default the engine applies itself
+    // (`nativeDefaultFns`): the table layer leaves such a field out of an
+    // INSERT, so a column without it would reject the row. A `store`
+    // value has no DDL default to miss.
+    const liveDefault = existingCol.dflt_value;
+    const desiredDefault = serializeDefaultValue(field.defaultValue);
+    const fn = field.defaultValue?.kind === "fn" ? field.defaultValue.fn : undefined;
+    const missingNative =
+      fn !== undefined &&
+      fn !== "increment" &&
+      fn !== "store" &&
+      opts?.nativeDefaultFns?.has(fn) === true;
+    if (
+      (liveDefault !== undefined || missingNative) &&
+      liveDefault !== desiredDefault &&
+      // Rounded to the scale the column has after this sync — the model's
+      // type when it changes (a DECIMAL(10,2) → (10,3) keeps 2.345)
+      !sameDefaultValue(field, liveDefault, desiredDefault, mappedType ?? existingCol.type) &&
+      !(
+        liveDefault !== undefined &&
+        desiredDefault !== undefined &&
+        opts?.reportedDefault?.(desiredDefault, field) === liveDefault
+      )
+    ) {
+      defaultChanged.push({
+        field,
+        oldDefault: liveDefault,
+        newDefault: desiredDefault,
+      });
+    }
+  };
+
   for (const field of desired) {
     if (field.ignored) {
       continue;
@@ -304,65 +356,19 @@ export function computeColumnDiff(
         conflicts.push({ field, oldName: field.renamedFrom, conflictsWith: field.physicalName });
         renamedOldNames.add(field.renamedFrom);
       } else if (!checkDerived(field, existingCol, field.physicalName)) {
-        // Check type change (requires typeMapper)
-        const mappedType = typeMapper?.(field);
-        if (mappedType !== undefined && isColumnTypeChanged(existingCol.type, mappedType)) {
-          typeChanged.push({ field, existingType: existingCol.type });
-        }
-
-        // Check nullable change — skip primary keys (SQLite PRAGMA reports notnull=0
-        // for INTEGER PRIMARY KEY even though it enforces non-null on them)
-        if (!field.isPrimaryKey && !existingCol.pk) {
-          const desiredNotNull = !field.optional;
-          if (existingCol.notnull !== desiredNotNull) {
-            nullableChanged.push({ field, wasNullable: !existingCol.notnull });
-          }
-        }
-
-        // Check default value change — only when a baseline exists.
-        // When existingCol.dflt_value is undefined, we have no baseline
-        // (e.g., old DDL without DEFAULT clause) and can't detect changes —
-        // except a `now` / `uuid` default the engine applies itself
-        // (`nativeDefaultFns`): the table layer leaves such a field out of an
-        // INSERT, so a column without it would reject the row. A `store`
-        // value has no DDL default to miss.
-        const liveDefault = existingCol.dflt_value;
-        const desiredDefault = serializeDefaultValue(field.defaultValue);
-        const fn = field.defaultValue?.kind === "fn" ? field.defaultValue.fn : undefined;
-        const missingNative =
-          fn !== undefined &&
-          fn !== "increment" &&
-          fn !== "store" &&
-          opts?.nativeDefaultFns?.has(fn) === true;
-        if (
-          (liveDefault !== undefined || missingNative) &&
-          liveDefault !== desiredDefault &&
-          // Rounded to the scale the column has after this sync — the model's
-          // type when it changes (a DECIMAL(10,2) → (10,3) keeps 2.345)
-          !sameDefaultValue(field, liveDefault, desiredDefault, mappedType ?? existingCol.type) &&
-          !(
-            liveDefault !== undefined &&
-            desiredDefault !== undefined &&
-            opts?.reportedDefault?.(desiredDefault, field) === liveDefault
-          )
-        ) {
-          defaultChanged.push({
-            field,
-            oldDefault: liveDefault,
-            newDefault: desiredDefault,
-          });
-        }
+        compare(field, existingCol);
       }
       continue;
     }
     const oldName = oldNameOf(field);
     if (oldName !== undefined) {
-      // Column exists under old name → rename. A derived column that also
-      // changed its expression (or kind) is rebuilt after the rename, under
-      // its new name — the rename alone would keep the old expression.
+      // Column exists under old name → rename. What else changed about it is
+      // applied after the rename, under its new name: left out here, the run
+      // would store its hash and no later one would look again.
+      const oldCol = existingByName.get(oldName)!;
       renamed.push({ field, oldName });
       renamedOldNames.add(oldName);
-      checkDerived(field, existingByName.get(oldName)!, oldName);
+      if (!checkDerived(field, oldCol, oldName)) compare(field, oldCol);
     } else {
       added.push(field);
     }

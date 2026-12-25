@@ -167,6 +167,37 @@ export function encryptedWithoutValue(diff: TColumnDiff, encrypted: ReadonlySet<
     .map((fd) => fd.path);
 }
 
+/**
+ * The fields that become a list or an object while their column stays the same text column
+ * (SQLite has one type for both): the values it holds are no JSON, and no read would succeed.
+ */
+export function textsReadAsJson(
+  readable: AtscriptDbReadable,
+  diff: TColumnDiff,
+  snapshot: TTableSnapshot | undefined | null,
+): string[] {
+  const { storedDescriptors, flatMap, nestedObjects } = readable.getMetadata();
+  if (nestedObjects || !snapshot) return [];
+  const old = new Map(snapshot.fields.map((f) => [f.physicalName, f]));
+  const converted = new Set(diff.typeChanged.map((tc) => tc.field.physicalName));
+  return storedDescriptors
+    .filter((fd) => {
+      const was = old.get(
+        diff.renamed.find((r) => r.field.physicalName === fd.physicalName)?.oldName ??
+          fd.physicalName,
+      );
+      return (
+        fd.storage === "json" &&
+        !converted.has(fd.physicalName) &&
+        !hasStringMember(flatMap.get(fd.path)) &&
+        was !== undefined &&
+        was.storage !== "json" &&
+        !JSON_TEXT_DESIGN_TYPES.has(was.designType)
+      );
+    })
+    .map((fd) => fd.path);
+}
+
 /** The copy targets {@link applyJsonColumnMigration} adds: those not in the table yet. */
 function copyTargetsToAdd(migration: TJsonColumnMigration, diff: TColumnDiff): TDbFieldMeta[] {
   const targets = new Set(migration.copies.flatMap((c) => c.targets.map((t) => t.column)));

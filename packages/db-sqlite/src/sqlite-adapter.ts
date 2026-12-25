@@ -1336,6 +1336,13 @@ export class SqliteAdapter extends BaseDbAdapter {
         }
         this._log(ddl);
         this.driver.exec(ddl);
+        const generated = generatedValueSql(field);
+        if (generated) {
+          // The rows that exist get what an insert would have given them
+          const fill = `UPDATE "${esc(tableName)}" SET "${esc(field.physicalName)}" = ${generated}`;
+          this._log(fill);
+          this.driver.exec(fill);
+        }
         added.push(field.physicalName);
       }
 
@@ -1404,9 +1411,25 @@ export class SqliteAdapter extends BaseDbAdapter {
 
           this._keepSequence(tableName, tempName);
 
-          // 4. Drop old, rename new into place
+          // 4. Drop old, rename new into place. The indexes and triggers somebody added by hand
+          // go with the old table: the model's are made again by syncIndexes(), nobody makes these.
+          const own = this.driver
+            .all<{ type: string; name: string; sql: string }>(
+              "SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? AND type IN ('index', 'trigger') AND sql IS NOT NULL",
+              [tableName],
+            )
+            .filter((o) => !o.name.startsWith("atscript__"));
           this.driver.exec(`DROP TABLE IF EXISTS "${esc(tableName)}"`);
           this.driver.exec(`ALTER TABLE "${esc(tempName)}" RENAME TO "${esc(tableName)}"`);
+          for (const { type, name, sql } of own) {
+            try {
+              this.driver.exec(sql);
+            } catch (error) {
+              throw new Error(
+                `The ${type} "${name}" of "${tableName}" is not in the model and does not fit the new table: ${(error as Error).message}. Drop it, then sync again.`,
+              );
+            }
+          }
           this._incrementSeeded = false;
           this._seedIncrementStart();
         });
@@ -2870,6 +2893,16 @@ function andWhere(left: TSqlFragment, right: TSqlFragment): TSqlFragment {
     return left;
   }
   return { sql: `${left.sql} AND (${right.sql})`, params: [...left.params, ...right.params] };
+}
+
+/** SQL for the value a `@db.default.now` / `.uuid` field gets on insert (made by the table layer here). */
+function generatedValueSql(field: TDbFieldMeta): string | undefined {
+  const fn = field.defaultValue?.kind === "fn" ? field.defaultValue.fn : undefined;
+  if (fn === "now") return String(Date.now());
+  if (fn !== "uuid") return undefined;
+  const hex = (bytes: number) => `lower(hex(randomblob(${bytes})))`;
+  const variant = "substr('89ab', abs(random()) % 4 + 1, 1)";
+  return `${hex(4)} || '-' || ${hex(2)} || '-4' || substr(${hex(2)}, 2) || '-' || ${variant} || substr(${hex(2)}, 2) || '-' || ${hex(6)}`;
 }
 
 /** Normalizes SQLite PRAGMA dflt_value to match serialized format.
