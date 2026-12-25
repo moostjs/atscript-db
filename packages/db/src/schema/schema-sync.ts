@@ -1478,8 +1478,15 @@ export class SchemaSync {
         const unfilled =
           readable.syncMethod === "drop"
             ? []
-            : encryptedWithoutValue(facts.diff, readable.getMetadata().encryptedFields);
-        const texts = textsReadAsJson(readable, facts.diff, storedSnapshot);
+            : await encryptedWithoutValue(
+                facts.diff,
+                readable.getMetadata().encryptedFields,
+                // (a renamed table is not there yet under the name that `count` reads)
+                async (column) =>
+                  !!pendingRename ||
+                  (await adapter.count({ filter: { [column]: null }, controls: {} })) > 0,
+              );
+        const texts = await textsReadAsJson(readable, facts.diff, storedSnapshot, dbName);
         if (
           losing.length + unfilled.length + texts.length > 0 &&
           (await adapter.hasRows(dbName)) !== false

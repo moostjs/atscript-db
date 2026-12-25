@@ -882,6 +882,13 @@ export abstract class BaseDbAdapter {
   reportedDefault?(desired: string, field: TDbFieldMeta): string;
 
   /**
+   * Whether the text column holds a value that is no JSON list or object. Schema sync asks it when
+   * the field becomes one while its column stays the same (SQLite). Optional — without it, sync
+   * refuses the change while the table has rows.
+   */
+  holdsPlainText?(column: string, tableName: string): Promise<boolean>;
+
+  /**
    * The collation this adapter gives the column of a `@db.column.collate` field, named as
    * `getExistingColumns` reports the live one (`TExistingColumn.collation`). Schema sync compares
    * the two. Optional — omit when the adapter's columns have no collation.

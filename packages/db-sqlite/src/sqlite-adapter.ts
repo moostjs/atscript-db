@@ -1436,7 +1436,8 @@ export class SqliteAdapter extends BaseDbAdapter {
               "SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? AND type IN ('index', 'trigger') AND sql IS NOT NULL",
               [tableName],
             )
-            .filter((o) => !o.name.startsWith("atscript__"));
+            // (the triggers of a full-text index begin with the table's name, an old one after a rename)
+            .filter((o) => !o.name.startsWith("atscript__") && !/__(fts|vec)__/.test(o.name));
           this.driver.exec(`DROP TABLE IF EXISTS "${esc(tableName)}"`);
           this.driver.exec(`ALTER TABLE "${esc(tempName)}" RENAME TO "${esc(tableName)}"`);
           for (const { type, name, sql } of own) {
@@ -1621,6 +1622,17 @@ export class SqliteAdapter extends BaseDbAdapter {
     });
   }
 
+  async holdsPlainText(column: string, tableName: string): Promise<boolean> {
+    return this._stmt(() => {
+      const c = `"${esc(column)}"`;
+      const sql =
+        `SELECT 1 AS one FROM "${esc(tableName)}" WHERE ${c} IS NOT NULL AND ` +
+        `CASE WHEN json_valid(${c}) THEN json_type(${c}) NOT IN ('array', 'object') ELSE 1 END LIMIT 1`;
+      this._log(sql);
+      return this.driver.get<{ one: number }>(sql) != null;
+    });
+  }
+
   async countKeyViolations(columns: readonly string[], tableName?: string): Promise<number> {
     return this._stmt(() => {
       const target = `"${esc(tableName ?? this.resolveTableName())}"`;
@@ -1730,7 +1742,12 @@ export class SqliteAdapter extends BaseDbAdapter {
         dflt_value: string | null;
         hidden: number;
       }>(`PRAGMA table_xinfo("${esc(tableName)}")`);
-      const fields = new Map(this._table?.fieldDescriptors.map((f) => [f.physicalName, f]));
+      // (a field that this sync renames is still there under its old name)
+      const fields = new Map(
+        this._table?.fieldDescriptors.flatMap((f) =>
+          [f.physicalName, f.renamedFrom].filter((n) => n !== undefined).map((n) => [n, f]),
+        ),
+      );
       const collations = [...fields.values()].some((f) => f.collate)
         ? declaredCollations(
             this.driver.get<{ sql: string | null }>(

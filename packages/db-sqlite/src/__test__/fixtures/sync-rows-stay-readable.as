@@ -187,3 +187,86 @@ export interface SrNumeric {
 
     amount: number
 }
+
+@db.table 'sr_items'
+export interface SrEncryptedOptional {
+    @meta.id
+    id: number
+
+    v: string
+
+    amount: number
+
+    @db.encrypted
+    token?: string
+}
+
+// `v` holds a JSON object as text
+@db.table 'sr_items'
+export interface SrParsed {
+    @meta.id
+    id: number
+
+    @db.json
+    v: { a?: string }
+
+    amount: number
+}
+
+@db.table 'sr_items'
+export interface SrGrownRenamed {
+    @meta.id
+    id: number
+
+    v: string
+
+    amount: number
+
+    @db.column.renamed 'plan'
+    tier: string
+
+    tags: string[]
+
+    @db.json
+    prefs: { theme?: string }
+}
+
+@db.table 'sr_texts'
+export interface SrTexts {
+    @meta.id
+    id: number
+
+    @db.index.fulltext 'ft'
+    title: string
+
+    @db.index.fulltext 'ft'
+    body?: string
+
+    tip?: string
+}
+
+@db.table 'sr_pages'
+@db.table.renamed 'sr_texts'
+export interface SrPages {
+    @meta.id
+    id: number
+
+    @db.index.fulltext 'ft'
+    title: string
+
+    @db.index.fulltext 'ft'
+    body?: string
+
+    tip?: string
+}
+
+@db.table 'sr_pages'
+export interface SrPagesShort {
+    @meta.id
+    id: number
+
+    @db.index.fulltext 'ft'
+    title: string
+
+    tip: string
+}

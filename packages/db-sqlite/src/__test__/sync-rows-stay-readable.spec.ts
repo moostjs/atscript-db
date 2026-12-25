@@ -182,3 +182,56 @@ it("a rename whose old and new table both exist is refused", async () => {
   expect(result.status).toBe("refused");
   expect(result.entries.flatMap((e) => e.errors).join()).toContain("and both exist");
 });
+
+// WHY: the check looked only for rows, so the advice of its own message never worked.
+it("an optional encrypted field becomes required once every row has a value", async () => {
+  await sync("SrEncryptedOptional");
+  await table("SrEncryptedOptional").insertMany([
+    { ...base, token: "t1" },
+    { ...base, id: 2 },
+  ]);
+  expect((await sync("SrEncrypted")).status).toBe("failed");
+  await table("SrEncryptedOptional").updateOne({ id: 2, token: "t2" });
+  expect((await sync("SrEncrypted")).status).toBe("synced");
+  expect(await table("SrEncrypted").findById(2)).toEqual({ ...base, id: 2, token: "t2" });
+});
+
+it("a text column becomes an object when its texts are JSON objects", async () => {
+  await sync("SrBase");
+  await table("SrBase").insertMany([
+    { ...base, v: '{"a":"b"}' },
+    { ...base, id: 2, v: "12" },
+  ]);
+  const refused = await sync("SrParsed");
+  expect(refused.entries.flatMap((e) => e.errors).join()).toContain("holds plain text");
+  await table("SrBase").updateOne({ id: 2, v: "{}" });
+  expect((await sync("SrParsed")).status).toBe("synced");
+  expect((await table("SrParsed").findMany({})).map((r: any) => r.v)).toEqual([{ a: "b" }, {}]);
+});
+
+// WHY: the value that filled the old rows came back as a changed default, which rebuilt the table.
+it("a plain rename of a field that a sync added is only a rename", async () => {
+  await sync("SrBase");
+  await table("SrBase").insertOne(base);
+  await sync("SrGrown");
+  await table("SrGrown").updateOne({ id: 1, plan: "gold" });
+  const entry = (await plan("SrGrownRenamed", { safe: true })).entries.find(
+    (e) => e.name === "sr_items",
+  )!;
+  expect([entry.defaultChanges, entry.skipped]).toEqual([[], []]);
+  expect((await sync("SrGrownRenamed")).status).toBe("synced");
+  expect(await table("SrGrownRenamed").findById(1)).toMatchObject({ tier: "gold" });
+});
+
+// WHY: the triggers of the old full-text index were taken for the user's own, made again, and every
+// write failed at the column that is gone.
+it("a renamed full-text table can be written after a rebuild", async () => {
+  await sync("SrTexts");
+  await table("SrTexts").insertOne({ id: 1, title: "red fox", body: "x", tip: "t" });
+  expect((await sync("SrPages")).status).toBe("synced");
+  expect((await sync("SrPagesShort")).status).toBe("synced");
+  await table("SrPagesShort").insertOne({ id: 2, title: "red hen", tip: "t" });
+  await table("SrPagesShort").updateOne({ id: 1, title: "blue fox" });
+  const found = await table("SrPagesShort").search("red", { filter: {} });
+  expect(found.map((r: any) => r.id)).toEqual([2]);
+});
