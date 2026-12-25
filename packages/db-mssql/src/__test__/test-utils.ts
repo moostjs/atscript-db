@@ -44,6 +44,8 @@ export interface TMockDriverOptions {
   answer?: (sql: string, params?: unknown[]) => unknown[] | undefined;
   /** Server facts of `serverInfo()`. */
   info?: Partial<TMssqlServerInfo>;
+  /** `knownServerInfo()` answers `undefined` (no connection has read the facts yet). */
+  unknownInfo?: boolean;
 }
 
 export type TMockDriver = TMssqlDriver & {
@@ -60,6 +62,20 @@ export function createMockDriver(options: TMockDriverOptions = {}): TMockDriver 
   const begun: Array<TDbIsolationLevel | undefined> = [];
   let commits = 0;
   let rollbacks = 0;
+  const info: TMssqlServerInfo = {
+    majorVersion: 17,
+    engineEdition: 3,
+    compatibilityLevel: 170,
+    readCommittedSnapshot: true,
+    xactAbort: false,
+    ansiWarnings: true,
+    arithAbort: true,
+    ansiPadding: true,
+    concatNullYieldsNull: true,
+    fullTextInstalled: true,
+    vectorType: true,
+    ...options.info,
+  };
   const pick = (sql: string, params?: unknown[]) =>
     options.answer?.(sql, params) ?? options.all?.find(([s]) => sql.includes(s))?.[1];
 
@@ -110,19 +126,9 @@ export function createMockDriver(options: TMockDriverOptions = {}): TMockDriver 
       };
     },
     async serverInfo(): Promise<TMssqlServerInfo> {
-      return {
-        majorVersion: 17,
-        engineEdition: 3,
-        compatibilityLevel: 170,
-        readCommittedSnapshot: true,
-        xactAbort: false,
-        ansiWarnings: true,
-        arithAbort: true,
-        ansiPadding: true,
-        concatNullYieldsNull: true,
-        ...options.info,
-      };
+      return info;
     },
+    knownServerInfo: () => (options.unknownInfo ? undefined : info),
     async close() {},
   };
 }

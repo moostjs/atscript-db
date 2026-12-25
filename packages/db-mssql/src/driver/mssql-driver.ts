@@ -96,7 +96,10 @@ const SERVER_INFO_SQL =
   `CAST(SESSIONPROPERTY('ARITHABORT') AS INT) AS "ab", ` +
   `CAST(SESSIONPROPERTY('ANSI_PADDING') AS INT) AS "ap", ` +
   `CAST(SESSIONPROPERTY('CONCAT_NULL_YIELDS_NULL') AS INT) AS "cn", ` +
-  `CAST(@@OPTIONS & 16384 AS INT) AS "xa"`;
+  `CAST(@@OPTIONS & 16384 AS INT) AS "xa", ` +
+  `CAST(SERVERPROPERTY('IsFullTextInstalled') AS INT) AS "fts", ` +
+  // (`TYPE_ID('vector')` is NULL on 2025; `sys.types` has it by name)
+  `(SELECT COUNT(*) FROM sys.types WHERE name = N'vector' AND is_user_defined = 0) AS "vec"`;
 
 const isOn = (value: unknown): boolean => value === true || Number(value) === 1;
 
@@ -129,6 +132,8 @@ async function readServerInfo(pool: TMssqlPoolLike, types: TMssqlTypes): Promise
     arithAbort: isOn(row.ab),
     ansiPadding: isOn(row.ap),
     concatNullYieldsNull: isOn(row.cn),
+    fullTextInstalled: isOn(row.fts),
+    vectorType: Number(row.vec) > 0,
   };
 }
 
@@ -220,6 +225,8 @@ export class MssqlDriver implements TMssqlDriver {
   private _pool?: TMssqlPoolLike;
   private _watched = false;
   private _ready?: Promise<TReady>;
+  /** The server facts, once a connection has read them. */
+  private _info?: TMssqlServerInfo;
   private _closing?: Promise<void>;
 
   constructor(
@@ -253,7 +260,8 @@ export class MssqlDriver implements TMssqlDriver {
       this._watched = true;
     }
     if (!pool.connected) await pool.connect();
-    return { mssql, pool, info: await readServerInfo(pool, mssql) };
+    this._info = await readServerInfo(pool, mssql);
+    return { mssql, pool, info: this._info };
   }
 
   async run(sql: string, params: unknown[] = []): Promise<TMssqlRunResult> {
@@ -289,6 +297,10 @@ export class MssqlDriver implements TMssqlDriver {
 
   async serverInfo(): Promise<TMssqlServerInfo> {
     return (await this._connect()).info;
+  }
+
+  knownServerInfo(): TMssqlServerInfo | undefined {
+    return this._info;
   }
 
   /** Idempotent: every call returns the first call's promise. A pool passed in is closed too. */

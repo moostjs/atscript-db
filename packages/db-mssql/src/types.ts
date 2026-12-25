@@ -51,6 +51,8 @@ export interface TMssqlDriver extends TMssqlExecutor {
   begin(isolation?: TDbIsolationLevel): Promise<TMssqlTransaction>;
   /** Server and session facts, read once (the first call connects). */
   serverInfo(): Promise<TMssqlServerInfo>;
+  /** The facts {@link serverInfo} read, once a connection has read them; never connects. */
+  knownServerInfo(): TMssqlServerInfo | undefined;
   /** Closes the pool; resolves without connecting when no statement ever ran. */
   close(): Promise<void>;
 }
@@ -75,6 +77,10 @@ export interface TMssqlServerInfo {
   ansiPadding: boolean;
   /** Session `CONCAT_NULL_YIELDS_NULL`. */
   concatNullYieldsNull: boolean;
+  /** `SERVERPROPERTY('IsFullTextInstalled')`: the Full-Text Search feature is installed. */
+  fullTextInstalled: boolean;
+  /** The server has the `vector` type (SQL Server 2025, Azure SQL). */
+  vectorType: boolean;
 }
 
 /** A node-mssql connection config object (`server`, `user`, `options`, `pool`, …). */

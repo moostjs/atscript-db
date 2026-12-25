@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, vi } from "vite-plus/test";
 import { computeColumnDiff } from "@atscript/db/sync";
 import type { TColumnDiff } from "@atscript/db";
 
+import { LIVE_FULLTEXT_SQL } from "../fulltext/plan";
 import { bindTable, prepareFixtures } from "./test-utils";
 import { catalogAnswer, ddlOf } from "./sync-catalog";
 import type { TMockCatalog } from "./sync-catalog";
@@ -102,7 +103,10 @@ describe("syncColumns", () => {
     expect(result).toEqual({ added: ["added", "note"], renamed: ["fresh"] });
     expect(driver.begun).toHaveLength(1);
     expect(driver.commits()).toBe(1);
-    expect(driver.calls.every((c) => c.via === "tx")).toBe(true);
+    // first, outside: whether a full-text index covers a changed column (it would be released)
+    const [fullText, ...inTx] = driver.calls;
+    expect([fullText!.via, fullText!.sql]).toEqual(["pool", LIVE_FULLTEXT_SQL]);
+    expect(inTx.every((c) => c.via === "tx")).toBe(true);
     expect(ddlOf(driver.calls)).toEqual([
       // 1. renames
       `EXEC sp_rename N'"ss_parents"."old"', N'fresh', N'COLUMN'`,

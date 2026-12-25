@@ -36,6 +36,8 @@ const SESSION_ROW = {
   ap: 1,
   cn: 1,
   xa: 0,
+  fts: 1,
+  vec: 1,
 };
 
 /** The text of a node-mssql type as bound: `nvarchar(4000)`, `nvarchar(max)`, `int`. */
@@ -162,6 +164,7 @@ describe("MssqlDriver: connecting", () => {
     await driver.all("SELECT 2");
     expect(pool.connects).toBe(1);
     expect(pool.sent.filter((s) => s.sql.includes("SESSIONPROPERTY"))).toHaveLength(1);
+    expect(driver.knownServerInfo()).toBe(await driver.serverInfo());
     expect(await driver.serverInfo()).toEqual({
       majorVersion: 17,
       engineEdition: 3,
@@ -172,6 +175,8 @@ describe("MssqlDriver: connecting", () => {
       arithAbort: true,
       ansiPadding: true,
       concatNullYieldsNull: true,
+      fullTextInstalled: true,
+      vectorType: true,
     });
   });
 

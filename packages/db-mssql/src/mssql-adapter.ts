@@ -5,7 +5,12 @@ import {
   ALL_VIEW_CAPABILITIES,
   BaseDbAdapter,
   NoopLogger,
+  describeFulltext,
+  defaultFulltextIndex,
   fkColumns,
+  resolveFulltextIndex,
+  searchIndexNotFound,
+  splitFulltextFields,
 } from "@atscript/db";
 import type {
   AggregateFn,
@@ -35,11 +40,13 @@ import type {
   TJsonCopyTarget,
   TPrimaryKeyChange,
   TReferencingForeignKey,
+  TSearchIndexInfo,
   TSyncColumnResult,
   TTransactionOptions,
   TValueFormatterPair,
   TViewCapability,
 } from "@atscript/db";
+import { resolveAggregateSearch } from "@atscript/db/agg";
 import {
   InsertSqlCache,
   buildAggregateCount,
@@ -78,6 +85,25 @@ import { decimalReads, restoreDecimals, textReads } from "./decimal-read";
 import { mssqlDialect, qi, quoteTableName } from "./dialect";
 import { mapWriteError, mssqlContention } from "./errors";
 import { buildWhere, decimalOperandPlaceholder, plainDecimal } from "./filter-builder";
+import {
+  DEFAULT_LCID,
+  groupLcid,
+  keepsStopwords,
+  needsServerLanguages,
+  serverLanguages,
+  stems,
+  stopwords,
+} from "./fulltext/languages";
+import { desiredFullText } from "./fulltext/plan";
+import type { TFullTextPlan } from "./fulltext/plan";
+import {
+  RANK_COLUMNS,
+  fullTextError,
+  fullTextNotInstalled,
+  fullTextSearch,
+} from "./fulltext/search";
+import type { TFullTextSearch } from "./fulltext/search";
+import { releaseFullText, syncFullText, waitForFullText } from "./fulltext/sync";
 import { defaultFill, planInsertMany, planInsertOne, sortByIdentity, without } from "./insert";
 import type { TMssqlInsertStatement, TMssqlInsertTarget } from "./insert";
 import { geoPointFormatter } from "./point-value";
@@ -86,10 +112,11 @@ import * as columns from "./sync/columns";
 import { run } from "./sync/context";
 import type { TMssqlSyncContext } from "./sync/context";
 import * as foreignKeys from "./sync/foreign-keys";
-import { fitKeyLengths, widenKeyLengths } from "./sync/key-length";
+import { fitKeyLengths, isRule3Text, widenKeyLengths } from "./sync/key-length";
 import * as objects from "./sync/objects";
 import { rebuildPrimaryKey } from "./sync/primary-key";
 import { recreateTable } from "./sync/recreate";
+import { sourceRead } from "./source-read";
 import {
   columnCollation as declaredCollation,
   isTextType,
@@ -100,6 +127,7 @@ import type {
   TMssqlAdapterOptions,
   TMssqlDriver,
   TMssqlExecutor,
+  TMssqlServerInfo,
   TMssqlTransaction,
 } from "./types";
 import {
@@ -518,10 +546,16 @@ export class MssqlAdapter extends BaseDbAdapter {
   }
 
   async count(query: DbQuery): Promise<number> {
-    const where = this._where(query.filter);
+    return this._countWhere(this._where(query.filter));
+  }
+
+  /** `COUNT_BIG(*)` of the table's rows matching `where`. */
+  private async _countWhere(where: TSqlFragment): Promise<number> {
     const sql = `SELECT COUNT_BIG(*) AS "cnt" FROM ${this._quotedTable()} WHERE ${where.sql}`;
     this._log(sql, where.params);
-    const row = await this._mapped(() => this._exec().get<{ cnt: unknown }>(sql, where.params));
+    const row = await this._mapped(() =>
+      this._fullText(() => this._exec().get<{ cnt: unknown }>(sql, where.params)),
+    );
     return Number(row?.cnt ?? 0);
   }
 
@@ -566,7 +600,8 @@ export class MssqlAdapter extends BaseDbAdapter {
    * picks leave the server as exact text, and so do decimal group keys (an
    * extra text column swapped in after the read); `$having` comparands of
    * those aliases bind through a DECIMAL cast. `$limit: 0` reads nothing,
-   * after the bucket zones are checked.
+   * after the bucket zones are checked. A `$search` groups the rows the
+   * text search matches (its predicate only: no relevance order).
    */
   async aggregate(query: DbQuery): Promise<Array<Record<string, unknown>>> {
     const controls = query.controls;
@@ -577,7 +612,10 @@ export class MssqlAdapter extends BaseDbAdapter {
     });
     if (!controls.$count && controls.$limit === 0) return [];
     const table = this.resolveTableName();
-    const where = this._where(query.filter);
+    const search = resolveAggregateSearch(controls);
+    const where = search
+      ? (await this._fullTextSearch(search.text, query, search.indexName)).where
+      : this._where(query.filter);
     const exact = new Set([...this._exact.columns.keys(), ...exactAliases(controls)]);
     const filterOptions = { placeholder: decimalOperandPlaceholder(exact) };
     if (controls.$count) {
@@ -591,7 +629,7 @@ export class MssqlAdapter extends BaseDbAdapter {
       this._log(sql, params);
       const row = await mapQueryErrors(
         mssqlDialect,
-        () => this._exec().get<{ count: unknown }>(sql, params),
+        () => this._fullText(() => this._exec().get<{ count: unknown }>(sql, params)),
         controls,
       );
       return [{ count: Number(row?.count ?? 0) }];
@@ -606,8 +644,236 @@ export class MssqlAdapter extends BaseDbAdapter {
       reads?.extra,
     );
     this._log(sql, params);
-    const rows = await mapQueryErrors(mssqlDialect, () => this._exec().all(sql, params), controls);
+    const rows = await mapQueryErrors(
+      mssqlDialect,
+      () => this._fullText(() => this._exec().all(sql, params)),
+      controls,
+    );
     return restoreDecimals(rows, reads);
+  }
+
+  // ── Text search (fulltext/*) ────────────────────────────────────────────
+
+  /** The table's fulltext groups, the default one, and whether one is `none` (no stop list), per index map. */
+  private _fulltextMemo?: {
+    src: Map<string, TDbIndex>;
+    all: TDbIndex[];
+    def?: TDbIndex;
+    keepsStopwords: boolean;
+  };
+  private _searchIndexesMemo?: {
+    src: Map<string, TDbIndex>;
+    info: TMssqlServerInfo | undefined;
+    list: TSearchIndexInfo[];
+  };
+  /** The definition of the full-text index a structural step dropped in this sync run (`releaseFullText`). */
+  private _released?: string;
+
+  private _fulltextIndexes(): NonNullable<MssqlAdapter["_fulltextMemo"]> {
+    const src = this._table.indexes;
+    if (this._fulltextMemo?.src !== src) {
+      const all = [...src.values()].filter((i) => i.type === "fulltext");
+      this._fulltextMemo = {
+        src,
+        all,
+        def: defaultFulltextIndex(all),
+        keepsStopwords: keepsStopwords(all.filter((i) => splitFulltextFields(i).text.length > 0)),
+      };
+    }
+    return this._fulltextMemo;
+  }
+
+  /**
+   * One text entry per `@db.index.fulltext` group (integer members described
+   * after the text ones) where the table can have SQL Server's full-text
+   * index: a table with a single-column primary key, on a server with
+   * Full-Text Search (assumed until a connection has read the server's
+   * facts). Elsewhere none: `$search` then searches the
+   * `@db.column.searchable` fields (rule 16).
+   */
+  override getSearchIndexes(): TSearchIndexInfo[] {
+    const src = this._table.indexes;
+    const info = this.driver.knownServerInfo();
+    let memo = this._searchIndexesMemo;
+    if (memo?.src !== src || memo.info !== info) {
+      const searchable =
+        !this._table.isView && this._pkCols.length === 1 && (info?.fullTextInstalled ?? true);
+      const { all, def } = this._fulltextIndexes();
+      const list = searchable
+        ? all.map((index): TSearchIndexInfo => ({
+            name: index.name,
+            aliases: [index.key],
+            description: describeFulltext(index, (names) => `full-text index on ${names}`),
+            type: "text",
+            fields: this._indexLogicalPaths(index),
+            isDefault: index === def,
+          }))
+        : [];
+      memo = this._searchIndexesMemo = { src, info, list };
+    }
+    return [...memo.list];
+  }
+
+  /**
+   * `CONTAINS` over the group's text members (`fulltext/condition.ts`), OR-ed
+   * with its integer arms. Without `$sort` rows come best first: integer-arm
+   * matches, then `CONTAINSTABLE`'s rank, then the key (the key alone under
+   * `$rank: false`). Rows written in the last seconds may not be found yet
+   * ({@link waitForSearchIndex}).
+   */
+  override async search(
+    text: string,
+    query: DbQuery,
+    indexName?: string,
+  ): Promise<Array<Record<string, unknown>>> {
+    if (!text.trim()) return [];
+    return this._searchPage(await this._fullTextSearch(text, query, indexName), query.controls);
+  }
+
+  /** {@link search}'s page and the count of every match (the same predicate). */
+  override async searchWithCount(
+    text: string,
+    query: DbQuery,
+    indexName?: string,
+  ): Promise<{ data: Array<Record<string, unknown>>; count: number }> {
+    if (!text.trim()) return { data: [], count: 0 };
+    const search = await this._fullTextSearch(text, query, indexName);
+    const page = this._searchPage(search, query.controls);
+    // a transaction is one connection: one statement after the other
+    if (this.inTransactionScope()) await page;
+    const [data, count] = await Promise.all([page, this._countWhere(search.where)]);
+    return { data, count };
+  }
+
+  /**
+   * Resolves once SQL Server's full-text index of this table has taken in
+   * every committed change: no pending change, no population running.
+   * Resolves at once for a table without one. Writes and searches never wait
+   * by themselves (rule 16): this is for tests and imports. Call it outside
+   * a transaction — the table's uncommitted changes count as pending until
+   * the transaction ends.
+   *
+   * @throws after `timeoutMs` (default 60 000), naming the pending count
+   */
+  async waitForSearchIndex(opts?: { timeoutMs?: number; intervalMs?: number }): Promise<void> {
+    await waitForFullText(this._exec(), this._quotedTable(), opts);
+  }
+
+  /** The search of `text` (not empty) over the index `indexName` (else the default one). */
+  private async _fullTextSearch(
+    text: string,
+    query: DbQuery,
+    indexName?: string,
+  ): Promise<TFullTextSearch> {
+    const { all, def, keepsStopwords: noStoplist } = this._fulltextIndexes();
+    const index = indexName ? resolveFulltextIndex(all, indexName) : def;
+    if (!index) throw searchIndexNotFound(indexName);
+    let lcid = DEFAULT_LCID;
+    let stopwordSet: Set<string> | undefined;
+    if (splitFulltextFields(index).text.length > 0) {
+      if (!(await this.driver.serverInfo()).fullTextInstalled) throw fullTextNotInstalled();
+      const exec = this._exec();
+      lcid = groupLcid(
+        index,
+        needsServerLanguages(index) ? await serverLanguages(exec, this.driver) : undefined,
+      );
+      // "all" leaves out a group of stop words only (SQL Server would match nothing)
+      if (index.match === "all" && !noStoplist) {
+        stopwordSet = await stopwords(exec, this.driver, lcid);
+      }
+    }
+    return fullTextSearch({
+      table: this.resolveTableName(),
+      index,
+      text,
+      filter: this._where(query.filter),
+      controls: query.controls,
+      pkCol: this._pkCols[0]!,
+      lcid,
+      stem: stems(index, lcid),
+      stopwords: stopwordSet,
+      placeholder: this._exact.where?.placeholder,
+    });
+  }
+
+  /** A search page: ranked over the `CONTAINSTABLE` join, else over the table; the join's columns removed. */
+  private async _searchPage(
+    search: TFullTextSearch,
+    controls: DbQuery["controls"],
+  ): Promise<Array<Record<string, unknown>>> {
+    const source = search.rankedFrom ?? { sql: this._quotedTable(), params: [] };
+    const rows = await this._readFrom(source, search.where, controls, search.order);
+    if (search.rankedFrom) {
+      for (const row of rows) for (const column of RANK_COLUMNS) delete row[column];
+    }
+    return rows;
+  }
+
+  /**
+   * A page read from `source` (`sourceRead`) with the decimal reads' extra
+   * columns, the decimals restored as exact text. `$limit: 0` reads nothing.
+   */
+  private async _readFrom(
+    source: TSqlFragment,
+    where: TSqlFragment,
+    controls: DbQuery["controls"],
+    order: TSqlFragment,
+  ): Promise<Array<Record<string, unknown>>> {
+    if (controls.$limit === 0) return [];
+    const reads = decimalReads(this._exact.columns, controls.$select);
+    const { sql, params } = sourceRead(source, where, controls, order, reads?.extra);
+    this._log(sql, params);
+    return restoreDecimals(
+      await this._mapped(() => this._fullText(() => this._exec().all(sql, params))),
+      reads,
+    );
+  }
+
+  /** Runs a read that may search, a full-text error rethrown as its `DbError` (`fullTextError`). */
+  private _fullText<R>(fn: () => Promise<R>): Promise<R> {
+    return fn().catch((error: unknown) => {
+      throw fullTextError(error, this._table.tableName) ?? error;
+    });
+  }
+
+  /** The full-text index the model wants (`desiredFullText`), the server's facts read first. */
+  private async _fullTextPlan(): Promise<TFullTextPlan | undefined> {
+    const info = await this.driver.serverInfo();
+    const languages = this._fulltextIndexes().all.some(needsServerLanguages)
+      ? await serverLanguages(this._exec(), this.driver)
+      : undefined;
+    return desiredFullText({
+      table: this._table.tableName,
+      indexes: this._table.indexes,
+      pkCols: this._pkCols,
+      isView: this._table.isView,
+      fullTextInstalled: info.fullTextInstalled,
+      available: languages,
+    });
+  }
+
+  /** The definition of the full-text index a structural step released since the last call, if any. */
+  private _takeReleased(): string | undefined {
+    const released = this._released;
+    this._released = undefined;
+    return released;
+  }
+
+  /**
+   * The columns of `diff` whose change SQL Server refuses while the
+   * full-text index covers them (`releaseFullText`): type and collation
+   * changes, a default that moves a rule-3 key length or removes an
+   * IDENTITY, a derived column renamed (dropped and added again).
+   */
+  private _structuralColumns(diff: TColumnDiff): string[] {
+    return [
+      ...diff.typeChanged.map((c) => c.field.physicalName),
+      ...(diff.collationChanged ?? []).map((c) => c.field.physicalName),
+      ...diff.defaultChanged
+        .filter((c) => c.oldDefault === "fn:increment" || isRule3Text(c.field))
+        .map((c) => c.field.physicalName),
+      ...diff.renamed.filter((r) => r.field.derived).map((r) => r.oldName),
+    ];
   }
 
   // ── Inserts ─────────────────────────────────────────────────────────────
@@ -912,36 +1178,46 @@ export class MssqlAdapter extends BaseDbAdapter {
    * rebuilds the index. Rule 3's key length moves with the indexes: a text
    * member without a length is narrowed to `NVARCHAR(255)` right before its
    * index is created, and widened back to `NVARCHAR(MAX)` once no index is
-   * left over it (also when another index failed).
+   * left over it (also when another index failed). The full-text index
+   * comes last (`fulltext/sync.ts`), reported as `atscript__fulltext`: a
+   * key-length ALTER may have released it.
    */
   protected override async _syncIndexes(dryRun: boolean): Promise<TIndexChange[]> {
     const ctx = this._syncContext();
     const { quoted, unfiltered } = ctx.table!;
     const exec = this._exec();
-    try {
-      return await this.syncIndexesWithDiff({
-        dryRun,
-        skipIndex: (index) =>
-          index.type === "plain" || index.type === "unique" ? undefined : null,
-        listExisting: async () =>
-          groupIndexRows(
-            await exec.all<{ name: string; col: string; desc: boolean; filter: string | null }>(
-              LIST_INDEXES_SQL,
-              [quoted],
-            ),
+    let failure: unknown;
+    const failed = (error: unknown): [] => {
+      failure ??= error;
+      return [];
+    };
+    const changes = await this.syncIndexesWithDiff({
+      dryRun,
+      skipIndex: (index) => (index.type === "plain" || index.type === "unique" ? undefined : null),
+      listExisting: async () =>
+        groupIndexRows(
+          await exec.all<{ name: string; col: string; desc: boolean; filter: string | null }>(
+            LIST_INDEXES_SQL,
+            [quoted],
           ),
-        renderDesiredDefinition: (index) => indexFilterDefinition(index, unfiltered),
-        renderDesiredColumn: (_index, f) => indexPart(f.name, f.sort === "desc"),
-        createIndex: async (index, name) => {
-          await fitKeyLengths(ctx, index);
-          await run(ctx, createIndexSql(quoted, index, name, unfiltered));
-        },
-        dropIndex: (name) => run(ctx, dropIndexSql(quoted, name)),
-      });
-    } finally {
-      // (also when an index failed: a column whose last index went is widened)
-      if (!dryRun) await widenKeyLengths(ctx);
-    }
+        ),
+      renderDesiredDefinition: (index) => indexFilterDefinition(index, unfiltered),
+      renderDesiredColumn: (_index, f) => indexPart(f.name, f.sort === "desc"),
+      createIndex: async (index, name) => {
+        await fitKeyLengths(ctx, index);
+        await run(ctx, createIndexSql(quoted, index, name, unfiltered));
+      },
+      dropIndex: (name) => run(ctx, dropIndexSql(quoted, name)),
+    }).catch(failed);
+    // (also when an index failed: a column whose last index went is widened)
+    if (!dryRun) await widenKeyLengths(ctx).catch(failed);
+    const fullText = await this._fullTextPlan()
+      .then((desired) =>
+        syncFullText(ctx, { dryRun, released: dryRun ? undefined : this._takeReleased(), desired }),
+      )
+      .catch(failed);
+    if (failure !== undefined) throw failure;
+    return [...changes, ...fullText];
   }
 
   // ── Schema sync ─────────────────────────────────────────────────────────
@@ -983,6 +1259,10 @@ export class MssqlAdapter extends BaseDbAdapter {
       log: (sql) => this._log(sql),
       logger: this.logger,
       qualify: (name, inSchema = schema) => (inSchema ? `${qi(inSchema)}.${qi(name)}` : qi(name)),
+      releasedFullText: (definition) => {
+        // the first release of the run: the index the table had
+        this._released ??= definition;
+      },
       table: table && {
         name: table.tableName,
         quoted: this._quotedTable(),
@@ -1019,15 +1299,22 @@ export class MssqlAdapter extends BaseDbAdapter {
    */
   async syncColumns(diff: TColumnDiff): Promise<TSyncColumnResult> {
     this._assertIncrements();
-    return columns.syncColumns(this._syncContext(), diff);
+    const ctx = this._syncContext();
+    // SQL Server refuses these while the full-text index covers them (outside the transaction)
+    await releaseFullText(ctx, this._structuralColumns(diff));
+    return columns.syncColumns(ctx, diff);
   }
 
   async dropColumns(names: string[]): Promise<void> {
-    await columns.dropColumns(this._syncContext(), names);
+    const ctx = this._syncContext();
+    await releaseFullText(ctx, names);
+    await columns.dropColumns(ctx, names);
   }
 
   async dropIndexesForColumns(names: string[]): Promise<void> {
-    await columns.dropIndexesForColumns(this._syncContext(), names);
+    const ctx = this._syncContext();
+    await releaseFullText(ctx, names);
+    await columns.dropIndexesForColumns(ctx, names);
   }
 
   /**
@@ -1047,8 +1334,11 @@ export class MssqlAdapter extends BaseDbAdapter {
     await recreateTable(this._syncContext());
   }
 
+  /** The full-text index is released first: its key index is the primary key's. */
   async rebuildPrimaryKey(change: TPrimaryKeyChange): Promise<void> {
-    await rebuildPrimaryKey(this._syncContext(), change);
+    const ctx = this._syncContext();
+    await releaseFullText(ctx, "key");
+    await rebuildPrimaryKey(ctx, change);
   }
 
   async countKeyViolations(cols: readonly string[], tableName?: string): Promise<number> {

@@ -6,11 +6,13 @@
  * after the last one is gone; introspection reports such a column's live
  * 255 / MAX as the model's type, so adding or dropping an index is index work
  * only (no type change, nothing destructive). Narrowing refuses a longer
- * value (2628) instead of cutting it.
+ * value (2628) instead of cutting it. A column of the table's full-text
+ * index releases it first (SQL Server refuses the type change, 7614).
  */
 import type { TDbFieldMeta, TDbIndex } from "@atscript/db";
 
 import { errorNumber } from "../driver/driver-error";
+import { releaseFullText } from "../fulltext/sync";
 import {
   KEY_TEXT_TYPE,
   MAX_TEXT_TYPE,
@@ -91,6 +93,7 @@ export async function fitKeyLengths(ctx: TMssqlSyncContext, index: TDbIndex): Pr
       mssqlCollateClause(field, KEY_TEXT_TYPE, col.collation),
       col.nullable,
     );
+    await releaseFullText(ctx, [col.name]);
     try {
       await run(ctx, sql);
     } catch (error) {
@@ -124,6 +127,7 @@ export async function widenKeyLengths(ctx: TMssqlSyncContext): Promise<void> {
   for (const field of narrow) {
     if (indexed.has(field.physicalName)) continue;
     const col = live.get(field.physicalName)!;
+    await releaseFullText(ctx, [col.name]);
     await run(
       ctx,
       alterColumnSql(

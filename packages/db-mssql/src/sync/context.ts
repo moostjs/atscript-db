@@ -15,6 +15,12 @@ export interface TMssqlSyncContext {
   table?: TMssqlSyncTable;
   /** `"s"."name"`: in `schema`, else in the bound table's schema, else unqualified (the login's default schema). */
   qualify(name: string, schema?: string): string;
+  /**
+   * A structural step dropped the table's full-text index of `definition`
+   * (`releaseFullText`): index sync re-creates it and reports a change only
+   * against that definition.
+   */
+  releasedFullText?(definition: string): void;
 }
 
 /** The bound table of a {@link TMssqlSyncContext}. */
