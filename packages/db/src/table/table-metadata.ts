@@ -1432,6 +1432,24 @@ export class TableMetadata {
     return selfOrAncestor(path, this.versionExemptPaths) !== undefined;
   }
 
+  /**
+   * Whether the generated default of `path` is never left to the database: of an encrypted field it
+   * would be stored as plain text, and a `now` of a text field is an ISO text, not a number.
+   */
+  isGeneratedInCode(path: string): boolean {
+    const def = this.defaults.get(path);
+    return (
+      def?.kind === "fn" &&
+      (this.encryptedFields.has(path) || (def.fn === "now" && this.isTextField(path)))
+    );
+  }
+
+  /** Whether `path` holds a text. */
+  isTextField(path: string): boolean {
+    const type = this.flatMap.get(path);
+    return type !== undefined && resolveDesignType(type) === "string";
+  }
+
   // ── Private: encrypted / geo build-time constraints ──────────────────────
 
   /**
@@ -1884,7 +1902,7 @@ export class TableMetadata {
         optional: skipFlattening ? type.optional === true : this._columnNullable(path, type),
         isPrimaryKey: this.primaryKeys.includes(path),
         ignored: this.ignoredFields.has(path),
-        defaultValue: this.defaults.get(path),
+        defaultValue: this.isGeneratedInCode(path) ? undefined : this.defaults.get(path),
         storage,
         flattenedFrom: isFlattened ? path : undefined,
         renamedFrom,

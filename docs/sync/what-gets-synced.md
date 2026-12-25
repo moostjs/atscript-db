@@ -126,6 +126,8 @@ On the SQL adapters an object field annotated `@db.json` keeps its whole value i
 - a field stored as text that becomes a JSON-stored union with a string member (`extra: string` → `extra: Address | string`): text that is not JSON is rewritten as a JSON string before the column becomes a JSON column — `~ extra — text values as JSON`;
 - malformed JSON, or a value that does not convert to its new column's type, makes the table an error entry — the old column and its data stay. Fields the copy cannot fill (`@db.encrypted`, `db.geoPoint`, a MySQL `TIMESTAMP` / `DATETIME` column) refuse the table in the plan. The new columns are added nullable and without defaults, filled by the copy, then given their `NOT NULL` and `@db.default` (on SQLite by recreating the table) — a `NOT NULL` column's default would fill every row and hide it from the copy. In `--safe` mode the copy runs, the `NOT NULL` and defaults are skipped and pending (`'nullable-defaults'`, in the plan too). A column the stored snapshot knows as a plain scalar is not copied.
 
+The other way, an object field that gets `@db.json` or `@db.encrypted`, has no copy: on a table with rows the sync stops with an error instead of dropping the `__` columns. Sync with `--safe` (it adds the new column and keeps the old ones), move the values, then sync again. An empty table, and one with `@db.sync.method 'drop'`, is changed at once.
+
 When the copy is refused, fix the data, keep `@db.json` on the field so the value stays in one column, or migrate the data manually and drop the old column.
 
 ### Nullable Change

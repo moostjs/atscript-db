@@ -142,6 +142,20 @@ export function planJsonColumnMigration(
   return out.copies.length > 0 || out.jsonify.length > 0 || out.errors.length > 0 ? out : NONE;
 }
 
+/**
+ * The objects whose `__` columns this sync would drop for one new column that keeps the whole
+ * value (`@db.json` or `@db.encrypted` was added to the field): nothing copies the values.
+ */
+export function objectsLosingColumns(diff: TColumnDiff): string[] {
+  if (diff.added.length === 0 || diff.removed.length === 0) return [];
+  return diff.added
+    .filter((fd) => {
+      const prefix = `${relationalColumnName(fd.path, undefined, fd.path.includes("."))}__`;
+      return diff.removed.some((column) => column.name.startsWith(prefix));
+    })
+    .map((fd) => fd.path);
+}
+
 /** The copy targets {@link applyJsonColumnMigration} adds: those not in the table yet. */
 function copyTargetsToAdd(migration: TJsonColumnMigration, diff: TColumnDiff): TDbFieldMeta[] {
   const targets = new Set(migration.copies.flatMap((c) => c.targets.map((t) => t.column)));
