@@ -262,6 +262,16 @@ describe.skipIf(!reachable)("[postgres live] insert onConflict: ignore", () => {
     expect(await uuids.count({ filter: {} })).toBe(4);
   });
 
+  it("a uuid column takes no $regex: refused before the server, which has no such operator", async () => {
+    const uuids = t(fx.IgUuid);
+    const find = (filter: object) => uuids.findMany({ filter, controls: {} });
+    await expect(find({ id: { $regex: "^0" } })).rejects.toMatchObject({
+      errors: [{ path: "id", message: expect.stringMatching(/does not accept \$regex/) }],
+    });
+    expect(await find({ label: { $regex: "^r" } })).toEqual([]);
+    expect(await find({ id: { $gte: "00000000-0000-0000-0000-000000000000" } })).toEqual([]);
+  });
+
   it("NOT NULL still raises", async () => {
     await expect(items().dbAdapter.insertManyIgnore([{ id: 9, sku: "n" }])).rejects.toBeTruthy();
     expect(await ids()).toEqual([]);

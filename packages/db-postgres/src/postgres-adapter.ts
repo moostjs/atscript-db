@@ -29,6 +29,7 @@ import {
   numericToNumber,
 } from "@atscript/db";
 import type {
+  ComparisonOp,
   AtscriptDbView,
   DbErrorCode,
   TDbObjectKind,
@@ -295,6 +296,19 @@ const PG_CONTENTION_CODES: Record<string, DbErrorCode | undefined> = {
   "40001": "SERIALIZATION_FAILURE",
 };
 
+/** What a column takes that is no text: everything but `$regex`. */
+const NO_PATTERN_OPS: readonly ComparisonOp[] = [
+  "$eq",
+  "$ne",
+  "$gt",
+  "$gte",
+  "$lt",
+  "$lte",
+  "$in",
+  "$nin",
+  "$exists",
+];
+
 /** Connections whose COMMIT failed: the transaction is over, no ROLLBACK may follow. */
 const endedTx = new WeakSet<object>();
 /** The last error of a statement per connection: why PostgreSQL answers a COMMIT with ROLLBACK. */
@@ -318,6 +332,7 @@ function outsideSavepoint(conn: TPgConnection): TPgExecutor {
     exec: (sql) => send(() => conn.exec(sql)),
   };
 }
+
 /** Every statement after the one that failed: says nothing about the cause. */
 const IN_FAILED_TRANSACTION = "25P02";
 
@@ -2587,6 +2602,13 @@ export class PostgresAdapter extends BaseDbAdapter {
     const ddl = `ALTER TABLE ${this._qualify(oldName)} RENAME TO ${qi(newName)}`;
     this._log(ddl);
     await this._exec().exec(ddl);
+  }
+
+  /** A string in a column of another type (`@db.pg.type 'uuid'`, `inet`) takes no pattern. */
+  override filterOps(field: TDbFieldMeta): readonly ComparisonOp[] | undefined {
+    return field.designType === "string" && !isTextKeyType(this.typeMapper(field))
+      ? NO_PATTERN_OPS
+      : undefined;
   }
 
   typeMapper(field: TDbFieldMeta): string {

@@ -17,7 +17,7 @@ const db = createAdapter("postgresql://user:password@localhost:5432/shop", {
 
 ## Annotations (`PostgresPlugin()` from `@atscript/db-postgres/plugin` in `atscript.config`)
 
-`@db.pg.type 'INET'` (field), `@db.pg.collate 'tr-x-icu'` (interface, field; wins over `@db.column.collate`), `@db.pg.schema 'analytics'` (= `@db.schema`).
+`@db.pg.type 'INET'` (field; a string field in a non-text type such as `uuid` or `INET` takes no `$regex`: 400, and `/meta` lists its `filterOps`), `@db.pg.collate 'tr-x-icu'` (interface, field; wins over `@db.column.collate`), `@db.pg.schema 'analytics'` (= `@db.schema`).
 
 ## Values
 
