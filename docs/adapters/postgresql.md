@@ -124,6 +124,8 @@ export interface Visit {
 
 A value that does not fit the column is an `INVALID_QUERY`, a `400` in the REST API: `Invalid inet`.
 
+A text in a column type that is no text, such as `INET` or `UUID`, can be compared, sorted and listed, but not searched with `$regex`: that is a `400`, too, and [`/meta`](/http/meta) names the accepted operators.
+
 ## Column types {#type-mapping}
 
 | In the model                                                  | In the table                                                                                           |

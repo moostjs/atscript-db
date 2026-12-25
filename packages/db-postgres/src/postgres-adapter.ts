@@ -29,6 +29,7 @@ import {
   numericToNumber,
 } from "@atscript/db";
 import type {
+  ComparisonOp,
   AtscriptDbView,
   DbErrorCode,
   TDbObjectKind,
@@ -295,10 +296,43 @@ const PG_CONTENTION_CODES: Record<string, DbErrorCode | undefined> = {
   "40001": "SERIALIZATION_FAILURE",
 };
 
+/** What a column takes that is no text: everything but `$regex`. */
+const NO_PATTERN_OPS: readonly ComparisonOp[] = [
+  "$eq",
+  "$ne",
+  "$gt",
+  "$gte",
+  "$lt",
+  "$lte",
+  "$in",
+  "$nin",
+  "$exists",
+];
+
 /** Connections whose COMMIT failed: the transaction is over, no ROLLBACK may follow. */
 const endedTx = new WeakSet<object>();
 /** The last error of a statement per connection: why PostgreSQL answers a COMMIT with ROLLBACK. */
 const statementError = new WeakMap<object, unknown>();
+/**
+ * Connections with an open savepoint, until it is gone. Rolling back to it undoes
+ * every statement since, so those of parallel calls in the transaction wait.
+ */
+const openSavepoint = new WeakMap<object, Promise<void>>();
+
+/** `conn` for everybody but the owner of a savepoint. The check and the send are one step. */
+function outsideSavepoint(conn: TPgConnection): TPgExecutor {
+  const send = async <R>(statement: () => Promise<R>): Promise<R> => {
+    while (openSavepoint.has(conn)) await openSavepoint.get(conn);
+    return statement();
+  };
+  return {
+    run: (sql, params) => send(() => conn.run(sql, params)),
+    all: <T>(sql: string, params?: unknown[]) => send(() => conn.all<T>(sql, params)),
+    get: <T>(sql: string, params?: unknown[]) => send(() => conn.get<T>(sql, params)),
+    exec: (sql) => send(() => conn.exec(sql)),
+  };
+}
+
 /** Every statement after the one that failed: says nothing about the cause. */
 const IN_FAILED_TRANSACTION = "25P02";
 
@@ -687,9 +721,31 @@ export class PostgresAdapter extends BaseDbAdapter {
       return (this._poolExec ??= this._geoResolvingExec(this.driver));
     }
     if (this._txExec?.conn !== conn) {
-      this._txExec = { conn, exec: this._geoResolvingExec(conn) };
+      this._txExec = { conn, exec: this._geoResolvingExec(outsideSavepoint(conn), conn) };
     }
     return this._txExec.exec;
+  }
+
+  /**
+   * Runs `work` in the open transaction with a savepoint that it can roll back to;
+   * nobody else's statement runs in between.
+   */
+  private async _withSavepoint<T>(
+    name: string,
+    work: (exec: TPgExecutor) => Promise<T>,
+  ): Promise<T> {
+    const conn = this._txConnection()!;
+    while (openSavepoint.has(conn)) await openSavepoint.get(conn);
+    let gone!: () => void;
+    openSavepoint.set(conn, new Promise((resolve) => (gone = resolve)));
+    try {
+      const exec = this._geoResolvingExec(conn);
+      await exec.run(`SAVEPOINT ${name}`);
+      return await work(exec);
+    } finally {
+      openSavepoint.delete(conn);
+      gone();
+    }
   }
 
   /**
@@ -713,7 +769,7 @@ export class PostgresAdapter extends BaseDbAdapter {
    * table's geo column carries that table's markers into this one's
    * statement. A statement without markers runs as is (one param scan).
    */
-  private _geoResolvingExec(exec: TPgExecutor): TPgExecutor {
+  private _geoResolvingExec(exec: TPgExecutor, conn: object = exec): TPgExecutor {
     const prep = <R>(
       sql: string,
       params: unknown[] | undefined,
@@ -731,7 +787,7 @@ export class PostgresAdapter extends BaseDbAdapter {
     const contention = (error: unknown): never => {
       const mapped = mapContention(error);
       if ((error as { code?: unknown } | undefined)?.code !== IN_FAILED_TRANSACTION) {
-        statementError.set(exec, mapped);
+        statementError.set(conn, mapped);
       }
       throw mapped;
     };
@@ -1148,44 +1204,50 @@ export class PostgresAdapter extends BaseDbAdapter {
       });
       const slots: TDbInsertIgnoreSlot[] = [];
 
-      for (const batch of batches) {
+      /** Stores the batch in one statement; `false` when what came back does not tell which rows. */
+      const storeChunk = async (
+        batch: Array<Record<string, unknown>>,
+        exec: TPgExecutor,
+      ): Promise<boolean> => {
         const insert = this._insertSql.buildMany(tableName, batch, columns);
         const sql = `${insert.sql} ON CONFLICT DO NOTHING${returningSuffix}`;
-        // The savepoint lets an ambiguous chunk be undone and redone row by row.
-        const savepoint = needsSavepoint(batch);
-        if (savepoint) {
-          await this._exec().run(`SAVEPOINT ${IGNORE_SAVEPOINT}`);
-        }
         this._log(sql, insert.params);
-        const result = await this._wrapConstraintError(() => this._exec().run(sql, insert.params));
+        const result = await this._wrapConstraintError(() => exec.run(sql, insert.params));
         const returned = result.rows ?? [];
         // No key at all (no PK, no unique index): nothing can collide.
         const mapping =
           returning.length === 0
             ? batch.map((_, i) => i)
             : mapIgnoredBatch(batch, returned, keySets, nonTextKeyCols);
-        if (mapping) {
-          if (savepoint) {
-            await this._exec().run(`RELEASE SAVEPOINT ${IGNORE_SAVEPOINT}`);
-          }
-          mapping.forEach((hit, i) =>
-            slots.push(hit < 0 ? null : insertedId(batch[i]!, returned[hit])),
-          );
+        mapping?.forEach((hit, i) =>
+          slots.push(hit < 0 ? null : insertedId(batch[i]!, returned[hit])),
+        );
+        return mapping !== undefined;
+      };
+
+      for (const batch of batches) {
+        if (!needsSavepoint(batch)) {
+          await storeChunk(batch, this._exec()); // one row, or no key: always exact
           continue;
         }
-        // The returned rows cannot be matched back to the input (a key the
-        // server normalizes, e.g. NUMERIC(10,2)): redo this chunk per row.
-        // (Only a savepointed chunk gets here — a one-row mapping is exact.)
-        await this._exec().run(`ROLLBACK TO SAVEPOINT ${IGNORE_SAVEPOINT}`);
-        for (const row of batch) {
-          const single = this._insertSql.build(tableName, row);
-          const rowSql = `${single.sql} ON CONFLICT DO NOTHING${returningSuffix}`;
-          this._log(rowSql, single.params);
-          const rowResult = await this._wrapConstraintError(() =>
-            this._exec().run(rowSql, single.params),
-          );
-          slots.push(rowResult.rows?.length ? insertedId(row, rowResult.rows[0]) : null);
-        }
+        await this._withSavepoint(IGNORE_SAVEPOINT, async (exec) => {
+          if (await storeChunk(batch, exec)) {
+            await exec.run(`RELEASE SAVEPOINT ${IGNORE_SAVEPOINT}`);
+            return;
+          }
+          // The returned rows cannot be matched back to the input (a key the
+          // server normalizes, e.g. NUMERIC(10,2)): redo this chunk per row.
+          await exec.run(`ROLLBACK TO SAVEPOINT ${IGNORE_SAVEPOINT}`);
+          for (const row of batch) {
+            const single = this._insertSql.build(tableName, row);
+            const rowSql = `${single.sql} ON CONFLICT DO NOTHING${returningSuffix}`;
+            this._log(rowSql, single.params);
+            const rowResult = await this._wrapConstraintError(() =>
+              exec.run(rowSql, single.params),
+            );
+            slots.push(rowResult.rows?.length ? insertedId(row, rowResult.rows[0]) : null);
+          }
+        });
       }
       return slots;
     };
@@ -2540,6 +2602,13 @@ export class PostgresAdapter extends BaseDbAdapter {
     const ddl = `ALTER TABLE ${this._qualify(oldName)} RENAME TO ${qi(newName)}`;
     this._log(ddl);
     await this._exec().exec(ddl);
+  }
+
+  /** A string in a column of another type (`@db.pg.type 'uuid'`, `inet`) takes no pattern. */
+  override filterOps(field: TDbFieldMeta): readonly ComparisonOp[] | undefined {
+    return field.designType === "string" && !isTextKeyType(this.typeMapper(field))
+      ? NO_PATTERN_OPS
+      : undefined;
   }
 
   typeMapper(field: TDbFieldMeta): string {
