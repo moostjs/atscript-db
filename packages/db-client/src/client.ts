@@ -11,6 +11,7 @@ import type {
   AggregateControlsCheck,
   AggregateRows,
   DbAggregateControls,
+  DbRowKey,
   DbSnippetRow,
   TDbActionInfo,
   TDbActionTargetSummary,
@@ -30,6 +31,7 @@ import {
   ActionNotFoundError,
   ActionUnsupportedError,
   ClientError,
+  ClientValidationError,
   TransportError,
   type ActionDisabledErrorBody,
   type ActionTargetErrorBody,
@@ -58,7 +60,8 @@ import type {
 
 type Own<T> = OwnOf<T>;
 type Nav<T> = NavOf<T>;
-type Id<T> = IdOf<T>;
+/** The primary key, or any identification as an object. */
+type Id<T> = IdOf<T> | DbRowKey<OwnOf<T>>;
 type Response<T, Q> = ClientResponse<T, Q>;
 /** A read query `Q` with each control a keyword of `ReadControls<T>`. */
 type ReadArg<T, Q> = Q & ValidControls<ReadControls<T>, Q>;
@@ -317,7 +320,8 @@ export class Client<
   // ── GET /one/:id ───────────────────────────────────────────────────────────
 
   /**
-   * `GET /one/:id` or `GET /one?k1=v1&k2=v2` — single record by primary key.
+   * `GET /one/:id` or `GET /one?k1=v1&k2=v2` — single record by its primary
+   * key or a unique one: a scalar, or an object of the key's fields.
    *
    * Returns `null` on 404. Response narrows by the literal `$with` array in
    * `query.controls` — same algebra as {@link query}.
@@ -425,7 +429,7 @@ export class Client<
   // ── DELETE /:id ────────────────────────────────────────────────────────────
 
   /**
-   * `DELETE /:id` or `DELETE /?k1=v1&k2=v2` — remove a record by primary key.
+   * `DELETE /:id` or `DELETE /?k1=v1&k2=v2` — remove a record. Id forms as {@link one}.
    */
   async remove(id: Id<W>, opts?: O): Promise<TDbDeleteResult> {
     return this._request("DELETE", this._idUrl("", id), undefined, {
@@ -593,6 +597,7 @@ export class Client<
    * {@link TDbActionTargetSummary}. Refusals arrive as
    * {@link ActionTargetError}: `TARGET_TOO_LARGE` (`cap`), `TARGET_CHANGED`
    * (`matched` differs from `expectCount`), `TARGET_INVALID`. Throws
+   * `ClientValidationError` for a key `target` does not know, and
    * {@link ActionUnsupportedError} when the action takes no query target.
    */
   async actionOnQuery<R = TDbActionTargetSummary>(
@@ -1171,8 +1176,24 @@ function mapDelegatedIds(action: TDbActionInfo, id: unknown): unknown {
   return Array.isArray(id) ? id.map(map) : map(id);
 }
 
+const QUERY_TARGET_KEYS: Record<keyof TDbQueryTarget, true> = {
+  filter: true,
+  search: true,
+  index: true,
+  exclude: true,
+  expectCount: true,
+  maxRows: true,
+};
+
 /** The wire `query` of a {@link TDbQueryTarget}. */
 function queryTargetBody(target: TDbQueryTarget<any>): Record<string, unknown> {
+  // An ignored key may be the caller's filter: the action would run on every row.
+  const unknown = Object.keys(target).filter((key) => !Object.hasOwn(QUERY_TARGET_KEYS, key));
+  if (unknown.length > 0) {
+    throw new ClientValidationError(
+      unknown.map((path) => ({ path, message: `Unknown key "${path}" in the query target` })),
+    );
+  }
   const controls: Record<string, unknown> = {};
   if (target.search !== undefined) controls.$search = target.search;
   if (target.index !== undefined) controls.$index = target.index;

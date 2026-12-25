@@ -60,12 +60,12 @@
     "check": "vp check"
   },
   "dependencies": {
-    "@atscript/db-sql-tools": "workspace:^"
+    "@atscript/db-sql-tools": "workspace:^",
+    "@types/pg": "^8.11.0"
   },
   "devDependencies": {
     "@atscript/core": "catalog:",
     "@atscript/typescript": "catalog:",
-    "@types/pg": "^8.11.0",
     "@uniqu/core": "catalog:",
     "pg": "^8.13.0",
     "unplugin-atscript": "catalog:"

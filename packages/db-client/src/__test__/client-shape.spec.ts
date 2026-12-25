@@ -38,6 +38,27 @@ describe("generated models as Client<typeof X>", () => {
       void posts.insert(post);
       // @ts-expect-error unknown field
       void posts.update({ id: 1, nope: 1 });
+      // a dotted relation name, checked up to its first dot
+      const authors = new Client<typeof CsAuthor>("/api/authors");
+      const nested = authors.query({ controls: { $with: ["posts.author"] } });
+      expectTypeOf<Awaited<typeof nested>[number]>().toHaveProperty("posts");
+      void authors.one(1, { controls: { $with: [{ name: "posts.author" }] } });
+      // @ts-expect-error no such relation
+      void authors.query({ controls: { $with: ["nope.author"] } });
+      // a patch reaches below a single relation
+      void posts.update({ id: 1, author: { posts: { $insert: [{ title: "t" }] } } });
+      void new Client<typeof CsAuthor>("/api/authors").replace({ id: 1, name: "n" });
+      // an id as an object: the primary key or a unique key, which the types do not tell apart
+      void posts.one({ id: 1 });
+      void posts.one({ title: "t", authorId: 1 }, { controls: { $select: ["id"] } });
+      void posts.remove({ title: "t" });
+      void posts.availableActions({ title: "t" });
+      // @ts-expect-error a scalar is a key's value
+      void posts.one("x");
+      // @ts-expect-error unknown field
+      void posts.one({ nope: 1 });
+      // @ts-expect-error of another type
+      void posts.remove({ title: 1 });
       expectTypeOf<{ title: "t"; authorId: 1 }>().toMatchTypeOf<InsertOf<typeof CsPost>>();
       expectTypeOf<{ id: 1; title: 2 }>().not.toMatchTypeOf<PatchOf<typeof CsPost>>();
     }

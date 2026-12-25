@@ -15,6 +15,11 @@ export interface TDbManifestOptions {
    * (with `rootDir: "src"`, `"models.gen.ts"` emits `src/models.gen.ts`).
    */
   path: string;
+  /**
+   * The extension of the imported models, as in the TypeScript plugin's option of
+   * this name: `".as.js"` for a project without a bundler. Default `".as"`.
+   */
+  moduleExtension?: ".as" | ".as.js" | ".as.mjs";
 }
 
 interface TManifestEntry {
@@ -22,7 +27,7 @@ interface TManifestEntry {
   alias: string;
   /** Exported name in the source document. */
   exportName: string;
-  /** Manifest-relative import specifier (keeps the `.as` extension). */
+  /** Manifest-relative import specifier. */
   specifier: string;
   isView: boolean;
   space: string;
@@ -71,6 +76,9 @@ export async function generateModelManifest(
 
     let specifier = path.relative(manifestDir, docPath).split(path.sep).join("/");
     if (!specifier.startsWith(".")) specifier = `./${specifier}`;
+    if (options.moduleExtension) {
+      specifier = specifier.replace(/\.as$/, () => options.moduleExtension!);
+    }
 
     for (const exportName of [...doc.exports.keys()].toSorted((a, b) => a.localeCompare(b))) {
       // An export may be an `export annotate` block: list the declaration it

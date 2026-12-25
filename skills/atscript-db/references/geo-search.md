@@ -1,8 +1,6 @@
-# geo-search (db.geoPoint + @db.index.geo + geoSearch + $geoWithin)
+# geo-search (db.geoPoint, @db.index.geo, geoSearch, $geoWithin)
 
-"Find things near me": declare a `db.geoPoint` field, index it with `@db.index.geo`, query with distance-ranked `geoSearch()` or the `$geoWithin` radius predicate. Portable contract, **native on every adapter**: Mongo GeoJSON+2dsphere, PostgreSQL PostGIS `geography(Point,4326)`+GiST (JSONB fallback without the extension), MySQL `POINT SRID 4326` (+SPATIAL index on required fields), SQLite haversine over JSON.
-
-**TL;DR.** `geo: db.geoPoint` is a `[longitude, latitude]` tuple (GeoJSON order — **lng first**). `geoSearch(point, query)` returns rows distance-ascending, each with `$distance` (meters). `filter: { geo: { $geoWithin: { center, radius } } }` is the pure predicate. HTTP: `GET <base>/geo?$center=lng,lat`.
+Works on MongoDB (Atlas not needed), PostgreSQL with PostGIS, MySQL and SQLite. The memory adapter stores points but cannot search them.
 
 ## Quick start
 
@@ -20,66 +18,48 @@ export interface Listing {
 ```ts
 const listings = db.getTable(Listing);
 
-// Distance-ranked (mirrors vectorSearch; works on every adapter)
+// nearest first, each row has $distance in meters
 const near = await listings.geoSearch([-122.42, 37.77], {
   filter: { status: "ACTIVE" },
-  controls: { $maxDistance: 50_000, $limit: 20 }, // meters
+  controls: { $maxDistance: 50_000, $limit: 20 },
 });
-near[0].$distance; // meters, rows sorted ascending
 
-// Paginated
 const { data, count } = await listings.geoSearchWithCount([-122.42, 37.77], {
-  filter: {},
   controls: { $limit: 10 },
-});
+}); // count = every match
 
-// Boolean predicate — composes in any read path, no sort, no $distance
+// a plain condition: any read, count, updateMany, deleteMany; no order, no $distance
 const within = await listings.findMany({
   filter: { status: "ACTIVE", geo: { $geoWithin: { center: [-122.42, 37.77], radius: 50_000 } } },
-  controls: {},
 });
 
-// Multiple geo fields: name indexes, target one (same overloads as vectorSearch)
+// several geo fields: name the indexes (@db.index.geo 'dropoff'), put the index name first
 await rides.geoSearch("dropoff", [-122.42, 37.77]);
 ```
 
-## Invariants
+## Rules
 
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | **Coordinates are `[lng, lat]`** (GeoJSON order, longitude first) — everywhere: field values, `geoSearch` point, `$geoWithin.center`, URL `$center`. The #1 geo bug.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| 2   | Writes validate: length 2, finite, `lng ∈ [-180,180]`, `lat ∈ [-90,90]` → else validation error / HTTP 400.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| 3   | All distances are **meters**, spherical. `$maxDistance` / `$minDistance` ride in `controls` of `geoSearch`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| 4   | `geoSearch` results are always distance-ascending (equal distances: primary-key order on SQL adapters, no fixed order on Mongo); user `$sort` on this path → `INVALID_QUERY`. `$skip`/`$limit`/`$select`/`$with`/filter compose normally. `$select` projects exactly like `findMany` (inclusion + exclusion, nested paths) on every adapter. `$distance` is attached to every row.                                                                                                                                                                                                                                                                                                     |
-| 5   | Capability: `isGeoSearchable()` is true on Mongo, MySQL, SQLite always; on PostgreSQL only when PostGIS is enabled (probed via `CREATE EXTENSION IF NOT EXISTS postgis` during sync — without it columns fall back to JSONB and geo queries throw `DbError("GEO_NOT_SUPPORTED")`, never a silent scan).                                                                                                                                                                                                                                                                                                                                                                                |
-| 6   | `geoSearch` on a table with no `@db.index.geo` (or unknown index name) → `GEO_INDEX_MISSING`. `$geoWithin` on a non-geoPoint field → `FILTER_TYPE_MISMATCH`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| 7   | `$geoWithin` is circle-only (`{ center, radius }`, radius > 0 meters), works without an index (engine scans), composes under `$and`/`$or`/`$not`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| 8   | Storage is native per adapter but the app NEVER sees it — tuples in, tuples out (Mongo GeoJSON, PG hex-EWKB↔EWKT, MySQL internal WKB Buffers, SQLite JSON). Managed index named `atscript__geo__<name>`, drift-corrected by `syncIndexes()`.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| 9   | `@db.index.geo` requires a top-level `db.geoPoint` (or plain `number[]`) field; cannot combine with `@meta.id`, `@db.index.unique`, `@db.rel.FK`, `@db.json`, `@db.encrypted`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| 10  | `/meta`: geo-indexed fields report `geo: true` and `sortable: false` (SQL: also `filterable: false` + `filterOps: ["$exists"]`, plus `"$geoWithin"` only when the adapter is geo-searchable); top-level `geoSearchable` is true only when adapter supports geo AND a geo index exists; `crud.geo` lists the endpoint controls.                                                                                                                                                                                                                                                                                                                                                         |
-| 11  | HTTP `GET <base>/geo?$center=lng,lat[&$maxDistance=m][&$minDistance=m][&$index=name]` + standard filter/`$select`/`$with`. With `$page`/`$size` → `/pages` envelope; else row array. Missing `$center` → 400. `$geoWithin` has no URL encoding (use `/geo`). Validated like `/query`: strict `GeoControlsDto` (only the geo controls + `$select`/`$with`/`$skip`/`$limit`/`$page`/`$size`/`$actions`; anything else, `$sort` included → 400), `validateControls(controls, "geo")`, the `$with` relation check, `prepareRequest` first. A `hasField` override hiding the geo point → answered like a missing geo index ([moost-db.md § Hooks](moost-db.md#hooks-override-on-subclass)). |
-| 12  | Index materialization: Mongo 2dsphere; PG GiST; MySQL SPATIAL **only on required fields** (`NOT NULL` rule — optional fields warn+skip but stay searchable); SQLite none (scan-based). Toggling `@db.index.geo` changes the schema hash → sync runs.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| 13  | Distance engines differ: Mongo/MySQL/SQLite are spherical, PG is WGS84 spheroid — cross-adapter `$distance` can differ ~0.5%; don't assert exact equality.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| 14  | A JSON-stored geo column (e.g. PostgreSQL's JSONB fallback, once PostGIS is enabled) converts to native storage in place on the next sync (PG `ALTER ... USING`, MySQL temp-column swap), NULLs preserved; SQLite keeps JSON.                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| #   | Rule                                                                                                                                                                                                                                                                                                                 |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **Coordinates are `[lng, lat]`, longitude first**, everywhere: field values, the search point, `$geoWithin.center`, `$center` in the URL.                                                                                                                                                                            |
+| 2   | A write checks the point: two finite numbers, longitude -180…180, latitude -90…90, else a validation error (400).                                                                                                                                                                                                    |
+| 3   | All distances are meters. `$maxDistance` / `$minDistance` are controls of `geoSearch`.                                                                                                                                                                                                                               |
+| 4   | The order is always the distance (ties: primary key on SQL databases, no fixed order on MongoDB); `$sort` and `$rank` → `INVALID_QUERY`. `$select` projects like `findMany`; `$distance` is always on the row. Rows without a point are not found. Without `$limit` all matches come back, on MongoDB at most 1,000. |
+| 5   | `isGeoSearchable()` says what the DATABASE can do, not whether the table has a geo index: `true` on MongoDB, MySQL, SQLite; on PostgreSQL only with PostGIS (sync runs `CREATE EXTENSION IF NOT EXISTS postgis`; without it points are stored as JSONB and geo queries fail); `false` on memory.                     |
+| 6   | Errors: `GEO_NOT_SUPPORTED` (memory, PostgreSQL without PostGIS), `GEO_INDEX_MISSING` (no `@db.index.geo`, or unknown index name), `FILTER_TYPE_MISMATCH` (`$geoWithin` on a field that is no `db.geoPoint`).                                                                                                        |
+| 7   | `$geoWithin` is a circle only, `{ center, radius }`, radius > 0; needs no index (then a full scan); composes under `$and` / `$or` / `$not`. It type-checks on any list of numbers and is refused at run time; not inside `$some` / `$none`. No URL form: use `/geo`.                                                 |
+| 8   | `@db.index.geo` stands on a top-level `db.geoPoint` field and cannot be combined with `@meta.id`, `@db.index.unique`, `@db.rel.FK`, `@db.json`, `@db.encrypted`. The compiler does not check this: the error comes at sync or first use.                                                                             |
+| 9   | A point cannot be sorted or compared. Besides `$geoWithin` only `$exists` works on every database.                                                                                                                                                                                                                   |
+| 10  | Index: MongoDB `2dsphere`, PostgreSQL GiST, MySQL `SPATIAL` only on a **required** field (optional: warning, search still works by a scan), SQLite none.                                                                                                                                                             |
+| 11  | Distances differ by about 0.5 % between databases. Never assert exact values.                                                                                                                                                                                                                                        |
+| 12  | Points stored as JSON (PostgreSQL before PostGIS was there) are converted in place by the next sync, values kept.                                                                                                                                                                                                    |
 
-## Key imports
+## HTTP
 
-```ts
-import { DbSpace, DbError } from "@atscript/db";
-// table methods: table.geoSearch(), table.geoSearchWithCount(), table.isGeoSearchable()
-// db-client: client.geoSearch(point, query?), client.geoPages(point, query?, page, size)
-```
+`GET <base>/geo?$center=lng,lat[&$maxDistance=m][&$minDistance=m][&$index=name]` + filters, `$select`, `$with`, `$limit`, `$skip`, `$actions`. With `$page` / `$size` the answer is a `/pages` envelope, else a list of rows. Missing `$center` or any other control (`$sort` too) → 400. Runs `prepareRequest`, `validateControls(controls, "geo")` and `transformFilter` like `/query`. A point hidden by `hasField` is answered like a missing index ([moost-db.md § Hooks](moost-db.md#hooks-override-on-subclass)).
 
-## References
+`/meta`: an indexed point has `geo: true`, `sortable: false` (SQL: `filterable: false` + `filterOps: ["$exists"]`, plus `"$geoWithin"` when the database can search); `geoSearchable` is true when the database can search AND the table has a geo index; `crud.geo` lists the controls.
 
-| Domain           | File                                           | When                                               |
-| ---------------- | ---------------------------------------------- | -------------------------------------------------- |
-| Vector search    | [adapters-mongo.md](./adapters-mongo.md)       | The sibling search path geo mirrors; Atlas indexes |
-| URL query syntax | [http-query-syntax.md](./http-query-syntax.md) | The standard controls `/geo` composes with         |
-| Browser client   | [db-client.md](./db-client.md)                 | `client.geoSearch` / `geoPages` typing             |
-| Encryption       | [encryption.md](./encryption.md)               | `@db.encrypted` (mutually exclusive)               |
-| Schema sync      | [schema-sync.md](./schema-sync.md)             | Hash drift, managed-index lifecycle                |
+db-client: `client.geoSearch(point, query?)`, `client.geoPages(point, query?, page, size)`.
 
-## See also
-
-- Docs: https://db.atscript.dev/search/geo-search
+Docs: https://db.atscript.dev/search/geo-search

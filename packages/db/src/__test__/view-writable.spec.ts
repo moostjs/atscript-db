@@ -324,6 +324,14 @@ describe("AtscriptDbView — the writable read model's handles", () => {
     );
   });
 
+  it("getView() of a table names the mistake, before and after the table was used", () => {
+    const s = space();
+    const message = '"VwTask" is a table, not a view — use getTable()';
+    expect(() => s.getView(fx.VwTask)).toThrow(message);
+    expect(s.getTable(fx.VwTask).tableName).toBe("vw_tasks");
+    expect(() => s.getView(fx.VwTask)).toThrow(message);
+  });
+
   it("a marked view whose rows are not 1:1 with its table's is refused — by getView, every call, and by sync's pre-flight", async () => {
     const s = space();
     const message =

@@ -565,6 +565,12 @@ export function defineAggregateExprCases(name: string, table: () => TAggregateEx
           1,
         ],
       ];
+      it("without a $select too: nothing to return, still one group", async () => {
+        for (const filter of [{}, { status: "nope" }]) {
+          expect(await run({ $groupBy: [], $count: true }, filter)).toEqual([{ count: 1 }]);
+        }
+      });
+
       for (const [label, controls, filter, expected] of cases) {
         it(label, async () => {
           const data = await run({ $groupBy: [], ...controls }, filter);

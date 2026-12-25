@@ -99,6 +99,17 @@ ${fields}
     ]);
   });
 
+  // WHY: PostgreSQL has no sum of a text: the view compiled, and its sync failed
+  it("refuses the sum and the average of a text", async () => {
+    for (const fn of ["sum", "avg"]) {
+      const messages = await diagnosticsFor(view(`    @db.agg.${fn} 'name'\n    x: number`));
+      expect(messages).toEqual([
+        `@db.agg.${fn} reads 'name' of 'VaUser', which is a string — it needs a number field`,
+      ]);
+    }
+    expect(await diagnosticsFor(view("    @db.agg.max 'name'\n    x: string"))).toEqual([]);
+  });
+
   it("accepts a joined field through the view field's type, a nested and a JSON path", async () => {
     const messages = await diagnosticsFor(
       view(`
@@ -667,6 +678,19 @@ export interface VaBadHaving {
     );
     expect(messages).toContain("Field 'nope' does not exist on 'VaBadHaving'");
   });
+
+  // WHY: it was ignored, and the view returned every row
+  it("is refused in a view without aggregates", async () => {
+    const messages = await diagnosticsFor(`
+@db.view 'va_no_groups'
+@db.view.for VaUser
+@db.view.having \`name = 'x'\`
+export interface VaNoGroups {
+    name: VaUser.name
+}
+`);
+    expect(messages).toEqual([expect.stringContaining("this view has no @db.agg.* field")]);
+  });
 });
 
 // First-row joins (VJ6–VJ8) and computed columns (VC1–VC6). Since 0.1.147.
@@ -962,5 +986,42 @@ export interface FxN {
     bad: number
 `);
     expect(messages).toContain('Unexpected token in expression: "%"');
+  });
+});
+
+describe("a field behind a type name", () => {
+  it("must be one of that type, in every condition", async () => {
+    const messages = await diagnosticsFor(`
+@db.alias VaRegion
+export type VaHome = VaRegion
+
+@db.view 'va_qualified'
+@db.view.for VaUser
+@db.view.joins VaRegion, \`VaRegion.nope1 = VaUser.regionId\`
+@db.view.joins VaHome, \`VaHome.id = VaUser.nope2\`, 'left', \`VaHome.nope3\`
+@db.view.filter \`VaUser.nope4 = 1 and VaUser.address.city = 'a' and VaUser.address.nope5 = 'a'\`
+export interface VaQualified {
+    name: VaUser.name
+}
+
+@db.table 'va_streets'
+export interface VaStreet {
+    @meta.id
+    id: number
+    @db.rel.FK
+    regionId?: VaRegion.id
+    @db.rel.to
+    @db.rel.filter \`VaRegion.nope6 = 1 and VaRegion.amount > 1\`
+    region?: VaRegion
+}
+`);
+    expect(messages.toSorted()).toEqual([
+      "Field 'address.nope5' does not exist on 'VaUser'",
+      "Field 'nope1' does not exist on 'VaRegion'",
+      "Field 'nope2' does not exist on 'VaUser'",
+      "Field 'nope3' does not exist on 'VaHome'",
+      "Field 'nope4' does not exist on 'VaUser'",
+      "Field 'nope6' does not exist on 'VaRegion'",
+    ]);
   });
 });

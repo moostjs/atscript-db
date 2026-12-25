@@ -1,6 +1,12 @@
-import { describe, it, expect } from "vite-plus/test";
+import { createAdapter } from "@atscript/db-memory";
+import { Post } from "@moostjs/event-http";
+import { getMoostInfact } from "moost";
+import { describe, it, expect, vi } from "vite-plus/test";
 
+import { DbAction } from "../actions";
 import { AsDbController } from "../as-db.controller";
+import { TableController } from "../decorators";
+import { bootHttp, prepareFixtures } from "./test-utils";
 import { fakeOverview, makeApp, makeTable } from "./actions-test-utils";
 
 const PREFIX = "[moost-db actions]";
@@ -158,5 +164,34 @@ describe("Action discovery — warning + drop scenarios", () => {
     const meta = await ctrl.meta();
     expect(meta.actions).toEqual([]);
     expect(ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining("cannot mix"));
+  });
+});
+
+describe("an action on a method without any route", () => {
+  it("is warned about once, when the app starts", async () => {
+    await prepareFixtures();
+    const { EcOwner } = (await import("./fixtures/error-codes.as")) as any;
+    getMoostInfact()._cleanup();
+    @TableController(createAdapter().getTable(EcOwner), "unrouted")
+    class Unrouted extends AsDbController {
+      @DbAction("lost", { label: "Lost" })
+      lost() {}
+
+      @Post("found")
+      @DbAction("found", { label: "Found" })
+      found() {}
+    }
+    const logged = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const send = await bootHttp(Unrouted);
+      const warnings = () => logged.mock.calls.map(String).filter((text) => text.includes(PREFIX));
+      expect(warnings()).toHaveLength(1);
+      expect(warnings()[0]).toContain('action "lost" requires @Post(...)');
+      const meta = await send("GET", "/unrouted/meta");
+      expect(meta.body.actions.map((a: { name: string }) => a.name)).toEqual(["found"]);
+      expect(warnings()).toHaveLength(1);
+    } finally {
+      logged.mockRestore();
+    }
   });
 });

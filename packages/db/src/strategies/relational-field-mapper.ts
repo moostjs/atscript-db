@@ -42,7 +42,9 @@ export class RelationalFieldMapper extends FieldMappingStrategy {
     for (const physical of Object.keys(row)) {
       const col = cols.get(physical);
       if (col === undefined) {
-        result[physical] = row[physical];
+        // A column named like an object of the model (a newer model stores it in one column) is
+        // none of its columns: it would take the place of the object built here.
+        if (!plan.objects.has(physical)) result[physical] = row[physical];
         continue;
       }
 
@@ -426,6 +428,8 @@ interface TReadParent {
 interface TReadPlan {
   columns: Map<string, TReadColumn>;
   parents: TReadParent[];
+  /** Names of the top-level flattened objects. */
+  objects: ReadonlySet<string>;
 }
 
 /**
@@ -473,7 +477,8 @@ function compileReadPlan(meta: TableMetadata): TReadPlan {
   }
   // Deepest first: a collapsed child lets its parent collapse too.
   parents.sort((a, b) => b.ancestors.length - a.ancestors.length);
-  return { columns, parents };
+  const objects = new Set(parents.filter((p) => p.ancestors.length === 0).map((p) => p.last));
+  return { columns, parents, objects };
 }
 
 /** If every child of a flattened parent is null / undefined, collapse it (see {@link TReadParent}). */

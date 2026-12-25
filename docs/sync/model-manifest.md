@@ -1,99 +1,128 @@
 ---
-outline: deep
+description: "Let Atscript DB write the list of all your tables and views, so that syncSchema() never misses one: turn it on, leave models out, several databases."
 ---
 
-# Model Manifest
+# Generated List of Models
 
-<!--@include: ../_experimental-warning.md-->
+`syncSchema()` needs all your models. One that you forget is not created, or deleted if it was synced before. Let `asc` write the list:
 
-Adding a model to your project requires remembering to add it to the sync list — a forgotten entry means silently missing tables and indexes. The **generated model manifest** removes that failure mode: `dbPlugin({ manifest })` makes every full build emit an inventory module of all exported `@db.table` / `@db.view` entities, so startup code consumes a list that can never be out of date.
-
-```ts
-// atscript.config.mts
+```js
+// atscript.config.js
 import { defineConfig } from "@atscript/core";
 import ts from "@atscript/typescript";
 import { dbPlugin } from "@atscript/db/plugin";
 
 export default defineConfig({
   rootDir: "src",
-  // Path is rootDir-relative → emits src/atscript.models.ts
-  plugins: [ts(), dbPlugin({ manifest: "atscript.models.ts" })],
-  format: "dts",
+  plugins: [
+    ts({ moduleExtension: ".as.js" }),
+    dbPlugin({ manifest: { path: "models.ts", moduleExtension: ".as.js" } }),
+  ],
 });
 ```
 
-```ts
-// startup
-import { atscriptModels } from "./atscript.models";
-import { syncSchema } from "@atscript/db/sync";
-
-await syncSchema(db, atscriptModels); // instead of a hand-maintained import array
+```bash
+npx asc -f dts,js
 ```
 
-## Generated exports
+```ts
+// src/db.ts
+import { createAdapter } from "@atscript/db-sqlite";
+import { syncSchema } from "@atscript/db/sync";
+import { atscriptModels } from "./models.ts";
 
-The manifest lists each model exactly once and derives the aggregates:
+export const db = createAdapter("./shop.db");
+
+await syncSchema(db, atscriptModels, { onError: "throw" });
+```
+
+- **The path counts from `rootDir`.** `"models.ts"` is `src/models.ts` here.
+- `moduleExtension` is the same as in `ts()`. With a [bundler](/guide/setup#compile-the-models) leave out both, and write `dbPlugin({ manifest: "models.ts" })`.
+- `npx asc` and `npx asc -f dts` write the file. `asc -f js` alone does not, and neither does `asc db sync`.
+- Commit the file, and do not edit it.
+
+## What is in it
 
 ```ts
-export const dbTables = [User, Post] as const;
-export const dbViews = [ActiveUsers] as const;
+// src/models.ts
+import { Visit } from "./analytics.as.js";
+import { Customer } from "./shop.as.js";
+import { OpenOrder } from "./shop.as.js";
+import { Order } from "./shop.as.js";
+
+export const dbTables = [Visit, Customer, Order] as const;
+export const dbViews = [OpenOrder] as const;
 /** Every @db.table / @db.view model in this project. */
 export const atscriptModels = [...dbTables, ...dbViews] as const;
 /** Models grouped by @db.space (absent annotation → "default"). */
 export const modelsBySpace = {
-  default: atscriptModels,
+  default: [Customer, OpenOrder, Order] as const,
+  analytics: [Visit] as const,
 } as const;
 ```
 
-Selection rule: every export whose own declaration carries `@db.table` or `@db.view` — the same rule the [`asc db sync` CLI](./cli) uses for discovery. A `@db.alias`, a plain `export type Admin = User` and an interface that merely references a table are not entities. At runtime a `@db.alias` and an interface referencing a table carry no `db.table` metadata, and a plain alias is the table itself; [`isDbEntityType`](./programmatic#syncing-a-module-namespace) is the runtime form of the rule. Colliding export names across `.as` files are alias-deduplicated in the imports (`import { User as User_1 } from …`).
+It has every exported interface with `@db.table` or `@db.view`. If two files export the same name, the second one is `Order_1`.
 
-## The manifest is an inventory, not an action
+## Leave out or add models
 
-Nothing syncs automatically — you pass the arrays to [`syncSchema`](./programmatic) yourself, so full control stays at the call site:
-
-- **Exclude**: `syncSchema(db, atscriptModels.filter(m => m !== LegacyTable))` — an intentional exclusion is a visible, greppable filter, while doing nothing safely defaults to "synced".
-- **Extend**: models from external npm packages are outside your project's `.as` build — append them: `syncSchema(db, [...atscriptModels, AsPresetEntry])`.
-
-A **partial inventory does not drop what it forgot**: if a table left out of the list is still referenced by a `@db.rel.FK` or a managed view of a model that _is_ in the list, sync refuses the whole run before any DDL (`Cannot drop "<table>": it is still referenced by …`) instead of dropping the referenced table. The manifest remains the way to never get there.
-
-## Multi-database apps: `@db.space`
-
-`@db.space "analytics"` on a model (interface-level, sibling of `@db.schema`) assigns it to a named space. Absent → `"default"`. The manifest groups by it, so a mixed Mongo + Postgres startup is mechanical:
+The file is only a list. What you do with it is up to you:
 
 ```ts
-await syncSchema(mongo, modelsBySpace.default);
-await syncSchema(pg, modelsBySpace.analytics);
+// a table that another app takes care of
+await syncSchema(
+  db,
+  atscriptModels.filter((model) => model !== Visit),
+);
+
+// a model from a package
+await syncSchema(db, [...atscriptModels, PackagedModel]);
 ```
 
-The same annotation drives [token-based controller binding](../http/) in `@atscript/moost-db`: `@TableController(Model)` resolves the named space from the ambient registry automatically. Moving a model between databases is a one-annotation change.
+A table that you leave out is deleted if this database had it in an earlier sync. If a model that stays still refers to it, the run is refused instead: `Cannot drop "customers": it is still referenced by orders.customerId (@db.rel.FK)`.
 
-A view's space is its own: a [thin view](/views/#thin-views) does not inherit `@db.space` from the table it `extends` (interface-level annotations never travel through `extends`). Annotate the view with its table's space.
+## Several databases: `@db.space` {#multi-database-apps-db-space}
 
-## Guarding exposure completeness: `assertExposed`
+`@db.space` says to which database a model belongs. The name is up to you:
 
-The manifest guards _sync_ completeness; `assertExposed` (from `@atscript/moost-db`) guards _exposure_ completeness with the same input. After `app.init()`:
+```atscript
+// src/analytics.as
+@db.table 'visits'
+@db.space 'analytics'
+export interface Visit {
+    @meta.id
+    id: number.int
+
+    page: string
+}
+```
+
+`modelsBySpace` has one list for each name. Models without the annotation are in `default`:
 
 ```ts
-const missing = assertExposed(app, atscriptModels); // default: audits models that declare @db.http.path in the schema
-// Prefix-bound repos (@TableController(Model, 'db/x') everywhere):
-const missing = assertExposed(app, atscriptModels, {
-  all: true, // every passed model must have a bound controller
-  exclude: [EmbeddingCache], // internal-on-purpose collections, greppable
-});
-if (missing.length && process.env.CI) throw new Error("unexposed models");
+await syncSchema(shopDb, modelsBySpace.default);
+await syncSchema(analyticsDb, modelsBySpace.analytics);
 ```
 
-Lazy-factory bindings can't name their model and will false-positive under `all: true` — list them in `exclude`. A `@db.alias` type in the list is skipped — it is a join scope, not a model a controller serves.
+- A view does not take the space of its table. Write the annotation above the view too.
+- The REST API uses [the same names](/http/setup#several-spaces).
+- [`asc db sync`](./configuration#several-databases) ignores the annotation.
 
-## DOs and DON'Ts
+## Is every model served? {#assert-exposed}
 
-- **DO** commit the generated file — it is imported by your startup code and regenerates on every full build (`npx asc -f dts`).
-- **DON'T** hand-edit it; edits are overwritten on the next build.
-- **DO** remember the `manifest` path resolves relative to the config's `rootDir`, **not** the package root — with `rootDir: "src"`, `"atscript.models.ts"` emits `src/atscript.models.ts` (a `src/` prefix would emit `src/src/…`).
-- **DON'T** worry about narrowed special-purpose builds (like the `asc db sync` temp compile) — manifest generation only runs for full `dts`/default-format builds, so they never shrink a committed manifest.
+If you have a [REST API](/http/), the list can also tell you about a controller that you forgot. Call `assertExposed()` after `app.init()`:
 
-## See also
+```ts
+import { assertExposed } from "@atscript/moost-db";
 
-- [Programmatic API](./programmatic) — `syncSchema`, `planSchema`, sync options
-- [CLI](./cli) — `asc db sync` and its discovery rules
-- [Annotations Reference](../adapters/annotations) — `@db.table`, `@db.view`, `@db.space`
+await app.init();
+
+const missing = assertExposed(app, atscriptModels, { all: true, exclude: [Visit] });
+if (missing.length > 0 && process.env.CI) throw new Error("models without a controller");
+```
+
+It returns the models that have no controller, and writes a warning for each. Without `all: true` it looks only at models with [`@db.http.path`](/http/routes). A controller that gets its table [from a function](/http/setup#build-the-table-yourself) is not recognized: put its model into `exclude`.
+
+## Next steps
+
+- [Sync When the App Starts](./at-startup)
+- [Several databases in the REST API](/http/setup#several-spaces)

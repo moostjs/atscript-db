@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vite-plus/test";
 import type { TDbActionInfo } from "@atscript/db";
 
 import { Client, actionIdentifier } from "../client";
-import { ActionTargetError, ActionUnsupportedError } from "../client-error";
+import { ActionTargetError, ActionUnsupportedError, ClientValidationError } from "../client-error";
 
 /**
  * Since 0.1.147: delegated actions (`owner` + `idMap` — ids are mapped from
@@ -193,6 +193,22 @@ describe("query targets", () => {
     const { c } = client();
     await expect(c.actionOnQuery("plain", {})).rejects.toBeInstanceOf(ActionUnsupportedError);
     await expect(c.countActionTarget("comment", {})).rejects.toBeInstanceOf(ActionUnsupportedError);
+  });
+
+  it("an unknown key is refused client-side: ignored, the action would run on every row", async () => {
+    const { c, posted } = client();
+    for (const run of [
+      c.actionOnQuery("close", { q: "teamId=a" } as never),
+      c.countActionTarget("close", { q: "teamId=a" } as never),
+    ]) {
+      const error = await run.catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ClientValidationError);
+      expect(error).toMatchObject({
+        errors: [{ path: "q" }],
+        message: expect.stringMatching(/"q"/),
+      });
+    }
+    expect(posted()).toEqual([]);
   });
 
   it("maps refusals to ActionTargetError with code / matched / cap", async () => {

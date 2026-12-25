@@ -444,7 +444,7 @@ describe.each([
     it("$update entries must carry the child primary key", async () => {
       await expect(
         projects.updateOne({ id: 1, notes: { $update: [{ body: "no key" }] } }),
-      ).rejects.toMatchObject({ code: "NOT_FOUND", errors: [{ path: "notes.$update[0].id" }] });
+      ).rejects.toMatchObject({ code: "INVALID_QUERY", errors: [{ path: "notes.$update[0].id" }] });
     });
 
     it("$upsert with another parent's child key → CONFLICT", async () => {
@@ -611,7 +611,9 @@ describe("single-read id resolution", () => {
   it("recordFilter is the write's own record resolution", () => {
     expect(slugs.recordFilter({ id: "abc", slug: "zz" })).toEqual({ id: "abc" });
     expect(slugs.recordFilter({ slug: "abc", title: "x" })).toEqual({ slug: "abc" });
-    expect(() => slugs.recordFilter({ title: "x" })).toThrow(DbError);
+    expect(() => slugs.recordFilter({ title: "x" })).toThrow(
+      expect.objectContaining({ code: "INVALID_QUERY" }),
+    );
   });
 });
 

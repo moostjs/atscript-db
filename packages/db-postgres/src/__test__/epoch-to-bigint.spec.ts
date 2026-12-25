@@ -44,7 +44,7 @@ describe("[postgres] epoch-ms column → BIGINT", () => {
 
   it("another BIGINT field is not rounded: a fractional value still fails", async () => {
     expect(await alter("DOUBLE PRECISION", BigCount, "n")).toEqual([
-      'ALTER TABLE "big_counts" ALTER COLUMN "n" TYPE BIGINT USING "n"::text::BIGINT',
+      'ALTER TABLE "big_counts" ALTER COLUMN "n" DROP DEFAULT, ALTER COLUMN "n" TYPE BIGINT USING "n"::text::BIGINT',
     ]);
   });
 

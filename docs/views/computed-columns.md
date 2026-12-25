@@ -1,117 +1,104 @@
 ---
-outline: deep
+description: Calculate a column of a view from its other columns with @db.compute - averages, shares and scores that you can filter, sort and page by.
 ---
 
 # Computed Columns
 
-A field of a managed view can be **computed**: `@db.compute` declares closed arithmetic over the view's own fields — dimensions, aggregates, [first-row join](./#first-row-joins) fields and other computed fields. The database evaluates it, so the column sorts, filters and pages like any other column, through every query path, HTTP, `/meta` and db-client.
+`@db.compute` calculates a field from other fields of the same view. The database does it, so you can filter, sort and page by the result:
 
 ```atscript
-@db.alias Issue
-export type OldestOpenIssue = Issue
+import { Customer, Order } from './shop'
 
-@db.view 'ticket_queue'
-@db.view.for Ticket
-@db.view.joins Issue, `Issue.ticketId = Ticket.id`, 'left'
-@db.view.joins OldestOpenIssue, `OldestOpenIssue.ticketId = Ticket.id and OldestOpenIssue.status = 'open'`, 'left', `raisedAt`
-export interface TicketQueue {
-    id: Ticket.id
+@db.view 'customer_values'
+@db.view.for Customer
+@db.view.joins Order, `Order.customerId = Customer.id`, 'left'
+export interface CustomerValue {
+    @meta.id
+    id: Customer.id
 
-    @db.agg.count 'id', `Issue.status = 'open'`
-    openCount: Issue.id
+    name: Customer.name
 
-    @db.agg.count 'id', `Issue.status = 'open' and Issue.overdue = true`
-    overdueCount: Issue.id
+    @db.agg.count 'id'
+    orders: Order.id
 
-    @db.agg.sum 'estimate', `Issue.status = 'open'`
-    openEstimate?: Issue.estimate
+    @db.agg.sum 'total', `Order.status != 'new'`
+    paid: Order.total
 
-    oldestSeverity?: OldestOpenIssue.severity
+    @db.compute `paid / orders`
+    average?: number
 
-    @db.compute `openCount * 10 + overdueCount`
-    rank: number
-
-    @db.compute `openEstimate / openCount`      // `/` may be NULL → optional field
-    avgEstimate?: number
-
-    @db.compute `coalesce(oldestSeverity, 0) * 100 + rank`
-    priority: number
+    @db.compute `paid + orders * 10`
+    score: number
 }
 ```
 
+```ts
+await db.getView(CustomerValue).findMany({
+  filter: { orders: { $gte: 1 } },
+  controls: { $sort: { score: -1, id: 1 }, $select: ["name", "average", "score"] },
+});
+// [
+//   { name: "Ada", average: 44, score: 108 },
+//   { name: "Bob", average: 20, score: 60 },
+//   { name: "Cleo", average: 49, score: 59 },
+// ]
 ```
-GET /ticket-queue/query?$sort=-priority,id&rank>=10&$limit=20
+
+Over HTTP this is `/customer_values/query?orders>=1&$sort=-score,id`.
+
+It works in every view that sync creates, not on a table. For a calculation in a single query, use [`aggregate()`](/api/aggregate-expressions).
+
+## What you can write {#grammar}
+
+| Form                | Example                                                 |
+| ------------------- | ------------------------------------------------------- |
+| `+` `-` `*` `/`     | `paid + orders * 10`                                    |
+| `-` before a value  | `-(paid - 5)`                                           |
+| parentheses         | `(paid + 5) * orders`                                   |
+| number              | `10`, `2.5`, `1e3`                                      |
+| `coalesce(a, b, …)` | `coalesce(paid, 0)`: the first value that is not `null` |
+
+Nothing else is possible: no `%`, no texts, no comparisons, no other functions.
+
+- **Name fields of the view, not of a table.** `` `Order.total * 2` `` is refused: declare `total: Order.total` first, then write `total * 2`. Totals, fields of a [first-row join](/views/joins#first-row-joins) and other computed columns are fine.
+- **Every field must be a number**, `number` or `number.int`. A `decimal`, a time, a text and a boolean are refused. The column itself is always a `number`.
+- At least one field is required, and a column cannot depend on itself.
+
+## Empty values and division {#semantics}
+
+| Case                          | Result                                                                                |
+| ----------------------------- | ------------------------------------------------------------------------------------- |
+| one of the values is `null`   | `null`. Use `coalesce` for a value instead                                            |
+| division by zero              | `null`, never an error                                                                |
+| `7 / 2`                       | `3.5`, also for whole numbers                                                         |
+| a number beyond about 1.8e308 | an error on PostgreSQL and MySQL for the whole read, `Infinity` on SQLite and MongoDB |
+
+**A result that can be `null` needs an optional field.** The compiler insists on it for every `/`, and when a field in the calculation is optional.
+
+Results are normal floating point numbers. Do not compare a fraction with `=`: ask for `average >= 2.5`, not for `average = 2.5`. Whole numbers are exact up to 2^53.
+
+## Calculate with a condition
+
+`@db.view.filter` cannot calculate. In a view with totals, compare the computed column in `@db.view.having`:
+
+```atscript
+@db.view.having `score > 50`
 ```
 
-## Grammar
+In other views, filter by the column when you read, or put a second view with the filter [on top](/views/define#views-over-views).
 
-A closed grammar — anything else is a compile error at the offending token:
+## Who sees it {#visibility}
 
-| Form                | Example                    |
-| ------------------- | -------------------------- |
-| `+` `-` `*` `/`     | `openCount * 10 + overdue` |
-| unary `-`           | `-(a - b) * 2`, `a - -1`   |
-| parentheses         | `(a + b) * c`              |
-| numeric literal     | `10`, `2.5`, `1e3`         |
-| `coalesce(a, b, …)` | `coalesce(severity, 0)`    |
-| view field          | `openCount`                |
+A computed column never tells more than its fields do:
 
-There is no `%`, no comparison, no string / boolean / `null` literal, no aggregate call and no other function. A ratio of aggregates is two `@db.agg.*` fields plus a computed field (`` @db.compute `total / n` ``) — each aggregate keeps its own conditional form. Arithmetic inside predicates (`@db.view.filter` / `having`) is not supported: reference a computed field instead (`` @db.view.having `rank > 10` ``).
+- If a field is [write-only](/http/write-only), the column is write-only too. With an [encrypted](/api/encryption) field you cannot calculate.
+- If [`hasField()`](/http/field-access#hasfield) hides a field from a user, every column that is calculated from it is hidden as well.
 
-## Semantics
+In [`/meta`](/http/meta#read-only-fields) the column has `computed: true` and `readOnly: true`, and it can be sorted and filtered.
 
-Identical on every adapter:
+The [memory adapter](/adapters/memory) cannot calculate columns. Test such a view with SQLite and `:memory:`.
 
-| Aspect      | Behavior                                                                                               |
-| ----------- | ------------------------------------------------------------------------------------------------------ |
-| Type        | Every value is an IEEE-754 double: `7 / 2 = 3.5` (no integer division); integers stay exact up to 2^53 |
-| NULL        | A NULL operand makes the result NULL; `coalesce(a, b, …)` is the first non-NULL argument               |
-| Division    | Division by zero is NULL — never an error                                                              |
-| Result type | A JS `number` (or `null`)                                                                              |
-| Overflow    | Adapter-specific — see below                                                                           |
+## Next steps
 
-Doubles make equality filters on fractional results fragile — prefer ranges (`avgEstimate>=2.5`) over `avgEstimate=2.5`.
-
-**Overflow.** A result beyond the double range (about ±1.8e308) behaves differently per adapter. PostgreSQL and MySQL (`DOUBLE value is out of range`) raise an error, so a single extreme row fails the whole view read; on PostgreSQL it is `INVALID_QUERY` "Numeric value out of range". SQLite and MongoDB return `Infinity` / `-Infinity`. Keep operands in a range where the expression cannot overflow.
-
-## Rules
-
-Checked at compile time:
-
-| Rule | Check                                                                                                                                                                                  |
-| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| VC1  | Only on a field of a `@db.view.for` view, typed exactly `number`; not combined with `@db.agg.*`, `@db.json` or `@db.ignore`                                                            |
-| VC2  | Every reference is an unqualified field of the same view — `Issue.severity` is rejected: declare `severity: Issue.severity` first and reference `severity`                             |
-| VC3  | Every operand is a `number` field — not `decimal`, not a timestamp (`number.timestamp` / `created` / `updated`), not a string or boolean, not `@db.ignore`                             |
-| VC4  | No self-reference and no cycle among computed fields (the message names the path)                                                                                                      |
-| VC5  | At least one field reference — a constant column is rejected                                                                                                                           |
-| VC6  | An expression that may be NULL needs an optional field (`avgEstimate?: number`): `/`, or an optional operand under `+ - *` / unary `-`; `coalesce` is NULL only when every argument is |
-
-Sealing follows the operands: a computed field over a `@db.writeOnly` field (directly or through another computed field) is write-only on the view; one over an `@db.encrypted` field is rejected the first time the view is used ("ciphertext cannot be computed").
-
-Over HTTP a computed field is visible only while **every** operand is, including the computed fields it reads through. A [`hasField`](/http/customization#hasfield) override that hides one of them hides the computed field too: it becomes an unknown field in filters, sorts and `$select`, and is sealed out of read projections. So `salary * 1` can never leak a hidden `salary`. Likewise, hiding `rank` hides `priority = coalesce(oldestSeverity, 0) * 100 + rank`, because `priority - oldestSeverity * 100` would give `rank` back.
-
-## Querying
-
-A computed column is an ordinary column: sorting (`$sort`), filtering (`rank>=10`), `$select`, pagination, views over the view and `@db.view.having` all accept it. `/meta` lists it with `computed: true`, `readOnly: true` (it is never written) and the normal `sortable` / `filterable` flags (both `true` for a number column) — see [Querying Views](./querying-views#filtering-and-sorting).
-
-## Adapters
-
-An adapter renders computed columns only when its [`viewCapabilities()`](/adapters/creating-adapters#view-capabilities) include `compute` — every bundled adapter does; otherwise sync refuses the view and the adapter's `ensureTable()` throws. SQL adapters cast each leaf (`CAST(x AS REAL | DOUBLE | DOUBLE PRECISION)`) and divide with `NULLIF(divisor, 0)`. MongoDB casts each leaf with `$toDouble`, so int64 values past 2^53 round the same way as on SQL, and uses `$add` / `$subtract` / `$multiply` with a guarded `$divide`. The memory adapter has no native views and refuses a view with computed columns (see [Read-through](./view-types#read-through-on-backends-without-native-views)).
-
-## Query-time arithmetic {#query-time}
-
-When the value is needed for one query rather than as a column of its own — an ad-hoc ratio or score over a `filter` the caller chose — the same arithmetic works inside [`aggregate()`](/api/aggregation#arithmetic-expressions): `sum(price*qty)` per group, `expr(est/open)` over aggregate aliases, plus `first` / `last` for a representative row. Choose by where the value must live:
-
-- **A view with `@db.compute`** — a value that is **per row of the view**, or a ranking you sort, filter and page across requests (the global work queue above), with the same name in `/meta`, db-client and every query path.
-- **An aggregate expression** — an ad-hoc grouping with a caller-chosen `filter`. It is grouped queries only: arithmetic in a plain `findMany` / `query` is not provided, so a per-row computed value belongs in a view.
-
-## Schema Sync
-
-The expression is part of the view's sync hash: changing an expression, an operand, or adding a computed field recreates the view (and its dependent views). See [View Types → Schema Sync](./view-types#schema-sync-behavior).
-
-## Next Steps
-
-- [Defining Views](./) — joins, [first-row joins](./#first-row-joins), filters
-- [Aggregation Views](./aggregation-views) — ranking example
-- [Querying Views](./querying-views) — sorting and filtering view columns
+- [Totals per Group](/views/aggregation-views)
+- [Fields Your Server Fills](/views/host-computed): for values that are not in the database

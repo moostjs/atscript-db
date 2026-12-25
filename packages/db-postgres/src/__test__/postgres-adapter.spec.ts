@@ -130,7 +130,8 @@ describe("PostgresAdapter", () => {
       await table.ensureTable();
       driver.calls.length = 0;
 
-      await table.insertOne({ id: "x", title: "Test", embedding: [0.1, 0.2, 0.3] });
+      const vector = Array.from({ length: 1536 }, (_, i) => i / 10);
+      await table.insertOne({ id: "x", title: "Test", embedding: vector });
 
       const insertCall = driver.calls.find((c) => c.sql.includes("INSERT"));
       expect(insertCall).toBeDefined();
@@ -138,7 +139,7 @@ describe("PostgresAdapter", () => {
       const embeddingParam = insertCall!.params!.find(
         (p) => typeof p === "string" && p.startsWith("["),
       );
-      expect(embeddingParam).toBe("[0.1,0.2,0.3]");
+      expect(embeddingParam).toBe(`[${vector.join(",")}]`);
     });
 
     it("converts pgvector string back to number[] on read (fromStorage)", async () => {

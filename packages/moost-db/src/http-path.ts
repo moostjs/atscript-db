@@ -297,13 +297,20 @@ export function ensurePublished(app: Moost | undefined): void {
   if (!stateOf(app).published) publishDbHttpPaths(app);
 }
 
-/** Registers the publish hook once per app (no-op on mock apps without `addInitHook`). */
-export function addPublishHook(app: Moost | undefined): void {
+/**
+ * Registers the publish hook once per app (no-op on mock apps without `addInitHook`);
+ * `alongside` runs with it: every controller is bound by then.
+ */
+export function addPublishHook(app: Moost | undefined, alongside?: (app: Moost) => void): void {
   if (!app || typeof app.addInitHook !== "function") return;
   const s = stateOf(app);
   if (s.hookAdded) return;
   s.hookAdded = true;
-  app.addInitHook((a) => publishDbHttpPaths(a), { priority: Number.MIN_SAFE_INTEGER });
+  const run = (a: Moost) => {
+    publishDbHttpPaths(a);
+    alongside?.(a);
+  };
+  app.addInitHook(run, { priority: Number.MIN_SAFE_INTEGER });
 }
 
 /**

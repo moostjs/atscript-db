@@ -316,8 +316,11 @@ export const PARTITION_ROW_NUMBER_ALIAS = "__atscript_rn";
  * of each partition come out in `$sort` order (partitions interleave); every
  * row carries {@link PARTITION_ROW_NUMBER_ALIAS}. `extraColumns` are
  * parameter-free SELECT-list items appended verbatim after the projection, as
- * in {@link buildSelect}. Window functions need SQLite ≥ 3.25, MySQL ≥ 8.0 or
- * MariaDB ≥ 10.2.
+ * in {@link buildSelect}, but each one's name (its alias) must differ from
+ * every projected column (every table column when the projection is `*`):
+ * the rows are read through a derived table, and engines such as SQL Server
+ * require unique column names there ({@link buildSelect} has no such limit).
+ * Window functions need SQLite ≥ 3.25, MySQL ≥ 8.0 or MariaDB ≥ 10.2.
  */
 export function buildPartitionedSelect(
   dialect: SqlDialect,
@@ -451,7 +454,9 @@ export function fillReplacePayload(
  *   without `versionColumn` is a programmer error and throws.
  *
  * `limit` renders `LIMIT n`; as `{ count, orderBy }` also
- * `ORDER BY <orderBy>` before it (MySQL's bounded `UPDATE`).
+ * `ORDER BY <orderBy>` before it (MySQL's bounded `UPDATE`). It renders
+ * `LIMIT` whatever the dialect: an adapter whose dialect has no `LIMIT`
+ * (T-SQL) passes no `limit` and renders its bounded writes itself.
  */
 // oxlint-disable-next-line max-params
 export function buildUpdate(
@@ -526,7 +531,9 @@ export function buildUpdate(
 
 /**
  * Builds a DELETE ... WHERE statement with an optional LIMIT — as
- * `{ count, orderBy }` with an ORDER BY before it.
+ * `{ count, orderBy }` with an ORDER BY before it. `limit` renders `LIMIT`
+ * whatever the dialect: an adapter whose dialect has no `LIMIT` (T-SQL)
+ * passes none and renders its bounded writes itself.
  */
 export function buildDelete(
   dialect: SqlDialect,
@@ -686,6 +693,10 @@ export { buildCreateView } from "./view-builder";
  * expressions (the primary key columns, or SQLite's `rowid`). The filter is
  * repeated on the outer statement so a row changed out of it meanwhile is
  * left alone. Unfinalized (`?` placeholders).
+ *
+ * It renders `LIMIT`, and for a composite key a row-value `(a, b) IN (…)`,
+ * whatever the dialect: an adapter whose dialect has neither (T-SQL) does
+ * not call it and renders its bounded writes itself.
  */
 export function writeLimitWhere(
   dialect: SqlDialect,

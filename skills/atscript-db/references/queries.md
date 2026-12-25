@@ -1,123 +1,103 @@
 # queries
 
-Filter/control shape is MongoDB-compatible; SQL adapters translate via `@atscript/db-sql-tools`.
-
-## Uniquery shape
+`{ filter?, controls? }` for `findMany`, `findOne`, `count`, `findManyWithCount`, searches; the same filters in `updateMany` / `deleteMany`. Totals → [aggregation.md](aggregation.md). URL form → [http-query-syntax.md](http-query-syntax.md).
 
 ```ts
-interface Uniquery<Own, Nav> {
-  filter?: FilterExpr;
-  controls?: UniqueryControls;
-  insights?: UniqueryInsights; // optional; moost-db computes from URL
-}
+const rows = await tasks.findMany({
+  filter: {
+    status: { $in: ["open", "blocked"] },
+    $or: [{ priority: { $gte: 3 } }, { dueAt: { $lt: Date.now() } }],
+  },
+  controls: {
+    $sort: { dueAt: 1 },
+    $limit: 20,
+    $select: ["id", "title"],
+    $with: [{ name: "project" }],
+  },
+});
 ```
 
-Typed reads (`findMany`, `findOne`, `findById`, `count`, `findManyWithCount`, search / vector / geo) take `DbReadQuery<Own, Nav>` = `Uniquery` + `$rank`, `$fuzzy` (Mongo Atlas), `$threshold`, `$maxDistance`, `$minDistance` (`DbReadControls`). A typed table's controls are CLOSED: a misspelled keyword is a compile error, alone or beside valid ones — inside a `$with` entry's `controls` too. An untyped table passes any `$`-key. Generic code over `AtscriptDbReadable<T>` passes a run-time query as `DbReadQuery<any, any>` (`Uniquery<any, any>` does not fit).
+A query that cannot work throws `DbError("INVALID_QUERY")` before it reaches the database; `errors[0].path` = the field or control.
+
+Types: a typed table's controls are closed (a misspelled one is a compile error, in `$with` entries too); plain JavaScript ignores unknown controls. Only one of `$and` / `$or` / `$not` per object compiles: wrap them in `$and`. Generic code passes `DbReadQuery<any, any>`.
 
 ## Filter operators
 
-All applied per-field unless inside `$and / $or / $not`. Field ops are a closed set: these eleven (`ComparisonOp` in `@uniqu/core`) + `$geoWithin` (+ `$some`/`$none` on nav fields) — there is no `$like`, `$between`, `$contains` or `$startsWith`; use `$regex` for patterns and `$gte`+`$lte` for ranges. Any other (`$all`, `$elemMatch`, `$type`, field-level `$not`, `$options`) → `INVALID_QUERY` `path` = field, every adapter, before the adapter call (message `Unknown filter operator …`; on a field whose adapter lists its operators — `filterOps`, e.g. a SQL JSON/array column — that refusal answers first: `(accepted operators: …)`). Also checked in `$having` and the outer level of `$from`. A non-`$` key in an operator map (`{ address: { city: 'X' } }`) → `INVALID_QUERY` (use the dot path `address.city`). A comparand is never a list (bare `{ s: ['a', 'b'] }`, `$eq: [1, 2]`, `$gt: ['5']`, a list inside `$in`) → `INVALID_QUERY` (use `$in`); `$in`/`$nin` take a list (`$in: "a"` → `INVALID_QUERY`) — except on a value compared whole (`db.geoPoint`, tuple, `@db.json` value): there `$eq`/`$ne`/`$in`/`$nin` take a list; array fields take elements (§ Array fields).
+| Operator                                               |                                                                          |
+| ------------------------------------------------------ | ------------------------------------------------------------------------ |
+| `{ f: v }`, `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte` | comparisons; several operators on one field must all hold                |
+| `$in`, `$nin`                                          | list of values                                                           |
+| `$regex`                                               | `/^al/i` or `"/^al/i"` or `"^al"` → [§ Text](#text-case-and-patterns)    |
+| `$exists: true \| false`                               | has a value: `null` ≡ missing; `""`, `0`, `false`, `[]`, `{}` are values |
+| `$size: n`                                             | list length → [§ Array fields](#array-fields--containment--size)         |
+| `$geoWithin`                                           | → [geo-search.md](geo-search.md)                                         |
+| `$some`, `$none`                                       | related rows → [§ below](#relational-predicates--some--none)             |
+| `$and: []`, `$or: []`, `$not: {}`                      | no `$nor`: `$not` around `$or`                                           |
 
-| Operator            | Example                                        | Meaning                                                                                                    |
-| ------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| equality (implicit) | `{ name: 'Alice' }`                            | `=`                                                                                                        |
-| `$eq`               | `{ id: { $eq: 1 } }`                           | `=`                                                                                                        |
-| `$ne`               | `{ status: { $ne: 'done' } }`                  | `<>`                                                                                                       |
-| `$gt / $gte`        | `{ age: { $gt: 18 } }`                         | `>` / `>=`                                                                                                 |
-| `$lt / $lte`        | `{ age: { $lte: 65 } }`                        | `<` / `<=`                                                                                                 |
-| `$in / $nin`        | `{ role: { $in: ['admin', 'editor'] } }`       | `IN` / `NOT IN`                                                                                            |
-| `$regex`            | `{ name: { $regex: /^al/i } }` (or `'/^al/i'`) | Regex, `string` fields (per-adapter translation); on an INTEGER field it matches the number's decimal text |
-| `$exists`           | `{ deletedAt: { $exists: false } }`            | Holds a value (`null` ≡ absent) — below                                                                    |
-| `$size`             | `{ tags: { $size: 0 } }`                       | Array length — array fields only, no URL form → [§ Array fields](#array-fields--containment--size)         |
+Nothing else exists (`$like`, `$contains`, `$between`, `$startsWith`, `$all`, `$elemMatch`, field-level `$not` → `INVALID_QUERY`). A comparand is one value: `{ status: ["a", "b"] }` → use `$in`. `{ address: { city: "x" } }` → use `"address.city"`. Empty `$or: []` / `$in: []` finds nothing, empty `$and: []` / `$nin: []` everything.
 
-## Logical composition
+## Empty fields
 
-```ts
-filter: {
-  $and: [{ active: true }, { $or: [{ role: 'admin' }, { createdAt: { $gt: cutoff } }] }],
-  $not: { email: { $endsWith: '@banned.dev' } },
-}
-```
+- `{ note: null }` = empty, `{ note: { $ne: null } }` = has a value; same on every adapter.
+- **`$ne`, `$nin`, `$not` on an optional field differ per database**: SQL leaves rows without a value OUT, MongoDB / memory return them. Say what you mean: `{ $or: [{ note: { $ne: "x" } }, { note: null }] }` or `{ note: { $nin: ["x"], $ne: null } }`.
+- **No `null` inside a list**: on SQL `$in: ["a", null]` never finds empty rows and `$nin: ["a", null]` finds nothing.
+- **`undefined` means "is empty", not "no condition"**, on every adapter, in `deleteMany` too. Leave the key out.
+- Reading: `null` on SQL, missing on MongoDB / memory → `row.note == null`.
+- Whole optional object: `{ address: null }` / `$exists` = none / some of its fields has a value.
 
-## Null values
+## Text: case and patterns
 
-Optional columns store SQL NULL / Mongo null, and the readable's flat / own-props generics are wrapped in `NullableOptional<O>` (`{ [K in keyof O]: undefined extends O[K] ? O[K] | null : O[K] }`), so these type-check and run:
-
-```ts
-await tasks.findMany({ filter: { note: null } }); // IS NULL
-await tasks.findMany({ filter: { note: { $ne: null } } }); // IS NOT NULL
-await tasks.updateOne({ id: 1, note: null }); // clears (omit the key to keep)
-// { title: null } on a REQUIRED prop is a type error
-```
-
-An optional `@meta.required` field (`@meta.required note?: string`) rejects `null` at validation: it cannot be cleared — omit the key, or type it `string | null`.
-
-`$in: [null]` never matches on SQL (`IN (NULL)`) — use the bare form. Optional columns read back as `null` (SQL) or absent (Mongo): compare with `== null`. `NullableOptional` is exported from `@atscript/db`.
+- `"ada"` finds `"Ada"` only on MySQL (its default collation ignores case AND accents, also in unique indexes). Elsewhere text is exact. One rule everywhere: `@db.column.collate` ([annotations.md](annotations.md)), or store one form with `@normalize.lowercase` (equality values are normalized too, `$regex` and ranges are not).
+- `$regex`: SQLite knows only `^`, `$`, `.`, `.*` and escaped characters (`[ab]`, `a|b` → `INVALID_QUERY`) and always ignores the case of a–z. MySQL: full syntax, the collation decides about case, flag `i` has no effect. PostgreSQL, MongoDB, memory: full syntax, case matters unless `i`. `g` / `y` are dropped; a `RegExp` inside `$in` or a range is refused.
+- `$regex` on a whole-number field matches its digits (full scan); refused on `decimal`, `long`, timestamps, fractions.
 
 ## Value types
 
-Every comparison value (bare, `$eq`/`$ne`/`$gt`/`$gte`/`$lt`/`$lte`, each `$in`/`$nin` element) must be able to stand for the field's declared type — else `DbError("INVALID_QUERY", [{ path: <field>, message: 'Invalid filter value for "n" ($gte): expected a number, got "abc"' }])` → HTTP 400, before any adapter call.
+A value must fit the declared type, else `INVALID_QUERY`. Values from URLs and JSON may be text; the TypeScript types are stricter (`decimal` / `long` only text, timestamps only numbers).
 
-| Field type                                                                                                          | Accepted                                                                                                                                        |
-| ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `number`                                                                                                            | number, bigint, decimal-literal string (`"5"`, `"1e3"`; not `"0x10"`)                                                                           |
-| integer: `number.int*`, `number.timestamp`, `number` + `@db.default.increment`/`.now`, view `@db.agg.count*` column | integral number, bigint, integer string. `5.5` → 400 (PG int/bigint can't parse it). Timestamp = epoch ms; ISO string → 400                     |
-| `decimal`                                                                                                           | number, numeric string (`"12.50"`) → reaches the adapter as TEXT (number written out); compared BY VALUE everywhere                             |
-| `long`                                                                                                              | safe-integer number, bigint, integer text in int64 range (lenient `" +007"`) → canonical TEXT (`"7"`); by value. `1.5`, `2**53`, `$regex` → 400 |
-| `boolean`                                                                                                           | `true` / `false`; `0` / `1` → `false` / `true` (`"true"` → 400)                                                                                 |
-| `string` / `string.*` / string literals                                                                             | string; number, bigint, boolean → their TEXT on every adapter (URL `?code=123` → `"123"`; `1.0` → `"1"`: quote it)                              |
-| union                                                                                                               | any member accepts                                                                                                                              |
-| array field (Mongo / memory)                                                                                        | element type (never the whole array) → [§ Array fields](#array-fields--containment--size)                                                       |
-| `@db.json` + contents, object parents, `db.geoPoint`                                                                | never checked (a `@db.json` array still follows § Array fields)                                                                                 |
+| Field                                                                       | Accepts                                                                                                                  |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `number`                                                                    | finite number, numeric text                                                                                              |
+| whole number (`number.int*`, `@expect.int`, counted key, a count in a view) | whole number, also as text; `5.5` refused                                                                                |
+| `number.timestamp`                                                          | epoch ms or `Date`; ISO text refused                                                                                     |
+| `decimal`                                                                   | numeric text or number; compared BY VALUE                                                                                |
+| `long`                                                                      | integer text, `bigint`, safe integer; by value; outside int64 refused                                                    |
+| `boolean`                                                                   | `true` / `false` / `1` / `0`; not `"true"`                                                                               |
+| `string`, literals                                                          | text; a number / boolean becomes its text (`1.0` → `"1"`: send codes as text). Union members are not checked at run time |
+| union                                                                       | what one member accepts. A number in `string \| number` is stored as text; `5` and `"5"` both find it                    |
+| tuple, `db.geoPoint`, `@db.json` object (MongoDB / memory)                  | the whole value under `$eq`, `$ne`, `$in`, `$nin`; key order does not matter                                             |
 
-Typed filters (`FilterExpr<T>`) take `decimal` / `long` as text — both are `string` in TS (with a type-only `__exactNumeric` marker; a plain string assigns), so types cannot widen them; number / bigint forms are for untyped callers (URL, JSON).
+`decimal` / `long` are strings in JS, compared, sorted, grouped and unique by value (`"1.0"` = `"1.00"`, `"9"` < `"10"`), but read back as the engine's text: compare in app code with `compareExact` / `exactKey` (`@atscript/db/meta`), never `===`. Not usable in `$inc` or expressions. Inside lists and `@db.json` they are plain text.
 
-Numeric-string comparand on a `number` field → JS number before the adapter (every adapter; the URL parser keeps `id=9007199254740993` as text). Exact kinds `decimal` / `long` ([docs → Exact numbers](https://db.atscript.dev/api/tables#exact-numbers)): strings in JS, compared/sorted/grouped/unique BY VALUE on every adapter (`"1.0"` = `"1.00"`, `"9"` < `"10"`), read as the ENGINE'S text (no canonicalization: PG `NUMERIC(10,2)` → `"12.50"`) → compare in app code with `compareExact` / `exactKey` (`@atscript/db/meta`), never `===` or `Number()`. Inside a JSON value (array, `@db.json`) they are plain JSON text. Not arithmetic operands, no `$inc`.
-
-`NaN` / `Infinity` / `-Infinity` (bare or in `$in`/`$nin`) on `number` / `decimal` → 400 `expected a number, got NaN` (integer fields refuse them too). Always ok: `null` / `undefined`, an `ObjectId`. `Date` → epoch ms on number / timestamp fields, 400 on any other. `null` inside `$in` / `$nin` differs per engine (SQL: `$nin: [1, null]` → NO rows) → use `{ $nin: [1], $ne: null }`. `$limit` / `$skip`: integers ≥ 0, else 400; `$limit: 0` = no rows. Literal unions checked by primitive type, not membership. `RegExp` = `$regex` bare or under `$eq`, negated under `$ne`; 400 inside `$in` / `$nin` / a range; `g` / `y` dropped. `$regex` / bare `RegExp` → field must hold strings OR be an integer (`number.int` + sizes, `@expect.int`, `@db.default.increment`: matches the decimal text) + pattern string/RegExp; float / decimal / timestamp → 400 `a pattern match needs a string or integer field`. Covers views (aggregate + `@db.compute` columns by declared type), `$having` (agg aliases number; `min`/`max` = source type; bucket alias string), `$some`/`$none` operands (path `issues.n`), `updateMany`/`deleteMany`. Runs after the path guard (unknown / unfilterable field keeps its error).
+`$limit` / `$skip`: whole numbers ≥ 0 (not text); `$limit: 0` = no rows. Values per statement: 32,766 on SQLite, 65,535 on PostgreSQL / MySQL: split a longer `$in` (raw driver error otherwise).
 
 ## Array fields — containment + `$size`
 
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                                                                  |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Mongo / memory only. SQL stores an array as a JSON column → only a sole `$exists` passes; any other op (incl. `$size`) → `INVALID_QUERY` `… (accepted operators: $exists)`.                                                                                                                                                                                                                           |
-| 2   | Containment: bare / `$eq` / ranges / `$regex` match when SOME element does; `$ne` / `$nin` = negation (also match `[]` + missing). Operand = ONE element (`$in`/`$nin` a list of elements); a whole array there (`$eq: ["a"]`, `$in: [[]]`) → `INVALID_QUERY` (emptiness = `$size: 0`); typed filters reject it at compile time. `number[]`: numeric-string comparands → numbers (not in `@db.json`). |
-| 3   | Operators on one field are tested independently: `{ s: { $gt: 10, $lt: 20 } }` matches `[5, 25]`. No `$elemMatch`.                                                                                                                                                                                                                                                                                    |
-| 4   | `$size: n` = array of exactly n elements; missing / `null` never match. Empty-or-missing: `{ $or: [{ tags: { $exists: false } }, { tags: { $size: 0 } }] }`.                                                                                                                                                                                                                                          |
-| 5   | `$size` only on an array field (optional / nullable, arrays of objects, `@db.json` arrays ok); scalar, object, `db.geoPoint` (Mongo stores GeoJSON), array inside an array of objects (`lines.marks`) → `INVALID_QUERY` `path` = field, before the adapter. Operand: integer 0..2147483647.                                                                                                           |
-| 6   | `$size` has NO URL syntax: HTTP can't send it, db-client throws building the URL. Use it server-side (table / view calls, `updateMany` / `deleteMany`, hooks building filters, `$where`).                                                                                                                                                                                                             |
-
-## `$exists`
-
-| #   | Rule                                                                                                                                                                                                                                                                 |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Means "holds a value" on EVERY adapter: missing and explicit `null` → absent; `{}`, `[]`, `""`, `0`, `false` → present. `true` ≡ `$ne: null`, `false` ≡ `$eq: null`.                                                                                                 |
-| 2   | Mongo sends `{ f: { $ne: null } }` / `{ f: null }`. "Key present but null" is not expressible portably — use `adapter.collection`.                                                                                                                                   |
-| 3   | Operand must be boolean — `1` / `"false"` → `INVALID_QUERY` (`$exists on "x" expects true or false`). Encrypted field → `ENC_FIELD_FILTER` first.                                                                                                                    |
-| 4   | Accepted on any stored, non-encrypted column, incl. `@db.json` objects / arrays on SQL (`IS [NOT] NULL`) — only when `$exists` is the entry's SOLE operator. `{ f: { $exists: true, $ne: null } }` on a JSON column → rejected.                                      |
-| 5   | Judged per occurrence in `$and` / `$or` / `$not` — an `$exists` entry never unlocks another entry on the same path.                                                                                                                                                  |
-| 6   | Rejected: JSON descendants on SQL (`metrics.value`), nav paths. A flattened parent (`contact`) takes it as a null test ([§ Path guard](#path-guard)). Rows 4–5 apply to filters only — `$sort` / `$groupBy` / `$having` / aggregate positions follow the path guard. |
+| #   | Rule                                                                                                                                                                                                                     |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | MongoDB / memory only. SQL stores a list as one JSON column: only a sole `$exists` passes. Need it on SQL → a table of its own and `$some`.                                                                              |
+| 2   | An operator matches when SOME element does; `$ne` / `$nin` = no element does (also empty or missing lists). The operand is ONE element, never a list.                                                                    |
+| 3   | Operators are tested independently: `{ s: { $gt: 10, $lt: 20 } }` matches `[5, 25]`.                                                                                                                                     |
+| 4   | `$size: n`: whole number, lists only (not a point, not a list inside a list of objects); a missing list never matches. Empty or missing: `{ $or: [{ tags: { $exists: false } }, { tags: { $size: 0 } }] }`. No URL form. |
+| 5   | List of objects: `{ "lines.sku": "A1" }` works on MongoDB; memory accepts it and finds NOTHING.                                                                                                                          |
 
 ## Path guard
 
-Every filter key, `$sort` key, `$select` entry, `$groupBy` field, `$having` key (minus aggregate aliases) and aggregate `$field` must resolve to physical storage on the adapter in use — checked in `guardPaths` before translation, for reads, `aggregate()`, `updateMany()` and `deleteMany()`. Otherwise `DbError("INVALID_QUERY", [{ path, message }])`:
+| Path                                                                 | Result                                                                                                                                  |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| physical name (`address__city`, a `@db.column` name)                 | unknown field: logical names only                                                                                                       |
+| field inside `@db.json` / a list                                     | SQL: refused; MongoDB / memory: allowed                                                                                                 |
+| `@db.json` / list column in a filter                                 | SQL: only a sole `$exists`                                                                                                              |
+| `@db.json`, list, whole object in `$sort`; whole object as comparand | refused on every adapter (`FIELD_NESTED_OBJECT`)                                                                                        |
+| whole object (`address`)                                             | `$select` and null tests only                                                                                                           |
+| `"assignee.name"` over a relation                                    | refused: `$some` to filter, `$with` to load; sort by it only through a view                                                             |
+| encrypted field                                                      | filter `ENC_FIELD_FILTER` (`$exists` too), sort `ENC_FIELD_SORT`; a part of it in `$select` → `FIELD_ENCRYPTED`: select the whole field |
 
-| Path                                       | Result                                                                             |
-| ------------------------------------------ | ---------------------------------------------------------------------------------- |
-| physical column name (`contact__email`)    | `Unknown field` — logical paths only                                               |
-| JSON / array descendant (`prefs.theme`)    | SQL adapters: rejected (`… inside JSON-stored column "prefs"`); Mongo/memory ok    |
-| filter on JSON / array column (`prefs`)    | SQL: only a sole-`$exists` entry; else `… (accepted operators: $exists)`           |
-| navigation path (`assignee.name`)          | rejected — filter with `{ assignee: { $some: … } }` (§ below) or load with `$with` |
-| flattened parent (`contact`)               | `$select` ok; null test ok; other filter / sort rejected                           |
-| `$sort` on JSON / array column             | rejected on every adapter (`canSortField`)                                         |
-| encrypted descendant in `$select`          | rejected — select the encrypted parent                                             |
-| filter node key other than `$and/$or/$not` | `Unsupported filter operator "$nor" — use $and, $or or $not`                       |
-
-`ENC_FIELD_*` / geo guards still fire first for encrypted subtrees and `$geoWithin`.
+Holds for reads, totals, `updateMany`, `deleteMany` and filters added on the server.
 
 ## Relational predicates — `$some` / `$none`
 
-Filter rows by their RELATED rows: operator map on a nav field (`@db.rel.to/.from/.via`).
+Filter rows by their RELATED rows, on the relation field:
 
 ```ts
 await issues.findMany({
@@ -125,97 +105,49 @@ await issues.findMany({
 });
 await tickets.findMany({ filter: { issues: { $none: {} } } }); // has no issues
 await issues.findMany({ filter: { ticket: { $some: { team: { $some: { name: "Core" } } } } } }); // 2 hops
-await tickets.updateMany({ labels: { $some: { name: "stale" } } }, { status: "closed" }); // mutation filter
 ```
 
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Related rows = EXACTLY what `$with=nav` loads (same FK pairing/alias, `@db.rel.filter` included). Same meaning for to/from/via. `$some: {}` = has any; `$none: {}` = has none. Several ops on one key ANDed.                                                                                                                                                                                                                                                                                                                              |
-| 2   | NULL FK (any composite part) ⇒ no related row: `$some` false, `$none` TRUE — `{ ticket: { $none: F } }` includes ticket-less rows; add `ticketKey: { $ne: null }` to exclude. Identical on every adapter.                                                                                                                                                                                                                                                                                                                                 |
-| 3   | Operand keys = the RELATED table's logical paths (`status`, never `ticket.status`); its field rules apply (unknown, `ENC_FIELD_FILTER`, SQL JSON descendants), error paths prefixed (`ticket.note`).                                                                                                                                                                                                                                                                                                                                      |
-| 4   | One relation per level — nest predicates. Dotted nav keys stay `INVALID_QUERY` (`… use { ticket: { $some: { status: … } } }`). Mixing with comparison ops on one key → `INVALID_QUERY`; operand must be an object.                                                                                                                                                                                                                                                                                                                        |
-| 5   | No `$every`: write `{ nav: { $none: { $not: F } } }` (vacuously true; add `$some: {}` to require one). NULLs inside `$not` differ (SQL unknown vs Mongo/memory mismatch) — spell the failing case out: `$none: { $or: [{ s: { $ne: "x" } }, { s: null }] }`.                                                                                                                                                                                                                                                                              |
-| 6   | Accepted in: filters of find/findOne/count/findManyWithCount/search/vector/geo/`aggregate()` (row filter, NEVER `$having`), `$with` sub-filters, `updateMany`/`replaceMany`/`deleteMany`, row `scope`s. Server-side code needs no opt-in (HTTP: `@db.rel.filterable` → [moost-db.md](moost-db.md)).                                                                                                                                                                                                                                       |
-| 7   | Core limits (every predicate, server-added included): depth 4 (`REL_FILTER_MAX_DEPTH`), 16 per filter incl. nested (`REL_FILTER_MAX_NODES`) → `INVALID_QUERY` with NO path. HTTP clients get 3 / 8 (`REL_FILTER_CLIENT_MAX_DEPTH` / `_NODES` from `@atscript/moost-db`, client predicates only) → headroom for server overlays. Self-referencing M:N junction → `INVALID_QUERY`. Related table in another database / connection (`adapter.sharesStoreWith`) → `REL_FILTER_NOT_SUPPORTED`. Messages name relations, never physical tables. |
-| 8   | `REL_FILTER_NOT_SUPPORTED` (HTTP 400): adapter's `supportsRelationFilters(mode)` false (custom adapters by default), related table on another adapter class, table not built through a `DbSpace`.                                                                                                                                                                                                                                                                                                                                         |
-| 9   | `$with` filter narrows CHILDREN; a predicate narrows PARENTS — independent, combine both for "matching parents with matching children".                                                                                                                                                                                                                                                                                                                                                                                                   |
-| 10  | Cost: one correlated lookup per candidate row. Index the FK column on the `from` side and both junction FK columns (PG/SQLite/Mongo don't do it for you; MySQL InnoDB does).                                                                                                                                                                                                                                                                                                                                                              |
-| 11  | Typing: nav keys accept `{ $some?, $none? }`, own fields reject `$some`; the operand is typed by the related table, and so are `$with` entry `controls`. Server + db-client alike.                                                                                                                                                                                                                                                                                                                                                        |
-
-Per-adapter execution: SQL `EXISTS` (MySQL 1093 rewrite → [adapters-mysql.md](adapters-mysql.md)), Mongo aggregate + `$lookup` ([adapters-mongo.md](adapters-mongo.md)), memory key sets ([adapters-memory.md](adapters-memory.md)). URL form → [http-query-syntax.md](http-query-syntax.md).
+| #   | Rule                                                                                                                                                                                                                                                                        |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Related rows = exactly those `$with` loads (`@db.rel.filter` included). Same for to / from / via. `$some: {}` = has any, `$none: {}` = has none.                                                                                                                            |
+| 2   | Empty foreign key = no related row: `$some` false, `$none` TRUE. Exclude with `ticketKey: { $ne: null }`.                                                                                                                                                                   |
+| 3   | Field names inside are those of the related table; one relation per level; not next to a comparison on the same key. Error paths carry the relation (`ticket.note`).                                                                                                        |
+| 4   | One `$some` with two conditions asks for ONE row that fits both; else two filters in `$and`.                                                                                                                                                                                |
+| 5   | No `$every`: `{ nav: { $none: { $not: F } } }` (+ `$some: {}` to require one). With optional fields spell the empty case out: `$none: { $or: [{ s: { $ne: "x" } }, { s: null }] }`.                                                                                         |
+| 6   | In every read, search, `aggregate()` row filter (never `$having` or a `$where` of one total), `$with` filters, `updateMany` / `replaceMany` / `deleteMany`, `scope`. Over HTTP only with `@db.rel.filterable` ([moost-db.md](moost-db.md#relational-predicates-over-http)). |
+| 7   | At most 4 levels and 16 predicates per filter, server-added ones included (HTTP clients: 3 and 8). A many-to-many of a table to itself → `INVALID_QUERY`.                                                                                                                   |
+| 8   | `REL_FILTER_NOT_SUPPORTED`: related table in another database, table not made by a `DbSpace`, custom adapter without `supportsRelationFilters`.                                                                                                                             |
+| 9   | A `$with` filter narrows the loaded children, a predicate narrows the parents: combine both if you want both.                                                                                                                                                               |
+| 10  | Index the foreign key on the child table and both keys of a junction (only MySQL does it by itself).                                                                                                                                                                        |
 
 ## Controls
 
-| Control               | Value                                              | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| --------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `$select`             | `string[] \| { [path]: 0 \| 1 }`                   | Projection. Array form = include-list; map form = explicit. Excluding a field inside an array (relational: or a `@db.json` column) that holds a sealed field (`{ "items.key": 0 }`) drops the WHOLE column; grouping by / aggregating such a column → `INVALID_QUERY`. Computed entries (aggregates, buckets) only with `$groupBy`; any other non-string entry → `INVALID_QUERY` `Unsupported $select entry at index i`. TS: a LITERAL array narrows the row type (`DbResponse`) to the listed top-level fields + `$with` relations (dotted path keeps its top field; map form / `[]` / `string[]` → full row; PK NOT added) — reading an unselected field is a compile error. |
-| `$sort`               | `{ [path]: 1 \| -1 }`                              | Ordered keys. PK tie-breaker appended → [§ Ties](#ties--primary-key-tie-breaker).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `$nulls`              | `{ [path]: "first" \| "last" }`                    | NULL placement per ordered key → [§ NULL placement](#null-placement--nulls).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `$skip`               | `number`                                           | Offset.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `$limit`              | `number`                                           | Row cap.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `$page` / `$size`     | `number`                                           | Used by `/pages` endpoint — alternative to `$skip`/`$limit`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `$count`              | `true`                                             | Return a count instead of rows. With `$groupBy` it is the number of groups surviving `$having`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `$with`               | `Array<{ name: string; filter?; controls?: ... }>` | Load nav relations. Nested `controls` apply per-relation, and `$sort` / `$skip` / `$limit` page EACH parent row's related rows (every adapter → [relations.md](relations.md#loading--controlswith)); `filter` narrows the loaded rows (may hold `$some`/`$none` on the related table's relations).                                                                                                                                                                                                                                                                                                                                                                             |
-| `$groupBy`            | `string[]`                                         | `aggregate()` only → [aggregation.md](aggregation.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `$having`             | `FilterExpr`                                       | Post-aggregation filter on aliases and `$groupBy` fields ONLY → [aggregation.md](aggregation.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `$search` / `$vector` | `string` / `number[]`                              | Full-text / vector search (adapter must support).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `$actions`            | `boolean`                                          | `moost-db` HTTP only. When `true`, server attaches `$actions: string[]` to each returned row — `'row'`/`'rows'`-level action names NOT disabled. NOT widened on `$count`/`$groupBy`. See [actions.md](actions.md#actionstrue--server-evaluated-row-availability).                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Control                                                                    |                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `$select`                                                                  | `["id", "address.city"]` or `{ embedding: 0 }`. A literal list narrows the row type; the primary key is NOT added; a `string[]` variable does not compile. `[]` = all fields; leaving out every field is refused. Leaving out a field inside a list / JSON value that holds a sealed field drops the whole value |
+| `$sort`                                                                    | `{ dueAt: 1, id: -1 }`; another shape (`"id"`, `{ id: 2 }`, `{ id: undefined }`) → `INVALID_QUERY`                                                                                                                                                                                                               |
+| `$nulls`                                                                   | [§ below](#null-placement--nulls)                                                                                                                                                                                                                                                                                |
+| `$skip`, `$limit`                                                          | sort when you use `$skip`; for deep pages filter by the last row seen                                                                                                                                                                                                                                            |
+| `$with`                                                                    | `[{ name, filter?, controls? }]` or `["project", "tasks.assignee"]`; paging applies per parent row → [relations.md](relations.md#loading--controlswith)                                                                                                                                                          |
+| `$rank`, `$fuzzy`, `$snippet`, `$threshold`                                | searches → [search.md](search.md)                                                                                                                                                                                                                                                                                |
+| `$minDistance`, `$maxDistance`                                             | [geo-search.md](geo-search.md)                                                                                                                                                                                                                                                                                   |
+| `$groupBy`, `$having`, `$rowOrder`, `$count`, `$from`, `$search`, `$index` | `aggregate()` only. In `findMany()` an aggregate entry of `$select` is ignored, a bucket or expression refused                                                                                                                                                                                                   |
+
+`$page` / `$size` (`/pages`) and `$actions` exist over HTTP only.
 
 ## NULL placement — `$nulls`
 
-```ts
-await tickets.findMany({ controls: { $sort: { closedAt: -1 }, $nulls: { closedAt: "last" } } });
-// URL: $sort=-closedAt:last
-```
+`controls: { $sort: { closedAt: -1 }, $nulls: { closedAt: "last" } }`, URL `$sort=-closedAt:last`, or `@db.sort.nulls 'last'` in the model.
 
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                            |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Default (no entry) = the engine's own order: NULL first asc on SQLite / MySQL / Mongo / memory, last asc on PG. Grouped `$sort` / `$rowOrder` keep "NULL smallest". Never "filter NULLs out" for placement — use `$nulls`.                                                                                                                                      |
-| 2   | `'first'` / `'last'` = before / after every value in BOTH directions; NULL and missing are one block (Mongo). Other values → `INVALID_QUERY`.                                                                                                                                                                                                                   |
-| 3   | One map for `$sort` keys, grouped `$sort` aliases and `$rowOrder` keys (first/last). Keys not ordered by → ignored; unknown / unsortable fields → rejected like `$sort` keys.                                                                                                                                                                                   |
-| 4   | Field default: `@db.sort.nulls 'first' \| 'last'` ([annotations.md](annotations.md)) when no entry; explicit entry wins.                                                                                                                                                                                                                                        |
-| 5   | Entries on fields that cannot be NULL (required, no optional parent) are DROPPED → plain ORDER BY, index kept. Views never drop (left joins / aggregates).                                                                                                                                                                                                      |
-| 6   | Non-native placement may lose index order: PG `NULLS FIRST\|LAST` → sort step (unless an index has the same NULLS order); SQLite 3.51 still reads the index; MySQL `(col IS NULL)` key → filesort; Mongo switches find → aggregate pipeline (blocking sort, `allowDiskUse`). Native placement costs nothing. Prefer native placement on hot keys of big tables. |
-| 7   | Adapter without `supportsNullsPlacement()` (third-party) → explicit `$nulls` = `INVALID_QUERY`; `@db.sort.nulls` defaults ignored. All built-ins support it.                                                                                                                                                                                                    |
-| 8   | PK tie-breaker is appended after the placed keys (PK never NULL).                                                                                                                                                                                                                                                                                               |
+- Without it: PostgreSQL puts empty values last ascending / first descending; SQLite, MySQL, MongoDB, memory the other way round. Totals treat empty as smallest everywhere.
+- `first` / `last` hold in both directions. The explicit entry wins over the model. Unknown field → refused; a field not in `$sort` → ignored; on a required field dropped (index kept).
+- Asking for something else than the database's own order costs the index on PostgreSQL (unless the index has the same `NULLS` order), MySQL and MongoDB, not on SQLite.
+- Custom adapter without `supportsNullsPlacement()`: `$nulls` → `INVALID_QUERY`, the annotation is ignored.
 
 ## Ties — primary-key tie-breaker
 
-Rows tied on every `$sort` key come back in a fixed order, so `$skip`/`$limit` pages never repeat or skip rows.
+The missing primary-key fields are appended to `$sort` in the direction of the LAST key (`{ status: 1, total: -1 }` → `…, id: -1`), so pages never repeat or skip a row. Not when the sort already covers the primary key or a unique index of required fields. Holds for `findMany`, `findOne`, `findManyWithCount`, a text search with `$sort`, `$with` with `$sort`; not for totals, nor a view without `@meta.id` on its own field.
 
-| #   | Rule                                                                                                                                                                                                                                                      |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Core appends every PK field missing from `$sort` (declaration order, composite included), direction = the **LAST** `$sort` key: `{ status: 1, amount: -1 }` → `…, id: -1`. Mongo: the table's PK (`_id`, or the `@meta.id` field when no explicit `_id`). |
-| 2   | Not appended when `$sort` already covers the PK or every field of a unique index whose fields are all required. Unique over an optional field does NOT count (many NULLs).                                                                                |
-| 3   | Applies to `findMany` / `findManyWithCount` / `findOne`, explicit `$sort` on `search` / `vectorSearch`, and `$with` relation `$sort` (every adapter, native Mongo `$lookup` included). Not to `aggregate()` / `$groupBy`, `$count`, `count()`.            |
-| 4   | No `$sort` → no order imposed, and relevance / distance order is never touched. Need stable offset paging → pass a `$sort`. moost-db `/pages` without `$sort` sorts by PK asc ([http-query-syntax.md](http-query-syntax.md)); `/query` does not.          |
-| 5   | Views: only with `@meta.id` declared on the view's own fields (`id: Order.id` alone declares nothing) → otherwise ties stay engine order.                                                                                                                 |
-| 6   | Caller's query object is never mutated. Expect the extra `ORDER BY` key in logged SQL / pipelines.                                                                                                                                                        |
+Without `$sort` there is no order at all (searches have their own). Over HTTP `/pages` sorts by primary key then, `/query` does not.
 
-## Projection with $with
-
-Response type is computed statically from `$with` — nav props absent unless requested.
-
-```ts
-const r = await posts.findMany({
-  controls: { $with: [{ name: "author", controls: { $select: ["id", "name"] } }] },
-});
-r[0].author?.id; // typed
-r[0].content; // still there — only nav props are stripped/added
-```
-
-## Aggregation
-
-Grouped reads go through `table.aggregate()` — controls, SQL semantics, `count_star`, strict mode, `$search` before grouping → [aggregation.md](aggregation.md). Calendar buckets (hour/day/week/month in a time zone) → [calendar-buckets.md](calendar-buckets.md).
-
-## Insights
-
-`UniqueryInsights = Map<field, Set<InsightOp>>` — per-field operator set. Adapters use it for query-time behaviour (collation, tokenizer). `moost-db` computes it from the URL automatically; set manually only when building queries from non-URL sources.
-
-## URL parsing
-
-For HTTP consumption see `http-query-syntax.md` — the URL encoding differs (uses `field=v`, `field!=v`, `field>v`, etc.) and is parsed into the same `Uniquery` shape before reaching the adapter.
-
-## moost-db read-response baseline
-
-Direct adapter calls (`AtscriptDbTable.findOne`/`findMany`) honor `$select` exactly. The `moost-db` HTTP layer adds one extra step: every row-returning read endpoint (`/query`, `/pages`, `/one`, `/one/:id`, including `$search` and vector-search paths) silently widens `$select` to include the table's `preferredId` field set. Aggregate (`$groupBy`) and count (`$count`) responses are NOT widened. See [moost-db.md § Read-response baseline](moost-db.md#read-response-baseline) for the full contract — this is a controller behaviour, not a query-engine behaviour.
+Docs: https://db.atscript.dev/api/filters , https://db.atscript.dev/api/filter-values

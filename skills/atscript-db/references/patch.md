@@ -1,195 +1,102 @@
 # patch
 
-Decompose patch payloads into: scalar sets, field ops (`$inc`/`$dec`/`$mul`), array ops, merge-strategy object sets. SQL adapters emit `UPDATE … SET col = ?`; MongoDB emits a `$set` aggregation pipeline via `CollectionPatcher`.
+What `updateOne`, `bulkUpdate`, `updateMany` and HTTP `PATCH` do with numbers, nested objects, lists and nested rows. Related rows in a patch → [relations.md](relations.md#nested-write-integrity).
+
+```ts
+import { $inc, $dec, $mul, $insert, $remove, $update, $upsert, $replace } from "@atscript/db/ops"; // plain objects, browser-safe
+```
 
 ## Field ops
 
-```ts
-import { $inc, $dec, $mul } from "@atscript/db/ops";
+`$inc(n = 1)`, `$dec(n = 1)`, `$mul(n)`: calculated by the database, so parallel calls never lose a change.
 
-await posts.updateOne({ id: 1, views: $inc() }); // +1 atomic
-await products.updateOne({ id: 42, stock: $dec(5) });
-await products.updateOne({ id: 42, price: $mul(1.1) });
-await users.updateMany({ status: "active" }, { points: $inc(100) });
+- Only on `number` fields, not `decimal` / `long` / text / a `number | null` union. An empty field counts as 0. Not finite → validation error.
+- On a whole-number field (`number.int`, `@expect.int`) the amount must be whole: `$inc(0.5)`, `$mul(0.5)` → `FIELD_OP_NOT_INTEGER`.
+- **The result is not checked** against `@expect.min` / `.max`. Guard it in a filter: `updateMany({ id: 1, stock: { $gte: 2 } }, { stock: $dec(2) })` and look at `matchedCount`.
+- Not on a relation's list item, not inside list items, JSON or encrypted values, tuples, unions.
+
+## Nested objects: `@db.patch.strategy`
+
+| In the patch                          | Object without `merge` (default)                                | Object with `@db.patch.strategy 'merge'`                                              |
+| ------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| field with a value                    | set                                                             | set                                                                                   |
+| required field missing                | patch REFUSED (`address.line1: Expected string, got undefined`) | keeps its value                                                                       |
+| optional field missing or `undefined` | cleared                                                         | keeps its value                                                                       |
+| `@db.writeOnly` field missing         | keeps its value                                                 | keeps its value                                                                       |
+| `{}`                                  | clears all (refused if one is required)                         | changes nothing                                                                       |
+| `null`                                | clears the object                                               | clears the object                                                                     |
+| stored object is `null`               | new object                                                      | **only the sent fields are stored, required ones may be missing: nothing refuses it** |
+| `$inc` / `$dec` / `$mul` inside       | refused, `FIELD_OP_CONTEXT`                                     | works                                                                                 |
+| list operators inside                 | work                                                            | work                                                                                  |
+
+```ts
+await users.updateOne({ id: 1, profile: { bio: "…" } }); // profile has 'merge': other fields kept
+await users.updateOne({ id: 1, address: { line1: "…", city: "…", zip: "…" } }); // no merge: whole object
 ```
 
-Operands must be finite numbers: `$inc(NaN)`, `$dec(Infinity)`, `$mul(-Infinity)` fail validation with `Field operation operand must be a finite number, got <n>` (HTTP 400) instead of poisoning the stored value.
+- `merge` holds for ONE level: an object inside is replaced unless it has the annotation too.
+- A `merge` object inside a replaced one keeps its own missing fields: send `{}` to keep it as stored, leave it out or send `null` to clear it.
+- Write-only fields are also kept in items of `$update`. An omitted object that contains one stays. Not in a `replaceOne`, nor in `@db.json`. If nothing is stored yet, a required one must be sent.
 
-| Helper      | SQL                 | MongoDB          |
-| ----------- | ------------------- | ---------------- |
-| `$inc(n=1)` | `SET col = col + ?` | `$inc`           |
-| `$dec(n=1)` | `SET col = col - ?` | `$inc` (negated) |
-| `$mul(n)`   | `SET col = col * ?` | `$mul`           |
+### Where merge applies
 
-A stored `null` counts as `0` (`$inc(1)` → `1`, `$mul(n)` → `0`).
+Only where a patch reaches the object by its own path from the top of the row, through objects (`T | null` counts as `T`). Inside list items, tuples, unions, `@db.json` and `@db.encrypted` values it has no effect: the object must be complete and is written whole. The compiler refuses the annotation where it is written directly in such a place; coming along with a shared type it is ignored. `mergeStrategyPaths(type)` (`@atscript/db/validator`) lists the paths for form builders.
 
-The `separateFieldOps()` helper strips these from the data payload before regular value handling. Mix with scalar assignments freely.
-
-`undefined` props: pruned at every plain-object depth before decomposition — never `SET col = NULL`; `null` is the explicit NULL (optional columns; the readable's filter types admit `null` for them as well — `queries.md § Null values`). `{ $inc: undefined }` prunes to `{}` and fails validation like `{}` would. Empty patch → no statement (see `crud.md`).
-
-## Typing
-
-`DbPatch<Row>` (update payloads; `PatchOf<T>` in db-client) types top-level ops: number field → `n | TDbFieldOp` (`{ $inc | $dec | $mul: n }`), array field → `A | TDbArrayOps<E>` (`$replace/$insert/$upsert: E[]`, `$update/$remove: Partial<E>[]` or the values for primitive arrays), payload → `$cas?`. Op on another type = type error. `DbInsert<Row>` (inserts) has no ops and no `$cas`. Types cannot see `@db.json` / `@db.encrypted` (array ops inside are a runtime 400, code `ARRAY_OP_ON_JSON` — client preflight too; send the whole array). Nested merge-strategy ops are untyped (cast). No `Record<string, unknown>` index signature → interface values fit; untyped table → `object`. `DbInsert` is all-optional: it does not catch missing required or server-set fields (validation does).
+`@db.json` values are always sent whole. To change a part often: remove `@db.json`.
 
 ## Array ops
 
 ```ts
-import { $replace, $insert, $upsert, $update, $remove } from "@atscript/db/ops";
-
 await users.updateOne({
   id: 1,
-  tags: $insert(["new"]), // append
-  addresses: $upsert([{ id: "home", street: "..." }]), // key-match or append
-  devices: $update([{ id: "phone", lastSeen: now }]), // key-match, update only — replaces the element unless `@db.patch.strategy 'merge'`
-  permissions: $remove([{ role: "guest" }]), // key-match, remove
-  preferences: $replace([{ theme: "dark" }]), // overwrite the whole array
+  tags: $insert(["new"]),
+  devices: $update([{ id: "phone", lastSeen: now }]),
+  permissions: $remove([{ role: "guest" }]),
+  addresses: { $remove: [{ id: "old" }], $insert: [{ id: "home", street: "…" }] }, // several in one object
 });
 ```
 
-Key-based ops (`$upsert`, `$update`, `$remove`) require `@expect.array.key` on the element's key field so the patcher knows what to match on. `@expect.array.uniqueItems` → `$insert` skips items already stored; `@db.patch.strategy 'merge'` on a keyed array → `$upsert` / `$update` of a matching element merges into it (else replaces: omitted optional fields are removed). `$update` follows the strategy on EVERY adapter. Same patch → same array on every adapter: keyed `$insert` SKIPS an item whose key is stored; keyed `$upsert` changes the element in place; key-less `$remove` / `$upsert` / unique `$insert` keep the other elements' order and duplicates. Key-less object elements are compared whatever their property order, at every depth, on EVERY adapter (MongoDB: an item prop name with `.`, a leading `$` or empty → `$getField`, MongoDB ≥ 5.0; PG `JSONB` / MySQL `JSON` re-order stored keys); arrays inside an element compare in order; a missing prop ≠ `null`. Key-less `$upsert` / unique `$insert` of an equal item keeps the stored element as stored, an appended item is stored as sent. A null array + an op with nothing to apply stays null. `$update` never inserts; same-key items apply in order; no key props → no-op. Ops of one field apply remove → update → upsert → insert on every adapter. `updateMany` + `$insert` / `$upsert` / `$update` / `$remove` → applied to EACH matched row's own stored array, every row = what `updateOne` gives it (rules below). `$replace` stands alone: ops sent with it are ignored. MongoDB: `$`-prefixed strings in op items are stored as sent (never read as field paths); ops on an array inside a replace-strategy nested object are applied; an op with an empty item list alone is accepted.
+A plain list in a patch replaces the stored one.
 
-Read-modify-write (every adapter but MongoDB, which patches natively; one transaction: read row → apply ops → write the whole array):
+| Operator          |                                                                                                                                               |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `$insert(items)`  | appends. Skips an item whose KEY is stored, and with `@expect.array.uniqueItems` an equal value (a duplicate inside your own list is refused) |
+| `$remove(items)`  | removes every match; the key is enough                                                                                                        |
+| `$update(items)`  | changes matches in place, never adds                                                                                                          |
+| `$upsert(items)`  | changes matches, appends the others; items must be COMPLETE                                                                                   |
+| `$replace(items)` | the whole list; other operators next to it are ignored                                                                                        |
 
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                                                             |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | The stored array is decoded as a read decodes it — a SQLite sqlite-vec vector (Float32 `BLOB`) is patched as its numbers and stored back as JSON text ([adapters-sqlite.md](adapters-sqlite.md)).                                                                                                                                                                                                |
-| 2   | Stored value not an array (JSON text of a string / object written by raw SQL) → throws `Cannot apply array patch operators to "<column>": its stored value is not an array` (physical column: `box__labels`, the `@db.column` name), nothing written. `null` / missing = `[]`.                                                                                                                   |
-| 3   | `uniqueItems` and the merge strategy apply to arrays renamed with `@db.column` and inside flattened nested objects too.                                                                                                                                                                                                                                                                          |
-| 4   | The read locks the row (`SELECT … FOR UPDATE` on PostgreSQL / MySQL, when `supportsReadLocks()`) — concurrent op patches of one row run one after the other. SQLite serialises writers; memory: a `lock: 'update'` read takes the adapter's one in-process lock until the outermost scope ends, so concurrent op patches in one process do not lose changes; MongoDB patches natively (no read). |
-| 5   | Arrays inside nested objects take ops at any depth on every adapter. Replace-strategy parent → omitted optional children `null`; merge parent → kept. A merge object INSIDE a replaced one stays merge (see `@db.patch.strategy` below).                                                                                                                                                         |
+- Order inside one field: remove → update → upsert → insert. An empty field counts as `[]`.
+- **Matching**: with `@expect.array.key` (one or several fields) by the key; without a key only a completely equal item matches (property order does not matter), so `$update` has no use there.
+- `$update` / `$upsert` REPLACE the matched item (missing optional fields go). With `@db.patch.strategy 'merge'` on the list, `$update` takes the key + changed fields and `$upsert` keeps other optional fields; one level deep.
+- Items are validated and normalized like in an insert. Error paths: `items.$update[0].qty`, but `items.0.qty` for `$insert` / `$upsert`.
+- Codes: `ARRAY_OP_ON_JSON` (list with `@db.json` / `@db.encrypted` or inside one: send the whole list), `PATCH_KEY_REQUIRED`, `PATCH_FIELD_REQUIRED` (`$update` / `$remove`), `TYPE_ARRAY` (no list and no known operator), `FIELD_OP_CONTEXT` (`$inc` in an item).
+- Concurrent operators on one row both count: SQL databases read the list, change it and write it back in a transaction that locks the row; MongoDB patches in place. Long lists with many changes → a table of its own.
+- A stored value that is no list → `Cannot apply array patch operators to "tags": its stored value is not an array`, nothing written.
 
-`updateMany` with array ops (docs: `/api/update-patch#array-ops-update-many`):
+**`updateMany` with list operators**: each row is changed from its own list. MongoDB does it in one statement; elsewhere one `UPDATE` per row in one transaction → [bounded writes](crud.md#many-rows-in-steps) for many rows, and a table without a primary key is refused (`INVALID_QUERY`).
 
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | MongoDB: ONE `updateMany` with the `updateOne` pipeline — every patch with `$insert/$upsert/$update/$remove`, or writing a field inside an embedded object — a nested `$replace`, a merge object, a field op in one (per `_id` batch under relational predicates). Plain top-level sets, a top-level `$replace` (a plain set of the array), whole replaced objects → plain `updateMany`. A patch that sets nothing (empty item list, no version column) → no update, honest `matchedCount`. |
-| 2   | SQLite / PostgreSQL / MySQL / memory: matched PKs read first (PK order; `FOR UPDATE` on PG / MySQL — rows locked to commit), then each row's patched arrays (also `FOR UPDATE`: a plain read would return a caller's older REPEATABLE READ snapshot), then ONE `UPDATE … WHERE <pk>` PER ROW — all in one transaction (caller's joined): a failing row rolls back the call (memory: no rollback). The row set is picked once, before any write. Large match sets → loop a bounded write.    |
-| 3   | Table without a primary key → `INVALID_QUERY` on those adapters (path = the field) — use `updateOne` / `bulkUpdate`.                                                                                                                                                                                                                                                                                                                                                                        |
-| 4   | `matchedCount` / `modifiedCount` = sum of the row writes, counted as a plain `updateMany` counts on that adapter; a row deleted between pick and write is not counted.                                                                                                                                                                                                                                                                                                                      |
-| 5   | Bounded `{ limit, sort }` works on every adapter: keys picked first, then rows patched as above (MySQL / PG / SQLite native `LIMIT` statements are not used for such a patch).                                                                                                                                                                                                                                                                                                              |
-| 6   | Plain sets / `$inc` in the same patch hit every row; version +1 per row unless only exempt fields; `$cas` still → `INVALID_QUERY`. Custom native-patch adapters: optional `nativePatchMany` ([creating-adapters.md](creating-adapters.md)).                                                                                                                                                                                                                                                 |
+## Typing
 
-Item validation = plain-array-set validation: optional item fields accept `null` in `$update`; errors name the item prop (`items.$update[0].qty`, `tags.$remove[1]`); primitive `$remove`/`$update` values are checked per element (array-level `@expect.minLength` does not apply to the payload). `$inc`/`$dec`/`$mul` inside any array item (plain set, `$insert`, `$upsert`, `$update`) → validation error.
-
-Operator items are `@normalize.*`-normalized before validation, `$update`/`$remove` keys included — `$remove: [" RED "]` removes the stored `"red"` on a lowercasing+trimming element type. See [validation.md § Normalization](validation.md#normalization-normalize).
-
-## `@db.patch.strategy`
-
-Per-field control of nested-object patch semantics. See [validation.md § Validator modes](validation.md#validator-modes-at-a-glance) for the validator-side detail.
-
-| Branch                                       | Strategy | Validator behaviour                                                | Storage behaviour                                    |
-| -------------------------------------------- | -------- | ------------------------------------------------------------------ | ---------------------------------------------------- |
-| Default (no annotation)                      | replace  | Strict — every required child must be present, else 400            | Optional children user omits → explicit `null`       |
-| `@db.patch.strategy 'merge'` (one level)     | merge    | Partial — omitted siblings allowed                                 | Omitted siblings preserved                           |
-| Descendant of a merge branch (no annotation) | replace  | Strict again — merge does NOT propagate                            | Same as default                                      |
-| `@db.writeOnly` child of a replace branch    | kept     | May be left out, required too (server refuses if the row has none) | Omitted → stored value kept; `null` clears           |
-| Merge branch inside a replace branch         | merge    | Partial — but sent if required (the parent is strict)              | Omitted children kept; parent's own omitted → `null` |
-| `@db.json` field                             | replace  | Always strict — opaque blob, no partial decomposition              | Whole JSON value rewritten                           |
-| `'merge'` object NOT reached by its own path | inert    | Strict — a partial object is rejected, as on insert                | Written as part of the whole value                   |
-
-```atscript
-interface User {
-    @meta.id
-    id: number
-
-    @db.patch.strategy 'merge'
-    profile?: Profile     // sub-fields preserved on partial patch
-    address: Address      // default replace — required required, optional nulled
-}
-```
-
-**Write-only children** (docs: `/api/update-patch#write-only-fields`): a client never reads them, so a patch replacing the object around one keeps what it omits — the `@db.writeOnly` field, every field of an object sealed as a whole, and an omitted object that HOLDS one (its readable fields too). `null` for the field or the object clears. Same for `$update` / `$upsert` items of a keyed array — but a REQUIRED write-only field may be left out of `$update` items only (a `$upsert` item may be new). NOT for whole arrays, `@db.json` objects or `replaceOne` / `PUT`. `writeOnlyPaths(type)` (`@atscript/db/validator`) lists the paths.
-
-Examples (PATCH semantics):
-
-```ts
-// Replace, full required shape — optional fields omitted are null-filled.
-await users.updateOne({
-  id: 1,
-  address: { line1: "1 Pike Pl", city: "Seattle", state: "WA", zip: "98101" },
-  // address.line2 (optional) omitted → stored as null
-});
-
-// Replace, missing a required child — REJECTED.
-await users.updateOne({ id: 1, address: { city: "Seattle" } });
-// ValidatorError: address.line1 is required, address.state is required, ...
-
-// Merge — omitted siblings preserved.
-await users.updateOne({ id: 1, profile: { bio: "..." } });
-
-// Merge does NOT propagate. If profile.address has no merge annotation,
-// it's still replace — partial input on it would be rejected unless every
-// required child is supplied.
-
-// Merge stays merge inside a replaced object (address is replace, address.geo merge):
-await users.updateOne({ id: 1, address: { ...requiredAddress, geo: { lat: 1 } } });
-// address's omitted optional children → null; geo.lng (omitted) KEPT.
-// Leave geo out or send null → cleared; send {} → kept as stored.
-```
-
-A merge object stored as `null` / missing (any depth) becomes what the patch sends, on every adapter and write path. Merge inside replace — same result on EVERY adapter, any depth, with array ops inside the merge object, through `updateOne` / `bulkUpdate` / `updateMany` / HTTP PATCH.
-
-`@db.patch.strategy` is the only strategy annotation, MongoDB included.
-
-## Where merge applies
-
-ONE rule, the same for validation (server + db-client preflight), field ops, array ops and every adapter: a merge strategy applies to an object only where a patch reaches that object by its OWN PATH — from the row's top through stored objects. An object `T | null` IS a `T`: merge on it or inside it merges on every adapter (`T[] | null` + merge = build error: array ops are refused there). Under an array / tuple element, a union member (`Prefs | string`, `A | B`), a `@db.json` or `@db.encrypted` field, and on such a field (or on a union field) itself, it has NO EFFECT on every adapter: the object is validated in full (partial → rejected like insert) and written as part of the whole value. `$inc`/`$dec`/`$mul` allowed only when every enclosing object is a merge object reached by path (else refused: a top-level `FIELD_OP_CONTEXT` entry under a tuple / array element; under a `T | null` or a union member the union's entry, whose `details` carry `FIELD_OP_CONTEXT`; via a relation the path starts with the relation field). A shared type keeps merging where reached by path. Merge on an array field = keyed `$update`/`$upsert` merge into the element, one level deep (a nested merge object in the item is replaced). `mergeStrategyPaths(type)` (`@atscript/db/validator`) = the set of dot-paths where it applies — form/patch builders send partial objects only there.
-
-- Build errors (editor diagnostics), author feedback only: merge on a field with `@db.json` / `@db.encrypted`; merge WRITTEN inside an array element or a `@db.json` / `@db.encrypted` field. Not build errors (and no effect in those places): merge fields of referenced types, of objects written in type groups (`| null`, `&`, unions, tuples). An `annotate`-block merge on a top-level field is checked like one written there; on a nested entry it is not checked — see [annotations.md](annotations.md#annotate-blocks). No runtime error for any placement.
-- Write shape of a `T | null` object WITHOUT a merge child: Mongo `updateOne` / `bulkUpdate` write it field by field like a plain replaced object (omitted optional → `null`, stored keys outside the type survive); Mongo `updateMany` and memory (unless the patch carries a merge object / array op inside) set it whole (the same updateOne/updateMany difference plain objects have on Mongo). The `/meta` type carries `db.encrypted`.
-
-## `@db.json` columns
-
-Fields tagged `@db.json` are serialized to a single JSON column (or native `JSONB`/`JSON` type per adapter). Patch handling:
-
-- Written as ONE value on every adapter: a patch replaces the whole column (SQL `SET col = ?`; MongoDB `$set` of the literal object). A MongoDB object value (`@db.json`, a union of objects; also renamed with `@db.column`) REPLACES the stored object; a `T | null` object is written field by field in `updateOne` / `bulkUpdate` and whole in `updateMany`; plain nested objects keep their `@db.patch.strategy`.
-- See the one rule in § Where merge applies above.
+`DbPatch<T>` (`PatchOf<T>` in db-client): operators on `number` fields and lists, incomplete objects, `$cas`. The types do not know `@db.patch.strategy` or `@db.json`: an incomplete replaced object or an operator on a JSON list compiles and is refused at run time. `TDbFieldOp`, `TDbArrayOps<E>` for own signatures. Inserts take no operators.
 
 ## `@db.depth.limit N` — security guard on nested writes
 
-Caps how many nested levels a write (insert / replace / patch) may reach through navigation relations; checked at the root before any database access → `DbError('DEPTH_EXCEEDED')` (`DepthLimitExceededError`, `field` = the relation path where the limit is crossed, e.g. `comments[0].tags`) → HTTP 400. Purely a write-acceptance control; has no effect on `/meta` shape.
+On the table that is written: how many levels of related rows one insert / replace / patch may contain. Absent = 0. More → `DEPTH_EXCEEDED` (400) before any database access. The limits of the tables below do not count.
 
-| Value        | Effect                                                                           |
-| ------------ | -------------------------------------------------------------------------------- |
-| absent / `0` | Server rejects every payload with a nested level (HTTP 400).                     |
-| `N ≥ 1`      | Accept nesting up to depth `N`. Payloads deeper than `N` rejected with HTTP 400. |
+| In the payload                                                   | A level?                                                 |
+| ---------------------------------------------------------------- | -------------------------------------------------------- |
+| list through `@db.rel.from`                                      | yes                                                      |
+| `@db.rel.via`: an entry creates or changes a target row          | yes                                                      |
+| `@db.rel.via`: all entries only link / unlink                    | no, and nothing below counts                             |
+| `@db.rel.to` object in a table call                              | no, and nothing below counts                             |
+| `@db.rel.to` object over HTTP, or with `{ countToLevels: true }` | yes: without the annotation send the foreign key instead |
 
-What is a level (one rule, every mode):
+An entry only links when it has the target's primary key and stands in an insert / `$insert` (other fields ignored), in a replace / `$replace` without other fields, or in `$remove`.
 
-| #   | Rule                                                                                                                                                                                                                                                                                                                                                                     |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | A `@db.rel.from` relation in the payload = one level below its row.                                                                                                                                                                                                                                                                                                      |
-| 2   | A `@db.rel.via` relation = one level only when an entry **creates or changes** a target row. Creates/changes: an entry without the target's PK (insert, PUT array, `$insert`, `$replace`, `$upsert`), a PUT / `$replace` entry with the PK + other fields (replaced), every `$update` / keyed `$upsert` entry (patched).                                                 |
-| 3   | Link-only entries are not a level: an insert / `$insert` entry carrying the target's PK (its other fields are NOT written), a PUT / `$replace` entry carrying only the PK, every `$remove` entry. → link-by-id works on a table WITHOUT `@db.depth.limit`. The PK is the target table's own `primaryKeys`.                                                               |
-| 4   | Levels add up: `comments → tags` (a comment creating a tag) = 2; a created tag carrying `notes` = 2. On insert / replace a created / changed VIA row is validated with the root payload, before any write.                                                                                                                                                               |
-| 5   | A `@db.rel.to` object: in a TABLE CALL never a level and ends the count (nothing below it is counted); over HTTP (moost-db POST / PUT / PATCH, or write option `countToLevels: true`) it IS a level and the count goes on below it → 400 `DEPTH_EXCEEDED` without the annotation. Link by sending the FK instead. A VIA relation whose entries only link ends the count. |
-| 6   | Past the call's `maxDepth` (default 3, controller writes too) → the same `DEPTH_EXCEEDED` (a `DepthLimitExceededError` with `declared` = `maxDepth` at the root's own relations, a plain `DbError` with the code below them; message `Nested data in '<nav>' exceeds maxDepth (N)…`), before any write.                                                                  |
+- Levels add up (`comments → tags` = 2). Error: `Nested write depth 2 exceeds declared @db.depth.limit 1 at 'items[0].product'`.
+- `maxDepth` (call option, default 3, HTTP always 3) counts every level, also `@db.rel.to` objects; both limits apply.
+- **Setting it lets API clients write the related tables without the hooks of their controllers** → refuse in `onWrite` or use a permission layer.
+- A route of your own that passes a client's body to a table: `{ countToLevels: true }`.
 
-```atscript
-@db.table 'authors'
-@db.depth.limit 2
-interface Author { ... }
-```
-
-Deep dive: docs `relations/deep-operations#depth-levels`.
-
-## MongoDB `CollectionPatcher`
-
-Converts patch payloads to `$set` aggregation stages using `$reduce`, `$filter`, `$map`, `$concatArrays`, `$in` (operator items always as `$literal`). One update call = one round-trip regardless of array op count. Works within transactions (when the adapter is constructed with a `MongoClient`).
-
-## SQL patch decomposition
-
-`decomposePatch(data, metadata)` flattens nested objects into dot-paths, separates field ops, and emits:
-
-- scalar `SET col = ?` assignments,
-- `SET col = col + ?` / `- ?` / `* ?` for field ops,
-- dot-path sets for merge-strategy nested objects (a `@db.json` column is always set whole).
-
-Array ops against scalar arrays in SQL columns emit an in-application diff-and-replace, since SQL dialects don't have first-class array algebra portable across engines.
-
-## Errors
-
-- `ValidatorError` (from `@atscript/typescript`) — required field missing on replace, bad value shape.
-- `DbError('FK_VIOLATION')` — FK existence check failed on write.
-- `DbError('DEPTH_EXCEEDED')` (`DepthLimitExceededError`) — payload nests past `@db.depth.limit N`.
-- `DbError('CONFLICT')` — unique-index violation; a nested relation write naming a row outside the record's relation → [relations.md § Nested-write integrity](relations.md#nested-write-integrity).
+Docs: https://db.atscript.dev/api/patch-rules , https://db.atscript.dev/relations/nested-write-rules

@@ -38,6 +38,11 @@ import {
 } from "../../shared/validation-utils";
 import { fieldScopes, isDbTable, relFilterScope } from "../lsp-scopes";
 
+/** Whether a `@db.rel.filter` tells two relations over one key apart (`comments`, `visibleComments`). */
+function areFiltered(a: SemanticNode, b: SemanticNode): boolean {
+  return a.countAnnotations("db.rel.filter") + b.countAnnotations("db.rel.filter") > 0;
+}
+
 /**
  * X2b: on a `@db.table` a foreign key is a real constraint — one column of a
  * composite primary key is not unique on its own. Columns that together cover
@@ -416,7 +421,7 @@ export const dbRelAnnotations: TAnnotationsTree = {
             if (name === fieldName) {
               continue;
             }
-            if (prop.countAnnotations("db.rel.to") === 0) {
+            if (prop.countAnnotations("db.rel.to") === 0 || areFiltered(field, prop)) {
               continue;
             }
             const propAlias = getAnnotationAlias(prop, "db.rel.to");
@@ -424,7 +429,7 @@ export const dbRelAnnotations: TAnnotationsTree = {
               const otherTarget = getNavTargetTypeName(prop);
               if (otherTarget === targetTypeName) {
                 errors.push({
-                  message: `Duplicate @db.rel.to '${alias || targetTypeName}' — only one forward navigational property per alias`,
+                  message: `Duplicate @db.rel.to '${alias || targetTypeName}' — only one forward navigational property per alias, unless a @db.rel.filter tells them apart`,
                   severity: 1,
                   range: token.range,
                 });
@@ -540,7 +545,7 @@ export const dbRelAnnotations: TAnnotationsTree = {
             if (name === fieldName) {
               continue;
             }
-            if (prop.countAnnotations("db.rel.from") === 0) {
+            if (prop.countAnnotations("db.rel.from") === 0 || areFiltered(field, prop)) {
               continue;
             }
             const propAlias = getAnnotationAlias(prop, "db.rel.from");
@@ -548,7 +553,7 @@ export const dbRelAnnotations: TAnnotationsTree = {
               const otherTarget = getNavTargetTypeName(prop);
               if (otherTarget === targetTypeName) {
                 errors.push({
-                  message: `Duplicate @db.rel.from '${alias || targetTypeName}' — only one inverse navigational property per alias`,
+                  message: `Duplicate @db.rel.from '${alias || targetTypeName}' — only one inverse navigational property per alias, unless a @db.rel.filter tells them apart`,
                   severity: 1,
                   range: token.range,
                 });

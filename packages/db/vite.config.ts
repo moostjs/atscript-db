@@ -19,6 +19,8 @@ export default defineConfig({
       "src/meta.ts",
     ],
     dts: true,
+    // `DbSpace` is an `AsyncDisposable`: a project whose `lib` lacks it (a browser app) gets it here.
+    banner: { dts: '/// <reference lib="esnext.disposable" />' },
     format: ["esm", "cjs"],
     plugins: [atscriptRolldown()],
     inputOptions: {

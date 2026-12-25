@@ -39,6 +39,9 @@ import { NoopLogger } from "../logger";
 import type {
   DbReadControls,
   DbReadQuery,
+  FilterFields,
+  DbRowControls,
+  DbRowKey,
   DbSnippetRow,
   NullableOptional,
   TDbDefaultValue,
@@ -161,13 +164,13 @@ interface TReadPlan {
  */
 type ExtractWith<Q> = Q extends { controls: { $with: ReadonlyArray<infer E> } }
   ? E extends { name: infer N extends string }
-    ? N
+    ? TopName<N>
     : E extends string
-      ? E
+      ? TopName<E>
       : never
   : never;
 
-/** The top-level field of a `$select` path: `"address.city"` → `"address"`. */
+/** The top-level name of a `$select` / `$with` path: `"address.city"` → `"address"`. */
 type TopName<S extends string> = S extends `${infer H}.${string}` ? H : S;
 
 /**
@@ -470,9 +473,16 @@ function keyPartValue(
       return typeof raw === "object" && raw !== null ? raw : undefined;
     }
     default: {
-      return typeof raw === "string" ? normalizeForType(fieldType, raw) : undefined;
+      const text = objectIdText(raw);
+      return typeof text === "string" ? normalizeForType(fieldType, text) : undefined;
     }
   }
+}
+
+/** An `ObjectId` as its hex text, which names the same document; any other value as it is. */
+function objectIdText(value: unknown): unknown {
+  const { toHexString } = Object(value) as { toHexString?: unknown };
+  return typeof toHexString === "function" ? toHexString.call(value) : value;
 }
 
 /**
@@ -1264,7 +1274,41 @@ export class AtscriptDbReadable<
   ): Record<string, unknown>[] {
     const out = this._fieldMapper.reconstructRows(rows, this._meta, controls);
     if (aliasKinds?.size) coerceAliasValues(out, aliasKinds);
+    else if (!controls?.$groupBy) this._dropUnknown(out, controls?.$select);
     return out;
+  }
+
+  private _knownKeys?: ReadonlySet<string> | null;
+
+  /**
+   * Takes off what the table stores and the model does not name: a column
+   * `--safe` kept, one that a newer version of the app added. It may have been
+   * `@db.writeOnly`, and nothing here knows that any more. A `$select` that
+   * lists its fields reads nothing else, `$`-keys are values of the read.
+   */
+  private _dropUnknown(rows: Record<string, unknown>[], select: unknown): void {
+    if (rows.length === 0 || (select && !isExclusionProjection(select))) return;
+    if (this._knownKeys === undefined) {
+      const { props, propsPatterns } = this.type.type;
+      this._knownKeys =
+        propsPatterns.length > 0
+          ? null
+          : new Set([
+              ...props.keys(),
+              ...[...this.flatMap.keys()].map((path) => path.split(".", 1)[0]!),
+              ...(this._meta.nestedObjects ? ["_id"] : []),
+            ]);
+    }
+    const known = this._knownKeys;
+    if (!known) return;
+    const unknownOf = (row: Record<string, unknown>) =>
+      Object.keys(row).filter((key) => !known.has(key) && !key.startsWith("$"));
+    // The rows of a SQL read all have the same columns
+    const shared = this._meta.nestedObjects ? undefined : unknownOf(rows[0]!);
+    if (shared?.length === 0) return;
+    for (const row of rows) {
+      for (const key of shared ?? unknownOf(row)) delete row[key];
+    }
   }
 
   /**
@@ -1742,10 +1786,11 @@ export class AtscriptDbReadable<
    * rows, so concurrent transactions take the locks in the same order.
    */
   public async findMany<Q extends DbReadQuery<OwnProps, NavType>>(
-    query: DbReadArg<OwnProps, NavType, Q>,
+    query?: DbReadArg<OwnProps, NavType, Q>,
     opts?: TReadLockOptions,
   ): Promise<Array<DbResponse<DataType, NavType, Q>>> {
     this._ensureBuilt();
+    query ??= { filter: {}, controls: {} } as unknown as DbReadArg<OwnProps, NavType, Q>;
     this._guardQuery(query as Uniquery);
     const lock = this._readLock(query as Uniquery, opts);
     const read = this._translateRead(query as Uniquery);
@@ -1857,7 +1902,7 @@ export class AtscriptDbReadable<
    */
   public async count(query?: DbReadQuery<OwnProps, NavType>): Promise<number> {
     this._ensureBuilt();
-    query ??= { filter: {}, controls: {} };
+    query ??= { filter: {}, controls: {} } as DbReadQuery<OwnProps, NavType>;
     this._guardQuery(query as Uniquery);
     return this.adapter.count(this._fieldMapper.translateQuery(query as Uniquery, this._meta));
   }
@@ -1919,7 +1964,7 @@ export class AtscriptDbReadable<
    * then reverse-maps and applies fromStorage formatters on results.
    */
   public aggregate<const C extends DbAggregateControls<AggregateOwn<OwnProps>>>(query: {
-    filter?: FilterExpr<AggregateOwn<OwnProps>, NavType>;
+    filter?: FilterExpr<FilterFields<AggregateOwn<OwnProps>>, NavType>;
     controls: C & AggregateControlsCheck<AggregateOwn<OwnProps>, C>;
     insights?: UniqueryInsights;
   }): Promise<
@@ -2462,7 +2507,7 @@ export class AtscriptDbReadable<
       maybeQuery,
     );
     this._ensureBuilt();
-    this._guardVectorQuery(query as Uniquery | undefined);
+    this._guardVectorQuery(query as Uniquery | undefined, vector, indexName);
     const read = this._translateRead(query as Uniquery | undefined);
     const results = await this.adapter.vectorSearch(vector, read.translated, indexName);
     const rows = await this._finishRead(results, read);
@@ -2491,7 +2536,7 @@ export class AtscriptDbReadable<
       maybeQuery,
     );
     this._ensureBuilt();
-    this._guardVectorQuery(query as Uniquery | undefined);
+    this._guardVectorQuery(query as Uniquery | undefined, vector, indexName);
     const read = this._translateRead(query as Uniquery | undefined);
     const result = await this.adapter.vectorSearchWithCount(vector, read.translated, indexName);
     const rows = await this._finishRead(result.data, read);
@@ -2505,13 +2550,30 @@ export class AtscriptDbReadable<
    * {@link _guardQuery} for a vector search, which also refuses `$rank: false`:
    * the nearest rows ARE the result, so there is no unranked
    * vector search; and a `$threshold` that is not a finite number
-   * (HTTP `$threshold=abc` arrives as `NaN`).
+   * (HTTP `$threshold=abc` arrives as `NaN`); and a vector of another length
+   * than the index's (the one named, else the first, as adapters choose it).
    */
-  private _guardVectorQuery(query: Uniquery | undefined): void {
+  private _guardVectorQuery(
+    query: Uniquery | undefined,
+    vector: number[],
+    indexName: string | undefined,
+  ): void {
     refuseUnranked(query?.controls, "vectorSearch results are similarity-ordered");
     const threshold = (query?.controls as { $threshold?: unknown } | undefined)?.$threshold;
     if (threshold !== undefined && !Number.isFinite(threshold)) {
       throw invalidQuery("$threshold", "$threshold must be a finite number");
+    }
+    for (const field of this._meta.fieldDescriptors) {
+      const index = field.type?.metadata.get("db.search.vector");
+      const name = index?.indexName || field.path;
+      if (!index || (indexName && indexName !== name)) continue;
+      if (Array.isArray(vector) && vector.length !== index.dimensions) {
+        throw invalidQuery(
+          "$vector",
+          `The vector index "${name}" takes ${index.dimensions} numbers, got ${vector.length}`,
+        );
+      }
+      break;
     }
     this._guardQuery(query);
   }
@@ -2677,7 +2739,7 @@ export class AtscriptDbReadable<
 
   /**
    * Finds a single record by any type-compatible identifier — primary key
-   * or single-field unique index.
+   * or unique index, a scalar or an object of its fields.
    * The return type excludes nav props unless `$with` is provided in controls.
    *
    * The id addresses exactly ONE row, primary key first —
@@ -2696,12 +2758,12 @@ export class AtscriptDbReadable<
    * ```
    */
   public async findById<
-    Q extends { controls?: UniqueryControls<OwnProps, NavType> } = Record<string, never>,
+    Q extends { controls?: DbRowControls<OwnProps, NavType> } = Record<string, never>,
   >(
-    id: IdType,
-    query?: Q & TReadLockOptions & ValidControls<UniqueryControls<OwnProps, NavType>, Q>,
+    id: IdType | DbRowKey<OwnProps> | { toHexString(): string },
+    query?: Q & TReadLockOptions & ValidControls<DbRowControls<OwnProps, NavType>, Q>,
   ): Promise<DbResponse<DataType, NavType, Q> | null> {
-    return this.findOneByRow<{ controls?: UniqueryControls<OwnProps, NavType> }>(id, {
+    return this.findOneByRow<{ controls?: DbRowControls<OwnProps, NavType> }>(id, {
       controls: query?.controls,
       lock: query?.lock,
       wait: query?.wait,
@@ -2725,13 +2787,13 @@ export class AtscriptDbReadable<
    * different row.
    */
   public async findOneByRow<
-    Q extends { controls?: UniqueryControls<OwnProps, NavType> } = Record<string, never>,
+    Q extends { controls?: DbRowControls<OwnProps, NavType> } = Record<string, never>,
   >(
     id: unknown,
     opts?: TRowResolveOptions &
       TReadLockOptions &
       Q &
-      ValidControls<UniqueryControls<OwnProps, NavType>, Q>,
+      ValidControls<DbRowControls<OwnProps, NavType>, Q>,
   ): Promise<DbResponse<DataType, NavType, Q> | null> {
     this._ensureBuilt();
     const controls = opts?.controls ?? {};
@@ -2830,6 +2892,7 @@ export class AtscriptDbReadable<
    * primary-key filter alone.
    */
   protected _idCandidates(id: unknown, opts?: TIdResolveOptions, pkWins = true): FilterExpr[] {
+    id = objectIdText(id);
     const pkFields = this.primaryKeys;
     const preferredFields = this.preferredId;
     const isExplicitPreferred =

@@ -29,7 +29,12 @@ import {
   isSkippedBySafeMode,
   quoteList,
 } from "./sync-entry";
-import { computeColumnDiff, renameConflictMessage, type TColumnDiffOptions } from "./column-diff";
+import {
+  computeColumnDiff,
+  hasDefinitionChanges,
+  renameConflictMessage,
+  type TColumnDiffOptions,
+} from "./column-diff";
 import { fkColumns, hasForeignKeyChanges, fkKey } from "./fk-diff";
 import type { TForeignKeyDiff } from "./fk-diff";
 import type { TTableSnapshot } from "./schema-hash";
@@ -206,7 +211,9 @@ export function planTableInit(
     ...init,
     ...(diff && describeNullableDefaults(diff)),
     columnsToDrop: skipped.includes("drop-columns") ? init.columnsToDrop : [],
-    typeChanges: skipped.includes("recreate") ? init.typeChanges : (facts.deferredRetypes ?? []),
+    typeChanges: skipped.includes("recreate")
+      ? init.typeChanges
+      : [...(facts.diff ? describeTypeChanges(facts.diff) : []), ...(facts.deferredRetypes ?? [])],
     derivedChanges: skipped.includes("derived") ? init.derivedChanges : [],
     skipped: skipped.length > 0 ? skipped : undefined,
     recreated: false,
@@ -276,6 +283,36 @@ export function pkRebuildUnsupported(
   change: { from: string[]; to: string[] },
 ): string {
   return `Primary key of "${name}" changed ${pkLabel(change)} but the adapter cannot rebuild primary keys. Migrate manually and re-run.`;
+}
+
+/** A nullable, default or collation change on an adapter that can neither alter a column nor rebuild the table. */
+export function definitionChangeUnsupported(name: string, diff: TColumnDiff): string {
+  const columns = [
+    ...diff.nullableChanged,
+    ...diff.defaultChanged,
+    ...(diff.collationChanged ?? []),
+  ];
+  return `Nullable, default or collation of ${quoteList([...new Set(columns.map((c) => c.field.physicalName))])} in "${name}" changed but the adapter cannot alter columns or rebuild the table. Migrate manually and re-run.`;
+}
+
+/**
+ * Why the adapter cannot bring the foreign keys of an existing table to
+ * the model, if so: it has none of the primitives, or none to drop the old
+ * one. An adapter without native foreign keys has nothing to bring.
+ */
+export function foreignKeysUnsupported(facts: TTableFacts): string | undefined {
+  const { fkDiff, name } = facts;
+  const adapter = facts.readable.dbAdapter;
+  if (!fkDiff || !adapter.supportsNativeForeignKeys() || fkChangeRecreates(facts)) return undefined;
+  const cannot = !adapter.syncForeignKeys
+    ? "add foreign keys to an existing table"
+    : fkDiff.changed.length > 0 && !adapter.dropForeignKeys
+      ? "drop the old ones"
+      : undefined;
+  return (
+    cannot &&
+    `Foreign keys of "${name}" changed but the adapter cannot ${cannot}. Migrate manually and re-run.`
+  );
 }
 
 // ── Table sync ───────────────────────────────────────────────────────────
@@ -369,7 +406,7 @@ export async function executeSyncTable(
           );
         }
         if (fkChangeRecreates(facts) && !fkSkipped) {
-          await recreateKeepingRenames(readable, diff, init);
+          await recreateWithColumns(readable, diff, init);
           if (diff.removed.length > 0) init.columnsDropped = diff.removed.map((c) => c.name);
           if (diff.primaryKeyChanged) {
             // The recreated table already carries the new key.
@@ -757,6 +794,7 @@ export function columnDiffOptions(
     renames,
     nativeDefaultFns: adapter.nativeDefaultFns(),
     reportedDefault: adapter.reportedDefault?.bind(adapter),
+    columnCollation: adapter.columnCollation?.bind(adapter),
   };
 }
 
@@ -921,11 +959,7 @@ export function runRecreatesTable(facts: TTableFacts, safe = false): boolean {
   if (safe) {
     return false;
   }
-  if (
-    (diff.nullableChanged.length > 0 || diff.defaultChanged.length > 0) &&
-    !adapter.supportsColumnModify &&
-    !!adapter.getExistingColumns
-  ) {
+  if (hasDefinitionChanges(diff) && !adapter.supportsColumnModify && !!adapter.getExistingColumns) {
     return true;
   }
   return !!diff.primaryKeyChanged && !adapter.rebuildPrimaryKey;
@@ -973,6 +1007,7 @@ export function rebuiltUnderViews(
   // Safe mode skips the derived rebuilds
   if (!safe) {
     for (const dc of diff?.derivedChanged ?? []) columns.add(dc.field.physicalName);
+    for (const cc of diff?.collationChanged ?? []) columns.add(cc.field.physicalName);
   }
   return columns.size > 0 ? columns : undefined;
 }
@@ -1130,11 +1165,7 @@ export function safeModeSkips(facts: TTableFacts): TSyncSkippedWork[] {
   } else if (strategy === "recreate") {
     return out;
   }
-  if (
-    diff &&
-    (diff.nullableChanged.length > 0 || diff.defaultChanged.length > 0) &&
-    needsDdlForNullableDefaults(adapter)
-  ) {
+  if (diff && hasDefinitionChanges(diff) && needsDdlForNullableDefaults(adapter)) {
     out.push("nullable-defaults");
   }
   if ((diff?.derivedChanged?.length ?? 0) > 0) {
@@ -1299,10 +1330,10 @@ export function mergeLiveForeignKeyChanges(
   return merged;
 }
 
-/** The plan-shaped nullable / default change summaries of a diff. */
+/** The plan-shaped nullable / default / collation change summaries of a diff. */
 export function describeNullableDefaults(
   diff: TColumnDiff,
-): Pick<TSyncEntryInit, "nullableChanges" | "defaultChanges"> {
+): Pick<TSyncEntryInit, "nullableChanges" | "defaultChanges" | "collationChanges"> {
   return {
     nullableChanges: diff.nullableChanged.map((nc) => ({
       column: nc.field.physicalName,
@@ -1312,6 +1343,11 @@ export function describeNullableDefaults(
       column: dc.field.physicalName,
       oldDefault: dc.oldDefault,
       newDefault: dc.newDefault,
+    })),
+    collationChanges: diff.collationChanged?.map(({ field, from, to }) => ({
+      column: field.physicalName,
+      from,
+      to,
     })),
   };
 }
@@ -1344,17 +1380,19 @@ async function dropAndRecreate(
 /**
  * `recreateTable()` before the column diff is applied: it copies the rows by
  * column name, so the columns renamed in this run are renamed first — under
- * the old name their values would not be copied.
+ * the old name their values would not be copied — and the new ones are added,
+ * which fills them in the rows that exist (a derived one computes itself).
  */
-async function recreateKeepingRenames(
+async function recreateWithColumns(
   readable: AtscriptDbReadable,
   diff: TColumnDiff,
   init: TSyncEntryInit,
 ): Promise<void> {
   const adapter = readable.dbAdapter;
-  if (diff.renamed.length > 0 && adapter.syncColumns) {
+  const added = diff.added.filter((field) => !field.derived);
+  if ((diff.renamed.length > 0 || added.length > 0) && adapter.syncColumns) {
     const { renamed } = await adapter.syncColumns({
-      added: [],
+      added,
       removed: [],
       renamed: diff.renamed,
       typeChanged: [],
@@ -1367,6 +1405,13 @@ async function recreateKeepingRenames(
   await adapter.recreateTable!();
   init.recreated = true;
   init.status = "alter";
+  reportAdded(init, diff);
+}
+
+/** The new columns of a table made again: part of it, so no `syncColumns` result names them. */
+function reportAdded(init: TSyncEntryInit, diff: TColumnDiff): void {
+  if (diff.added.length === 0) return;
+  init.columnsAdded = [...(init.columnsAdded ?? []), ...diff.added.map((f) => f.physicalName)];
 }
 
 async function applyColumnDiff(
@@ -1415,9 +1460,10 @@ async function applyColumnDiff(
         );
       } else {
         await dropAndRecreate(adapter, init, name, ensureOpts);
+        reportAdded(init, diff);
       }
     } else if (strategy === "recreate") {
-      await recreateKeepingRenames(readable, diff, init);
+      await recreateWithColumns(readable, diff, init);
     } else if (strategy === "modify") {
       // Adapter can handle type changes in-place (e.g. MySQL MODIFY COLUMN)
       // Defer to the single syncColumns call below
@@ -1441,13 +1487,13 @@ async function applyColumnDiff(
   // For schema-less adapters (MongoDB), no DB action is needed — snapshot update handles it
   // Adapters with supportsColumnModify defer these to the single syncColumns call below
   // Skip in safe mode — recreation could drop columns that should be preserved
-  if (diff.nullableChanged.length > 0 || diff.defaultChanged.length > 0) {
+  if (hasDefinitionChanges(diff)) {
     if (!safe && !init.recreated && init.status !== "error") {
       if (adapter.supportsColumnModify && adapter.syncColumns) {
         needsSyncColumns = true;
         init.status = "alter";
       } else if (needsDdlForNullableDefaults(adapter)) {
-        await recreateKeepingRenames(readable, diff, init);
+        await recreateWithColumns(readable, diff, init);
       } else {
         // Schema-less adapter — just mark as alter; snapshot will be updated
         init.status = "alter";
@@ -1468,7 +1514,9 @@ async function applyColumnDiff(
         // snapshot — nothing is pending.
         Object.assign(init, describeNullableDefaults(diff));
         markSkipped(init, "nullable-defaults");
-        logger.warn?.(`[schema-sync] Nullable/default change on "${name}" — skipped (safe mode)`);
+        logger.warn?.(
+          `[schema-sync] Nullable/default/collation change on "${name}" — skipped (safe mode)`,
+        );
       }
       init.status = "alter";
     }
@@ -1482,7 +1530,12 @@ async function applyColumnDiff(
     (diff.added.length > 0 || diff.renamed.length > 0 || needsSyncColumns) &&
     adapter.syncColumns
   ) {
-    const syncResult = await adapter.syncColumns(diff);
+    // (what safe mode skipped above is not handed over)
+    const syncResult = await adapter.syncColumns(
+      safe
+        ? { ...diff, nullableChanged: [], defaultChanged: [], collationChanged: undefined }
+        : diff,
+    );
     init.columnsAdded = [...(init.columnsAdded ?? []), ...syncResult.added];
     init.columnsRenamed = ownColumns(readable, syncResult.renamed);
     if (syncResult.added.length > 0 || (syncResult.renamed?.length ?? 0) > 0 || needsSyncColumns) {

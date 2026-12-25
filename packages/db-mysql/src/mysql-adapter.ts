@@ -119,7 +119,7 @@ import {
   buildUpdate,
   buildAggregateSelect,
   buildAggregateCount,
-  defaultValueForType,
+  emptyValueLiteral,
   geoPointToMysqlInternal,
   EPOCH_MS_NOW_PRINTED,
   isMysqlTimestampColumn,
@@ -2359,11 +2359,12 @@ export class MysqlAdapter extends BaseDbAdapter {
       COLUMN_TYPE: string;
       IS_NULLABLE: string;
       COLUMN_DEFAULT: string | null;
+      COLLATION_NAME: string | null;
       SRS_ID: number | null;
       EXTRA: string | null;
       IS_PK: number | boolean | null;
     }>(
-      `SELECT c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE, c.COLUMN_DEFAULT, c.SRS_ID, c.EXTRA,
+      `SELECT c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE, c.COLUMN_DEFAULT, c.COLLATION_NAME, c.SRS_ID, c.EXTRA,
               (k.COLUMN_NAME IS NOT NULL) AS IS_PK
        FROM INFORMATION_SCHEMA.COLUMNS c
        LEFT JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE k
@@ -2385,6 +2386,7 @@ export class MysqlAdapter extends BaseDbAdapter {
         notnull: r.IS_NULLABLE === "NO",
         pk: Boolean(Number(r.IS_PK ?? 0)),
         dflt_value: normalizeMysqlDefault(r.COLUMN_DEFAULT, r.EXTRA),
+        collation: r.COLLATION_NAME ?? undefined,
       };
       // `VIRTUAL GENERATED` / `STORED GENERATED` (MySQL and MariaDB) — not
       // `DEFAULT_GENERATED`, which marks an expression default.
@@ -2393,6 +2395,16 @@ export class MysqlAdapter extends BaseDbAdapter {
       }
       return column;
     });
+  }
+
+  override columnCollation(field: TDbFieldMeta): string | undefined {
+    const { collateClause } = mysqlColumnCharsetClauses(
+      field,
+      this.typeMapper(field),
+      this._columnCtx("modify"),
+    );
+    // (the server reports the set `utf8` as `utf8mb3`)
+    return /COLLATE\s+`?(\w+)`?/i.exec(collateClause)?.[1]?.replace(/^utf8_/i, "utf8mb3_");
   }
 
   async syncColumns(diff: TColumnDiff): Promise<TSyncColumnResult> {
@@ -2437,6 +2449,22 @@ export class MysqlAdapter extends BaseDbAdapter {
       // An increment column is added WITHOUT AUTO_INCREMENT (it would need a key
       // in the same statement) — the primary-key rebuild declares it.
       for (const field of diff.added) {
+        if (field.defaultValue?.kind === "fn" && field.defaultValue.fn === "uuid") {
+          // An ADD with DEFAULT (UUID()) is refused (ER 1674, unsafe for the binary log): added
+          // empty, filled, then declared
+          const bare = { ...field, optional: true, defaultValue: undefined };
+          const col = qi(field.physicalName);
+          for (const sql of [
+            `ALTER TABLE ${quotedTable} ADD COLUMN ${buildColumnDefinition(bare, this._columnCtx("add")).def}`,
+            `UPDATE ${quotedTable} SET ${col} = UUID()`,
+            `ALTER TABLE ${quotedTable} MODIFY COLUMN ${buildColumnDefinition(field, this._columnCtx("modify")).def}`,
+          ]) {
+            this._log(sql);
+            await conn.exec(sql);
+          }
+          added.push(field.physicalName);
+          continue;
+        }
         const { def, inventedDefault } = buildColumnDefinition(field, this._columnCtx("add"));
         const ddl = `ALTER TABLE ${quotedTable} ADD COLUMN ${def}`;
         this._log(ddl);
@@ -2525,6 +2553,11 @@ export class MysqlAdapter extends BaseDbAdapter {
         }
         modified.set(field.physicalName, field);
       }
+      for (const { field } of diff.collationChanged ?? []) {
+        if (rekeyed(field)) continue;
+        modified.set(field.physicalName, field);
+        retyped.push(field);
+      }
       for (const { field } of diff.defaultChanged ?? []) {
         if (!rekeyed(field)) {
           modified.set(field.physicalName, field);
@@ -2562,7 +2595,8 @@ export class MysqlAdapter extends BaseDbAdapter {
       conn,
       fields.map((f) => f.physicalName),
     );
-    const lifted = found.length > 0 && (await this._liftable(conn, found, fields)) ? found : [];
+    const followers = found.length > 0 ? await this._liftable(conn, found, fields) : undefined;
+    const lifted = followers ? found : [];
     const dropped: TLiveForeignKey[] = [];
     let failure: Error | undefined;
     try {
@@ -2576,6 +2610,10 @@ export class MysqlAdapter extends BaseDbAdapter {
         );
       }
       await fn();
+      for (const ddl of followers ?? []) {
+        this._log(ddl);
+        await conn.exec(ddl);
+      }
     } catch (error) {
       failure = error as Error;
     }
@@ -2682,12 +2720,15 @@ export class MysqlAdapter extends BaseDbAdapter {
    * same type. Otherwise nothing is lifted (and MySQL refuses the change, as
    * it did before foreign keys were lifted) — a dropped constraint must
    * never be lost to a column outside this run.
+   *
+   * A string column at the other end whose collation alone differs follows: the result is the
+   * statements that give it the new one (`undefined`: not liftable).
    */
   private async _liftable(
     conn: TMysqlConnection,
     fks: readonly TLiveForeignKey[],
     fields: readonly TDbFieldMeta[],
-  ): Promise<boolean> {
+  ): Promise<string[] | undefined> {
     const changed = new Map(fields.map((f) => [f.physicalName, f]));
     const columns = new Set(changed.keys());
     // The two ends of every touched column pair
@@ -2715,16 +2756,25 @@ export class MysqlAdapter extends BaseDbAdapter {
             COLUMN_NAME: string;
             COLUMN_TYPE: string;
             COLLATION_NAME: string | null;
+            IS_NULLABLE: string;
+            COLUMN_DEFAULT: string | null;
+            EXTRA: string | null;
+            FKS: number | string;
           }>(
-            `SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, COLLATION_NAME
-             FROM INFORMATION_SCHEMA.COLUMNS
+            `SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, COLLATION_NAME,
+                    IS_NULLABLE, COLUMN_DEFAULT, EXTRA,
+                    (SELECT COUNT(*) FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE k
+                      WHERE k.REFERENCED_TABLE_NAME IS NOT NULL
+                        AND ((k.TABLE_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME AND k.COLUMN_NAME = c.COLUMN_NAME)
+                          OR (k.REFERENCED_TABLE_SCHEMA = c.TABLE_SCHEMA AND k.REFERENCED_TABLE_NAME = c.TABLE_NAME AND k.REFERENCED_COLUMN_NAME = c.COLUMN_NAME))) AS FKS
+             FROM INFORMATION_SCHEMA.COLUMNS c
              WHERE ${live.map(() => "(TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?)").join(" OR ")}`,
             live.flatMap((end) => [end.schema, end.table, end.column]),
           );
     const liveOf = new Map(
       liveRows.map((r) => [
         columnKey({ schema: r.TABLE_SCHEMA, table: r.TABLE_NAME, column: r.COLUMN_NAME }),
-        { type: r.COLUMN_TYPE, collation: r.COLLATION_NAME ?? undefined },
+        { type: r.COLUMN_TYPE, collation: r.COLLATION_NAME ?? undefined, row: r },
       ]),
     );
     // A collation matters only for a string column of this table's
@@ -2741,17 +2791,41 @@ export class MysqlAdapter extends BaseDbAdapter {
       const field = changed.get(end.column)!;
       return { type: this.typeMapper(field), collation: collations.get(field.physicalName) };
     };
+    const followers = new Map<string, string>();
     for (const [child, parent] of pairs) {
       const a = typeOf(child);
       const b = typeOf(parent);
       if (!a || !b || fkTypeKey(a) !== fkTypeKey(b)) {
+        // The constraint must be the only one on the column that follows
+        const [end, collation] = child.ours ? [parent, a?.collation] : [child, b?.collation];
+        const row = liveOf.get(columnKey(end))?.row;
+        if (
+          !end.ours &&
+          row &&
+          collation &&
+          Number(row.FKS) === 1 &&
+          a &&
+          b &&
+          fkTypeKey({ ...a, collation }) === fkTypeKey({ ...b, collation })
+        ) {
+          const literal = /DEFAULT_GENERATED/i.test(row.EXTRA ?? "")
+            ? `(${row.COLUMN_DEFAULT})`
+            : `'${(row.COLUMN_DEFAULT ?? "").replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
+          followers.set(
+            columnKey(end),
+            `ALTER TABLE ${qi(end.schema)}.${qi(end.table)} MODIFY COLUMN ${qi(end.column)} ${row.COLUMN_TYPE} COLLATE ${collation}` +
+              (row.IS_NULLABLE === "NO" ? " NOT NULL" : "") +
+              (row.COLUMN_DEFAULT == null ? "" : ` DEFAULT ${literal}`),
+          );
+          continue;
+        }
         this.logger.warn(
           `[mysql] ${qi(child.table)}.${qi(child.column)} → ${qi(parent.table)}.${qi(parent.column)} would not match after the type change (${a?.type ?? "?"} / ${b?.type ?? "?"}) — its foreign key stays in place, and MySQL decides on the change`,
         );
-        return false;
+        return undefined;
       }
     }
-    return true;
+    return [...followers.values()];
   }
 
   /**
@@ -2974,7 +3048,7 @@ export class MysqlAdapter extends BaseDbAdapter {
                   const fallback =
                     field.defaultValue?.kind === "value"
                       ? mysqlValueLiteral(field.designType, field.defaultValue.value)
-                      : defaultValueForType(field.designType);
+                      : emptyValueLiteral(field);
                   return `COALESCE(${qi(c)}, ${fallback}) AS ${qi(c)}`;
                 }
                 return qi(c);
@@ -3224,6 +3298,17 @@ export class MysqlAdapter extends BaseDbAdapter {
   }
 
   // ── FK sync ───────────────────────────────────────────────────────────────
+
+  override async syncRefusals(): Promise<string[]> {
+    return [...this._table.foreignKeys.values()].flatMap((fk) =>
+      (["onDelete", "onUpdate"] as const)
+        .filter((rule) => fk[rule] === "setDefault")
+        .map(
+          (rule) =>
+            `@db.rel.${rule} 'setDefault' of "${fk.fields.join(", ")}": MySQL (InnoDB) has no SET DEFAULT and would refuse every change of the row it references. Use 'setNull', 'cascade' or 'restrict'.`,
+        ),
+    );
+  }
 
   async syncForeignKeys(): Promise<TForeignKeyChange[]> {
     return this._syncForeignKeys(false);

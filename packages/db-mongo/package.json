@@ -80,6 +80,6 @@
     "@atscript/db": "workspace:^",
     "@atscript/typescript": "catalog:",
     "@uniqu/core": "catalog:",
-    "mongodb": "^7.9.0"
+    "mongodb": "^7.9.0 || ^8.0.0"
   }
 }

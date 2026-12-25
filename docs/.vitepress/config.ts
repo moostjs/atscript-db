@@ -2,6 +2,7 @@ import { defineConfig } from "vitepress";
 import llmstxtPlugin from "vitepress-plugin-llmstxt";
 
 import { annotationClass } from "./annotation-class";
+import { sidebar } from "./sidebar";
 
 const DESCRIPTION =
   "Tables, typed queries, relations, views, schema sync and a REST API from one .as model, on PostgreSQL, MySQL, SQLite and MongoDB.";
@@ -183,121 +184,6 @@ const atscriptGrammar = {
   },
 };
 
-const guideSidebar = [
-  {
-    text: "Getting Started",
-    items: [
-      { text: "Overview", link: "/guide/" },
-      { text: "Quick Start", link: "/guide/quick-start" },
-      { text: "Setup", link: "/guide/setup" },
-    ],
-  },
-];
-
-const adaptersSidebar = [
-  {
-    text: "Adapters",
-    items: [
-      { text: "Overview & Comparison", link: "/adapters/" },
-      { text: "PostgreSQL", link: "/adapters/postgresql" },
-      { text: "SQLite", link: "/adapters/sqlite" },
-      { text: "MongoDB", link: "/adapters/mongodb" },
-      { text: "MongoDB Time Series", link: "/adapters/mongodb-time-series" },
-      { text: "MySQL", link: "/adapters/mysql" },
-      { text: "Memory", link: "/adapters/memory" },
-      { text: "Creating Custom Adapters", link: "/adapters/creating-adapters" },
-    ],
-  },
-];
-
-const schemaApiSidebar = [
-  {
-    text: "Schema",
-    items: [
-      { text: "Tables & Fields", link: "/api/tables" },
-      { text: "Storage & Nested Objects", link: "/api/storage" },
-      { text: "Defaults & Generated Values", link: "/api/defaults" },
-      { text: "Create-only & Update-only Fields", link: "/api/write-lifecycle" },
-      { text: "Indexes & Constraints", link: "/api/indexes" },
-      { text: "Field Encryption", link: "/api/encryption" },
-      { text: "Foreign Keys", link: "/relations/" },
-      { text: "Navigation Properties", link: "/relations/navigation" },
-      { text: "Referential Actions", link: "/relations/referential-actions" },
-      { text: "Defining Views", link: "/views/" },
-      { text: "View Types", link: "/views/view-types" },
-      { text: "Aggregation Annotations", link: "/views/aggregations" },
-      { text: "Aggregation Views", link: "/views/aggregation-views" },
-      { text: "Computed Columns", link: "/views/computed-columns" },
-      { text: "Host-Computed Fields", link: "/views/host-computed" },
-      { text: "Writable Views", link: "/views/writable-views" },
-      { text: "Text Search", link: "/search/" },
-      { text: "Search Snippets", link: "/search/snippets" },
-      { text: "Vector Search", link: "/search/vector-search" },
-      { text: "Geo Search", link: "/search/geo-search" },
-    ],
-  },
-  {
-    text: "API",
-    items: [
-      { text: "CRUD Operations", link: "/api/crud" },
-      { text: "Queries & Filters", link: "/api/queries" },
-      { text: "Grouped Queries", link: "/api/aggregation" },
-      { text: "Two-Level Aggregates", link: "/api/two-level-aggregates" },
-      { text: "Calendar Buckets", link: "/api/calendar-buckets" },
-      { text: "Update & Patch", link: "/api/update-patch" },
-      { text: "Optimistic Concurrency", link: "/api/versioning" },
-      { text: "Transactions", link: "/api/transactions" },
-      { text: "Loading Relations", link: "/relations/loading" },
-      { text: "Deep Operations", link: "/relations/deep-operations" },
-      { text: "Relational Patches", link: "/relations/patches" },
-      { text: "Querying Views", link: "/views/querying-views" },
-    ],
-  },
-  {
-    text: "Reference",
-    items: [
-      { text: "Annotations Reference", link: "/adapters/annotations" },
-      { text: "Value-Help Controllers", link: "/adapters/value-help" },
-    ],
-  },
-];
-
-const syncSidebar = [
-  {
-    text: "Schema Sync",
-    items: [
-      { text: "How Sync Works", link: "/sync/" },
-      { text: "CLI", link: "/sync/cli" },
-      { text: "Configuration", link: "/sync/configuration" },
-      { text: "What Gets Synced", link: "/sync/what-gets-synced" },
-      { text: "Model Manifest", link: "/sync/model-manifest" },
-      { text: "Programmatic API", link: "/sync/programmatic" },
-      { text: "CI/CD Integration", link: "/sync/ci-cd" },
-    ],
-  },
-];
-
-const httpSidebar = [
-  {
-    text: "HTTP API",
-    items: [
-      { text: "Setup", link: "/http/" },
-      { text: "CRUD Endpoints", link: "/http/crud" },
-      { text: "URL Query Syntax", link: "/http/query-syntax" },
-      { text: "The /meta Contract", link: "/http/meta-contract" },
-      { text: "Relations & Search", link: "/http/advanced" },
-      { text: "Customization", link: "/http/customization" },
-      { text: "Actions", link: "/http/actions" },
-      { text: "Query Targets", link: "/http/query-targets" },
-      { text: "Actions on a View", link: "/http/view-actions" },
-      { text: "Writable Views", link: "/http/writable-views" },
-      { text: "Permissions", link: "/http/permissions" },
-      { text: "Translations (i18n)", link: "/http/i18n" },
-      { text: "HTTP Client", link: "/http/client" },
-    ],
-  },
-];
-
 export default defineConfig({
   // Shared snippets, included by the pages: not pages of their own.
   srcExclude: ["**/_*.md"],
@@ -351,10 +237,10 @@ export default defineConfig({
 
     nav: [
       { text: "Guide", link: "/guide/quick-start" },
-      { text: "Adapters", link: "/adapters/" },
-      { text: "API", link: "/api/tables" },
-      { text: "Sync", link: "/sync/" },
-      { text: "HTTP", link: "/http/" },
+      { text: "Data", link: "/api/tables" },
+      { text: "Schema Sync", link: "/sync/" },
+      { text: "HTTP API", link: "/http/" },
+      { text: "Databases", link: "/adapters/" },
       {
         text: "Ecosystem",
         items: [
@@ -368,16 +254,7 @@ export default defineConfig({
       },
     ],
 
-    sidebar: {
-      "/guide/": guideSidebar,
-      "/adapters/": adaptersSidebar,
-      "/api/": schemaApiSidebar,
-      "/relations/": schemaApiSidebar,
-      "/views/": schemaApiSidebar,
-      "/search/": schemaApiSidebar,
-      "/sync/": syncSidebar,
-      "/http/": httpSidebar,
-    },
+    sidebar,
 
     socialLinks: [{ icon: "github", link: "https://github.com/moostjs/atscript-db" }],
 

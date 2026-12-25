@@ -66,14 +66,24 @@ export function pathReader(path: string): (row: Record<string, unknown>) => unkn
  * separate, loose-`==` null branch handled in {@link eqTest} BEFORE it reaches
  * `valuesEqual`, so this function never has to conflate `undefined` with `null`.
  *
- * No structural/object comparison: filter leaves are primitives, so reference
- * equality is the correct floor for anything non-primitive.
+ * - An object or array (a tuple, a geo point, a `@db.json` value) compares by
+ *   its content, whatever the order of an object's keys.
  */
 export function valuesEqual(a: unknown, b: unknown): boolean {
-  if (a instanceof Date && b instanceof Date) {
-    return a.getTime() === b.getTime();
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
+  if (a instanceof Date || b instanceof Date) {
+    return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
   }
-  return a === b;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, i) => valuesEqual(item, b[i]));
+  }
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => Object.hasOwn(b, key) && valuesEqual(a[key as never], b[key as never]))
+  );
 }
 
 /**
@@ -243,7 +253,7 @@ function matchesScalar(fieldValue: unknown, value: unknown): boolean {
  * SOME element. Primitive elements (and `Date`s, by instant) are looked up in a
  * `Set` instead of scanned per row — `NaN` is left out of it (it equals
  * nothing, while a `Set` would find it), `-0`/`0` collapse as under `===`.
- * Any other element (an object / array — reference equality) keeps the scan.
+ * Any other element (an object / array, by content) keeps the scan.
  */
 function compileIn(value: unknown): (fieldValue: unknown) => boolean {
   if (!Array.isArray(value)) {
@@ -275,9 +285,7 @@ function compileIn(value: unknown): (fieldValue: unknown) => boolean {
       for (const el of fieldValue) {
         if (one(el)) return true;
       }
-      // An array element compares by reference with the whole field; any other
-      // element with each item (`matchesScalar`'s containment rule).
-      return rest.some((el) => (Array.isArray(el) ? el === fieldValue : fieldValue.includes(el)));
+      return rest.some((el) => matchesScalar(fieldValue, el));
     }
     if (fieldValue === null) {
       return hasNull;
@@ -285,7 +293,7 @@ function compileIn(value: unknown): (fieldValue: unknown) => boolean {
     if (fieldValue === undefined) {
       return hasNull || primitives.has(undefined);
     }
-    return one(fieldValue) || rest.includes(fieldValue);
+    return one(fieldValue) || rest.some((el) => valuesEqual(fieldValue, el));
   };
 }
 

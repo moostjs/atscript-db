@@ -265,6 +265,15 @@ function alignByKeys(
   return idKeys.map((key) => (key === undefined ? undefined : rowByKey.get(key)));
 }
 
+/** The value at a dot `path` of `row`. */
+export function valueAt(row: Record<string, unknown>, path: string): unknown {
+  // A flat key spelled like the path (`{ "ticket.id": 1 }`) wins over walking.
+  if (!path.includes(".") || Object.hasOwn(row, path)) return row[path];
+  let v: unknown = row;
+  for (const part of path.split(".")) v = (v as Record<string, unknown> | null | undefined)?.[part];
+  return v;
+}
+
 /** The `requiredFields` of action opts (`@DbAction` opts or a discovered envelope's raw entry). */
 export function requiredFieldsOf(opts: unknown): readonly string[] {
   const fields = (opts as { requiredFields?: unknown } | undefined)?.requiredFields;

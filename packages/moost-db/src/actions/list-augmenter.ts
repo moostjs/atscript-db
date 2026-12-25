@@ -2,7 +2,7 @@ import { selfOrAncestor } from "@atscript/db";
 import { planStrip, stripRows, type TRowShape } from "../row-strip";
 import type { TDbActionEnvelope } from "./discover";
 import { exceedsFields, projectRow, requiredFieldsOf, splitPaths } from "./rows-by-id";
-import { judgeRowsWhere, useVerdictReason, type TDisabledFn } from "./verdict";
+import { disabledRuleOf, judgeRowsWhere, useVerdictReason, type TDisabledFn } from "./verdict";
 
 export type AugmentedRow<TRow extends Record<string, unknown>> = TRow & {
   $actions?: string[];
@@ -48,9 +48,11 @@ export function getCandidate(e: TDbActionEnvelope): TActionCandidate | null {
     candidateCache.set(e, null);
     return null;
   }
-  const raw = e.raw as { disabled?: unknown };
-  const disabledFn = typeof raw.disabled === "function" ? (raw.disabled as TDisabledFn) : undefined;
-  const c: TActionCandidate = { envelope: e, disabledFn, requiredFields: requiredFieldsOf(e.raw) };
+  const c: TActionCandidate = {
+    envelope: e,
+    disabledFn: disabledRuleOf(e.raw),
+    requiredFields: requiredFieldsOf(e.raw),
+  };
   candidateCache.set(e, c);
   return c;
 }

@@ -13,6 +13,8 @@ export const DB_VALIDATOR_MESSAGES = Object.freeze({
   GEO_LONGITUDE_RANGE: "Longitude {value} out of range [-180, 180] (geo points are [lng, lat])",
   /** A `db.geoPoint` latitude outside [-90, 90]. */
   GEO_LATITUDE_RANGE: "Latitude {value} out of range [-90, 90] (geo points are [lng, lat])",
+  /** A vector whose length is not the `@db.search.vector` dimension of its field. */
+  VECTOR_LENGTH: "Expected a vector of {expected} numbers, got {actual}",
   /** `$inc` / `$dec` / `$mul` on a `@db.column.derived` field. */
   FIELD_OP_ON_DERIVED:
     "Field operations ($inc/$dec/$mul) are not allowed on a @db.column.derived field — it is computed from its @db.json source; patch the source leaf instead",
@@ -29,6 +31,9 @@ export const DB_VALIDATOR_MESSAGES = Object.freeze({
   FIELD_OP_NOT_NUMERIC: "Field operations ($inc/$dec/$mul) can only be applied to numeric fields",
   /** A field operation's operand is `NaN` or an infinity. `{ operand }`: the operand as text. */
   FIELD_OP_NOT_FINITE: "Field operation operand must be a finite number, got {operand}",
+  /** A field operation's operand is a fraction on an integer field. */
+  FIELD_OP_NOT_INTEGER:
+    "Field operation operand must be an integer for an integer field, got {operand}",
   /** A navigation property set to `null`. */
   NAV_NULL: "Cannot process null navigation property '{field}'",
   /**

@@ -2,7 +2,7 @@ import { AnnotationSpec, annotationExample } from "@atscript/core";
 import type { AtscriptDoc, TAnnotationsTree, Token, TQueryScope } from "@atscript/core";
 import type { TMessages } from "@atscript/core";
 import { getFieldsForType, isArray, isPrimitive, isProp } from "@atscript/core";
-import { annotationTarget, getAnnotationAlias } from "../../shared/annotation-utils";
+import { annotationTarget, getAnnotationAlias, getTypeFields } from "../../shared/annotation-utils";
 import {
   earlierJoinTargets,
   findViewCycle,
@@ -503,6 +503,16 @@ export const dbViewAnnotations: TAnnotationsTree = {
             range: token.range,
           });
           return errors;
+        }
+        // Without groups there is nothing it filters: every row would come back
+        const fields = [...(getTypeFields(owner, doc)?.values() ?? [])];
+        if (!fields.some((f) => f.annotations?.some((a) => a.name.startsWith("db.agg.")))) {
+          errors.push({
+            message:
+              "@db.view.having filters groups, and this view has no @db.agg.* field — use @db.view.filter",
+            severity: 1,
+            range: token.range,
+          });
         }
         // VH1: refs name the view's own fields, unqualified — the scope the
         // editor completes (lsp-scopes)

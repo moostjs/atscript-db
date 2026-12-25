@@ -6,7 +6,7 @@ import type {
 import type { FilterExpr, NullsPlacement, TCrudPermissions, TMetaResponse } from "@atscript/db";
 import { exactKindOf, isEmptyObject, isPlainObject } from "@atscript/db";
 import { buildMemoryPredicate, projectRow } from "@atscript/db-memory";
-import { Get, HttpError, Query, Url } from "@moostjs/event-http";
+import { Get, HttpError, Url } from "@moostjs/event-http";
 import { Inherit, Moost, Param } from "moost";
 
 import {
@@ -15,6 +15,7 @@ import {
 } from "./actions/controller-registry";
 import { AsReadableController } from "./as-readable.controller";
 import { badRequest, invalidQuery, notFoundError } from "./http-errors";
+import { OneIdQuery } from "./one-query";
 import {
   AGGREGATE_ONLY_CONTROLS,
   ONE_CONTROLS,
@@ -345,7 +346,9 @@ export abstract class AsValueHelpController<
    * **GET /one?<pk>=<val>** — retrieves a single row by PK query param (fallback).
    */
   @Get("one")
-  async runGetOneComposite(@Query() query: Record<string, string>): Promise<DataType | HttpError> {
+  async runGetOneComposite(
+    @OneIdQuery() query: Record<string, string>,
+  ): Promise<DataType | HttpError> {
     await this.parseRequest("one", "");
     const pk = this.primaryKey;
     if (!pk) {

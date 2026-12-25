@@ -1405,6 +1405,19 @@ describe("SchemaSync — table rename with table options", () => {
     expect(ddlIndex("dropTable app_users")).toBe(-1);
     expect((await sync.run([RenamedTable])).status).toBe("up-to-date");
   });
+
+  // WHY: without a method the table was dropped and made again, empty, and the run said "synced".
+  it("destructive option drift on a table with rows needs a @db.sync.method", async () => {
+    const { sync } = createRenamingSpace([{ key: "capped", value: "1000" }]);
+    sharedTables.set("old_users", [{ id: 1 }]);
+    sharedDdl = [];
+    const result = await sync.run([RenamedTable], { force: true, onError: "silent" });
+    const entry = result.entries.find((e) => e.name === "app_users")!;
+    expect(entry.status).toBe("error");
+    expect(entry.errors.join()).toContain('Table option "capped" of app_users changes');
+    expect(ddlIndex("dropTable app_users")).toBe(-1);
+    expect(ddlIndex("dropTable old_users")).toBe(-1);
+  });
 });
 
 // ── Changes an adapter refuses ──────────────────────────────────────────
@@ -1455,6 +1468,19 @@ describe("SchemaSync — syncRefusals", () => {
       renamedFrom: "old_users",
       safe: false,
     });
+  });
+
+  it("asks for a new table too, and does not create a refused one", async () => {
+    const sync = setup("1000", ["cannot be done"]);
+    sharedTables.delete("old_users");
+    sharedTables.set("__atscript_control", []);
+    expect((await sync.plan([RenamedTable], { force: true })).entries[0]).toMatchObject({
+      status: "error",
+      errors: ["cannot be done"],
+    });
+    sharedDdl = [];
+    await sync.run([RenamedTable], { force: true, onError: "silent" });
+    expect(sharedDdl.filter((ddl) => ddl.includes("app_users"))).toEqual([]);
   });
 
   it.each([
@@ -3669,7 +3695,7 @@ describe("SchemaSync — dependency order", () => {
     });
     sharedDdl = [];
 
-    const plan = await sync.plan([], { force: true });
+    const plan = await sync.plan([UsersTable], { force: true });
     const dropNames = plan.entries.filter((e) => e.status === "drop").map((e) => e.name);
     expect(dropNames.indexOf("task_tags")).toBeLessThan(dropNames.indexOf("tags"));
     expect(dropNames.indexOf("task_tags")).toBeLessThan(dropNames.indexOf("tasks"));
@@ -3678,7 +3704,7 @@ describe("SchemaSync — dependency order", () => {
     expect(cycleEntry.print("plan").join("\n")).toContain("· dropped with: cycle_b");
     expect(plan.entries.find((e) => e.name === "tags")!.dependsOn).toEqual(["task_tags"]);
 
-    const result = await sync.run([], { force: true, onError: "silent" });
+    const result = await sync.run([UsersTable], { force: true, onError: "silent" });
     expect(result.status).toBe("synced");
     expect(ddlIndex("dropTableByName task_tags")).toBeLessThan(ddlIndex("dropTableByName tags"));
     expect(ddlIndex("dropTableByName task_tags")).toBeLessThan(ddlIndex("dropTableByName tasks"));
@@ -3691,20 +3717,20 @@ describe("SchemaSync — dependency order", () => {
     for (const name of ["tags", "tasks", "task_tags", "cycle_a", "cycle_b"]) {
       expect(sharedTables.has(name)).toBe(false);
     }
-    expect(JSON.parse(controlValueOf("synced_tables")!)).toEqual([]);
+    expect(JSON.parse(controlValueOf("synced_tables")!).map((e: any) => e.name)).toEqual(["users"]);
   });
 
   it("blocks a drop that an UNMANAGED live FK still references (error entry, stays tracked, no hash)", async () => {
     const space = createSpace();
     const sync = new SchemaSync(space);
-    await sync.run([Rel.Tag], { force: true, onError: "silent" });
+    await sync.run([Rel.Tag, UsersTable], { force: true, onError: "silent" });
     // An unmanaged table references tags in the live DB
     sharedFks.set("legacy_tagging", [
       { fields: ["tag"], targetTable: "tags", targetFields: ["id"] },
     ]);
     sharedDdl = [];
 
-    const result = await sync.run([], { force: true, onError: "silent" });
+    const result = await sync.run([UsersTable], { force: true, onError: "silent" });
     expect(result.status).toBe("failed");
     const entry = result.entries.find((e) => e.name === "tags")!;
     expect(entry.status).toBe("error");
@@ -3712,11 +3738,14 @@ describe("SchemaSync — dependency order", () => {
     expect(entry.errors[0]).toContain(
       'Cannot drop "tags": it is still referenced by legacy_tagging.tag → tags',
     );
-    expect(sharedDdl).toEqual([]);
+    expect(sharedDdl.filter((d) => d.includes("tags"))).toEqual([]);
     expect(sharedTables.has("tags")).toBe(true);
-    expect(JSON.parse(controlValueOf("synced_tables")!).map((e: any) => e.name)).toEqual(["tags"]);
+    expect(JSON.parse(controlValueOf("synced_tables")!).map((e: any) => e.name)).toEqual([
+      "tags",
+      "users",
+    ]);
     // Hash withheld → the next non-force run retries (and errors again)
-    const retry = await sync.run([], { onError: "silent" });
+    const retry = await sync.run([UsersTable], { onError: "silent" });
     expect(retry.status).toBe("failed");
     expect(retry.entries.find((e) => e.name === "tags")!.status).toBe("error");
   });
@@ -3724,7 +3753,7 @@ describe("SchemaSync — dependency order", () => {
   it("turns a failing drop into an error entry and keeps the table tracked", async () => {
     const space = createSpace();
     const sync = new SchemaSync(space);
-    await sync.run([Rel.Tag], { force: true, onError: "silent" });
+    await sync.run([Rel.Tag, UsersTable], { force: true, onError: "silent" });
     const admin = space as unknown as {
       _adminAdapter?: MockAdapter;
       adapterFactory: () => MockAdapter;
@@ -3736,18 +3765,21 @@ describe("SchemaSync — dependency order", () => {
     };
     admin._adminAdapter = failing;
 
-    const result = await sync.run([], { force: true, onError: "silent" });
+    const result = await sync.run([UsersTable], { force: true, onError: "silent" });
     const entry = result.entries.find((e) => e.name === "tags")!;
     expect(entry.status).toBe("error");
     expect(entry.errors[0]).toBe('Drop of "tags" failed: boom-drop tags');
-    expect(JSON.parse(controlValueOf("synced_tables")!).map((e: any) => e.name)).toEqual(["tags"]);
+    expect(JSON.parse(controlValueOf("synced_tables")!).map((e: any) => e.name)).toEqual([
+      "tags",
+      "users",
+    ]);
   });
 
   // Since 0.1.137: before, DbSpace skipped the drop silently and the entry said "drop".
   it("a removed table the adapter cannot drop is an error entry, not a drop; it stays tracked", async () => {
     const space = createSpace();
     const sync = new SchemaSync(space);
-    await sync.run([Rel.Tag], { force: true, onError: "silent" });
+    await sync.run([Rel.Tag, UsersTable], { force: true, onError: "silent" });
     const admin = space as unknown as {
       _adminAdapter?: MockAdapter;
       adapterFactory: () => MockAdapter;
@@ -3758,14 +3790,17 @@ describe("SchemaSync — dependency order", () => {
       BaseDbAdapter.prototype.dropTableByName.call(incapable, name);
     admin._adminAdapter = incapable;
 
-    const result = await sync.run([], { force: true, onError: "silent" });
+    const result = await sync.run([UsersTable], { force: true, onError: "silent" });
     const entry = result.entries.find((e) => e.name === "tags")!;
     expect(entry.status).toBe("error");
     expect(entry.errors[0]).toBe(
       'Drop of "tags" failed: Cannot drop table "tags": dropTableByName is not supported by this adapter',
     );
     expect(sharedTables.has("tags")).toBe(true);
-    expect(JSON.parse(controlValueOf("synced_tables")!).map((e: any) => e.name)).toEqual(["tags"]);
+    expect(JSON.parse(controlValueOf("synced_tables")!).map((e: any) => e.name)).toEqual([
+      "tags",
+      "users",
+    ]);
   });
 
   it("drops a removed view before table ops", async () => {
@@ -4324,7 +4359,7 @@ describe("SchemaSync — safe mode keeps nullable/default DDL pending", () => {
     expect(entry.pending).toBe(true);
     expect(entry.print("result").join("\n")).toContain(skippedLine);
     expect(warned.join("\n")).toContain(
-      'Safe mode: "sp_notes" — nullable/default change skipped; the next run without safe',
+      'Safe mode: "sp_notes" — nullable/default/collation change skipped; the next run without safe',
     );
     // Pending: the V1 snapshot and hash stay
     expect(controlValueOf("schema_version")).not.toBe(result.schemaHash);
@@ -4340,6 +4375,22 @@ describe("SchemaSync — safe mode keeps nullable/default DDL pending", () => {
     expect(applied.pending).toBe(false);
     expect(controlValueOf("schema_version")).toBe(plain.schemaHash);
     expect((await sync.run([Sp.SpNoteV2])).status).toBe("up-to-date");
+  });
+
+  it("in-place adapter: a new field is added, and the skipped change is not handed over with it", async () => {
+    const space = createModifySpace();
+    const sync = new SchemaSync(space);
+    await sync.run([Sp.SpNoteV1], { force: true, onError: "silent" });
+    const adapter = space.get(Sp.SpNoteV3).dbAdapter as ModifyMockAdapter;
+    adapter.setExistingColumns(spNotesV1Columns());
+
+    const result = await sync.run([Sp.SpNoteV3], { force: true, safe: true });
+    const entry = result.entries.find((e) => e.name === "sp_notes")!;
+    expect([entry.columnsAdded, entry.skipped]).toEqual([["extra"], ["nullable-defaults"]]);
+    expect(adapter.typeModified).toEqual([]);
+
+    await sync.run([Sp.SpNoteV3], { force: true });
+    expect(adapter.typeModified).toContain("body");
   });
 
   it("snapshot-only adapter: nothing is pending — the snapshot is updated and the hash written", async () => {
@@ -4366,6 +4417,104 @@ describe("SchemaSync — safe mode keeps nullable/default DDL pending", () => {
     );
     expect(snapshot.fields.find((f: any) => f.physicalName === "body").optional).toBe(false);
     expect((await sync.run([Sp.SpNoteV2])).status).toBe("up-to-date");
+  });
+});
+
+// ── A change the adapter has no method for is an error, never reported as made ─
+
+describe("SchemaSync — an adapter that lacks the method for a change", () => {
+  let Sp: Record<string, any>;
+
+  beforeAll(async () => {
+    Sp = await import("./fixtures/sync-safe-pending.as");
+  });
+
+  class NativeFkAdapter extends TypedMockAdapter {
+    override supportsNativeForeignKeys() {
+      return true;
+    }
+  }
+
+  /** Syncs `before`, then plans and runs `after` on an adapter without `missing`. */
+  async function change(
+    before: any[],
+    after: any[],
+    missing: string[],
+    columns: Array<[any, TExistingColumn[]]>,
+  ) {
+    const space = createSpaceOf(() => new NativeFkAdapter());
+    const sync = new SchemaSync(space);
+    await sync.run(before, { force: true, onError: "silent" });
+    for (const type of after) {
+      const adapter = space.get(type).dbAdapter as any;
+      for (const method of missing) adapter[method] = undefined;
+    }
+    for (const [type, existing] of columns) {
+      (space.get(type).dbAdapter as MockAdapter).setExistingColumns(existing);
+    }
+    const name = space.get(after.at(-1)).tableName;
+    const plan = await sync.plan(after, { force: true });
+    const result = await sync.run(after, { force: true, onError: "silent" });
+    return [plan, result].map((r) => r.entries.find((e) => e.name === name)!);
+  }
+
+  const bookColumns = (): TExistingColumn[] => [
+    { name: "id", type: "REAL", notnull: true, pk: true },
+    { name: "shelfId", type: "REAL", notnull: false, pk: false },
+  ];
+
+  it.each([
+    [
+      "nullable, without column changes and rebuild",
+      () => [[Sp.SpNoteV1], [Sp.SpNoteV2]],
+      ["recreateTable"],
+      () => [[Sp.SpNoteV2, spNotesV1Columns()]],
+      'Nullable, default or collation of "body" in "sp_notes" changed but the adapter cannot alter columns or rebuild the table.',
+    ],
+    [
+      "a new foreign key, without syncForeignKeys and rebuild",
+      () => [
+        [Sp.SpShelf, Sp.SpBookV1],
+        [Sp.SpShelf, Sp.SpBookV2],
+      ],
+      ["recreateTable", "syncForeignKeys"],
+      () => [[Sp.SpBookV2, bookColumns()]],
+      'Foreign keys of "sp_books" changed but the adapter cannot add foreign keys to an existing table.',
+    ],
+    [
+      "another onDelete, without dropForeignKeys",
+      () => [
+        [Sp.SpShelf, Sp.SpBookV2],
+        [Sp.SpShelf, Sp.SpBookV3],
+      ],
+      ["dropForeignKeys"],
+      () => [[Sp.SpBookV3, bookColumns()]],
+      'Foreign keys of "sp_books" changed but the adapter cannot drop the old ones.',
+    ],
+  ] as Array<[string, () => any[][], string[], () => Array<[any, TExistingColumn[]]>, string]>)(
+    "%s",
+    async (_, types, missing, columns, message) => {
+      const [before, after] = types();
+      for (const entry of await change(before!, after!, missing, columns())) {
+        expect(entry.status).toBe("error");
+        expect(entry.errors.join()).toContain(message);
+      }
+    },
+  );
+
+  it("the same changes pass with the methods", async () => {
+    for (const types of [
+      [Sp.SpBookV1, Sp.SpBookV2],
+      [Sp.SpBookV2, Sp.SpBookV3],
+    ]) {
+      const entries = await change(
+        [Sp.SpShelf, types[0]],
+        [Sp.SpShelf, types[1]],
+        [],
+        [[types[1], bookColumns()]],
+      );
+      expect(entries.map((e) => e.status)).toEqual(["alter", "alter"]);
+    }
   });
 });
 

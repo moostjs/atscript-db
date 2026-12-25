@@ -1,6 +1,6 @@
-import { ValidatorError } from "@atscript/typescript/utils";
 import { cached, defineWook, key, type EventContext } from "@wooksjs/event-core";
 
+import { invalidRequest } from "../http-errors";
 import { controllerOf, controllerTable, getActionTable, noTableError } from "./controller-access";
 import { actionMaxIds, readCurrentActionMeta } from "./current-action";
 import { dbActionBodySlot } from "./input-form-cache";
@@ -123,7 +123,7 @@ async function resolveValidatedId(
   if (env.ids === undefined) {
     // Name the key: a body such as `{ "id": 1 }` is an object, so the shape
     // error below would not tell the caller where the identifier belongs.
-    throw new ValidatorError([{ path: "", message: MISSING_IDS[level] }]);
+    throw invalidRequest([{ path: "", message: MISSING_IDS[level] }]);
   }
   validate(env.ids, source);
   const scoped = ctx.get(scopedControllerSlot);

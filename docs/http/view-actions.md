@@ -1,98 +1,141 @@
 ---
 outline: deep
+description: Offer the actions of a table on the rows of a view, for one row, for a selection and for all matching rows.
 ---
 
 # Actions on a View
 
-A view's rows often stand for rows of a table — an issue board lists issues joined with their tickets. `@DbActionsFrom` lists the table controller's row actions on the view controller, so a UI over the view can offer "Close" on each row without the view re-implementing the action:
+A list often reads from a view, for example orders with the name of the customer. "Cancel" is an action of the orders controller. `@DbActionsFrom` offers it on the view as well, without writing it twice.
 
-```typescript
-import { AsDbReadableController, DbActionsFrom, ViewController } from "@atscript/moost-db";
+The view:
 
-@ViewController(IssueBoard)
-@DbActionsFrom(() => IssueController) // IssueBoard.id ← Issue.id, derived from the view
-export class IssueBoardController extends AsDbReadableController<typeof IssueBoard> {}
+```atscript
+// src/views.as
+import { Customer, Order } from './shop'
+
+@db.view 'order_list'
+@db.view.for Order
+@db.view.joins Customer, `Customer.id = Order.customerId`, 'left'
+export interface OrderListRow {
+    @meta.id
+    id: Order.id
+
+    product: Order.product
+    status: Order.status
+    customerName?: Customer.name
+}
 ```
 
-The actions stay the source's. Its route runs them, and its guards, `prepareRequest`, row overlay, [`actionRowScope`](./actions#action-row-scope) and `disabled` decide. The view only maps its rows to source ids.
+Its controller:
 
-## Options
+```ts
+import { AsDbReadableController, DbActionsFrom, ReadableController } from "@atscript/moost-db";
+import { OrdersController } from "./orders.controller";
+import { OrderListRow } from "./views.as";
 
-| Option    | Meaning                                                                                                                                                                                                |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `idMap`   | Source identification field → path in the view's rows. Its keys must be exactly one identification of the source (primary key or a unique index). Required when the controller is not bound to a view. |
-| `actions` | The source's row / rows-level actions to delegate. Default: all of them.                                                                                                                               |
-
-```typescript
-@DbActionsFrom(() => IssueController, { idMap: { id: "issueId" } })                     // renamed column
-@DbActionsFrom(() => LineController, { idMap: { issueId: "issue", lineNo: "line" } })   // composite key
-@DbActionsFrom(() => IssueController, { actions: ["close", "reopen"] })                 // a subset
+@ReadableController(OrderListRow)
+@DbActionsFrom(() => OrdersController)
+export class OrderListController extends AsDbReadableController<typeof OrderListRow> {}
 ```
 
-Without `idMap`, each of the source's `preferredId` fields must map to exactly one plain view column (not aggregated, not inside a JSON column). Otherwise the first request that needs the delegation fails with a configuration error naming the field. A left-joined (nullable) column is fine: a view row whose value is `null` simply gets no delegated actions.
+`GET /order_list/meta` now lists the actions of the orders, and `$actions=true` works on the rows of the view. The controller of the orders must be registered in the app.
 
-The decorator is repeatable (several sources; `/meta` lists them in declaration order, the top decorator first). The source is referenced lazily, so controllers can reference each other without import cycles, and it must be registered with the app. Unknown or table-level action names, a name already used by the view's own actions or another delegation, and an `idMap` that is not an identification are configuration errors.
+**Who may run an action is still decided by `OrdersController`**: its guards, `prepareRequest()`, its row filter, the rules of the action, the method. So put these permissions there. For the lists of `/meta` and `$actions` its guards do not run, only `prepareRequest()`.
 
-## What the view answers
+::: warning The view needs its own row filter
+Which rows a caller can read in the view is decided by the controller of the view. The row filter of `OrdersController` does not hide them there: see [Limit Rows](./row-access).
+:::
 
-| Surface                        | Delegated actions                                                                                                                                                                                                                                                                                                                                                                     |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /meta`                    | Listed after the view's own actions, as the source lists them for this caller, with `owner` (the source's base path), `idMap` (unless the ids are the view's `preferredId` unchanged) and `formUrl` pointing at the source's form. No `disabled` string is sent.                                                                                                                      |
-| `$actions` on reads            | Each row carries the source's verdict for the row it maps to — exactly what the source's own `GET /meta/actions/:id` answers. The `idMap` columns are always selected and kept, even when `$select` omits them (unless `transformProjection` drops them).                                                                                                                             |
-| `GET /meta/actions/:id` / `?…` | Answered when the source id is the request id renamed (every `idMap` path is a field of the id used, e.g. `?issueId=7`). Otherwise only the view's own actions are listed; ask the `owner` directly. The id is resolved by the view's [`resolveRowIds`](./customization#resolverowids) first, then the source's own hook resolves the source id (`"available"`) — the source decides. |
-| Running an action              | The client POSTs to the action's `value` — the source's route — with ids mapped through `idMap`. [`client.action()`](./client#delegated-actions) does the mapping.                                                                                                                                                                                                                    |
-| "All matching" (query target)  | When the source action declares [`queryTarget`](./query-targets), the view takes the query on `queryTarget.url` — see below.                                                                                                                                                                                                                                                          |
+A [writable view](./writable-views) does not need this: its controller can have actions of its own.
 
-A caller whose source `prepareRequest` refuses (401 / 403) simply gets no delegated actions; any other error propagates. The source's hooks run as the source in a child of the view's request that shares its DI scope, so a `FOR_EVENT` dependency of the source (a request principal, say) resolves to the view request's instance. A view whose [`hasField`](./customization#hasfield) hides an `idMap` path — or whose [`transformProjection`](./customization) drops one — drops that delegation for the request.
+## Which row belongs to which {#id-map}
 
-## Query targets on delegated actions
+Each row of the view must give the key of its order. When the view has the key of the table as a plain column, under any name, it is found by itself. Name the columns when it is there twice, or inside a JSON column:
 
-`POST {view}/delegated-actions/:name` with `{ query, input? }` (the [query-target body](./query-targets#the-request)). The route exists only on controllers declaring `@DbActionsFrom` (and their subclasses).
+```ts
+@DbActionsFrom(() => OrdersController, { idMap: { id: "firstOrderId" } })
+@DbActionsFrom(() => OrderItemsController, { idMap: { orderId: "order", productId: "product" } })
+@DbActionsFrom(() => OrdersController, { actions: ["cancel", "ship"] }) // only some
+```
 
-1. The **source** must list the action for the caller (its [`buildActions()`](./customization#buildactions), then its `allowedActions`, as for `$actions`) — otherwise 403, dry runs included. An action of the delegation that takes no query target answers 400 `TARGET_INVALID`; an unknown name 404.
-2. The **view** resolves the matching view rows under its own read scope: `transformFilter(q) ∧ queryTargetScope(name) ∧ ¬exclude` (only an overridden `queryTargetScope` counts here — the default, `transformFilter({})`, would repeat the read overlay). The query is checked and these hooks run as a read of the view — after its `prepareRequest({ endpoint: "query", controls, filter })` with the target's filter, as for an [own query target](./query-targets#which-rows). `expectCount`, `maxRows` (the source action's) and `dryRun` work as for any query target and count view rows.
-3. Each row is mapped to a source id. A row without one is reported as skipped with reason `"unmapped"` (its `id` lists only view identity fields the caller can see); duplicate source ids run once. `exclude` entries may use the view's identifications or the `idMap` paths — either way the **source row** they map to is left out, even when other view rows map to it too (a view joining one issue to several labels).
-4. The **source's action route** runs on the ids in batches (`min(batchSize, maxIds)` of the source action), inside the same request. Before each batch after the first the view rows are re-checked against the query: a source id none of whose view rows still matches is skipped as `"stale"`. Every batch passes the source's full pipeline: guards and other interceptors, `prepareRequest`, row overlay, `actionRowScope`, `disabled`, `@InputForm` validation. Ids its gate refuses are skipped with their reasons (the batch reruns once without them).
+| Option    | Meaning                                                                                                                                          |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `idMap`   | field of the table → column of the view. The fields must be exactly the primary key or one unique index. Required on a controller without a view |
+| `actions` | the names of the actions to offer; all by default. Actions for the whole table are never offered                                                 |
 
-The answer is a `TDbActionTargetSummary`:
+- You can write the decorator several times, for several tables. The top one comes first in `/meta`.
+- A row where the column is `null`, for example after a left join, has none of these actions.
+- When `hasField()` or `transformProjection()` of the view hides such a column, its actions disappear.
+- A name can be used only once. An action of the view itself with the same name is a mistake.
 
-| Field                  | Meaning                                                                                                                                                                                                                                                                                               |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `matched`              | View rows the query matched                                                                                                                                                                                                                                                                           |
-| `processed`            | Source rows the source handlers processed                                                                                                                                                                                                                                                             |
-| `skipped`              | `"unmapped"`, `"stale"`, the gate's refusals (with reasons)                                                                                                                                                                                                                                           |
-| `failed`               | Rows a handler reported (with the `status` / `code` of an error it [passed to `fail()`](./query-targets#fail)), rows of a batch no handler ran for (`"not run"` — an interceptor answered instead), and the rows of an aborted run (with the error's `status` / `code`)                               |
-| `aborted`              | `{ status, message }` when a batch failed once a source handler had started — earlier batches stay applied, the failed batch and every later id are in `failed`. `status` is the status the error would get as a request's answer (a `DbError`'s or a validation error's own, such as `409` or `400`) |
-| `messages` / `message` | The `message` string each batch's handler returned, in order / the distinct ones joined by newlines                                                                                                                                                                                                   |
+::: warning Mistakes appear with the first request
+A wrong column or name, or a controller that is not registered, makes the whole `/meta` of the view a `500`. The reason is only in the log of the server. Request `/meta` in a test.
+:::
 
-A source handler counts as run once it starts — after its guards, the gate, every other interceptor and its argument pipes (`@InputForm` validation included) passed. A failure before any source handler started is the request's error, exactly as the source's own route answers it; nothing ran. That covers a 403 because the caller holds no grant for the action, and an `input` the source's `@InputForm` rejects: every batch carries the same `input`, so the first batch's 400 (with its `errors`) is the answer. A source `@DbActionTarget()` handler that fails mid-batch answers its own partial summary; the view merges it and stops there (`aborted`). A refusal before the handler started (the gate's `ActionDisabledError`) reruns the batch once without the refused ids; a handler that throws `ActionDisabledError` itself is never rerun.
+## What the client sees
 
-### What the source sees in a batch
+| Request                                                                 | Answer                                                                                                                                                              |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/order_list/meta`                                                      | the entries of the table, for this user, after the view's own. `value` is the address at the table, `owner` its path. `idMap` is there unless both use the same key |
+| `/order_list/query?$actions=true`                                       | [`$actions` and `$disabledReasons`](./action-availability) of the order behind each row. The columns with the key are always in the answer                          |
+| [`/order_list/meta/actions/1`](./action-availability#available-actions) | the same for one row, if the key of the view leads to the key of the table. Otherwise only the view's own actions: ask at `owner`                                   |
 
-The batch runs through `MoostHttp.invoke()`: a child of the view's request.
+To run an action, the client sends a normal [request](./action-requests) to `value`, with the key of the table. The [HTTP client](./client-actions#delegated-actions) finds the address by itself: `orderList.action("cancel", [{ id: 1 }])`.
 
-| Source code reads                                                                   | Value                                        |
-| ----------------------------------------------------------------------------------- | -------------------------------------------- |
-| `@Body()`, `@RawBody()`, `useBody()`, `useRequest().rawBody()`, `@DbActionIDs()`, … | The batch body `{ ids, input }`              |
-| Route params, `useControllerContext()`                                              | The source route's own                       |
-| `FOR_EVENT` dependencies                                                            | Fresh per batch, released when it settles    |
-| Request headers, authorization, cookies, `useRequest().url`, query string           | The view request's                           |
-| `useResponse()` writes (status, headers, cookies)                                   | Discarded — the view's response is untouched |
+If `prepareRequest()` of the table refuses the user with `401` or `403`, the view just lists none of its actions.
 
-`prepareRequest` on the view runs first with `endpoint: "delegatedAction"` and `ctx.action`. [`getDbEndpoint`](./customization#getdbendpoint) reports that endpoint for the route.
+## All matching rows {#query-targets-on-delegated-actions}
 
-## DOs and DON'Ts
+When the action has a [`queryTarget`](./query-targets), it works for the filter of the view too, for example by customer name. The request goes to the view, at the address in `queryTarget.url`:
 
-- **Do** put permissions on the source controller — they apply wherever its actions are listed.
-- **Do** give the view the source's id column under the same name when you can: the `idMap` then stays off the wire.
-- **Do** return a `message` from the source handler when the UI should show one — a delegated run passes it on in `messages` / `message`.
-- **Don't** re-declare the action on the view controller — a name collision is a configuration error.
-- **Don't** authorize a source action on the request URL, query string or `content-length` — inside a delegated batch they describe the view's request. Authorize on the body (`ids`) or the row overlay.
-- **Don't** write to the raw response (`useResponse().getRawRes()`) from a source action: inside a delegated batch that is the view's socket.
-- **Don't** read state that depends on "the current controller" from a cached event slot computed before the delegation: source hooks run as the source in a child of the view's event (sharing its `FOR_EVENT` instances), and their writes stay there.
+```bash
+curl -X POST http://localhost:3000/order_list/delegated-actions/cancel \
+  -H "Content-Type: application/json" \
+  -d '{"query": {"q": "customerName=Ada", "expectCount": 3}}'
+```
 
-## See also
+```json
+{
+  "matched": 3,
+  "processed": 2,
+  "skipped": [{ "id": { "id": 2 }, "reason": "Already shipped" }],
+  "failed": []
+}
+```
 
-- [Actions](./actions) — the gate, `actionRowScope`, `GET /meta/actions/:id`
-- [Query targets](./query-targets)
-- [Querying views](/views/querying-views)
+1. The view finds its rows, with its own read rules. `dryRun`, `expectCount`, `maxRows` and `exclude` count rows of the view.
+2. Each row is translated to its order. An order that appears in several rows runs once. If you exclude one of the rows, the order is left out.
+3. The action of the table runs in batches, each with everything that a normal request has: guards, `prepareRequest()`, row filter, rules, form.
+
+The answer is the [summary](./query-targets#batches), with these additions:
+
+| In the summary          | Meaning                                                                                                                 |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `skipped`, `"unmapped"` | the row has no order                                                                                                    |
+| `skipped`, `"stale"`    | the row no longer matches, checked before each further batch                                                            |
+| `failed`, `"not run"`   | no method ran for it                                                                                                    |
+| `message`, `messages`   | what the method returned as `message`: all different texts together, and the text of each batch                         |
+| `aborted`               | a batch failed after the method had started. Earlier batches stay, see [When the method stops](./query-targets#aborted) |
+
+If the first batch is refused before the method starts, for example by a guard or a wrong form, that error is the answer, and nothing ran.
+
+| Status | When                                                                             |
+| ------ | -------------------------------------------------------------------------------- |
+| 403    | the action is not listed for this user                                           |
+| 404    | there is no such action                                                          |
+| 400    | the action has no `queryTarget`, or [the query is wrong](./query-targets#errors) |
+
+### In the method of the table {#what-the-source-sees}
+
+In such a batch, `@Body()`, `@DbActionIDs()` and the other parameters are those of the batch. But **the URL, the query string, the headers and the cookies are those of the request to the view**.
+
+- Decide permissions by the ids or the row filter, never by the URL.
+- Headers, cookies and a status that you set are thrown away. Do not write to the raw response: it belongs to the view.
+
+`prepareRequest()` of the view runs first, with [`endpoint: "delegatedAction"`](./request-policy).
+
+## Next steps
+
+- [Limit the Rows of an Action](./action-access)
+- [Views](/views/)
+- [Actions in Atscript UI](https://ui.atscript.dev/tables/actions)

@@ -5,7 +5,7 @@ description: The exact shape of the /meta response, for a host or a client writt
 
 # The `/meta` Contract
 
-This page specifies the response of `GET {path}/meta` exactly, for somebody who writes a server or a client in another language. A **host** is the program that serves a model: a server, or a browser client that answers the requests itself. A `.as` model means the same in every runtime, so every host of it MUST serve, and every client MUST read, what is written here. If you use `/meta` with `@atscript/moost-db` and `@atscript/db-client`, read [GET /meta](./crud#get-meta) instead.
+This page specifies the response of `GET {path}/meta` exactly, for somebody who writes a server or a client in another language. A **host** is the program that serves a model: a server, or a browser client that answers the requests itself. A `.as` model means the same in every runtime, so every host of it MUST serve, and every client MUST read, what is written here. If you use `/meta` with `@atscript/moost-db` and `@atscript/db-client`, see [Read `/meta`](./meta) instead.
 
 Two layers make up the response:
 
@@ -29,7 +29,7 @@ A reader MUST ignore a key it does not know, in the envelope and in a `fields` e
 | `versionColumn`         | string, optional     | Logical name of the `@db.column.version` field. Absent when the table has none                                                                                                                               |
 | `relations`             | array                | `{ name, direction, isArray, filterable? }` per relation. `direction` is `"to"`, `"from"`, `"via"` or `"store"`. `filterable: true` when clients may filter by related rows                                  |
 | `crud`                  | object               | Operation → accepted controls, see [`crud`](#crud)                                                                                                                                                           |
-| `actions`               | array                | The declared actions. Their shape is in [Actions](./actions)                                                                                                                                                 |
+| `actions`               | array                | The declared actions. Their shape is in [Entry in `/meta`](./action-reference#meta-entry)                                                                                                                    |
 | `searchable`            | boolean              | A `$search` without `$index` is answered: by the default text index, or by the fallback over `@db.column.searchable` fields                                                                                  |
 | `vectorSearchable`      | boolean              | A `$vector` search without an index name is answered                                                                                                                                                         |
 | `geoSearchable`         | boolean, optional    | The adapter supports geo search and the table declares a geo index                                                                                                                                           |
@@ -68,7 +68,7 @@ Every entry has `sortable` and `filterable`, and both are exact: `sortable: true
 | `computed`                                             | `true` for a `@db.compute` column of a view. It says why the field is read-only; sorting and filtering follow the two flags                                                                                                                                                    |
 | `hostComputed`                                         | `true` for a `@db.compute.host` field. Its entry is exactly `{ "sortable": false, "filterable": false, "hostComputed": true, "readOnly": true }`                                                                                                                               |
 | `readOnly`                                             | `true` for a field that writes cannot set: `derived`, `computed`, `hostComputed`, and the fields a [writable view](#writable-views) declares itself. A host may add it per caller. A write that carries the key drops it                                                       |
-| `indexed`, `geo`, `groupable`, `bucketable`, `numeric` | Optional hints for queries, see [GET /meta](./crud#get-meta)                                                                                                                                                                                                                   |
+| `indexed`, `geo`, `groupable`, `bucketable`, `numeric` | Optional hints for queries, see [Read `/meta`](./meta)                                                                                                                                                                                                                         |
 
 `derived`, `computed`, `hostComputed`, `readOnly`, `writeOnly` and `encrypted` are present only when they are `true`.
 
@@ -76,7 +76,7 @@ Every entry has `sortable` and `filterable`, and both are exact: `sortable: true
 
 A key that is present means the operation is allowed. A key that is absent means it is refused or not offered.
 
-- **Reads** (`query`, `pages`, `one`, `geo`) list the names of the controls they accept, without `$`.
+- **Reads** (`query`, `pages`, `one`, `geo`) list the names of the controls they accept, without `$`. `filter` stands for conditions on fields.
 - **Writes** (`insert`, `update`, `replace`, `remove`) list `[]`. Only `insert` lists `onConflict` when the adapter can skip conflicting rows.
 - A read-only controller lists reads only. `geo` is present only when `geoSearchable` is `true`.
 - A host may remove keys or controls per caller, see [Permissions](./permissions).
@@ -119,7 +119,7 @@ The value is the final public URL and usable as it is: with a leading `/`, witho
 - **A target** carries the one path under which the same app serves that model, its canonical route. A model that is mounted ambiguously, or only on paths with parameters, carries none.
 - **A model the app does not serve** keeps the value written in the `.as` file, if there is one.
 
-See the [normalization contract](/adapters/annotations#normalization-contract).
+How the reference finds the path is in [Routes](./routes#value-help).
 
 ### Reference chains and the foreign-key marker {#terminal-refs}
 
@@ -147,14 +147,14 @@ A client offers a picker for a property that has `db.rel.FK`, or a `@ui.valueHel
 
 ## Sealed and hidden fields {#seals}
 
-- **`@db.writeOnly`.** The field is in `type` with `"db.writeOnly": true`, and in `fields` with `writeOnly: true`, not sortable and not filterable. It MUST never be in a row that is read. A client shows an input that can only be set, and accepts the field in writes. See [Write-only fields](./crud#write-only).
+- **`@db.writeOnly`.** The field is in `type` with `"db.writeOnly": true`, and in `fields` with `writeOnly: true`, not sortable and not filterable. It MUST never be in a row that is read. A client shows an input that can only be set, and accepts the field in writes. See [Write-only fields](./write-only).
 - **`@db.encrypted`.** Served with `"db.encrypted": true`; the `fields` entry has `encrypted: true`, not sortable and not filterable.
 - **A view takes over the seals of its sources.** A column that reads a write-only field, a leaf of a write-only object, or an aggregate over one, is write-only in the view. A column that reads an encrypted field is encrypted in the view. A `@db.compute` column is write-only when one of its operands is. A view never shows a value in another way than the table it reads. A field that a view inherits from its table with `extends` is the table's field, with the table's metadata unchanged.
 - **Per caller.** A host may hide a field from a caller. It then removes the field from `type` and `fields` together. It also removes:
   - the search indexes that read a hidden or write-only field, and adjusts `searchable`, `vectorSearchable`, `geoSearchable` and the search controls in `crud`;
   - every [host-computed field](#host-computed) that the caller cannot be served.
 
-  In the reference this is done with [`applyMetaOverlay`](./customization#applymetaoverlay) and [`hasField`](./customization#hasfield).
+  In the reference this is done with [`applyMetaOverlay`](./meta-hooks#applymetaoverlay) and [`hasField`](./field-access#hasfield).
 
 ## Writable views: one read model {#writable-views}
 
@@ -191,7 +191,7 @@ The rows of a writable view are one to one with the rows of its table. A host MU
 2. Its `@db.view.for` is a table, not a view.
 3. It has no `@db.agg.*` field and no `@db.view.having`.
 4. It has no `@db.view.filter`: a row written through the table could disappear from the reads.
-5. Every join is `'left'` and matches at most one row. That is so for a [first-row join](/views/#first-row-joins), and for a condition that fixes every column of a primary or unique key of the joined table with `=`:
+5. Every join is `'left'` and matches at most one row. That is so for a [first-row join](/views/joins#first-row-joins), and for a condition that fixes every column of a primary or unique key of the joined table with `=`:
    - the parts of the condition are connected with "and" only; further parts may narrow it;
    - each key column is compared with a field of another table of the view, of the same scalar type and compared in the same way (collation), or with a literal of that type;
    - fields inside JSON values and encrypted fields do not count;
@@ -236,7 +236,7 @@ In `/meta`, `type` serves `db.compute.host` as the list of inputs. A host field 
 
 ## Server-managed fields in client checks {#server-managed}
 
-A client checks a write against the served type with the same rules as the server, see [client-side validation](./client#validation). The rules for a value that is missing:
+A client checks a write against the served type with the same rules as the server, see [client-side validation](./client-validation). The rules for a value that is missing:
 
 | Annotation on the field                                                   | Insert                                                                     | Replace                                  |
 | ------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------- |
@@ -254,7 +254,7 @@ A client checks a write against the served type with the same rules as the serve
 
 ## Value-help controllers {#value-help}
 
-A [value-help controller](/adapters/value-help) serves a read-only dictionary that is not a database table. Its envelope is the same, reduced:
+A [value-help controller](./dictionaries) serves a read-only dictionary that is not a database table. Its envelope is the same, reduced:
 
 - `sortable` and `filterable` come from `@ui.dict.sortable` and `@ui.dict.filterable`. They are hints; the server does not enforce them.
 - `primaryKeys` and `preferredId` hold the one `@meta.id` field.
@@ -263,7 +263,7 @@ A [value-help controller](/adapters/value-help) serves a read-only dictionary th
 
 ## Caching and language {#caching}
 
-`/meta` differs per caller and per language, so a client MUST NOT cache it by URL alone. The reference sends `Cache-Control: private, no-cache`, `Vary: Authorization, Cookie` and a weak `ETag` over the final bytes. See [Caching and revalidation](./crud#meta-caching).
+`/meta` differs per caller and per language, so a client MUST NOT cache it by URL alone. The reference sends `Cache-Control: private, no-cache`, `Vary: Authorization, Cookie` and a weak `ETag` over the final bytes. See [Caching and revalidation](./meta#caching).
 
 When the server translates, the texts in `type` and in `actions` are in the language of the request and `type` carries `$i18n`. See [Translations](./i18n).
 
@@ -273,6 +273,6 @@ When the server translates, the texts in `type` and in `actions` are in the lang
 
 ## Next steps
 
-- [GET /meta](./crud#get-meta): the response from the point of view of an app
+- [Read `/meta`](./meta): the response from the point of view of an app
 - [Served types specification](https://atscript.dev/plugin-development/served-types-spec): the format of `type`
 - [Validation specification](https://atscript.dev/plugin-development/validation-spec): how data is checked against it

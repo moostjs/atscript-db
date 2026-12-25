@@ -16,6 +16,18 @@ export interface TBetterSqlite3DriverOptions extends Record<string, unknown> {
 
 type TStatement = import("better-sqlite3").Statement;
 
+/**
+ * A `Database` of `better-sqlite3`, as far as the driver uses it: its own types are an extra
+ * package (`@types/better-sqlite3`) that not every app has.
+ */
+export interface TBetterSqlite3Database {
+  readonly open: boolean;
+  prepare(sql: string): unknown;
+  exec(sql: string): unknown;
+  close(): unknown;
+  loadExtension(path: string): unknown;
+}
+
 const DEFAULT_STATEMENT_CACHE_SIZE = 256;
 /** SQL longer than this is prepared per call (long `$in` lists, multi-row inserts). */
 const MAX_CACHED_SQL_LENGTH = 8192;
@@ -69,10 +81,7 @@ export class BetterSqlite3Driver implements TSqliteDriver {
   /** Statements whose `safeIntegers` is on (a fresh statement's is off). */
   private readonly _bigIntStmts = new WeakSet<TStatement>();
 
-  constructor(
-    pathOrDb: string | import("better-sqlite3").Database,
-    options?: TBetterSqlite3DriverOptions,
-  ) {
+  constructor(pathOrDb: string | TBetterSqlite3Database, options?: TBetterSqlite3DriverOptions) {
     const { vector, loadExtensions, statementCacheSize, ...nativeOptions } = options ?? {};
     this._maxStmts = Math.max(0, statementCacheSize ?? DEFAULT_STATEMENT_CACHE_SIZE);
     const req = createRequire(import.meta.url);
@@ -81,7 +90,7 @@ export class BetterSqlite3Driver implements TSqliteDriver {
       const Database = req("better-sqlite3") as typeof import("better-sqlite3");
       this.db = new (Database as any)(pathOrDb, nativeOptions);
     } else {
-      this.db = pathOrDb;
+      this.db = pathOrDb as import("better-sqlite3").Database;
     }
 
     for (const ext of loadExtensions ?? []) {

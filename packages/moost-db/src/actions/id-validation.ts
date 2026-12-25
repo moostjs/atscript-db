@@ -1,5 +1,7 @@
-import { ValidatorError, isLongText } from "@atscript/typescript/utils";
+import { isLongText } from "@atscript/typescript/utils";
 import type { TDbFieldMeta, TIdentification } from "@atscript/db";
+
+import { invalidRequest } from "../http-errors";
 
 interface IdError {
   path: string;
@@ -69,7 +71,7 @@ export function validateSingleId(
 ): Record<string, unknown> {
   const errors = collectIdErrors(body, source, opts);
   if (errors.length > 0) {
-    throw new ValidatorError(errors);
+    throw invalidRequest(errors);
   }
   return body as Record<string, unknown>;
 }
@@ -81,12 +83,12 @@ export function validateMultiId(
   maxIds = Infinity,
 ): Record<string, unknown>[] {
   if (!Array.isArray(body)) {
-    throw new ValidatorError([
+    throw invalidRequest([
       { path: "", message: "Expected JSON array of identifier objects", details: [] },
     ]);
   }
   if (body.length > maxIds) {
-    throw new ValidatorError([
+    throw invalidRequest([
       {
         path: "",
         message: `Too many identifiers: ${body.length} (at most ${maxIds} per request)`,
@@ -100,7 +102,7 @@ export function validateMultiId(
     errors.push(...collectIdErrors(body[i], source, { path: `[${i}]` }));
   }
   if (errors.length > 0) {
-    throw new ValidatorError(errors);
+    throw invalidRequest(errors);
   }
   return body as Record<string, unknown>[];
 }

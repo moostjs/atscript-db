@@ -1,101 +1,104 @@
 ---
-outline: deep
+description: One controller that reads through a view, with joined and calculated columns, and writes to the table behind it.
 ---
 
-# Writable Views over HTTP
+# Serve a Writable View
 
-One controller can serve a table through its **read model**: bind `AsDbController` to a [`@db.view.writable`](/views/writable-views) view, and it reads through the view and writes to the view's `@db.view.for` table. The client gets join columns, computed and host-computed fields on every read, and writes the same rows back.
+A list of orders should show the name of the customer and the total, and the user should be able to edit the same rows. A [writable view](/views/writable-views) does both: requests read through the view, and write to its table.
 
-```typescript
-import { AsDbController, TableController } from "@atscript/moost-db";
-import type { TDbComputeHostContext } from "@atscript/moost-db";
-import { TicketRow } from "./ticket.as";
+```atscript
+// src/views.as
+import { Customer, Order } from './shop'
 
-@TableController(TicketRow)
-export class TicketsController extends AsDbController<typeof TicketRow> {
-  // only when the view declares @db.compute.host fields
-  protected async computeHost(rows: Partial<TicketRow>[], ctx: TDbComputeHostContext<TicketRow>) {
-    if (!ctx.fields.has("unread")) return;
-    const unread = await countUnread(rows.map((r) => r.id!));
-    for (const row of rows) row.unread = unread.get(row.id!) ?? 0;
-  }
+@db.view 'order_rows'
+@db.view.for Order
+@db.view.joins Customer, `Customer.id = Order.customerId`, 'left'
+@db.view.writable
+export interface OrderRow extends Order {
+    customerName?: Customer.name
+
+    @db.compute `quantity * price`
+    total?: number
 }
 ```
 
-The model (`TicketRow extends Ticket`, with a left join to `User` for `ownerName` and a `@db.compute` `remaining`) is on [Writable Views](/views/writable-views).
+Serve it with `AsDbController`, like a table:
+
+```ts
+import { AsDbController, TableController } from "@atscript/moost-db";
+import { OrderRow } from "./views.as";
+
+@TableController(OrderRow, "orders")
+export class OrdersController extends AsDbController<typeof OrderRow> {}
+```
+
+```bash
+curl -g "http://localhost:3000/orders/query?customerName=Ada&\$select=product,customerName,total"
+```
+
+```json
+[{ "product": "Green tea", "customerName": "Ada", "total": 9, "id": 1 }]
+```
+
+```bash
+curl -X PATCH http://localhost:3000/orders \
+  -H "Content-Type: application/json" \
+  -d '{"id": 1, "quantity": 3, "customerName": "Ada", "total": 9}'
+# {"matchedCount":1,"modifiedCount":1}
+```
 
 ## Reads and writes
 
-| Endpoint                               | Goes to   | Answers                                                                                  |
-| -------------------------------------- | --------- | ---------------------------------------------------------------------------------------- |
-| `GET /query`, `/pages`, `/one`, `/geo` | The view  | View rows — join columns, `@db.compute` and [host-computed](/views/host-computed) fields |
-| `POST`, `PUT`, `PATCH`, `DELETE`       | The table | The usual write results; OCC on the table's version column                               |
-| `GET /meta`                            | The view  | One type — see [`/meta`](#meta)                                                          |
+| Request                                | Uses      |                                                                                                                   |
+| -------------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------- |
+| `GET /query`, `/pages`, `/one`, `/geo` | the view  | Joined and computed columns can be filtered and sorted. Relations of the table work too, such as `$with=customer` |
+| `POST`, `PUT`, `PATCH`, `DELETE`       | the table | The answers are the usual ones, with the [version check](./concurrency) of the table                              |
 
-Inside the controller `this.readable` is the view and [`this.table`](./customization#accessing-the-underlying-table) is the table — write to it in custom routes and actions. The same holds for an `AsDbReadableController` bound to a writable view: its `@DbAction` handlers write through `this.table`.
-
-The view's join columns and computed columns filter and sort like any field; host fields are selectable only. Relations the view inherits from the table work as on the table: `$with=owner`, `comments=$some(…)`.
-
-## Write bodies
-
-Every item of a write body is the table's row:
-
-- **The view's own fields are dropped** — the top-level keys of its join columns, `@db.compute` and `@db.compute.host` fields — silently, in every item of a bulk body. A full view row read from the endpoint writes back as is.
-- **Any other unknown key still fails** the table's validator with a 400.
-- [`onWrite`](./customization#onwrite) receives the body after those keys are dropped.
-- [Optimistic concurrency](./crud#occ-over-http) uses the table's version column — `version` from a view row is lifted to `$cas` like on the table.
-
-With [`Prefer: return=representation`](./crud#post-insert-representation) (opted in with `returnRepresentation()`), the insert reads the stored row back **through the view**: the response carries the join columns and computed fields, and `computeHost` fills the host fields.
+- **The view's own fields are ignored in a body**, here `customerName` and `total`. So a client can send a row back as it got it. Other unknown fields are a `400`, as always.
+- With [`Prefer: return=representation`](./crud#post-insert-representation) an insert answers with the row of the view.
+- In your own code `this.readable` is the view, and `this.table` is the table. It refuses the view's own fields. When you write a whole row there, remove them first: `writableViewReadOnlyFields(OrderRow)` from `@atscript/db` is the set of their names.
+- An `AsDbReadableController` over the view has no writes, but its [actions](./actions) can use `this.table`.
 
 ## `/meta` {#meta}
 
-`/meta` serves one type — the view:
+`/meta` describes one model, the view:
 
-- **Inherited fields** are the table's fields, with the table's annotations (`db.default.increment`, `db.column.version`, `db.rel.FK`, labels, `expect.*`).
-- **The view's own fields** are [`fields[name].readOnly: true`](./crud#meta-read-only); `type` serves them as declared, with `"db.compute": true` on a computed column and `"db.compute.host": [inputs]` on a host-computed field. Forms show them read-only and never send them, and [client preflight](./client#validation) lets a write leave them out.
-- **`crud`** lists the writes; **`primaryKeys`**, **`preferredId`** and **`versionColumn`** are the table's; **`relations`** are the ones the view inherits.
+- The fields of the table are as in the `/meta` of the table, with their labels, defaults and rules.
+- The view's own fields have [`readOnly: true`](./meta#read-only-fields). Forms show them without an input.
+- `crud` lists the writes. The keys and the version are those of the table.
 
-## Row overlays
+The [HTTP client](./client-types) types reads by the view and writes by the table.
 
-A row overlay — [`transformFilter`](./customization#transformfilter) / [`transformOne`](./customization#transformone) — is written in the view's terms: it may name a join column or a computed field the table does not have. Reads apply it to the view. It does not limit which rows a `PATCH` or `PUT` reaches: see [Which hook scopes which request](./customization#row-scope).
+## Which fields a hook can name {#write-side-policies}
 
-A `DELETE` under an overlay resolves the id **through the view** inside the overlay first: a row the view does not show there is a 404, before [`guardRemove`](./customization#guardwrite) runs. The table then deletes the row with that row's primary key. Without an overlay, the delete goes to the table directly.
+| Hook                                                       | Works with                                                                                    |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| [`transformFilter`, `transformOne`](./row-access)          | the view: `{ customerName: "Ada" }` is possible                                               |
+| [`onWrite`](./write-hooks#onwrite)                         | the body, without the view's own fields                                                       |
+| [`guardWrite`, `guardRemove`, `checkWrite`](./write-hooks) | **the table**: its rows, and filters with its fields only. A filter with `customerName` fails |
+| [`computeHost`](./row-data#computehost)                    | the rows of the view                                                                          |
 
-## Write-side policies {#write-side-policies}
-
-Write-side hooks run against the **table** and must name table fields:
-
-- [`guardWrite` / `guardRemove`](./customization#guardwrite): `ctx.rows` are table rows, and `ctx.current()` returns the stored table row.
-- [`checkWrite`](./customization#checkwrite): `ctx.filters` and `ctx.count(filter)` address the table — a filter on a view-only field (a join column) fails.
-- A permission layer's write grants (filters and checks) name table fields too; one that names a view-only field fails closed.
+- A `DELETE` first looks for the row in the view, with your row filter. A row that the filter hides is a `404`, and `guardRemove` does not run.
+- A `PATCH` or `PUT` does not go through the row filter: [check the stored row](./row-access#row-scope) in `guardWrite`.
+- **Hiding `customerId` does not hide `customerName`.** Hide a joined column [by its own name](./field-access#hasfield).
+- `@db.view.filter` is not allowed on a writable view, because writes would go past it. Use `transformFilter`.
 
 ## Value help into the table
 
-A writable view's controller is also a mount of its table: a foreign key into `Ticket` from another table publishes the combined controller's route as its [`db.http.path`](/adapters/annotations#http), so a picker opens the read model.
+A foreign key to `Order` in another model offers a list to pick from, and [`/meta`](./routes#value-help) names the address of that list. This controller counts for the table too, so the address is its own.
 
-When a controller serves the table itself (`@TableController(Ticket)`), the table's own controller wins. To publish the read model instead, mark the table's own controller `canonical: false` — see [Several controllers over one model](./#several-controllers).
+If the table has a controller as well, that one is used. To use the view instead, write `{ canonical: false }` into the decorator of the table's controller: see [One model on several paths](./routes#several-controllers).
 
-## Boot errors
+## Errors at the start {#boot-errors}
 
-| Situation                                                    | Error                                                                                                                                                                                                                                                                                                                                |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A view **without** the marker under `AsDbController`         | `[moost-db] TicketsController: "ticket_rows" is a view — AsDbController writes, and a view has no table to write to. Serve it read-only with AsDbReadableController (@ReadableController / @ViewController), or mark it @db.view.writable (it must extend its @db.view.for table) to read through the view and write to that table.` |
-| A marked view whose rows are not one-to-one with its table's | `View "ticket_rows" cannot be its table's read model (@db.view.writable): …` — thrown by `db.getView()` and by the controller ([the row rule](/views/writable-views#the-row-rule))                                                                                                                                                   |
-| A view with `@db.compute.host` fields and no `computeHost`   | `[moost-db] TicketsController: "ticket_rows" declares @db.compute.host fields (unread) — implement computeHost(rows, ctx) to fill them`                                                                                                                                                                                              |
+| The start fails with                                                                     | Because                                                                                                                 |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `"order_rows" is a view — AsDbController writes, and a view has no table to write to. …` | the view has no `@db.view.writable`. Add it, or use a [read-only controller](./setup#read-only)                         |
+| `View "order_rows" cannot be its table's read model (@db.view.writable): …`              | a row of the table could appear twice or not at all in the view: see [the row rule](/views/writable-views#the-row-rule) |
+| `"order_rows" declares @db.compute.host fields (…) — implement computeHost(rows, ctx) …` | the view has a field that [your server fills](./row-data#computehost)                                                   |
 
-## Typed client
+## Next steps
 
-`Client<typeof TicketRow>` types reads by the view and writes by the table — see [Read and write models](./client#write-model).
-
-## DOs and DON'Ts
-
-- **Do** name table fields in write-side policies, not view fields.
-- **Do** remove the view's own keys when a custom route or `@DbAction` writes a view row through `this.table` — `writableViewReadOnlyFields(type)` from `@atscript/db` (or the browser-safe `@atscript/db/meta`) lists them. Only the built-in write endpoints drop them.
-- **Don't** scope rows with `@db.view.filter` (refused by the marker) — use a row overlay.
-- **Don't** expect a join column to follow its `ON` clause for visibility: a [`hasField`](./customization#hasfield) override that hides `ownerId` leaves `ownerName` visible. Hide the join column too.
-
-## See Also
-
-- [Writable Views](/views/writable-views) — the marker, its rules and the row rule
-- [Customization](./customization) — hooks, including [`computeHost`](./customization#computehost)
-- [CRUD Endpoints](./crud) — the endpoints themselves
+- [Writable Views](/views/writable-views): the rules for the model
+- [Actions on a View](./view-actions): actions for views that are not writable
+- [Check and Change Writes](./write-hooks)

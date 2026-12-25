@@ -11,6 +11,7 @@ import type {
   BucketUnit,
   FilterExpr as _FilterExpr,
   UniqueryControls as _UniqueryControls,
+  TypedWithRelation as _TypedWithRelation,
   Uniquery as _Uniquery,
   UniqueryInsights,
   WithRelation,
@@ -182,6 +183,26 @@ export interface TReadLockOptions {
 }
 
 /**
+ * One `$with` entry of a typed read: uniqu's `TypedWithRelation`, or a dotted name
+ * (`"tasks.assignee"`, alone or as `name`). Of a dotted name only the relation it starts
+ * with is checked here, the rest at run time: every path of a large model would be too
+ * many types.
+ */
+export type DbWithRelation<Nav extends Record<string, unknown>> =
+  | _TypedWithRelation<Nav>
+  | `${keyof Nav & string}.${string}`
+  | (Omit<WithRelation, "name"> & { name: `${keyof Nav & string}.${string}` });
+
+/** uniqu's controls over the fields `T`, `$with` taking {@link DbWithRelation}. */
+export type DbRowControls<T, Nav extends Record<string, unknown> = Record<string, unknown>> = {
+  // (`Omit` would keep an untyped table's index signature only)
+  [K in keyof _UniqueryControls<T, Nav> as K extends "$with" ? never : K]: _UniqueryControls<
+    T,
+    Nav
+  >[K];
+} & { $with?: DbWithRelation<Nav>[] };
+
+/**
  * The controls of a typed read (the db-client's `ReadControls` build on it): uniqu's
  * controls over the fields `T` and the relations `Nav`, and the search keywords below. A
  * typed table's controls are closed: a misspelled keyword fails to compile. An untyped
@@ -190,7 +211,7 @@ export interface TReadLockOptions {
 export type DbReadControls<
   T,
   Nav extends Record<string, unknown> = Record<string, unknown>,
-> = _UniqueryControls<T, Nav> & {
+> = DbRowControls<T, Nav> & {
   /**
    * `false` — a text search computes no relevance score: rows come in `$sort` order, or
    * primary-key order without one. A vector or geo search refuses it. Default `true`.
@@ -219,13 +240,24 @@ export type DbReadControls<
 };
 
 /**
+ * The fields `T` as a filter compares them: a list of numbers, which a `db.geoPoint`
+ * is typed as, takes `$geoWithin` too (uniqu's operators do not list it).
+ */
+export type FilterFields<T> = {
+  [K in keyof T]: number[] extends T[K]
+    ? T[K] | { $geoWithin: { center: [number, number]; radius: number } }
+    : T[K];
+};
+
+/**
  * A typed read query: uniqu's query with {@link DbReadControls}. Generic code reading a
  * table of any `T` passes a query built at run time as `DbReadQuery<any, any>`.
  */
 export interface DbReadQuery<
   T,
   Nav extends Record<string, unknown> = Record<string, unknown>,
-> extends _Uniquery<T, Nav> {
+> extends Omit<_Uniquery<T, Nav>, "filter" | "controls"> {
+  filter?: _FilterExpr<FilterFields<T>, Nav>;
   controls?: DbReadControls<T, Nav>;
 }
 
@@ -1173,6 +1205,8 @@ export interface TExistingColumn {
   pk: boolean;
   /** Serialized default value (e.g., "'active'", "NULL"). */
   dflt_value?: string;
+  /** The live collation of a text column, as the adapter's `columnCollation()` names it. */
+  collation?: string;
   /**
    * `true` for a generated (computed) column — what a `@db.column.derived`
    * field is stored as on relational adapters. Adapters that introspect it
@@ -1215,6 +1249,8 @@ export interface TColumnDiff {
   typeChanged: Array<{ field: TDbFieldMeta; existingType: string }>;
   nullableChanged: Array<{ field: TDbFieldMeta; wasNullable: boolean }>;
   defaultChanged: Array<{ field: TDbFieldMeta; oldDefault?: string; newDefault?: string }>;
+  /** `@db.column.collate` fields whose column compares otherwise. Absent when there is none. */
+  collationChanged?: Array<{ field: TDbFieldMeta; from: string; to: string }>;
   conflicts: Array<{ field: TDbFieldMeta; oldName: string; conflictsWith: string }>;
   /**
    * Derived columns whose live column no longer matches the model and must
@@ -1365,7 +1401,7 @@ export interface TTableOptionDiff {
   }>;
 }
 
-/** What schema sync is about to change on a table that exists (`BaseDbAdapter.syncRefusals`). */
+/** What schema sync is about to change on a table, nothing on a new one (`BaseDbAdapter.syncRefusals`). */
 export interface TSyncChanges {
   /** The column changes; absent when the adapter's columns are not compared. */
   diff?: TColumnDiff;
@@ -1647,11 +1683,31 @@ type TDbWritePayload<D, Closed> = TDbOpenData<D> extends true ? object : Closed;
  */
 export type TDbArrayOps<E> = TArrayPatch<E[]>;
 
-/** A column value in a patch: the value, a numeric operator on number columns, array operators on arrays. */
+/**
+ * A part of a nested object in a patch, for `@db.patch.strategy 'merge'`. The types do not carry
+ * the strategy: elsewhere the validator refuses an object without its required fields.
+ */
+type TDbPatchPart<V> = V extends string | number | boolean | bigint | Date | readonly unknown[]
+  ? never
+  : { [K in keyof V]?: TDbPatchValue<V[K]> };
+
+/**
+ * A column value in a patch: the value, a numeric operator on number columns, array operators on
+ * arrays, a part of a nested object.
+ */
 type TDbPatchValue<V> =
   | TDbWriteValue<V>
+  | TDbPatchPart<NonNullable<V>>
   | (NonNullable<V> extends number ? TDbFieldOp : never)
   | (NonNullable<V> extends ReadonlyArray<infer E> ? TDbArrayOps<E> : never);
+
+/**
+ * An id as an object: the fields of the primary key or of a unique index,
+ * `{ email }` / `{ tenantId, slug }`. The types do not carry which fields are
+ * unique, so any of the row's own (`Own`) compiles; a read by fields that
+ * identify nothing answers no row.
+ */
+export type DbRowKey<Own> = object & { [K in keyof Own]?: NonNullable<Own[K]> };
 
 /** `D`'s key `K` is a navigation property of the static map `Nav` ({@link NavPropsOf}). */
 type TDbNavKey<K, Nav> = string extends keyof Nav ? false : K extends keyof Nav ? true : false;
@@ -1664,9 +1720,26 @@ type TDbNestedRow<T> = T extends TAtscriptAnnotatedType
   ? DbInsert<TAtscriptDataType<T>, NavPropsOf<T>>
   : never;
 
-/** The patch operators of a list relation (`(typeof Target)[]`). */
-type TDbNavOps<Target> =
-  Target extends ReadonlyArray<infer E> ? TDbArrayOps<TDbNestedRow<E>> : never;
+/**
+ * What a navigation property takes in a patch: a list relation rows or the patch
+ * operators, a single one the patch of its table (the version is checked at the root only).
+ */
+type TDbNavPatch<Target> =
+  Target extends ReadonlyArray<infer E>
+    ? TDbNestedRow<E>[] | TDbArrayOps<TDbNestedRow<E>>
+    : Target extends TAtscriptAnnotatedType
+      ? TDbWritePayload<
+          TAtscriptDataType<Target>,
+          TDbPatchFields<TAtscriptDataType<Target>, NavPropsOf<Target>>
+        >
+      : never;
+
+/** The fields of a {@link DbPatch}. */
+type TDbPatchFields<D, Nav> = {
+  [K in keyof D]?: TDbNavKey<K, Nav> extends true
+    ? TDbNavPatch<NonNullable<Nav[K & keyof Nav]>> | Extract<TDbWriteValue<D[K]>, null | undefined>
+    : TDbPatchValue<D[K]>;
+};
 
 /** A field of a full row: the column value; a navigation property takes its table's insert payload. */
 type TDbRowValue<D, K extends keyof D, Nav> =
@@ -1710,16 +1783,18 @@ export type DbInsert<D, Nav = Record<string, never>> = TDbWritePayload<
  * fits; on an untyped table any object does.
  *
  * `Nav` — as in {@link DbInsert}: the rows of a relation's operators
- * (`$insert`, `$upsert`, …) take the insert payload of their own table.
+ * (`$insert`, `$upsert`, …) take the insert payload of their own table, a single
+ * relation the patch of its table.
  */
 export type DbPatch<D, Nav = Record<string, never>> = TDbWritePayload<
   D,
-  {
-    [K in keyof D]?: TDbNavKey<K, Nav> extends true
-      ? TDbRowValue<D, K, Nav> | TDbNavOps<NonNullable<Nav[K & keyof Nav]>>
-      : TDbPatchValue<D[K]>;
-  } & { $cas?: TDbCas }
+  TDbPatchFields<D, Nav> & { $cas?: TDbCas }
 >;
+
+/** The keys a full row may leave out: the version column, and the navigation properties. */
+type TDbLooseKey<D, Nav, Version> =
+  | Version
+  | (string extends keyof Nav ? never : Extract<keyof D, keyof Nav>);
 
 /**
  * Write payload for full-row replace paths: required keys stay required,
@@ -1727,15 +1802,26 @@ export type DbPatch<D, Nav = Record<string, never>> = TDbWritePayload<
  * the version. On an untyped table any object fits.
  *
  * `Nav` — as in {@link DbInsert}: a related row is replaced or created, so it
- * takes the insert payload of its own table. `Version` — the version column's
+ * takes the insert payload of its own table, and a relation left out stays as
+ * it is. `Version` — the version column's
  * key ({@link VersionKeyOf}), which may be left out: the last write wins.
  */
 export type DbRow<D, Nav = Record<string, never>, Version = never> = TDbWritePayload<
   D,
-  ([Version] extends [never]
+  ([TDbLooseKey<D, Nav, Version>] extends [never]
     ? { [K in keyof D]: TDbRowValue<D, K, Nav> }
-    : { [K in keyof D as K extends Version ? never : K]: TDbRowValue<D, K, Nav> } & {
-        [K in keyof D as K extends Version ? K : never]?: TDbRowValue<D, K, Nav>;
+    : {
+        [K in keyof D as K extends TDbLooseKey<D, Nav, Version> ? never : K]: TDbRowValue<
+          D,
+          K,
+          Nav
+        >;
+      } & {
+        [K in keyof D as K extends TDbLooseKey<D, Nav, Version> ? K : never]?: TDbRowValue<
+          D,
+          K,
+          Nav
+        >;
       }) & { $cas?: TDbCas }
 >;
 

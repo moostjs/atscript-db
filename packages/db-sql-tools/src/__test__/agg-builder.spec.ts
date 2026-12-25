@@ -277,9 +277,9 @@ describe("buildAggregateCount", () => {
     expect(result.sql).toContain("GROUP BY [status], [currency]");
   });
 
-  it("returns simple count when $groupBy is empty", () => {
+  it("counts the one group when $groupBy is empty, whatever the rows", () => {
     const result = buildAggregateCount(mockDialect, "orders", emptyWhere, {});
-    expect(result.sql).toBe("SELECT COUNT(*) AS [count] FROM [orders] WHERE 1=1");
+    expect(result.sql).toBe("SELECT 1 AS [count]");
     expect(result.params).toEqual([]);
   });
 

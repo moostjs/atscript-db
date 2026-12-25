@@ -32,6 +32,7 @@ import {
   sqlTimeZoneLiteral,
   refActionToSql,
   defaultValueForType,
+  emptyValueLiteral,
   defaultValueToSqlLiteral,
   derivedColumnExpr,
   parseRegexString,
@@ -48,7 +49,7 @@ import { BUCKET_MAX_INSTANT, BUCKET_MIN_INSTANT } from "@uniqu/core";
 import { mysqlName, mysqlOnUpdateExpr } from "./annotation-values";
 
 // Re-export shared utilities for consumers that import from this package
-export { refActionToSql, defaultValueForType };
+export { refActionToSql, defaultValueForType, emptyValueLiteral };
 
 /** A plain number: what {@link MysqlExactNumber} may put into SQL text. */
 const EXACT_NUMBER_RE = /^-?\d+(?:\.\d+)?$/;
@@ -213,7 +214,7 @@ export function mysqlDefaultLiteral(sqlType: string, designType: string, value: 
 export function mysqlTypeDefault(sqlType: string, field: TDbFieldMeta): string {
   const type = sqlType.toUpperCase();
   if (type.startsWith("JSON")) {
-    return "('{}')";
+    return `(${emptyValueLiteral({ ...field, storage: "json" })})`;
   }
   if (GEOMETRY_RE.test(type)) {
     return "(ST_SRID(POINT(0, 0), 4326))";

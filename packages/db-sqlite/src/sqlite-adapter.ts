@@ -113,12 +113,14 @@ import {
   buildSelect,
   buildUpdate,
   autoIncrementKey,
-  defaultValueForType,
+  emptyValueLiteral,
+  isFillValue,
   defaultValueToSqlLiteral,
   esc,
   haversineDistanceExpr,
   isIntegerKeyType,
   similarityToVecMetric,
+  declaredCollations,
   sqliteCollateClause,
   sqliteDerivedClause,
   sqliteDialect,
@@ -260,6 +262,11 @@ function isNumberArrayField(field: TDbFieldMeta): boolean {
 function decodeFloat32Blob(value: unknown): unknown {
   if (!(value instanceof Uint8Array) || value.byteLength % 4 !== 0) return value;
   return Array.from(new Float32Array(new Uint8Array(value).buffer));
+}
+
+/** A number to a `TEXT` column: bound as a REAL, SQLite would keep it as `"5.0"`. */
+function numberToText(value: unknown): unknown {
+  return typeof value === "number" ? String(value) : value;
 }
 
 /**
@@ -535,6 +542,9 @@ export class SqliteAdapter extends BaseDbAdapter {
    * aggregation view's `sum` / `avg` of one reads to 15 significant digits
    * ({@link roundComputedDecimal}).
    *
+   * A union of scalars (`string | number`) is a `TEXT` column: a number is
+   * written and compared as its plain text ({@link numberToText}).
+   *
    * A `long` column is an INTEGER: its canonical text is
    * written and compared as a bigint ({@link longParam}) — exact, and by
    * value against a column without the INTEGER affinity too (a view's
@@ -554,6 +564,9 @@ export class SqliteAdapter extends BaseDbAdapter {
     if (field.storage !== "json" && !field.encrypted) {
       if (field.designType === "long") {
         return longParam;
+      }
+      if (field.designType === "union") {
+        return numberToText;
       }
       if (this._hasLong && (field.designType === "number" || field.designType === "integer")) {
         return { fromStorage: numericToNumber };
@@ -1318,12 +1331,19 @@ export class SqliteAdapter extends BaseDbAdapter {
           if (field.defaultValue?.kind === "value") {
             ddl += ` DEFAULT ${defaultValueToSqlLiteral(field.designType, field.defaultValue.value)}`;
           } else if (!field.optional && !field.isPrimaryKey) {
-            ddl += ` DEFAULT ${defaultValueForType(field.designType)}`;
+            ddl += ` DEFAULT ${emptyValueLiteral(field)}`;
           }
           ddl += sqliteCollateClause(field);
         }
         this._log(ddl);
         this.driver.exec(ddl);
+        const generated = generatedValueSql(field);
+        if (generated) {
+          // The rows that exist get what an insert would have given them
+          const fill = `UPDATE "${esc(tableName)}" SET "${esc(field.physicalName)}" = ${generated}`;
+          this._log(fill);
+          this.driver.exec(fill);
+        }
         added.push(field.physicalName);
       }
 
@@ -1361,7 +1381,8 @@ export class SqliteAdapter extends BaseDbAdapter {
           // 2. Get columns that exist in both old and new
           // Generated (derived) columns are computed, never inserted — the
           // new table recomputes them from the copied JSON source.
-          const oldCols = (await this.getExistingColumns()).map((c) => c.name);
+          const existing = await this.getExistingColumns();
+          const oldCols = existing.map((c) => c.name);
           const newCols = this._table.storedDescriptors.map((f) => f.physicalName);
           const oldColSet = new Set(oldCols);
           const commonCols = newCols.filter((c) => oldColSet.has(c));
@@ -1379,7 +1400,7 @@ export class SqliteAdapter extends BaseDbAdapter {
                   const fallback =
                     field.defaultValue?.kind === "value"
                       ? defaultValueToSqlLiteral(field.designType, field.defaultValue.value)
-                      : defaultValueForType(field.designType);
+                      : emptyValueLiteral(field);
                   return `COALESCE("${esc(c)}", ${fallback}) AS "${esc(c)}"`;
                 }
                 return `"${esc(c)}"`;
@@ -1388,13 +1409,37 @@ export class SqliteAdapter extends BaseDbAdapter {
             const copySql = `INSERT INTO "${esc(tempName)}" (${colNames}) SELECT ${selectExprs} FROM "${esc(tableName)}"`;
             this._log(copySql);
             this.driver.exec(copySql);
+
+            this._checkNumbers(
+              tempName,
+              existing.filter((c) => c.type === "TEXT").map((c) => fieldsByName.get(c.name)),
+            );
           }
 
           this._keepSequence(tableName, tempName);
+          this._checkUniqueIndexes(tableName, tempName);
 
-          // 4. Drop old, rename new into place
+          // 4. Drop old, rename new into place. The indexes and triggers somebody added by hand
+          // go with the old table: the model's are made again by syncIndexes(), nobody makes these.
+          const own = this.driver
+            .all<{ type: string; name: string; sql: string }>(
+              "SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? AND type IN ('index', 'trigger') AND sql IS NOT NULL",
+              [tableName],
+            )
+            // (the triggers of a full-text index begin with the table's name, an old one after a rename)
+            .filter((o) => !o.name.startsWith("atscript__") && !/__(fts|vec)__/.test(o.name));
           this.driver.exec(`DROP TABLE IF EXISTS "${esc(tableName)}"`);
           this.driver.exec(`ALTER TABLE "${esc(tempName)}" RENAME TO "${esc(tableName)}"`);
+          for (const { type, name, sql } of own) {
+            try {
+              this.driver.exec(sql);
+            } catch (error) {
+              throw new Error(
+                `The ${type} "${name}" of "${tableName}" is not in the model and does not fit the new table: ${(error as Error).message}. Drop it, then sync again.`,
+                { cause: error },
+              );
+            }
+          }
           this._incrementSeeded = false;
           this._seedIncrementStart();
         });
@@ -1405,22 +1450,71 @@ export class SqliteAdapter extends BaseDbAdapter {
     });
   }
 
+  /** Fails when a number column of `fields` holds a text: SQLite keeps one that is no number. */
+  private _checkNumbers(table: string, fields: Array<TDbFieldMeta | undefined>): void {
+    for (const field of fields) {
+      if (!field || field.designType === "boolean") continue;
+      if (!["REAL", "INTEGER"].includes(this.typeMapper(field))) continue;
+      const name = field.physicalName;
+      const bad = this.driver.get<{ v: unknown }>(
+        `SELECT "${esc(name)}" AS v FROM "${esc(table)}" WHERE typeof("${esc(name)}") = 'text' LIMIT 1`,
+      );
+      if (bad) {
+        throw new Error(
+          `column "${name}" of "${this.resolveTableName()}" becomes a number, but holds ${JSON.stringify(bad.v)}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Fails a rebuild whose rows (another type or collation) a unique index of the table no longer
+   * takes: found after it, the table would be left without that index.
+   */
+  private _checkUniqueIndexes(tableName: string, tempName: string): void {
+    const live = this.driver.all<{ name: string; unique: number; origin: string }>(
+      `PRAGMA index_list("${esc(tableName)}")`,
+    );
+    const columnsOf = (name: string) =>
+      this.driver
+        .all<{ name: string }>(`PRAGMA index_info("${esc(name)}")`)
+        .map((c) => `"${esc(c.name)}"`)
+        .join(", ");
+    const kept = new Set(
+      live.filter((i) => i.unique === 1 && i.origin === "c").map((i) => columnsOf(i.name)),
+    );
+    for (const index of this._table.indexes.values()) {
+      const columns = index.fields.map((f) => `"${esc(f.name)}"`).join(", ");
+      if (index.type !== "unique" || !kept.has(columns)) continue;
+      const probe = `"${esc(tempName)}__unique"`;
+      try {
+        this.driver.exec(`CREATE UNIQUE INDEX ${probe} ON "${esc(tempName)}" (${columns})`);
+        this.driver.exec(`DROP INDEX ${probe}`);
+      } catch (error) {
+        throw new Error((error as Error).message.replaceAll(tempName, tableName), { cause: error });
+      }
+    }
+  }
+
+  /**
+   * With foreign keys off: `DROP TABLE` would apply the delete rule of the
+   * tables that refer to this one to their rows.
+   */
   async dropTable(): Promise<void> {
-    return this._stmt(() => {
-      const tableName = this.resolveTableName();
-      this._dropAllFtsTables(tableName);
-      this._dropAllVecTables(tableName);
-      const ddl = `DROP TABLE IF EXISTS "${esc(tableName)}"`;
-      this._log(ddl);
-      this.driver.exec(ddl);
-    });
+    return this.dropTablesByName([this.resolveTableName()]);
   }
 
   async copyFromJsonColumn(source: string, targets: readonly TJsonCopyTarget[]): Promise<void> {
-    return this._stmt(() => {
-      const sql = buildJsonColumnCopy(sqliteDialect, this.resolveTableName(), source, targets);
+    // One transaction: a value that does not fit leaves the targets empty, for the next sync
+    return this.withTransaction(async () => {
+      const tableName = this.resolveTableName();
+      const sql = buildJsonColumnCopy(sqliteDialect, tableName, source, targets);
       this._log(sql);
       this.driver.exec(sql);
+      this._checkNumbers(
+        tableName,
+        targets.map((t) => t.field),
+      );
     });
   }
 
@@ -1514,8 +1608,8 @@ export class SqliteAdapter extends BaseDbAdapter {
    * Drops a group of mutually referencing tables with FK enforcement off for
    * the duration (`PRAGMA foreign_keys` is a no-op inside a transaction, so
    * the exclusive connection hold — not a `BEGIN` — keeps another context's
-   * transaction from overlapping it). Safe because schema sync only passes
-   * groups whose referrers are all inside the group.
+   * transaction from overlapping it). Schema sync passes groups whose referrers
+   * are all inside the group, and a table it creates again ({@link dropTable}).
    */
   override async dropTablesByName(tableNames: string[]): Promise<void> {
     return this._withExclusiveConnection(async () => {
@@ -1533,6 +1627,17 @@ export class SqliteAdapter extends BaseDbAdapter {
   async hasRows(tableName?: string): Promise<boolean> {
     return this._stmt(() => {
       const sql = `SELECT 1 AS one FROM "${esc(tableName ?? this.resolveTableName())}" LIMIT 1`;
+      this._log(sql);
+      return this.driver.get<{ one: number }>(sql) != null;
+    });
+  }
+
+  async holdsPlainText(column: string, tableName: string): Promise<boolean> {
+    return this._stmt(() => {
+      const c = `"${esc(column)}"`;
+      const sql =
+        `SELECT 1 AS one FROM "${esc(tableName)}" WHERE ${c} IS NOT NULL AND ` +
+        `CASE WHEN json_valid(${c}) THEN json_type(${c}) NOT IN ('array', 'object') ELSE 1 END LIMIT 1`;
       this._log(sql);
       return this.driver.get<{ one: number }>(sql) != null;
     });
@@ -1627,6 +1732,10 @@ export class SqliteAdapter extends BaseDbAdapter {
     return sqliteTypeFromDesignType(field.designType);
   }
 
+  override columnCollation(field: TDbFieldMeta): string {
+    return sqliteCollateClause(field).split(" ").at(-1) || "BINARY";
+  }
+
   /**
    * `PRAGMA table_xinfo` (not `table_info`): it lists
    * generated columns too (`hidden` 2 = VIRTUAL, 3 = STORED — `table_info`
@@ -1643,15 +1752,36 @@ export class SqliteAdapter extends BaseDbAdapter {
         dflt_value: string | null;
         hidden: number;
       }>(`PRAGMA table_xinfo("${esc(tableName)}")`);
+      // (a field that this sync renames is still there under its old name)
+      const fields = new Map(
+        this._table?.fieldDescriptors.flatMap((f) =>
+          [f.physicalName, f.renamedFrom].filter((n) => n !== undefined).map((n) => [n, f]),
+        ),
+      );
+      const collations = [...fields.values()].some((f) => f.collate)
+        ? declaredCollations(
+            this.driver.get<{ sql: string | null }>(
+              "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+              [tableName],
+            )?.sql ?? "",
+          )
+        : undefined;
       return rows
         .filter((r) => r.hidden !== 1)
         .map((r) => {
+          // The default `syncColumns` had to give an added NOT NULL column stays in the DDL. The
+          // model has none, and dropping it would rebuild the table.
+          const field = fields.get(r.name);
+          const dflt = normalizeSqliteDefault(r.dflt_value);
+          const invented =
+            r.notnull === 1 && dflt !== undefined && field && isFillValue(field, dflt);
           const column: TExistingColumn = {
             name: r.name,
             type: r.type,
             notnull: r.notnull === 1,
             pk: r.pk > 0,
-            dflt_value: normalizeSqliteDefault(r.dflt_value),
+            dflt_value: invented ? undefined : dflt,
+            collation: collations && (collations.get(r.name) ?? "BINARY"),
           };
           if (r.hidden === 2 || r.hidden === 3) {
             column.generated = true;
@@ -2347,12 +2477,6 @@ export class SqliteAdapter extends BaseDbAdapter {
 
   // ── Vector search ─────────────────────────────────────────────────────────
 
-  // vec0 only filters natively on partition keys; residual filters and the
-  // threshold are applied after the KNN window, so over-fetch candidates to
-  // refill page slots that post-filtering drops. Approximate count carries
-  // the same caveat (mirrors pgvector).
-  private static readonly _RESIDUAL_OVERFETCH = 4;
-
   override async vectorSearch(
     vector: number[],
     query: DbQuery,
@@ -2378,7 +2502,10 @@ export class SqliteAdapter extends BaseDbAdapter {
         "Vector search requires the sqlite-vec extension. Construct BetterSqlite3Driver with { vector: true }.",
       );
     }
-    const count = buildVectorSearchCount(sqliteDialect, base.source, base);
+    // The page's source holds its own rows only: the count reads as far as any page can (`v.k`)
+    const { sql, params } = base.source;
+    const all = { sql, params: params.with(1, VEC0_MAX_K) };
+    const count = buildVectorSearchCount(sqliteDialect, all, base);
     return this._stmt(() => {
       const data = this._runVectorSearch(base);
       this._log(count.sql, count.params);
@@ -2538,8 +2665,9 @@ export class SqliteAdapter extends BaseDbAdapter {
         },
       ]);
     }
-    const overfetch = hasResidual || hasThreshold ? SqliteAdapter._RESIDUAL_OVERFETCH : 1;
-    const k = Math.min((limit + skip) * overfetch, VEC0_MAX_K);
+    // vec0 filters by its partition keys only. What the rest of the filter drops comes off the
+    // nearest `k` rows, so a page could end short of rows the count promises: read them all.
+    const k = hasResidual ? VEC0_MAX_K : limit + skip;
 
     const tableName = this.resolveTableName();
     const vecTable = this._vecTableName(vec.indexName);
@@ -2848,6 +2976,16 @@ function andWhere(left: TSqlFragment, right: TSqlFragment): TSqlFragment {
     return left;
   }
   return { sql: `${left.sql} AND (${right.sql})`, params: [...left.params, ...right.params] };
+}
+
+/** SQL for the value a `@db.default.now` / `.uuid` field gets on insert (made by the table layer here). */
+function generatedValueSql(field: TDbFieldMeta): string | undefined {
+  const fn = field.defaultValue?.kind === "fn" ? field.defaultValue.fn : undefined;
+  if (fn === "now") return String(Date.now());
+  if (fn !== "uuid") return undefined;
+  const hex = (bytes: number) => `lower(hex(randomblob(${bytes})))`;
+  const variant = "substr('89ab', abs(random()) % 4 + 1, 1)";
+  return `${hex(4)} || '-' || ${hex(2)} || '-4' || substr(${hex(2)}, 2) || '-' || ${variant} || substr(${hex(2)}, 2) || '-' || ${hex(6)}`;
 }
 
 /** Normalizes SQLite PRAGMA dflt_value to match serialized format.

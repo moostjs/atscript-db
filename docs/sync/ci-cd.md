@@ -1,215 +1,91 @@
 ---
-outline: deep
+description: "Sync a database that is in use: check the plan in CI, sync before the start, let an old and a new version run side by side, and go on after a failed run."
 ---
 
-# CI/CD Integration
+# Deploy
 
-<!--@include: ../_experimental-warning.md-->
-
-Schema sync integrates into deployment pipelines at multiple levels — from automatic dev sync to controlled production rollouts.
-
-## Deployment Strategies
-
-### Development — Auto-Sync on Startup
-
-In development, sync on every application start. The [hash-based change detection](./#how-it-works) makes this effectively free when nothing has changed:
-
-```typescript
-if (process.env.NODE_ENV === "development") {
-  const { syncSchema } = await import("@atscript/db/sync");
-  await syncSchema(db, allTypes);
-}
-```
-
-Or via CLI before starting the dev server:
+In a deployment, sync the database first and start the new version of your app after it. Then no request meets a table that does not fit.
 
 ```bash
-npx asc db sync --yes && node server.js
+npx asc db sync --yes --safe && ./start-new-version.sh
 ```
 
-### Staging — Dry-Run + Review
+If the sync fails, it ends with exit code 1, and the old version keeps running.
 
-In staging, use `--dry-run` to preview changes, then apply with approval:
+- `--yes`: nobody is there to answer a question.
+- `--safe`: no column and no table is deleted by accident. [Safe Mode](./safe-mode) has the details.
+- The sync runs as the owner of the tables. The app itself then needs [no right to create tables](./at-startup#rights).
 
-```bash
-# CI step 1: preview
-npx asc db sync --dry-run
+## Look at the plan first {#check-in-ci}
 
-# CI step 2: apply (after review)
-npx asc db sync --yes
-```
-
-### Production — Safe Mode or Manual
-
-For production, use `--safe` to ensure only additive changes are applied automatically. Destructive changes require manual intervention:
-
-```bash
-npx asc db sync --yes --safe
-```
-
-::: warning
-Atscript does not generate rollback DDL. Destructive operations (column drops, type changes, table drops) cannot be undone automatically. Plan these carefully and consider backup strategies.
-:::
-
-## Dry-Run in CI Pipeline
-
-Run `asc db sync --check` as a CI step to fail the job when the database does not match the models:
+Let the pull request show what it will do to the database. `--check` ends with `1` if there are changes, and with `2` if some of them delete data:
 
 ```yaml
-# GitHub Actions example
-- name: Schema sync check
-  run: npx asc db sync --check --format markdown --out schema-plan.md
-  env:
-    DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
-```
-
-It exits with `0` when the schema is up to date, `1` when changes are needed and `2` when some of them are destructive, so a pipeline can ask for a manual approval only for `2`. The plan in `schema-plan.md` can go into a comment on the pull request. See [`--check`](./cli#check) and [`--format`](./cli#format). `--dry-run` shows the same plan but exits with `0` when changes are needed.
-
-For a rule of your own, use the [programmatic API](./programmatic):
-
-```typescript
-import { SchemaSync } from "@atscript/db/sync";
-
-const sync = new SchemaSync(db);
-const plan = await sync.plan(types);
-
-if (plan.status === "changes-needed") {
-  const hasDestructive = plan.entries.some((e) => e.destructive);
-  if (hasDestructive) {
-    console.error("Destructive schema changes detected — manual review required");
-    process.exit(1);
-  }
-}
-```
-
-## Distributed Locking Across Pods
-
-When multiple pods start simultaneously (Kubernetes rolling deploys, serverless cold starts), the [distributed lock](./#distributed-locking) ensures only one process runs sync. The typical flow:
-
-1. First pod acquires the lock, a heartbeat keeps it alive
-2. Other pods wait, polling every 500ms
-3. First pod completes sync, stores the new hash, releases the lock
-4. Waiting pods see the updated hash → `synced-by-peer`, skip sync (a pod started with `--force` runs after the first one instead)
-
-See [Distributed Locking](./#distributed-locking) for the full flow.
-
-### Tuning lock parameters
-
-For large deployments or slow databases, adjust via the [programmatic API](./programmatic):
-
-```typescript
-await syncSchema(db, types, {
-  lockTtlMs: 60_000, // 60s TTL (default 30s) — heartbeat extends every 20s
-  waitTimeoutMs: 180_000, // 3 min wait (default 60s)
-  pollIntervalMs: 2000, // 2s poll (default 500ms)
-});
-```
-
-## Serverless Considerations
-
-Serverless functions (AWS Lambda, Vercel, Cloudflare Workers) present unique challenges:
-
-- **Cold starts** — multiple instances may start simultaneously. The distributed lock handles this.
-- **Short execution time** — sync must complete within the function timeout. The hash check (a single lightweight DB read when schema is unchanged) helps.
-- **Connection limits** — each function instance opens a connection for sync. Consider connection pooling (e.g., RDS Proxy, PgBouncer).
-
-For serverless, the hash check is critical — it ensures that the vast majority of cold starts skip the expensive introspection and DDL phases, requiring only a lightweight hash comparison against the control table.
-
-## Example CI Pipeline
-
-### GitHub Actions
-
-```yaml
-name: Deploy
-on:
-  push:
-    branches: [main]
+name: Database plan
+on: pull_request
 
 jobs:
-  deploy:
+  plan:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-
-      - run: pnpm install
-
-      # Preview schema changes
-      - name: Schema sync dry-run
-        run: npx asc db sync --dry-run
+      - run: npm ci
+      - name: Compare the models with the database
+        run: npx asc db sync --check --format markdown --out plan.md
+        continue-on-error: true
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-
-      # Apply only additive changes
-      - name: Apply schema sync
-        run: npx asc db sync --yes --safe
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-
-      # Deploy application
-      - name: Deploy
-        run: ./deploy.sh
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+      - run: cat plan.md >> "$GITHUB_STEP_SUMMARY"
 ```
 
-### Generic CI
+`atscript.config.js` takes the address [from the environment](./configuration). Use a database with the same tables as production, not production itself: a preview needs [the right to create tables](./cli#preview). If the check should stop the job, remove `continue-on-error`.
 
-```bash
-#!/bin/bash
-set -e
+For a rule of your own, ask for the [plan in code](./programmatic#plan).
 
-# Step 1: Preview
-echo "=== Schema sync preview ==="
-npx asc db sync --dry-run
+## Two versions at once {#two-versions}
 
-# Step 2: Apply in safe mode
-echo "=== Applying safe changes ==="
-npx asc db sync --yes --safe
+While you replace the instances one by one, the old version works on the new tables. It must be able to read and write them. So **first add, and remove later**:
 
-# Step 3: Deploy
-echo "=== Deploying ==="
-# ... your deployment commands
-```
+| Change in the new version          | The old version meanwhile                                                                                                                                            | Do it like this                                                                  |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| new optional field                 | works                                                                                                                                                                |                                                                                  |
+| new field with `@db.default`       | works, the database fills the default. On SQLite `@db.default.now` and `.uuid` give `0` and `""`. MongoDB fills nothing                                              | on these two make it optional, or fill the rows afterwards                       |
+| **new required field without one** | **on MySQL it cannot insert**: `Field 'country' doesn't have a default value`. On SQLite and PostgreSQL its new rows get the [empty value](./change-fields#required) | optional first, required in the next deployment                                  |
+| removed field                      | finds the field empty, cannot write it or filter by it                                                                                                               | remove it [in three steps](./change-fields#remove), with `--safe`                |
+| renamed field or table             | the same. After a renamed table, every call fails                                                                                                                    | rename [only in the code](./rename#only-in-code), or accept a short interruption |
+| another type                       | may write values that do not fit                                                                                                                                     | a new field, [copy the values](./data-steps), remove the old one later           |
+| new unique index                   | gets `CONFLICT` for values that are there already                                                                                                                    | handle the error before you add the index                                        |
 
-## Rollback Considerations
+::: danger Only the new version may sync
+If your app [syncs at start](./at-startup), an instance of the old version that restarts during the deployment deletes the columns that only the new version has. Sync in the deployment instead, or at least with `safe: true`.
 
-Atscript schema sync is **forward-only** — there is no built-in down-migration or rollback mechanism.
-
-**Additive changes** (new tables, new columns, new indexes) are generally safe — the old application version simply ignores the new columns.
-
-**Destructive changes** require planning:
-
-| Change              | Rollback Approach                                                                 |
-| ------------------- | --------------------------------------------------------------------------------- |
-| Add column          | Safe — old code ignores it; a sync of the old version without `--safe` drops it   |
-| Drop column         | Restore from backup or re-add manually                                            |
-| Rename column/table | Apply reverse rename annotation (not after a [failed sync](#after-a-failed-sync)) |
-| Type change         | Depends on data compatibility                                                     |
-| Drop table          | Restore from backup                                                               |
-
-### After a sync that failed half-way {#after-a-failed-sync}
-
-A run that ends as `failed`, or whose process dies, may have changed part of the database. No model counts as synced then, so the next sync runs whichever version you start:
-
-- **The same version again** — it goes on where the run stopped.
-- **The previous version** — a column or table that the failed run renamed gets its old name back, with its values. This is the one case that needs no reverse rename annotation. As after any rollback, a run without `--safe` drops the columns that only the newer version has. The expression of a [derived column](./what-gets-synced#derived-columns) that the failed run changed is not changed back, and on SQLite neither is a foreign key it dropped: get the new version through in that case.
-- **Another version** — a field with `@db.column.renamed` for the old name takes the values along, also when the failed run had moved them to a name this version does not have.
-
-Once a sync succeeds, its renames are final.
-
-::: danger
-Always back up your database before applying destructive schema changes in production. `--safe` mode prevents accidental destructive changes from reaching production.
+After a rename even a safe sync of the old version does harm: it adds the old column or table again, empty. The next sync of the new version then finds [both names](./rename#conflicts) and stops.
 :::
 
-### Rename annotation lifecycle
+## After a failed run {#after-a-failed-sync}
 
-See [Rename Tracking](./what-gets-synced#rename-tracking) for the full lifecycle of `@db.table.renamed`, `@db.column.renamed`, and `@db.view.renamed` annotations — including when to add and remove them.
+A run that ends with `failed`, or whose process was stopped, has changed a part of the database. Which part is in [Refused and Failed Runs](./errors#failed). Correct the cause, for example two rows with the same value under a new unique index, and sync again:
 
-## Next Steps
+- **The same version** goes on where the run stopped.
+- **The version before it** gives renamed columns and tables their old names back, with all values. This works only after a failed run. Without `--safe` it also removes the columns that only the new version has. Two things it does not change back: the source of a derived column, and on SQLite a foreign key that was removed.
+- **A third version** finds the values of a renamed field too, if it has `@db.column.renamed` with the old name.
 
-- [CLI](./cli) — command-line usage and flags
-- [Programmatic API](./programmatic) — using sync from code
-- [What Gets Synced](./what-gets-synced) — detailed change categories
+## Go back to the version before {#rollback}
+
+After a successful sync there is no command that undoes it. You start the old version again and correct the tables with a model. Do this **before** the old version syncs, because its sync deletes everything that only the new one had, also a renamed column with its values:
+
+| What the sync did          | Going back                                                                                         |
+| -------------------------- | -------------------------------------------------------------------------------------------------- |
+| added a field or a table   | the old version ignores it. If that version syncs without `--safe`, the column or table is deleted |
+| renamed something          | rename it back: [`@db.column.renamed`](./rename) with the new name, above the old field            |
+| changed a type             | change it back. What was [rounded or cut off](./change-types) does not come back                   |
+| removed a field or a table | **only from a backup**                                                                             |
+
+## Next steps
+
+- [Refused and Failed Runs](./errors)
+- [Add, Change and Remove Fields](./change-fields)
+- [Change Data Once](./data-steps)

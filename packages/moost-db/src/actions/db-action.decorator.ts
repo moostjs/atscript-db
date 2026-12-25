@@ -11,7 +11,8 @@ import { markHandlerStartPipe } from "./handler-start";
 import { WARN_PREFIX, mergeActionMeta } from "./keys";
 import { scanParamLevel } from "./param-level";
 import { actionPrepareInterceptor } from "./prepare-request";
-import type { DbActionOpts, FlatKey, TDbActionDisabledVerdict, TOnDisabledRows } from "./types";
+import type { DbActionOpts, FlatKey, TOnDisabledRows } from "./types";
+import { disabledRuleOf } from "./verdict";
 
 /**
  * Mark a controller method as a database action surfaced via `/meta`. Writes
@@ -71,28 +72,25 @@ export function DbAction<TRow = unknown, const R extends readonly FlatKey<TRow>[
     const merged = mate.read(target, propertyKey as string);
     const scan = scanParamLevel(merged?.params ?? []);
     const rawOpts = opts as {
-      disabled?: unknown;
       onDisabledRows?: TOnDisabledRows;
       table?: unknown;
     };
-    const hasDisabled = typeof rawOpts.disabled === "function";
+    const disabled = disabledRuleOf(opts);
 
     if (scan.hasTarget && scan.level === "rows") {
       // `@DbActionTarget()`: the target is gated batch by batch.
       Intercept(
         buildTargetInterceptor({
           action: name,
-          disabled: hasDisabled
-            ? (rawOpts.disabled as (rows: unknown[]) => TDbActionDisabledVerdict[])
-            : undefined,
+          disabled,
           table: rawOpts.table,
         }),
       )(target, propertyKey, descriptor);
-    } else if (hasDisabled && (scan.level === "row" || scan.level === "rows")) {
+    } else if (disabled && (scan.level === "row" || scan.level === "rows")) {
       const def = buildGateInterceptor({
         action: name,
         level: scan.level,
-        disabled: rawOpts.disabled as (rows: unknown[]) => TDbActionDisabledVerdict[],
+        disabled,
         onDisabledRows: rawOpts.onDisabledRows ?? "reject",
         table: rawOpts.table,
       });

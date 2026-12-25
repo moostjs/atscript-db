@@ -68,10 +68,12 @@ export function isViewType(type: TAtscriptAnnotatedType): boolean {
  * use to name a referenced table or view.
  */
 export function tableNameOf(type: TAtscriptAnnotatedType | undefined): string {
-  const table = type?.metadata?.get("db.table") as string | undefined;
-  if (table) return table;
-  const view = type?.metadata?.get("db.view") as string | true | undefined;
-  return (typeof view === "string" && view) || type?.id || "";
+  // (`true`: the annotation without a name)
+  for (const key of ["db.table", "db.view"] as const) {
+    const name = type?.metadata?.get(key) as string | true | undefined;
+    if (typeof name === "string" && name) return name;
+  }
+  return type?.id || "";
 }
 
 /**

@@ -10,16 +10,16 @@ export interface TDbEncryptionOptions {
   /** Key used for all new writes. */
   defaultKeyId: string;
   /**
-   * Key registry: keyId → 32-byte key (Buffer, or base64/hex/utf8 string).
+   * Key registry: keyId → 32-byte key (a `Uint8Array` such as a `Buffer`, or base64/hex/utf8 string).
    * Decryption looks keys up by the keyId recorded in each value's envelope,
    * so old keys stay in the registry for as long as data encrypted with them exists.
    */
-  keys?: Record<string, string | Buffer>;
+  keys?: Record<string, string | Uint8Array>;
   /**
    * Alternative/supplement to `keys`: async resolver (KMS, Vault, env indirection).
    * Called once per keyId, result cached for the process lifetime.
    */
-  resolveKey?: (keyId: string) => Promise<string | Buffer> | string | Buffer;
+  resolveKey?: (keyId: string) => Promise<string | Uint8Array> | string | Uint8Array;
   /**
    * What to do when a stored value is NOT a valid envelope (pre-existing
    * plaintext rows, e.g. when @db.encrypted is added to a live column).
@@ -42,13 +42,13 @@ const KEY_ID_RE = /^[\w.-]+$/;
 
 /**
  * Normalizes key material to a 32-byte Buffer.
- * Accepts: a 32-byte Buffer, a 64-char hex string, a base64/base64url string
+ * Accepts: 32 bytes (a `Uint8Array`, so a `Buffer` too), a 64-char hex string, a base64/base64url string
  * decoding to 32 bytes, or a raw utf8 string of exactly 32 bytes.
  */
-function normalizeKey(keyId: string, material: string | Buffer): Buffer {
-  if (Buffer.isBuffer(material)) {
+function normalizeKey(keyId: string, material: string | Uint8Array): Buffer {
+  if (material instanceof Uint8Array) {
     if (material.length === KEY_BYTES) {
-      return material;
+      return Buffer.from(material);
     }
     throw keyInvalid(keyId, `expected ${KEY_BYTES} bytes, got ${material.length}`);
   }
@@ -68,7 +68,7 @@ function normalizeKey(keyId: string, material: string | Buffer): Buffer {
     }
     throw keyInvalid(keyId, `cannot derive a ${KEY_BYTES}-byte key from the provided string`);
   }
-  throw keyInvalid(keyId, "key material must be a string or Buffer");
+  throw keyInvalid(keyId, "key material must be a string or a Uint8Array");
 }
 
 function keyInvalid(keyId: string, reason: string): DbError {

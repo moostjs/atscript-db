@@ -11,9 +11,10 @@ import type {
   Validator,
 } from "@atscript/typescript/utils";
 
+import { withOptimisticRetry } from "../with-optimistic-retry";
 import type { DbSpace } from "../table/db-space";
 import type { DbInsert, DbPatch, DbRow, VersionKeyOf } from "../types";
-import type { FwArticle, FwProject, FwTask } from "./fixtures/fk-writes.as";
+import type { FwArticle, FwProject, FwTask, FwUser } from "./fixtures/fk-writes.as";
 import type { UsersTable } from "./fixtures/test-table.as";
 
 /**
@@ -51,6 +52,20 @@ declare class VersionedProject {
   static __version: "version";
 }
 
+/** What the generated `.d.ts` declares for a table with a required relation. */
+declare class Book {
+  id: number;
+  title: string;
+  authorId: number;
+  author: FwUser;
+  static __is_atscript_annotated_type: true;
+  static type: TAtscriptTypeObject<keyof Book, Book>;
+  static metadata: TMetadataMap<AtscriptMetadata>;
+  static validator: (opts?: Partial<TValidatorOptions>) => Validator<typeof Book>;
+  static __navProps: { author: typeof FwUser };
+  static __pk: number;
+}
+
 declare const product: Product;
 declare const productPatch: Pick<Product, "id"> & Partial<Product>;
 declare const users: AtscriptDbTable<typeof UsersTable>;
@@ -84,6 +99,26 @@ describe("write payloads accept interface values", () => {
       void untyped.updateOne(product);
       void untyped.replaceOne(product);
       void untyped.updateOne({ id: 1, $cas: { version: 3 } });
+    }
+  });
+});
+
+describe("ids", () => {
+  it("an object id takes the fields of any identification", () => {
+    if (Math.random() > 2) {
+      void users.findById(1);
+      void users.findById({ email: "a@b.c" });
+      void users.findById({ id: 1 }, { controls: { $select: ["id"] } });
+      void users.deleteOne({ email: "a@b.c" });
+      void untyped.findById({ any: 1 });
+      // a MongoDB ObjectId
+      void users.findById({ toHexString: () => "665fa0000000000000000001" });
+      // @ts-expect-error unknown field
+      void users.findById({ nope: 1 });
+      // @ts-expect-error of another type
+      void users.findById({ email: 1 });
+      // @ts-expect-error no key is a boolean
+      void users.findById(true);
     }
   });
 });
@@ -142,6 +177,60 @@ describe("DbPatch field operators", () => {
   });
 });
 
+describe("nested objects, replaceMany and withOptimisticRetry", () => {
+  interface Shop {
+    id: number;
+    address?: { city: string; zip: string; hits: number; tags: string[]; geo?: { lat: number } };
+    opened?: Date;
+  }
+  const never = Math.random() > 2;
+
+  // Which objects are `@db.patch.strategy 'merge'` is not in the types: the validator refuses a
+  // partial object elsewhere.
+  it("a patch takes a part of a nested object, and operators inside it", () => {
+    const a: DbPatch<Shop> = { id: 1, address: { city: "c" } };
+    const b: DbPatch<Shop> = {
+      id: 1,
+      address: { hits: $inc(), tags: { $insert: ["x"] }, geo: { lat: { $mul: 2 } } },
+    };
+    const c: DbPatch<Shop> = { id: 1, address: { geo: null } };
+    void [a, b, c];
+    // @ts-expect-error unknown field
+    const bad: DbPatch<Shop> = { id: 1, address: { nope: 1 } };
+    // @ts-expect-error wrong type
+    const bad2: DbPatch<Shop> = { id: 1, address: { city: 1 } };
+    // @ts-expect-error a string takes no numeric operator
+    const bad3: DbPatch<Shop> = { id: 1, address: { city: { $inc: 1 } } };
+    // @ts-expect-error a Date is one value
+    const bad4: DbPatch<Shop> = { id: 1, opened: {} };
+    void [bad, bad2, bad3, bad4];
+  });
+
+  it("replaceMany takes a row without its key", () => {
+    if (!never) return;
+    void users.replaceMany({ name: "a" }, { email: "a@b.c", name: "b", createdAt: 1 });
+    // @ts-expect-error unknown field
+    void users.replaceMany({ name: "a" }, { nope: 1 });
+    // @ts-expect-error wrong type
+    void users.replaceMany({ name: "a" }, { email: 1 });
+  });
+
+  it("withOptimisticRetry passes the mutator a row of its table", () => {
+    if (!never) return;
+    void withOptimisticRetry(users, { id: 1 }, (row) => {
+      expectTypeOf(row.email).toEqualTypeOf<string>();
+      // @ts-expect-error unknown field
+      void row.nope;
+      return { name: row.email, createdAt: $inc() };
+    });
+    void withOptimisticRetry<UsersTable>(users, { id: 1 }, (row) => ({ name: row.email }));
+    void withOptimisticRetry(untyped, { id: 1 }, (row) => ({ a: row.b }));
+    void withOptimisticRetry(untyped, { id: 1 }, (row: { hits: number }) => ({ a: row.hits }));
+    void withOptimisticRetry<{ hits: number }>(untyped, { id: 1 }, (row) => ({ hits: row.hits }));
+    void withOptimisticRetry(users, { id: 1 }, async () => undefined, { maxAttempts: 2 });
+  });
+});
+
 describe("patches of decimal / long fields (since 0.1.213)", () => {
   interface Priced {
     id: number;
@@ -190,6 +279,7 @@ describe("rows given through a navigation property", () => {
   const task = undefined as unknown as typeof FwTask;
   const article = undefined as unknown as typeof FwArticle;
   const versioned = undefined as unknown as typeof VersionedProject;
+  const book = undefined as unknown as typeof Book;
   const never = Math.random() > 2;
 
   it("an insert takes the insert payload of the related table, at every depth", () => {
@@ -228,6 +318,14 @@ describe("rows given through a navigation property", () => {
     void projects.replaceOne({ id: 1, title: "p", ownerId: 1, tasks: [{ title: "t" }] });
     void projects.bulkReplace([{ id: 1, title: "p", ownerId: 1, tasks: [{ id: 2, title: "t" }] }]);
     void db.getTable(task).replaceOne({ id: 1, title: "t", projectId: 1, project: { title: "p" } });
+    // a replace leaves the relations it does not name as they are, required ones too
+    const books = db.getTable(book);
+    void books.replaceOne({ id: 1, title: "b", authorId: 1 });
+    void books.bulkReplace([{ id: 1, title: "b", authorId: 1, author: { name: "a" } }]);
+    // @ts-expect-error a column stays required
+    void books.replaceOne({ id: 1, title: "b" });
+    // @ts-expect-error unknown field
+    void books.replaceOne({ id: 1, title: "b", authorId: 1, nope: 1 });
 
     // @ts-expect-error `title` is missing
     void projects.replaceOne({ id: 1, ownerId: 1, tasks: [{ title: "t" }] });
@@ -261,6 +359,25 @@ describe("rows given through a navigation property", () => {
     void projects.updateOne({ id: 1, tasks: { $append: [{ title: "t" }] } });
     // @ts-expect-error a single relation takes no operators
     void projects.updateOne({ id: 1, owner: { $insert: [{ name: "o" }] } });
+  });
+
+  it("a single relation in a patch takes the operators of its table's patch", () => {
+    if (!never) return;
+    const tasks = db.getTable(task);
+    void tasks.updateOne({ id: 1, project: { id: 2, tasks: { $insert: [{ title: "New" }] } } });
+    void tasks.updateOne({ id: 1, project: { title: "p", owner: { name: "o" } } });
+    void tasks.bulkUpdate([{ id: 1, project: { tasks: { $remove: [{ id: 2 }] } } }]);
+
+    // @ts-expect-error unknown key in an inserted row
+    void tasks.updateOne({ id: 1, project: { tasks: { $insert: [{ nope: 1 }] } } });
+    // @ts-expect-error an unknown operator
+    void tasks.updateOne({ id: 1, project: { tasks: { $append: [{ title: "t" }] } } });
+    // @ts-expect-error unknown field
+    void tasks.updateOne({ id: 1, project: { nope: 1 } });
+    // @ts-expect-error the version is checked at the root only
+    void tasks.updateOne({ id: 1, project: { title: "p", $cas: { version: 1 } } });
+    // @ts-expect-error no operators on an insert
+    void tasks.insertOne({ title: "t", project: { tasks: { $insert: [{ title: "New" }] } } });
   });
 
   it("a plain nested object keeps its own checks", () => {

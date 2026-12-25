@@ -2,10 +2,29 @@ import { HttpError } from "@moostjs/event-http";
 import { cached, tryGetCurrent } from "@wooksjs/event-core";
 import { getTranslator, useTranslation } from "moost";
 
+import { requiredFieldsOf, valueAt } from "./rows-by-id";
 import type { TDbActionDisabledVerdict } from "./types";
 
 /** A `disabled` predicate: one verdict per row. */
 export type TDisabledFn = (rows: unknown[]) => TDbActionDisabledVerdict[];
+
+/**
+ * The `disabled` rule of action opts. A row carries each nested required field under its path
+ * too (`r["address.city"]`), as the rule's row type has it; without that the rule would read
+ * `undefined` and let every row pass.
+ */
+export function disabledRuleOf(opts: unknown): TDisabledFn | undefined {
+  const rule = (opts as { disabled?: unknown } | undefined)?.disabled;
+  if (typeof rule !== "function") return undefined;
+  const paths = requiredFieldsOf(opts).filter((field) => field.includes("."));
+  if (paths.length === 0) return rule as TDisabledFn;
+  const withPaths = (row: unknown) => {
+    const flat = { ...(row as Record<string, unknown>) };
+    for (const path of paths) flat[path] = valueAt(row as Record<string, unknown>, path);
+    return flat;
+  };
+  return (rows) => (rule as TDisabledFn)(rows.map(withPaths));
+}
 
 /** Assert that a `disabled` predicate returned an array of the expected length; throws HTTP 500 otherwise. */
 export function assertVerdictLength(

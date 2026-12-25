@@ -31,7 +31,6 @@ import {
   Patch,
   Post,
   Put,
-  Query,
   Url,
 } from "@moostjs/event-http";
 import { current, Inherit, Inject, Moost, Optional, Param } from "moost";
@@ -40,6 +39,7 @@ import { omitKeys } from "./actions/rows-by-id";
 import { AsDbReadableController } from "./as-db-readable.controller";
 import { TABLE_DEF } from "./decorators";
 import { badRequest, invalidQuery, notFoundError } from "./http-errors";
+import { OneIdQuery } from "./one-query";
 import { dbErrorToHttp } from "./validation-interceptor";
 import { assertWritableBinding, isWritableView, rowSourceOf } from "./writable-view";
 
@@ -663,7 +663,7 @@ export class AsDbController<
    * (composite primary key or compound unique index).
    */
   @Delete("")
-  async removeComposite(@Query() query: Record<string, string>): Promise<unknown> {
+  async removeComposite(@OneIdQuery() query: Record<string, string>): Promise<unknown> {
     await this.parseRequest("remove");
     // No query names a row of a time series: the table's own refusal answers.
     const idObj = this.table.timeSeries ? query : this.extractIdShape(query);

@@ -4,6 +4,7 @@ import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import type { DbReadQuery, NavPropsOf } from "../types";
 import type { AtscriptDbTable } from "../table/db-table";
 import type { AtscriptDbReadable, DbResponse } from "../table/db-readable";
+import type { AtscriptDbView } from "../table/db-view";
 import type { Author } from "./fixtures/rel-author.as";
 import type { ProfileTable, UsersTable } from "./fixtures/test-table.as";
 import type { Uniquery } from "../index";
@@ -315,6 +316,36 @@ describe("Reading methods — closed read controls", () => {
       void usersTable.geoSearch([0, 0], { controls: { $maxDistance: 5000, $minDistance: 10 } });
       void usersTable.geoSearchWithCount("geo", [0, 0], { controls: { $maxDistance: 5000 } });
       void usersTable.findById(1, { controls: { $select: ["id"] }, lock: "update" });
+    }
+  });
+
+  it("dotted $with names load the relation they start with", async () => {
+    if (Math.random() > 2) {
+      const rows = await authorTable.findMany({
+        controls: {
+          $with: ["posts.author", { name: "posts.comments", controls: { $limit: 3 } }],
+        },
+      });
+      expectTypeOf(rows[0]!).toHaveProperty("posts");
+      void authorTable.findById(1, { controls: { $with: ["posts.author"] } });
+      // @ts-expect-error no such relation
+      void authorTable.findMany({ controls: { $with: ["nope.author"] } });
+      // @ts-expect-error no such relation
+      void authorTable.findMany({ controls: { $with: [{ name: "nope.author" }] } });
+      // @ts-expect-error an entry without dots stays checked
+      void authorTable.findMany({ controls: { $with: [{ name: "posts", filter: { nope: 1 } }] } });
+    }
+  });
+
+  it("findMany() and count() need no query, on a view neither", async () => {
+    if (Math.random() > 2) {
+      const authors = await authorTable.findMany();
+      expectTypeOf(authors[0]!).not.toHaveProperty("posts");
+      expectTypeOf(authors[0]!).toHaveProperty("id");
+      const view = {} as AtscriptDbView<typeof UsersTable>;
+      expectTypeOf((await view.findMany())[0]!).toHaveProperty("email");
+      expectTypeOf(await view.count()).toEqualTypeOf<number>();
+      expectTypeOf(await authorTable.count()).toEqualTypeOf<number>();
     }
   });
 

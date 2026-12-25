@@ -21,6 +21,7 @@ import type {
   DbReadControls,
   DbResponse,
   DbRow,
+  DbWithRelation,
   TDbInsertResult,
   TDbInsertManyResult,
   TDbInsertIgnoreResult,
@@ -317,7 +318,7 @@ type OmitKeys<X, K extends PropertyKey> = { [P in keyof X as P extends K ? never
  */
 export type ReadControls<T> = OmitKeys<DbReadControls<OwnOf<T>, NavOf<T>>, "$with" | "$snippet"> & {
   /** Relations to load; a readonly list (`as const`) too. */
-  $with?: readonly TypedWithRelation<NavOf<T>>[];
+  $with?: readonly DbWithRelation<NavOf<T>>[];
   /**
    * With `$search`: each row's excerpt of a text field around the words the
    * search matched — `"body"`, or with its length in words, `"body:32"`

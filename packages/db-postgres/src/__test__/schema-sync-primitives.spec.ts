@@ -729,10 +729,10 @@ describe("PostgresAdapter — recreateTable", () => {
         }),
       );
       expect(driver.calls.filter((c) => c.method === "exec").map((c) => c.sql)).toEqual([
-        'ALTER TABLE "rt_items" ALTER COLUMN "priority" TYPE TEXT USING "priority"::text',
-        'ALTER TABLE "rt_items" ALTER COLUMN "score" TYPE DOUBLE PRECISION USING "score"::text::DOUBLE PRECISION',
+        'ALTER TABLE "rt_items" ALTER COLUMN "priority" DROP DEFAULT, ALTER COLUMN "priority" TYPE TEXT USING "priority"::text',
+        'ALTER TABLE "rt_items" ALTER COLUMN "score" DROP DEFAULT, ALTER COLUMN "score" TYPE DOUBLE PRECISION USING "score"::text::DOUBLE PRECISION',
         // Stops at text: an explicit ::VARCHAR(3) would truncate silently
-        'ALTER TABLE "rt_items" ALTER COLUMN "code" TYPE VARCHAR(3) USING "code"::text',
+        'ALTER TABLE "rt_items" ALTER COLUMN "code" DROP DEFAULT, ALTER COLUMN "code" TYPE VARCHAR(3) USING "code"::text',
       ]);
     });
   });
