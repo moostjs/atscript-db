@@ -339,6 +339,8 @@ export type {
   TReadLockOptions,
   // The controls / query of a typed read (the db-client's `ReadControls` build on them)
   DbReadControls,
+  DbRowControls,
+  DbWithRelation,
   DbReadQuery,
   TDbIsolationLevel,
   TTransactionOptions,

@@ -13,7 +13,7 @@ import type {
 
 import type { DbSpace } from "../table/db-space";
 import type { DbInsert, DbPatch, DbRow, VersionKeyOf } from "../types";
-import type { FwArticle, FwProject, FwTask } from "./fixtures/fk-writes.as";
+import type { FwArticle, FwProject, FwTask, FwUser } from "./fixtures/fk-writes.as";
 import type { UsersTable } from "./fixtures/test-table.as";
 
 /**
@@ -49,6 +49,20 @@ declare class VersionedProject {
   static __navProps: { tasks?: (typeof FwTask)[] };
   static __pk: number;
   static __version: "version";
+}
+
+/** What the generated `.d.ts` declares for a table with a required relation. */
+declare class Book {
+  id: number;
+  title: string;
+  authorId: number;
+  author: FwUser;
+  static __is_atscript_annotated_type: true;
+  static type: TAtscriptTypeObject<keyof Book, Book>;
+  static metadata: TMetadataMap<AtscriptMetadata>;
+  static validator: (opts?: Partial<TValidatorOptions>) => Validator<typeof Book>;
+  static __navProps: { author: typeof FwUser };
+  static __pk: number;
 }
 
 declare const product: Product;
@@ -208,6 +222,7 @@ describe("rows given through a navigation property", () => {
   const task = undefined as unknown as typeof FwTask;
   const article = undefined as unknown as typeof FwArticle;
   const versioned = undefined as unknown as typeof VersionedProject;
+  const book = undefined as unknown as typeof Book;
   const never = Math.random() > 2;
 
   it("an insert takes the insert payload of the related table, at every depth", () => {
@@ -246,6 +261,14 @@ describe("rows given through a navigation property", () => {
     void projects.replaceOne({ id: 1, title: "p", ownerId: 1, tasks: [{ title: "t" }] });
     void projects.bulkReplace([{ id: 1, title: "p", ownerId: 1, tasks: [{ id: 2, title: "t" }] }]);
     void db.getTable(task).replaceOne({ id: 1, title: "t", projectId: 1, project: { title: "p" } });
+    // a replace leaves the relations it does not name as they are, required ones too
+    const books = db.getTable(book);
+    void books.replaceOne({ id: 1, title: "b", authorId: 1 });
+    void books.bulkReplace([{ id: 1, title: "b", authorId: 1, author: { name: "a" } }]);
+    // @ts-expect-error a column stays required
+    void books.replaceOne({ id: 1, title: "b" });
+    // @ts-expect-error unknown field
+    void books.replaceOne({ id: 1, title: "b", authorId: 1, nope: 1 });
 
     // @ts-expect-error `title` is missing
     void projects.replaceOne({ id: 1, ownerId: 1, tasks: [{ title: "t" }] });
@@ -279,6 +302,25 @@ describe("rows given through a navigation property", () => {
     void projects.updateOne({ id: 1, tasks: { $append: [{ title: "t" }] } });
     // @ts-expect-error a single relation takes no operators
     void projects.updateOne({ id: 1, owner: { $insert: [{ name: "o" }] } });
+  });
+
+  it("a single relation in a patch takes the operators of its table's patch", () => {
+    if (!never) return;
+    const tasks = db.getTable(task);
+    void tasks.updateOne({ id: 1, project: { id: 2, tasks: { $insert: [{ title: "New" }] } } });
+    void tasks.updateOne({ id: 1, project: { title: "p", owner: { name: "o" } } });
+    void tasks.bulkUpdate([{ id: 1, project: { tasks: { $remove: [{ id: 2 }] } } }]);
+
+    // @ts-expect-error unknown key in an inserted row
+    void tasks.updateOne({ id: 1, project: { tasks: { $insert: [{ nope: 1 }] } } });
+    // @ts-expect-error an unknown operator
+    void tasks.updateOne({ id: 1, project: { tasks: { $append: [{ title: "t" }] } } });
+    // @ts-expect-error unknown field
+    void tasks.updateOne({ id: 1, project: { nope: 1 } });
+    // @ts-expect-error the version is checked at the root only
+    void tasks.updateOne({ id: 1, project: { title: "p", $cas: { version: 1 } } });
+    // @ts-expect-error no operators on an insert
+    void tasks.insertOne({ title: "t", project: { tasks: { $insert: [{ title: "New" }] } } });
   });
 
   it("a plain nested object keeps its own checks", () => {

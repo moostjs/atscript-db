@@ -39,6 +39,7 @@ import { NoopLogger } from "../logger";
 import type {
   DbReadControls,
   DbReadQuery,
+  DbRowControls,
   DbRowKey,
   DbSnippetRow,
   NullableOptional,
@@ -162,13 +163,13 @@ interface TReadPlan {
  */
 type ExtractWith<Q> = Q extends { controls: { $with: ReadonlyArray<infer E> } }
   ? E extends { name: infer N extends string }
-    ? N
+    ? TopName<N>
     : E extends string
-      ? E
+      ? TopName<E>
       : never
   : never;
 
-/** The top-level field of a `$select` path: `"address.city"` → `"address"`. */
+/** The top-level name of a `$select` / `$with` path: `"address.city"` → `"address"`. */
 type TopName<S extends string> = S extends `${infer H}.${string}` ? H : S;
 
 /**
@@ -1743,10 +1744,11 @@ export class AtscriptDbReadable<
    * rows, so concurrent transactions take the locks in the same order.
    */
   public async findMany<Q extends DbReadQuery<OwnProps, NavType>>(
-    query: DbReadArg<OwnProps, NavType, Q>,
+    query?: DbReadArg<OwnProps, NavType, Q>,
     opts?: TReadLockOptions,
   ): Promise<Array<DbResponse<DataType, NavType, Q>>> {
     this._ensureBuilt();
+    query ??= { filter: {}, controls: {} } as unknown as DbReadArg<OwnProps, NavType, Q>;
     this._guardQuery(query as Uniquery);
     const lock = this._readLock(query as Uniquery, opts);
     const read = this._translateRead(query as Uniquery);
@@ -1858,7 +1860,7 @@ export class AtscriptDbReadable<
    */
   public async count(query?: DbReadQuery<OwnProps, NavType>): Promise<number> {
     this._ensureBuilt();
-    query ??= { filter: {}, controls: {} };
+    query ??= { filter: {}, controls: {} } as DbReadQuery<OwnProps, NavType>;
     this._guardQuery(query as Uniquery);
     return this.adapter.count(this._fieldMapper.translateQuery(query as Uniquery, this._meta));
   }
@@ -2697,12 +2699,12 @@ export class AtscriptDbReadable<
    * ```
    */
   public async findById<
-    Q extends { controls?: UniqueryControls<OwnProps, NavType> } = Record<string, never>,
+    Q extends { controls?: DbRowControls<OwnProps, NavType> } = Record<string, never>,
   >(
     id: IdType | DbRowKey<OwnProps>,
-    query?: Q & TReadLockOptions & ValidControls<UniqueryControls<OwnProps, NavType>, Q>,
+    query?: Q & TReadLockOptions & ValidControls<DbRowControls<OwnProps, NavType>, Q>,
   ): Promise<DbResponse<DataType, NavType, Q> | null> {
-    return this.findOneByRow<{ controls?: UniqueryControls<OwnProps, NavType> }>(id, {
+    return this.findOneByRow<{ controls?: DbRowControls<OwnProps, NavType> }>(id, {
       controls: query?.controls,
       lock: query?.lock,
       wait: query?.wait,
@@ -2726,13 +2728,13 @@ export class AtscriptDbReadable<
    * different row.
    */
   public async findOneByRow<
-    Q extends { controls?: UniqueryControls<OwnProps, NavType> } = Record<string, never>,
+    Q extends { controls?: DbRowControls<OwnProps, NavType> } = Record<string, never>,
   >(
     id: unknown,
     opts?: TRowResolveOptions &
       TReadLockOptions &
       Q &
-      ValidControls<UniqueryControls<OwnProps, NavType>, Q>,
+      ValidControls<DbRowControls<OwnProps, NavType>, Q>,
   ): Promise<DbResponse<DataType, NavType, Q> | null> {
     this._ensureBuilt();
     const controls = opts?.controls ?? {};
