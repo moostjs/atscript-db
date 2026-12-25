@@ -262,6 +262,11 @@ function decodeFloat32Blob(value: unknown): unknown {
   return Array.from(new Float32Array(new Uint8Array(value).buffer));
 }
 
+/** A number to a `TEXT` column: bound as a REAL, SQLite would keep it as `"5.0"`. */
+function numberToText(value: unknown): unknown {
+  return typeof value === "number" ? String(value) : value;
+}
+
 /**
  * A decimal to its `REAL` column: numeric text as its number
  * — the REAL SQLite stores for it — so a filter's text comparand compares by
@@ -535,6 +540,9 @@ export class SqliteAdapter extends BaseDbAdapter {
    * aggregation view's `sum` / `avg` of one reads to 15 significant digits
    * ({@link roundComputedDecimal}).
    *
+   * A union of scalars (`string | number`) is a `TEXT` column: a number is
+   * written and compared as its plain text ({@link numberToText}).
+   *
    * A `long` column is an INTEGER: its canonical text is
    * written and compared as a bigint ({@link longParam}) — exact, and by
    * value against a column without the INTEGER affinity too (a view's
@@ -554,6 +562,9 @@ export class SqliteAdapter extends BaseDbAdapter {
     if (field.storage !== "json" && !field.encrypted) {
       if (field.designType === "long") {
         return longParam;
+      }
+      if (field.designType === "union") {
+        return numberToText;
       }
       if (this._hasLong && (field.designType === "number" || field.designType === "integer")) {
         return { fromStorage: numericToNumber };

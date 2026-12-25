@@ -84,6 +84,29 @@ describe("SQLite — union columns", () => {
     });
   });
 
+  // A number binds as a REAL, which a TEXT column keeps as "5.0".
+  it("a number in a `string | number` column is its plain text, in filters too", async () => {
+    const scalars = new AtscriptDbTable<any, Row>(fx.UcScalar, new SqliteAdapter(driver));
+    await scalars.ensureTable();
+    await scalars.insertMany([
+      { id: 1, code: 5, box: { x: 1 } },
+      { id: 2, code: "a", box: { x: "b" } },
+      { id: 3, code: 1.5, box: { x: -2 } },
+    ]);
+    await scalars.updateOne({ id: 2, code: 7 });
+    expect(await scalars.findMany({ controls: { $sort: { id: 1 } } })).toEqual([
+      { id: 1, code: "5", box: { x: "1" } },
+      { id: 2, code: "7", box: { x: "b" } },
+      { id: 3, code: "1.5", box: { x: "-2" } },
+    ]);
+    for (const filter of [{ code: 5 }, { code: "5" }, { code: { $in: [5] } }, { "box.x": 1 }]) {
+      expect(
+        (await scalars.findMany({ filter })).map((r) => r.id),
+        JSON.stringify(filter),
+      ).toEqual([1]);
+    }
+  });
+
   it("round-trips values with the type of T", async () => {
     await table.insertOne({
       id: 1,

@@ -184,3 +184,14 @@ export interface UcLegacyLine {
     id: number
     line: UcLine | null
 }
+
+// Scalars of different types share one text column.
+@db.table 'uc_scalars'
+export interface UcScalar {
+    @meta.id
+    id: number
+
+    code: string | number
+
+    box: { x: number } | { x: string }
+}
