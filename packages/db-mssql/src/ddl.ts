@@ -1,0 +1,270 @@
+import { fkColumns } from "@atscript/db";
+import type { TDbFieldMeta, TDbForeignKey, TDbIndex } from "@atscript/db";
+import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
+import { defaultValueToSqlLiteral } from "@atscript/db-sql-tools";
+
+import { mssqlStringLiteral, qi } from "./dialect";
+import { mssqlCollateClause } from "./type-mapper";
+
+// ── names ───────────────────────────────────────────────────────────────────
+
+/** The longest SQL Server identifier. */
+const MAX_NAME_LENGTH = 128;
+
+/** FNV-1a over UTF-16 units, as an unsigned 32-bit integer. */
+function fnv1a(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+/**
+ * `name` when it fits 128 characters, else its first 119 characters, `_`
+ * and 8 hex digits of a hash of the whole name (the same name always gives
+ * the same result).
+ */
+export function constraintName(name: string): string {
+  if (name.length <= MAX_NAME_LENGTH) return name;
+  const suffix = `_${fnv1a(name).toString(16).padStart(8, "0")}`;
+  return name.slice(0, MAX_NAME_LENGTH - suffix.length) + suffix;
+}
+
+/** The primary key constraint of `table` (its name without the schema): `PK_<table>`. */
+export const pkName = (table: string): string => constraintName(`PK_${table}`);
+
+/** The default constraint of `column`: `DF_<table>_<column>`. */
+export const defaultName = (table: string, column: string): string =>
+  constraintName(`DF_${table}_${column}`);
+
+/** The foreign key constraint over `columns` (physical): `FK_<table>_<col1>_<col2>…`. */
+export const fkName = (table: string, columns: readonly string[]): string =>
+  constraintName(`FK_${table}_${columns.join("_")}`);
+
+// ── defaults ────────────────────────────────────────────────────────────────
+
+/** `@db.default.now`: the current UTC time in whole epoch milliseconds. */
+export const NOW_MS_SQL = "DATEDIFF_BIG(MILLISECOND, '19700101', SYSUTCDATETIME())";
+
+/** `@db.default.uuid` for a row written by other means than the adapter (which generates uuids itself). */
+const UUID_SQL = "LOWER(CONVERT(NCHAR(36), NEWID()))";
+
+/**
+ * The SQL of `field`'s default, or `undefined` when it has none: a value
+ * default as a literal (`N'…'`, `1` / `0` for a boolean, a decimal or long
+ * verbatim), `now` as epoch milliseconds, `uuid` as a lower-case uuid.
+ * `increment` has none (the column is an IDENTITY). Used by the DDL and by
+ * the cells a multi-row insert leaves out.
+ */
+export function columnDefaultSql(field: TDbFieldMeta): string | undefined {
+  const def = field.defaultValue;
+  if (!def) return undefined;
+  if (def.kind === "value") {
+    return defaultValueToSqlLiteral(field.designType, def.value, mssqlStringLiteral);
+  }
+  if (def.fn === "now") return NOW_MS_SQL;
+  if (def.fn === "uuid") return UUID_SQL;
+  return undefined;
+}
+
+// ── CREATE TABLE ────────────────────────────────────────────────────────────
+
+/** What {@link buildCreateTable} needs besides the fields. */
+export interface TMssqlCreateTableContext {
+  /** The table's name, without its schema (constraint names are built from it). */
+  name: string;
+  /** The column type of a field (the adapter's `typeMapper`). */
+  typeMapper(field: TDbFieldMeta): string;
+  /** The physical IDENTITY column and its first value. */
+  identity?: { column: string; start: number };
+  /** Tables whose foreign keys are left out (members of a foreign-key cycle). */
+  deferForeignKeysTo?: ReadonlySet<string>;
+}
+
+/**
+ * `IF OBJECT_ID(…) IS NULL CREATE TABLE …` of a table: one column per stored
+ * field (`NULL` / `NOT NULL` always explicit, a named `DF_` default, the
+ * IDENTITY), a named primary key, and a named foreign key per reference —
+ * always `NO ACTION`: Atscript DB runs cascades and set-null itself.
+ *
+ * @throws for a `@db.column.derived` field, and for a foreign key to a
+ *   unique field that may be empty (see {@link assertReferenceable})
+ */
+export function buildCreateTable(
+  quotedTable: string,
+  fields: readonly TDbFieldMeta[],
+  foreignKeys: ReadonlyMap<string, TDbForeignKey>,
+  ctx: TMssqlCreateTableContext,
+): string {
+  const defs: string[] = [];
+  const keys: string[] = [];
+  for (const field of fields) {
+    if (field.ignored) continue;
+    if (field.derived) {
+      throw new Error(
+        `"${ctx.name}.${field.path}": the SQL Server adapter does not support @db.column.derived columns`,
+      );
+    }
+    defs.push(columnDefinition(field, ctx));
+    if (field.isPrimaryKey) keys.push(qi(field.physicalName));
+  }
+  if (keys.length > 0) {
+    defs.push(`CONSTRAINT ${qi(pkName(ctx.name))} PRIMARY KEY (${keys.join(", ")})`);
+  }
+  for (const fk of foreignKeys.values()) {
+    if (ctx.deferForeignKeysTo?.has(fk.targetTable)) continue;
+    assertReferenceable(fk);
+    defs.push(foreignKeyDefinition(ctx.name, fk));
+  }
+  return (
+    `IF OBJECT_ID(${mssqlStringLiteral(quotedTable)}, N'U') IS NULL ` +
+    `CREATE TABLE ${quotedTable} (${defs.join(", ")})`
+  );
+}
+
+/** `"col" TYPE[ COLLATE c][ IDENTITY(start, 1)] NULL|NOT NULL[ CONSTRAINT "DF_…" DEFAULT (expr)]`. */
+function columnDefinition(field: TDbFieldMeta, ctx: TMssqlCreateTableContext): string {
+  const column = field.physicalName;
+  const type = ctx.typeMapper(field);
+  let def = `${qi(column)} ${type}${mssqlCollateClause(field, type)}`;
+  const identity = ctx.identity?.column === column;
+  if (identity) def += ` IDENTITY(${ctx.identity!.start}, 1)`;
+  def += field.optional && !field.isPrimaryKey && !identity ? " NULL" : " NOT NULL";
+  const value = identity ? undefined : columnDefaultSql(field);
+  if (value !== undefined) {
+    def += ` CONSTRAINT ${qi(defaultName(ctx.name, column))} DEFAULT (${value})`;
+  }
+  return def;
+}
+
+/** `CONSTRAINT "FK_…" FOREIGN KEY (…) REFERENCES … (…) ON DELETE NO ACTION ON UPDATE NO ACTION`. */
+export function foreignKeyDefinition(table: string, fk: TDbForeignKey): string {
+  const { fields, targetFields } = fkColumns(fk);
+  const target = fk.targetSchema
+    ? `${qi(fk.targetSchema)}.${qi(fk.targetTable)}`
+    : qi(fk.targetTable);
+  return (
+    `CONSTRAINT ${qi(fkName(table, fields))} FOREIGN KEY (${fields.map(qi).join(", ")}) ` +
+    `REFERENCES ${target} (${targetFields.map(qi).join(", ")}) ON DELETE NO ACTION ON UPDATE NO ACTION`
+  );
+}
+
+/**
+ * Refuses a foreign key to a unique field that may be empty: its unique
+ * index is filtered (many rows may leave it empty), and SQL Server cannot
+ * reference a filtered index. A primary key is never filtered.
+ */
+export function assertReferenceable(fk: TDbForeignKey): void {
+  const target = fk.targetTypeRef?.();
+  if (!target) return;
+  for (const field of fk.targetFields) {
+    if (mayBeEmpty(target, field)) {
+      throw new Error(
+        `SQL Server cannot reference "${fk.targetTable}.${field}": a unique field that may be empty has a filtered index, which a foreign key cannot use`,
+      );
+    }
+  }
+}
+
+/** Whether the field at the dotted `path` of `type` is optional and no `@meta.id`. */
+function mayBeEmpty(type: TAtscriptAnnotatedType, path: string): boolean {
+  let node = type;
+  let optional = false;
+  for (const segment of path.split(".")) {
+    const next = (node.type as { props?: Map<string, TAtscriptAnnotatedType> }).props?.get(segment);
+    if (!next) return false;
+    node = next;
+    optional ||= node.optional === true;
+  }
+  return optional && !node.metadata?.has("meta.id");
+}
+
+/**
+ * `IF SCHEMA_ID(N's') IS NULL EXEC(N'CREATE SCHEMA "s"')`: CREATE SCHEMA must
+ * be alone in its batch.
+ */
+export function createSchemaSql(schema: string): string {
+  return `IF SCHEMA_ID(${mssqlStringLiteral(schema)}) IS NULL EXEC(${mssqlStringLiteral(`CREATE SCHEMA ${qi(schema)}`)})`;
+}
+
+/** `1` when `OBJECT_ID(<param>, N'U')` names a table, else `0` (column `e`). */
+export const TABLE_EXISTS_SQL = `SELECT CASE WHEN OBJECT_ID(?, N'U') IS NULL THEN 0 ELSE 1 END AS "e"`;
+
+// ── indexes ─────────────────────────────────────────────────────────────────
+
+/**
+ * The managed (`atscript__…`) indexes of the table named by the param: one
+ * row per key column in key order (`name`, `col`, `filter` — the filter of
+ * a filtered index, as the server prints it).
+ */
+export const LIST_INDEXES_SQL =
+  `SELECT i.name AS "name", c.name AS "col", i.filter_definition AS "filter" ` +
+  `FROM sys.indexes i ` +
+  `JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0 ` +
+  `JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id ` +
+  `WHERE i.object_id = OBJECT_ID(?) AND i.is_primary_key = 0 AND i.name LIKE N'atscript\\_\\_%' ESCAPE '\\' ` +
+  `ORDER BY i.name, ic.key_ordinal`;
+
+/** {@link LIST_INDEXES_SQL}'s rows as indexes: name, key columns, filter (`""` for none). */
+export function groupIndexRows(
+  rows: ReadonlyArray<{ name: string; col: string; filter: string | null }>,
+): Array<{ name: string; columns: string[]; definition: string }> {
+  const byName = new Map<string, { name: string; columns: string[]; definition: string }>();
+  for (const row of rows) {
+    let index = byName.get(row.name);
+    if (!index) byName.set(row.name, (index = { name: row.name, columns: [], definition: "" }));
+    index.columns.push(row.col);
+    index.definition = row.filter ?? "";
+  }
+  return [...byName.values()];
+}
+
+/**
+ * The members of a unique index its filter names: those that may be empty,
+ * except derived ones (a filtered index cannot name a computed column). A
+ * plain index has no filter.
+ */
+function filteredMembers(index: TDbIndex, derived: ReadonlySet<string>): string[] {
+  if (index.type !== "unique") return [];
+  return index.fields.filter((f) => f.optional && !derived.has(f.name)).map((f) => f.name);
+}
+
+/**
+ * `CREATE [UNIQUE ]INDEX "name" ON t ("a"[ DESC], …)[ WHERE "a" IS NOT NULL AND …]`.
+ * A unique index leaves out the rows where a member that may be empty is
+ * NULL, so many rows may leave it empty. `derived`: the physical names of
+ * derived columns.
+ */
+export function createIndexSql(
+  quotedTable: string,
+  index: TDbIndex,
+  name: string,
+  derived: ReadonlySet<string>,
+): string {
+  const cols = index.fields
+    .map((f) => `${qi(f.name)}${f.sort === "desc" ? " DESC" : ""}`)
+    .join(", ");
+  const members = filteredMembers(index, derived);
+  const where =
+    members.length > 0 ? ` WHERE ${members.map((m) => `${qi(m)} IS NOT NULL`).join(" AND ")}` : "";
+  const unique = index.type === "unique" ? "UNIQUE " : "";
+  return `CREATE ${unique}INDEX ${qi(name)} ON ${quotedTable} (${cols})${where}`;
+}
+
+/**
+ * The filter of the index {@link createIndexSql} creates, as SQL Server
+ * prints it back (`([a] IS NOT NULL AND [b] IS NOT NULL)`), `""` for none:
+ * a member that becomes required or optional rebuilds the index.
+ */
+export function indexFilterDefinition(index: TDbIndex, derived: ReadonlySet<string>): string {
+  const members = filteredMembers(index, derived);
+  if (members.length === 0) return "";
+  return `(${members.map((m) => `[${m.replace(/]/g, "]]")}] IS NOT NULL`).join(" AND ")})`;
+}
+
+/** `DROP INDEX "name" ON t`. */
+export function dropIndexSql(quotedTable: string, name: string): string {
+  return `DROP INDEX ${qi(name)} ON ${quotedTable}`;
+}

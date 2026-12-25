@@ -100,3 +100,9 @@ export interface TMssqlDriverOptions {
   /** Pool sizing of a pool the driver creates (default `max: 10`, `min: 0`). */
   pool?: { max?: number; min?: number; idleTimeoutMillis?: number };
 }
+
+/**
+ * Options of `MssqlAdapter`: none; the driver carries the connection
+ * settings (`TMssqlDriverOptions`).
+ */
+export type TMssqlAdapterOptions = Record<string, never>;
