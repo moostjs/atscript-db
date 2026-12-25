@@ -9,6 +9,7 @@ import {
   LEVEL_SQL,
   dropMssqlDatabase,
   mssqlReachable,
+  onAzure,
   quiet,
   recreateMssqlDatabase,
 } from "./live-server";
@@ -69,7 +70,10 @@ describe.skipIf(!reachable)("[mssql live] driver", () => {
 
   it("reads the server and session facts", async () => {
     const info = await driver.serverInfo();
-    expect(info.majorVersion).toBeGreaterThanOrEqual(16);
+    // Azure SQL Database reads major version 12 whatever its engine; the
+    // adapter decides features by compat level, never by the major version
+    if (onAzure) expect(info).toMatchObject({ engineEdition: 5, majorVersion: 12 });
+    else expect(info.majorVersion).toBeGreaterThanOrEqual(16);
     expect(info.compatibilityLevel).toBeGreaterThanOrEqual(130);
     expect(info).toMatchObject({
       readCommittedSnapshot: true,
