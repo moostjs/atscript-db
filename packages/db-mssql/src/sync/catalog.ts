@@ -127,6 +127,10 @@ export interface TLiveForeignKey {
   /** `NO_ACTION`, `CASCADE`, `SET_NULL`, `SET_DEFAULT` (`sys.foreign_keys`' desc). */
   onDelete: string;
   onUpdate: string;
+  /** `NOCHECK CONSTRAINT`: not enforced. */
+  disabled: boolean;
+  /** Added or enabled `WITH NOCHECK`: the rows were not checked (a disabled one is too). */
+  untrusted: boolean;
 }
 
 const FK_SELECT =
@@ -135,7 +139,8 @@ const FK_SELECT =
   `OBJECT_NAME(fk.parent_object_id) AS "table", pc.name AS "col", ` +
   `OBJECT_SCHEMA_NAME(fk.referenced_object_id) AS "refSchema", ` +
   `OBJECT_NAME(fk.referenced_object_id) AS "refTable", rc.name AS "refCol", ` +
-  `fk.delete_referential_action_desc AS "onDelete", fk.update_referential_action_desc AS "onUpdate" ` +
+  `fk.delete_referential_action_desc AS "onDelete", fk.update_referential_action_desc AS "onUpdate", ` +
+  `fk.is_disabled AS "disabled", fk.is_not_trusted AS "untrusted" ` +
   `FROM sys.foreign_keys fk ` +
   `JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id ` +
   `JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id ` +

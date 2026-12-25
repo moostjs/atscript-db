@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from "vite-plus/test";
 
+import { triggerTextNamed } from "../sync/own-objects";
 import { bindTable, prepareFixtures, serverError } from "./test-utils";
 import type { TMockDriverOptions } from "./test-utils";
 import { catalogAnswer, ddlOf } from "./sync-catalog";
@@ -241,6 +242,32 @@ describe("recreateTable", () => {
       `"rc_nodes" has the masked columns "label", "parentId" (dynamic data masking), which a new table would not have, and a copy by a login without UNMASK would store the masked values. Remove the masks, sync, and add them back.`,
     ],
     [
+      "a DENY on it or a column",
+      {
+        "sys.database_permissions": [
+          { permission: "SELECT", principal: "app_reader", column: "label" },
+          { permission: "UPDATE", principal: "clerks", column: null },
+        ],
+      },
+      `"rc_nodes" has DENY SELECT on "label" to "app_reader", DENY UPDATE to "clerks", which a rebuilt table would not have: what is denied would be allowed. Revoke them, sync, and deny them again.`,
+    ],
+    [
+      "one DENY",
+      {
+        "sys.database_permissions": [{ permission: "DELETE", principal: "app", column: null }],
+      },
+      `"rc_nodes" has DENY DELETE to "app", which a rebuilt table would not have: what is denied would be allowed. Revoke it, sync, and deny it again.`,
+    ],
+    [
+      "a ledger table",
+      {
+        "sys.change_tracking_tables": [
+          { ledger: 3, ledgerType: "APPEND_ONLY_LEDGER_TABLE", cdc: 0, trackColumnsUpdated: null },
+        ],
+      },
+      `"rc_nodes" is a ledger table (APPEND_ONLY_LEDGER_TABLE), which a rebuilt table would not be, and a table can't become one later. Change its columns by hand.`,
+    ],
+    [
       "change data capture",
       { "sys.change_tracking_tables": [{ cdc: 1, trackColumnsUpdated: null }] },
       `"rc_nodes" is tracked by change data capture, whose capture instance a rebuild would drop (enabling it again needs sp_cdc_enable_table and its msdb jobs). Disable it for the table, sync, and enable it again.`,
@@ -261,6 +288,24 @@ describe("recreateTable", () => {
         ],
       },
       `The trigger "tr_secret" of "rc_nodes" is not in the model, and its text can't be read (an encrypted or CLR trigger), so a rebuilt table would not have it. Drop it, sync, and create it again.`,
+    ],
+    [
+      "a trigger whose head can't be read",
+      {
+        "sys.triggers": [
+          {
+            schema: "dbo",
+            name: "tr_nested",
+            definition:
+              "/* a /* nested */ b */ CREATE TRIGGER tr_nested ON rc_nodes AFTER INSERT AS PRINT 1",
+            disabled: 0,
+            quotedIdentifier: 1,
+            ansiNulls: 1,
+            order: null,
+          },
+        ],
+      },
+      `The trigger "tr_nested" of "rc_nodes" is not in the model, and the head of its text (CREATE TRIGGER <name> ON <table>) can't be read to name the table as it is now, so a rebuilt table would not have it. Drop it, sync, and create it again.`,
     ],
     [
       "an XML index",
@@ -285,6 +330,53 @@ describe("recreateTable", () => {
     await expect(adapter.recreateTable()).rejects.toThrow(message);
     expect(ddlOf(driver.calls)).toEqual([]);
     expect(driver.rollbacks()).toBe(1);
+  });
+
+  it("re-adds an inbound foreign key untrusted or disabled, as it was", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const child = [
+      { name: "id", type: "bigint", pk: true },
+      { name: "nodeId", type: "int", nullable: true },
+    ];
+    const { driver, adapter } = bindTable(fx.RcNode, {
+      answer: catalogAnswer({
+        columns: {
+          '"rc_nodes"': [
+            { name: "id", type: "int", pk: true },
+            { name: "parentId", type: "int", nullable: true },
+            { name: "label", type: "nvarchar", len: -1, nullable: true },
+          ],
+          '"rc_off"': child,
+          '"rc_unchecked"': child,
+        },
+        foreignKeys: [
+          {
+            name: "fk_off",
+            table: '"rc_off"',
+            columns: ["nodeId"],
+            refTable: '"rc_nodes"',
+            refColumns: ["id"],
+            disabled: true,
+          },
+          {
+            name: "fk_unchecked",
+            table: '"rc_unchecked"',
+            columns: ["nodeId"],
+            refTable: '"rc_nodes"',
+            refColumns: ["id"],
+            untrusted: true,
+          },
+        ],
+      }),
+    });
+    await adapter.recreateTable();
+    const references = `FOREIGN KEY ("nodeId") REFERENCES "rc_nodes" ("id") ON DELETE NO ACTION ON UPDATE NO ACTION`;
+    expect(ddlOf(driver.calls).slice(-3)).toEqual([
+      `ALTER TABLE "dbo"."rc_off" WITH NOCHECK ADD CONSTRAINT "fk_off" ${references}`,
+      `ALTER TABLE "dbo"."rc_off" NOCHECK CONSTRAINT "fk_off"`,
+      `ALTER TABLE "dbo"."rc_unchecked" WITH NOCHECK ADD CONSTRAINT "fk_unchecked" ${references}`,
+    ]);
+    expect(driver.commits()).toBe(1);
   });
 
   it("leaves a self-reference out of the new table and needs no IDENTITY_INSERT without an identity", async () => {
@@ -318,5 +410,66 @@ describe("recreateTable", () => {
       `INSERT INTO "rc_nodes__tmp_${NOW.toString(36)}" ("id", "parentId", "label") SELECT "id", "parentId", "label" FROM "rc_nodes"`,
     );
     expect(ddl.some((s) => s.includes("IDENTITY_INSERT") || s.includes("CHECKIDENT"))).toBe(false);
+  });
+});
+
+describe("triggerTextNamed", () => {
+  const name = "[dbo].[tr]";
+  const on = "[dbo].[t]";
+  const named = (text: string) => triggerTextNamed(text, name, on);
+
+  it.each([
+    // a comment glued to the table's name stays a comment
+    [
+      "CREATE TRIGGER g ON dbo.old--was: WITH EXECUTE AS OWNER\nAFTER INSERT AS RETURN",
+      "CREATE TRIGGER [dbo].[tr] ON [dbo].[t]--was: WITH EXECUTE AS OWNER\nAFTER INSERT AS RETURN",
+    ],
+    [
+      "CREATE TRIGGER g ON dbo.old--audit the changes\r\nAFTER INSERT AS RETURN",
+      "CREATE TRIGGER [dbo].[tr] ON [dbo].[t]--audit the changes\r\nAFTER INSERT AS RETURN",
+    ],
+    [
+      "CREATE TRIGGER g ON dbo.old/* x */ AFTER INSERT AS RETURN",
+      "CREATE TRIGGER [dbo].[tr] ON [dbo].[t]/* x */ AFTER INSERT AS RETURN",
+    ],
+    // an empty part
+    [
+      "CREATE TRIGGER g ON shop..old AFTER INSERT AS RETURN",
+      "CREATE TRIGGER [dbo].[tr] ON [dbo].[t] AFTER INSERT AS RETURN",
+    ],
+    // no blank next to a quoted name
+    [
+      "create or alter trigger[g]ON[old] for update as return",
+      "create or alter trigger[dbo].[tr]ON[dbo].[t] for update as return",
+    ],
+    [
+      'CREATE TRIGGER "s"."g ""x""" ON "s"."a]b" AFTER DELETE AS RETURN',
+      "CREATE TRIGGER [dbo].[tr] ON [dbo].[t] AFTER DELETE AS RETURN",
+    ],
+    // comments before and inside the head, blanks around the dot, CREATE OR ALTER as the server keeps it
+    [
+      "/* a */\r\n-- CREATE TRIGGER x ON y\r\nCREATE   TRIGGER g -- on z\r\n ON dbo . old WITH EXECUTE AS OWNER AFTER INSERT AS RETURN",
+      "/* a */\r\n-- CREATE TRIGGER x ON y\r\nCREATE   TRIGGER [dbo].[tr] -- on z\r\n ON [dbo].[t] WITH EXECUTE AS OWNER AFTER INSERT AS RETURN",
+    ],
+  ])("%j", (text, expected) => {
+    expect(named(text)).toBe(expected);
+  });
+
+  it("can't read a head after a nested block comment, or none", () => {
+    expect(named("/* a /* nested */ b */ CREATE TRIGGER g ON t AFTER INSERT AS RETURN")).toBe(
+      undefined,
+    );
+    expect(named("CREATE TRIGGER g AFTER INSERT AS RETURN")).toBe(undefined);
+  });
+
+  it("reads a head after many comments at once, and gives up at once", () => {
+    const comments = "/* line */\n".repeat(30);
+    const start = performance.now();
+    expect(named(`${comments}CREATE TRIGGER [g] ON [t] AFTER INSERT AS RETURN`)).toBe(
+      `${comments}CREATE TRIGGER [dbo].[tr] ON [dbo].[t] AFTER INSERT AS RETURN`,
+    );
+    expect(named(`${comments}CREATE TRIGGER [g]`)).toBe(undefined);
+    expect(named(`CREATE TRIGGER g${" /* c */".repeat(30)} OF t`)).toBe(undefined);
+    expect(performance.now() - start).toBeLessThan(100);
   });
 });

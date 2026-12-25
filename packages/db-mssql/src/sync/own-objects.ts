@@ -18,17 +18,23 @@
  *   under none;
  * - masked columns (dynamic data masking): a new table has no masks, and
  *   the copy of a login without UNMASK would store the masked values;
+ * - a DENY on the table or one of its columns: a new table has none, so
+ *   what it denies would be allowed;
+ * - a ledger table: a new table is none, and a table can't become one later;
  * - change data capture: the capture instance goes with the old table,
  *   and enabling it again needs `sp_cdc_enable_table` and its msdb jobs;
- * - a trigger whose text can't be read (encrypted, CLR);
+ * - a trigger whose text can't be read (encrypted, CLR), or whose head
+ *   (`CREATE TRIGGER <name> ON <table>`) can't be read to name the table as
+ *   it is now (`TRIGGER_HEAD`: a nested block comment before it, say);
  * - an index of a kind this can't make again (XML, spatial, columnstore, …);
  * - a full-text index that is not the adapter's: SQL Server makes none
  *   inside a transaction (574).
  *
  * Left out: foreign keys and defaults (sync brings them in line with the
- * model); grants, extended properties, sensitivity classifications,
- * statistics and index options other than IGNORE_DUP_KEY (fill factor,
- * compression, filegroup) are not carried.
+ * model); GRANTs (a lost one only closes access), extended properties,
+ * sensitivity classifications, statistics, partitioning and index options
+ * other than IGNORE_DUP_KEY (fill factor, compression, filegroup) are not
+ * carried.
  */
 import { MANAGED_INDEX } from "../ddl";
 import { mssqlStringLiteral, qi } from "../dialect";
@@ -54,9 +60,20 @@ const MASKED_SQL =
   `SELECT mc.name AS "name" FROM sys.masked_columns mc ` +
   `WHERE mc.object_id = OBJECT_ID(?) ORDER BY mc.column_id`;
 
-/** Change data capture, and change tracking (`trackColumnsUpdated` NULL: off). */
+/** The DENYs on the table and its columns (`column` NULL: the whole table). */
+const DENIES_SQL =
+  `SELECT p.permission_name AS "permission", USER_NAME(p.grantee_principal_id) AS "principal", ` +
+  `COL_NAME(p.major_id, p.minor_id) AS "column" FROM sys.database_permissions p ` +
+  `WHERE p.class = 1 AND p.major_id = OBJECT_ID(?) AND p.state = 'D' ` +
+  `ORDER BY p.minor_id, p.permission_name, p.grantee_principal_id`;
+
+/**
+ * Ledger (`ledger` 0: none), change data capture, and change tracking
+ * (`trackColumnsUpdated` NULL: off).
+ */
 const TRACKING_SQL =
-  `SELECT t.is_tracked_by_cdc AS "cdc", ct.is_track_columns_updated_on AS "trackColumnsUpdated" ` +
+  `SELECT t.ledger_type AS "ledger", t.ledger_type_desc AS "ledgerType", ` +
+  `t.is_tracked_by_cdc AS "cdc", ct.is_track_columns_updated_on AS "trackColumnsUpdated" ` +
   `FROM sys.tables t LEFT JOIN sys.change_tracking_tables ct ON ct.object_id = t.object_id ` +
   `WHERE t.object_id = OBJECT_ID(?)`;
 
@@ -128,21 +145,43 @@ const onOff = (flag: TFlag | null): string => (flag ? "ON" : "OFF");
 /** `[name]`: quoted whatever the QUOTED_IDENTIFIER a trigger's text is run with. */
 const bracket = (name: string): string => `[${name.replace(/]/g, "]]")}]`;
 
-/** An identifier as T-SQL writes it: `[…]`, `"…"` or plain. */
-const IDENT = String.raw`(?:\[(?:[^\]]|\]\])*\]|"(?:[^"]|"")*"|[^\s.;()\[\]"]+)`;
-const NAME = String.raw`${IDENT}(?:\s*\.\s*${IDENT})*`;
+/**
+ * An identifier as T-SQL writes it: `[…]`, `"…"` or plain (no `-` or `/`:
+ * a comment may follow it without a blank).
+ */
+const IDENT = String.raw`(?:\[(?:[^\]]|\]\])*\]|"(?:[^"]|"")*"|[^\s.;()\[\]"/-]+)`;
+/** A name of one to three parts; one may be empty (`db..t`). */
+const NAME = String.raw`${IDENT}(?:\s*\.\s*(?:${IDENT})?)*`;
 
-/** Blanks and comments: what may stand between the words of a trigger's head. */
-const GAP = String.raw`(?:\s|--[^\n]*\n|/\*[\s\S]*?\*/)`;
+/**
+ * Blanks and comments: what may stand between the words of a trigger's
+ * head. A block comment ends at its first star-slash (one way to read
+ * every text: no backtracking), so a nested one does not match.
+ */
+const GAP = String.raw`(?:\s|--[^\n]*\n|/\*(?:[^*]|\*(?!/))*\*/)`;
+/** The gap before a name, none before a `[…]` or `"…"` one; and after it, none after one. */
+const BEFORE_NAME = String.raw`(?:${GAP}+|(?=[\["]))`;
+const AFTER_NAME = String.raw`(?:${GAP}+|(?<=[\]"]))`;
 
 /**
  * The head of a trigger's text, after blanks and comments: `CREATE TRIGGER
  * <name> ON <table>` (the server keeps `CREATE OR ALTER` as `CREATE   `).
  */
 const TRIGGER_HEAD = new RegExp(
-  String.raw`^(${GAP}*CREATE${GAP}+(?:OR${GAP}+ALTER${GAP}+)?TRIGGER${GAP}+)${NAME}(${GAP}+ON${GAP}+)${NAME}`,
+  String.raw`^(${GAP}*CREATE${GAP}+(?:OR${GAP}+ALTER${GAP}+)?TRIGGER${BEFORE_NAME})${NAME}(${AFTER_NAME}ON${BEFORE_NAME})${NAME}`,
   "i",
 );
+
+/**
+ * `definition` (a trigger's text) with its head ({@link TRIGGER_HEAD})
+ * naming the trigger `name` on the table `on`; `undefined` when the head
+ * can't be read.
+ */
+export function triggerTextNamed(definition: string, name: string, on: string): string | undefined {
+  const head = TRIGGER_HEAD.exec(definition);
+  if (!head) return undefined;
+  return `${head[1]}${name}${head[2]}${on}${definition.slice(head[0].length)}`;
+}
 
 /**
  * The bound table's own objects ({@link TOwnObject}), in the order they are
@@ -173,9 +212,32 @@ export async function readOwnObjects(ctx: TMssqlSyncContext): Promise<TOwnObject
       `"${table.name}" has the masked columns ${names} (dynamic data masking), which a new table would not have, and a copy by a login without UNMASK would store the masked values. Remove the masks, sync, and add them back.`,
     );
   }
-  const tracking = await ctx
+  const denies = await ctx
     .exec()
-    .get<{ cdc: TFlag; trackColumnsUpdated: TFlag | null }>(TRACKING_SQL, [q]);
+    .all<{ permission: string; principal: string; column: string | null }>(DENIES_SQL, [q]);
+  if (denies.length > 0) {
+    const list = denies
+      .map(
+        (d) =>
+          `DENY ${d.permission}${d.column === null ? "" : ` on "${d.column}"`} to "${d.principal}"`,
+      )
+      .join(", ");
+    const them = denies.length === 1 ? "it" : "them";
+    throw new Error(
+      `"${table.name}" has ${list}, which a rebuilt table would not have: what is denied would be allowed. Revoke ${them}, sync, and deny ${them} again.`,
+    );
+  }
+  const tracking = await ctx.exec().get<{
+    ledger: number;
+    ledgerType: string;
+    cdc: TFlag;
+    trackColumnsUpdated: TFlag | null;
+  }>(TRACKING_SQL, [q]);
+  if (tracking?.ledger) {
+    throw new Error(
+      `"${table.name}" is a ledger table (${tracking.ledgerType}), which a rebuilt table would not be, and a table can't become one later. Change its columns by hand.`,
+    );
+  }
   if (tracking?.cdc) {
     throw new Error(
       `"${table.name}" is tracked by change data capture, whose capture instance a rebuild would drop (enabling it again needs sp_cdc_enable_table and its msdb jobs). Disable it for the table, sync, and enable it again.`,
@@ -222,7 +284,14 @@ export async function readOwnObjects(ctx: TMssqlSyncContext): Promise<TOwnObject
         "its text can't be read (an encrypted or CLR trigger)",
       );
     }
-    own.push({ kind: "trigger", name: trigger.name, sql: triggerSql(table.name, trigger) });
+    const sql = triggerSql(table.name, trigger);
+    if (!sql) {
+      throw cannot(
+        `The trigger "${trigger.name}"`,
+        "the head of its text (CREATE TRIGGER <name> ON <table>) can't be read to name the table as it is now",
+      );
+    }
+    own.push({ kind: "trigger", name: trigger.name, sql });
   }
 
   if (tracking?.trackColumnsUpdated != null) {
@@ -262,18 +331,16 @@ function indexObject(q: string, rows: readonly TIndexRow[]): TOwnObject {
 /**
  * The trigger's own text run again (a `CREATE TRIGGER` starts its batch:
  * `sp_executesql`), its head naming the trigger and the table schema-
- * qualified as they are now (`TRIGGER_HEAD`; a text that does not start so
- * runs as written), under the QUOTED_IDENTIFIER / ANSI_NULLS it was
+ * qualified as they are now ({@link triggerTextNamed}; `undefined` when
+ * the head can't be read), under the QUOTED_IDENTIFIER / ANSI_NULLS it was
  * created with — set inside an outer `sp_executesql`, whose SET options
  * end with it — then its first / last places, then disabled when it was.
  */
-function triggerSql(table: string, trigger: TTriggerRow): string[] {
+function triggerSql(table: string, trigger: TTriggerRow): string[] | undefined {
   const name = `${bracket(trigger.schema)}.${bracket(trigger.name)}`;
   const on = `${bracket(trigger.schema)}.${bracket(table)}`;
-  const definition = trigger.definition!.replace(
-    TRIGGER_HEAD,
-    (_, create: string, onWord: string) => `${create}${name}${onWord}${on}`,
-  );
+  const definition = triggerTextNamed(trigger.definition!, name, on);
+  if (definition === undefined) return undefined;
   const text = mssqlStringLiteral(definition);
   const asCreated = trigger.quotedIdentifier && trigger.ansiNulls;
   const settings = `SET QUOTED_IDENTIFIER ${onOff(trigger.quotedIdentifier)}; SET ANSI_NULLS ${onOff(trigger.ansiNulls)}; `;

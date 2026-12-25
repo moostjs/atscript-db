@@ -52,3 +52,40 @@ export interface RoItemV3 {
 
     code?: string
 }
+
+// The last cases, on tables of their own in dbo: a DENY, an unreadable
+// trigger head, triggers with comments glued to the table's name, inbound
+// foreign keys disabled or untrusted.
+@db.table 'ro_more'
+export interface RoMoreV1 {
+    @meta.id
+    id: number.int
+
+    qty: number.int
+
+    code?: number.int
+}
+
+// code: an integer becomes a float
+@db.table 'ro_more'
+@db.sync.method 'recreate'
+export interface RoMoreV2 {
+    @meta.id
+    id: number.int
+
+    qty: number.int
+
+    code?: number
+}
+
+// A ledger table made by hand with RoMoreV1's columns; the model rebuilds it
+@db.table 'ro_ledger'
+@db.sync.method 'recreate'
+export interface RoLedger {
+    @meta.id
+    id: number.int
+
+    qty: number.int
+
+    code?: number
+}

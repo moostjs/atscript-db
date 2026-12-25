@@ -15,7 +15,9 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 120_000 });
 // indexes and a unique constraint, change tracking, made again on the new
 // table in the rebuild's transaction. One that does not fit stops the
 // rebuild and leaves the table as it was; a table under a security policy,
-// or with a masked column, is refused.
+// with a masked column or a DENY, a ledger table, a trigger whose head
+// can't be read are refused. A comment glued to the table's name in a
+// trigger's head stays a comment; inbound foreign keys keep their state.
 
 const DB = "atscript_sk_recreate_own";
 const T = `"ro_s"."ro_items"`;
@@ -294,5 +296,126 @@ describe.skipIf(!reachable)("[mssql live] a rebuild keeps what was added by hand
     expect(await indexes()).toEqual(OWN_INDEXES);
     expect(await tracking()).toBe(true);
     await expectInSync(space, [fx.RoItemV3]);
+  });
+
+  describe("its own tables", () => {
+    const M = `"dbo"."ro_more"`;
+    const moreId = async () =>
+      (await driver.get<{ id: number }>(`SELECT OBJECT_ID(?) AS "id"`, [M]))!.id;
+    const moreCode = async () =>
+      (
+        await driver.get<{ t: string }>(
+          `SELECT TYPE_NAME(c.system_type_id) AS "t" FROM sys.columns c WHERE c.object_id = OBJECT_ID(?) AND c.name = N'code'`,
+          [M],
+        )
+      )?.t;
+
+    beforeAll(async () => {
+      expect((await sync("RoMoreV1")).status).toBe("synced");
+      await driver.exec(`INSERT INTO ${M} ("id", "qty", "code") VALUES (1, 1, 1), (2, 2, NULL)`);
+    });
+
+    it("a DENY on it or a column is refused, unchanged", async () => {
+      await driver.exec(`CREATE USER ro_reader WITHOUT LOGIN`);
+      await driver.exec(`DENY SELECT ON ${M} ("code") TO ro_reader`);
+      await driver.exec(`DENY DELETE ON ${M} TO ro_reader`);
+      const before = await moreId();
+      const result = await sync("RoMoreV2");
+      expect(result.status).toBe("failed");
+      expect(errors(result)).toContain(
+        `"ro_more" has DENY DELETE to "ro_reader", DENY SELECT on "code" to "ro_reader", which a rebuilt table would not have: what is denied would be allowed. Revoke them, sync, and deny them again.`,
+      );
+      expect(await moreId()).toBe(before);
+      expect(await moreCode()).toBe("int");
+      await driver.exec(`REVOKE SELECT ON ${M} ("code") FROM ro_reader`);
+      await driver.exec(`REVOKE DELETE ON ${M} FROM ro_reader`);
+    });
+
+    it("a trigger whose head can't be read is refused, unchanged", async () => {
+      await driver.exec(
+        `/* a /* nested */ comment */ CREATE TRIGGER ro_nested ON ro_more AFTER INSERT AS BEGIN SET NOCOUNT ON; END`,
+      );
+      const before = await moreId();
+      const result = await sync("RoMoreV2");
+      expect(result.status).toBe("failed");
+      expect(errors(result)).toContain(
+        `The trigger "ro_nested" of "ro_more" is not in the model, and the head of its text (CREATE TRIGGER <name> ON <table>) can't be read to name the table as it is now`,
+      );
+      expect(await moreId()).toBe(before);
+      await driver.exec(`DROP TRIGGER ro_nested`);
+    });
+
+    it("keeps comments glued to the table's name in a trigger's head, and the state of inbound foreign keys", async () => {
+      // the comment hides the option: the trigger runs as its caller
+      await driver.exec(
+        `CREATE TRIGGER ro_glued ON dbo.ro_more--was: WITH EXECUTE AS OWNER\nAFTER INSERT AS BEGIN SET NOCOUNT ON; END`,
+      );
+      await driver.exec(
+        `CREATE TRIGGER ro_block ON dbo.ro_more/* audit */ AFTER UPDATE AS BEGIN SET NOCOUNT ON; END`,
+      );
+      await driver.exec(
+        `CREATE TRIGGER ro_dots ON ${DB}..ro_more AFTER DELETE AS BEGIN SET NOCOUNT ON; END`,
+      );
+      // an orphan row under each: neither key could be checked again
+      for (const child of ["ro_untrusted", "ro_off"]) {
+        await driver.exec(`CREATE TABLE ${child} ("id" INT PRIMARY KEY, "moreId" INT NULL)`);
+        await driver.exec(`INSERT INTO ${child} VALUES (1, 99)`);
+        await driver.exec(
+          `ALTER TABLE ${child} WITH NOCHECK ADD CONSTRAINT fk_${child} FOREIGN KEY ("moreId") REFERENCES ${M} ("id")`,
+        );
+      }
+      await driver.exec(`ALTER TABLE ro_off NOCHECK CONSTRAINT fk_ro_off`);
+      const heads = () =>
+        driver.all(
+          `SELECT tr.name AS "name", m.execute_as_principal_id AS "executeAs", ` +
+            `CAST(CASE WHEN m.definition LIKE N'%--was: WITH EXECUTE AS OWNER%' OR m.definition LIKE N'%/* audit */%' THEN 1 ELSE 0 END AS BIT) AS "comment" ` +
+            `FROM sys.triggers tr JOIN sys.sql_modules m ON m.object_id = tr.object_id ` +
+            `WHERE tr.parent_id = OBJECT_ID(?) ORDER BY tr.name`,
+          [M],
+        );
+      const fks = () =>
+        driver.all(
+          `SELECT name AS "name", is_disabled AS "disabled", is_not_trusted AS "untrusted" ` +
+            `FROM sys.foreign_keys WHERE referenced_object_id = OBJECT_ID(?) ORDER BY name`,
+          [M],
+        );
+      const HEADS = [
+        { name: "ro_block", executeAs: null, comment: true },
+        { name: "ro_dots", executeAs: null, comment: false },
+        { name: "ro_glued", executeAs: null, comment: true },
+      ];
+      const FKS = [
+        { name: "fk_ro_off", disabled: true, untrusted: true },
+        { name: "fk_ro_untrusted", disabled: false, untrusted: true },
+      ];
+      expect([await heads(), await fks()]).toEqual([HEADS, FKS]);
+      const before = await moreId();
+      const result = await sync("RoMoreV2");
+      expect([result.status, errors(result), result.entries[0]!.recreated]).toEqual([
+        "synced",
+        "",
+        true,
+      ]);
+      expect(await moreId()).not.toBe(before);
+      expect(await moreCode()).toBe("float");
+      expect([await heads(), await fks()]).toEqual([HEADS, FKS]);
+      await expectInSync(space, [fx.RoMoreV2]);
+    });
+
+    it("a ledger table is refused, unchanged", async () => {
+      await driver.exec(
+        `CREATE TABLE ro_ledger ("id" INT NOT NULL CONSTRAINT "PK_ro_ledger" PRIMARY KEY, "qty" INT NOT NULL, "code" INT NULL) WITH (LEDGER = ON (APPEND_ONLY = ON))`,
+      );
+      await driver.exec(`INSERT INTO ro_ledger ("id", "qty", "code") VALUES (1, 1, 1)`);
+      const result = await sync("RoLedger");
+      expect(result.status).toBe("failed");
+      expect(errors(result)).toContain(
+        `"ro_ledger" is a ledger table (APPEND_ONLY_LEDGER_TABLE), which a rebuilt table would not be, and a table can't become one later. Change its columns by hand.`,
+      );
+      const ledger = await driver.get<{ ledger: number }>(
+        `SELECT ledger_type AS "ledger" FROM sys.tables WHERE object_id = OBJECT_ID(N'ro_ledger')`,
+      );
+      expect(ledger).toEqual({ ledger: 3 });
+    });
   });
 });
