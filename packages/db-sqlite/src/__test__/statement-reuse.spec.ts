@@ -96,6 +96,18 @@ describe("BetterSqlite3Driver statement cache", () => {
     driver.close();
   });
 
+  it("one PRAGMA through exec keeps the statements, a script or DDL does not", () => {
+    const driver = new BetterSqlite3Driver(":memory:");
+    driver.exec("CREATE TABLE t (id INTEGER PRIMARY KEY)");
+    driver.run("INSERT INTO t (id) VALUES (?)", [1]);
+    const kept = cacheSize(driver);
+    driver.exec("PRAGMA defer_foreign_keys = ON");
+    expect(cacheSize(driver)).toBe(kept);
+    driver.exec("PRAGMA defer_foreign_keys = ON; CREATE TABLE u (id INTEGER)");
+    expect(cacheSize(driver)).toBe(0);
+    driver.close();
+  });
+
   it("runs BEGIN / COMMIT / ROLLBACK through statements prepared once", () => {
     const driver = new BetterSqlite3Driver(":memory:");
     driver.exec("CREATE TABLE t (id INTEGER PRIMARY KEY)");

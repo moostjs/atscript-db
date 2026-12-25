@@ -220,7 +220,7 @@ describe("@db.json on a primitive field", () => {
     const rootDir = mkdtempSync(join(tmpdir(), "ref-effective-annotations-"));
     writeFileSync(
       join(rootDir, "fixture.as"),
-      `@db.table 'rea_json'\nexport interface JsonRow {\n    @meta.id\n    id: number.int\n    @db.json\n    score?: number\n}\n`,
+      `@db.table 'rea_json'\nexport interface JsonRow {\n    @meta.id\n    id: number.int\n    @db.json\n    score?: number\n    @db.json\n    extra?: unknown\n}\n`,
     );
     const repo = await build({
       rootDir,
@@ -231,8 +231,9 @@ describe("@db.json on a primitive field", () => {
       .flat()
       .filter((m) => m.severity === 2)
       .map((m) => m.message);
-    expect(warnings).toContain(
+    // once: for `score`; any JSON value has no typed column
+    expect(warnings).toEqual([
       "@db.json on a primitive field stores it as one JSON column — filterable only with $exists and never sortable; drop @db.json for a typed scalar column",
-    );
+    ]);
   });
 });

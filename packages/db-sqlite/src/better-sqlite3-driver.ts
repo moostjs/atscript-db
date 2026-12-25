@@ -33,6 +33,7 @@ const DEFAULT_STATEMENT_CACHE_SIZE = 256;
 const MAX_CACHED_SQL_LENGTH = 8192;
 /** Schema introspection (`PRAGMA …`) is never cached: it is cold, and a pragma may bake schema state in at prepare time. */
 const PRAGMA_RE = /^\s*pragma\b/i;
+const ONE_PRAGMA_RE = /^\s*pragma\b[^;]*;?\s*$/i;
 /** Transaction-control statements `exec` runs through a statement prepared once. */
 const TX_CONTROL_SQL = new Set(["BEGIN", "BEGIN IMMEDIATE", "COMMIT", "ROLLBACK"]);
 
@@ -177,7 +178,10 @@ export class BetterSqlite3Driver implements TSqliteDriver {
       return;
     }
     this.db.exec(sql);
-    // `exec` carries DDL / PRAGMAs / ATTACH: drop the cached statements
+    // One pragma, such as `defer_foreign_keys` in each transaction, changes no table
+    // and attaches nothing; where it matters SQLite prepares again by itself.
+    if (ONE_PRAGMA_RE.test(sql)) return;
+    // `exec` carries DDL / ATTACH: drop the cached statements
     // (SQLite would re-prepare them anyway; this releases the ones over
     // dropped tables, and `BEGIN IMMEDIATE` locks the databases attached
     // when it was prepared — `ATTACH` does not re-prepare it).
