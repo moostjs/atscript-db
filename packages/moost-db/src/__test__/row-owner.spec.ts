@@ -361,7 +361,9 @@ describe("rowOwner() — /meta", () => {
         metaFields: { tenantId: { sortable: true, filterable: true, readOnly } },
       }).validate({ label: "x" }, "insert");
     validate(true);
-    expect(() => validate()).toThrow("tenantId");
+    expect(() => validate()).toThrow(
+      expect.objectContaining({ errors: [expect.objectContaining({ path: "tenantId" })] }),
+    );
   });
 });
 
