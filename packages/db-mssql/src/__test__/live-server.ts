@@ -128,18 +128,46 @@ function createDatabaseSql(db: string, azure: boolean): string {
 export async function recreateMssqlDatabase(database: string, rcsi = true): Promise<string> {
   const db = databaseName(database);
   await dropMssqlDatabase(db);
-  await withAdmin(async (driver) => {
-    const azure = await isAzureSql(driver);
-    await driver.exec(createDatabaseSql(db, azure));
+  const azure = await withAdmin(async (driver) => {
+    const isAzure = await isAzureSql(driver);
+    await driver.exec(createDatabaseSql(db, isAzure));
     // Azure SQL creates it with READ_COMMITTED_SNAPSHOT ON already; there an
     // ALTER right after the CREATE fails now and then (5069), or makes the
-    // first login fail — so it runs only to turn it OFF
-    if (azure && rcsi) return;
-    await driver.exec(
-      `ALTER DATABASE [${db}] SET READ_COMMITTED_SNAPSHOT ${rcsi ? "ON" : "OFF"} WITH ROLLBACK IMMEDIATE`,
-    );
+    // first login fail — so it runs only to turn it OFF, and again on a failure
+    if (isAzure && rcsi) return isAzure;
+    const alter = () =>
+      driver.exec(
+        `ALTER DATABASE [${db}] SET READ_COMMITTED_SNAPSHOT ${rcsi ? "ON" : "OFF"} WITH ROLLBACK IMMEDIATE`,
+      );
+    await (isAzure ? settling(alter) : alter());
+    return isAzure;
   });
-  return mssqlServer.dbUrl(db);
+  const url = mssqlServer.dbUrl(db);
+  // Azure SQL refuses logins to a new database for a moment
+  if (azure) await settling(() => withDriver(url, (driver) => driver.get("SELECT 1 AS one")));
+  return url;
+}
+
+/** `fn` again, up to 10 times 3 s apart, while it fails: for what Azure SQL refuses right after a CREATE DATABASE. */
+async function settling<R>(fn: () => Promise<R>): Promise<R> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (attempt >= 10) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  }
+}
+
+/** `fn` over a fresh driver on `url`, closed after. */
+async function withDriver<R>(url: string, fn: (driver: MssqlDriver) => Promise<R>): Promise<R> {
+  const driver = new MssqlDriver(url, { logger: quiet });
+  try {
+    return await fn(driver);
+  } finally {
+    await driver.close().catch(() => undefined);
+  }
 }
 
 /**
