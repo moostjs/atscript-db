@@ -30,7 +30,7 @@ import { applyTerminalRefs } from "./terminal-ref";
  * `db.patch.strategy`, `db.default*`, `db.onUpdate.now` / `.inc`, `db.column.version`
  * and `.token`, `db.column.derived`, `db.writable.create` / `.update`) and the
  * client-facing `db.http.path` /
- * `db.writeOnly` / `db.sort.nulls` and the quantity keys a UI formats a number with
+ * `db.writeOnly` / `db.sort.nulls`, the marks `db.column.dimension` / `.measure`, and the quantity keys a UI formats a number with
  * (`db.amount.currency` / `.ref`, `db.amount.minor` / `.ref`, `db.unit` / `.ref`, `db.column.precision`), and
  * the computed-view-field markers (`db.compute` as `true`, `db.compute.host` as
  * its input list); strips every other `db.*` (table, column,
@@ -64,6 +64,9 @@ const META_DB_KEYS: ReadonlySet<string> = new Set([
   "db.column.derived",
   // A field's default NULL placement in sorts: UIs show it next to the sort.
   "db.sort.nulls",
+  // What a client may offer to group by and to calculate with.
+  "db.column.dimension",
+  "db.column.measure",
   // the write lifecycle: forms render the field read-only in
   // the write that may not set it, the db-client validator never requires it there.
   ...WRITABLE_KEYS,

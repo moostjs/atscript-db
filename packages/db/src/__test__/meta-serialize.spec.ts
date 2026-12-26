@@ -48,6 +48,15 @@ describe("serializeMetaType", () => {
   });
 });
 
+// WHY: a client that shows totals offers these fields only; `groupable` in
+// `fields` is true for ids too on a table without marks.
+it("serves the dimension and measure marks", async () => {
+  const { BucketStrict } = await import("./fixtures/bucket-events.as");
+  const { props } = (serializeMetaType(BucketStrict) as any).type;
+  expect(props.openedAt.metadata["db.column.dimension"]).toBe(true);
+  expect(props.points.metadata["db.column.measure"]).toBe(true);
+});
+
 describe("resolveTerminalRef", () => {
   it("walks the chain to the terminal prop and reports FK inheritance", () => {
     const t = resolveTerminalRef(propOf(ms.MsIssueView, "code"))!;
