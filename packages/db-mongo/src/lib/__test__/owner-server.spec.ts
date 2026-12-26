@@ -1,15 +1,10 @@
 import { DbSpace } from "@atscript/db";
 import { SchemaSync } from "@atscript/db/sync";
 import type { MongoClient } from "mongodb";
-import { afterAll, beforeAll, beforeEach, describe, expect } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect } from "vite-plus/test";
 
-import {
-  ownerCases,
-  ownerTables,
-  ownerViews,
-  seedOwners,
-} from "../../../../db/test-kit/owner-cases";
-import { ownerProperty } from "../../../../db/test-kit/owner-property";
+import { ownerSuite, ownerTables, ownerViews } from "../../../../db/test-kit/owner-cases";
+import { ownerAdoption } from "../../../../db/test-kit/owner-adoption";
 import { MongoAdapter } from "../mongo-adapter";
 import { prepareFixtures } from "./test-utils";
 
@@ -18,11 +13,14 @@ import { prepareFixtures } from "./test-utils";
 let server: any;
 let client: MongoClient;
 let space: DbSpace;
+let reopen: () => DbSpace;
 let fx: Record<string, any>;
+let later: Record<string, any>;
 
 beforeAll(async () => {
   await prepareFixtures();
   fx = await import("./fixtures/owned.as");
+  later = await import("./fixtures/owned-later.as");
   const { MongoMemoryReplSet } = await import("mongodb-memory-server-core");
   const { MongoClient: MC } = await import("mongodb");
   server = await MongoMemoryReplSet.create({
@@ -32,6 +30,7 @@ beforeAll(async () => {
   client = new MC(server.getUri());
   await client.connect();
   const db = client.db("row_owner");
+  reopen = () => new DbSpace(() => new MongoAdapter(db, client));
   space = new DbSpace(() => new MongoAdapter(db, client));
   const types = [...ownerTables(fx), ...ownerViews(fx, true)];
   expect((await new SchemaSync(space).run(types)).status).not.toBe("error");
@@ -42,9 +41,11 @@ afterAll(async () => {
   if (server) await server.stop();
 });
 
-beforeEach(() => seedOwners({ space, fx }));
-
 describe("[mongodb] the owner of a row", () => {
-  ownerCases(() => ({ space, fx }), { views: true });
-  ownerProperty(() => ({ space, fx }), 10);
+  ownerSuite(() => ({ space, fx }), { views: true, rounds: 10, reopen: () => reopen() });
+
+  ownerAdoption(
+    () => new DbSpace(() => new MongoAdapter(client.db("row_owner_later"), client)),
+    () => later,
+  );
 });

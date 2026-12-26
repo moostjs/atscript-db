@@ -38,6 +38,8 @@ const acme = db.of({ tenantId }); // a bound space: getTable / getView / get
 
 **Views**: owned like their `@db.view.for` table when they show all its owner fields (any name) AND every join of an owned table compares the owner (`Customer.tenantId = Invoice.tenantId`, joined by `and`). Else only `ofAll()`; the error says what is missing. `@db.table.ownedBy` on the view itself: you vouch for it. External views need it.
 
+**Rows that exist already** get their owner in the sync that adds the field: `rewriteRowsStep(Invoice, { phase: "beforeConstraints", field: "tenantId", map: (t, row) => t || ownerOf(row) })` from `@atscript/db/sync`. It is the only code that can change the owner of a stored row; without it only `ofAll()` finds the old rows. Insert missing tenants in a data step before it.
+
 ## HTTP
 
 A controller of an owned table or view does not start without `rowOwner()`:
@@ -59,4 +61,4 @@ export class InvoicesController extends AsDbController<typeof Invoice> {
 
 ## Not covered
 
-SQL of your own; `onDelete` follows foreign keys whoever owns the rows; schema sync and data steps work on all rows; vector search on SQLite / MongoDB can give short pages unless the owner field has `@db.search.filter`.
+The table of the owners itself (`Tenant`): it has no owner, `db.of(…).getTable(Tenant)` reads and deletes all its rows (with `cascade` those of the others too), so its controller needs a row rule; SQL of your own; `onDelete` follows foreign keys whoever owns the rows; schema sync and data steps work on all rows; vector search on SQLite / MongoDB can give short pages unless the owner field has `@db.search.filter`.

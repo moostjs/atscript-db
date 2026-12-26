@@ -417,6 +417,39 @@ export function ownerCases(getWorld: () => TOwnerWorld, options: TOwnerCaseOptio
     });
   });
 
+  it("matches the exact text of an owner only", async () => {
+    const long = "L".repeat(255);
+    const stored = ["acme", "acme-\u00E9", "acme\uFFFD", "Stra\u00DFe", "10", long];
+    await all("OwTag").insertMany(
+      stored.map((tenantId, i) => ({ id: `e${i}`, tenantId, label: "x" })),
+    );
+    for (const owner of stored) expect(await of("OwTag", owner).count({ filter: {} })).toBe(1);
+    const others = {
+      case: "ACME",
+      "no accent": "acme-e",
+      "decomposed accent": "acme-e\u0301",
+      "two letters for one": "Strasse",
+      "full width": "\uFF41\uFF43\uFF4D\uFF45",
+      "zero width": "ac\u200Bme",
+      "soft hyphen": "ac\u00ADme",
+      "a byte order mark inside": "ac\uFEFFme",
+      control: "acme\u0001",
+      nul: "acme\u0000",
+      "nul and more": "acme\u0000x",
+      unassigned: "acme\u{10FFFE}",
+      "half a character": "acme\uD800",
+      wildcards: "acm_",
+      number: "10.0",
+      exponent: "1e1",
+      longer: `${long}X`,
+    };
+    for (const [what, owner] of Object.entries(others)) {
+      // (a server may refuse the text itself)
+      const found = await (async () => of("OwTag", owner).count({ filter: {} }))().catch(() => 0);
+      expect(found, what).toBe(0);
+    }
+  });
+
   describe("ofAll", () => {
     it("reads and writes the rows of every owner, and leads to them", async () => {
       const every = all("OwInvoice");

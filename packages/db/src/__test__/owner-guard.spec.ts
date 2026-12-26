@@ -126,6 +126,7 @@ describe("of()", () => {
     "a ",
     " a",
     "a\n",
+    "a\uD800",
     "\u00A0a",
     Number.NaN,
     Infinity,

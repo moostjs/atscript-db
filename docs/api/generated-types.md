@@ -94,6 +94,7 @@ The helpers read static members of the class. They exist in the `.d.ts` only, ne
 | `__navProps`           | `NavPropsOf`                         | the relations                                                       |
 | `__pk`                 | `PrimaryKeyOf`                       | the key                                                             |
 | `__version`            | `VersionKeyOf`                       | the version field                                                   |
+| `__owner`              | `OwnerOf`                            | the fields that say [whose a row is](/api/row-owner)                |
 | `__dim`, `__measure`   |                                      | the fields marked as [dimension and measure](/api/dimensions)       |
 | `__write`              | `WriteOf` from `@atscript/db-client` | on a [writable view](/views/writable-views): the class of its table |
 

@@ -344,11 +344,12 @@ function invalidOwner(path: string, message: string): DbError {
 /**
  * Whether `value` can name an owner: a number, or a text that is not empty
  * and has no blanks around it — a database that pads texts (SQL Server,
- * MySQL's older collations) finds `acme` for `acme `.
+ * MySQL's older collations) finds `acme` for `acme `. Nor half of a surrogate
+ * pair: the drivers store U+FFFD for any of them.
  */
 export function isPlainOwner(value: unknown): value is string | number {
   return typeof value === "string"
-    ? value !== "" && value === value.trim()
+    ? value !== "" && value === value.trim() && !/\p{Surrogate}/u.test(value)
     : Number.isFinite(value);
 }
 
@@ -365,7 +366,10 @@ function shapeOf(value: unknown): string {
   if (value === null || value === undefined || value === "")
     return JSON.stringify(value) ?? "undefined";
   if (typeof value === "string") {
-    return value.trim() === "" ? "a blank text" : "a text with blanks around it";
+    if (value.trim() === "") return "a blank text";
+    return value === value.trim()
+      ? "a text that is no valid Unicode"
+      : "a text with blanks around it";
   }
   if (typeof value === "number") return String(value);
   return Array.isArray(value) ? "an array" : `a value of type ${typeof value}`;

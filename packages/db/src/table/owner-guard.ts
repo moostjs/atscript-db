@@ -247,7 +247,7 @@ export function noOwner(path: string): DbError {
   return new DbError("OWNER_MISMATCH", [
     {
       path,
-      message: `"${path.replace(/^\[\d+\]\./, "")}" names no owner: it is empty, or has blanks around it`,
+      message: `"${path.replace(/^\[\d+\]\./, "")}" names no owner: it is empty, has blanks around it or is no valid Unicode`,
     },
   ]);
 }

@@ -1,9 +1,9 @@
 import { DbSpace } from "@atscript/db";
 import { SchemaSync } from "@atscript/db/sync";
-import { afterAll, beforeAll, beforeEach, describe, expect, vi } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, vi } from "vite-plus/test";
 
-import { ownerCases, ownerTables, ownerViews, seedOwners } from "../../../db/test-kit/owner-cases";
-import { ownerProperty } from "../../../db/test-kit/owner-property";
+import { ownerSuite, ownerTables, ownerViews } from "../../../db/test-kit/owner-cases";
+import { ownerAdoption } from "../../../db/test-kit/owner-adoption";
 import { PgDriver } from "../pg-driver";
 import { PostgresAdapter } from "../postgres-adapter";
 import { dropPgDatabase, pgReachable, recreatePgDatabase } from "./live-server";
@@ -15,6 +15,7 @@ const DB = "atscript_owner";
 const reachable = await pgReachable();
 
 let space: DbSpace;
+let reopen: () => DbSpace;
 let fx: Record<string, any>;
 
 describe.skipIf(!reachable)("[postgres live] the owner of a row", () => {
@@ -22,6 +23,7 @@ describe.skipIf(!reachable)("[postgres live] the owner of a row", () => {
     await prepareFixtures();
     fx = await import("./fixtures/owned.as");
     const driver = new PgDriver({ connectionString: await recreatePgDatabase(DB) });
+    reopen = () => new DbSpace(() => new PostgresAdapter(driver));
     space = new DbSpace(() => new PostgresAdapter(driver), { onClose: () => driver.close() });
     const types = [...ownerTables(fx), ...ownerViews(fx, true)];
     const result = await new SchemaSync(space).run(types, { force: true });
@@ -33,8 +35,23 @@ describe.skipIf(!reachable)("[postgres live] the owner of a row", () => {
     await dropPgDatabase(DB);
   });
 
-  beforeEach(() => seedOwners({ space, fx }));
+  ownerSuite(() => ({ space, fx }), { views: true, rounds: 6, reopen: () => reopen() });
 
-  ownerCases(() => ({ space, fx }), { views: true });
-  ownerProperty(() => ({ space, fx }), 6);
+  describe("later", () => {
+    const LATER = "atscript_owner_later";
+    let later: Record<string, any>;
+    let driver: PgDriver;
+    beforeAll(async () => {
+      later = await import("./fixtures/owned-later.as");
+      driver = new PgDriver({ connectionString: await recreatePgDatabase(LATER) });
+    });
+    afterAll(async () => {
+      await driver?.close();
+      await dropPgDatabase(LATER);
+    });
+    ownerAdoption(
+      () => new DbSpace(() => new PostgresAdapter(driver)),
+      () => later,
+    );
+  });
 });

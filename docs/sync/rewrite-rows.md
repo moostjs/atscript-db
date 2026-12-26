@@ -66,7 +66,9 @@ Applied to its own result, `map` must return the same. `messages.slice(-20)` doe
 
 **Without `field`**, `map` gets the whole row and returns it with your changes. A field that you leave out stays as it is, `null` empties it, and the primary key never changes. The step then runs again whenever a field is added or removed, or the rules of any field change.
 
-Each changed row is checked against the model. If one still breaks a rule, the step fails and its writes are undone. Fields that [only an insert may set](/api/write-lifecycle) are written too.
+Each changed row is checked against the model. If one still breaks a rule, the step fails and its writes are undone. Fields that [only an insert may set](/api/write-lifecycle) are written too, and so is the [owner of a row](/api/row-owner#adopt).
+
+If a row is deleted or gets another key while the step runs, the step fails too. The next sync runs it again.
 
 ## Next steps
 

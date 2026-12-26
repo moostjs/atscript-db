@@ -43,12 +43,13 @@ await customers.count({ filter: { voucher: "AB3" } }); // 0
 | MongoDB    | exact                    | exact      | ignores case                     | ignores case and accents |
 | memory     | exact                    | exact      | **exact**                        | exact                    |
 
-"Exact" means that every character counts. "Ignores accents" means that `é` is equal to `e`. This holds for `=`, `$ne`, `$in`, `$nin`, for unique indexes and for the groups of a [total](/api/aggregation). Only MongoDB always groups by the exact text.
+"Exact" means that every character counts, except spaces at the end on MySQL and SQL Server. "Ignores accents" means that `é` is equal to `e`. This holds for `=`, `$ne`, `$in`, `$nin`, for unique indexes and for the groups of a [total](/api/aggregation). Only MongoDB always groups by the exact text.
 
 - `'nocase'` and `'binary'` mean nearly the same everywhere. `'unicode'` does not: use it only for the order of rows.
 - The memory database ignores the annotation. A test in memory does not show what `'nocase'` does.
 - On PostgreSQL, `'nocase'` needs the extension `citext`. Sync installs it if it may.
-- On SQL Server, text without the annotation follows the collation of the database. A stock server ignores case, but not accents. With `=` it also ignores spaces at the end, with `'binary'` too. A foreign key always has the collation of the field that it refers to. See [SQL Server](/adapters/mssql#text).
+- On SQL Server, text without the annotation follows the collation of the database. A stock server ignores case, but not accents. A foreign key always has the collation of the field that it refers to. See [SQL Server](/adapters/mssql#text).
+- On MySQL and SQL Server, `=` ignores spaces at the end, with `'binary'` too: `"aB3 "` finds `"aB3"`. [`@normalize.trim`](/api/normalization) keeps them out.
 - On MongoDB, the filter of `updateMany()` and `deleteMany()` compares a `'nocase'` field exactly, and grouped queries refuse some comparisons: see [Upper and lower case on MongoDB](/adapters/mongodb-queries#collation).
 
 ::: tip For email addresses, store one form

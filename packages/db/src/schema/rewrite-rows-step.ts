@@ -77,7 +77,8 @@ export interface TRewriteRowOptions<Row> extends TRewriteRowsCommon {
  * `map` and writes only the rows it changed — as a patch of the changed
  * top-level fields, validated against the current type. Fields written only
  * by the insert (`@db.writable.create`, `number.timestamp.created`) are
- * rewritten like any other. It runs at sync, in the step's transaction, never
+ * rewritten like any other, and so is the owner of a row
+ * (`@db.table.ownedBy`): a step is how the rows of a table get one. It runs at sync, in the step's transaction, never
  * at read time.
  *
  * ```ts
@@ -148,8 +149,13 @@ async function rewriteRows(
       .map((row) => rowPatch(row, opts, keys, sealed))
       .filter((p) => p !== undefined);
     if (patches.length > 0) {
-      // server code: writes create-only fields too
-      await table.bulkUpdate(patches, SERVER_WRITE);
+      // server code: writes create-only fields and the owner too
+      const { matchedCount } = await table.bulkUpdate(patches, SERVER_WRITE);
+      if (matchedCount !== patches.length) {
+        throw new Error(
+          `rewriteRowsStep: "${table.tableName}": only ${matchedCount} of ${patches.length} rows were found again — they changed while the step ran`,
+        );
+      }
       written += patches.length;
     }
     if (rows.length < batchSize) break;

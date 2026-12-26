@@ -84,8 +84,12 @@ await acme.getTable(Tenant).findMany({ filter: {}, controls: { $with: [{ name: "
 ```
 
 - The owner is an object that names the field, also when there is only one.
-- A table without an owner, like `Tenant`, gives all its rows, and leads to the invoices of `acme` only. Without the bound space it refuses to load them.
+- A table without an owner leads to the invoices of `acme` only. Without the bound space it refuses to load them.
 - A table with other owner fields is refused (`OWNER_INVALID`).
+
+::: warning The table of the customers has no owner
+`Tenant` gives all its rows, also here: `acme.getTable(Tenant).deleteOne("other")` deletes another customer, and with [`@db.rel.onDelete 'cascade'`](/relations/referential-actions) everything that belongs to it. Limit such a table yourself, over HTTP with a [rule for its rows](/http/row-access).
+:::
 
 ## An owner of several fields {#several}
 
@@ -135,6 +139,40 @@ Every query compares the owner, so put it first in your [indexes](/api/indexes).
 ::: warning Put the owner in every unique index
 A unique index counts for the whole table. Without the owner in it, a conflict tells a customer that another one has the value. With `tenant_number` above, two customers can both have an invoice with the number 1.
 :::
+
+## Add an owner to a table that has rows {#adopt}
+
+Add the field and the annotation to the model, as above. The rows that are there already get their owner in the same [sync](/sync/), with a [step](/sync/rewrite-rows):
+
+```ts
+// src/sync.ts
+import { rewriteRowsStep, syncSchema } from "@atscript/db/sync";
+
+// The list holds all your models: a table that is missing in it is deleted.
+await syncSchema(db, [Tenant, Invoice], {
+  onError: "throw",
+  dataSteps: [
+    {
+      id: "first-tenant",
+      phase: "beforeConstraints",
+      async run(space) {
+        await space.getTable(Tenant).insertOne({ id: "acme", name: "Acme" });
+      },
+    },
+    rewriteRowsStep(Invoice, {
+      phase: "beforeConstraints",
+      field: "tenantId",
+      map: (tenantId, row) => tenantId || "acme",
+    }),
+  ],
+});
+```
+
+`map` gets the row too, so it can find the owner in another field. `beforeConstraints` means that the rows have their owner before the foreign key and the unique index are made. Leave out the first step if the tenants exist already.
+
+Such a step is the only code that can give a stored row another owner. If you forget it, the old rows belong to nobody: no `of()` finds them, only `ofAll()` does.
+
+Every place that reads the table must now say whose rows it means, and [`getTable(Invoice).findMany()`](#of) no longer compiles.
 
 ## Views {#views}
 
@@ -187,7 +225,8 @@ The owner decides whose rows there are. What a user may do with them is still th
 - **SQL of your own.** The driver of the database knows nothing about owners. For this reason `getTable(Invoice).dbAdapter` refuses everything that reaches rows, except on `ofAll()`.
 - **Values that are taken.** A unique index without the owner in it, and an id that the client chooses, tell by their conflict that another owner has the value. Put the owner in every unique index, and let the server [make the ids](/api/defaults).
 - **Deleting along foreign keys.** `@db.rel.onDelete` follows the key, whoever owns the rows. Rows of two owners can only be linked with `ofAll()` or with SQL of your own.
-- **Schema sync and data steps** work on all rows.
+- **Tables without an owner**, such as the [table of the customers](#space) itself.
+- **Schema sync and data steps** work on all rows. Sync refuses two models of one table when only one of them has the annotation.
 - **[Vector search](/search/vector-search#pre-filtering)** on SQLite and MongoDB can find the nearest rows of all first and then drop those of others, so a page can be short or empty. Mark the owner field with `@db.search.filter`, and the search itself leaves them out.
 
 ## Next steps

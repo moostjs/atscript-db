@@ -1706,10 +1706,19 @@ export class SchemaSync {
     const refusals = new Map<string, string[]>();
 
     // Sync tracks objects by their bare name: of two it would create one
-    const schemaOf = new Map<string, string>();
-    for (const { tableName, schema = "" } of d.allReadables) {
-      const other = schemaOf.get(tableName);
-      if (other === undefined) schemaOf.set(tableName, schema);
+    const known = new Map<string, { schema: string; owned: boolean }>();
+    for (const { tableName, schema = "", ownership } of d.allReadables) {
+      const owned = ownership !== undefined;
+      const same = known.get(tableName);
+      const other = same?.schema;
+      if (same && same.owned !== owned) {
+        addRefusal(
+          refusals,
+          tableName,
+          `Two models of "${tableName}" differ in @db.table.ownedBy: the one without it gives everybody the rows of all owners. Repeat the annotation there`,
+        );
+      }
+      if (other === undefined) known.set(tableName, { schema, owned });
       else if (other !== schema) {
         addRefusal(
           refusals,
