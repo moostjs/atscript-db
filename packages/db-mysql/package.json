@@ -1,6 +1,6 @@
 {
   "name": "@atscript/db-mysql",
-  "version": "0.1.258",
+  "version": "0.1.259",
   "description": "MySQL and MariaDB adapter for @atscript/db with mysql2 driver support.",
   "keywords": [
     "atscript",
