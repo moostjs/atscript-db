@@ -159,8 +159,9 @@ export class DbSpace implements AsyncDisposable {
 
   /**
    * This space for the rows of one owner: its tables and views are bound
-   * already (`@db.table.ownedBy`), and nothing in it leads to the rows of
-   * somebody else.
+   * already (`@db.table.ownedBy`), and so are the related rows of the others.
+   * A table without an owner gives all its rows, that of the owners themselves
+   * too.
    *
    * ```typescript
    * const books = db.of({ tenantId })
@@ -216,11 +217,7 @@ export class DbSpace implements AsyncDisposable {
       this._fkLookupTargets.clear();
       this._referencedFields = undefined;
       readable.setCascadeResolver((tableName) => this._getCascadeTargets(tableName));
-      readable.setFkLookupResolver((tableName, owner) =>
-        owner
-          ? this._findTable(tableName)?._ownedFkTarget(owner)
-          : this._getFkLookupTarget(tableName),
-      );
+      readable.setFkLookupResolver((tableName) => this._getFkLookupTarget(tableName));
       readable.setEncryption(this._encryption);
       readable.setUnwritable(this._unwritable);
       this._readables.set(type, readable as AtscriptDbReadable);
@@ -510,13 +507,10 @@ export class DbSpace implements AsyncDisposable {
   }
 
   private _scanFkLookupTarget(tableName: string): TFkLookupTarget | undefined {
-    const table = this._findTable(tableName);
-    return table && fkLookupTargetOf(table._unowned());
-  }
-
-  private _findTable(tableName: string): AtscriptDbTable | undefined {
     for (const table of this._allTables) {
-      if (table.tableName === tableName) return table;
+      if (table.tableName === tableName) {
+        return fkLookupTargetOf(table._unowned());
+      }
     }
     return undefined;
   }

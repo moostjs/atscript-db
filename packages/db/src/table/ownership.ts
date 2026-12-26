@@ -256,9 +256,19 @@ function viewOwnership(type: TAtscriptAnnotatedType): TOwnership | undefined {
   for (const join of owned) {
     const { ownership } = join;
     if (!ownership!.fields) return { problem: `it reads "${join.name}": ${ownership!.problem}` };
+    const [own, joined] = [entry.ownership.fields, ownership!.fields].map((fields) =>
+      fields.map(({ name }) => `"${name}"`).toSorted(),
+    );
+    if (own!.join() !== joined!.join()) {
+      return {
+        problem:
+          `it joins "${join.name}", whose owner is ${joined!.join(" and ")}, ` +
+          `to the rows of "${entry.name}", whose owner is ${own!.join(" and ")}`,
+      };
+    }
     const loose = ownership!.fields.find((field) => !comparesOwner(join, field, entry.type, tied));
-    if (loose || ownership!.fields.length !== entry.ownership.fields.length) {
-      const name = (loose ?? ownership!.fields[0]!).path;
+    if (loose) {
+      const name = loose.path;
       return {
         problem:
           `it joins "${join.name}" without its owner — add ` +

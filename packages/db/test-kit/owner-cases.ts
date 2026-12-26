@@ -1,5 +1,7 @@
 import type { DbSpace } from "@atscript/db";
-import { describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
+
+import { ownerProperty } from "./owner-property";
 
 /**
  * Shared cases for tables with an owner (`@db.table.ownedBy`), built from
@@ -11,7 +13,10 @@ import { describe, expect, it } from "vite-plus/test";
 type Row = Record<string, any>;
 
 export interface TOwnerWorld {
+  /** Where the tables of an owner are asked. */
   space: DbSpace;
+  /** Where the tests look at the rows of everybody; default: `space`. */
+  seen?: DbSpace;
   fx: Record<string, any>;
 }
 
@@ -52,8 +57,8 @@ export const ownerViews = (fx: Record<string, any>, all: boolean) => [
 ];
 
 /** The table of `type`, untyped — with every row (`ofAll()`) when it has owners. */
-export function allRows({ space, fx }: TOwnerWorld, name: string): any {
-  const table = space.get(fx[name]) as any;
+export function allRows({ space, seen = space, fx }: TOwnerWorld, name: string): any {
+  const table = seen.get(fx[name]) as any;
   return fx[name].metadata.has("db.table.ownedBy") ? table.ofAll() : table;
 }
 
@@ -139,6 +144,33 @@ const refusal = (promise: Promise<unknown>) =>
     () => "no error",
     (error: any) => [error.code, error.errors?.map((e: Row) => [e.path, e.code, e.message])],
   );
+
+/**
+ * All cases and the property, over the rows {@link seedOwners} writes before
+ * each — in the space that synced, and in a new one for every question, which
+ * has used no other table yet, as in a process that was just started.
+ */
+export function ownerSuite(
+  getWorld: () => TOwnerWorld,
+  options: TOwnerCaseOptions & { rounds: number; reopen?: () => DbSpace },
+): void {
+  const { rounds, reopen } = options;
+  beforeEach(() => seedOwners(getWorld()));
+
+  describe("in the space that synced", () => {
+    ownerCases(getWorld, options);
+    ownerProperty(getWorld, rounds);
+  });
+
+  describe.skipIf(!reopen)("in a space that has used no table yet", () => {
+    const fresh = () => {
+      const { space, fx } = getWorld();
+      return { space: reopen!(), seen: space, fx };
+    };
+    ownerCases(fresh, options);
+    ownerProperty(fresh, rounds);
+  });
+}
 
 export function ownerCases(getWorld: () => TOwnerWorld, options: TOwnerCaseOptions): void {
   const of = (name: string, owner: unknown = "a") =>
@@ -561,6 +593,48 @@ export function ownerCases(getWorld: () => TOwnerWorld, options: TOwnerCaseOptio
         expect(result.insertedCount).toBe(1);
       });
       expect((await all("OwCustomer").findById("ca8")).tenantId).toBe("a");
+    });
+  });
+
+  describe("a nested parent over the owner's own foreign key", () => {
+    const tenants = async () =>
+      (await all("OwTenant").findMany({ filter: {}, controls: { $sort: { id: 1 } } })).map(
+        (t: Row) => [t.id, t.name],
+      );
+    const row = { id: "ca1", code: "c1", name: "Ann" };
+
+    it.each([
+      ["another owner", { id: "b", name: "taken over" }],
+      ["a new owner", { id: "z", name: "new" }],
+      ["no owner", { name: "new" }],
+    ])("is refused for %s, before anything is written", async (_what, tenant) => {
+      const mine = of("OwCustomer");
+      const before = await tenants();
+      const writes: Array<() => Promise<unknown>> = [
+        () => mine.insertOne({ id: "ca9", code: "c9", name: "x", tenant }),
+        () => mine.insertMany([{ id: "ca9", code: "c9", name: "x", tenant }]),
+        () => mine.replaceOne({ ...row, tenant }),
+        () => mine.bulkReplace([{ ...row, tenant }]),
+      ];
+      if ("id" in tenant) writes.push(() => mine.updateOne({ id: "ca1", tenant }));
+      for (const write of writes) {
+        expect(await code(write())).toBe("OWNER_MISMATCH");
+        expect(await tenants()).toEqual(before);
+      }
+      expect(await all("OwCustomer").count({ filter: { id: "ca9" } })).toBe(0);
+    });
+
+    it("writes the owner's own row", async () => {
+      await of("OwCustomer").replaceOne({ ...row, tenant: { id: "a", name: "A1" } });
+      expect(await tenants()).toEqual([
+        ["a", "A1"],
+        ["b", "B"],
+      ]);
+      await of("OwCustomer").updateOne({ id: "ca1", tenant: { name: "A2" } });
+      expect(await tenants()).toEqual([
+        ["a", "A2"],
+        ["b", "B"],
+      ]);
     });
   });
 

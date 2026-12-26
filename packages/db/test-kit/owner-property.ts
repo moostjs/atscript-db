@@ -319,11 +319,22 @@ async function rowsOf(world: TOwnerWorld, filter: Row): Promise<Record<string, R
   return out;
 }
 
+/** The foreign keys of `rows` that name a row of `b`. */
+function linksToB(rows: Record<string, Row[]>): string[] {
+  return Object.entries(rows).flatMap(([table, list]) =>
+    list.flatMap((row) =>
+      ["customerId", "invoiceId", "tagId"]
+        .filter((key) => /^[cit]b/.test(row[key] ?? ""))
+        .map((key) => `${table} ${row.id} ${key} ${row[key]}`),
+    ),
+  );
+}
+
 /** `rounds` worlds of random data, with a number of reads and writes in each. */
 export function ownerProperty(getWorld: () => TOwnerWorld, rounds: number): void {
   it(`is kept apart from every other owner by any read and write (${rounds} random worlds)`, async () => {
     const world = getWorld();
-    const of = (name: string) => (world.space.get(world.fx[name]) as any).of("a");
+    const of = (name: string) => (getWorld().space.get(world.fx[name]) as any).of("a");
     let answered = 0;
     let written = 0;
     for (let seed = 1; seed <= rounds; seed++) {
@@ -366,8 +377,13 @@ export function ownerProperty(getWorld: () => TOwnerWorld, rounds: number): void
           await rowsOf(world, { tenantId: { $ne: "a" } }),
           `seed ${seed}: ${write.name}`,
         ).toEqual(theirs);
-        if (JSON.stringify(mine) !== JSON.stringify(await rowsOf(world, { tenantId: "a" })))
-          written++;
+        const now = await rowsOf(world, { tenantId: "a" });
+        // … and no row of `a` leads to one of `b` that did not before
+        expect(
+          linksToB(now).filter((link) => !linksToB(mine).includes(link)),
+          `seed ${seed}: ${write.name}`,
+        ).toEqual([]);
+        if (JSON.stringify(mine) !== JSON.stringify(now)) written++;
       }
     }
     // the reads found rows and the writes wrote some: the property held for a reason

@@ -8,9 +8,10 @@ import { namedOwner, ownerError, ownershipOf, type TRowOwner } from "./ownership
 
 /**
  * A database space for the rows of one owner — made by {@link DbSpace.of}.
- * Its tables and views are bound to the owner already, and nothing here leads
- * to the rows of another one: give it to a job or a service that works for
- * one customer.
+ * Its tables and views are bound to the owner already, and so are the related
+ * rows of the others: give it to a job or a service that works for one
+ * customer. A table without an owner gives all its rows — that of the
+ * customers themselves too.
  */
 export class DbOwnerSpace {
   private readonly _owner: TRowOwner;

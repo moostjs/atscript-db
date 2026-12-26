@@ -626,6 +626,8 @@ export class AtscriptDbTable<
    * owner, and fills the owner into one that names none — not into a patch,
    * which never changes it ({@link _patchSetData}). Rows are changed in
    * place. The adapter's guard checks the stored form of each row again.
+   * A nested parent over the owner's own foreign key is written before the
+   * row, so one that is not the owner is refused here too.
    * Through `ofAll()` a new row must name one that `of()` can take.
    */
   private _ownRows(rows: ReadonlyArray<Record<string, unknown>>, write: "row" | "patch"): void {
@@ -649,6 +651,15 @@ export class AtscriptDbTable<
           if (write === "row") row[path] = value;
         } else if (ownerValue(field, row[path]) !== value) {
           throw ownerMismatch(at(i, path));
+        }
+        for (const { navField, fks, targets } of this._toRelations()) {
+          const parent = row[navField];
+          const key = targets[fks.indexOf(path)];
+          if (key === undefined || !isPlainObject(parent)) continue;
+          if (parent[key] === undefined && write === "patch") continue;
+          if (ownerValue(field, parent[key]) !== value) {
+            throw ownerMismatch(at(i, `${navField}.${key}`));
+          }
         }
       }
     });
@@ -1033,17 +1044,36 @@ export class AtscriptDbTable<
     }
     const { values } = this._rowsOf;
     const { foreignKeys } = this._meta;
+    const owned = new Map<string, TFkLookupTarget>();
+    for (const fk of foreignKeys.values()) {
+      const target = this._ownedFkReader(fk, values);
+      if (target) owned.set(fk.targetTable, target);
+    }
     const checkedByDb = this._store.enforcesForeignKeyExistence();
     await (checkedByDb ? ownerLinks : this._integrity).validateForeignKeys(
       items,
       checkedByDb
-        ? { foreignKeys: new Map([...foreignKeys].filter(([, fk]) => all(fk.targetTable, values))) }
+        ? { foreignKeys: new Map([...foreignKeys].filter(([, fk]) => owned.has(fk.targetTable))) }
         : this._meta,
-      (tableName) => all(tableName, values) ?? all(tableName),
+      (tableName) => owned.get(tableName) ?? all(tableName),
       this._writeTableResolver,
       partial,
       excludeTargetTable,
     );
+  }
+
+  /**
+   * The rows `fk` can name for `owner`, `undefined` when its target belongs to
+   * no owner. The target is found by its type, never by its name: a table the
+   * space has not used yet, or a second model of it, must not pass unchecked.
+   */
+  private _ownedFkReader(
+    fk: TDbForeignKey,
+    owner: Readonly<Record<string, string | number>>,
+  ): TFkLookupTarget | undefined {
+    const type = fk.targetTypeRef?.();
+    const target = type && (this._origin ?? this)._writeTableResolver?.(type);
+    return (target as unknown as AtscriptDbTable | undefined)?._ownedFkTarget(owner);
   }
 
   /**
@@ -1072,7 +1102,7 @@ export class AtscriptDbTable<
   private _fkTargetReader(fk: TDbForeignKey): TFkLookupTarget | undefined {
     const lookup =
       (typeof this._rowsOf === "object"
-        ? this._fkLookupResolver?.(fk.targetTable, this._rowsOf.values)
+        ? this._ownedFkReader(fk, this._rowsOf.values)
         : undefined) ?? this._fkLookupResolver?.(fk.targetTable);
     if (lookup) return lookup;
     if (!fk.targetTypeRef || !this._writeTableResolver) return undefined;
@@ -1774,7 +1804,8 @@ export class AtscriptDbTable<
           return c;
         });
         if (!serverWrite) this._gateUnwritable(cloned, "update", { keyed: opts ?? {} });
-        this._ownRows(cloned, "patch");
+        // (the library itself may give a stored row its owner)
+        this._ownRows(cloned, serverWrite ? "row" : "patch");
         for (const c of cloned) this._stampOnUpdate(c, now, false, serverWrite);
         // before validation and the row lookups by key
         if (depth === 0) this._normalizeRows(cloned, "patch");
@@ -2961,7 +2992,10 @@ export class AtscriptDbTable<
   ): FilterExpr[] {
     const owner = (opts as TInternalWriteOptions<DataType> | undefined)?._ownedBy?.field;
     return items.map((item) => {
-      const filter = this._extractRecordFilter(item, opts);
+      const filter =
+        (opts as unknown) === SERVER_WRITE
+          ? this._identifyingFilter(item, opts)
+          : this._extractRecordFilter(item, opts);
       return owner === undefined || item[owner] === undefined
         ? filter
         : { ...filter, [owner]: this._prepareFilterValue(owner, item[owner]) };
@@ -3374,7 +3408,7 @@ export class AtscriptDbTable<
    * (they identify the row), derived fields (computed — a row read back
    * patches back as-is) and insert-only fields (never changed after the
    * insert — a guard's value, see `TableMetadata.insertOnly`; a
-   * {@link SERVER_WRITE} sets them). Empty: the patch writes no column.
+   * {@link SERVER_WRITE} sets them) and the owner, by the same rule. Empty: the patch writes no column.
    */
   private _patchSetData(
     payload: Record<string, unknown>,
@@ -3385,9 +3419,11 @@ export class AtscriptDbTable<
     for (const navField of this._meta.navFields) delete data[navField];
     for (const key of Object.keys(filter)) delete data[key];
     for (const field of this._meta.injectedFields) delete data[field];
-    for (const { path } of this._ownership?.fields ?? []) delete data[path];
     this._meta.stripDerived(data);
-    if (!serverWrite) for (const field of this._meta.insertOnly) delete data[field];
+    if (!serverWrite) {
+      for (const field of this._meta.insertOnly) delete data[field];
+      for (const { path } of this._ownership?.fields ?? []) delete data[path];
+    }
     return data;
   }
 

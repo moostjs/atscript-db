@@ -1634,15 +1634,8 @@ export interface TFkLookupTarget {
 /**
  * Callback that resolves a table name to a queryable target for FK validation.
  * Returns undefined if the target table is not registered in the space.
- *
- * With `owner` — the values of the owner fields (`@db.table.ownedBy`) of the
- * rows that hold the key: a target that finds only rows with the same value
- * in each owner field it has too, and `undefined` when it has none of them.
  */
-export type TFkLookupResolver = (
-  tableName: string,
-  owner?: Readonly<Record<string, string | number>>,
-) => TFkLookupTarget | undefined;
+export type TFkLookupResolver = (tableName: string) => TFkLookupTarget | undefined;
 
 // ── Relation Types ───────────────────────────────────────────────────────
 
