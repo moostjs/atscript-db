@@ -38,8 +38,12 @@ export type OwnerOf<T> = [OwnerKeyOf<T>] extends [never]
 /** A type whose rows belong to an owner. */
 export type TOwnedType = TAtscriptAnnotatedType & { __owner: string };
 
-/** `T`, or `never` for an untyped (`any`) one: an overload for {@link TOwnedType} must not take it. */
-export type TKnown<T> = 0 extends 1 & T ? never : T;
+/**
+ * `T` when its rows belong to an owner, else `never` (also for an untyped one,
+ * `any`): the argument of an overload for such types. As a constraint of the
+ * overload it would refuse `typeof space.getTable<typeof Model>` for the others.
+ */
+export type TOwned<T> = 0 extends 1 & T ? never : [T] extends [TOwnedType] ? T : never;
 
 /** Each method that reads or writes rows, as something that cannot be called. */
 type NoRows = { [K in (typeof ROW_METHODS)[number]]: never };

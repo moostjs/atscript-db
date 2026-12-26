@@ -1,6 +1,13 @@
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 
-import type { AtscriptDbTable, DbSpace, OwnedDbTable, OwnerKeyOf, OwnerOf } from "..";
+import type {
+  AtscriptDbTable,
+  AtscriptDbView,
+  DbSpace,
+  OwnedDbTable,
+  OwnerKeyOf,
+  OwnerOf,
+} from "..";
 import type { OwBook, OwInvoice, OwNote, OwTag, OwVouched } from "./fixtures/owned.as";
 
 type Invoice = typeof OwInvoice;
@@ -58,6 +65,10 @@ function _more(space: DbSpace, tag: typeof OwTag, vouched: typeof OwVouched): vo
   void view.of("a").findMany({ filter: {}, controls: {} });
 }
 
+// The type of a table, taken from the method for one model
+type NoteTable = ReturnType<typeof DbSpace.prototype.getTable<typeof OwNote>>;
+type NoteView = ReturnType<typeof DbSpace.prototype.getView<typeof OwNote>>;
+
 describe("the types of a table with an owner", () => {
   it("name its fields and what of() takes", () => {
     expect(typeof _types).toBe("function");
@@ -68,6 +79,8 @@ describe("the types of a table with an owner", () => {
       readonly tenantId: string;
       readonly bookId: number;
     }>();
+    expectTypeOf<NoteTable>().toEqualTypeOf<AtscriptDbTable<typeof OwNote>>();
+    expectTypeOf<NoteView>().toEqualTypeOf<AtscriptDbView<typeof OwNote>>();
     // a bound table is a table like any other, for code that takes one
     expectTypeOf<ReturnType<OwnedDbTable<Invoice>["of"]>>().toExtend<AtscriptDbTable<Invoice>>();
   });

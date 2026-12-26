@@ -4,7 +4,7 @@ import { fkLookupTargetOf } from "./fk-lookup";
 import { AtscriptDbTable } from "./db-table";
 import { AtscriptDbView } from "./db-view";
 import { DbOwnerSpace } from "./owner-space";
-import type { OwnedDbTable, OwnedDbView, TKnown, TOwnedType } from "../owner-types";
+import type { OwnedDbTable, OwnedDbView, TOwned } from "../owner-types";
 import { readThroughRefusal, ViewReadThroughAdapter } from "./view-read-through";
 import { isViewType } from "../rel/relation-helpers";
 import { viewEntryType } from "../shared/view-entry";
@@ -194,7 +194,10 @@ export class DbSpace implements AsyncDisposable {
    * A table with an owner (`@db.table.ownedBy`) has no rows to give before
    * `of(owner)` or `ofAll()` says whose are meant.
    */
-  getTable<T extends TOwnedType>(type: TKnown<T>, logger?: TGenericLogger): OwnedDbTable<T>;
+  getTable<T extends TAtscriptAnnotatedType>(
+    type: TOwned<T>,
+    logger?: TGenericLogger,
+  ): OwnedDbTable<T>;
   getTable<T extends TAtscriptAnnotatedType>(type: T, logger?: TGenericLogger): AtscriptDbTable<T>;
   getTable<T extends TAtscriptAnnotatedType>(type: T, logger?: TGenericLogger): AtscriptDbTable<T> {
     this._assertOpen();
@@ -235,7 +238,10 @@ export class DbSpace implements AsyncDisposable {
    * So does a `@db.view.writable` view whose rows are not 1:1 with its entry
    * table's (`AtscriptDbView.writableRefusal`).
    */
-  getView<T extends TOwnedType>(type: TKnown<T>, logger?: TGenericLogger): OwnedDbView<T>;
+  getView<T extends TAtscriptAnnotatedType>(
+    type: TOwned<T>,
+    logger?: TGenericLogger,
+  ): OwnedDbView<T>;
   getView<T extends TAtscriptAnnotatedType>(type: T, logger?: TGenericLogger): AtscriptDbView<T>;
   getView<T extends TAtscriptAnnotatedType>(type: T, logger?: TGenericLogger): AtscriptDbView<T> {
     const view = this._getViewUnchecked(type, logger);
