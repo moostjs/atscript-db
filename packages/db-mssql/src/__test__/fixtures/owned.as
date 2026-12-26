@@ -140,6 +140,36 @@ export interface OwBook {
     invoice?: OwInvoice
 }
 
+// A key that holds the owner, and a foreign key to it
+@db.table 'ow_parts'
+@db.table.ownedBy 'tenantId'
+export interface OwPart {
+    @meta.id
+    @db.column.collate 'binary'
+    tenantId: string
+
+    @meta.id
+    no: number.int
+
+    label: string
+}
+
+@db.table 'ow_uses'
+@db.table.ownedBy 'tenantId'
+export interface OwUse {
+    @meta.id
+    id: string
+
+    @db.rel.FK 'part'
+    tenantId: OwPart.tenantId
+
+    @db.rel.FK 'part'
+    partNo: OwPart.no
+
+    @db.rel.to 'part'
+    part?: OwPart
+}
+
 // Shows the owner under another name
 @db.view 'ow_open'
 @db.view.for OwInvoice

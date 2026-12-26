@@ -130,6 +130,35 @@ export interface Invoice extends Owned {
     expect((await compile(source)).messages.join("\n")).toContain("to another owner");
   });
 
+  it.each(["onDelete 'setDefault'", "onUpdate 'setDefault'", "onDelete 'setNull'"])(
+    "refuses @db.rel.%s on any field of a key that holds the owner",
+    async (action) => {
+      const { messages } = await compile(`
+@db.table 'parts'
+export interface Part {
+    @meta.id
+    tenantId: string
+    @meta.id
+    no: number.int
+}
+@db.table 'uses'
+@db.table.ownedBy 'tenantId'
+export interface Use {
+    @meta.id
+    id: number
+    @db.rel.FK 'part'
+    @db.default 'x'
+    tenantId: Part.tenantId
+    @db.rel.FK 'part'
+    @db.default 0
+    @db.rel.${action}
+    no: Part.no
+}
+`);
+      expect(messages.join("\n")).toContain("give the rows to another owner");
+    },
+  );
+
   it("must be repeated by a table that extends an owned one", async () => {
     const base = table(["tenantId"], "tenantId: string");
     const child = (own: string) => `${base}

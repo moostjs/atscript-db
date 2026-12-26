@@ -282,6 +282,19 @@ describe("a database that ignores case", () => {
     );
   });
 
+  it("refuses a key that hands rows to another owner in a model the compiler has not seen", () => {
+    const source = fx.OwUse;
+    for (const action of ["db.rel.onDelete", "db.rel.onUpdate"]) {
+      const field = source.type.props.get("partNo");
+      const metadata = new Map([...field.metadata, [action, "setDefault"]]);
+      const props = new Map([...source.type.props, ["partNo", { ...field, metadata }]]);
+      const moving = { ...source, type: { ...source.type, props } };
+      expect(() => (space.getTable(moving) as any).fieldDescriptors).toThrow(
+        `cannot have @${action} 'setDefault' — it would give the rows to another owner`,
+      );
+    }
+  });
+
   it("refuses a loose collation in a model the compiler has not seen", () => {
     const source = fx.OwTag;
     const field = source.type.props.get("tenantId");

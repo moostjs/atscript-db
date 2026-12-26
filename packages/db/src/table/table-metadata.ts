@@ -18,7 +18,7 @@ import { hostComputeInputs } from "../query/host-select";
 import { computedOperands } from "../query/query-tree";
 import { tableNameOf } from "../rel/relation-helpers";
 import { resolveDesignType, resolveDefaultFromMetadata } from "./db-readable";
-import { inexactOwnerProblem } from "./ownership";
+import { inexactOwnerProblem, ownerMoveProblem } from "./ownership";
 import { resolveViewSource, viewColumnSource } from "./view-source";
 import { DERIVED_INCOMPATIBLE, isJsonLeafType } from "../shared/derived-rules";
 import { mergeStrategyPaths } from "../shared/merge-paths";
@@ -983,7 +983,10 @@ export class TableMetadata {
         }
       }
     }
-    return inexactOwnerProblem(this._rootType!, adapter);
+    return (
+      ownerMoveProblem(this._rootType!, this.foreignKeys.values()) ??
+      inexactOwnerProblem(this._rootType!, adapter)
+    );
   }
 
   private _keyFilterOpsProblem(adapter: BaseDbAdapter): string | undefined {

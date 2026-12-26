@@ -43,7 +43,7 @@ import { isVersionExemptPatch } from "../patch/version-exempt";
 import type { OwnerKeyOf, OwnerOf } from "../owner-types";
 import { AtscriptDbReadable } from "./db-readable";
 import { noOwner, ownerMismatch } from "./owner-guard";
-import { isPlainOwner, ownerValue } from "./ownership";
+import { isPlainOwner, ownershipOf, ownerValue } from "./ownership";
 import { fkMissingEntries, normalizeWriteErrors, remapDeleteFkViolation } from "./error-utils";
 import {
   type TNestedWriterHost,
@@ -627,7 +627,8 @@ export class AtscriptDbTable<
    * which never changes it ({@link _patchSetData}). Rows are changed in
    * place. The adapter's guard checks the stored form of each row again.
    * A nested parent over the owner's own foreign key is written before the
-   * row, so one that is not the owner is refused here too.
+   * row, so one that is not the owner is refused here too; it is filled into a
+   * parent that has an owner itself.
    * Through `ofAll()` a new row must name one that `of()` can take.
    */
   private _ownRows(rows: ReadonlyArray<Record<string, unknown>>, write: "row" | "patch"): void {
@@ -652,11 +653,19 @@ export class AtscriptDbTable<
         } else if (ownerValue(field, row[path]) !== value) {
           throw ownerMismatch(at(i, path));
         }
-        for (const { navField, fks, targets } of this._toRelations()) {
+        for (const { navField, relation, fks, targets } of this._toRelations()) {
           const parent = row[navField];
           const key = targets[fks.indexOf(path)];
           if (key === undefined || !isPlainObject(parent)) continue;
-          if (parent[key] === undefined && write === "patch") continue;
+          if (parent[key] === undefined) {
+            if (write === "patch") continue;
+            // (one without an owner of its own would be a new owner)
+            const owned = ownershipOf(relation.targetType())?.fields;
+            if (owned?.some((f) => f.path === key && f.name === field.name)) {
+              row[navField] = { ...parent, [key]: value };
+              continue;
+            }
+          }
           if (ownerValue(field, parent[key]) !== value) {
             throw ownerMismatch(at(i, `${navField}.${key}`));
           }

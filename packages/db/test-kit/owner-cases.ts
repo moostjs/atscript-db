@@ -37,6 +37,8 @@ export const ownerTables = (fx: Record<string, any>) => [
   fx.OwInvoiceTag,
   fx.OwBook,
   fx.OwNote,
+  fx.OwPart,
+  fx.OwUse,
 ];
 
 /** The views every adapter can read, and those that need joins or groups. */
@@ -331,6 +333,17 @@ export function ownerCases(getWorld: () => TOwnerWorld, options: TOwnerCaseOptio
         await code(tenants.findMany({ filter: {}, controls: { $with: [{ name: "invoices" }] } })),
       ).toBe("OWNER_MISSING");
     });
+  });
+
+  it("leads to any table with the same rows: of its owner, or of all", async () => {
+    const { fx } = getWorld();
+    const invoices = (from: any) =>
+      from._tableOf(fx.OwInvoice).findMany({ filter: {}, controls: { $sort: { id: 1 } } });
+    for (const name of ["OwTag", "OwInvoice"]) {
+      expect(ids(await invoices(of(name)))).toEqual(["ia1", "ia2"]);
+      expect((await invoices(all(name))).length).toBe(4);
+      expect(await of(name)._tableOf(fx.OwTenant).count({ filter: {} })).toBe(2);
+    }
   });
 
   describe("a space of one owner", () => {
@@ -655,6 +668,33 @@ export function ownerCases(getWorld: () => TOwnerWorld, options: TOwnerCaseOptio
         expect(await tenants()).toEqual(before);
       }
       expect(await all("OwCustomer").count({ filter: { id: "ca9" } })).toBe(0);
+    });
+
+    it("gets the owner filled in when its own table belongs to one", async () => {
+      const uses = of("OwUse");
+      await onlyMine(async () => {
+        await uses.insertOne({ id: "u1", part: { no: 7, label: "left out" } });
+        await uses.insertMany([
+          { id: "u2", part: { no: 8, label: "left out" } },
+          { id: "u3", part: { tenantId: "a", no: 9, label: "named" } },
+        ]);
+      });
+      expect(
+        (await all("OwPart").findMany({ filter: {}, controls: { $sort: { no: 1 } } })).map(
+          (p: Row) => [p.tenantId, p.no],
+        ),
+      ).toEqual([
+        ["a", 7],
+        ["a", 8],
+        ["a", 9],
+      ]);
+      expect(await all("OwUse").findById("u1")).toMatchObject({ tenantId: "a", partNo: 7 });
+      await uses.replaceOne({ id: "u1", part: { no: 7, label: "again" } });
+      expect((await of("OwPart").findOne({ filter: { no: 7 }, controls: {} })).label).toBe("again");
+      expect(
+        await code(uses.insertOne({ id: "u4", part: { tenantId: "b", no: 1, label: "x" } })),
+      ).toBe("OWNER_MISMATCH");
+      expect(await all("OwPart").count({ filter: {} })).toBe(3);
     });
 
     it("writes the owner's own row", async () => {

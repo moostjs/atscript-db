@@ -791,6 +791,11 @@ export class AtscriptDbReadable<
     return refused;
   }
 
+  /** @internal The table of `type` with the rows this object leads to: of the same owner, or of all. */
+  public _tableOf(type: TAtscriptAnnotatedType): ReturnType<TTableResolver> {
+    return this._tableResolver?.(type);
+  }
+
   /** An object over this table with rows of its own choice; the metadata and all caches are shared. */
   private _derive(rowsOf: TRowOwner | "all", owned?: readonly TOwnedField[]): this {
     const related = new Map<unknown, unknown>();

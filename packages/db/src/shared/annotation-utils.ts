@@ -913,7 +913,7 @@ export function getAnnotationAlias(prop: SemanticNode, annotationName: string): 
 }
 
 /** The fields of `field`'s foreign key by name: those sharing its `alias`, or itself alone. */
-function fkGroup(
+export function fkGroup(
   field: SemanticNode,
   alias: string | undefined,
   fields: ReadonlyMap<string, SemanticPropNode> | undefined,

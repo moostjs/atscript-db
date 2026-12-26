@@ -20,10 +20,10 @@ export const OWNER_INCOMPATIBLE: ReadonlyArray<readonly [annotation: string, why
   ["db.writable.update", "an insert cannot set the field"],
 ];
 
-/** The `@db.rel.onDelete` actions that would hand a row to another owner. */
+/** The actions of a foreign key that holds an owner field which would hand a row to another owner. */
 export const OWNER_CHANGING_ACTIONS: ReadonlySet<string> = new Set(["setNull", "setDefault"]);
 
-export const OWNER_MOVES = "it would give the rows to another owner";
+export const OWNER_ACTION_ANNOTATIONS = ["db.rel.onDelete", "db.rel.onUpdate"] as const;
 
 /** The design types an owner field may have. */
 export const OWNER_TYPES: ReadonlySet<string> = new Set(["string", "number"]);
@@ -40,6 +40,8 @@ export const ownerFieldMessage = {
     `@db.table.ownedBy '${name}': the field cannot carry @db.column.collate '${collation}' — owners that differ in case or accents would be one, only 'binary' tells every text apart`,
   inexact: (name: string, column: string) =>
     `@db.table.ownedBy '${name}': the database ignores case or accents in this text, so two owners could be one — add @db.column.collate 'binary' to ${column}`,
+  moves: (name: string, annotation: string, action: string) =>
+    `@db.table.ownedBy '${name}': the foreign key of the field cannot have @${annotation} '${action}' — it would give the rows to another owner`,
   incompatible: (name: string, annotation: string, why: string) =>
     `@db.table.ownedBy '${name}': the field cannot carry @${annotation} — ${why}`,
 };

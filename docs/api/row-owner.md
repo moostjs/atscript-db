@@ -116,7 +116,7 @@ db.getTable(Journal).of({ tenantId: "acme", bookId: 2025 });
 
 ## The field {#field}
 
-An owner field is a required text or number of the table itself, such as `string`, `number.int` or the id of another table. The compiler refuses a missing or optional field, a list, an object, a relation, and a field with [`@db.json`](/api/storage), [`@db.encrypted`](/api/encryption) or a value that the database changes by itself. The field may have [another name in the database](/api/tables#custom-column-names).
+An owner field is a required text or number of the table itself, such as `string`, `number.int` or the id of another table. The compiler refuses a missing or optional field, a list, an object, a relation, and a field with [`@db.json`](/api/storage), [`@db.encrypted`](/api/encryption) or a value that the database changes by itself. A foreign key that holds the owner cannot have the [action](/relations/referential-actions) `'setNull'` or `'setDefault'` on any of its fields, because this would give the row to another owner. The field may have [another name in the database](/api/tables#custom-column-names).
 
 **Text on MySQL and SQL Server** ignores case unless the model says otherwise, and `acme` and `ACME` would be one owner. There, every use of the table throws until its owner is compared exactly. Add [`@db.column.collate 'binary'`](/api/collation) to the owner field, or, when it is a foreign key, to the id that it refers to:
 

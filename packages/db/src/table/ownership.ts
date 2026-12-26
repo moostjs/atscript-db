@@ -13,14 +13,15 @@ import { computeOf, isFieldRef } from "../query/query-tree";
 import { tableNameOf } from "../rel/relation-helpers";
 import { isPlainObject } from "../shared/object";
 import {
+  OWNER_ACTION_ANNOTATIONS,
   OWNER_CHANGING_ACTIONS,
   OWNER_INCOMPATIBLE,
-  OWNER_MOVES,
   OWNER_TYPES,
   ownerFieldMessage,
 } from "../shared/owner-rules";
 import { unionValueMembers } from "../shared/union-shape";
 import { viewEntryType } from "../shared/view-entry";
+import type { TDbForeignKey } from "../types";
 import { viewFieldSource, viewSourceOf } from "./view-source";
 import { resolveDesignType } from "./db-readable";
 
@@ -119,12 +120,28 @@ function ownerFieldProblem(
   }
   const collation = metadata.get("db.column.collate") as string | undefined;
   if (collation && collation !== "binary") return ownerFieldMessage.collate(name, collation);
-  const action = metadata.get("db.rel.onDelete") as string | undefined;
-  if (action && OWNER_CHANGING_ACTIONS.has(action)) {
-    return ownerFieldMessage.incompatible(name, `db.rel.onDelete '${action}'`, OWNER_MOVES);
-  }
   if (field.optional || unionValueMembers(field).nullable) return ownerFieldMessage.optional(name);
   return OWNER_TYPES.has(resolveDesignType(field)) ? undefined : ownerFieldMessage.type(name);
+}
+
+/**
+ * The action of one of `foreignKeys` that would write a value of its own into
+ * an owner field of `type`: it sets every field of its key.
+ */
+export function ownerMoveProblem(
+  type: TAtscriptAnnotatedType,
+  foreignKeys: Iterable<TDbForeignKey>,
+): string | undefined {
+  for (const { fields, onDelete, onUpdate } of foreignKeys) {
+    const field = ownershipOf(type)?.fields?.find(({ path }) => fields.includes(path));
+    if (!field) continue;
+    for (const [i, action] of [onDelete, onUpdate].entries()) {
+      if (action && OWNER_CHANGING_ACTIONS.has(action)) {
+        return ownerFieldMessage.moves(field.name, OWNER_ACTION_ANNOTATIONS[i]!, action);
+      }
+    }
+  }
+  return undefined;
 }
 
 /**

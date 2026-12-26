@@ -7,6 +7,8 @@ import {
   annotationTarget,
   droppedOwner,
   effectiveAnnotations,
+  fkGroup,
+  getAnnotationAlias,
   getTypeFields,
   inheritedForeignRelations,
   isNullableUnion,
@@ -20,9 +22,9 @@ import {
   WRITING_ACTIONS,
 } from "../../shared/insert-only";
 import {
+  OWNER_ACTION_ANNOTATIONS,
   OWNER_CHANGING_ACTIONS,
   OWNER_INCOMPATIBLE,
-  OWNER_MOVES,
   ownerFieldMessage,
 } from "../../shared/owner-rules";
 import { hasAnyViewAnnotation } from "../../shared/validation-utils";
@@ -454,8 +456,8 @@ function ownedByProblems(token: Token, args: Token[], doc: AtscriptDoc): TMessag
   }
   const field = getTypeFields(owner, doc)?.get(name);
   if (!field) return error(ownerFieldMessage.unknown(name, owner.id ?? ""));
-  const annotations =
-    overriddenInherited(owner, doc).get(name)?.annotations ?? effectiveAnnotations(field, doc);
+  const overridden = overriddenInherited(owner, doc);
+  const annotations = overridden.get(name)?.annotations ?? effectiveAnnotations(field, doc);
   for (const [annotation, why] of OWNER_INCOMPATIBLE) {
     if (annotations.some((a) => a.name === annotation)) {
       return error(ownerFieldMessage.incompatible(name, annotation, why));
@@ -465,9 +467,17 @@ function ownedByProblems(token: Token, args: Token[], doc: AtscriptDoc): TMessag
   if (collation && collation !== "binary") {
     return error(ownerFieldMessage.collate(name, collation));
   }
-  const action = annotations.find((a) => a.name === "db.rel.onDelete")?.args[0]?.text;
-  if (action && OWNER_CHANGING_ACTIONS.has(action)) {
-    return error(ownerFieldMessage.incompatible(name, `db.rel.onDelete '${action}'`, OWNER_MOVES));
+  // (the action of a key sets every field of it, whichever carries the annotation)
+  const key = fkGroup(field, getAnnotationAlias(field, "db.rel.FK"), getTypeFields(owner, doc));
+  for (const [id, prop] of key) {
+    const given = overridden.get(id)?.annotations ?? effectiveAnnotations(prop, doc);
+    for (const { name: annotation, args: values } of given) {
+      const action = values[0]?.text;
+      if (!OWNER_ACTION_ANNOTATIONS.some((a) => a === annotation) || !action) continue;
+      if (OWNER_CHANGING_ACTIONS.has(action)) {
+        return error(ownerFieldMessage.moves(name, annotation, action));
+      }
+    }
   }
   if (field.token("optional") || isNullableUnion(field.getDefinition(), doc)) {
     return error(ownerFieldMessage.optional(name));
