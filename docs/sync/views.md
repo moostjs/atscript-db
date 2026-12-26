@@ -72,7 +72,7 @@ An [external view](/views/view-types#external-views) belongs to somebody else. S
 ```
 
 - **[The command](./cli)** stops at this error and changes nothing, in no other table either. Create the view first, or take it out of the models.
-- **`syncSchema()`** does everything else, and the result is `failed` once. The next call with the same models says `up-to-date`, and does not complain again. To check once more, use `force: true`.
+- **`syncSchema()`** does everything else, and the result is `failed` once. The next call with the same models says `up-to-date`, and does not complain again. To check once more, use `force: true`, or [`planSchema()`](./programmatic), which shows the error each time.
 
 ## Next steps
 

@@ -68,6 +68,8 @@ export interface AtscriptDbMeta {
    * {@link getDbEndpoint}.
    */
   atscript_db_endpoint?: TDbRequestEndpoint;
+  /** The handler of the `GET` route that a `POST` twin runs (`RunsHandler`). */
+  atscript_db_runs?: string;
   /** Class-level — written by `@DbActionsFrom(...)`. Decorators accumulate. */
   atscript_db_actions_from?: TDbActionsFromMeta[];
 }

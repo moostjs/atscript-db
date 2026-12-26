@@ -205,7 +205,7 @@ export function createMockReadable(
     isVectorSearchable: vi.fn().mockReturnValue(false),
     isGeoSearchable: vi.fn().mockReturnValue(false),
     calendarBucketUnits: vi.fn().mockReturnValue(new Set()),
-    aggregateFns: vi.fn().mockReturnValue(new Set()),
+    aggregateFns: vi.fn().mockReturnValue(new Set(["count"])),
     supportsAggregateExpressions: vi.fn().mockReturnValue(false),
     dimensions: [] as string[],
     measures: [] as string[],

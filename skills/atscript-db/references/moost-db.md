@@ -111,6 +111,22 @@ Others: `insert`, `update`, `replace`, `query`, `pages`, `getOne` + `getOneCompo
 
 `this.table` (on a read-only controller too), `this.readable`, `this.logger`, `this.withTransaction(fn, opts?)`. Calls to `this.table` run no hook. The controller is one object for all requests: keep per-request data with `key()` / `current()` from `moost`, not in fields.
 
+**Hooks for all tables: a base class of your own needs `@Inherit()`** (from `moost`), on every class between `AsDbController` and the table controllers. Without it the app stops at the start (`Cannot read properties of undefined (reading 'getLogger')`), or, when the subclass has a constructor, all its routes are 404:
+
+```ts
+import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
+
+@Inherit()
+export class PolicyController<T extends TAtscriptAnnotatedType> extends AsDbController<T> {
+  protected async prepareRequest(ctx: TDbRequestContext) {
+    if (!(await currentUser())) throw new HttpError(401, "Please sign in");
+  }
+}
+
+@TableController(Order) // includes @Inherit()
+export class OrdersController extends PolicyController<typeof Order> {}
+```
+
 **An own route (`@Get("stats")`) runs none of the hooks**:
 
 ```ts

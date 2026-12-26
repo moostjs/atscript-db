@@ -14,7 +14,7 @@ import {
   registerAsValueHelpController,
 } from "./actions/controller-registry";
 import { AsReadableController } from "./as-readable.controller";
-import { DbEndpoint } from "./db-endpoint";
+import { DbEndpoint, RunsHandler } from "./db-endpoint";
 import { badRequest, invalidQuery, notFoundError } from "./http-errors";
 import { OneIdQuery } from "./one-query";
 import { answerAsGet, readsByPost } from "./read-by-post";
@@ -337,6 +337,7 @@ export abstract class AsValueHelpController<
   /** **POST /query** with `{ q }` — as `GET /query?<q>`, for a query too long for an address. */
   @Post("query")
   @DbEndpoint("query")
+  @RunsHandler("runQuery")
   queryByPost(): Promise<Response | string> {
     return answerAsGet();
   }
@@ -344,6 +345,7 @@ export abstract class AsValueHelpController<
   /** **POST /pages** with `{ q }` — as `GET /pages?<q>`, for a query too long for an address. */
   @Post("pages")
   @DbEndpoint("pages")
+  @RunsHandler("runPages")
   pagesByPost(): Promise<Response | string> {
     return answerAsGet();
   }

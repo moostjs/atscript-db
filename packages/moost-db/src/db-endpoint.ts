@@ -12,6 +12,15 @@ export function DbEndpoint(endpoint: TDbRequestEndpoint): MethodDecorator {
 }
 
 /**
+ * Tags the `POST` twin of a reading route with the handler of its `GET`, which
+ * it runs: a permission layer that names an action after the handler asks for
+ * the right of that one, so nobody has to allow a second action.
+ */
+export function RunsHandler(method: string): MethodDecorator {
+  return getAtscriptDbMate().decorate("atscript_db_runs", method);
+}
+
+/**
  * The `prepareRequest` endpoint a controller handler delegates its
  * authorization to — `undefined` for a handler that is
  * authorized on its own like any other route. `target` is the controller
