@@ -6,7 +6,7 @@ import type {
 import type { FilterExpr, NullsPlacement, TCrudPermissions, TMetaResponse } from "@atscript/db";
 import { exactKindOf, isEmptyObject, isPlainObject } from "@atscript/db";
 import { buildMemoryPredicate, projectRow } from "@atscript/db-memory";
-import { Get, HttpError, Url } from "@moostjs/event-http";
+import { Get, HttpError, Post, Url } from "@moostjs/event-http";
 import { Inherit, Moost, Param } from "moost";
 
 import {
@@ -14,8 +14,10 @@ import {
   registerAsValueHelpController,
 } from "./actions/controller-registry";
 import { AsReadableController } from "./as-readable.controller";
+import { DbEndpoint } from "./db-endpoint";
 import { badRequest, invalidQuery, notFoundError } from "./http-errors";
 import { OneIdQuery } from "./one-query";
+import { answerAsGet } from "./read-by-post";
 import {
   AGGREGATE_ONLY_CONTROLS,
   ONE_CONTROLS,
@@ -332,6 +334,20 @@ export abstract class AsValueHelpController<
     };
   }
 
+  /** **POST /query** with `{ q }` — as `GET /query?<q>`, for a query too long for an address. */
+  @Post("query")
+  @DbEndpoint("query")
+  queryByPost(): Promise<Response | string> {
+    return answerAsGet();
+  }
+
+  /** **POST /pages** with `{ q }` — as `GET /pages?<q>`, for a query too long for an address. */
+  @Post("pages")
+  @DbEndpoint("pages")
+  pagesByPost(): Promise<Response | string> {
+    return answerAsGet();
+  }
+
   /**
    * **GET /one/:id** — retrieves a single row by primary key.
    */
@@ -385,6 +401,7 @@ export abstract class AsValueHelpController<
       type: this.getSerializedType(),
       actions: [],
       crud: this.buildCrud(),
+      readsByPost: true,
     };
   }
 

@@ -65,6 +65,9 @@ type Id<T> = IdOf<T> | DbRowKey<OwnOf<T>>;
 type Response<T, Q> = ClientResponse<T, Q>;
 /** A read query `Q` with each control a keyword of `ReadControls<T>`. */
 type ReadArg<T, Q> = Q & ValidControls<ReadControls<T>, Q>;
+/** A longer address is refused by common proxies (nginx: 8 KB for the whole request line). */
+const MAX_ADDRESS = 7000;
+
 /**
  * A `query()` / `pages()` row: the response over `T`, plus `$score` on a vector read
  * (`$search` with `$vector`): higher = closer, on the scale of `$threshold`; and
@@ -881,7 +884,20 @@ export class Client<
 
   private async _get(endpoint: string, query?: Uniquery, signal?: AbortSignal): Promise<unknown> {
     const qs = query ? buildUrl(query) : "";
-    return this._request("GET", `${endpoint}${qs ? `?${qs}` : ""}`, undefined, { signal });
+    const target = `${endpoint}${qs ? `?${qs}` : ""}`;
+    if (this._endpointUrl(target).length > MAX_ADDRESS && (await this._readsByPost())) {
+      return this._request("POST", endpoint, { q: qs }, { signal });
+    }
+    return this._request("GET", target, undefined, { signal });
+  }
+
+  /** Whether the server also takes a query in the body of a `POST`; an older one does not say so. */
+  private async _readsByPost(): Promise<boolean> {
+    try {
+      return (await this.meta()).readsByPost === true;
+    } catch {
+      return false; // the read itself tells what is wrong
+    }
   }
 
   private async _resolveHeaders(locale = this._currentLocale()): Promise<Record<string, string>> {

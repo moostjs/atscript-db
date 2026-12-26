@@ -50,7 +50,7 @@ import {
   vectorIndexNotFoundMessage,
   writableViewReadOnlyFields,
 } from "@atscript/db";
-import { Get, HttpError, MoostHttp, Url } from "@moostjs/event-http";
+import { Get, HttpError, MoostHttp, Post, Url } from "@moostjs/event-http";
 import { current, routeParamsKey, useRouteParams, type EventContext } from "@wooksjs/event-core";
 import { useBody } from "@wooksjs/http-body";
 import { Inherit, Inject, Moost, Optional, Param, useControllerContext } from "moost";
@@ -138,6 +138,7 @@ import {
 } from "./row-owner";
 import { AsReadableController, type TDbControlsType } from "./as-readable.controller";
 import { DbEndpoint } from "./db-endpoint";
+import { answerAsGet } from "./read-by-post";
 import { planHostRead, serveHost, withoutHostFields, type THostRead } from "./host-fields";
 import { isMixedMap, mapShape, selectShape } from "./select-shape";
 import { READABLE_DEF, resolveBoundReadable } from "./decorators";
@@ -4597,6 +4598,27 @@ export class AsDbReadableController<
     return [lng, lat];
   }
 
+  /** **POST /query** with `{ q }` — as `GET /query?<q>`, for a query too long for an address. */
+  @Post("query")
+  @DbEndpoint("query")
+  queryByPost(): Promise<Response | string> {
+    return answerAsGet();
+  }
+
+  /** **POST /pages** with `{ q }` — as `GET /pages?<q>`, for a query too long for an address. */
+  @Post("pages")
+  @DbEndpoint("pages")
+  pagesByPost(): Promise<Response | string> {
+    return answerAsGet();
+  }
+
+  /** **POST /geo** with `{ q }` — as `GET /geo?<q>`, for a query too long for an address. */
+  @Post("geo")
+  @DbEndpoint("geo")
+  geoByPost(): Promise<Response | string> {
+    return answerAsGet();
+  }
+
   /**
    * **GET /one/:id** — retrieves a single record by ID or unique property.
    * The id-filter is AND-combined with {@link transformOne} so row-level
@@ -5246,6 +5268,7 @@ export class AsDbReadableController<
       type: this.getSerializedType(),
       actions: this.buildActions(),
       crud: this.buildCrud(),
+      readsByPost: true,
       // OCC pointer (§6.1 of VERSION_PROPOSAL.md). `undefined` for tables
       // without `@db.column.version` — clients use this to decide whether
       // to round-trip the version field and how to render it.

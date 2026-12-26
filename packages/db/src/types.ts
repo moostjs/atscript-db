@@ -521,6 +521,11 @@ export interface TMetaResponse {
    */
   nestedAggregates?: boolean;
   /**
+   * The reading endpoints also answer `POST` with `{ "q": "<query>" }`, for a
+   * query that is too long for an address.
+   */
+  readsByPost?: boolean;
+  /**
    * Present (true) when the adapter honours a requested NULL placement in
    * sorts: the `$nulls` control (URL suffix `$sort=-amount:last`) and the
    * fields' `@db.sort.nulls` defaults (serialized in {@link type} as the

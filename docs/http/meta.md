@@ -70,6 +70,7 @@ A field of a nested object is named with a dot in `fields`, such as `address.cit
 | `searchable`, `vectorSearchable`, `geoSearchable`, `searchIndexes`                                                       | show a search box: `$search`, `$vector` and `/geo` work                                                                               |
 | `nullsPlacement`                                                                                                         | offer "empty values last" when you [sort](./query-syntax#sort-nulls)                                                                  |
 | `aggregateFns`, `bucketUnits`, `aggregateExpressions`, `conditionalAggregates`, `distinctFieldLists`, `nestedAggregates` | know which [totals](./aggregates) the database can compute                                                                            |
+| `readsByPost`                                                                                                            | send a long query [in the body of a `POST`](./query-syntax#long)                                                                      |
 
 A key that is missing means "not supported".
 

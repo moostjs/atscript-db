@@ -186,6 +186,24 @@ GET /orders/query?status=new&$count
 It is ignored, and the answer has **all** rows. Look at `searchable` in [`/meta`](./meta), or add [a text index](/search/) or [`@db.column.searchable`](/search/fallback).
 :::
 
+## A query too long for a URL {#long}
+
+Servers and proxies refuse a long URL, often from about 8,000 characters. A filter with hundreds of ids gets there. Send the same text in the body of a `POST` to the same path:
+
+```http
+POST /orders/query
+Content-Type: application/json
+
+{ "q": "id{17,23,42}&$sort=-id&$limit=10" }
+```
+
+`/pages` and `/geo` take it too, and so do the [lists of values](./dictionaries). The answer is the one of the `GET`, because the server runs the `GET` route for it: your [permissions](./permissions), guards and overridden methods count without a change. The [HTTP client](./client#query) switches to `POST` by itself.
+
+- **The body may have up to 1 MB.** A longer one is a `413`.
+- **Write `#` as `%23`**, as in a URL. A plain `#` is a `400`.
+- **A guard of your own that refuses every `POST`** to users who may only read refuses these too. Let `POST` pass for `/query`, `/pages` and `/geo`: they change nothing.
+- **Global interceptors run twice**, for the `POST` and for the `GET`. A rate limit counts two requests.
+
 ## Next steps
 
 - [Load Related Rows](./advanced) with `$with`

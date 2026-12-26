@@ -75,6 +75,8 @@ const rows = await orders.query({
 
 A filter by a related row, `$some` or `$none`, works only if the model [allows it](/relations/navigation#db-rel-filterable).
 
+A filter may be long, for example a list of thousands of ids. When the URL would have more than 7,000 characters, the client sends the query [in the body of a `POST`](./query-syntax#long). So do `count()`, `pages()`, `aggregate()` and the geo methods.
+
 ### `one()`, `count()`, `pages()` {#one}
 
 ```ts

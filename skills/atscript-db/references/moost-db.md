@@ -45,17 +45,18 @@ await app.init();
 
 ## Routes
 
-| Request                                              | Answer                                                                                                                                |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /query`                                         | rows; a number with `$count`; totals                                                                                                  |
-| `GET /pages`                                         | `{ data, page, itemsPerPage, pages, count }`                                                                                          |
-| `GET /one/:id`, `/one?a=1&b=2`                       | a row, 404. `:id`: primary key first, then unique fields (with `preferredId.uniqueIndex` only that key). `/one?…` with a non-key: 400 |
-| `GET /geo`                                           | [geo-search.md](geo-search.md)                                                                                                        |
-| `GET /meta`, `/meta/form/:name`, `/meta/actions/:id` | description, form, allowed actions                                                                                                    |
-| `POST /`                                             | 201 `{ insertedId }`, list: `{ insertedCount, insertedIds }`, all or none                                                             |
-| `PATCH /`                                            | by key in the body, object or list: `{ matchedCount, modifiedCount }`                                                                 |
-| `PUT /`                                              | replaces: left-out fields get their default or `null`, also `@db.writeOnly` ones                                                      |
-| `DELETE /:id`, `DELETE /?…` (no slash before `?`)    | `{ deletedCount }`, 404                                                                                                               |
+| Request                                                   | Answer                                                                                                                                |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /query`                                              | rows; a number with `$count`; totals                                                                                                  |
+| `GET /pages`                                              | `{ data, page, itemsPerPage, pages, count }`                                                                                          |
+| `GET /one/:id`, `/one?a=1&b=2`                            | a row, 404. `:id`: primary key first, then unique fields (with `preferredId.uniqueIndex` only that key). `/one?…` with a non-key: 400 |
+| `GET /geo`                                                | [geo-search.md](geo-search.md)                                                                                                        |
+| `POST /query`, `/pages`, `/geo` with `{ "q": "<query>" }` | as the `GET` with this query, for one too long for a URL ([http-query-syntax.md](http-query-syntax.md))                               |
+| `GET /meta`, `/meta/form/:name`, `/meta/actions/:id`      | description, form, allowed actions                                                                                                    |
+| `POST /`                                                  | 201 `{ insertedId }`, list: `{ insertedCount, insertedIds }`, all or none                                                             |
+| `PATCH /`                                                 | by key in the body, object or list: `{ matchedCount, modifiedCount }`                                                                 |
+| `PUT /`                                                   | replaces: left-out fields get their default or `null`, also `@db.writeOnly` ones                                                      |
+| `DELETE /:id`, `DELETE /?…` (no slash before `?`)         | `{ deletedCount }`, 404                                                                                                               |
 
 - Paths have no slash at the end: `/orders/` is a 404.
 - **`PATCH` / `PUT` of a missing row is 200 with `matchedCount: 0`**; 404 only when a version is sent. Without a key: 400 `INVALID_QUERY`.
