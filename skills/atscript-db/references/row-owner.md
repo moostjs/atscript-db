@@ -48,7 +48,7 @@ A controller of an owned table or view does not start without `rowOwner()`:
 @TableController(Invoice)
 export class InvoicesController extends AsDbController<typeof Invoice> {
   protected override async rowOwner() {
-    return (await currentUser()).tenantId; // what of() takes; throw an HttpError to refuse
+    return (await currentUser()).tenantId; // or { tenantId }; throw an HttpError to refuse
   }
 }
 ```

@@ -162,6 +162,14 @@ function controllers(): Function[] {
     }
   }
 
+  @TableController(space.getTable(fx.OwInvoice) as never, "named")
+  @Inherit()
+  class Named extends AsDbController {
+    protected override rowOwner() {
+      return JSON.parse(String(useHeaders()["x-owner"]));
+    }
+  }
+
   @ReadableController(space.getTable(fx.OwTenant) as never, "bare-tenants")
   @Inherit()
   class BareTenants extends AsDbReadableController {}
@@ -184,6 +192,7 @@ function controllers(): Function[] {
     Loose,
     Amounts,
     Tenants,
+    Named,
     BareTenants,
     Books,
   ];
@@ -217,6 +226,29 @@ describe("rowOwner() — reads", () => {
     });
     expect((await a("GET", "/invoices/mine")).body).toBe(2);
     expect(asked).toBe(6);
+  });
+
+  it("takes an object that names the one owner field", async () => {
+    const named = (owner: object, method: string, path: string, body?: unknown) =>
+      send(method, path, body, { "x-owner": JSON.stringify(owner) });
+    const mine = { tenantId: "a" };
+    expect(ids((await named(mine, "GET", "/named/query")).body)).toEqual(["ia1", "ia2"]);
+    expect((await named(mine, "GET", "/named/one/ib1")).status).toBe(404);
+    const before = await theirs();
+    await named(mine, "PATCH", "/named", { id: "ib1", state: "x" });
+    expect(await theirs()).toEqual(before);
+    // Another name, one too many, none, and what is no value
+    for (const owner of [
+      { bookId: "a" },
+      { tenantId: "a", bookId: 1 },
+      {},
+      { tenantId: "" },
+      { tenantId: { $ne: "a" } },
+      { tenantId: null },
+    ]) {
+      const res = await named(owner, "GET", "/named/query");
+      expect([res.status, res.body.code], JSON.stringify(owner)).toEqual([500, "OWNER_INVALID"]);
+    }
   });
 
   it("answers for a row of somebody else exactly as for a missing one", async () => {

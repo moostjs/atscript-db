@@ -125,6 +125,7 @@ These come only from a [custom adapter](/adapters/creating/aggregates#aggregate-
 | `AGG_EXPR_NOT_SUPPORTED`       | calculations                          |
 | `AGG_WHERE_NOT_SUPPORTED`      | `$where`                              |
 | `AGG_FIELD_LIST_NOT_SUPPORTED` | `countDistinct` with a list of fields |
+| `AGG_SEARCH_NOT_SUPPORTED`     | totals of the rows found by `$search` |
 | `AGG_NESTED_NOT_SUPPORTED`     | `$from`                               |
 | `BUCKET_NOT_SUPPORTED`         | calendar periods                      |
 

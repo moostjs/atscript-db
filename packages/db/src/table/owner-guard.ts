@@ -101,6 +101,7 @@ const PASSED: ReadonlySet<string> = new Set([
   "nativeDefaultFns",
   "sharesStoreWith",
   "supportsAggregateExpressions",
+  "supportsAggregateSearch",
   "supportsConditionalAggregates",
   "supportsDistinctFieldLists",
   "supportsInsertIgnore",

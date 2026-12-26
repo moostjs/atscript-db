@@ -255,47 +255,48 @@ The text is the English template of the code. The `message` of an answer is ofte
 
 `DB_ERROR_MESSAGES` from `@atscript/db`. These are the codes of a `DbError`. They stand on the body, without `params`:
 
-| Code                           | Status | Text                                                                |
-| ------------------------------ | ------ | ------------------------------------------------------------------- |
-| `CONFLICT`                     | 409    | The write conflicts with the stored data                            |
-| `RULE_VIOLATION`               | 409    | A rule of the database refused the write                            |
-| `FK_VIOLATION`                 | 400    | The write breaks a reference between records                        |
-| `CASCADE_CYCLE`                | 400    | The delete cascades through too many levels                         |
-| `DEPTH_EXCEEDED`               | 400    | The nested data is too deep                                         |
-| `VERSION_COLUMN_WRITE`         | 400    | The version of a record cannot be written directly                  |
-| `FIELD_NOT_WRITABLE`           | 400    | The field cannot be set by this write                               |
-| `OWNER_MISMATCH`               | 400    | The record belongs to another owner                                 |
-| `OWNER_MISSING`                | 500    | The owner of the data is not known                                  |
-| `OWNER_INVALID`                | 500    | The owner of the data is not valid                                  |
-| `ON_CONFLICT_NOT_SUPPORTED`    | 400    | Skipping existing records is not supported by this adapter          |
-| `CAS_MISMATCH`                 | 409    | Some of the records were changed or removed by someone else         |
-| `CAS_EXHAUSTED`                | 409    | The record kept changing during the write                           |
-| `DEADLOCK`                     | 503    | The data is being changed by someone else — try again               |
-| `LOCK_TIMEOUT`                 | 503    | The data is locked by someone else — try again                      |
-| `SERIALIZATION_FAILURE`        | 503    | The data was changed by someone else meanwhile — try again          |
-| `TX_WAIT_TIMEOUT`              | 503    | The database is busy — try again later                              |
-| `SPACE_CLOSED`                 | 503    | The DbSpace is closed; table and view handles can no longer be used |
-| `LOCK_NOT_SUPPORTED`           | 501    | Locking reads are not supported by this adapter                     |
-| `ISOLATION_NOT_SUPPORTED`      | 501    | The isolation level is not supported by this adapter                |
-| `ENC_CONFIG_MISSING`           | 500    | Encryption is not configured                                        |
-| `ENC_KEY_INVALID`              | 500    | The encryption key is not valid                                     |
-| `ENC_NOT_ENCRYPTED`            | 500    | A stored value is not encrypted                                     |
-| `ENC_DECRYPT_FAILED`           | 500    | A stored value could not be decrypted                               |
-| `ENC_FIELD_FILTER`             | 400    | Cannot filter by an encrypted field                                 |
-| `ENC_FIELD_SORT`               | 400    | Cannot sort by an encrypted field                                   |
-| `ENC_FIELD_AGG`                | 400    | Cannot group or aggregate an encrypted field                        |
-| `ENC_FIELD_PATCH_OP`           | 400    | Patch operators are not allowed on an encrypted field               |
-| `GEO_INDEX_MISSING`            | 400    | No geo index available                                              |
-| `GEO_NOT_SUPPORTED`            | 400    | Geo search not supported by this adapter                            |
-| `FILTER_TYPE_MISMATCH`         | 400    | The filter does not fit the type of the field                       |
-| `REL_FILTER_NOT_SUPPORTED`     | 400    | Filtering by related records is not supported here                  |
-| `BUCKET_NOT_SUPPORTED`         | 400    | Calendar buckets are not supported by this adapter                  |
-| `BUCKET_TZ_UNAVAILABLE`        | 501    | The time zone is not available in the database                      |
-| `AGG_FN_NOT_SUPPORTED`         | 400    | The aggregate function is not supported by this adapter             |
-| `AGG_EXPR_NOT_SUPPORTED`       | 400    | Aggregate expressions are not supported by this adapter             |
-| `AGG_WHERE_NOT_SUPPORTED`      | 400    | Conditional aggregates are not supported by this adapter            |
-| `AGG_FIELD_LIST_NOT_SUPPORTED` | 400    | countDistinct over several fields is not supported by this adapter  |
-| `AGG_NESTED_NOT_SUPPORTED`     | 400    | Two-level aggregates ($from) are not supported by this adapter      |
+| Code                           | Status | Text                                                                        |
+| ------------------------------ | ------ | --------------------------------------------------------------------------- |
+| `CONFLICT`                     | 409    | The write conflicts with the stored data                                    |
+| `RULE_VIOLATION`               | 409    | A rule of the database refused the write                                    |
+| `FK_VIOLATION`                 | 400    | The write breaks a reference between records                                |
+| `CASCADE_CYCLE`                | 400    | The delete cascades through too many levels                                 |
+| `DEPTH_EXCEEDED`               | 400    | The nested data is too deep                                                 |
+| `VERSION_COLUMN_WRITE`         | 400    | The version of a record cannot be written directly                          |
+| `FIELD_NOT_WRITABLE`           | 400    | The field cannot be set by this write                                       |
+| `OWNER_MISMATCH`               | 400    | The record belongs to another owner                                         |
+| `OWNER_MISSING`                | 500    | The owner of the data is not known                                          |
+| `OWNER_INVALID`                | 500    | The owner of the data is not valid                                          |
+| `ON_CONFLICT_NOT_SUPPORTED`    | 400    | Skipping existing records is not supported by this adapter                  |
+| `CAS_MISMATCH`                 | 409    | Some of the records were changed or removed by someone else                 |
+| `CAS_EXHAUSTED`                | 409    | The record kept changing during the write                                   |
+| `DEADLOCK`                     | 503    | The data is being changed by someone else — try again                       |
+| `LOCK_TIMEOUT`                 | 503    | The data is locked by someone else — try again                              |
+| `SERIALIZATION_FAILURE`        | 503    | The data was changed by someone else meanwhile — try again                  |
+| `TX_WAIT_TIMEOUT`              | 503    | The database is busy — try again later                                      |
+| `SPACE_CLOSED`                 | 503    | The DbSpace is closed; table and view handles can no longer be used         |
+| `LOCK_NOT_SUPPORTED`           | 501    | Locking reads are not supported by this adapter                             |
+| `ISOLATION_NOT_SUPPORTED`      | 501    | The isolation level is not supported by this adapter                        |
+| `ENC_CONFIG_MISSING`           | 500    | Encryption is not configured                                                |
+| `ENC_KEY_INVALID`              | 500    | The encryption key is not valid                                             |
+| `ENC_NOT_ENCRYPTED`            | 500    | A stored value is not encrypted                                             |
+| `ENC_DECRYPT_FAILED`           | 500    | A stored value could not be decrypted                                       |
+| `ENC_FIELD_FILTER`             | 400    | Cannot filter by an encrypted field                                         |
+| `ENC_FIELD_SORT`               | 400    | Cannot sort by an encrypted field                                           |
+| `ENC_FIELD_AGG`                | 400    | Cannot group or aggregate an encrypted field                                |
+| `ENC_FIELD_PATCH_OP`           | 400    | Patch operators are not allowed on an encrypted field                       |
+| `GEO_INDEX_MISSING`            | 400    | No geo index available                                                      |
+| `GEO_NOT_SUPPORTED`            | 400    | Geo search not supported by this adapter                                    |
+| `FILTER_TYPE_MISMATCH`         | 400    | The filter does not fit the type of the field                               |
+| `REL_FILTER_NOT_SUPPORTED`     | 400    | Filtering by related records is not supported here                          |
+| `BUCKET_NOT_SUPPORTED`         | 400    | Calendar buckets are not supported by this adapter                          |
+| `BUCKET_TZ_UNAVAILABLE`        | 501    | The time zone is not available in the database                              |
+| `AGG_FN_NOT_SUPPORTED`         | 400    | The aggregate function is not supported by this adapter                     |
+| `AGG_EXPR_NOT_SUPPORTED`       | 400    | Aggregate expressions are not supported by this adapter                     |
+| `AGG_WHERE_NOT_SUPPORTED`      | 400    | Conditional aggregates are not supported by this adapter                    |
+| `AGG_FIELD_LIST_NOT_SUPPORTED` | 400    | countDistinct over several fields is not supported by this adapter          |
+| `AGG_SEARCH_NOT_SUPPORTED`     | 400    | Totals of the rows found by a text search are not supported by this adapter |
+| `AGG_NESTED_NOT_SUPPORTED`     | 400    | Two-level aggregates ($from) are not supported by this adapter              |
 
 A `FIELD_NOT_WRITABLE` entry has the same code, with `params` `{ field, write }`; `write` is `insert` or `update`.
 

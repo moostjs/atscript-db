@@ -471,7 +471,8 @@ export class AsDbReadableController<
    * Whose rows this request works on — required for a table or view with an
    * owner (`@db.table.ownedBy`): the app does not start without it. What it
    * returns is the argument of the table's `of()`: a value, or an object for
-   * an owner of several fields. Everything the controller does — reads,
+   * an owner of several fields. An object, `{ tenantId }`, may also name the
+   * owner of one field. Everything the controller does — reads,
    * `$with`, writes, actions, delegated ones, `this.table` in your own code —
    * then works on these rows alone; a row of somebody else is a 404.
    *
@@ -5284,6 +5285,9 @@ export class AsDbReadableController<
       conditionalAggregates: this._readableSays("supportsConditionalAggregates"),
       distinctFieldLists: this._readableSays("supportsDistinctFieldLists"),
       nestedAggregates: this._nestedAggregatesOn(),
+      // The `searchable` fallback is a filter, so only a native search is concerned.
+      ...(this._model.isSearchable() &&
+        this._model.supportsAggregateSearch?.() === false && { aggregateSearch: false as const }),
       // NULL placement in `$sort` / `$rowOrder` (`$nulls`, `:first` / `:last`); omitted when unsupported.
       ...(this._readableSays("supportsNullsPlacement") && { nullsPlacement: true }),
     };

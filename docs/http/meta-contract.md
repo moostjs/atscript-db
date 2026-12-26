@@ -39,11 +39,12 @@ A reader MUST ignore a key it does not know, in the envelope and in a `fields` e
 | `aggregateExpressions`  | boolean, optional    | Arithmetic in aggregate selections is accepted. The fields it may use have `numeric: true`                                                                                                                   |
 | `conditionalAggregates` | boolean, optional    | Aggregates with a condition are accepted                                                                                                                                                                     |
 | `distinctFieldLists`    | boolean, optional    | `countDistinct` over several fields is accepted                                                                                                                                                              |
+| `aggregateSearch`       | `false`, optional    | `$search` and totals each work, but not in one request: together they are a `400`. Absent: they work together                                                                                                |
 | `readsByPost`           | boolean, optional    | `/query`, `/pages` and `/geo` also answer `POST` with `{ "q": "…" }`                                                                                                                                         |
 | `nestedAggregates`      | boolean, optional    | Two-level aggregates are accepted                                                                                                                                                                            |
 | `nullsPlacement`        | `true`, optional     | The placement of `null` in a sort is honoured, the `db.sort.nulls` defaults in `type` included                                                                                                               |
 
-An optional key that is absent means "not supported". A reader MUST treat it so.
+An optional key that is absent means "not supported". A reader MUST treat it so. The one exception is `aggregateSearch`.
 
 ## Field capabilities (`fields`) {#fields}
 

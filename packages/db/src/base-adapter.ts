@@ -992,6 +992,17 @@ export abstract class BaseDbAdapter {
   }
 
   /**
+   * Whether `aggregate()` runs a text search (`controls.$search`) before it
+   * groups. Default `true`: an adapter with a text index must do it. One whose
+   * store searches and totals, but not in one query, returns `false`: the core
+   * then rejects the combination with `AGG_SEARCH_NOT_SUPPORTED` before
+   * dispatch, and moost-db sends `/meta.aggregateSearch: false`.
+   */
+  supportsAggregateSearch(): boolean {
+    return true;
+  }
+
+  /**
    * Whether this adapter runs a two-level aggregate (`controls.$from`): an
    * aggregate over the rows of an inner grouped aggregate. Default `false`
    * (fail-closed): the core rejects it with `AGG_NESTED_NOT_SUPPORTED` before

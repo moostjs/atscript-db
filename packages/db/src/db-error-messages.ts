@@ -122,6 +122,9 @@ export const DB_ERROR_MESSAGES = /* @__PURE__ */ Object.freeze({
   /** The adapter's `countDistinct` takes one field only. */
   AGG_FIELD_LIST_NOT_SUPPORTED:
     "countDistinct over several fields is not supported by this adapter",
+  /** The adapter searches and totals, but not in one query. */
+  AGG_SEARCH_NOT_SUPPORTED:
+    "Totals of the rows found by a text search are not supported by this adapter",
   /** The adapter has no two-level aggregates. */
   AGG_NESTED_NOT_SUPPORTED: "Two-level aggregates ($from) are not supported by this adapter",
 

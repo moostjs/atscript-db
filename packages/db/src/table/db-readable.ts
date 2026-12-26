@@ -136,7 +136,7 @@ import { computedAliases } from "../query/aggregate-expr";
 import { NullsSource } from "../query/nulls";
 import { geoIndexNotFoundMessage, searchIndexNotFound } from "../shared/index-messages";
 import { canonicalLong } from "../shared/exact";
-import { deletePath, isEmptyObject, selfOrAncestor } from "../shared/object";
+import { deletePath, isEmptyObject, isPlainObject, selfOrAncestor } from "../shared/object";
 import { rowMatchesKey } from "../shared/keys";
 import type { OwnerOf } from "../owner-types";
 import type { TDbTimeSeries } from "../shared/time-series";
@@ -738,11 +738,15 @@ export class AtscriptDbReadable<
 
   /**
    * @internal The rows a controller serves a request: of every owner, or of
-   * `owner` as {@link of} takes it — on a table without an owner an object
-   * that names its fields, for the related rows.
+   * `owner` as {@link of} takes it, or an object that names its fields — also
+   * on a table without an owner, for the related rows.
    */
   public _rowsOfOwner(rows: "all" | { owner: unknown }): this {
     if (rows === "all") return this._all();
+    const fields = this._ownership?.fields;
+    if (fields && isPlainObject(rows.owner)) {
+      return this._unbound("of")._withOwner(ownerFor(fields, rows.owner, true));
+    }
     return this._ownership
       ? (this.of(rows.owner as OwnerOf<T>) as this)
       : this._withOwner(namedOwner(rows.owner));
@@ -2517,6 +2521,11 @@ export class AtscriptDbReadable<
       if (!searchTerm.trim()) {
         return { computed, empty: query.controls.$count ? [{ count: 0 }] : [] };
       }
+      if (!this.adapter.supportsAggregateSearch()) {
+        throw new DbError("AGG_SEARCH_NOT_SUPPORTED", [
+          { path: "$search", message: DB_ERROR_MESSAGES.AGG_SEARCH_NOT_SUPPORTED },
+        ]);
+      }
     }
 
     // Encrypted-field guards: $groupBy / aggregate refs / $having / filter,
@@ -2682,6 +2691,11 @@ export class AtscriptDbReadable<
   /** Whether the adapter renders `countDistinct` over a field list (proxies adapter capability). */
   public supportsDistinctFieldLists(): boolean {
     return this.adapter.supportsDistinctFieldLists();
+  }
+
+  /** Whether the adapter runs a text search in an aggregate (proxies adapter capability). */
+  public supportsAggregateSearch(): boolean {
+    return this.adapter.supportsAggregateSearch();
   }
 
   /** Whether the adapter runs two-level aggregates (`$from`; proxies adapter capability). */

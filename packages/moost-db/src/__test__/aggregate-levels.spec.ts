@@ -455,6 +455,34 @@ describe("fail closed where aggregates do not run", () => {
     });
   });
 
+  it("an adapter that searches and totals, but not in one query, says so", async () => {
+    class Adapter extends MockAdapter {
+      searches = true;
+      override isSearchable() {
+        return this.searches;
+      }
+      override supportsAggregateSearch() {
+        return false;
+      }
+    }
+    const adapter = new Adapter();
+    const ctrl = () =>
+      new AsDbController(createMockApp(), new DbSpace(() => adapter).getTable(AlhSale) as never);
+    const both = "?$search=hotel&$groupBy=region&$select=region,count(*):n";
+    const err = await rejected(ctrl().query(both));
+    expect(bodyOf(err)).toMatchObject({
+      statusCode: 400,
+      code: "AGG_SEARCH_NOT_SUPPORTED",
+      errors: [{ path: "$search" }],
+    });
+    const meta = (await ctrl().meta()) as TMetaResponse;
+    expect(meta).toMatchObject({ searchable: true, aggregateSearch: false });
+    // Where nothing can be searched, and where both work together, it says nothing
+    adapter.searches = false;
+    expect(await ctrl().meta()).not.toHaveProperty("aggregateSearch");
+    expect(await sales().meta()).not.toHaveProperty("aggregateSearch");
+  });
+
   it("/pages refuses $from, $where and field lists", async () => {
     for (const url of [
       "?$from=($groupBy=region&$select=count(*):n)",

@@ -170,3 +170,36 @@ describe("AtscriptDbTable.aggregate — a blank-but-present $search matches noth
     expect(rows).toEqual([{ count: 0 }]);
   });
 });
+
+describe("AtscriptDbTable.aggregate — an adapter that searches and totals, but not in one query", () => {
+  class NoSearchInTotals extends SearchableMockAdapter {
+    override supportsAggregateSearch(): boolean {
+      return false;
+    }
+    override supportsNestedAggregates(): boolean {
+      return true;
+    }
+  }
+
+  it("refuses both together, and runs each alone", async () => {
+    const adapter = new NoSearchInTotals();
+    const table = new AtscriptDbTable(AggOrders, adapter);
+    const levels = {
+      $from: GROUPED,
+      $groupBy: [],
+      $select: [{ $fn: "sum", $field: "total", $as: "all" }],
+    };
+    for (const controls of [GROUPED, levels]) {
+      const err = await table
+        .aggregate({ filter: {}, controls: { ...controls, $search: "hotel" } } as never)
+        .catch((e: unknown) => e);
+      expect(err).toMatchObject({
+        code: "AGG_SEARCH_NOT_SUPPORTED",
+        errors: [{ path: "$search" }],
+      });
+      expect(adapter.calls.some((c) => c.method === "aggregate")).toBe(false);
+    }
+    await table.aggregate({ filter: {}, controls: { ...GROUPED } });
+    expect(adapter.calls.filter((c) => c.method === "aggregate")).toHaveLength(1);
+  });
+});

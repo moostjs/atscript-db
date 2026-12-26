@@ -83,6 +83,6 @@ await orders.aggregate({
 
 Write the query INLINE: fields, names and rows are checked. Built at run time: `table.aggregate(q as never)`. Every total but the counts is `| null` when `$groupBy` is empty, with `$where`, or over an optional field: `row.revenue ?? 0`. Calculations `number | null`; `avg` of `decimal` / `long` `DecimalText`. For own wrappers: `AggregateCheck`, `AggregateControlsCheck`, `AggregateRows`, `DbAggregateControls`, `AggregateQuery`, `NestedAggregateQuery` from `@atscript/db`; `resolveAlias(entry)` from `@atscript/db/agg`.
 
-Codes of custom adapters without a capability: `AGG_FN_`, `AGG_EXPR_`, `AGG_WHERE_`, `AGG_FIELD_LIST_`, `AGG_NESTED_NOT_SUPPORTED`. `/meta`: `aggregateFns`, `aggregateExpressions`, `conditionalAggregates`, `distinctFieldLists`, `nestedAggregates`, `fields[p].numeric` / `.groupable` (a list of distinct values: `$groupBy=f&$select=f`).
+Codes of custom adapters without a capability: `AGG_FN_`, `AGG_EXPR_`, `AGG_WHERE_`, `AGG_FIELD_LIST_`, `AGG_SEARCH_`, `AGG_NESTED_NOT_SUPPORTED`. `/meta`: `aggregateFns`, `aggregateExpressions`, `conditionalAggregates`, `distinctFieldLists`, `nestedAggregates`, `aggregateSearch: false` (only when `$search` and totals do not work in one request; missing = they do), `fields[p].numeric` / `.groupable` (a list of distinct values: `$groupBy=f&$select=f`).
 
 Docs: https://db.atscript.dev/api/aggregate-reference , https://db.atscript.dev/api/two-level-aggregates

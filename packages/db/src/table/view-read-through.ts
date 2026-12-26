@@ -430,6 +430,10 @@ export class ViewReadThroughAdapter extends BaseDbAdapter {
     return this.entryAdapter.supportsDistinctFieldLists();
   }
 
+  override supportsAggregateSearch(): boolean {
+    return this.entryAdapter.supportsAggregateSearch();
+  }
+
   override supportsNestedAggregates(): boolean {
     return this.entryAdapter.supportsNestedAggregates();
   }

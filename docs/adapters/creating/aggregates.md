@@ -66,14 +66,15 @@ If your database returns wrong types for a sum, or has no `MIN` for booleans, se
 
 ## What you allow {#aggregate-functions}
 
-| Method                            | Allows                                                 | Default                             | Otherwise                      |
-| --------------------------------- | ------------------------------------------------------ | ----------------------------------- | ------------------------------ |
-| `aggregateFns()`                  | the functions in the set                               | `sum`, `count`, `avg`, `min`, `max` | `AGG_FN_NOT_SUPPORTED`         |
-| `supportsAggregateExpressions()`  | [calculations](/api/aggregate-expressions), `$expr`    | `false`                             | `AGG_EXPR_NOT_SUPPORTED`       |
-| `supportsConditionalAggregates()` | [conditions](/api/conditional-aggregates), `$where`    | `false`                             | `AGG_WHERE_NOT_SUPPORTED`      |
-| `supportsDistinctFieldLists()`    | `countDistinct` over several fields                    | `false`                             | `AGG_FIELD_LIST_NOT_SUPPORTED` |
-| `supportsNestedAggregates()`      | [totals of totals](/api/two-level-aggregates), `$from` | `false`                             | `AGG_NESTED_NOT_SUPPORTED`     |
-| `calendarBucketUnits()`           | the [calendar periods](#calendar-buckets) in the set   | none                                | `BUCKET_NOT_SUPPORTED`         |
+| Method                            | Allows                                                               | Default                             | Otherwise                      |
+| --------------------------------- | -------------------------------------------------------------------- | ----------------------------------- | ------------------------------ |
+| `aggregateFns()`                  | the functions in the set                                             | `sum`, `count`, `avg`, `min`, `max` | `AGG_FN_NOT_SUPPORTED`         |
+| `supportsAggregateExpressions()`  | [calculations](/api/aggregate-expressions), `$expr`                  | `false`                             | `AGG_EXPR_NOT_SUPPORTED`       |
+| `supportsConditionalAggregates()` | [conditions](/api/conditional-aggregates), `$where`                  | `false`                             | `AGG_WHERE_NOT_SUPPORTED`      |
+| `supportsDistinctFieldLists()`    | `countDistinct` over several fields                                  | `false`                             | `AGG_FIELD_LIST_NOT_SUPPORTED` |
+| `supportsAggregateSearch()`       | a [text search](./search#text) in the same query: `controls.$search` | `true`                              | `AGG_SEARCH_NOT_SUPPORTED`     |
+| `supportsNestedAggregates()`      | [totals of totals](/api/two-level-aggregates), `$from`               | `false`                             | `AGG_NESTED_NOT_SUPPORTED`     |
+| `calendarBucketUnits()`           | the [calendar periods](#calendar-buckets) in the set                 | none                                | `BUCKET_NOT_SUPPORTED`         |
 
 `ALL_AGGREGATE_FNS` also has `countDistinct`, `first` and `last`. **Return it only if you can do all of them.** The set is also valid for [views](./views): a view with another function is refused by schema sync.
 

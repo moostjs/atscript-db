@@ -408,15 +408,22 @@ export function namedOwner(owner: unknown): TRowOwner {
   return { names, values };
 }
 
-/** The owner given to `of()` of a table with owner `fields`: a value for one field, an object for several. */
-export function ownerFor(fields: readonly TOwnerField[], owner: unknown): TRowOwner {
-  if (fields.length > 1) {
-    const named = namedOwner(owner);
-    const missing = fields.find(({ name }) => !Object.hasOwn(named.values, name));
+/**
+ * The owner given to `of()` of a table with owner `fields`: a value for one
+ * field, an object for several. `named`: an object for one field, too.
+ */
+export function ownerFor(
+  fields: readonly TOwnerField[],
+  owner: unknown,
+  named = fields.length > 1,
+): TRowOwner {
+  if (named) {
+    const known = namedOwner(owner);
+    const missing = fields.find(({ name }) => !Object.hasOwn(known.values, name));
     if (missing) plainOwner(missing.name, undefined);
-    const extra = named.names.find((name) => !fields.some((field) => field.name === name));
+    const extra = known.names.find((name) => !fields.some((field) => field.name === name));
     if (extra !== undefined) throw invalidOwner(extra, `"${extra}" is no field of the owner`);
-    return named;
+    return known;
   }
   const { name } = fields[0]!;
   return { names: [name], values: { [name]: plainOwner(name, owner) } };

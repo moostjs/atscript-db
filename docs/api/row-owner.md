@@ -200,7 +200,7 @@ export class InvoicesController extends AsDbController<typeof Invoice> {
 }
 ```
 
-- It returns what `of()` takes. For an owner of several fields this is an object.
+- It returns the value of the owner field, or an object with its name: `{ tenantId }`. For an owner of several fields it is always an object. So one method can serve all your tables.
 - It runs once per request, after the [guards](https://moost.org/webapp/guards) and before everything else.
 - All routes use the rows of this owner: lists, `/one`, totals, writes, [actions](/http/actions) and those [taken from another controller](/http/view-actions). In your own methods `this.table` and `this.readable` are bound too. Do not keep them after the request.
 - A row of somebody else gets the answer of a row that does not exist: `404`, or `matchedCount: 0` for `PATCH` and `PUT`. An action does not get its id.

@@ -514,6 +514,12 @@ export interface TMetaResponse {
    */
   distinctFieldLists?: boolean;
   /**
+   * Present (`false`) when the endpoint searches and totals, but not in one
+   * request: a `$search` with an aggregate is refused — see
+   * `BaseDbAdapter.supportsAggregateSearch()`. Absent: both work together.
+   */
+  aggregateSearch?: false;
+  /**
    * Whether the endpoint accepts a two-level aggregate (`$from`, URL
    * `$from=($groupBy=…&$select=…)`) — the adapter's
    * `BaseDbAdapter.supportsNestedAggregates()`, unless the controller turned

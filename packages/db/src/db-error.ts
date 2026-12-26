@@ -105,6 +105,11 @@ export type DbErrorCode =
    */
   | "AGG_FIELD_LIST_NOT_SUPPORTED"
   /**
+   * The adapter's `supportsAggregateSearch()` is false and an aggregate has a
+   * `$search` (moost-db: 400).
+   */
+  | "AGG_SEARCH_NOT_SUPPORTED"
+  /**
    * The adapter's `supportsNestedAggregates()` is false, or the HTTP endpoint
    * turned two-level aggregates off, and the query has a `$from` (moost-db:
    * 400).

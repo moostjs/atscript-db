@@ -46,7 +46,7 @@ Put the URL in double quotes, write `\$` for `$` and `%20` for a space, and add 
 | `expr(revenue/orders):mean`        | a [calculation](#aggregate-expressions) with other totals                                 | required                          |
 | `bucket(createdAt,week):week`      | a [calendar period](#calendar-buckets). It must be in `$groupBy`                          | `week_createdAt`                  |
 
-`/meta` says what the database can do: `aggregateFns`, `aggregateExpressions`, `conditionalAggregates`, `distinctFieldLists`, `bucketUnits`, `nestedAggregates`.
+`/meta` says what the database can do: `aggregateFns`, `aggregateExpressions`, `conditionalAggregates`, `distinctFieldLists`, `bucketUnits`, `nestedAggregates`. `aggregateSearch: false` says that it cannot total the rows found by `$search`.
 
 ## Without `$groupBy` {#ungrouped}
 
