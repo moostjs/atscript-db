@@ -214,6 +214,7 @@ export function createMockReadable(
     getSearchIndexes: vi.fn().mockReturnValue([]),
     getValidator: vi.fn().mockReturnValue(validator),
     normalizePayload: vi.fn((payload: unknown) => payload),
+    limitedOperators: vi.fn(() => []),
     getAdapter: vi.fn(() => adapter),
     resolveIdFilter: vi.fn().mockImplementation((id: unknown) => {
       if (id === null || typeof id !== "object") return { id };
