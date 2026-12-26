@@ -224,8 +224,8 @@ const databases: Item[] = [
     page("Schema Changes", "/adapters/postgresql-schema"),
     page("Full-Text and Vector Search", "/adapters/postgresql-search"),
   ]),
-  closed("MySQL", [
-    page("MySQL", "/adapters/mysql"),
+  closed("MySQL and MariaDB", [
+    page("MySQL and MariaDB", "/adapters/mysql"),
     page("Dates and Time Zones", "/adapters/mysql-time"),
     page("Schema Changes", "/adapters/mysql-schema"),
     page("Full-Text Search and Vectors", "/adapters/mysql-search"),

@@ -22,7 +22,7 @@ npm install @atscript/core @atscript/typescript @atscript/db
 npm install @atscript/db-postgres pg
 ```
 
-```bash [MySQL]
+```bash [MySQL, MariaDB]
 npm install @atscript/core @atscript/typescript @atscript/db
 npm install @atscript/db-mysql mysql2
 ```
@@ -71,13 +71,13 @@ export default defineConfig({
 });
 ```
 
-| Database   | `adapter`                 | `connection`, for example                          |
-| ---------- | ------------------------- | -------------------------------------------------- |
-| SQLite     | `"@atscript/db-sqlite"`   | `"./shop.db"`                                      |
-| PostgreSQL | `"@atscript/db-postgres"` | `"postgresql://user:password@localhost:5432/shop"` |
-| MySQL      | `"@atscript/db-mysql"`    | `"mysql://user:password@localhost:3306/shop"`      |
-| SQL Server | `"@atscript/db-mssql"`    | `"mssql://user:password@localhost:1433/shop"`      |
-| MongoDB    | `"@atscript/db-mongo"`    | `"mongodb://localhost:27017/shop"`                 |
+| Database       | `adapter`                 | `connection`, for example                          |
+| -------------- | ------------------------- | -------------------------------------------------- |
+| SQLite         | `"@atscript/db-sqlite"`   | `"./shop.db"`                                      |
+| PostgreSQL     | `"@atscript/db-postgres"` | `"postgresql://user:password@localhost:5432/shop"` |
+| MySQL, MariaDB | `"@atscript/db-mysql"`    | `"mysql://user:password@localhost:3306/shop"`      |
+| SQL Server     | `"@atscript/db-mssql"`    | `"mssql://user:password@localhost:1433/shop"`      |
+| MongoDB        | `"@atscript/db-mongo"`    | `"mongodb://localhost:27017/shop"`                 |
 
 `connection` is the address, or a function that returns it, such as the one above. More settings, such as options of the driver, a choice of files or a [`DbSpace`](/guide/connect) of your own, are in [Connect the Command](/sync/configuration).
 

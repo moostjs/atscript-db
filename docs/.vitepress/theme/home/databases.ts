@@ -15,7 +15,7 @@ export interface Database {
 
 export const DATABASES: Database[] = [
   { id: "pg", name: "PostgreSQL", logo: postgres, color: "#336791" },
-  { id: "mysql", name: "MySQL", logo: mysql, color: "#00718a" },
+  { id: "mysql", name: "MySQL, MariaDB", logo: mysql, color: "#00718a" },
   { id: "mssql", name: "SQL Server", logo: mssql, color: "#a4262c" },
   { id: "sqlite", name: "SQLite", logo: sqlite, color: "#0c6fb3" },
   { id: "mongo", name: "MongoDB", logo: mongodb, color: "#0b7a3a" },

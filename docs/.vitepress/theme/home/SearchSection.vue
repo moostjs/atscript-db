@@ -14,14 +14,14 @@ const NEAREST = [
   ["Rain jacket", 0.6],
 ] as const;
 /** Where each kind of search runs, and with what. */
-const WORD = ["PostgreSQL", "MySQL", "SQL Server", "SQLite", "MongoDB"];
+const WORD = ["PostgreSQL", "MySQL", "MariaDB", "SQL Server", "SQLite", "MongoDB"];
 const MEANING = [
   "PostgreSQL + pgvector",
   "SQL Server 2025",
   "SQLite + sqlite-vec",
   "MongoDB Atlas",
 ];
-const PLACE = ["PostgreSQL + PostGIS", "MySQL", "SQL Server", "SQLite", "MongoDB"];
+const PLACE = ["PostgreSQL + PostGIS", "MySQL", "MariaDB", "SQL Server", "SQLite", "MongoDB"];
 </script>
 
 <template>

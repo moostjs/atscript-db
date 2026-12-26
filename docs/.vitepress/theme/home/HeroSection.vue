@@ -11,7 +11,8 @@ import StartLinks from "./StartLinks.vue";
         <h1>Your model is your database.</h1>
         <p class="line">
           Describe your data in an <code>.as</code> file. Atscript&nbsp;DB makes the tables in
-          PostgreSQL, MySQL, SQL&nbsp;Server, SQLite or MongoDB, with typed queries and a REST API.
+          PostgreSQL, MySQL, MariaDB, SQL&nbsp;Server, SQLite or MongoDB, with typed queries and a
+          REST API.
         </p>
         <StartLinks />
       </div>

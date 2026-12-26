@@ -1,8 +1,8 @@
 ---
-description: "Use MySQL with Atscript DB: connection, TLS, strict mode, why text ignores case and accents, annotations of MySQL, and column types."
+description: "Use MySQL or MariaDB with Atscript DB: connection, TLS, strict mode, why text ignores case and accents, annotations of MySQL, and column types."
 ---
 
-# MySQL
+# MySQL and MariaDB
 
 Atscript DB runs on MySQL 8 and on MariaDB 11.4 or newer, with the driver `mysql2` 3.25 or newer ([Installation](/guide/setup)). With MySQL 8.0.28 or newer all features on these pages work. The few differences on MariaDB are [listed below](#mariadb).
 

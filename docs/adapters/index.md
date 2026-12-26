@@ -1,14 +1,14 @@
 ---
-description: "SQLite, PostgreSQL, MySQL, SQL Server, MongoDB or memory: what each one is good for with Atscript DB, and a table of what each can do."
+description: "SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, MongoDB or memory: what each one is good for with Atscript DB, and a table of what each can do."
 ---
 
 # Choose a Database
 
-Atscript DB works with six databases. Your models, queries and the REST API stay the same, so you can start with one and move later, or test on another one.
+Atscript DB works with SQL databases, with MongoDB, and with tables in memory. Your models, queries and the REST API stay the same, so you can start with one and move later, or test on another one.
 
 - **[SQLite](./sqlite)** is a file in your process, without a server. Take it for tests, for tools, and for an app on a single server.
 - **[PostgreSQL](./postgresql)** can do most of the things on these pages. Take it when nothing speaks for another one.
-- **[MySQL](./mysql)** and MariaDB fit when you have one already. Text ignores upper and lower case there, and there is no vector search.
+- **[MySQL](./mysql) and [MariaDB](./mysql#mariadb)** fit when you have one already. Both have the same package. Text ignores upper and lower case there, and there is no vector search.
 - **[SQL Server](./mssql)** 2022 and newer, and Azure SQL Database, fit when your company runs them already. Text ignores upper and lower case there too, and a text search finds a new row a few seconds after it is written.
 - **[MongoDB](./mongodb)** keeps objects and lists as they are, and can filter inside of them. Transactions need a replica set.
 - **[Memory](./memory)** stores nothing. Use it for tests that need no transactions, and to [show data of your app as a table](./memory-provider).
@@ -29,7 +29,7 @@ What to install is on [Installation](/guide/setup), the address for each databas
 
 ## What each one can do {#features}
 
-|                                                                  | SQLite                                        | PostgreSQL                                      | MySQL                                             | SQL Server                                                        | MongoDB                                                   | Memory        |
+|                                                                  | SQLite                                        | PostgreSQL                                      | MySQL, MariaDB                                    | SQL Server                                                        | MongoDB                                                   | Memory        |
 | ---------------------------------------------------------------- | --------------------------------------------- | ----------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------- | ------------- |
 | [Transactions](/api/transactions)                                | one at a time                                 | yes                                             | yes                                               | yes                                                               | replica set                                               | no            |
 | [Lock rows](/api/locking-reads)                                  | not needed                                    | yes                                             | yes                                               | yes                                                               | no                                                        | one lock      |

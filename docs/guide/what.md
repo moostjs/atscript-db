@@ -4,7 +4,7 @@ description: What Atscript DB does with your .as models - tables, checked writes
 
 # What is Atscript DB
 
-You describe your tables in an `.as` file. Atscript DB creates them in your database, and gives your code typed functions to read and write them. It works with SQLite, PostgreSQL, MySQL, SQL Server and MongoDB.
+You describe your tables in an `.as` file. Atscript DB creates them in your database, and gives your code typed functions to read and write them. It works with SQLite, PostgreSQL, MySQL, MariaDB, SQL Server and MongoDB.
 
 ## One model, a few lines of code
 

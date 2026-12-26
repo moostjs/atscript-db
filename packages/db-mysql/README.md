@@ -14,7 +14,7 @@
 
 ---
 
-MySQL adapter for `@atscript/db` using the `mysql2` driver. Supports native FULLTEXT search, VECTOR columns (MySQL 9.0+), AUTO_INCREMENT, batched multi-row inserts, and full schema sync.
+MySQL and MariaDB adapter for `@atscript/db` using the `mysql2` driver. Supports native FULLTEXT search, AUTO_INCREMENT, batched multi-row inserts, and full schema sync.
 
 Includes `MysqlPlugin` for `@db.mysql.*` annotations (engine, charset, collation, unsigned, type overrides, ON UPDATE).
 
@@ -40,7 +40,6 @@ await users.insertOne({ name: "Alice", email: "alice@example.com" });
 
 - Full CRUD with batched multi-row INSERT (auto-chunking)
 - Native FULLTEXT search via `MATCH ... AGAINST`
-- VECTOR(N) column type on MySQL 9.0+ with distance functions
 - AUTO_INCREMENT with configurable start value
 - Storage engine selection (InnoDB, MyISAM, etc.)
 - Character set and collation control

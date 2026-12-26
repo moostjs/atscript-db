@@ -16,7 +16,7 @@
 | [`@atscript/db-sql-tools`](packages/db-sql-tools) | Shared SQL builder utilities for SQL-based adapters                               |
 | [`@atscript/db-sqlite`](packages/db-sqlite)       | SQLite adapter (via better-sqlite3)                                               |
 | [`@atscript/db-postgres`](packages/db-postgres)   | PostgreSQL adapter (via pg, with pgvector support)                                |
-| [`@atscript/db-mysql`](packages/db-mysql)         | MySQL adapter (via mysql2)                                                        |
+| [`@atscript/db-mysql`](packages/db-mysql)         | MySQL and MariaDB adapter (via mysql2)                                            |
 | [`@atscript/db-mssql`](packages/db-mssql)         | SQL Server and Azure SQL Database adapter (via mssql)                             |
 | [`@atscript/db-mongo`](packages/db-mongo)         | MongoDB adapter                                                                   |
 | [`@atscript/moost-db`](packages/moost-db)         | Moost framework integration — auto-generated REST CRUD controllers                |

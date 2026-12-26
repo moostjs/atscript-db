@@ -10,6 +10,8 @@ Your models and queries stay the same on every database. Some results do not. Re
 SQLite in memory is fast and good for most tests. Run at least the tests about unique text, search and transactions on the real one. Memory is the farthest from all others.
 :::
 
+MariaDB gives the same results as MySQL in these tables. The few things that differ between the two are on [their page](./mysql#mariadb).
+
 ## Text {#text}
 
 | Without annotations                             | SQLite    | PostgreSQL                                 | MySQL     | [SQL Server](./mssql#text) | MongoDB   | Memory    |

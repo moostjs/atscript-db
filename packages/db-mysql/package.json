@@ -1,10 +1,11 @@
 {
   "name": "@atscript/db-mysql",
   "version": "0.1.256",
-  "description": "MySQL adapter for @atscript/db with mysql2 driver support.",
+  "description": "MySQL and MariaDB adapter for @atscript/db with mysql2 driver support.",
   "keywords": [
     "atscript",
     "database",
+    "mariadb",
     "mysql"
   ],
   "homepage": "https://github.com/moostjs/atscript-db/tree/main/packages/db-mysql#readme",

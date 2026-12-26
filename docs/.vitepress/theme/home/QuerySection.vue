@@ -16,7 +16,7 @@ const ROWS = [
   <section class="slant">
     <div class="inner">
       <SectionHead
-        title="One query, five databases."
+        title="One query, six databases."
         line="Write the query once in TypeScript. Atscript&nbsp;DB turns it into SQL or a MongoDB command. Pick a database to see what it receives."
         more="/api/queries"
         about="queries"
