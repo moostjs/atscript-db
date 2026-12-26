@@ -199,6 +199,7 @@ The text is the English template of the code. The `message` of an answer is ofte
 | `FIELD_IN_JSON`                | `field`, `column`, `op`     | "{field}" is inside JSON-stored field "{column}"                                                    |
 | `FIELD_ENCRYPTED`              | `field`, `op`               | Field "{field}" is encrypted                                                                        |
 | `FIELD_WRITE_ONLY`             | `field`, `op`               | Field "{field}" is write-only                                                                       |
+| `FIELD_OP_UNREADABLE`          | `field`                     | $inc, $dec and $mul are not permitted on "{field}": it has a limit and cannot be read               |
 | `RELATION_NOT_FILTERABLE`      | `relation`                  | Filtering by related "{relation}" rows is not permitted                                             |
 | `EXPECTED_OBJECT`              | —                           | Expected an object                                                                                  |
 | `NOT_SUPPORTED`                | —                           | Not supported by this data source                                                                   |
@@ -241,6 +242,10 @@ The text is the English template of the code. The `message` of an answer is ofte
 | `FIELD_OP_NOT_NUMERIC`    | —                      | Field operations ($inc/$dec/$mul) can only be applied to numeric fields                                      |
 | `FIELD_OP_NOT_FINITE`     | `operand` (a text)     | Field operation operand must be a finite number, got {operand}                                               |
 | `FIELD_OP_NOT_INTEGER`    | `operand`              | Field operation operand must be an integer for an integer field, got {operand}                               |
+| `FIELD_OP_MIN`            | `min`                  | The result must be at least {min}                                                                            |
+| `FIELD_OP_MAX`            | `max`                  | The result must be at most {max}                                                                             |
+| `FIELD_OP_EXCLUSIVE_MIN`  | `min`                  | The result must be greater than {min}                                                                        |
+| `FIELD_OP_EXCLUSIVE_MAX`  | `max`                  | The result must be less than {max}                                                                           |
 | `NAV_NULL`                | `field`                | Cannot process null navigation property '{field}'                                                            |
 | `NAV_STORE_WRITE`         | `field`                | Navigation property '{field}' is read from the store and cannot be written                                   |
 | `NAV_PATCH_PLAIN_VALUE`   | `relation`, `field`    | Cannot patch {relation} relation '{field}' with a plain value — use patch operators (…)                      |

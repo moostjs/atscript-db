@@ -40,6 +40,8 @@ import type { TCapabilityVerdict } from "./meta/field-capabilities";
  * - `FIELD_ENCRYPTED` `{ field, op }` — an `@db.encrypted` field (or a path
  *   inside one);
  * - `FIELD_WRITE_ONLY` `{ field, op }` — a `@db.writeOnly` field read back;
+ * - `FIELD_OP_UNREADABLE` `{ field }` — a `PATCH` with `$inc` / `$dec` /
+ *   `$mul` on a field that has a limit and that the caller cannot read;
  * - `RELATION_NOT_FILTERABLE` `{ relation }` — `$some` / `$none` on a
  *   relation without `@db.rel.filterable` (or whose table is unavailable);
  * - `EXPECTED_OBJECT` — a write body (or one of its rows) is not an object;
@@ -98,6 +100,8 @@ export const MOOST_DB_MESSAGES = {
   FIELD_IN_JSON: '"{field}" is inside JSON-stored field "{column}"',
   FIELD_ENCRYPTED: 'Field "{field}" is encrypted',
   FIELD_WRITE_ONLY: 'Field "{field}" is write-only',
+  FIELD_OP_UNREADABLE:
+    '$inc, $dec and $mul are not permitted on "{field}": it has a limit and cannot be read',
   RELATION_NOT_FILTERABLE: 'Filtering by related "{relation}" rows is not permitted',
   EXPECTED_OBJECT: "Expected an object",
   VERSION_MISMATCH: "The record was changed by someone else",

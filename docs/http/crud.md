@@ -200,7 +200,7 @@ curl -X PATCH http://localhost:3000/orders \
 - `null` clears an optional field. With `@meta.required` such a field refuses `null`.
 - A unique field can name the row too: `{"email": "ada@example.com", "name": "Ada L."}`.
 - A list changes several rows, all in one transaction where the database has them.
-- `{"id": 1, "quantity": {"$inc": 1}}` counts up in the database. A result outside of the [limits of the field](/api/patch-rules#limits) is a `400`. `$dec` and `$mul` work too, and lists have [their own operators](/api/array-patches).
+- `{"id": 1, "quantity": {"$inc": 1}}` counts up in the database. A result outside of the [limits of the field](/api/patch-rules#limits) is a `400`, and so is an operator on a field with a limit that the caller [cannot read](./field-access#operators). `$dec` and `$mul` work too, and lists have [their own operators](/api/array-patches).
 - Without a key the request is a `400`.
 
 ::: warning A missing row is not an error

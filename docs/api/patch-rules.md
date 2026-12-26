@@ -26,7 +26,7 @@ A refused operator is a `ValidatorError` at the path of the field. The codes are
 
 | Case                                          | What happens                                                                                   |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| the result is outside of a limit              | `ValidatorError` with the path, code and text of the plain value. The row stays as it was      |
+| the result is outside of a limit              | `ValidatorError` with the limit, such as `FIELD_OP_MAX`. The row stays as it was               |
 | there is no such row                          | `matchedCount` is 0                                                                            |
 | the version in `$cas` is old                  | `matchedCount` is 0, whatever the result would be                                              |
 | the field is empty                            | it counts as 0, and the result is checked too                                                  |

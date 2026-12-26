@@ -93,6 +93,12 @@ When `Customer.email` is unique and hidden, it can no longer name a row. Otherwi
 
 The primary key and the [preferred key](/api/row-ids) can always be used, because every row has them. A write can still tell that a value exists: an insert with a taken email is a `409`.
 
+### `$inc` on a hidden field with a limit {#operators}
+
+If `cost` has `@expect.max 100`, then `{ "id": 1, "cost": { "$inc": 5 } }` is refused or not, depending on the stored number. So a `PATCH` with `$inc`, `$dec` or `$mul` on a hidden field with a limit is always a `400` with the code `FIELD_OP_UNREADABLE`. That holds for the operators in the body, also in related rows. What your own `onWrite()` adds is not checked.
+
+If `hasField()` answers a `PATCH` by the right to write, override `readableFields(paths)` as well. It gets the paths of these fields, returns those that the caller may read, and may be `async`.
+
 ### Search
 
 A search index that reads a hidden field counts as missing, because its matches would tell something about the field:

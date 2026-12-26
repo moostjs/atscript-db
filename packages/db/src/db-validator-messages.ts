@@ -34,6 +34,15 @@ export const DB_VALIDATOR_MESSAGES = Object.freeze({
   /** A field operation's operand is a fraction on an integer field. */
   FIELD_OP_NOT_INTEGER:
     "Field operation operand must be an integer for an integer field, got {operand}",
+  /**
+   * The result of a field operation breaks `@expect.min` / `max` /
+   * `exclusiveMin` / `exclusiveMax`. The result is not told: it would show the
+   * stored number to somebody who may write the field and not read it.
+   */
+  FIELD_OP_MIN: "The result must be at least {min}",
+  FIELD_OP_MAX: "The result must be at most {max}",
+  FIELD_OP_EXCLUSIVE_MIN: "The result must be greater than {min}",
+  FIELD_OP_EXCLUSIVE_MAX: "The result must be less than {max}",
   /** A navigation property set to `null`. */
   NAV_NULL: "Cannot process null navigation property '{field}'",
   /**

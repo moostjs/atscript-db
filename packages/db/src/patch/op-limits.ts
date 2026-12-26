@@ -1,6 +1,11 @@
-import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
+import {
+  formatValidatorMessage,
+  ValidatorError,
+  type TAtscriptAnnotatedType,
+} from "@atscript/typescript/utils";
 import type { FilterExpr } from "@uniqu/core";
 
+import { DB_VALIDATOR_MESSAGES } from "../db-validator-messages";
 import { getDbFieldOp } from "../ops";
 import { getPath, isPlainObject } from "../shared/object";
 
@@ -17,7 +22,7 @@ export interface TOpLimits {
   beyond: FilterExpr;
   /** The changed fields that have limits. */
   paths: string[];
-  /** The patch that writes the results for the stored `row` as plain values. */
+  /** The patch that writes the results for the stored `row` of {@link beyond} as plain values. */
   resultsFor(row: Record<string, unknown>): Record<string, unknown>;
 }
 
@@ -58,7 +63,7 @@ export function opLimitsOf(
   flatMap: ReadonlyMap<string, TAtscriptAnnotatedType>,
   mergePaths: ReadonlySet<string>,
 ): TOpLimits | undefined {
-  const changes: TChange[] = [];
+  const changes: Array<TChange & { limits: TLimit[] }> = [];
   const within: FilterExpr[] = [];
   const beyond: FilterExpr[] = [];
 
@@ -78,7 +83,7 @@ export function opLimitsOf(
       if (field.op === "mul" && field.by === 0) continue;
       const limits = limitsOf(flatMap.get(path));
       if (limits.length === 0) continue;
-      changes.push(field);
+      changes.push({ ...field, limits });
       const bounds = limits.map((limit) => storedBound(limit, field));
       const inside = { $and: bounds.map(([is, bound]) => ({ [path]: { [is]: bound } })) };
       const outside = bounds.map(([is, bound]) => ({ [path]: { [OPPOSITE[is]]: bound } }));
@@ -108,11 +113,25 @@ export function opLimitsOf(
         const name = names.pop()!;
         let at = results;
         for (const parent of names) at = (at[parent] ??= {}) as Record<string, unknown>;
-        at[name] = resultOf(change, Number(getPath(row, change.path) ?? 0));
+        at[name] = refusedResult(change, Number(getPath(row, change.path) ?? 0));
       }
       return results;
     },
   };
+}
+
+/**
+ * What `change` makes of a stored value outside of its limits. A result on an
+ * exclusive limit is that limit: 128.01 - 28.01 is 99.99999999999999, which a
+ * check of "less than 100" would let pass.
+ */
+function refusedResult(change: TChange & { limits: TLimit[] }, stored: number): number {
+  const result = resultOf(change, stored);
+  const error = Math.max(Math.abs(stored), Math.abs(result)) * Number.EPSILON * 2;
+  const on = change.limits.find(
+    ({ is, limit }) => (is === "$lt" || is === "$gt") && Math.abs(result - limit) <= error,
+  );
+  return on ? on.limit : result;
 }
 
 interface TLimit {
@@ -136,7 +155,8 @@ function limitsOf(type: TAtscriptAnnotatedType | undefined): TLimit[] {
 /** What the stored value must be, so that `change` keeps the limit. */
 function storedBound({ is, limit, int }: TLimit, { op, by }: TChange): [TCompare, number] {
   const compare = op === "mul" && by < 0 ? MIRRORED[is] : is;
-  const bound = op === "inc" ? limit - by : limit / by;
+  // (a tiny factor divides past the largest number, which no database compares with)
+  const bound = finite(op === "inc" ? limit - by : limit / by);
   // Whole numbers: the next one inside, as an integer column compares only those
   const whole = int || (op === "inc" && Number.isInteger(limit) && Number.isInteger(by));
   if (whole) return [compare, compare === "$lte" || compare === "$gt" ? floor(bound) : ceil(bound)];
@@ -145,9 +165,28 @@ function storedBound({ is, limit, int }: TLimit, { op, by }: TChange): [TCompare
   // so its bound gives way by that rounding error.
   if (compare === "$lt" || compare === "$gt") return [compare, bound];
   const error = Math.abs(op === "inc" ? limit : bound) * Number.EPSILON;
-  return [compare, compare === "$lte" ? bound + error : bound - error];
+  return [compare, finite(compare === "$lte" ? bound + error : bound - error)];
 }
 
+const finite = (n: number) => Math.min(Math.max(n, -Number.MAX_VALUE), Number.MAX_VALUE);
 /** `Math.floor` / `Math.ceil` without `-0`. */
 const floor = (n: number) => Math.floor(n) + 0;
 const ceil = (n: number) => Math.ceil(n) + 0;
+
+/**
+ * `refused`, the error of a result as a plain value, as the caller gets it:
+ * with the limit and without the result. The result would show the stored
+ * number to somebody who may write the field and not read it.
+ */
+export function withoutResult(refused: ValidatorError): ValidatorError {
+  return new ValidatorError(
+    refused.errors.map((error) => {
+      const code = `FIELD_OP_${error.code}` as keyof typeof DB_VALIDATOR_MESSAGES;
+      const template = DB_VALIDATOR_MESSAGES[code];
+      if (template === undefined) return error;
+      const { actual: _, ...params } = error.params ?? {};
+      const message = error.custom ? error.message : formatValidatorMessage(template, params);
+      return { ...error, code, params, message };
+    }),
+  );
+}

@@ -37,6 +37,7 @@ Your own code still reads it: `users.findOne()` returns the key. To store it unr
 - **Every question.** A filter, a sort or a total on the field is a `400` with the code `FIELD_WRITE_ONLY`. Otherwise a client could guess the value step by step. That holds for related rows too: `user=$some(apiKey=x)`.
 - **Finding a row by it.** A unique field usually works like an id: `/users/one/<value>`, or the key of a `PATCH`, a `DELETE` or an action. A write-only one does not, so nobody can try values.
 - **Search.** A text or vector index that reads the field is not available over HTTP.
+- **Counting on it, when it has a limit.** With `@expect.max 9999`, a `PATCH` with `{ "pin": { "$inc": 1 } }` would be refused or not, depending on the stored number. So [`$inc`, `$dec` and `$mul`](/api/update-patch#field-ops) on such a field are always a `400` with the code `FIELD_OP_UNREADABLE`. A plain number can be written, and `$inc` on a field without a limit works.
 
 In [`/meta`](./meta) the field is there, marked `writeOnly: true`. A [form](https://ui.atscript.dev/forms/patch-rules#write-only-fields) shows an empty input for it, without the current value.
 

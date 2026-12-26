@@ -44,7 +44,7 @@ describe("a field operator past a limit, in a related row", () => {
 
   it("to-one: names the relation, and the row itself stays too", async () => {
     const patch = (by: number) => ({ id: 1, hours: 30, team: { id: 1, size: { $inc: by } } });
-    expect(await refused(members.updateOne(patch(2)))).toEqual([["team.size", "MAX"]]);
+    expect(await refused(members.updateOne(patch(2)))).toEqual([["team.size", "FIELD_OP_MAX"]]);
     expect(await stored()).toEqual([20, 9]);
     await members.updateOne(patch(1));
     expect(await stored()).toEqual([30, 10]);
@@ -56,7 +56,7 @@ describe("a field operator past a limit, in a related row", () => {
       size: 1,
       members: { $update: [{ id: 1, hours: { $inc: by } }] },
     });
-    expect(await refused(teams.updateOne(patch(21)))).toEqual([["members.hours", "MAX"]]);
+    expect(await refused(teams.updateOne(patch(21)))).toEqual([["members.hours", "FIELD_OP_MAX"]]);
     expect(await stored()).toEqual([20, 9]);
     await teams.updateOne(patch(20));
     expect(await stored()).toEqual([40, 1]);
@@ -72,9 +72,11 @@ describe("a field operator past a limit, on rows with an owner", () => {
     expect(await other.updateOne({ id: 1, hours: { $inc: 99 } })).toEqual(none);
     expect(await other.updateMany({}, { hours: { $inc: 99 } })).toEqual(none);
     expect(await refused(mine.updateOne({ id: 1, hours: { $inc: 99 } }))).toEqual([
-      ["hours", "MAX"],
+      ["hours", "FIELD_OP_MAX"],
     ]);
-    expect(await refused(mine.updateMany({}, { hours: { $inc: 99 } }))).toEqual([["hours", "MAX"]]);
+    expect(await refused(mine.updateMany({}, { hours: { $inc: 99 } }))).toEqual([
+      ["hours", "FIELD_OP_MAX"],
+    ]);
     await mine.updateMany({}, { hours: { $inc: 20 } });
     expect((await mine.findById(1)).hours).toBe(40);
   });

@@ -44,12 +44,22 @@ export function defineOpLimitsCases({ table: t, rollsBack }: TOpLimitsWorld): vo
       >
     ).map((r) => r[field] ?? null);
   const hours = () => column("hours");
-  /** The operator is refused exactly like the value it would store. */
+  /**
+   * The operator is refused where the value it would store is: same path, same
+   * limit, same own text. The result itself is not told.
+   */
   const refusedLike = async (write: Promise<unknown>, plain: Record<string, unknown>) => {
     const error = await refusal(write);
     const expected = await refusal(t().updateOne(plain));
     expect(error.name).toBe("Validation Error");
-    expect(error.errors).toEqual(expected.errors);
+    expect(error.errors).toHaveLength(expected.errors.length);
+    for (const [i, { path, code, params, custom, message }] of expected.errors.entries()) {
+      const { actual, ...limit } = params;
+      expect(actual).toBeTypeOf("number");
+      expect(error.errors[i]).toMatchObject({ path, code: `FIELD_OP_${code}` });
+      expect(error.errors[i].params).toEqual(limit);
+      expect(error.errors[i].message).toMatch(custom ? message : /^The result must be /);
+    }
     return error;
   };
 
@@ -58,14 +68,14 @@ export function defineOpLimitsCases({ table: t, rollsBack }: TOpLimitsWorld): vo
   });
 
   describe("one row", () => {
-    it("a result past a limit is refused like the plain value, and nothing is written", async () => {
+    it("a result past a limit is refused with the limit, and nothing is written", async () => {
       await t().insertOne(counter(1));
       const error = await refusedLike(t().updateOne({ id: 1, hours: { $inc: 21 }, free: 1 }), {
         id: 1,
         hours: 41,
       });
       expect(error.errors).toMatchObject([
-        { path: "hours", code: "MAX", params: { max: 40, actual: 41 } },
+        { path: "hours", code: "FIELD_OP_MAX", params: { max: 40 } },
       ]);
       await refusedLike(t().updateOne({ id: 1, hours: { $dec: 21 } }), { id: 1, hours: -1 });
       await refusedLike(t().updateOne({ id: 1, hours: { $mul: 3 } }), { id: 1, hours: 60 });
@@ -170,7 +180,8 @@ export function defineOpLimitsCases({ table: t, rollsBack }: TOpLimitsWorld): vo
     });
 
     it("$mul: 0 is refused where 0 is, without a row", async () => {
-      await refusedLike(t().updateOne({ id: 9, open: { $mul: 0 } }), { id: 9, open: 0 });
+      const error = await refusal(t().updateOne({ id: 9, open: { $mul: 0 } }));
+      expect(error.errors).toMatchObject([{ path: "open", code: "EXCLUSIVE_MIN" }]);
     });
 
     it("calls at the same time never pass the limit together", async () => {
@@ -188,7 +199,7 @@ export function defineOpLimitsCases({ table: t, rollsBack }: TOpLimitsWorld): vo
           ),
         );
         expect(results.filter((r) => r === 1)).toHaveLength(4);
-        expect(results.filter((r) => r === "MAX")).toHaveLength(6);
+        expect(results.filter((r) => r === "FIELD_OP_MAX")).toHaveLength(6);
         expect(await hours()).toEqual([40]);
       }
     });
@@ -205,7 +216,7 @@ export function defineOpLimitsCases({ table: t, rollsBack }: TOpLimitsWorld): vo
         ]),
       );
       expect(error.errors).toMatchObject([
-        { path: "[1].hours", code: "MAX", params: { max: 40, actual: 41 } },
+        { path: "[1].hours", code: "FIELD_OP_MAX", params: { max: 40 } },
       ]);
       expect(await hours()).toEqual(rollsBack ? [20, 30, 20] : [31, 30, 20]);
     });
@@ -240,7 +251,7 @@ export function defineOpLimitsCases({ table: t, rollsBack }: TOpLimitsWorld): vo
       const error = await refusal(t().updateMany({ group: "a" }, { hours: { $inc: 11 }, free: 1 }));
       expect(error.name).toBe("Validation Error");
       expect(error.errors).toMatchObject([
-        { path: "hours", code: "MAX", params: { max: 40, actual: 41 } },
+        { path: "hours", code: "FIELD_OP_MAX", params: { max: 40 } },
       ]);
       expect(await hours()).toEqual([20, 30, 10, 39]);
       expect((await row(1)).free).toBe(20);
@@ -283,14 +294,14 @@ export function defineOpLimitsCases({ table: t, rollsBack }: TOpLimitsWorld): vo
       const error = await refusal(
         t().updateMany({}, { hours: { $inc: 1 } }, { limit: 1, sort: { hours: -1 } }),
       );
-      expect(error.errors).toMatchObject([{ path: "hours", code: "MAX" }]);
+      expect(error.errors).toMatchObject([{ path: "hours", code: "FIELD_OP_MAX" }]);
       expect(await hours()).toEqual([40, 30, 30, 39]);
     });
 
     it("with a list operator", async () => {
       const patch = (by: number) => ({ tags: { $insert: ["y"] }, hours: { $inc: by } });
       const error = await refusal(t().updateMany({ group: "a" }, patch(11)));
-      expect(error.errors).toMatchObject([{ path: "hours", code: "MAX" }]);
+      expect(error.errors).toMatchObject([{ path: "hours", code: "FIELD_OP_MAX" }]);
       expect(await hours()).toEqual([20, 30, 10, 39]);
       expect((await row(1)).tags).toEqual(["x"]);
       expect(await t().updateMany({ group: "a" }, patch(10))).toMatchObject({ matchedCount: 3 });

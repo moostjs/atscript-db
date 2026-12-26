@@ -39,7 +39,7 @@ import {
   decomposePatch,
   writesInsideObjects,
 } from "../patch/patch-decomposer";
-import { opLimitsOf, type TOpLimits } from "../patch/op-limits";
+import { opLimitsOf, type TOpLimits, withoutResult } from "../patch/op-limits";
 import { isVersionExemptPatch } from "../patch/version-exempt";
 import type { OwnerKeyOf, OwnerOf } from "../owner-types";
 import { AtscriptDbReadable } from "./db-readable";
@@ -876,6 +876,36 @@ export class AtscriptDbTable<
     this._ensureBuilt();
     if (!Array.isArray(payload)) return this._normalizeRow(payload, mode) as P;
     return mapItems(payload, (row) => this._normalizeRow(row, mode)) as P;
+  }
+
+  /**
+   * The fields that the patches `rows` change with `$inc` / `$dec` / `$mul`
+   * and that have a limit (`@expect.min` and the like), those of nested rows
+   * by their path from here (`lines.qty`). Whether such a patch is refused
+   * depends on the stored number, so its answer tells something about it.
+   * Nothing is validated.
+   */
+  public limitedOperators(
+    rows: Record<string, unknown> | ReadonlyArray<Record<string, unknown>>,
+  ): string[] {
+    this._ensureBuilt();
+    const paths = new Set<string>();
+    for (const row of Array.isArray(rows) ? rows : [rows]) {
+      if (!isPlainObject(row)) continue;
+      for (const path of opLimitsOf(row, this.flatMap, this._meta.mergePaths)?.paths ?? []) {
+        paths.add(path);
+      }
+      for (const nav of this.relations.keys()) {
+        const nested = row[nav];
+        if (typeof nested !== "object" || nested === null) continue;
+        // (`{ $update: [...] }` — the rows are in the lists of the operators)
+        const related = Array.isArray(nested) ? nested : [nested, ...Object.values(nested).flat()];
+        const target = this.relatedTable(nav);
+        if (!(target instanceof AtscriptDbTable)) continue;
+        for (const path of target.limitedOperators(related)) paths.add(`${nav}.${path}`);
+      }
+    }
+    return [...paths];
   }
 
   /**
@@ -2613,8 +2643,8 @@ export class AtscriptDbTable<
 
   /**
    * Refuses a write whose field operators leave their limits on the stored
-   * row that `filter` finds — with the error of the results sent as plain
-   * values, for item `i` of `of`. Nothing happens when no row is found. A row
+   * row that `filter` finds — with the path, the limit and the own text of the
+   * plain value's error, for item `i` of `of`. Nothing happens when no row is found. A row
    * that is inside the limits by now changed since the write missed it.
    */
   private async _refuseBeyond(filter: FilterExpr, limits: TOpLimits, i = 0, of = 1): Promise<void> {
@@ -2622,7 +2652,11 @@ export class AtscriptDbTable<
     if (!row) return;
     const items: Array<Record<string, unknown>> = Array.from({ length: of }, () => ({}));
     items[i] = limits.resultsFor(row);
-    validateBatch(this.getValidator("bulkUpdate"), items, this._validationCtx("patch"));
+    try {
+      validateBatch(this.getValidator("bulkUpdate"), items, this._validationCtx("patch"));
+    } catch (error) {
+      throw error instanceof ValidatorError ? withoutResult(error) : error;
+    }
     throw concurrentChange(this.adapter);
   }
 

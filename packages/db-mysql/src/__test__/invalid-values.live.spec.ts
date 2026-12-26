@@ -74,7 +74,7 @@ describe.skipIf(!reachable)("[mysql live] values the server judges", () => {
     );
     // a type with a range of its own is checked before the server judges
     await expect(items().updateMany({ id: 1 }, { qty: { $inc: 9e15 } })).rejects.toMatchObject({
-      errors: [{ path: "qty", code: "MAX" }],
+      errors: [{ path: "qty", code: "FIELD_OP_MAX" }],
     });
   });
 

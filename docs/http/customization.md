@@ -59,14 +59,15 @@ To give users a button like "Ship" or "Cancel", write an [action](./actions) ins
 
 ### Writes
 
-| Hook                                                                                    | On     | Use it to                                                                       |
-| --------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------- |
-| <a id="onwrite"></a>`onWrite(action, data)`                                             | writes | [change the body](./write-hooks#onwrite) before it is checked                   |
-| <a id="keptonreplace"></a>`keptOnReplace(action)`                                       | writes | [protect fields](./write-hooks#keptonreplace) from a `PUT` that leaves them out |
-| <a id="guardwrite"></a>`guardWrite(ctx)`                                                | writes | [check a write](./write-hooks#guardwrite) against the stored row                |
-| <a id="checkwrite"></a><a id="usescheckwrite"></a>`checkWrite(ctx)`, `usesCheckWrite()` | writes | [check the rows](./write-hooks#checkwrite) after the write, before it is final  |
-| <a id="onremove"></a>`onRemove(id)`, `guardRemove(ctx)`                                 | writes | [check a delete](./write-hooks#deletes)                                         |
-| `returnRepresentation()`                                                                | writes | [send the stored row back](./crud#post-insert-representation) after an insert   |
+| Hook                                                                                    | On     | Use it to                                                                                                            |
+| --------------------------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------- |
+| <a id="onwrite"></a>`onWrite(action, data)`                                             | writes | [change the body](./write-hooks#onwrite) before it is checked                                                        |
+| <a id="readablefields"></a>`readableFields(paths)`                                      | writes | say which fields a `PATCH` may [count on](./field-access#operators), when `hasField()` answers by the right to write |
+| <a id="keptonreplace"></a>`keptOnReplace(action)`                                       | writes | [protect fields](./write-hooks#keptonreplace) from a `PUT` that leaves them out                                      |
+| <a id="guardwrite"></a>`guardWrite(ctx)`                                                | writes | [check a write](./write-hooks#guardwrite) against the stored row                                                     |
+| <a id="checkwrite"></a><a id="usescheckwrite"></a>`checkWrite(ctx)`, `usesCheckWrite()` | writes | [check the rows](./write-hooks#checkwrite) after the write, before it is final                                       |
+| <a id="onremove"></a>`onRemove(id)`, `guardRemove(ctx)`                                 | writes | [check a delete](./write-hooks#deletes)                                                                              |
+| `returnRepresentation()`                                                                | writes | [send the stored row back](./crud#post-insert-representation) after an insert                                        |
 
 ### Actions and `/meta`
 

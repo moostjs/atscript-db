@@ -92,4 +92,21 @@ describe("opLimitsOf — a limit of the result as a limit of the stored value", 
       }
     }
   });
+
+  it("a refused result on an exclusive limit is the limit, whatever the rounding", () => {
+    const type = { metadata: new Map([["expect.exclusiveMax", 100]]) } as never;
+    const change = (op: Record<string, number>) =>
+      opLimitsOf({ n: op }, new Map([["n", type]]), new Set())!;
+    expect(128.01 - 28.01).toBeLessThan(100);
+    expect(change({ $dec: 28.01 }).resultsFor({ n: 128.01 })).toEqual({ n: 100 });
+    expect(change({ $dec: 1 }).resultsFor({ n: 128 })).toEqual({ n: 127 });
+  });
+
+  it("a factor so small that the bound is past every number", () => {
+    const limits = { "expect.min": -5, "expect.max": 40 };
+    expect(rangeOf(limits, { $mul: 1e-310 })!.range).toEqual({
+      $gte: -Number.MAX_VALUE,
+      $lte: Number.MAX_VALUE,
+    });
+  });
 });

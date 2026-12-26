@@ -1,5 +1,6 @@
 import type { TAtscriptAnnotatedType, TAtscriptDataType } from "@atscript/typescript/utils";
 import type {
+  AtscriptDbReadable,
   AtscriptDbTable,
   FilterExpr,
   TCrudPermissions,
@@ -85,6 +86,20 @@ const WRITE_MODE: Readonly<Record<TDbWriteAction, ValidatorMode>> = {
 function hasWriteShape(data: unknown, many: boolean): boolean {
   if (!many) return isPlainObject(data);
   return Array.isArray(data) && data.every(isPlainObject);
+}
+
+/** `path` of `table`, or of a related table it leads to, is `@db.writeOnly`, or inside of such an object. */
+function isWriteOnly(table: AtscriptDbReadable<any>, path: string): boolean {
+  let at = "";
+  for (const name of path.split(".")) {
+    const target = at === "" ? table.relatedTable(name) : undefined;
+    if (target) {
+      return isWriteOnly(target as AtscriptDbReadable<any>, path.slice(name.length + 1));
+    }
+    at += at === "" ? name : `.${name}`;
+    if (table.flatMap.get(at)?.metadata.has("db.writeOnly")) return true;
+  }
+  return false;
 }
 
 /**
@@ -253,8 +268,10 @@ export class AsDbController<
    * update call (bulk forms included), inside the table's transaction, AFTER
    * the main write and every nested-relation phase. `ctx.filters` holds one
    * exact primary-key filter per written row; `ctx.count(filter)` counts
-   * inside the same transaction — e.g. verify every written row still matches
-   * a policy filter:
+   * inside the same transaction — e.g. verify that no write moves a row out of
+   * a policy filter. Whose row may be written at all belongs into
+   * {@link guardWrite}: a write that fails earlier, at a limit or a unique
+   * key, never comes here, and its error would tell about a foreign row.
    *
    * ```ts
    * protected async checkWrite(ctx: TDbWriteCheckContext) {
@@ -394,11 +411,52 @@ export class AsDbController<
       this._baseOnWrite && mode === "insert"
         ? writable
         : this.table.normalizePayload(writable, mode);
+    // (before `onWrite`, which may add operators of the server and drop fields of the body)
+    const sent = mode === "patch" ? this.table.limitedOperators(body) : [];
     const data = await this._checkHook(this.onWrite(action, body), "Not saved");
     if (!hasWriteShape(data, many)) {
       throw new HttpError(500, "Not saved");
     }
+    if (sent.length > 0) await this._refuseBlindOperators(sent, data as Record<string, unknown>);
     return data as Record<string, unknown> | Array<Record<string, unknown>>;
+  }
+
+  /**
+   * Refuses `$inc` / `$dec` / `$mul` on a field with a limit that the caller
+   * may not read, before anything is read: whether the limit refuses the
+   * operator would tell the stored number step by step.
+   */
+  private async _refuseBlindOperators(
+    sent: readonly string[],
+    data: Record<string, unknown>,
+  ): Promise<void> {
+    const written = new Set(this.table.limitedOperators(data));
+    const paths = sent.filter((path) => written.has(path));
+    if (paths.length === 0) return;
+    const readable = await this.readableFields(paths);
+    const blind = paths.find((path) => !readable.includes(path) || isWriteOnly(this.table, path));
+    if (blind !== undefined) {
+      throw badRequest(
+        blind,
+        `$inc, $dec and $mul are not permitted on "${blind}": it has a limit and cannot be read`,
+        "FIELD_OP_UNREADABLE",
+        { params: { field: blind } },
+      );
+    }
+  }
+
+  /**
+   * Those of `paths` (`hours`, `lines.qty`) that the caller of a `PATCH` may
+   * read. Asked for the fields with a limit that the body changes with
+   * `$inc` / `$dec` / `$mul`; one that is left out is a 400
+   * (`FIELD_OP_UNREADABLE`). `@db.writeOnly` fields are refused anyway.
+   * Default: what {@link hasField} shows. For a permission layer whose
+   * `hasField` answers by the rights to write: answer by those to read.
+   */
+  protected readableFields(
+    paths: readonly string[],
+  ): readonly string[] | Promise<readonly string[]> {
+    return paths.filter((path) => this.fieldVisibility.isVisible(path));
   }
 
   /** Each item of `payload` without {@link _readOnlyFields} (`omitKeys`: a copy only when it carries one). */

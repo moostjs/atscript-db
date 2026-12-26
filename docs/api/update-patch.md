@@ -78,15 +78,15 @@ The database calculates. So two calls at the same time never lose a change, whic
 
 ### Limits {#field-op-limits}
 
-The result must keep the rules of the model, such as `@expect.min 0`, or the call is refused with the same `ValidatorError` as the plain value:
+The result must keep the limits of the model, such as `@expect.min 0`, or the call is refused with a `ValidatorError`:
 
 ```ts
 // stored: { stock: 1 }
 await products.updateOne({ id: 1, stock: $dec(2) });
-// ValidatorError: stock: Expected minimum 0, got -1
+// ValidatorError: stock: The result must be at least 0
 ```
 
-The check is part of the write, so two calls at the same time cannot pass a limit together. More about it is in [Patch Rules](/api/patch-rules#limits).
+The codes are `FIELD_OP_MIN`, `FIELD_OP_MAX`, `FIELD_OP_EXCLUSIVE_MIN` and `FIELD_OP_EXCLUSIVE_MAX`; a text that you give the rule in the model replaces the message. The check is part of the write, so two calls at the same time cannot pass a limit together. More about it is in [Patch Rules](/api/patch-rules#limits).
 
 ## Nested objects {#embedded-object-patches}
 

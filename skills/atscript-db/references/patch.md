@@ -12,7 +12,7 @@ import { $inc, $dec, $mul, $insert, $remove, $update, $upsert, $replace } from "
 
 - Only on `number` fields, not `decimal` / `long` / text / a `number | null` union. An empty field counts as 0. Not finite → validation error.
 - On a whole-number field (`number.int`, `@expect.int`) the amount must be whole: `$inc(0.5)`, `$mul(0.5)` → `FIELD_OP_NOT_INTEGER`.
-- **The result must keep** `@expect.min` / `.max` / `.exclusiveMin` / `.exclusiveMax` (`number.int.positive`, `uint8`, … too), checked atomically in the write; an empty field is checked as 0. Outside → `ValidatorError` like the plain value (`MIN`, `MAX`, …, HTTP 400), row unchanged. No filter of your own is needed. Missing row or old `$cas` → `matchedCount: 0`.
+- **The result must keep** `@expect.min` / `.max` / `.exclusiveMin` / `.exclusiveMax` (`number.int.positive`, `uint8`, … too), checked atomically in the write; an empty field is checked as 0. Outside → `ValidatorError` (`FIELD_OP_MIN`, `FIELD_OP_MAX`, `FIELD_OP_EXCLUSIVE_MIN`, `FIELD_OP_EXCLUSIVE_MAX`, HTTP 400) with the limit, not the result; row unchanged. No filter of your own is needed. Missing row or old `$cas` → `matchedCount: 0`.
 - `updateMany`: one row outside refuses the call, no row is changed; a row that changes meanwhile → `CONFLICT`, try again. `bulkUpdate`: path `[1].stock`, transaction undone (memory and standalone MongoDB keep the earlier rows).
 - Not on a relation's list item, not inside list items, JSON or encrypted values, tuples, unions.
 
