@@ -1,4 +1,7 @@
 /* eslint-disable @typescript-eslint/no-extraneous-class -- decorated test containers */
+import { request } from "node:http";
+import { gzipSync } from "node:zlib";
+
 import { afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
 import { createAdapter } from "@atscript/db-memory";
 import { HttpError, MoostHttp, Post, Url } from "@moostjs/event-http";
@@ -234,21 +237,159 @@ describe("reading by POST", () => {
     // Raw, it would cut off what stands behind it
     const cut = await post("query", "title=x#&tenant=a");
     expect([cut.status, cut.body.message]).toEqual([400, expect.stringContaining("%23")]);
+    // …and these would vanish
+    for (const q of ["title=a\nb", "title=a\tb"]) expect((await post("query", q)).status).toBe(400);
+    expect(await status('{"q":""}', "application/json, application/json")).toBe(200);
+    expect(await status('{"q":""}', "application/jsonp")).toBe(415);
     expect(await status(JSON.stringify({ q: `title=${"x".repeat(1_100_000)}` }))).toBe(413);
   });
 
-  it("a route of the app at the same path stays", async () => {
+  it("a route of the app at the same path stays, also when it refuses", async () => {
+    for (const path of ["query", "/query"]) {
+      const { get, post } = await boot((Base) => {
+        @Inherit()
+        class Own extends Base {
+          @Post("pages")
+          refuse() {
+            throw new HttpError(403, "not yours");
+          }
+          @Post(path)
+          search() {
+            return { own: true };
+          }
+          @Post("geo/more")
+          more() {}
+        }
+        return Own;
+      });
+      expect((await post("query", "tenant=a")).body).toEqual({ own: true });
+      const refused = await post("pages", "tenant=a");
+      expect([refused.status, refused.body.message]).toEqual([403, "not yours"]);
+      expect((await get("query?tenant=a")).body).toHaveLength(15);
+      // The client would send its reads to the route of the app.
+      expect((await get("meta")).body.readsByPost).toBeUndefined();
+    }
+  });
+
+  it("the route of a subclass takes nothing from its parent", async () => {
+    getMoostInfact()._cleanup();
+    const notes = createAdapter().getTable(IrepNote);
+    @TableController(notes, "rbp-parent")
+    class Parent extends AsDbController {}
+    @TableController(notes, { prefix: "rbp-child", canonical: false })
+    @Inherit()
+    class Child extends Parent {
+      @Post("query")
+      own() {
+        return { own: true };
+      }
+    }
+    const app = new Moost();
+    const http = new MoostHttp();
+    app.adapter(http);
+    app.registerControllers(Parent, Child);
+    await app.init();
+    const read = async (prefix: string) =>
+      (await http.request(`/${prefix}/query`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: '{"q":""}',
+      }))!.json();
+    expect(await read("rbp-parent")).toEqual([]);
+    expect(await read("rbp-child")).toEqual({ own: true });
+  });
+
+  it("runs the GET route of its own path only", async () => {
+    getMoostInfact()._cleanup();
+    const notes = createAdapter().getTable(IrepNote);
+    const seen: string[] = [];
+    class Notes extends AsDbController {
+      protected prepareRequest() {
+        seen.push(useRequest().url!);
+      }
+    }
+    @TableController(notes, "rbpt/:tenant/notes")
+    @Inherit()
+    class Tenants extends Notes {}
+    @TableController(notes, { prefix: "notes", canonical: false })
+    @Inherit()
+    class All extends Notes {}
+    const app = new Moost();
+    const http = new MoostHttp();
+    app.adapter(http);
+    app.registerControllers(Tenants, All);
+    await app.init();
+    await http.listen(0, "127.0.0.1");
+    const { port } = (http.getHttpApp().getServer() as any).address();
+    stop = () => http.getHttpApp().close();
+    const post = (path: string) =>
+      new Promise<number>((done, fail) => {
+        const headers = { "content-type": "application/json" };
+        const req = request({ host: "127.0.0.1", port, path, method: "POST", headers }, (res) => {
+          res.resume();
+          done(res.statusCode!);
+        });
+        req.on("error", fail).end('{"q":""}');
+      });
+    expect(await post("/rbpt/a%20b{1}/notes/query")).toBe(200);
+    expect(seen).toEqual(["/rbpt/a%20b{1}/notes/query?"]);
+    seen.length = 0;
+    for (const tenant of ["..", "%2e%2e", ".%2E", ".", "%2e", "a\\b", "x#"]) {
+      expect(await post(`/rbpt/${tenant}/notes/query`), tenant).toBe(400);
+    }
+    // A filter in the address would be left out
+    expect(await post("/rbpt/a/notes/query?tenant=a")).toBe(400);
+    expect(seen).toEqual([]);
+  });
+
+  it("the GET route sees the same client", async () => {
+    const seen: unknown[] = [];
     const { post } = await boot((Base) => {
       @Inherit()
       class Own extends Base {
-        @Post("query")
-        search() {
-          return { own: true };
+        override query(): never {
+          const { raw, getIp } = useRequest();
+          seen.push(raw.socket.remoteAddress, getIp({ trustProxy: false }), raw.headers.host);
+          return [] as never;
         }
       }
       return Own;
     });
-    expect((await post("query", "tenant=a")).body).toEqual({ own: true });
+    await post("query", "");
+    expect(seen).toEqual(["127.0.0.1", "127.0.0.1", expect.stringMatching(/^127\.0\.0\.1:/)]);
+  });
+
+  it("passes on an answer that is compressed already", async () => {
+    const { send } = await boot((Base) => {
+      @Inherit()
+      class Own extends Base {
+        override query(): never {
+          const headers = { "content-type": "application/json", "content-encoding": "gzip" };
+          return new Response(gzipSync('["zipped"]'), { headers }) as never;
+        }
+      }
+      return Own;
+    });
+    const headers = { "content-type": "application/json" };
+    expect((await send("query", { method: "POST", headers, body: '{"q":""}' })).body).toEqual([
+      "zipped",
+    ]);
+  });
+
+  it("refuses more conditions and values than any database takes", async () => {
+    const { get, post } = await boot();
+    const many = (length: number, text: string) => Array.from({ length }, () => text);
+    expect((await post("query", many(5000, "id=1").join("^"))).status).toBe(200);
+    expect((await post("query", `id{${many(29_000, "1").join(",")}}`)).status).toBe(200);
+    for (const q of [
+      many(5001, "id=1").join("^"),
+      `$having=${many(5001, "n>1").join("^")}&$groupBy=tenant&$select=tenant,count(*):n`,
+      `id{${many(30_001, "1").join(",")}}`,
+    ]) {
+      const res = await post("query", q);
+      expect([res.status, res.body.message]).toEqual([400, expect.stringMatching(/at most/)]);
+    }
+    expect((await get("query?id=1^id=2")).body).toHaveLength(2);
   });
 
   it("/meta tells the client", async () => {

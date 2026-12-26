@@ -138,7 +138,7 @@ import {
 } from "./row-owner";
 import { AsReadableController, type TDbControlsType } from "./as-readable.controller";
 import { DbEndpoint } from "./db-endpoint";
-import { answerAsGet } from "./read-by-post";
+import { answerAsGet, readsByPost } from "./read-by-post";
 import { planHostRead, serveHost, withoutHostFields, type THostRead } from "./host-fields";
 import { isMixedMap, mapShape, selectShape } from "./select-shape";
 import { READABLE_DEF, resolveBoundReadable } from "./decorators";
@@ -5268,7 +5268,7 @@ export class AsDbReadableController<
       type: this.getSerializedType(),
       actions: this.buildActions(),
       crud: this.buildCrud(),
-      readsByPost: true,
+      ...(readsByPost(this.constructor) && { readsByPost: true }),
       // OCC pointer (§6.1 of VERSION_PROPOSAL.md). `undefined` for tables
       // without `@db.column.version` — clients use this to decide whether
       // to round-trip the version field and how to render it.

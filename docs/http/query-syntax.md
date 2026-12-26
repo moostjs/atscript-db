@@ -199,10 +199,11 @@ Content-Type: application/json
 
 `/pages` and `/geo` take it too, and so do the [lists of values](./dictionaries). The answer is the one of the `GET`, because the server runs the `GET` route for it: your [permissions](./permissions), guards and overridden methods count without a change. The [HTTP client](./client#query) switches to `POST` by itself.
 
-- **The body may have up to 1 MB.** A longer one is a `413`.
-- **Write `#` as `%23`**, as in a URL. A plain `#` is a `400`.
+- **The body may have up to 1 MB.** A longer one is a `413`. More than 5,000 conditions or 30,000 values are a `400`.
+- **The whole query stands in the body.** Write `#` as `%23`, as in a URL. A plain `#`, a line break or a query in the address of the `POST` is a `400`.
+- **A `POST` route of your own at the same path stays.** The controller then reads by `GET` only, and the client keeps to that.
 - **A guard of your own that refuses every `POST`** to users who may only read refuses these too. Let `POST` pass for `/query`, `/pages` and `/geo`: they change nothing.
-- **Global interceptors run twice**, for the `POST` and for the `GET`. A rate limit counts two requests.
+- **Interceptors of the app and of the class run twice**, for the `POST` and for the `GET`. A rate limit counts two requests. An interceptor that puts every answer into an object of its own must leave these out, or it does so twice.
 
 ## Next steps
 

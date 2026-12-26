@@ -17,7 +17,7 @@ import { AsReadableController } from "./as-readable.controller";
 import { DbEndpoint } from "./db-endpoint";
 import { badRequest, invalidQuery, notFoundError } from "./http-errors";
 import { OneIdQuery } from "./one-query";
-import { answerAsGet } from "./read-by-post";
+import { answerAsGet, readsByPost } from "./read-by-post";
 import {
   AGGREGATE_ONLY_CONTROLS,
   ONE_CONTROLS,
@@ -401,7 +401,7 @@ export abstract class AsValueHelpController<
       type: this.getSerializedType(),
       actions: [],
       crud: this.buildCrud(),
-      readsByPost: true,
+      ...(readsByPost(this.constructor) && { readsByPost: true }),
     };
   }
 

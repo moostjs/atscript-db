@@ -59,6 +59,41 @@ describe("a query too long for an address", () => {
     expect(reads().map((c) => c.method)).toEqual(["GET", "POST"]);
   });
 
+  it("counts an address as it is sent: a letter outside ASCII takes six characters and more", async () => {
+    const { client, reads } = boot();
+    await client.query({ filter: { name: "ж".repeat(1100) } });
+    await client.query({ filter: { name: "ж".repeat(1200) } });
+    await client.query({ filter: { name: "\ud800".repeat(1200) } });
+    expect(reads().map((c) => c.method)).toEqual(["GET", "POST", "POST"]);
+  });
+
+  it("has one content type, also when the app names it in other letters", async () => {
+    const seen: Headers[] = [];
+    const fetch = async (url: string, init: RequestInit) => {
+      if (init.method === "POST") seen.push(new Headers(init.headers));
+      return Response.json(url.endsWith("/meta") ? { readsByPost: true } : []);
+    };
+    const headers = { "content-type": "application/json" };
+    const client = new Client("/api/orders", { fetch: fetch as never, metaStore: false, headers });
+    await client.query(LONG);
+    expect(seen.map((h) => h.get("content-type"))).toEqual(["application/json"]);
+  });
+
+  it("an abort ends the call while /meta is loading", async () => {
+    const fetch = (url: string, init: RequestInit) =>
+      url.endsWith("/meta")
+        ? new Promise<Response>(() => {})
+        : init.signal?.aborted
+          ? Promise.reject(init.signal.reason as Error)
+          : Promise.resolve(Response.json([]));
+    const client = new Client("/api/orders", { fetch: fetch as never, metaStore: false });
+    await expect(client.query(LONG, { signal: AbortSignal.abort() })).rejects.toThrow();
+    const abort = new AbortController();
+    const call = client.query(LONG, { signal: abort.signal });
+    setTimeout(() => abort.abort(), 5);
+    await expect(call).rejects.toThrow();
+  });
+
   it("counts, pages, totals and distances too", async () => {
     const { client, reads } = boot();
     const { filter } = LONG;

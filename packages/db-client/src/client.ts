@@ -65,8 +65,20 @@ type Id<T> = IdOf<T> | DbRowKey<OwnOf<T>>;
 type Response<T, Q> = ClientResponse<T, Q>;
 /** A read query `Q` with each control a keyword of `ReadControls<T>`. */
 type ReadArg<T, Q> = Q & ValidControls<ReadControls<T>, Q>;
+
 /** A longer address is refused by common proxies (nginx: 8 KB for the whole request line). */
 const MAX_ADDRESS = 7000;
+
+/** Whether `url` has more than {@link MAX_ADDRESS} characters as `fetch` sends it: `é` is `%C3%A9` there. */
+function isTooLong(url: string): boolean {
+  if (url.length * 9 <= MAX_ADDRESS) return false;
+  try {
+    const { pathname, search } = new URL(url, "http://localhost");
+    return pathname.length + search.length > MAX_ADDRESS;
+  } catch {
+    return false; // `fetch` says what is wrong
+  }
+}
 
 /**
  * A `query()` / `pages()` row: the response over `T`, plus `$score` on a vector read
@@ -885,18 +897,30 @@ export class Client<
   private async _get(endpoint: string, query?: Uniquery, signal?: AbortSignal): Promise<unknown> {
     const qs = query ? buildUrl(query) : "";
     const target = `${endpoint}${qs ? `?${qs}` : ""}`;
-    if (this._endpointUrl(target).length > MAX_ADDRESS && (await this._readsByPost())) {
+    if (isTooLong(this._endpointUrl(target)) && (await this._readsByPost(signal))) {
       return this._request("POST", endpoint, { q: qs }, { signal });
     }
     return this._request("GET", target, undefined, { signal });
   }
 
   /** Whether the server also takes a query in the body of a `POST`; an older one does not say so. */
-  private async _readsByPost(): Promise<boolean> {
+  private async _readsByPost(signal?: AbortSignal): Promise<boolean> {
+    const says = this.meta().then(
+      (meta) => meta.readsByPost === true,
+      () => false, // the read itself tells what is wrong
+    );
+    if (!signal) return says;
+    // Aborted meanwhile: the read is refused at once, whatever `/meta` says
+    let stop = () => {};
+    const aborted = new Promise<boolean>((done) => {
+      stop = () => done(false);
+      if (signal.aborted) stop();
+      else signal.addEventListener("abort", stop, { once: true });
+    });
     try {
-      return (await this.meta()).readsByPost === true;
-    } catch {
-      return false; // the read itself tells what is wrong
+      return await Promise.race([says, aborted]);
+    } finally {
+      signal.removeEventListener("abort", stop);
     }
   }
 
@@ -1032,6 +1056,10 @@ export class Client<
     const init: RequestInit = { method, headers };
     if (opts?.signal) init.signal = opts.signal;
     if (body !== undefined) {
+      for (const name of Object.keys(headers)) {
+        // (the app's own in other letters would be sent beside ours)
+        if (name.toLowerCase() === "content-type") delete headers[name];
+      }
       headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
     }

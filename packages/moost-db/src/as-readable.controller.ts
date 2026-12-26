@@ -29,6 +29,8 @@ import { parseUrl } from "@uniqu/url";
 
 import { defaultCacheControl, readHttpResponse, type THttpResponse } from "./http-response";
 import { splitOneQuery } from "./one-query";
+import { assertQuerySize } from "./query-size";
+import { yieldToOwnPosts } from "./read-by-post";
 import { UseValidationErrorTransform } from "./validation-interceptor";
 import {
   controlsError,
@@ -254,6 +256,7 @@ export abstract class AsReadableController<
     // bound route once binding is complete (never from the ambient prefix).
     recordBoundType(app, this.constructor, boundType, opts?.canonical);
     addPublishHook(app, warnUnroutedActions);
+    yieldToOwnPosts(this.constructor);
     try {
       const p = this.init();
       if (p instanceof Promise) {
@@ -583,6 +586,7 @@ export abstract class AsReadableController<
       const detail = error instanceof Error ? error.message : String(error);
       throw invalidQuery("", `Malformed query string: ${detail}`);
     }
+    assertQuerySize(parsed);
     // An empty `$index=` is not given either: the default index answers
     const controls = parsed.controls as Record<string, unknown> | undefined;
     if (controls?.$index === "") delete controls.$index;
