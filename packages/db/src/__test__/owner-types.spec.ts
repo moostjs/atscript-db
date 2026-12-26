@@ -1,23 +1,14 @@
-import type { TValidatorOptions, Validator } from "@atscript/typescript/utils";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 
 import type { AtscriptDbTable, DbSpace, OwnedDbTable, OwnerKeyOf, OwnerOf } from "..";
-import type { OwBook, OwInvoice, OwNote } from "./fixtures/owned.as";
+import type { OwBook, OwInvoice, OwNote, OwTag, OwVouched } from "./fixtures/owned.as";
 
-// Models whose types carry the names of the owner fields (`static __owner`)
-declare class InvoiceModel extends OwInvoice {
-  static override validator: (opts?: Partial<TValidatorOptions>) => Validator<typeof InvoiceModel>;
-  static __owner: "tenantId";
-}
-declare class BookModel extends OwBook {
-  static override validator: (opts?: Partial<TValidatorOptions>) => Validator<typeof BookModel>;
-  static __owner: "tenantId" | "bookId";
-}
-type Invoice = typeof InvoiceModel;
-type Book = typeof BookModel;
+type Invoice = typeof OwInvoice;
+type Book = typeof OwBook;
 
 /** Checked by the compiler, never run. */
 function _types(space: DbSpace, invoice: Invoice, book: Book, note: typeof OwNote): void {
+  _more(space, note as never, note as never);
   const invoices = space.getTable(invoice);
   // @ts-expect-error — nobody said whose rows
   void invoices.findMany({ filter: {}, controls: {} });
@@ -52,6 +43,19 @@ function _types(space: DbSpace, invoice: Invoice, book: Book, note: typeof OwNot
   void space.getTable(note as never).findMany({ filter: {}, controls: {} } as never);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   void space.getTable(note as any).findMany({ filter: {}, controls: {} });
+}
+
+function _more(space: DbSpace, tag: typeof OwTag, vouched: typeof OwVouched): void {
+  // The owner is filled in where a row is written
+  const tags = space.getTable(tag).of("a");
+  void tags.insertMany([{ label: "x" }, { tenantId: "a", label: "x" }]);
+  void tags.replaceOne({ id: "t", label: "x" });
+  void tags.replaceMany({ label: "y" }, { label: "x" });
+  void space.of({ tenantId: "a" }).getTable(tag).insertOne({ label: "x" });
+  const view = space.getView(vouched);
+  // @ts-expect-error — a view that names its owner
+  void view.findMany({ filter: {}, controls: {} });
+  void view.of("a").findMany({ filter: {}, controls: {} });
 }
 
 describe("the types of a table with an owner", () => {
