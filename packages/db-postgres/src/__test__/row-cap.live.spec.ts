@@ -53,13 +53,22 @@ describe.skipIf(!reachable)("[postgres live] a row cap per parent", () => {
   });
 
   it("a count after the write (check) races: two concurrent inserts both pass a cap of one", async () => {
-    // Both rows are written before either transaction counts.
-    let arrived = 0;
-    const both = signal();
+    // Both rows are written before either transaction counts, and neither
+    // commits before both have counted.
+    const meet = () => {
+      let arrived = 0;
+      const both = signal();
+      return () => {
+        if (++arrived === 2) both.fire();
+        return both.wait;
+      };
+    };
+    const written = meet();
+    const counted = meet();
     const check = async () => {
-      if (++arrived === 2) both.fire();
-      await both.wait;
+      await written();
       const n = await items().count({ filter: { householdId: 1 }, controls: {} });
+      await counted();
       if (n > CAP) throw capError();
     };
     const results = await Promise.allSettled([
