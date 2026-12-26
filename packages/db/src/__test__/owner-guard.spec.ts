@@ -60,6 +60,30 @@ describe("the guard around the adapter of a table with an owner", () => {
     }
   });
 
+  it("passes the members that the adapter names as such that reach no rows", () => {
+    class RemoteAdapter extends MockAdapter {
+      gone = false;
+      override membersWithoutRows() {
+        return ["gone", "isServed", "findMany"];
+      }
+      isServed() {
+        return !this.gone;
+      }
+      rawRows() {
+        return [];
+      }
+    }
+    const remote = new RemoteAdapter();
+    const adapter = new DbSpace(() => remote).getAdapter(fx.OwInvoice) as unknown as RemoteAdapter;
+    expect([adapter.gone, adapter.isServed()]).toEqual([false, true]);
+    remote.gone = true;
+    expect([adapter.gone, adapter.isServed()]).toEqual([true, false]);
+    const missing = expect.objectContaining({ code: "OWNER_MISSING" });
+    expect(() => adapter.rawRows()).toThrow(missing);
+    // One that the guard knows stays guarded, also when it is named.
+    expect(() => adapter.findMany({ filter: {}, controls: {} })).toThrow(missing);
+  });
+
   it("refuses what it does not know, and cannot be changed", () => {
     const adapter = space.getAdapter(fx.OwInvoice) as any;
     expect(adapter).toBeInstanceOf(MockAdapter);

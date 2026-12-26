@@ -1025,6 +1025,16 @@ export abstract class BaseDbAdapter {
   }
 
   /**
+   * Members of its own that this adapter lets a table with an owner
+   * (`@db.table.ownedBy`) pass on. Such a table refuses every member it does
+   * not know, because it could read or write the rows of another owner. Name
+   * only what reaches no rows: a flag, a name, a list of what is supported.
+   */
+  membersWithoutRows(): readonly string[] {
+    return [];
+  }
+
+  /**
    * Revision of how this adapter renders a managed view (its SQL / pipeline)
    * from an unchanged view definition. Stored in each managed view's sync
    * snapshot when defined, so bumping it recreates every managed view of the

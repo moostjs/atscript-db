@@ -17,7 +17,8 @@ import type { DbQuery, TDbNativePatchItem } from "../types";
  *
  * It works by lists. A member of the adapter that is in none of them — SQL
  * of your own, the driver, a method a later version adds — is refused, never
- * passed on.
+ * passed on. An adapter can name members of its own that reach no rows
+ * (`membersWithoutRows()`).
  */
 
 /** The owner on the physical rows of one table. */
@@ -151,6 +152,7 @@ export function guardAdapter<A extends BaseDbAdapter>(
   owner: () => TStoredOwner,
 ): A {
   const members = new Map<PropertyKey, unknown>();
+  const harmless = new Set(adapter.membersWithoutRows());
   const guard = (name: string, member: Function): unknown => {
     if (Object.hasOwn(READS, name)) {
       const at = READS[name]!;
@@ -171,7 +173,8 @@ export function guardAdapter<A extends BaseDbAdapter>(
       if (members.has(name)) return members.get(name);
       const member: unknown = Reflect.get(target, name, target);
       if (member === undefined) return undefined;
-      if (typeof member !== "function" || guardedAs(name) === "refused") {
+      const known = typeof member === "function" && guardedAs(name) !== "refused";
+      if (!known && !harmless.has(name)) {
         if (name in Object.prototype) return member;
         throw new DbError("OWNER_MISSING", [
           {
@@ -182,6 +185,7 @@ export function guardAdapter<A extends BaseDbAdapter>(
           },
         ]);
       }
+      if (typeof member !== "function") return member;
       const guarded = guard(name, member);
       members.set(name, guarded);
       return guarded;

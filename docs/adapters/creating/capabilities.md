@@ -123,6 +123,22 @@ All are optional, and sync does without the change or refuses it if they are mis
 | `viewRenderRevision()`          | `undefined`                  | [Views](./views#view-render-revision)  |
 | `viewJoinPruning`, a property   | `false`                      | [Views](./views#view-join-pruning)     |
 
+## Members of your own {#own-members}
+
+A table [whose rows have an owner](/api/row-owner) refuses every member of the adapter that Atscript DB does not know, with `OWNER_MISSING`: it could read the rows of another owner. If a controller or your own code needs such a member there, name it, but only when it reaches no rows:
+
+```ts
+class RemoteAdapter extends BaseDbAdapter {
+  allowedWrites = ["insert"];
+
+  override membersWithoutRows() {
+    return ["allowedWrites"];
+  }
+}
+```
+
+`getTable(Invoice).dbAdapter.allowedWrites` then works, also before anybody said whose rows are meant. A member that Atscript DB does know stays guarded, even when you name it.
+
 ## What you can call {#helpers}
 
 These protected members are ready to use:

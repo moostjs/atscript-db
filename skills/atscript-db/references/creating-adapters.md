@@ -88,6 +88,7 @@ Every statement: `catch (error) { throw asDbError(error); }`.
 - Drops: `dropTableByName(name, schema?)`, `dropViewByName(name, schema?)`; a missing object is no error; **never `CASCADE`**. `getObjectKind`, `getReferencingForeignKeys`.
 - Key change: `hasRows(name?)`, `countKeyViolations(columns, name?)`, `rebuildPrimaryKey({ from, to })`. A JSON type that is a plain text column: `holdsPlainText(column, tableName)`, else text → JSON is refused for every table with rows.
 - Options: `getDesiredTableOptions`, `getExistingTableOptions`, `applyTableOptions`, `destructiveOptionKeys`, `rowLosingOptions`. Impossible changes: `syncRefusals(changes)` (a promise of texts, also for new tables). `isTableDrifted(safe)`: a promise.
+- Tables with `@db.table.ownedBy` refuse members of your own (`OWNER_MISSING`). `membersWithoutRows()` returns the names of those that reach no rows, such as a flag; never one that reads or writes.
 - Views: `buildCreateView`; `refreshView()`; raise `viewRenderRevision()` when your view SQL changes.
 - Test: sync twice, the second run has nothing to do; two processes at once.
 
