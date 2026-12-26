@@ -10,6 +10,8 @@ export default defineConfig({
     dts: true,
     format: ["esm", "cjs"],
     deps: {
+      // A package that is not a dependency would end up as a second copy in dist: refuse it
+      onlyBundle: [],
       neverBundle: [/^@atscript\//, /^@uniqu\//],
     },
   },

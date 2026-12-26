@@ -1,5 +1,5 @@
-import { HttpError, MoostHttp } from "@moostjs/event-http";
-import { useRequest } from "@wooksjs/event-http";
+import { HttpError, httpKind, MoostHttp } from "@moostjs/event-http";
+import { current } from "@wooksjs/event-core";
 import { useBody } from "@wooksjs/http-body";
 import { useControllerContext } from "moost";
 
@@ -41,12 +41,16 @@ const LEFT_OUT = new Set([
  * way to the rows that could miss a check.
  */
 export async function answerAsGet(): Promise<Response | string> {
-  const { url = "", headers, getMaxInflated, setMaxInflated } = useRequest();
+  const ctx = current();
+  const { req, requestLimits } = httpKind.keys;
+  const { url = "", headers } = ctx.get(req);
   if (!/^application\/json\s*(;|$)/i.test(headers["content-type"] ?? "")) {
     throw new HttpError(415, 'Send the query as JSON: { "q": "…" }');
   }
-  setMaxInflated(Math.min(getMaxInflated(), MAX_BODY));
-  const body = (await useBody().parseBody<unknown>()) as { q?: unknown } | null | undefined;
+  const limits = ctx.get(requestLimits);
+  const maxInflated = Math.min(limits?.maxInflated ?? MAX_BODY, MAX_BODY);
+  ctx.set(requestLimits, { ...limits, maxInflated });
+  const body = (await useBody(ctx).parseBody<unknown>()) as { q?: unknown } | null | undefined;
   const q = body?.q;
   if (typeof q !== "string") {
     throw invalidQuery("q", 'The body must be { "q": "…" }, with the query of the address as text');
