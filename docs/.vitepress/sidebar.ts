@@ -30,6 +30,7 @@ const data: Item[] = [
     page("Update Time and Change Counter", "/api/update-stamps"),
     page("Create-Only and Update-Only Fields", "/api/write-lifecycle"),
     page("Append-Only Tables", "/api/append-only"),
+    page("The Owner of a Row", "/api/row-owner"),
     page("Encrypt Fields", "/api/encryption"),
     page("Indexes", "/api/indexes"),
     page("Compare Text", "/api/collation"),

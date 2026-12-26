@@ -264,6 +264,9 @@ The text is the English template of the code. The `message` of an answer is ofte
 | `DEPTH_EXCEEDED`               | 400    | The nested data is too deep                                         |
 | `VERSION_COLUMN_WRITE`         | 400    | The version of a record cannot be written directly                  |
 | `FIELD_NOT_WRITABLE`           | 400    | The field cannot be set by this write                               |
+| `OWNER_MISMATCH`               | 400    | The record belongs to another owner                                 |
+| `OWNER_MISSING`                | 500    | The owner of the data is not known                                  |
+| `OWNER_INVALID`                | 500    | The owner of the data is not valid                                  |
 | `ON_CONFLICT_NOT_SUPPORTED`    | 400    | Skipping existing records is not supported by this adapter          |
 | `CAS_MISMATCH`                 | 409    | Some of the records were changed or removed by someone else         |
 | `CAS_EXHAUSTED`                | 409    | The record kept changing during the write                           |
@@ -295,6 +298,8 @@ The text is the English template of the code. The `message` of an answer is ofte
 | `AGG_NESTED_NOT_SUPPORTED`     | 400    | Two-level aggregates ($from) are not supported by this adapter      |
 
 A `FIELD_NOT_WRITABLE` entry has the same code, with `params` `{ field, write }`; `write` is `insert` or `update`.
+
+The three `OWNER_` codes belong to a table with an [owner](/api/row-owner). The two with `500` are mistakes in your server: the log names the table.
 
 These more exact codes stand on the entries:
 

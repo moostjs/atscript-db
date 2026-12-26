@@ -53,6 +53,10 @@ export class OrdersController extends AsDbController<typeof Order> {
 
 Opening, changing or deleting an order of another store is now a `404`, like an order that does not exist, and lists leave it out. A `PATCH` or `PUT` of a list with one such order writes nothing. One way is still open: [related rows](#related-rows). `ctx.currentAll()` gives the stored rows, in the order of the rows in the body, and `null` for a missing one.
 
+::: tip When every row belongs to one customer
+If the rule is "a customer never sees the rows of another", as in an app with many tenants, name [the owner of a row](/api/row-owner) in the model. It covers all requests, related rows, actions and your own code with one method. The hooks on this page are for finer rules inside the rows of one owner.
+:::
+
 The two helpers ask your [sign-in](https://moost.org/webapp/auth#_3-use-the-user-anywhere) once per request and keep the answer:
 
 ```ts

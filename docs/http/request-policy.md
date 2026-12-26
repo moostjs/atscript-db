@@ -97,7 +97,7 @@ With the URL as second argument, `await this.parseRequest("query", url)` also gi
 
 ## Together with guards {#getdbendpoint}
 
-[Guards of Moost](https://moost.org/webapp/guards) run first, then `prepareRequest()`, then everything else.
+[Guards of Moost](https://moost.org/webapp/guards) run first, then [`rowOwner()`](/api/row-owner#http), then `prepareRequest()`, then everything else.
 
 A guard that refuses every method it has no rule for also stops `/meta/actions` and `/delegated-actions`, which only `prepareRequest()` can judge. `getDbEndpoint()` recognizes them:
 

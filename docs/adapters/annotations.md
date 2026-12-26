@@ -18,6 +18,7 @@ This page lists every annotation of Atscript DB, with a link to the page that ex
 | `@db.table.renamed 'old'`                  | interface | The former name, so that [sync](/sync/rename#table) renames the table                                                     |
 | `@db.table.preferredId.uniqueIndex index?` | interface | [A unique field as the id](/api/tables#preferred-identifier) of a row, instead of the primary key                         |
 | `@db.table.appendOnly`                     | interface | Rows are inserted and read, [never changed or deleted](/api/append-only)                                                  |
+| `@db.table.ownedBy 'field'`                | interface | [Whose a row is](/api/row-owner): the table gives rows only for one owner, or for all on purpose. Can be repeated         |
 | `@db.table.filterable 'manual'`            | interface | Clients filter only by [fields that you mark](/http/query-gate). The default is `'auto'`                                  |
 | `@db.table.sortable 'manual'`              | interface | The same for sorting                                                                                                      |
 | `@db.schema 'name'`                        | interface | The [schema](/api/tables#database-schemas) of the table                                                                   |
