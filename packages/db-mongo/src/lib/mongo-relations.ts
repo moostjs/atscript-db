@@ -46,7 +46,8 @@ export interface TMongoRelationReadable {
   readonly primaryKeys: readonly string[];
   readonly foreignKeys: ReadonlyMap<string, TDbForeignKey>;
   getMetadata(): TableMetadata;
-  getAdapter(): BaseDbAdapter;
+  /** The adapter itself: a relation is read by the store (`AtscriptDbReadable._store`). */
+  readonly _store: BaseDbAdapter;
   _translateForAdapter(query: Uniquery): DbQuery;
   _planRelationRead(query: Uniquery, joinFields: readonly string[]): TRelationRead;
   _finishRelationRead(
@@ -115,7 +116,7 @@ function resolveReadable(
 
 /** The collection a readable reads (a view's name for a `@db.view`). */
 function collectionOf(readable: TMongoRelationReadable): string {
-  return readable.getAdapter().resolveTableName(false);
+  return readable._store.resolveTableName(false);
 }
 
 // ── Entry point ──────────────────────────────────────────────────────────────
@@ -180,7 +181,7 @@ export async function loadRelationsImpl(
     return;
   }
   for (const { target, read } of relMeta) {
-    const adapter = target.getAdapter() as { beforeRead?(filter?: FilterExpr): unknown };
+    const adapter = target._store as { beforeRead?(filter?: FilterExpr): unknown };
     await adapter.beforeRead?.(read.translated.filter);
   }
 
@@ -416,8 +417,9 @@ function buildViaLookup(
   const { read } = inner;
 
   // The junction part of `@db.rel.filter`, in the junction's physical names.
+  // Asked without one too: a junction with an owner refuses when nobody named it.
   const statics = relationStaticFilter(relation, withRel.name).junction;
-  const junctionFilter = statics && junction._translateForAdapter({ filter: statics }).filter;
+  const junctionFilter = junction._translateForAdapter({ filter: statics ?? {} }).filter;
   if (readsCollated(target, read.translated.filter) || readsCollated(junction, junctionFilter)) {
     return { stages: undefined, isArray: true, read };
   }
@@ -461,7 +463,7 @@ function filterStages(
   // (the pipeline has no collation); a predicate-free one that compares such a
   // field is read by finds of its own ({@link readsCollated}).
   if (!containsRelationFilter(filter)) return mongoFilterStages(filter);
-  return mongoFilterStages(filter, { collation: collationOfAdapter(readable.getAdapter()) });
+  return mongoFilterStages(filter, { collation: collationOfAdapter(readable._store) });
 }
 
 /**
@@ -473,7 +475,7 @@ function filterStages(
  * ({@link filterStages}), like the same filter at the top level.
  */
 function readsCollated(readable: TMongoRelationReadable, filter: FilterExpr | undefined): boolean {
-  const collation = filter && collationOfAdapter(readable.getAdapter());
+  const collation = filter && collationOfAdapter(readable._store);
   if (!collation || containsRelationFilter(filter)) return false;
   return mongoCollationOf([...computeInsights(filter).keys()].map(collation)) !== undefined;
 }

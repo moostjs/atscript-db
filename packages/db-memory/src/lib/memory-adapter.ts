@@ -1535,7 +1535,7 @@ export function setMemoryProvider(
   type: TAtscriptAnnotatedType,
   fn: MemoryProviderFn,
 ): void {
-  const adapter = space.getAdapter(type);
+  const adapter = space.get(type)._store;
   if (!(adapter instanceof MemoryAdapter)) {
     throw new Error("setMemoryProvider: table is not backed by MemoryAdapter");
   }
