@@ -7,6 +7,7 @@ import {
   type Validator,
 } from "@atscript/typescript/utils";
 
+import type { BaseDbAdapter } from "../base-adapter";
 import { DbError } from "../db-error";
 import { computeOf, isFieldRef } from "../query/query-tree";
 import { tableNameOf } from "../rel/relation-helpers";
@@ -19,6 +20,7 @@ import {
   ownerFieldMessage,
 } from "../shared/owner-rules";
 import { unionValueMembers } from "../shared/union-shape";
+import { viewEntryType } from "../shared/view-entry";
 import { viewFieldSource, viewSourceOf } from "./view-source";
 import { resolveDesignType } from "./db-readable";
 
@@ -115,12 +117,89 @@ function ownerFieldProblem(
   for (const [annotation, why] of OWNER_INCOMPATIBLE) {
     if (metadata.has(annotation)) return ownerFieldMessage.incompatible(name, annotation, why);
   }
+  const collation = metadata.get("db.column.collate") as string | undefined;
+  if (collation && collation !== "binary") return ownerFieldMessage.collate(name, collation);
   const action = metadata.get("db.rel.onDelete") as string | undefined;
   if (action && OWNER_CHANGING_ACTIONS.has(action)) {
     return ownerFieldMessage.incompatible(name, `db.rel.onDelete '${action}'`, OWNER_MOVES);
   }
   if (field.optional || unionValueMembers(field).nullable) return ownerFieldMessage.optional(name);
   return OWNER_TYPES.has(resolveDesignType(field)) ? undefined : ownerFieldMessage.type(name);
+}
+
+/**
+ * Why the store behind `adapter` would take two owners of `type` for one: a
+ * text column that ignores case or accents. `undefined` when it tells every
+ * owner apart.
+ */
+export function inexactOwnerProblem(
+  type: TAtscriptAnnotatedType,
+  adapter: Pick<BaseDbAdapter, "comparesTextExactly" | "declaresExactText">,
+): string | undefined {
+  for (const field of ownershipOf(type)?.fields ?? []) {
+    if (resolveDesignType(field.type) !== "string") continue;
+    for (const { owner, path, node, decides } of columnsBehind(type, field.path)) {
+      const exact = adapter.declaresExactText(node) ?? (!decides || adapter.comparesTextExactly);
+      if (!exact) {
+        return ownerFieldMessage.inexact(field.name, `"${path}" of "${tableNameOf(owner)}"`);
+      }
+    }
+  }
+  return undefined;
+}
+
+/** A column that holds the values of an owner field. */
+interface TColumnBehind {
+  owner: TAtscriptAnnotatedType;
+  path: string;
+  node: TAtscriptAnnotatedType;
+  /** The database compares by what THIS column declares, or by its own default. */
+  decides: boolean;
+}
+
+/**
+ * The columns behind field `path` of `type`: of a view, those of the table it
+ * reads; of a foreign key also the referenced ones, whose collation the
+ * key's column takes.
+ */
+function columnsBehind(type: TAtscriptAnnotatedType, path: string): TColumnBehind[] {
+  const columns: TColumnBehind[] = [];
+  let at: TColumnSource | undefined = { type, path };
+  let referenced = false;
+  while (at) {
+    const { type: owner, path: field, key }: TColumnSource = at;
+    referenced ||= key === true;
+    const node = propOf(owner, field);
+    if (!node || columns.some((c) => c.owner === owner && c.path === field)) break;
+    columns.push({ owner, path: field, node, decides: referenced });
+    at = columnSource(owner, field, node);
+  }
+  columns.at(-1)!.decides = true;
+  return columns;
+}
+
+interface TColumnSource {
+  type: TAtscriptAnnotatedType;
+  path: string;
+  /** A foreign key leads to it. */
+  key?: boolean;
+}
+
+/** The column field `path` of `type` takes its values from: a view's source, a foreign key's target. */
+function columnSource(
+  type: TAtscriptAnnotatedType,
+  path: string,
+  node: TAtscriptAnnotatedType,
+): TColumnSource | undefined {
+  const entry = viewEntryType(type);
+  if (entry) {
+    const { sourceType, sourcePath } = viewFieldSource(type, path, node, entry);
+    return sourceType && { type: sourceType, path: sourcePath };
+  }
+  const { ref } = node;
+  return node.metadata.has("db.rel.FK" as never) && ref?.field
+    ? { type: ref.type(), path: ref.field, key: true }
+    : undefined;
 }
 
 // ── Views ────────────────────────────────────────────────────────────────────

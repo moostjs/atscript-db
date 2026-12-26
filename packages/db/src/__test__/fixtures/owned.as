@@ -1,6 +1,7 @@
 @db.table 'ow_tenants'
 export interface OwTenant {
     @meta.id
+    @db.column.collate 'binary'
     id: string
     name: string
 
@@ -27,6 +28,9 @@ export interface OwCustomer {
     code: string
 
     name: string
+
+    @db.column.collate 'nocase'
+    alias?: string
 
     @db.rel.to
     tenant?: OwTenant
@@ -77,6 +81,7 @@ export interface OwLine {
     @meta.id
     id: string
 
+    @db.column.collate 'binary'
     tenantId: string
 
     @db.rel.FK
@@ -95,6 +100,7 @@ export interface OwTag {
     @meta.id
     @db.default.uuid
     id: string
+    @db.column.collate 'binary'
     tenantId: string
     label: string
 }
@@ -105,6 +111,7 @@ export interface OwInvoiceTag {
     @meta.id
     @db.default.uuid
     id: string
+    @db.column.collate 'binary'
     tenantId: string
 
     @db.rel.FK
@@ -121,6 +128,7 @@ export interface OwInvoiceTag {
 export interface OwBook {
     @meta.id
     id: string
+    @db.column.collate 'binary'
     tenantId: string
     bookId: number.int
     title: string

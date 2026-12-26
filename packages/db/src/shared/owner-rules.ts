@@ -36,6 +36,10 @@ export const ownerFieldMessage = {
   optional: (name: string) =>
     `@db.table.ownedBy '${name}': the field must be required — a row without an owner would belong to nobody`,
   type: (name: string) => `@db.table.ownedBy '${name}': the field must be a string or a number`,
+  collate: (name: string, collation: string) =>
+    `@db.table.ownedBy '${name}': the field cannot carry @db.column.collate '${collation}' — owners that differ in case or accents would be one, only 'binary' tells every text apart`,
+  inexact: (name: string, column: string) =>
+    `@db.table.ownedBy '${name}': the database ignores case or accents in this text, so two owners could be one — add @db.column.collate 'binary' to ${column}`,
   incompatible: (name: string, annotation: string, why: string) =>
     `@db.table.ownedBy '${name}': the field cannot carry @${annotation} — ${why}`,
 };

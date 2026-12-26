@@ -889,6 +889,25 @@ export abstract class BaseDbAdapter {
   holdsPlainText?(column: string, tableName: string): Promise<boolean>;
 
   /**
+   * Whether a text column without a collation of its own tells every two
+   * texts apart. `false` when the database ignores case or accents by
+   * default: an owner field (`@db.table.ownedBy`) must then declare an exact
+   * collation, or two owners would be one.
+   */
+  readonly comparesTextExactly: boolean = true;
+
+  /**
+   * Whether the annotations of a text `field` give its column a collation
+   * that tells every two texts apart; `undefined`: they say nothing, and
+   * {@link comparesTextExactly} holds. An adapter with a collation or type
+   * annotation of its own answers for it too — `false` for one it does not know.
+   */
+  declaresExactText(field: TAtscriptAnnotatedType): boolean | undefined {
+    const collate = field.metadata.get("db.column.collate") as string | undefined;
+    return collate === undefined ? undefined : collate === "binary";
+  }
+
+  /**
    * The collation this adapter gives the column of a `@db.column.collate` field, named as
    * `getExistingColumns` reports the live one (`TExistingColumn.collation`). Schema sync compares
    * the two. Optional — omit when the adapter's columns have no collation.

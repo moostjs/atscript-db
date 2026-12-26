@@ -1,4 +1,4 @@
-import type { TMetadataMap } from "@atscript/typescript/utils";
+import type { TAtscriptAnnotatedType, TMetadataMap } from "@atscript/typescript/utils";
 import {
   ALL_AGGREGATE_FNS,
   ALL_VIEW_CAPABILITIES,
@@ -1836,6 +1836,19 @@ export class PostgresAdapter extends BaseDbAdapter {
 
   async getExistingColumns(): Promise<TExistingColumn[]> {
     return this.getExistingColumnsForTable(this._table.tableName);
+  }
+
+  /**
+   * Text is compared by its bytes unless the column is a `citext` or has a
+   * nondeterministic collation, which only its creator can tell from its name.
+   */
+  override declaresExactText(field: TAtscriptAnnotatedType): boolean | undefined {
+    const native = (name: string) => field.metadata.get(name as never) as string | undefined;
+    if (/citext|collate/i.test(native("db.pg.type") ?? "")) return false;
+    const collation = native("db.pg.collate");
+    return collation === undefined
+      ? super.declaresExactText(field)
+      : /^(default|C|POSIX|ucs_basic|C\.UTF-?8)$/i.test(collation);
   }
 
   override columnCollation(field: TDbFieldMeta): string | undefined {

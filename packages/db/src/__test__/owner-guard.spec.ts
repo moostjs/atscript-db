@@ -228,3 +228,75 @@ describe("whose rows a view holds", () => {
     expect(problem("OwTenantInvoices")).toContain('its entry "ow_tenants" has no owner');
   });
 });
+
+describe("a database that ignores case", () => {
+  /** What the server of `declares` makes of each table and view: "" when it takes it. */
+  const problems = (declares: (field: any) => boolean | undefined) => {
+    class LooseAdapter extends MockAdapter {
+      override readonly comparesTextExactly = false;
+      override declaresExactText(field: any) {
+        return declares(field);
+      }
+    }
+    const loose = new DbSpace(() => new LooseAdapter());
+    return (name: string): string => {
+      try {
+        void (loose.get(fx[name]) as any).fieldDescriptors;
+        return "";
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+  };
+  const declared = (field: any) => {
+    const collate = field.metadata.get("db.column.collate");
+    return collate === undefined ? undefined : collate === "binary";
+  };
+
+  it("takes owners whose own column, or the one a key refers to, is exact", () => {
+    const problem = problems(declared);
+    for (const name of ["OwTag", "OwBook", "OwInvoice", "OwOpen", "OwOpenBig", "OwRows"]) {
+      expect(problem(name), name).toBe("");
+    }
+  });
+
+  it("refuses the others, and names the column to change", () => {
+    const problem = problems(() => undefined);
+    expect(problem("OwTag")).toBe(
+      `Table "ow_tags": @db.table.ownedBy 'tenantId': the database ignores case or accents in this text, so two owners could be one — add @db.column.collate 'binary' to "tenantId" of "ow_tags"`,
+    );
+    for (const name of ["OwInvoice", "OwOpen", "OwOpenBig", "OwRows", "OwVouched"]) {
+      expect(problem(name), name).toContain(`to "id" of "ow_tenants"`);
+    }
+    // nothing to tell apart, or read by ofAll only
+    for (const name of ["OwTenant", "OwAmounts"]) expect(problem(name), name).toBe("");
+  });
+
+  it("refuses a view or a key that is loose itself, over an exact column", () => {
+    const own = (type: string, field: string) => fx[type].type.props.get(field);
+    const loosens = (node: unknown) => problems((field) => field !== node && declared(field));
+    expect(loosens(own("OwOpen", "owner"))("OwOpen")).toContain(`to "owner" of "ow_open"`);
+    expect(loosens(own("OwInvoice", "tenantId"))("OwInvoice")).toContain(
+      `to "tenantId" of "ow_invoices"`,
+    );
+  });
+
+  it("refuses a loose collation in a model the compiler has not seen", () => {
+    const source = fx.OwTag;
+    const field = source.type.props.get("tenantId");
+    const loose = {
+      ...source,
+      type: {
+        ...source.type,
+        props: new Map([
+          ...source.type.props,
+          [
+            "tenantId",
+            { ...field, metadata: new Map([...field.metadata, ["db.column.collate", "nocase"]]) },
+          ],
+        ]),
+      },
+    };
+    expect(() => ownershipOf(loose)).toThrow("only 'binary' tells every text apart");
+  });
+});

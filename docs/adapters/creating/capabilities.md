@@ -22,18 +22,19 @@ For schema sync, also write the protected `_syncIndexes(dryRun, opts?)`: see [In
 
 ## Reads {#reads}
 
-| Member                                          | Default                                                                              | Page                                                  |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------- |
-| `findManyWithCount(query)`                      | calls `findMany` and `count`. Override it to do both in one query: `{ data, count }` |                                                       |
-| `findManyPerPartition(query, partitionBy)`      | reads all rows and cuts the pages in memory                                          | [Related Rows](./relations#pages-per-parent)          |
-| `canFilterField(field)`                         | not JSON, not encrypted                                                              | [Filters](./filters#can-filter-field)                 |
-| `canSortField(field)`                           | the same, and no places on the map                                                   | [Filters](./filters#can-filter-field)                 |
-| `filterOps(field)`                              | `undefined`: all operators                                                           | [Filters](./filters#filter-ops)                       |
-| `supportsNullsPlacement()`                      | `false`: `$nulls` is refused                                                         | [Filters](./filters#nulls-placement)                  |
-| `supportsRelationFilters(mode)`                 | `false`: `$some` and `$none` are refused                                             | [Related Rows](./relations#supports-relation-filters) |
-| `sharesStoreWith(other)`                        | same class and same `_transactionOwner()`                                            | [Related Rows](./relations#same-store)                |
-| `supportsWithInRead()`                          | `false`: the table loads relations                                                   | [Related Rows](./relations#with-in-read)              |
-| `supportsNativeRelations()`, `loadRelations(…)` | `false`                                                                              | [Related Rows](./relations#native-relations)          |
+| Member                                            | Default                                                                              | Page                                                  |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| `findManyWithCount(query)`                        | calls `findMany` and `count`. Override it to do both in one query: `{ data, count }` |                                                       |
+| `findManyPerPartition(query, partitionBy)`        | reads all rows and cuts the pages in memory                                          | [Related Rows](./relations#pages-per-parent)          |
+| `canFilterField(field)`                           | not JSON, not encrypted                                                              | [Filters](./filters#can-filter-field)                 |
+| `canSortField(field)`                             | the same, and no places on the map                                                   | [Filters](./filters#can-filter-field)                 |
+| `filterOps(field)`                                | `undefined`: all operators                                                           | [Filters](./filters#filter-ops)                       |
+| `supportsNullsPlacement()`                        | `false`: `$nulls` is refused                                                         | [Filters](./filters#nulls-placement)                  |
+| `comparesTextExactly`, `declaresExactText(field)` | `true`, and what `@db.column.collate` says                                           | [Filters](./filters#exact-text)                       |
+| `supportsRelationFilters(mode)`                   | `false`: `$some` and `$none` are refused                                             | [Related Rows](./relations#supports-relation-filters) |
+| `sharesStoreWith(other)`                          | same class and same `_transactionOwner()`                                            | [Related Rows](./relations#same-store)                |
+| `supportsWithInRead()`                            | `false`: the table loads relations                                                   | [Related Rows](./relations#with-in-read)              |
+| `supportsNativeRelations()`, `loadRelations(…)`   | `false`                                                                              | [Related Rows](./relations#native-relations)          |
 
 ## Writes {#writes}
 

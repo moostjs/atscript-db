@@ -46,6 +46,7 @@ describe("@db.table.ownedBy, compiled", () => {
     ["a string", "tenantId: string"],
     ["a semantic number", "tenantId: number.int"],
     ["string literals", "tenantId: 'eu' | 'us'"],
+    ["an exact collation", "@db.column.collate 'binary'\n    tenantId: string"],
     [
       "a renamed, create-only column",
       "@db.column 'tenant'\n    @db.writable.create\n    tenantId: string",
@@ -89,6 +90,18 @@ export interface Invoice extends Owned {
       ["tenantId"],
       ["@db.writable.update", "tenantId: string"],
       "@db.writable.update",
+    ],
+    [
+      "a collation that ignores case",
+      ["tenantId"],
+      ["@db.column.collate 'nocase'", "tenantId: string"],
+      "@db.column.collate 'nocase'",
+    ],
+    [
+      "a collation of a language",
+      ["tenantId"],
+      ["@db.column.collate 'unicode'", "tenantId: string"],
+      "@db.column.collate 'unicode'",
     ],
     ["a stamped field", ["at"], ["@db.onUpdate.now", "at: number.timestamp"], "@db.onUpdate.now"],
     [

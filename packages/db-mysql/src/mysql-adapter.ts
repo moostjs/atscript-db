@@ -2531,6 +2531,17 @@ export class MysqlAdapter extends BaseDbAdapter {
     return types;
   }
 
+  /** The default collation, `utf8mb4_unicode_ci`, ignores case and accents. */
+  override readonly comparesTextExactly = false;
+
+  /** Of the collations of MySQL only the `_bin` ones tell every two texts apart. */
+  override declaresExactText(field: TAtscriptAnnotatedType): boolean | undefined {
+    const native = field.metadata.get("db.mysql.collate" as never) as string | undefined;
+    return native === undefined
+      ? super.declaresExactText(field)
+      : /(^|_)(bin|binary)$/i.test(native);
+  }
+
   override columnCollation(field: TDbFieldMeta): string | undefined {
     const { collateClause } = mysqlColumnCharsetClauses(
       field,

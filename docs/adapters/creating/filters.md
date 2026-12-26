@@ -127,6 +127,16 @@ With [`$nulls`](/api/sort-and-page#nulls), the user decides whether empty values
 
 `buildSelect` writes it for you. Two members of the [dialect](./sql-dialect#queries) say how your database sorts.
 
+## Exact text {#exact-text}
+
+The owner of a [table with owners](/api/row-owner) must be compared exactly: if `acme` and `ACME` are equal for your database, one customer sees the rows of the other. If text ignores case or accents by default, set `comparesTextExactly` to `false`. The library then refuses such a table until the model names an exact collation:
+
+```ts
+override readonly comparesTextExactly = false;
+```
+
+If you have a collation annotation of your own, override `declaresExactText(field)` too. It returns `true` for a collation that tells every two texts apart, `false` for any other, and `undefined` if the field names none.
+
 ## Next steps
 
 - [Related Rows](./relations)

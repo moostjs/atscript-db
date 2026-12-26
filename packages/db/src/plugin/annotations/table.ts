@@ -461,6 +461,10 @@ function ownedByProblems(token: Token, args: Token[], doc: AtscriptDoc): TMessag
       return error(ownerFieldMessage.incompatible(name, annotation, why));
     }
   }
+  const collation = annotations.find((a) => a.name === "db.column.collate")?.args[0]?.text;
+  if (collation && collation !== "binary") {
+    return error(ownerFieldMessage.collate(name, collation));
+  }
   const action = annotations.find((a) => a.name === "db.rel.onDelete")?.args[0]?.text;
   if (action && OWNER_CHANGING_ACTIONS.has(action)) {
     return error(ownerFieldMessage.incompatible(name, `db.rel.onDelete '${action}'`, OWNER_MOVES));

@@ -114,6 +114,18 @@ db.getTable(Journal).of({ tenantId: "acme", bookId: 2025 });
 
 An owner field is a required text or number of the table itself, such as `string`, `number.int` or the id of another table. The compiler refuses a missing or optional field, a list, an object, a relation, and a field with [`@db.json`](/api/storage), [`@db.encrypted`](/api/encryption) or a value that the database changes by itself. The field may have [another name in the database](/api/tables#custom-column-names).
 
+**Text on MySQL and SQL Server** ignores case unless the model says otherwise, and `acme` and `ACME` would be one owner. There, every use of the table throws until its owner is compared exactly. Add [`@db.column.collate 'binary'`](/api/collation) to the owner field, or, when it is a foreign key, to the id that it refers to:
+
+```atscript
+export interface Tenant {
+    @meta.id
+    @db.column.collate 'binary'
+    id: string
+}
+```
+
+The other databases compare text exactly already. A number needs nothing. `'nocase'` and `'unicode'` are refused on an owner field everywhere.
+
 An interface that [`extends`](https://atscript.dev/packages/typescript/combine-types#extend-an-interface) a table with an owner must repeat the annotation. The compiler reports it when it is missing.
 
 ::: tip Index it
@@ -172,7 +184,6 @@ The owner decides whose rows there are. What a user may do with them is still th
 - **Keys that are taken.** A primary key counts for the whole table. If a customer inserts a row with an id that another one has, the database answers with a conflict, and the customer learns that the id is taken. Use [generated ids](/api/defaults), and put the owner first in unique indexes.
 - **Deleting along foreign keys.** `@db.rel.onDelete` follows the key, whoever owns the rows. Rows of two owners can only be linked with `ofAll()` or with SQL of your own.
 - **Schema sync and data steps** work on all rows.
-- **How the database compares text.** If it ignores case, as MySQL and SQL Server do unless you choose [another collation](/api/collation), then `acme` and `ACME` are one owner. Use ids that differ in more than their case.
 - **[Vector search](/search/vector-search#pre-filtering)** on SQLite and MongoDB can find the nearest rows of all first and then drop those of others, so a page can be short or empty. Mark the owner field with `@db.search.filter`, and the search itself leaves them out.
 
 ## Next steps

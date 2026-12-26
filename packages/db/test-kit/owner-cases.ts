@@ -351,6 +351,40 @@ export function ownerCases(getWorld: () => TOwnerWorld, options: TOwnerCaseOptio
     });
   });
 
+  describe("owners that differ in case or accents only", () => {
+    it("are different owners", async () => {
+      const { space, fx } = getWorld();
+      await space.getTable(fx.OwTenant).insertMany([
+        { id: "A", name: "capital" },
+        { id: "\u00E1", name: "accent" },
+      ]);
+      await of("OwCustomer", "A").insertOne({ id: "x1", code: "c1", name: "x", alias: "ANN" });
+      await of("OwCustomer", "\u00E1").insertOne({ id: "x2", code: "c1", name: "x", alias: "ann" });
+      // (tables whose owner is no foreign key compare it too)
+      await of("OwTag", "A").insertOne({ id: "x3", label: "x" });
+      const found = (name: string, owner: string, filter = {}) =>
+        of(name, owner)
+          .findMany({ filter, controls: { $sort: { id: 1 } } })
+          .then(ids);
+
+      expect(await found("OwCustomer", "a")).toEqual(["ca1", "ca2"]);
+      expect(await found("OwCustomer", "A")).toEqual(["x1"]);
+      expect(await found("OwCustomer", "\u00E1")).toEqual(["x2"]);
+      expect(await found("OwTag", "A")).toEqual(["x3"]);
+      expect(await found("OwTag", "a")).not.toContain("x3");
+      await of("OwCustomer").updateOne({ id: "ca1", alias: "Ann" });
+      // … also beside a condition on a field that ignores case
+      expect(await found("OwCustomer", "a", { alias: "Ann" })).toEqual(["ca1"]);
+      expect(await of("OwCustomer").count({ filter: { alias: "Ann" } })).toBe(1);
+      expect(
+        (await of("OwCustomer", "A").updateMany({ alias: "ANN" }, { alias: "x" })).matchedCount,
+      ).toBe(1);
+      expect((await of("OwCustomer", "A").deleteMany({})).deletedCount).toBe(1);
+      expect(await all("OwCustomer").count({ filter: {} })).toBe(4);
+      expect(await of("OwCustomer").findById("ca1")).toMatchObject({ alias: "Ann" });
+    });
+  });
+
   describe("ofAll", () => {
     it("reads and writes the rows of every owner, and leads to them", async () => {
       const every = all("OwInvoice");

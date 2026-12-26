@@ -1,3 +1,4 @@
+import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import {
   ALL_AGGREGATE_FNS,
   ALL_BUCKET_UNITS,
@@ -1640,6 +1641,15 @@ export class MssqlAdapter extends BaseDbAdapter {
       ...this._incrementRefusals(),
       ...(await columns.unfilledVectors(this._syncContext(), changes)),
     ];
+  }
+
+  /** The default collation of a server ignores case. */
+  override readonly comparesTextExactly = false;
+
+  /** Of the collations of SQL Server only the `_BIN` / `_BIN2` ones tell every two texts apart. */
+  override declaresExactText(field: TAtscriptAnnotatedType): boolean | undefined {
+    const native = field.metadata.get("db.mssql.collate" as never) as string | undefined;
+    return native === undefined ? super.declaresExactText(field) : /_BIN2?$/i.test(native);
   }
 
   /** The collation of a `@db.column.collate` field's column, as `sys.columns` names it (a foreign key's: its target's). */
