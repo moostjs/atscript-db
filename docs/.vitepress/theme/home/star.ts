@@ -33,6 +33,17 @@ LIMIT ‹limit|?›
 ‹relation|SELECT * FROM \`customers\`
 WHERE \`id\` IN (?, ?, ?)›
 → [1, 2, 3]`,
+  mssql: `
+SELECT ‹columns|"id", "total", "customerId"›
+FROM "orders"
+WHERE ‹filter|"status" = @p1 AND "total" >= @p2›
+ORDER BY ‹sort|"total" DESC, "id" DESC›
+OFFSET @p3 ROWS ‹limit|FETCH NEXT @p4 ROWS ONLY›
+→ ["paid", 100, 0, 3]
+
+‹relation|SELECT * FROM "customers"
+WHERE "id" IN (@p1, @p2, @p3)›
+→ [1, 2, 3]`,
   sqlite: `
 SELECT ‹columns|"id", "total", "customerId"›
 FROM "orders"

@@ -16,7 +16,7 @@ const ROWS = [
   <section class="slant">
     <div class="inner">
       <SectionHead
-        title="One query, four databases."
+        title="One query, five databases."
         line="Write the query once in TypeScript. Atscript&nbsp;DB turns it into SQL or a MongoDB command. Pick a database to see what it receives."
         more="/api/queries"
         about="queries"
@@ -154,6 +154,13 @@ label {
   height: 30px;
   margin-block: -3px;
 }
+/* Five in two columns: the first one is wide. */
+@media (max-width: 719px) {
+  label:first-of-type {
+    grid-column: 1 / -1;
+    justify-content: center;
+  }
+}
 label:hover {
   background: color-mix(in srgb, var(--db) 14%, #fff);
 }
@@ -198,6 +205,7 @@ label:has(:focus-visible) {
 /* The state of the radio buttons: it works without JavaScript. */
 .stage:has([value="pg"]:checked) .pg,
 .stage:has([value="mysql"]:checked) .mysql,
+.stage:has([value="mssql"]:checked) .mssql,
 .stage:has([value="sqlite"]:checked) .sqlite,
 .stage:has([value="mongo"]:checked) .mongo {
   display: flex;
@@ -205,10 +213,16 @@ label:has(:focus-visible) {
 
 @media (min-width: 720px) {
   fieldset {
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
   }
   .answers {
     min-height: 380px;
+  }
+}
+@media (min-width: 720px) and (max-width: 999px) {
+  label {
+    flex-direction: column;
+    text-align: center;
   }
 }
 @media (min-width: 1000px) {
