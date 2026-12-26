@@ -39,7 +39,7 @@ export const ownerFieldMessage = {
   collate: (name: string, collation: string) =>
     `@db.table.ownedBy '${name}': the field cannot carry @db.column.collate '${collation}' — owners that differ in case or accents would be one, only 'binary' tells every text apart`,
   inexact: (name: string, column: string) =>
-    `@db.table.ownedBy '${name}': the database ignores case or accents in this text, so two owners could be one — add @db.column.collate 'binary' to ${column}`,
+    `@db.table.ownedBy '${name}': the database may take texts that differ only in case or accents for the same, so two owners could be one — add @db.column.collate 'binary' to ${column}`,
   moves: (name: string, annotation: string, action: string) =>
     `@db.table.ownedBy '${name}': the foreign key of the field cannot have @${annotation} '${action}' — it would give the rows to another owner`,
   incompatible: (name: string, annotation: string, why: string) =>

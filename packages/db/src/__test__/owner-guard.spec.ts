@@ -288,7 +288,7 @@ describe("a database that ignores case", () => {
   it("refuses the others, and names the column to change", () => {
     const problem = problems(() => undefined);
     expect(problem("OwTag")).toBe(
-      `Table "ow_tags": @db.table.ownedBy 'tenantId': the database ignores case or accents in this text, so two owners could be one — add @db.column.collate 'binary' to "tenantId" of "ow_tags"`,
+      `Table "ow_tags": @db.table.ownedBy 'tenantId': the database may take texts that differ only in case or accents for the same, so two owners could be one — add @db.column.collate 'binary' to "tenantId" of "ow_tags"`,
     );
     for (const name of ["OwInvoice", "OwOpen", "OwOpenBig", "OwRows", "OwVouched"]) {
       expect(problem(name), name).toContain(`to "id" of "ow_tenants"`);
