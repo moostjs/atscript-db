@@ -53,6 +53,10 @@ const dbErrorCodeToStatus: Record<string, number> = {
 const NEUTRAL_MESSAGES: Record<string, string> = {
   RULE_VIOLATION: DB_ERROR_MESSAGES.RULE_VIOLATION,
   SCHEMA_MISMATCH: MOOST_DB_MESSAGES.SCHEMA_MISMATCH,
+  // A query for the rows of a table with an owner that named none, or an owner
+  // that is none: a fault of the server's code
+  OWNER_MISSING: DB_ERROR_MESSAGES.OWNER_MISSING,
+  OWNER_INVALID: DB_ERROR_MESSAGES.OWNER_INVALID,
   ENC_CONFIG_MISSING: DB_ERROR_MESSAGES.ENC_CONFIG_MISSING,
   ENC_KEY_INVALID: DB_ERROR_MESSAGES.ENC_KEY_INVALID,
   ENC_NOT_ENCRYPTED: DB_ERROR_MESSAGES.ENC_NOT_ENCRYPTED,
@@ -75,6 +79,8 @@ const ENTRY_CODE_FALLBACK: ReadonlySet<string> = new Set([
   // names its field (`path`, `params.field`) and the write (`params.write`)
   "FIELD_NOT_WRITABLE",
   "INSERT_ONLY",
+  // A body that names another owner than the one of the request
+  "OWNER_MISMATCH",
 ]);
 
 /**

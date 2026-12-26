@@ -8,7 +8,7 @@ import type { AtscriptDbReadable, AtscriptDbView } from "@atscript/db";
 export function isWritableView(
   readable: AtscriptDbReadable<any>,
 ): readable is AtscriptDbReadable<any> & AtscriptDbView {
-  return (readable as Partial<AtscriptDbView>).isWritable === true;
+  return (readable as unknown as Partial<AtscriptDbView>).isWritable === true;
 }
 
 /**

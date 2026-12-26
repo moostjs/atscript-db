@@ -126,6 +126,16 @@ import {
 import { judgeRowsWhere, useVerdictReason } from "./actions/verdict";
 import { defaultCacheControl, readHttpResponse } from "./http-response";
 import { rowSourceOf } from "./writable-view";
+import {
+  ALL_OWNERS,
+  BIND_ROWS,
+  noRowOwner,
+  rowsOfRequest,
+  setRowsOfRequest,
+  UseRowOwner,
+  type TRequestOwner,
+  type TRowBinder,
+} from "./row-owner";
 import { AsReadableController, type TDbControlsType } from "./as-readable.controller";
 import { DbEndpoint } from "./db-endpoint";
 import { planHostRead, serveHost, withoutHostFields, type THostRead } from "./host-fields";
@@ -431,13 +441,67 @@ const warnedNoIdentity = new WeakSet<Function>();
  * `@ReadableController`) or a constructor-passed view; there is no separate
  * view controller.
  */
+@UseRowOwner()
 @Inherit()
 export class AsDbReadableController<
   T extends TAtscriptAnnotatedType = TAtscriptAnnotatedType,
   DataType = TAtscriptDataType<T>,
 > extends AsReadableController<T, DataType> {
-  /** Reference to the underlying readable (table or view). */
-  protected readable: AtscriptDbReadable<T>;
+  /**
+   * The bound table or view itself. Whatever outlives a request (a memo, a
+   * closure) holds this one: on a table with an owner it describes the table
+   * and refuses its rows.
+   */
+  private _model: AtscriptDbReadable<T>;
+
+  /**
+   * The bound table or view (`this.table` to write). With {@link rowOwner}
+   * it is, in a request, the one of that request's owner — use it there and
+   * do not keep it. Outside a request a table with an owner refuses its rows.
+   */
+  protected get readable(): AtscriptDbReadable<T> {
+    return (this.rowOwner && rowsOfRequest<AtscriptDbReadable<T>>(this)) ?? this._model;
+  }
+  protected set readable(readable: AtscriptDbReadable<T>) {
+    this._model = readable;
+  }
+
+  /**
+   * Whose rows this request works on — required for a table or view with an
+   * owner (`@db.table.ownedBy`): the app does not start without it. What it
+   * returns is the argument of the table's `of()`: a value, or an object for
+   * an owner of several fields. Everything the controller does — reads,
+   * `$with`, writes, actions, delegated ones, `this.table` in your own code —
+   * then works on these rows alone; a row of somebody else is a 404.
+   *
+   * ```ts
+   * protected rowOwner() {
+   *   return useSession().tenantId
+   * }
+   * ```
+   *
+   * It runs once per request, after the guards and before everything else
+   * ({@link prepareRequest} included). May be async; throw (an `HttpError`)
+   * to refuse the request. An empty owner refuses it too. Return
+   * `ALL_OWNERS` to serve the rows of every owner on purpose.
+   *
+   * On a table without an owner it is optional, and decides whose related
+   * rows `$with` and relational filters reach: return an object that names
+   * the owner's fields, `{ tenantId }`.
+   */
+  protected rowOwner?(): TRequestOwner | Promise<TRequestOwner>;
+
+  /**
+   * @internal Binds {@link readable} to the owner of the current request.
+   * `again`: also when it is bound (a new event, whose owner may differ).
+   */
+  [BIND_ROWS](again = false): Promise<void> | undefined {
+    if (!this.rowOwner || (!again && rowsOfRequest(this))) return undefined;
+    return (async () => {
+      const owner = await this.rowOwner!();
+      setRowsOfRequest(this, this._model._rowsOfOwner(owner === ALL_OWNERS ? "all" : { owner }));
+    })();
+  }
 
   /**
    * The bound readable as a writable table. The canonical readable-controller
@@ -452,7 +516,8 @@ export class AsDbReadableController<
     // prototype accessors with the prototype as `this`. Only a REAL non-table
     // readable is a caller error. Duck-typed (write methods present) rather
     // than instanceof — consistent with the partial-mock tolerance elsewhere.
-    const readable = this.readable ? rowSourceOf(this.readable) : undefined;
+    const rows = this.readable;
+    const readable = rows ? rowSourceOf(rows) : undefined;
     if (
       readable &&
       (readable.isView || typeof (readable as { insertOne?: unknown }).insertOne !== "function")
@@ -478,7 +543,7 @@ export class AsDbReadableController<
    * would keep advertising (and gating) the pre-sync answer.
    */
   protected get capabilities(): FieldCapabilityIndex {
-    const readable = this.readable;
+    const readable = this._model;
     const geo = readable.isGeoSearchable();
     const units = readable.calendarBucketUnits();
     const fns = readable.aggregateFns();
@@ -639,7 +704,10 @@ export class AsDbReadableController<
     // most-derived class and is legal before super().
     const resolved = readable ?? (resolveBoundReadable(new.target) as AtscriptDbReadable<T>);
     super(resolved.type as T, resolved.tableName, app, resolved.isView ? "view" : "table");
-    this.readable = resolved;
+    this._model = resolved;
+    if (resolved.ownership && !this.rowOwner) {
+      throw new Error(`[moost-db] ${new.target.name}: ${noRowOwner(resolved)}`);
+    }
     // Own fields only: a related table's `@db.writeOnly` paths (`rel.secret`)
     // are sealed per `$with` level — listing them here put navigation paths
     // into the root `$select` seal, which the core rejects.
@@ -718,13 +786,13 @@ export class AsDbReadableController<
    */
   get idSource(): IdValidationSource {
     const opts = this._idOpts;
-    if (!opts) return this.readable;
-    const visible = this.readable.identificationsVisibleTo(opts.isFieldVisible);
-    if (visible.length === this.readable.identifications.length) return this.readable;
+    if (!opts) return this._model;
+    const visible = this._model.identificationsVisibleTo(opts.isFieldVisible);
+    if (visible.length === this._model.identifications.length) return this._model;
     const key = visible.map((ident) => ident.source).join("\x1f");
     let source = this._idSources.get(key);
     if (!source) {
-      source = { identifications: visible, fieldDescriptors: this.readable.fieldDescriptors };
+      source = { identifications: visible, fieldDescriptors: this._model.fieldDescriptors };
       this._idSources.set(key, source);
     }
     return source;
@@ -732,9 +800,9 @@ export class AsDbReadableController<
 
   private _collectInvertibleFields(): string[] {
     const out: string[] = [];
-    const nav = FieldCapabilityIndex.navPathsOf(this.readable);
+    const nav = FieldCapabilityIndex.navPathsOf(this._model);
     const encrypted = new Set<string>();
-    for (const fd of this.readable.fieldDescriptors) {
+    for (const fd of this._model.fieldDescriptors) {
       if (fd.ignored) continue;
       if (selfOrAncestor(fd.path, nav) !== undefined) continue;
       if (selfOrAncestor(fd.path, encrypted) !== undefined) continue;
@@ -746,8 +814,8 @@ export class AsDbReadableController<
 
   private _collectQuantityRefs(): Map<string, string> {
     const out = new Map<string, string>();
-    if (!this.readable.flatMap) return out;
-    for (const [path, entry] of this.readable.flatMap) {
+    if (!this._model.flatMap) return out;
+    for (const [path, entry] of this._model.flatMap) {
       const meta = entry?.metadata;
       const ref = amountOf(meta)?.ref ?? (meta?.get("db.unit.ref") as string | undefined);
       if (ref) out.set(path, siblingPath(path, ref));
@@ -818,10 +886,10 @@ export class AsDbReadableController<
   protected hasField(path: string): boolean {
     // Guarded for the partial-mock readables in *.spec.ts that omit
     // isValidFieldPath. Real AtscriptDbReadable instances always have it.
-    if (typeof this.readable.isValidFieldPath === "function") {
-      return this.readable.isValidFieldPath(path);
+    if (typeof this._model.isValidFieldPath === "function") {
+      return this._model.isValidFieldPath(path);
     }
-    return this.readable.flatMap.has(path);
+    return this._model.flatMap.has(path);
   }
 
   /**
@@ -875,7 +943,7 @@ export class AsDbReadableController<
       | "supportsNestedAggregates"
       | "supportsNullsPlacement",
   ): boolean {
-    const readable = this.readable as Partial<AtscriptDbReadable>;
+    const readable = this._model as Partial<AtscriptDbReadable>;
     return typeof readable[method] === "function" && readable[method]!();
   }
 
@@ -893,11 +961,11 @@ export class AsDbReadableController<
    */
   private _checkNested(controls: Record<string, unknown>): HttpError | undefined {
     const isVisible = this.fieldVisibility.isVisible;
-    const descriptors = new Map(this.readable.fieldDescriptors.map((fd) => [fd.path, fd]));
+    const descriptors = new Map(this._model.fieldDescriptors.map((fd) => [fd.path, fd]));
     const capabilities = this.capabilities;
     const res = resolveNested(controls, {
       isField: (name) =>
-        this.readable.flatMap.has(name) ||
+        this._model.flatMap.has(name) ||
         capabilities.navFields.has(name) ||
         capabilities.physicalNames.has(name),
       isNumericField: (field) => {
@@ -1067,7 +1135,7 @@ export class AsDbReadableController<
   private _checkMixedSelect(controls: object | undefined): HttpError | undefined {
     const { $select, $with } = (controls ?? {}) as Record<string, unknown>;
     if (isMixedMap($select)) return mixedSelect();
-    const walked = this._walkWith($with, this.readable, "", (rel, _target, _path, nested) =>
+    const walked = this._walkWith($with, this._model, "", (rel, _target, _path, nested) =>
       isMixedMap(nested.$select ?? rel.$select) ? mixedSelect() : undefined,
     );
     return walked instanceof HttpError ? walked : undefined;
@@ -1171,7 +1239,7 @@ export class AsDbReadableController<
       return this._nestedError(resolveNested(controls as Record<string, unknown>));
     }
     const fields = {
-      flatMap: this.readable.flatMap,
+      flatMap: this._model.flatMap,
       physicalNames: capabilities.physicalNames,
       navFields: capabilities.navFields,
     };
@@ -1252,7 +1320,7 @@ export class AsDbReadableController<
   /** {@link _visibleAt} for a dotted path crossing relations (`author.posts.title`). */
   private _visibleThroughRelations(path: string): boolean {
     if (!this._hasFieldOverridden) return this.hasField(path);
-    let readable: AtscriptDbReadable<any> = this.readable;
+    let readable: AtscriptDbReadable<any> = this._model;
     let start = 0;
     for (let dot = path.indexOf("."); dot !== -1; dot = path.indexOf(".", start)) {
       const target = relTarget(readable, path.slice(start, dot));
@@ -1312,7 +1380,7 @@ export class AsDbReadableController<
     }
     const withRelations = controls.$with as Array<{ name: string }> | undefined;
     const unknown = withRelations?.length
-      ? this._checkWithRelations(withRelations, this.readable, "")
+      ? this._checkWithRelations(withRelations, this._model, "")
       : undefined;
     if (unknown) {
       return unknown;
@@ -1330,28 +1398,23 @@ export class AsDbReadableController<
       // own write-only field (an equality probe or sort order would leak the
       // sealed value), and so is one on a nested object. Recursive through
       // nested `$with`.
-      const vetoed = this._walkWith(
-        withRelations,
-        this.readable,
-        "",
-        (rel, target, path, nested) => {
-          const refs = collectQueryPaths({
-            filter: rel.filter,
-            controls: {
-              $sort: nested.$sort ?? rel.$sort,
-              $nulls: nested.$nulls ?? rel.$nulls,
-            },
-          });
-          const sealed = this._writeOnlyOf(target);
-          const filtered = refs.filter.find(
-            (ref) => selfOrAncestor(ref.path, sealed) !== undefined,
-          )?.path;
-          if (filtered !== undefined) return writeOnlyError(`${path}.${filtered}`, "filter");
-          const sorted = refs.sort.find((p) => selfOrAncestor(p, sealed) !== undefined);
-          if (sorted !== undefined) return writeOnlyError(`${path}.${sorted}`, "sort");
-          return this._relationGate().checkObjectOperands(refs, target, `${path}.`);
-        },
-      );
+      const vetoed = this._walkWith(withRelations, this._model, "", (rel, target, path, nested) => {
+        const refs = collectQueryPaths({
+          filter: rel.filter,
+          controls: {
+            $sort: nested.$sort ?? rel.$sort,
+            $nulls: nested.$nulls ?? rel.$nulls,
+          },
+        });
+        const sealed = this._writeOnlyOf(target);
+        const filtered = refs.filter.find(
+          (ref) => selfOrAncestor(ref.path, sealed) !== undefined,
+        )?.path;
+        if (filtered !== undefined) return writeOnlyError(`${path}.${filtered}`, "filter");
+        const sorted = refs.sort.find((p) => selfOrAncestor(p, sealed) !== undefined);
+        if (sorted !== undefined) return writeOnlyError(`${path}.${sorted}`, "sort");
+        return this._relationGate().checkObjectOperands(refs, target, `${path}.`);
+      });
       if (vetoed instanceof HttpError) return vetoed;
     }
     return undefined;
@@ -1415,7 +1478,7 @@ export class AsDbReadableController<
 
   /** {@link TDbFieldVisibility.sealedFor}. */
   private _sealedFor(readable: AtscriptDbReadable<any>, prefix: string): ReadonlySet<string> {
-    const writeOnly = readable === this.readable ? this._writeOnlySet : this._writeOnlyOf(readable);
+    const writeOnly = readable === this._model ? this._writeOnlySet : this._writeOnlyOf(readable);
     if (!this._hasFieldOverridden) return writeOnly;
     // A host field has no column to seal: the served set drops it
     const hosts = readable.hostComputedFields as ReadonlyMap<string, unknown> | undefined;
@@ -1499,12 +1562,12 @@ export class AsDbReadableController<
         paths.add(`${prefix}${leaf.slice(0, leaf.lastIndexOf("."))}.`);
       }
     };
-    add(this.readable, "");
-    this._walkWith(withRels, this.readable, "", (_rel, target, path) => {
+    add(this._model, "");
+    this._walkWith(withRels, this._model, "", (_rel, target, path) => {
       add(target, `${path}.`);
       return undefined;
     });
-    if (paths.size === 0 || !this.readable.dbAdapter.supportsNestedObjects()) return undefined;
+    if (paths.size === 0 || !this._model.dbAdapter.supportsNestedObjects()) return undefined;
     return planStrip([...paths], undefined, {
       bareParent: (path) => (removable.has(path) ? "gone" : undefined),
     });
@@ -1551,7 +1614,7 @@ export class AsDbReadableController<
     const vis = this.fieldVisibility;
     const $with = this._walkWith(
       controls.$with,
-      this.readable,
+      this._model,
       "",
       (rel, target, path, nested, from) => {
         const sub = (nested.$select ?? rel.$select) as UniqueryControls["$select"] | undefined;
@@ -1571,7 +1634,7 @@ export class AsDbReadableController<
     );
     const out: TSealedControls = {
       ...controls,
-      $select: this._sealSelect(select, vis.sealedFor(this.readable), this.readable),
+      $select: this._sealSelect(select, vis.sealedFor(this._model), this._model),
     };
     if ($with !== controls.$with) out.$with = $with;
     return out;
@@ -1600,7 +1663,7 @@ export class AsDbReadableController<
 
   private _searchIndexFieldPaths(): TDbIndexFieldPaths[] {
     const advertised =
-      typeof this.readable.getSearchIndexes === "function" ? this.readable.getSearchIndexes() : [];
+      typeof this._model.getSearchIndexes === "function" ? this._model.getSearchIndexes() : [];
     const out = advertised.map((info): TDbIndexFieldPaths => {
       const entry: TDbIndexFieldPaths = {
         name: info.name,
@@ -1624,7 +1687,7 @@ export class AsDbReadableController<
 
   /** `@db.index.geo` indexes — their fields carry physical names, mapped back to logical paths. */
   private _geoIndexFieldPaths(): TDbIndexFieldPaths[] {
-    const readable = this.readable;
+    const readable = this._model;
     if (!(readable.indexes instanceof Map)) return [];
     // A derived column never shadows the regular field sharing its physical
     // name (document adapters).
@@ -1695,9 +1758,9 @@ export class AsDbReadableController<
    */
   private _checkAggregateHolds(refs: TQueryPathRefs): HttpError | undefined {
     const { isVisible, sealedFor } = this.fieldVisibility;
-    const sealed = [...sealedFor(this.readable)];
+    const sealed = [...sealedFor(this._model)];
     if (this._hasFieldOverridden) {
-      sealed.push(...this._leavesOf(this.readable).filter((leaf) => !isVisible(leaf)));
+      sealed.push(...this._leavesOf(this._model).filter((leaf) => !isVisible(leaf)));
     }
     const field = returnedPaths(refs).find((path) =>
       sealed.some((inner) => inner.startsWith(`${path}.`)),
@@ -1725,7 +1788,7 @@ export class AsDbReadableController<
   }
 
   private _resolveNativeSearch(controls: Record<string, unknown>): boolean {
-    if (!this.readable.isSearchable()) return false;
+    if (!this._model.isSearchable()) return false;
     if (!this._sealsActive) return true;
     if (typeof controls.$index === "string" && controls.$index) return true;
     const def = this.indexFieldPaths().find((e) => e.type === "text" && e.isDefault);
@@ -1756,7 +1819,7 @@ export class AsDbReadableController<
       if (entry && !this._indexVisible(entry)) {
         return dbErrorToHttp(
           new DbError("GEO_INDEX_MISSING", [
-            { path: name ?? "", message: geoIndexNotFoundMessage(this.readable.tableName, name) },
+            { path: name ?? "", message: geoIndexNotFoundMessage(this._model.tableName, name) },
           ]),
         );
       }
@@ -1770,7 +1833,7 @@ export class AsDbReadableController<
       if (entry && this._indexVisible(entry)) return undefined;
       return invalidQuery("$vector", vectorIndexNotFoundMessage(vectorName || undefined));
     }
-    if (!this.readable.isSearchable()) return undefined; // the searchable-column fallback
+    if (!this._model.isSearchable()) return undefined; // the searchable-column fallback
     if (name) {
       // The core's `$index` resolution: declared names first, then aliases.
       const entry = findSearchIndex(
@@ -1806,7 +1869,7 @@ export class AsDbReadableController<
     // is visible, per fallback field whether it is, and native searchability.
     const entries = this.indexFieldPaths();
     const indexVisible = entries.map((e) => this._indexVisible(e));
-    const isSearchable = this.readable.isSearchable();
+    const isSearchable = this._model.isSearchable();
     const fallbackVisible = isSearchable
       ? []
       : this._searchFallbackFields.map((f) => this.fieldVisibility.isVisible(f.path));
@@ -1936,7 +1999,7 @@ export class AsDbReadableController<
   /** The client relational-predicate gate — one per controller. */
   private _relationGate(): RelationPredicateGate {
     return (this._relGate ??= new RelationPredicateGate({
-      readable: this.readable,
+      readable: this._model,
       hasField: (path) => this.hasField(path),
       visibleAt: (readable, prefix, path) => this._visibleAt(readable, prefix, path),
       writeOnlyOf: (readable) => this._writeOnlyOf(readable),
@@ -2343,7 +2406,7 @@ export class AsDbReadableController<
   private _widenVersionProjection(
     projection: UniqueryControls["$select"] | undefined,
   ): UniqueryControls["$select"] | undefined {
-    const version = this.readable.versionColumn;
+    const version = this._model.versionColumn;
     const shape = selectShape(projection);
     if (version === undefined || shape.kind === "all") return projection;
     const named = shape.kind === "list" ? shape.items : shape.included;
@@ -2418,14 +2481,14 @@ export class AsDbReadableController<
     const ctor = this.constructor as Function;
     if (
       !this._hasActionRowScope ||
-      this.readable.preferredId.length > 0 ||
+      this._model.preferredId.length > 0 ||
       warnedNoIdentity.has(ctor)
     ) {
       return;
     }
     warnedNoIdentity.add(ctor);
     this.logger.warn(
-      `actionRowScope() is overridden but "${this.readable.tableName}" has no primary key — ` +
+      `actionRowScope() is overridden but "${this._model.tableName}" has no primary key — ` +
         `\`$actions\` withholds every action with a non-empty row scope`,
     );
   }
@@ -2534,7 +2597,7 @@ export class AsDbReadableController<
     overlay: FilterExpr | undefined | Promise<FilterExpr | undefined>,
   ): Promise<Map<string, readonly boolean[]> | undefined> {
     if (!this._hasActionRowScope || rows.length === 0 || names.length === 0) return undefined;
-    const { ids, index } = candidateIds(rows, this.readable.preferredId);
+    const { ids, index } = candidateIds(rows, this._model.preferredId);
     const masks = new Map<string, readonly boolean[]>();
     if (ids.length === 0) {
       const all = rows.map(() => true);
@@ -2593,9 +2656,9 @@ export class AsDbReadableController<
    */
   [ACTION_FIELDS](requiredFields: readonly string[], own?: (path: string) => boolean): Set<string> {
     const { scoped, isVisible } = this.fieldVisibility;
-    if (!scoped && !own) return actionRowFields(this.readable, requiredFields);
+    if (!scoped && !own) return actionRowFields(this._model, requiredFields);
     return actionRowFields(
-      this.readable,
+      this._model,
       requiredFields,
       own ? (path) => isVisible(path) && own(path) : isVisible,
       (path) => this._rowShape.columnsBelow(path),
@@ -2635,14 +2698,14 @@ export class AsDbReadableController<
     visible: (path: string) => boolean,
   ): Promise<boolean> {
     const { isVisible } = this.fieldVisibility;
-    const own = this.readable.resolveIdFilter(id, {
+    const own = this._model.resolveIdFilter(id, {
       isFieldVisible: (path) => isVisible(path) && visible(path),
     });
     if (!own) return false;
     const key = filterKey(own);
-    const request = this.readable.resolveIdFilter(id, this._idOpts);
+    const request = this._model.resolveIdFilter(id, this._idOpts);
     if (key !== undefined && request && key === filterKey(request)) return true;
-    const { ids } = candidateIds([row], this.readable.preferredId);
+    const { ids } = candidateIds([row], this._model.preferredId);
     const source = this.readable as unknown as TRowsByIdSource;
     return (await findRowsByIds(source, ids, own, []))[0] !== undefined;
   }
@@ -2651,10 +2714,19 @@ export class AsDbReadableController<
    * @internal The action gate's row overlay (reached by the `@DbAction`
    * interceptor through {@link ACTION_OVERLAY}): {@link rowOverlay}. The
    * action's {@link actionRowScope} is applied separately to the
-   * loaded candidates ({@link ACTION_SCOPE}).
+   * loaded candidates ({@link ACTION_SCOPE}). The owner of the request's rows
+   * ({@link rowOwner}) counts as one, although every read has it already: the
+   * gate then checks the ids of a request before the handler gets them.
    */
-  [ACTION_OVERLAY](): Promise<FilterExpr | undefined> {
-    return this.rowOverlay();
+  async [ACTION_OVERLAY](): Promise<FilterExpr | undefined> {
+    const overlay = await this.rowOverlay();
+    const { owner } = this.readable;
+    const fields = owner && this._model.ownership?.fields;
+    if (!fields) return overlay;
+    const own = Object.fromEntries(
+      fields.map(({ name, path }) => [path, owner[name]]),
+    ) as FilterExpr;
+    return overlay ? ({ $and: [own, overlay] } as FilterExpr) : own;
   }
 
   /**
@@ -2840,8 +2912,8 @@ export class AsDbReadableController<
     // gate and the identifications under `hasField`.
     const sealedSet = (): Set<string> =>
       new Set([
-        ...this.fieldVisibility.sealedFor(this.readable),
-        ...this._leavesOf(this.readable).filter((leaf) => !this.fieldVisibility.isVisible(leaf)),
+        ...this.fieldVisibility.sealedFor(this._model),
+        ...this._leavesOf(this._model).filter((leaf) => !this.fieldVisibility.isVisible(leaf)),
       ]);
     const check = (): void => {
       const sealed = spec.selectGate?.length ? sealedSet() : undefined;
@@ -2858,7 +2930,7 @@ export class AsDbReadableController<
                   ...this.idSource.identifications,
                   ...shapes.map((fields) => ({ fields, source: "target" })),
                 ],
-                fieldDescriptors: this.readable.fieldDescriptors,
+                fieldDescriptors: this._model.fieldDescriptors,
               };
         try {
           validateMultiId(exclude, source, spec.maxExclude);
@@ -2881,7 +2953,7 @@ export class AsDbReadableController<
           });
         }
         // An object parent stands for its columns: it needs one a caller may read.
-        if (this._unsealedOf(path, sealed!, this.readable).length === 0) {
+        if (this._unsealedOf(path, sealed!, this._model).length === 0) {
           throw unknownFieldError(path);
         }
       }
@@ -2933,7 +3005,7 @@ export class AsDbReadableController<
           if (spec.selectGate) {
             const sealed = sealedSet();
             for (const id of spec.identity ?? []) sealed.delete(id);
-            select = this._sealSelect([...spec.select], sealed, this.readable) as string[];
+            select = this._sealSelect([...spec.select], sealed, this._model) as string[];
           }
           return { searched, readScope, strategy, visibleOf, select };
         },
@@ -2947,7 +3019,7 @@ export class AsDbReadableController<
       overlay,
       read.readScope,
       spec.scope,
-      excludeFilter(exclude, this.readable.primaryKeys),
+      excludeFilter(exclude, this._model.primaryKeys),
     );
     const findMany = (q: unknown): Promise<Record<string, unknown>[]> =>
       (strategy.kind === "search"
@@ -3026,9 +3098,7 @@ export class AsDbReadableController<
     if (!Array.isArray(select) || select.some((p) => typeof p !== "string")) {
       throw new Error("[moost-db] resolveQuery: `select` must be an array of field paths");
     }
-    const ids = this.readable.preferredId?.length
-      ? this.readable.preferredId
-      : this.readable.primaryKeys;
+    const ids = this._model.preferredId?.length ? this._model.preferredId : this._model.primaryKeys;
     const order = ids.length > 0 ? ids : select;
     if (order.length === 0) {
       throw new Error(
@@ -3081,6 +3151,7 @@ export class AsDbReadableController<
     return runAsController(this, "query", async () => {
       // An own slot of the child: shadows the caller's route params for the hooks.
       if (routeParams) current().set(routeParamsKey, routeParams);
+      await this[BIND_ROWS]();
       if (typeof this.prepareRequest === "function") {
         await this.prepareRequest(readRequestContext("query", controls, filter));
       }
@@ -3098,7 +3169,7 @@ export class AsDbReadableController<
    */
   private _collectSearchFallbackFields(): TSearchFallbackField[] {
     const out: TSearchFallbackField[] = [];
-    for (const fd of this.readable.fieldDescriptors) {
+    for (const fd of this._model.fieldDescriptors) {
       if (fd.ignored) continue;
       if (!fd.type?.metadata?.has?.("db.column.searchable")) continue;
       // A float / decimal / timestamp is not searchable (the runtime metadata build refuses it).
@@ -3106,10 +3177,10 @@ export class AsDbReadableController<
       if (!this.capabilities.isPhysicallyFilterable(fd.path)) continue;
       // (the field's flat entry: a `T | null` column's `fd.type` is `T`'s type without `T`'s
       // own bounds — a sized integer's)
-      const prefix = searchPrefixBounds(this.readable.flatMap?.get(fd.path) ?? fd.type);
+      const prefix = searchPrefixBounds(this._model.flatMap?.get(fd.path) ?? fd.type);
       // A list without the arm's operators would refuse every `$search`.
       const ops = prefix ? ["$gte", "$lte"] : ["$regex"];
-      if (unlistedFilterOp(this.readable.filterOps?.(fd), ops) !== undefined) continue;
+      if (unlistedFilterOp(this._model.filterOps?.(fd), ops) !== undefined) continue;
       out.push({ path: fd.path, prefix });
     }
     return out;
@@ -3646,7 +3717,7 @@ export class AsDbReadableController<
     if (!this._hasDelegations) return [];
     return discoverDelegations({
       ctor: this.constructor as Function,
-      readable: this.readable,
+      readable: this._model,
       app: await this.currentApp(),
       logger: this.logger,
       instantiate: (ctor) => useControllerContext().instantiate(ctor as never),
@@ -3682,7 +3753,10 @@ export class AsDbReadableController<
   ): Promise<R> {
     const source = (await useControllerContext().instantiate(d.source as never)) as TDelegateSource;
     try {
-      return await runAsController(source, "availableActionsById", () => fn(source));
+      return await runAsController(source, "availableActionsById", async () => {
+        await (source as TRowBinder)[BIND_ROWS]?.(true);
+        return fn(source);
+      });
     } catch (error) {
       if (!isAuthRefusal(error)) throw error;
       this.logger.debug?.(`delegated actions of ${d.source.name} refused for this caller`);
@@ -3731,10 +3805,10 @@ export class AsDbReadableController<
    */
   protected override resolveMeta(): TMetaResponse | Promise<TMetaResponse> {
     const own = super.resolveMeta();
-    if (!this._hasDelegations && !this._sealsActive) return own;
+    if (!this._hasDelegations && !this._sealsActive && !this.rowOwner) return own;
     return (async () => {
       const [overlaid, delegated] = await Promise.all([
-        own,
+        Promise.resolve(own).then((meta) => this._withOwnerFilled(meta)),
         this._hasDelegations ? this._delegatedInfos() : [],
       ]);
       const visible = this._applyIndexVisibility(this._pruneHiddenHostFields(overlaid));
@@ -3747,6 +3821,22 @@ export class AsDbReadableController<
         () => ({ ...visible, actions: [...visible.actions, ...delegated] }),
       );
     })();
+  }
+
+  /**
+   * `meta` with the owner fields marked read-only, for a request that works
+   * on the rows of one owner: the server fills them in, a form need not ask.
+   */
+  private _withOwnerFilled(meta: TMetaResponse): TMetaResponse {
+    const paths = this._model.ownership?.fields?.map(({ path }) => path);
+    if (!paths || !this.readable.owner) return meta;
+    return metaVariant(this._metaVariants, meta, "owner", () => {
+      const fields = { ...meta.fields };
+      for (const path of paths) {
+        if (fields[path]) fields[path] = { ...fields[path], readOnly: true };
+      }
+      return { ...meta, fields };
+    });
   }
 
   /**
@@ -3821,7 +3911,7 @@ export class AsDbReadableController<
     if (envelopes.length === 0) return ids.map(() => ({ actions: [] }));
     const visible = await this._actionFields(envelopes);
     const fieldsOf = envelopes.map((e) => this._listedFields(e, visible));
-    const select = new Set<string>(this.readable.preferredId);
+    const select = new Set<string>(this._model.preferredId);
     for (const fields of fieldsOf) for (const f of fields) select.add(f);
     const source = this.readable as unknown as TRowsByIdSource;
     const rows = await findRowsByIds(source, ids, overlay, select);
@@ -4053,7 +4143,7 @@ export class AsDbReadableController<
    */
   protected async _disambiguateMismatch(data: unknown, versionColumn: string): Promise<HttpError> {
     const readable = rowSourceOf(this.readable);
-    const table = readable as Partial<AtscriptDbTable<any>>;
+    const table = readable as unknown as Partial<AtscriptDbTable<any>>;
     let filter: FilterExpr | null;
     if (typeof table.recordFilter === "function") {
       try {
@@ -4286,7 +4376,7 @@ export class AsDbReadableController<
   private _pagesOrder(q: DbReadQuery<any, any>): DbReadQuery<any, any> {
     const controls = q.controls as Record<string, unknown> | undefined;
     const sort = controls?.$sort as Record<string, unknown> | undefined;
-    const pk = this.readable.primaryKeys;
+    const pk = this._model.primaryKeys;
     if ((sort && Object.keys(sort).length > 0) || pk.length === 0) {
       return q;
     }
@@ -4708,7 +4798,7 @@ export class AsDbReadableController<
     const { id: resolved, overlay } = await this._resolveWithOverlay(id, "available");
     const own = await this._availableActions(resolved, overlay, names);
     if (typeof resolved === "object") return { own, id: resolved };
-    const preferred = this.readable.preferredId;
+    const preferred = this._model.preferredId;
     return { own, id: preferred.length === 1 ? { [preferred[0]]: resolved } : undefined };
   }
 
@@ -4796,7 +4886,7 @@ export class AsDbReadableController<
       );
     }
 
-    const viewIds = this.readable.preferredId;
+    const viewIds = this._model.preferredId;
     const identity = viewIds.length > 0 ? viewIds : delegation.paths;
     const resolved = await this[RESOLVE_TARGET]({
       action: name,
@@ -4959,7 +5049,7 @@ export class AsDbReadableController<
       return keys.every((k) => fields.has(k)) ? fields : new Set([...fields, ...keys]);
     };
     let fieldsOf = envelopes.map(judgedOn);
-    const select = new Set<string>(this.readable.preferredId);
+    const select = new Set<string>(this._model.preferredId);
     for (const fields of fieldsOf) for (const f of fields) select.add(f);
     const row = (await this._findRow(id, overlay, { $select: [...select] })) as Record<
       string,
@@ -5046,7 +5136,7 @@ export class AsDbReadableController<
    */
   protected override buildMetaResponse(): TMetaResponse {
     const relations: TMetaResponse["relations"] = [];
-    for (const [name, rel] of this.readable.relations) {
+    for (const [name, rel] of this._model.relations) {
       relations.push({
         name,
         direction: rel.direction,
@@ -5054,14 +5144,14 @@ export class AsDbReadableController<
         // Clients may filter by related rows (`nav=$some(…)`) — only when the
         // adapter renders relational predicates.
         ...(rel.filterable === true &&
-          this.readable.dbAdapter.supportsRelationFilters("read") && { filterable: true as const }),
+          this._model.dbAdapter.supportsRelationFilters("read") && { filterable: true as const }),
       });
     }
 
     // Physical column names carrying a @db.index.geo index → `geo: true` flag.
     const geoIndexedPhysical = new Set<string>();
-    if (this.readable.indexes instanceof Map) {
-      for (const index of this.readable.indexes.values()) {
+    if (this._model.indexes instanceof Map) {
+      for (const index of this._model.indexes.values()) {
         if (index.type === "geo") {
           for (const f of index.fields) geoIndexedPhysical.add(f.name);
         }
@@ -5075,7 +5165,7 @@ export class AsDbReadableController<
     const capabilities = this.capabilities;
     const fields: TMetaResponse["fields"] = {};
     // A writable view's own fields — no part of its write model.
-    const own = writableViewReadOnlyFields(this.readable.type);
+    const own = writableViewReadOnlyFields(this._model.type);
     for (const [path, cap, fd] of capabilities.entries()) {
       const entry: TFieldMeta = { sortable: cap.sortable, filterable: cap.filterable };
       if (cap.filterOps) {
@@ -5135,22 +5225,22 @@ export class AsDbReadableController<
       fields[path] = { sortable: false, filterable: false, hostComputed: true, readOnly: true };
     }
 
-    const vectorSearchable = this.readable.isVectorSearchable();
+    const vectorSearchable = this._model.isVectorSearchable();
     return {
       // Native search OR the @db.column.searchable fallback — either way the
       // UI's search box works, so /meta reports it uniformly.
-      searchable: this.readable.isSearchable() || this._searchFallbackFields.length > 0,
+      searchable: this._model.isSearchable() || this._searchFallbackFields.length > 0,
       vectorSearchable,
       geoSearchable: this._isGeoSearchable(),
       // `fields` is server-side gating data (index gate, permission overlays) —
       // never on the wire, where it would name columns the caller cannot see.
       // Vector indexes only while the server can search them.
-      searchIndexes: this.readable
+      searchIndexes: this._model
         .getSearchIndexes()
         .filter((index) => index.type !== "vector" || vectorSearchable)
         .map(({ fields: _fields, ...index }) => index),
-      primaryKeys: [...this.readable.primaryKeys],
-      preferredId: [...this.readable.preferredId],
+      primaryKeys: [...this._model.primaryKeys],
+      preferredId: [...this._model.preferredId],
       relations,
       fields,
       type: this.getSerializedType(),
@@ -5159,7 +5249,7 @@ export class AsDbReadableController<
       // OCC pointer (§6.1 of VERSION_PROPOSAL.md). `undefined` for tables
       // without `@db.column.version` — clients use this to decide whether
       // to round-trip the version field and how to render it.
-      versionColumn: this.readable.versionColumn,
+      versionColumn: this._model.versionColumn,
       // Calendar-bucket units (`bucket(field,unit,…)` in an aggregate `$select`); omitted when none.
       ...(capabilities.bucketUnits.length > 0 && { bucketUnits: [...capabilities.bucketUnits] }),
       // Aggregate functions the adapter renders.
@@ -5197,7 +5287,7 @@ export class AsDbReadableController<
 
   /** Whether a text search on the index `name` returns `$snippet` excerpts. */
   private _snippets(name: string): boolean {
-    const readable = this.readable as Partial<AtscriptDbReadable>;
+    const readable = this._model as Partial<AtscriptDbReadable>;
     return (
       typeof readable.supportsSearchSnippets === "function" && readable.supportsSearchSnippets(name)
     );
@@ -5205,13 +5295,13 @@ export class AsDbReadableController<
 
   /** Adapter supports geo search AND the table declares at least one geo index. */
   private _isGeoSearchable(): boolean {
-    if (typeof this.readable.isGeoSearchable !== "function" || !this.readable.isGeoSearchable()) {
+    if (typeof this._model.isGeoSearchable !== "function" || !this._model.isGeoSearchable()) {
       return false;
     }
-    if (!(this.readable.indexes instanceof Map)) {
+    if (!(this._model.indexes instanceof Map)) {
       return false;
     }
-    for (const index of this.readable.indexes.values()) {
+    for (const index of this._model.indexes.values()) {
       if (index.type === "geo") return true;
     }
     return false;

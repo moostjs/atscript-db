@@ -79,6 +79,9 @@ export class ClientValidator {
   /** Set of field paths that are navigation relations (TO/FROM/VIA). */
   readonly navFields: ReadonlySet<string>;
 
+  /** The server fills the owner (`@db.table.ownedBy`) into the rows of a write: its fields are read-only. */
+  private readonly _ownerFilled: boolean;
+
   /** The table's version column when it opts into OCC (from `/meta`). */
   readonly versionColumn?: string;
 
@@ -97,6 +100,8 @@ export class ClientValidator {
     this.flatMap = ctx.flatMap;
     this.navFields = ctx.navFields;
     this._readOnly = readOnlyPaths(opts?.metaFields ?? {});
+    const owner = type.metadata.get("db.table.ownedBy") ?? [];
+    this._ownerFilled = owner.length > 0 && owner.every((field) => this._readOnly.has(field));
   }
 
   /**
@@ -169,6 +174,7 @@ export class ClientValidator {
     const validator = this._getValidator(mode);
     const ctx: DbValidationContext = { mode, flatMap: this.flatMap, navFields: this.navFields };
     if (mode === "replace") ctx.kept = this._readOnly;
+    if (this._ownerFilled) ctx.ownerFilled = true;
     for (let i = 0; i < items.length; i++) {
       if (!validator.validate(items[i], true, ctx)) {
         const prefix = isArray ? `[${i}]` : "";

@@ -8,6 +8,7 @@ export * from "./db-space-registry";
 export * from "./assert-exposed";
 export { stableMeta } from "./meta/meta-cache";
 export { getDbEndpoint } from "./db-endpoint";
+export { ALL_OWNERS, type TAllOwners, type TRequestOwner } from "./row-owner";
 export * from "./validation-interceptor";
 export * from "./actions";
 export {
