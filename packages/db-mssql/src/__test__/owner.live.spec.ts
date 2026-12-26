@@ -32,6 +32,6 @@ describe.skipIf(!reachable)("[mssql live] the owner of a row", () => {
 
   beforeEach(() => seedOwners({ space, fx }));
 
-  ownerCases(() => ({ space, fx }), { views: true });
+  ownerCases(() => ({ space, fx }), { views: true, padsTexts: true });
   ownerProperty(() => ({ space, fx }), 4);
 });

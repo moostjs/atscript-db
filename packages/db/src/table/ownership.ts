@@ -252,14 +252,22 @@ function invalidOwner(path: string, message: string): DbError {
   return ownerError("OWNER_INVALID", message, path);
 }
 
-/** A text or a number that can be an owner: nothing empty, nothing that is no plain value. */
+/**
+ * Whether `value` can name an owner: a number, or a text that is not empty
+ * and has no blanks around it — a database that pads texts (SQL Server,
+ * MySQL's older collations) finds `acme` for `acme `.
+ */
+export function isPlainOwner(value: unknown): value is string | number {
+  return typeof value === "string"
+    ? value !== "" && value === value.trim()
+    : Number.isFinite(value);
+}
+
 function plainOwner(name: string, value: unknown): string | number {
-  if (typeof value === "string" ? value.trim() !== "" : Number.isFinite(value)) {
-    return value as string | number;
-  }
+  if (isPlainOwner(value)) return value;
   throw invalidOwner(
     name,
-    `The owner needs a value for "${name}": a non-empty string or a number, got ${shapeOf(value)}`,
+    `The owner needs a value for "${name}": a number, or a text without blanks around it, got ${shapeOf(value)}`,
   );
 }
 
@@ -267,7 +275,9 @@ function plainOwner(name: string, value: unknown): string | number {
 function shapeOf(value: unknown): string {
   if (value === null || value === undefined || value === "")
     return JSON.stringify(value) ?? "undefined";
-  if (typeof value === "string") return "a blank string";
+  if (typeof value === "string") {
+    return value.trim() === "" ? "a blank text" : "a text with blanks around it";
+  }
   if (typeof value === "number") return String(value);
   return Array.isArray(value) ? "an array" : `a value of type ${typeof value}`;
 }

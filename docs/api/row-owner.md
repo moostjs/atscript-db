@@ -60,7 +60,7 @@ await mine.updateMany({ state: "open" }, { state: "sent" }); // those of acme on
 
 A row of somebody else is like a row that does not exist: `null`, `matchedCount: 0`, `deletedCount: 0`. A row or a change that names another owner is refused with `OWNER_MISMATCH`.
 
-`of()` takes a non-empty text or a number, as the type of the field says. Everything else, such as `undefined`, `""`, a list or an object like `{ $ne: "" }`, throws `OWNER_INVALID`. A bound table cannot be bound again: `mine.of("other")` and `mine.ofAll()` throw too.
+`of()` takes a text or a number, as the type of the field says. Everything else, such as `undefined`, `""`, a list or an object like `{ $ne: "" }`, throws `OWNER_INVALID`. A text with blanks at its start or end is refused too, also in rows that you write with `ofAll()`: SQL Server and MySQL find the rows of `acme` for `"acme "`. A bound table cannot be bound again: `mine.of("other")` and `mine.ofAll()` throw too.
 
 ## All rows, on purpose {#ofall}
 

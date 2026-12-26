@@ -18,6 +18,8 @@ export interface TOwnerWorld {
 export interface TOwnerCaseOptions {
   /** The adapter has views with joins and aggregates. */
   views: boolean;
+  /** The database finds `a` for `a `: it pads texts before it compares them. */
+  padsTexts?: boolean;
 }
 
 /** The tables of the fixture, parents first. */
@@ -322,6 +324,30 @@ export function ownerCases(getWorld: () => TOwnerWorld, options: TOwnerCaseOptio
       expect(await code(notes.insertOne({ id: "n3", text: "t", invoiceId: "ib1" }))).toBe(
         "FK_VIOLATION",
       );
+    });
+  });
+
+  describe("an owner with blanks around it", () => {
+    it("is refused, because a database may find another owner for it", async () => {
+      const every = all("OwInvoice");
+      const found = await every.count({ filter: { tenantId: "a " } });
+      expect(found).toBe(options.padsTexts ? 2 : 0);
+      for (const owner of ["a ", " a"]) {
+        expect(() => of("OwInvoice", owner)).toThrow(
+          expect.objectContaining({ code: "OWNER_INVALID" }),
+        );
+      }
+    });
+
+    it("is refused in a row that is written through ofAll", async () => {
+      const every = all("OwInvoice");
+      const row = { id: "ia9", tenantId: "a ", number: 9, state: "open", amount: 1 };
+      expect(await code(every.insertOne(row))).toBe("OWNER_MISMATCH");
+      expect(await code(every.updateOne({ id: "ia1", tenantId: "a ", state: "x" }))).toBe(
+        "OWNER_MISMATCH",
+      );
+      expect(await code(every.replaceOne({ ...row, id: "ia1" }))).toBe("OWNER_MISMATCH");
+      expect(await every.findById("ia1")).toMatchObject({ tenantId: "a", state: "open" });
     });
   });
 

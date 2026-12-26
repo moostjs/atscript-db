@@ -23,17 +23,17 @@ invoices.ofAll(); // every owner, on purpose: operator, imports, reports
 const acme = db.of({ tenantId }); // a bound space: getTable / getView / get
 ```
 
-| Rule                                                                                                                                                                                                              |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Without `of()` / `ofAll()` every method that needs rows throws `OWNER_MISSING`; metadata (`primaryKeys`, `flatMap`, `type`, …), sync and `getAdapter().withTransaction` work.                                     |
-| `of()` accepts a non-empty string or a number of the field's type; `undefined`, `null`, `""`, `NaN`, objects, lists → `OWNER_INVALID`. Never cast around it.                                                      |
-| A bound table adds the owner to reads, counts, totals, search, updates, replaces, deletes, `$with`, `$some` / `$none`, nested writes, guards. A row of somebody else = a missing row (`null`, `matchedCount: 0`). |
-| Naming another owner in a row or patch → `OWNER_MISMATCH`. The owner of a stored row never changes: through `ofAll()` an update that names the wrong owner finds no row.                                          |
-| A foreign key to a row of somebody else → `FK_VIOLATION`, like a key that names no row.                                                                                                                           |
-| A bound table has no `of()` / `ofAll()`: a job that gets one, or a bound space, cannot reach other owners.                                                                                                        |
-| `$with` / `$some` only between tables with the SAME owner fields, else `OWNER_MISSING`. A table without an owner leads to owned rows only through `db.of(…)`, `ofAll()` or a controller with `rowOwner()`.        |
-| Field: top-level, required, string or number; no `@db.json`, `@db.encrypted`, relation, computed or auto-changed field. `extends` does not take the annotation along: repeat it (compile error).                  |
-| Put the owner first in indexes and unique indexes.                                                                                                                                                                |
+| Rule                                                                                                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Without `of()` / `ofAll()` every method that needs rows throws `OWNER_MISSING`; metadata (`primaryKeys`, `flatMap`, `type`, …), sync and `getAdapter().withTransaction` work.                                                                             |
+| `of()` accepts a string or a number of the field's type; `undefined`, `null`, `""`, `NaN`, objects, lists, a string with blanks around it → `OWNER_INVALID`. Never cast around it. A row written through `ofAll()` with such an owner → `OWNER_MISMATCH`. |
+| A bound table adds the owner to reads, counts, totals, search, updates, replaces, deletes, `$with`, `$some` / `$none`, nested writes, guards. A row of somebody else = a missing row (`null`, `matchedCount: 0`).                                         |
+| Naming another owner in a row or patch → `OWNER_MISMATCH`. The owner of a stored row never changes: through `ofAll()` an update that names the wrong owner finds no row.                                                                                  |
+| A foreign key to a row of somebody else → `FK_VIOLATION`, like a key that names no row.                                                                                                                                                                   |
+| A bound table has no `of()` / `ofAll()`: a job that gets one, or a bound space, cannot reach other owners.                                                                                                                                                |
+| `$with` / `$some` only between tables with the SAME owner fields, else `OWNER_MISSING`. A table without an owner leads to owned rows only through `db.of(…)`, `ofAll()` or a controller with `rowOwner()`.                                                |
+| Field: top-level, required, string or number; no `@db.json`, `@db.encrypted`, relation, computed or auto-changed field. `extends` does not take the annotation along: repeat it (compile error).                                                          |
+| Put the owner first in indexes and unique indexes.                                                                                                                                                                                                        |
 
 **Views**: owned like their `@db.view.for` table when they show all its owner fields (any name) AND every join of an owned table compares the owner (`Customer.tenantId = Invoice.tenantId`, joined by `and`). Else only `ofAll()`; the error says what is missing. `@db.table.ownedBy` on the view itself: you vouch for it. External views need it.
 

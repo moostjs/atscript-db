@@ -42,8 +42,8 @@ import {
 import { isVersionExemptPatch } from "../patch/version-exempt";
 import type { OwnerKeyOf, OwnerOf } from "../owner-types";
 import { AtscriptDbReadable } from "./db-readable";
-import { ownerMismatch } from "./owner-guard";
-import { ownerValue } from "./ownership";
+import { noOwner, ownerMismatch } from "./owner-guard";
+import { isPlainOwner, ownerValue } from "./ownership";
 import { fkMissingEntries, normalizeWriteErrors, remapDeleteFkViolation } from "./error-utils";
 import {
   type TNestedWriterHost,
@@ -626,16 +626,29 @@ export class AtscriptDbTable<
    * owner, and fills the owner into one that names none — not into a patch,
    * which never changes it ({@link _patchSetData}). Rows are changed in
    * place. The adapter's guard checks the stored form of each row again.
+   * Through `ofAll()` a new row must name one that `of()` can take.
    */
   private _ownRows(rows: ReadonlyArray<Record<string, unknown>>, write: "row" | "patch"): void {
-    if (!this._owned) return;
+    const owned = this._owned;
+    const at = (i: number, path: string) => (rows.length > 1 ? `[${i}].${path}` : path);
+    if (!owned) {
+      if (write === "patch") return;
+      for (const field of this._ownership?.fields ?? []) {
+        const i = rows.findIndex((row) => {
+          const named = ownerValue(field, row[field.path]);
+          return named !== undefined && !isPlainOwner(named);
+        });
+        if (i !== -1) throw noOwner(at(i, field.path));
+      }
+      return;
+    }
     rows.forEach((row, i) => {
-      for (const field of this._owned!) {
+      for (const field of owned) {
         const { path, value } = field;
         if (row[path] === undefined) {
           if (write === "row") row[path] = value;
         } else if (ownerValue(field, row[path]) !== value) {
-          throw ownerMismatch(rows.length > 1 ? `[${i}].${path}` : path);
+          throw ownerMismatch(at(i, path));
         }
       }
     });
@@ -3778,6 +3791,7 @@ export class AtscriptDbTable<
       const value = row[path];
       if (value === undefined) continue;
       if (value === null || typeof value === "object") throw ownerMismatch(path);
+      if (!isPlainOwner(value)) throw noOwner(path);
       named[path] = this._prepareFilterValue(path, value);
     }
     return isEmptyObject(named) ? filter : ({ ...named, ...filter } as FilterExpr);

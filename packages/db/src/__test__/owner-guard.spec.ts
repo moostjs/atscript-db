@@ -123,6 +123,10 @@ describe("of()", () => {
     null,
     "",
     "  ",
+    "a ",
+    " a",
+    "a\n",
+    "\u00A0a",
     Number.NaN,
     Infinity,
     5,
@@ -180,7 +184,7 @@ describe("of()", () => {
   });
 
   it("of a space needs named fields, the same as its tables", () => {
-    for (const owner of ["a", {}, null, [], { tenantId: "" }]) {
+    for (const owner of ["a", {}, null, [], { tenantId: "" }, { tenantId: "a " }]) {
       expect(() => space.of(owner as any)).toThrow(
         expect.objectContaining({ code: "OWNER_INVALID" }),
       );

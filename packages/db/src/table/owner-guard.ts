@@ -241,3 +241,13 @@ export function ownerMismatch(path: string): DbError {
     },
   ]);
 }
+
+/** A row whose owner field holds no owner that `of()` can take. */
+export function noOwner(path: string): DbError {
+  return new DbError("OWNER_MISMATCH", [
+    {
+      path,
+      message: `"${path.replace(/^\[\d+\]\./, "")}" names no owner: it is empty, or has blanks around it`,
+    },
+  ]);
+}
