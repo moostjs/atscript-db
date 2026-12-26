@@ -14,6 +14,7 @@ import {
   Intercept,
   Moost,
   getMoostInfact,
+  getMoostMate,
 } from "moost";
 
 import { AsDbController } from "../as-db.controller";
@@ -391,6 +392,23 @@ describe("reading by POST", () => {
       expect([res.status, res.body.message]).toEqual([400, expect.stringMatching(/at most/)]);
     }
     expect((await get("query?id=1^id=2")).body).toHaveLength(2);
+  });
+
+  it("names the handler of the GET route it runs, for permissions named after handlers", () => {
+    const read = (ctor: Function, method: string) =>
+      getMoostMate().read(ctor.prototype as object, method) as {
+        atscript_db_runs?: string;
+        handlers?: { method?: string; path?: string }[];
+      };
+    for (const ctor of [AsDbController, AsJsonValueHelpController]) {
+      const twins = ["queryByPost", "pagesByPost", "geoByPost"].filter((m) => m in ctor.prototype);
+      expect(twins.length).toBeGreaterThan(1);
+      for (const twin of twins) {
+        const { atscript_db_runs: runs, handlers } = read(ctor, twin);
+        const get = read(ctor, runs!).handlers!.map(({ method, path }) => [method, path]);
+        expect(get, twin).toEqual([["GET", handlers![0]!.path]]);
+      }
+    }
   });
 
   it("/meta tells the client", async () => {

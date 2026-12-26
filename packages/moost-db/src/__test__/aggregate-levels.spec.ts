@@ -455,6 +455,27 @@ describe("fail closed where aggregates do not run", () => {
     });
   });
 
+  it("an adapter without a function to total offers no grouping", async () => {
+    class Adapter extends MockAdapter {
+      override aggregateFns() {
+        return new Set<never>();
+      }
+    }
+    const table = new DbSpace(() => new Adapter()).getTable(AlhSale);
+    const meta = (await new AsDbController(
+      createMockApp(),
+      table as never,
+    ).meta()) as TMetaResponse;
+    expect(meta.aggregateFns).toEqual([]);
+    expect(Object.values(meta.fields!).filter((field) => field.groupable)).toEqual([]);
+    for (const control of ["groupBy", "rowOrder", "from"]) {
+      expect(meta.crud?.query).not.toContain(control);
+    }
+    const usual = (await sales().meta()) as TMetaResponse;
+    expect(usual.fields!.region!.groupable).toBe(true);
+    expect(usual.crud?.query).toContain("groupBy");
+  });
+
   it("an adapter that searches and totals, but not in one query, says so", async () => {
     class Adapter extends MockAdapter {
       searches = true;

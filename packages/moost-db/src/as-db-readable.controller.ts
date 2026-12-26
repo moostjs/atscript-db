@@ -137,7 +137,7 @@ import {
   type TRowBinder,
 } from "./row-owner";
 import { AsReadableController, type TDbControlsType } from "./as-readable.controller";
-import { DbEndpoint } from "./db-endpoint";
+import { DbEndpoint, RunsHandler } from "./db-endpoint";
 import { answerAsGet, readsByPost } from "./read-by-post";
 import { planHostRead, serveHost, withoutHostFields, type THostRead } from "./host-fields";
 import { isMixedMap, mapShape, selectShape } from "./select-shape";
@@ -190,6 +190,7 @@ const PATH_OPS: readonly Exclude<TQueryPathOp, "filter">[] = [
   "bucket",
 ];
 import {
+  AGGREGATE_ONLY_CONTROLS,
   GEO_CONTROLS,
   ONE_CONTROLS,
   PAGES_CONTROLS,
@@ -4602,6 +4603,7 @@ export class AsDbReadableController<
   /** **POST /query** with `{ q }` — as `GET /query?<q>`, for a query too long for an address. */
   @Post("query")
   @DbEndpoint("query")
+  @RunsHandler("query")
   queryByPost(): Promise<Response | string> {
     return answerAsGet();
   }
@@ -4609,6 +4611,7 @@ export class AsDbReadableController<
   /** **POST /pages** with `{ q }` — as `GET /pages?<q>`, for a query too long for an address. */
   @Post("pages")
   @DbEndpoint("pages")
+  @RunsHandler("pages")
   pagesByPost(): Promise<Response | string> {
     return answerAsGet();
   }
@@ -4616,6 +4619,7 @@ export class AsDbReadableController<
   /** **POST /geo** with `{ q }` — as `GET /geo?<q>`, for a query too long for an address. */
   @Post("geo")
   @DbEndpoint("geo")
+  @RunsHandler("geo")
   geoByPost(): Promise<Response | string> {
     return answerAsGet();
   }
@@ -5214,8 +5218,9 @@ export class AsDbReadableController<
         // input; filter/sort are vetoed in the index regardless of annotations.
         entry.writeOnly = true;
       }
-      if (cap.groupable) {
+      if (cap.groupable && capabilities.aggregateFns.length > 0) {
         // `$groupBy` on this field passes the gate (distinct-values pickers).
+        // An adapter without a function runs no aggregate at all.
         entry.groupable = true;
       }
       if (cap.bucketable) {
@@ -5300,9 +5305,12 @@ export class AsDbReadableController<
       (e) => e.type === "text" && this._snippets(e.name),
     );
     const drop = new Set<string>(snippets ? [] : ["snippet"]);
-    // `from` only while `/query` takes two-level aggregates; the
-    // other aggregate-only controls (`AGGREGATE_ONLY_CONTROLS`) always apply here
+    // `from` only while `/query` takes two-level aggregates, and every
+    // aggregate-only control only where the adapter has a function to run
     if (!this._nestedAggregatesOn()) drop.add("from");
+    if (this.capabilities.aggregateFns.length === 0) {
+      for (const control of AGGREGATE_ONLY_CONTROLS) drop.add(control);
+    }
     return {
       ...super.buildCrud(),
       query: QUERY_CONTROLS.filter((c) => !drop.has(c)),
