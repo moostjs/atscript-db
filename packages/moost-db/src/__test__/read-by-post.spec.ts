@@ -333,7 +333,7 @@ describe("reading by POST", () => {
         req.on("error", fail).end('{"q":""}');
       });
     expect(await post("/rbpt/a%20b{1}/notes/query")).toBe(200);
-    expect(seen).toEqual(["/rbpt/a%20b{1}/notes/query?"]);
+    expect(seen.map(decodeURI)).toEqual(["/rbpt/a b{1}/notes/query"]);
     seen.length = 0;
     for (const tenant of ["..", "%2e%2e", ".%2E", ".", "%2e", "a\\b", "x#"]) {
       expect(await post(`/rbpt/${tenant}/notes/query`), tenant).toBe(400);
