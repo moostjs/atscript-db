@@ -75,7 +75,7 @@ export interface Payment {
 }
 ```
 
-**Everything works with the stored number:** inserts, filters, totals, `@expect.min`, the REST API. `total=1999` finds 19.99 euros. Only a user interface moves the point, and yours has to do it: Atscript UI shows the stored `1999`.
+**Everything works with the stored number:** inserts, filters, totals, `@expect.min`, the REST API. `total=1999` finds 19.99 euros. Only a user interface moves the point. The [forms and tables of Atscript UI](https://ui.atscript.dev/forms/locale) do it: they show and take `19.99`. Your own has to do it itself.
 
 - **The number of digits comes from the currency,** as ISO 4217 lists it: `EUR` 2, `JPY` 0, `KWD` 3. So `"1999"` is €19.99, ¥1,999 or KWD 1.999.
 - **For a code that ISO does not list, write the digits** as the second argument: `@db.amount.minor 'BTC', 8`. The compiler asks for them. If a payment service counts a currency in another way than ISO, write its digits too.
