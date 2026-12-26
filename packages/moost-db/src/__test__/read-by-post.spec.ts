@@ -303,6 +303,7 @@ describe("reading by POST", () => {
     getMoostInfact()._cleanup();
     const notes = createAdapter().getTable(IrepNote);
     const seen: string[] = [];
+    @Inherit()
     class Notes extends AsDbController {
       protected prepareRequest() {
         seen.push(useRequest().url!);
