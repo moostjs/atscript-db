@@ -99,10 +99,14 @@ Only **do not use the old name for another field** in that sync. On PostgreSQL a
 
 ```text
 ✗ customers — error
-    Column rename conflict on customers: cannot rename "email" → "mail" because "mail" already exists. If the rename is already done, remove the leftover @db.column.renamed from "mail".
+    Column rename conflict on customers: cannot rename "email" → "mail" because "mail" already exists. Copy the values you still need from "email" to "mail" yourself, then remove @db.column.renamed from "mail".
 ```
 
-This happens after a sync without the annotation in [safe mode](./safe-mode), which added `mail` and kept `email`. If `mail` is empty, delete this column by hand and sync again. On MongoDB, rename the field [with the driver](/adapters/mongodb-driver) instead, `updateMany({}, { $rename: { email: "mail" } })`, and remove the annotation. If both have values, remove the annotation, copy what you need, and sync without `--safe` to delete `email`.
+This happens after a sync without the annotation in [safe mode](./safe-mode), which added `mail` and kept `email`. The old values are still in `email`:
+
+1. Copy what you need, for example with `UPDATE customers SET mail = email`. On MongoDB use [the driver](/adapters/mongodb-driver): `updateMany({}, [{ $set: { mail: "$email" } }])`.
+2. Remove the annotation from the model.
+3. Sync without `--safe`. This deletes `email`.
 
 ## Next steps
 

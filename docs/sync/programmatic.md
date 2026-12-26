@@ -56,8 +56,8 @@ await syncSchema(db, atscriptModels, { onError: "throw" });
 | `schemaHash`       | a short code that changes with the models                                          |
 | `pendingDataSteps` | the ids of the data steps that would run, if you passed some                       |
 
-- A refused change is an entry with `refused: true`. The status is still `"changes-needed"`.
-- `"up-to-date"` means that the **models** have not changed since the last sync. If somebody changed the database [by hand](./keys-and-indexes#by-hand), the entries show it all the same.
+- An error is an entry with `hasErrors: true`, a refused change has `refused: true` too. The status is `"changes-needed"` as long as there is one.
+- `"up-to-date"` means that the **models** have not changed since the last sync, and that no entry has an error. If somebody changed the database [by hand](./keys-and-indexes#by-hand), the entries show it all the same.
 - A plan changes nothing, but creates the table `__atscript_control` if it is missing.
 
 ## The result {#result}
