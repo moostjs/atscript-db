@@ -78,7 +78,7 @@ The same grammar is used for [computed columns](/views/computed-columns) of a vi
 - **All numbers have a fraction**: `7 / 2` is `3.5`. Compare a result with a range, not with an exact value.
 - **`null` makes the result `null`.** Write `coalesce(discount, 0)` where an empty field means zero.
 - **Division by zero gives `null`**, not an error.
-- **A result above 1.8 × 10<sup>308</sup>** is an error with the status 400 on PostgreSQL and MySQL, and `Infinity` on the other databases.
+- **A result above 1.8 × 10<sup>308</sup>** is an error with the status 400 on PostgreSQL, MySQL and SQL Server, and `Infinity` on the other databases.
 - A number that you write into a calculation may be at most 2<sup>53</sup> − 1.
 
 So the type of every calculated value is `number | null`.

@@ -4,7 +4,7 @@ description: "All @db annotations in tables: where each one stands, its values, 
 
 # Annotation Reference
 
-This page lists every annotation of Atscript DB, with a link to the page that explains it. `dbPlugin()` adds those that work with all databases, and the plugins of [PostgreSQL](#postgresql), [MySQL](#mysql) and [MongoDB](#mongodb) add the others ([Installation](/guide/setup#annotations-of-one-database)).
+This page lists every annotation of Atscript DB, with a link to the page that explains it. `dbPlugin()` adds those that work with all databases, and the plugins of [PostgreSQL](#postgresql), [MySQL](#mysql), [SQL Server](#mssql) and [MongoDB](#mongodb) add the others ([Installation](/guide/setup#annotations-of-one-database)).
 
 - **At** says where the annotation stands: over an interface, or over a field.
 - `value?` can be left out.
@@ -173,6 +173,15 @@ These need `MysqlPlugin()`. More on [MySQL](./mysql).
 | `@db.mysql.charset 'utf8mb4'`            | interface or field | The character set                                                            |
 | `@db.mysql.collate 'utf8mb4_bin'`        | interface or field | A collation of MySQL. Wins over `@db.column.collate`                         |
 | `@db.mysql.onUpdate 'CURRENT_TIMESTAMP'` | field              | MySQL sets the time, also [for changes past Atscript DB](./mysql-time)       |
+
+## SQL Server {#mssql}
+
+These need `MssqlPlugin()`. More on [SQL Server](./mssql#mssql-specific-annotations).
+
+| Annotation                                        | At    | Meaning                                                                       |
+| ------------------------------------------------- | ----- | ----------------------------------------------------------------------------- |
+| `@db.mssql.type 'NVARCHAR(100)'`                  | field | The type of the column, written [with its size](./mssql-schema#type-override) |
+| `@db.mssql.collate 'Latin1_General_100_CS_AS_SC'` | field | A collation of SQL Server. Wins over `@db.column.collate`                     |
 
 ## MongoDB {#mongodb}
 

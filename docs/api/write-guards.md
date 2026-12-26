@@ -69,7 +69,7 @@ In memory, and on MongoDB without a replica set, a `guard` still prevents the wr
 - On MongoDB the guard can run more than once, when the driver repeats the transaction.
 
 ::: warning Reading in a guard does not lock the row
-On PostgreSQL and MySQL, somebody else can close the order between `ctx.current(0)` and the write. If that must not happen, read the row [with a lock](/api/locking-reads) instead: `await orders.findById(1, { lock: "update" })`. In a guard you are in a transaction already. A [row version](/api/versioning) with `$cas` helps too.
+On PostgreSQL, MySQL and SQL Server, somebody else can close the order between `ctx.current(0)` and the write. If that must not happen, read the row [with a lock](/api/locking-reads) instead: `await orders.findById(1, { lock: "update" })`. In a guard you are in a transaction already. A [row version](/api/versioning) with `$cas` helps too.
 :::
 
 ### Only rows of the caller {#row-rule}

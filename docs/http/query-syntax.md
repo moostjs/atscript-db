@@ -91,7 +91,7 @@ Write the path with dots: `address.city=Berlin`. That works in `$sort` and `$sel
 
 `product~=/^Green/i` is a regular expression with its flags. It works on texts and on whole numbers: `id~=/^29/` finds 29 and 2946.
 
-How much of the language you can use depends on the database. SQLite knows `^`, `$`, `.`, `.*` and escaped characters, and answers anything else, such as `a|b`, with a `400`. SQLite and MySQL do not look at the flag `i`. See [What Differs Between Databases](/adapters/differences).
+How much of the language you can use depends on the database. SQLite knows `^`, `$`, `.`, `.*` and escaped characters, and answers anything else, such as `a|b`, with a `400`. On SQL Server, a pattern that a `LIKE` cannot express needs [SQL Server 2025 or Azure SQL](/adapters/mssql#regex), else it is a `400` too. SQLite and MySQL do not look at the flag `i`. See [What Differs Between Databases](/adapters/differences).
 
 ## Values and types {#type-coercion}
 

@@ -149,11 +149,12 @@ export interface Invoice {
 }
 ```
 
-| Database                | What happens                                                              |
-| ----------------------- | ------------------------------------------------------------------------- |
-| PostgreSQL              | the table is `billing.invoices`. Sync creates the schema if it is missing |
-| MySQL                   | the schema is another database on the same server, which must exist       |
-| SQLite, MongoDB, memory | the schema is ignored, the table is `invoices`                            |
+| Database                | What happens                                                                                                                                                                                                  |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL              | the table is `billing.invoices`. Sync creates the schema if it is missing                                                                                                                                     |
+| MySQL                   | the schema is another database on the same server, which must exist                                                                                                                                           |
+| SQL Server              | the table is `billing.invoices`. Sync creates the schema if it is missing. Without `@db.schema`, the table goes into the [default schema of your login](/adapters/mssql-schema#schema-support), usually `dbo` |
+| SQLite, MongoDB, memory | the schema is ignored, the table is `invoices`                                                                                                                                                                |
 
 Use each table name only once, also in different schemas. Sync refuses two models with the name `users`, on every database: `Two models are named "users", in the schema "auth" and the schema "shop"`.
 

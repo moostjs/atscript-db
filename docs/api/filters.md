@@ -42,7 +42,7 @@ Which values a field accepts, for example for `decimal` and `long`, is in [Filte
 ::: warning `$ne`, `$nin` and `$not` treat an empty field differently per database
 Two of the six orders have a note: "Gift" and "Leave at the door". `{ note: { $ne: "Gift" } }` finds:
 
-- on SQLite, PostgreSQL and MySQL **1** order: a row without a note is left out, as always in SQL,
+- on SQLite, PostgreSQL, MySQL and SQL Server **1** order: a row without a note is left out, as always in SQL,
 - on MongoDB and in memory **5** orders: a row without a note counts as "not Gift".
 :::
 
@@ -124,17 +124,18 @@ await products.findMany({ filter: { name: { $regex: /^Tea/ } } }); // Teapot
 
 Each database has its own rules:
 
-| Database                    | Patterns                                                                                   | Upper and lower case                                               |
-| --------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| SQLite                      | only `^`, `$`, `.`, `.*` and escaped characters; anything else, such as `[ab]`, is refused | never matters for a to z                                           |
-| MySQL                       | regular expressions                                                                        | never matters with the default setting; the flag `i` has no effect |
-| PostgreSQL, MongoDB, memory | regular expressions                                                                        | matters, unless you give the flag `i`                              |
+| Database                    | Patterns                                                                                                                              | Upper and lower case                                                                                         |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| SQLite                      | only `^`, `$`, `.`, `.*` and escaped characters; anything else, such as `[ab]`, is refused                                            | never matters for a to z                                                                                     |
+| MySQL                       | regular expressions                                                                                                                   | never matters with the default setting; the flag `i` has no effect                                           |
+| SQL Server                  | regular expressions. One that a `LIKE` cannot express needs [SQL Server 2025 or Azure SQL](/adapters/mssql#regex), else it is refused | follows the collation of the column, so it does not matter on a stock server. The flag `i` always ignores it |
+| PostgreSQL, MongoDB, memory | regular expressions                                                                                                                   | matters, unless you give the flag `i`                                                                        |
 
 For words in a longer text use a [text search](/search/). It has an index and an order by relevance.
 
 ## Upper and lower case
 
-`{ name: "ada" }` does not find "Ada", except on MySQL, where text ignores case unless you set another [collation](/api/collation). The same annotation makes a field ignore case on the other databases.
+`{ name: "ada" }` does not find "Ada", except on MySQL and SQL Server, where text ignores case unless you set another [collation](/api/collation). The same annotation makes a field ignore case on the other databases.
 
 For values such as an email address, store them in one form: with [`@normalize.lowercase`](/api/normalization) in the model, a filter value is changed the same way, so `{ email: "ADA@Example.com" }` finds the row. This holds for `$in` too, but not for `$regex`.
 

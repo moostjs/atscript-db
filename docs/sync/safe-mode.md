@@ -46,7 +46,7 @@ Tables:
 If a removed field waits, everything that builds its table again waits too, because the new table would not have the column. This is a type change with `@db.sync.method 'recreate'`, and on SQLite also a changed foreign key. A type change waits as well while a table that you removed still refers to the column.
 
 ::: danger Safe does not mean that no value changes
-A type change in place runs in safe mode. If `@db.column.precision 10, 3` becomes `10, 1`, PostgreSQL and MySQL make `1.2` out of `1.239`, and say nothing. The plan shows the change with `!`, so read it first: `npx asc db sync --safe --dry-run`.
+A type change in place runs in safe mode. If `@db.column.precision 10, 3` becomes `10, 1`, PostgreSQL, MySQL and SQL Server make `1.2` out of `1.239`, and say nothing. The plan shows the change with `!`, so read it first: `npx asc db sync --safe --dry-run`.
 :::
 
 ## A removed field {#removed-field}

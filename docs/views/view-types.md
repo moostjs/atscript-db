@@ -43,7 +43,7 @@ await totals.findOne({ filter: { status: "new" } }); // { status: "new", revenue
 - **The rows are as old as the last `refresh()`.** Neither a write to the table nor a sync renews them. Call it after an import, or with a timer.
 - PostgreSQL blocks reads of the view while it refreshes.
 - Sync fills the view when it creates it. After a change of the definition it creates it again.
-- **Only PostgreSQL stores the rows.** SQLite, MySQL and MongoDB make a normal view of it, which is always up to date. `refresh()` does nothing there, so the same code runs everywhere. The memory adapter refuses such a view.
+- **Only PostgreSQL stores the rows.** SQLite, MySQL, SQL Server and MongoDB make a normal view of it, which is always up to date. `refresh()` does nothing there, so the same code runs everywhere. The memory adapter refuses such a view.
 
 ## External views {#external-views}
 

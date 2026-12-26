@@ -46,7 +46,7 @@ You filter, sort, group and index by it like by any other field.
 
 ## Empty values
 
-The column is `null` when the value is missing in the JSON, is `null`, or has another type than the model says. Nothing is converted: the text `"14"` is no number, and `1` is not `true`.
+The column is `null` when the value is missing in the JSON, is `null`, or has another type than the model says. Nothing is converted: the text `"14"` is no number, and `1` is not `true`. On SQL Server 2022, and below the compatibility level 170, the text `"14"` reads as `14`: see [Values inside JSON](/adapters/mssql-views#json-values).
 
 If a part of the path is optional, as `vip?` here, make the derived field optional too. The compiler warns you if you forget it.
 
@@ -73,11 +73,14 @@ The compiler refuses everything else:
 
 ## On each database
 
-| Database        | How the column works                                                                             |
-| --------------- | ------------------------------------------------------------------------------------------------ |
-| PostgreSQL      | calculated when you write, and stored                                                            |
-| SQLite, MySQL   | calculated when you read, unless it has an index. On MySQL a text is a `VARCHAR(255)`            |
-| MongoDB, memory | no column: the name points to the field in the document, which you could also filter by directly |
+| Database        | How the column works                                                                                             |
+| --------------- | ---------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL      | calculated when you write, and stored                                                                            |
+| SQLite, MySQL   | calculated when you read, unless it has an index. On MySQL a text is a `VARCHAR(255)`                            |
+| SQL Server      | calculated when you write, and stored. A text holds up to [4,000 characters](/adapters/mssql-views#derived-text) |
+| MongoDB, memory | no column: the name points to the field in the document, which you could also filter by directly                 |
+
+On SQL Server a unique derived field that may be empty allows only [one row without a value](/adapters/mssql-schema#unique-optional).
 
 You can add a derived column to a table that has rows. [Sync](/sync/what-gets-synced#derived-columns) creates it, and it has its values at once.
 

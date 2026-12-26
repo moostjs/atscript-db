@@ -20,8 +20,8 @@ These annotations make a field of a [view](/views/) a total. How to group, filte
 - **The first value is a field of the table in `@db.view.for`.** For a field of a [joined table](/views/aggregation-views#multi-table-aggregation-views), the type of the view field names the table: `@db.agg.sum 'price'` above `sold?: OrderItem.price`. An unknown field is a compile error, and so is `sum` or `avg` of a text.
 - **Rows without a value are left out.** If a total can be `null`, make the field optional: a group in which nobody has a value, a table without rows, a left join without a partner.
 - `min` and `max` work for numbers, texts and times. Write the type of the source, for example `Order.createdAt` or `number.timestamp`, so that a user interface shows a date.
-- Totals of a `decimal` or `long` are exact and come as text; on SQLite a `decimal` has about 15 digits. See [Exact Numbers](/api/exact-numbers). Declare the average of a `long` as `decimal`.
-- `countDistinct` compares text as the database does: on MySQL, `A` and `a` are one value unless you choose another [collation](/api/collation). MongoDB keeps the different values of a group in memory, at most 100 MB.
+- Totals of a `decimal` or `long` are exact and come as text; on SQLite a `decimal` has about 15 digits, and on SQL Server a total of a `decimal` has [at most 38 digits](/adapters/mssql#limitations). See [Exact Numbers](/api/exact-numbers). Declare the average of a `long` as `decimal`.
+- `countDistinct` compares text as the database does: on MySQL and SQL Server, `A` and `a` are one value unless you choose another [collation](/api/collation). MongoDB keeps the different values of a group in memory, at most 100 MB.
 - A field with a total can also be used in [`@db.compute`](/views/computed-columns) and [`@db.view.having`](/views/aggregation-views#filter-and-having).
 
 ## Only some rows {#conditional-aggregates}

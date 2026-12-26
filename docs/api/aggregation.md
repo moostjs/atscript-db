@@ -48,7 +48,7 @@ The examples use the tables of [the shop](/api/queries#shop). The same query [in
 
 - Rows without a value are left out. If no value remains, `count` and `countDistinct` give `0`, and the others give `null`.
 - Totals of a `decimal` or `long` are exact, and come as text. See [Exact Numbers](/api/exact-numbers).
-- `countDistinct` compares text like the database: on MySQL, `A` and `a` count as one value unless you set another [collation](/api/collation).
+- `countDistinct` compares text like the database: on MySQL and SQL Server, `A` and `a` count as one value unless you set another [collation](/api/collation).
 - Without `$as`, the name is made of the function and the field: `sum_total`, and `count_star` for `"*"`.
 
 ## Sort and filter the groups

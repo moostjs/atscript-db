@@ -16,7 +16,7 @@ await products.findMany({ filter: { tags: { $ne: "tea" } } }); // Teapot, Gift c
 A row matches when **some** element fits. `$ne` and `$nin` are the opposite: **no** element may fit, so they also find an empty list and a missing one.
 
 ::: warning Not on SQL databases
-SQLite, PostgreSQL and MySQL store a list as one JSON column. There a list accepts only `$exists`, and everything else is refused with `INVALID_QUERY`. If you need to filter by the elements on SQL, give them a table of their own and use a [filter by related rows](/api/related-filters).
+SQLite, PostgreSQL, MySQL and SQL Server store a list as one JSON column. There a list accepts only `$exists`, and everything else is refused with `INVALID_QUERY`. If you need to filter by the elements on SQL, give them a table of their own and use a [filter by related rows](/api/related-filters).
 :::
 
 ## Length

@@ -200,7 +200,7 @@ There is no migration file to write.
 
 ## Next steps
 
-- [Installation](/guide/setup): PostgreSQL, MySQL or MongoDB instead of SQLite, and projects with Vite or another bundler.
+- [Installation](/guide/setup): PostgreSQL, MySQL, SQL Server or MongoDB instead of SQLite, and projects with Vite or another bundler.
 - [Core Concepts](/guide/): the words that this documentation uses.
 - [Tables and Keys](/api/tables): what you can write into a model.
 - [HTTP API](/http/): a REST API for these tables.

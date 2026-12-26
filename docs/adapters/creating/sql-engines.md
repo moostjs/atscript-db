@@ -4,7 +4,7 @@ description: "Use the shared SQL builders with a database that has no LIMIT, no 
 
 # Other SQL Dialects
 
-You need this page if your database refuses `LIMIT 10`, `SELECT (a = 1)` or `true`. The builders write such SQL by default, because SQLite, PostgreSQL and MySQL take it. Optional members of the [dialect](./sql-adapter) change it.
+You need this page if your database refuses `LIMIT 10`, `SELECT (a = 1)` or `true`. The builders write such SQL by default, because SQLite, PostgreSQL and MySQL take it. Optional members of the [dialect](./sql-adapter) change it, as the SQL Server adapter does.
 
 ## An example
 

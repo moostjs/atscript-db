@@ -30,7 +30,7 @@ export default defineConfig({
 | `include`    | only these `.as` files. Replaces `include` of the whole configuration                                                    |
 | `exclude`    | not these files. Replaces `exclude` of the whole configuration                                                           |
 
-The address is a text for every database, for MySQL too: `"mysql://user:password@localhost:3306/shop"`. More settings, such as `ssl`, go into `options`. [Installation](/guide/setup#configuration-file) has an address for each database.
+The address is a text for every database, for MySQL too: `"mysql://user:password@localhost:3306/shop"`. More settings, such as `ssl`, go into `options`. On SQL Server, encryption and time limits are [keys of the address](/adapters/mssql-connect#url) instead, and `options` takes only `pool` and `logger`. [Installation](/guide/setup#configuration-file) has an address for each database.
 
 A function runs only when you sync. So a build without `DATABASE_URL` still works.
 

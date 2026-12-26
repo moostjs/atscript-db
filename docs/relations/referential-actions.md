@@ -39,13 +39,15 @@ export interface OrderItem {
 
 ## The rules {#db-rel-ondelete}
 
-| Rule                     | SQLite, PostgreSQL, MySQL                                | MongoDB, memory                                       |
+| Rule                     | SQLite, PostgreSQL, MySQL, SQL Server                    | MongoDB, memory                                       |
 | ------------------------ | -------------------------------------------------------- | ----------------------------------------------------- |
 | `'cascade'`              | the rows that refer to it are deleted too                | the same                                              |
 | `'restrict'`             | the delete is refused                                    | the same                                              |
 | `'setNull'`              | the foreign key becomes `null`                           | the same                                              |
 | `'setDefault'`           | the foreign key gets its `@db.default`. **Not on MySQL** | gets its `@db.default`                                |
 | `'noAction'`, or no rule | the delete is refused                                    | **the row is deleted, and the keys point to nothing** |
+
+On SQL Server, Atscript DB runs `cascade`, `setNull` and `setDefault` itself, so a `DELETE` in your own SQL is refused while other rows refer to the row, whatever the rule. See [SQL Server](/adapters/mssql#foreign-keys).
 
 ::: warning Always write a rule
 Without one, the same code protects your rows on PostgreSQL and leaves broken references on MongoDB. Tests in memory do not show the difference either: there the delete works as on MongoDB. With `'restrict'` it is refused everywhere.
@@ -59,7 +61,7 @@ For rows that make no sense alone, such as the items of an order. It goes on fro
 await orders.deleteOne(1); // the order, its items and its links to labels
 ```
 
-A delete that goes more than 15 levels deep on MySQL, or more than 100 on MongoDB and in memory, is refused. This can only happen in a very deep [tree](/relations/navigation#a-tree-in-one-table).
+A delete that goes more than 15 levels deep on MySQL, or more than 100 on SQL Server, MongoDB and in memory, is refused. This can only happen in a very deep [tree](/relations/navigation#a-tree-in-one-table).
 
 ## Refuse the delete: `restrict`
 
@@ -106,10 +108,12 @@ You need it only when a foreign key refers to a value that can change, such as a
 countryCode: Country.code
 ```
 
-With `'cascade'`, a new code in `countries` is written to all rows that refer to it. Without a rule, SQLite, PostgreSQL and MySQL refuse to change a code that is in use (`FK_VIOLATION`).
+With `'cascade'`, a new code in `countries` is written to all rows that refer to it. Without a rule, SQLite, PostgreSQL, MySQL and SQL Server refuse to change a code that is in use (`FK_VIOLATION`).
 
-::: warning Not on MongoDB and in memory
-There `@db.rel.onUpdate` does nothing, and the old code stays in the other rows. Change them yourself, in the same [transaction](/api/transactions).
+::: warning Not on SQL Server, MongoDB and in memory
+On SQL Server, a code that is in use cannot change with any rule: `FK_VIOLATION`, and the other rows keep the old code. Insert the row with the new code, point the other rows to it, and delete the old row, in one [transaction](/api/transactions).
+
+On MongoDB and in memory, `@db.rel.onUpdate` does nothing, and the old code stays in the other rows. Change them yourself, in the same transaction.
 :::
 
 ## Keys of several fields {#composite-foreign-keys}

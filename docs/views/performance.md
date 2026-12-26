@@ -16,7 +16,7 @@ await lines.findMany({ controls: { $select: ["quantity", "product"], $limit: 20 
 // joins only the products
 ```
 
-The result is always the same as with all joins. You get this without a setting on SQLite, MySQL and MongoDB. PostgreSQL does it by itself.
+The result is always the same as with all joins. You get this without a setting on SQLite, MySQL and MongoDB. PostgreSQL does it by itself. On SQL Server, Atscript DB reads every view as it is stored.
 
 ## Which joins can be skipped
 

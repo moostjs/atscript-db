@@ -65,6 +65,7 @@ The databases differ here. For the search `cups of tea`:
 | SQLite     | all words must be there | exactly the word: `cup` does not find `cups` |
 | PostgreSQL | all                     | English: `cup` finds `cups`                  |
 | MySQL      | any of them is enough   | exactly the word                             |
+| SQL Server | any                     | exactly the word                             |
 | MongoDB    | any                     | English: `cup` finds `cups`                  |
 
 Both can be changed in the model: [Languages and Matching](./languages). Phrases, `*` and alternatives are in [What a Search Term Can Contain](./terms).
@@ -120,6 +121,7 @@ await articles.search("shipping", {}, "body");
 - Without a name in the annotation, **every field gets an index of its own**, called like the field.
 - An unknown name is refused: `Search index "x" not found`.
 - MongoDB allows only one text index per collection. A model with two is refused.
+- SQL Server keeps them all in [one full-text index](/adapters/mssql-search#one-index) of the table, so a field has one language there.
 
 `articles.getSearchIndexes()` lists the indexes, those for [vectors](./vector-search) included. `articles.isSearchable()` is `true` if there is a text index.
 
@@ -134,11 +136,12 @@ An index can also contain whole numbers such as an article number, and find them
 | SQLite        | FTS5 table                                                                  | yes                          | yes                    |
 | PostgreSQL    | GIN                                                                         | yes                          | yes                    |
 | MySQL         | `FULLTEXT`                                                                  | no                           | no                     |
+| SQL Server    | [full-text index](/adapters/mssql-search#setup), one per table              | no                           | no                     |
 | MongoDB       | text index                                                                  | yes                          | no                     |
 | MongoDB Atlas | Atlas Search, with [annotations of its own](/adapters/mongodb-atlas-search) | no                           | yes                    |
 | memory        | none                                                                        |                              |                        |
 
-Encrypted and [write-only](/http/write-only) fields cannot be part of an index. Sync also creates what keeps the index up to date. Text that you write is found at once; on Atlas Search it takes a moment.
+Encrypted and [write-only](/http/write-only) fields cannot be part of an index. Sync also creates what keeps the index up to date. Text that you write is found at once; on Atlas Search it takes a moment, on SQL Server [a few seconds](/adapters/mssql-search#delay). SQL Server also needs its Full-Text Search feature and a primary key of one field: [What it needs](/adapters/mssql-search#setup).
 
 Atlas Search can do more: complete words [while the user types](/adapters/mongodb-atlas-search#autocomplete), and accept [typing errors](/adapters/mongodb-atlas-search#fuzzy-search) with `$fuzzy`. `$fuzzy=1` or `2` allows that many wrong letters, `$fuzzy=0` none. All other databases ignore `$fuzzy`.
 

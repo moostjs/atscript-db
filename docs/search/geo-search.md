@@ -121,15 +121,16 @@ Every other control is a `400`. If the user may not see the field of the index, 
 
 ## On each database
 
-| Database   | Index                                        | Needs                                                                                              |
-| ---------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| PostgreSQL | GiST                                         | the extension PostGIS. Sync installs it if it may. Without it, points are stored, but not searched |
-| MySQL      | `SPATIAL`, only if the field is **required** | nothing                                                                                            |
-| MongoDB    | `2dsphere`                                   | nothing, it need not be Atlas                                                                      |
-| SQLite     | none: every search reads all rows            | nothing                                                                                            |
-| memory     |                                              | not possible                                                                                       |
+| Database   | Index                                                                                                             | Needs                                                                                              |
+| ---------- | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| PostgreSQL | GiST                                                                                                              | the extension PostGIS. Sync installs it if it may. Without it, points are stored, but not searched |
+| MySQL      | `SPATIAL`, only if the field is **required**                                                                      | nothing                                                                                            |
+| SQL Server | spatial index, also on an optional field, if the [primary key is short enough](/adapters/mssql-search#geo-search) | nothing                                                                                            |
+| MongoDB    | `2dsphere`                                                                                                        | nothing, it need not be Atlas                                                                      |
+| SQLite     | none: every search reads all rows                                                                                 | nothing                                                                                            |
+| memory     |                                                                                                                   | not possible                                                                                       |
 
-Each database measures a little differently: Berlin to Paris is about 876 km on SQLite and 878 km on PostgreSQL. Do not test for exact values, allow 0.5 %.
+Each database measures a little differently: Berlin to Paris is about 876 km on SQLite and 878 km on PostgreSQL. SQL Server measures as PostgreSQL does, on the WGS 84 ellipsoid. Do not test for exact values, allow 0.5 %.
 
 ## Rules and errors
 
@@ -150,3 +151,4 @@ Each database measures a little differently: Berlin to Paris is about 876 km on 
 
 - [Filter Rows](/api/filters)
 - [PostgreSQL](/adapters/postgresql-search#geo-search): install PostGIS
+- [SQL Server](/adapters/mssql-search#geo-search): the spatial index, and `$maxDistance` on large tables

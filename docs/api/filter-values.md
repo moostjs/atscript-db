@@ -63,6 +63,8 @@ The same names and rules hold for `updateMany()` and `deleteMany()`, for the con
 
 A database limits the values in one statement: 32,766 on SQLite, 65,535 on PostgreSQL and MySQL. A longer `$in` list fails with an error of the database. Split it into several calls.
 
+SQL Server takes at most 2,100, but a long `$in` list is fine there: it is sent as one value. A filter that lists more than about 1,000 keys of several fields, as Atscript DB builds it to load related rows, is refused: see [Limits](/adapters/mssql#limitations).
+
 ## Next steps
 
 - [Filter Rows](/api/filters)

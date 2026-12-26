@@ -146,10 +146,10 @@ page.count; // 2: $limit and $skip do not change it
 `findMany()` and `count()` without an argument read and count the whole table. More about ids, also of several fields: [Name a Row](/api/row-ids).
 
 ::: warning An empty field is `null` or missing
-An optional field without a value reads as `null` on SQLite, PostgreSQL and MySQL, and is missing from the row on MongoDB and in memory. The TypeScript type only says `note?: string`. So test with `order.note == null`, which is right for both.
+An optional field without a value reads as `null` on SQLite, PostgreSQL, MySQL and SQL Server, and is missing from the row on MongoDB and in memory. The TypeScript type only says `note?: string`. So test with `order.note == null`, which is right for both.
 :::
 
-On PostgreSQL, MySQL and MongoDB, `findManyWithCount()` reads the page and the number one after the other. When somebody writes in between, the two can differ by that row.
+On PostgreSQL, MySQL, SQL Server and MongoDB, `findManyWithCount()` reads the page and the number one after the other. When somebody writes in between, the two can differ by that row.
 
 ## Which control works where
 

@@ -62,6 +62,7 @@ When one request may move several items to the same order, count them together, 
 | SQLite     | the lock is not needed, because only one transaction writes at a time. It does no harm                                                                                                                          |
 | PostgreSQL | exact with the default isolation level. With a higher level, repeat the request when it fails with `SERIALIZATION_FAILURE`                                                                                      |
 | MySQL      | exact with the default isolation level, when the lock comes first                                                                                                                                               |
+| SQL Server | exact with the default isolation level. Turn on [`READ_COMMITTED_SNAPSHOT`](/adapters/mssql-transactions#read-committed-snapshot), else plain reads of the order wait until the transaction ends                |
 | MongoDB    | has no locks: `{ lock }` is a `LOCK_NOT_SUPPORTED`. Write to the order instead, for example add 1 to a counter in it. Two transactions that write the same document cannot both succeed. It needs a replica set |
 
 - With [`$onConflict=ignore`](./crud#post-insert-ignore), rows that will be skipped are counted too. The limit may refuse such a list although it would fit.

@@ -174,7 +174,7 @@ The operators work there as well: `details: { labels: $insert(["x"]) }`. For the
 A mistake in an item has its place in the path: `variants.$update[0].stock`, but `variants.0.stock` for `$insert` and `$upsert`.
 
 ::: tip Large lists on SQL databases
-SQLite, PostgreSQL and MySQL store a list as one value. Each change reads the whole list and writes it back, in a transaction that locks the row. Nothing gets lost, but for long lists with many changes a [related table](/relations/) is faster.
+SQLite, PostgreSQL, MySQL and SQL Server store a list as one value. Each change reads the whole list and writes it back, in a transaction that locks the row. Nothing gets lost, but for long lists with many changes a [related table](/relations/) is faster.
 :::
 
 ## Next steps

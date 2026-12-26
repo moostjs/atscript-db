@@ -34,7 +34,7 @@ const result = await customers.insertMany(
 ## What counts as a conflict {#insert-ignore}
 
 - A row whose **primary key or any unique value** is taken: by a stored row, or by an earlier row of the same list. The first one wins.
-- An empty unique field never collides: any number of customers may have no phone number.
+- An empty unique field never collides: any number of customers may have no phone number. On SQL Server, a unique derived field and a unique field that a foreign key refers to allow [only one](/adapters/mssql-schema#unique-optional).
 - **All other mistakes still throw**, and then nothing is written: a wrong value, a foreign key to a missing row, an error of your [guard](/api/write-guards). The rules of the model are checked for the skipped rows too.
 - **Related rows:** a skipped row writes none of its `items`. A row cannot create its `customer` in this mode, as the new customer would be left over: name an existing one with `customerId`.
 - The ids of new rows may have gaps.
@@ -64,7 +64,7 @@ await db.getAdapter(Customer).withTransaction(async () => {
 
 `bulkUpdate` finds each row by its unique `email`. The patch can also be another one than the inserted row, for example `{ email, visits: { $inc: 1 } }`.
 
-- **`lockConflicts`** locks the stored rows until the transaction ends, so that nobody changes them between the two steps. PostgreSQL and MySQL need it. The other databases accept it and do nothing. It has an effect only inside a transaction, and only together with `onConflict: "ignore"`.
+- **`lockConflicts`** locks the stored rows until the transaction ends, so that nobody changes them between the two steps. PostgreSQL, MySQL and SQL Server need it. The other databases accept it and do nothing. It has an effect only inside a transaction, and only together with `onConflict: "ignore"`.
 - **Leave out a new primary key.** If a row in your list has its own new `id` and collides by `email`, update it without the `id`. Otherwise the update looks for the new `id` and finds nothing.
 - **Try again on a deadlock.** Two imports at the same time can still block each other. Then one of them fails with an error that you can [retry](/api/transactions#retrying).
 
