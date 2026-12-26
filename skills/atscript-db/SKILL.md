@@ -71,6 +71,8 @@ await todos.deleteOne(1);
 
 Configuration (`atscript.config`, plugins, build): [getting-started.md](references/getting-started.md).
 
+**The model first:** everything true about one field stands in its `.as` model; a rule over several fields is code in `checkWrite`, on purpose; a meaning of your own app gets its own type or annotation. The page for it: https://atscript.dev/packages/typescript/idea
+
 ## Rules that prevent damage
 
 | #   | Rule                                                                                                                                                                                                                                                                                                                                                              |
