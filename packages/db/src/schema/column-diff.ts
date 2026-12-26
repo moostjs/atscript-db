@@ -445,6 +445,6 @@ export function renameConflictMessage(
 ): string {
   return (
     `Column rename conflict on ${tableName}: cannot rename "${oldName}" → "${field.physicalName}" because "${conflictsWith}" already exists. ` +
-    `If the rename is already done, remove the leftover @db.column.renamed from "${field.path}".`
+    `Copy the values you still need from "${oldName}" to "${field.physicalName}" yourself, then remove @db.column.renamed from "${field.path}".`
   );
 }

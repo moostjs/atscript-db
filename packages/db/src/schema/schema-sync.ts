@@ -90,6 +90,7 @@ export { readStoredSnapshot } from "./sync-store";
 // ── Public types ──────────────────────────────────────────────────────────
 
 export interface TSyncPlan {
+  /** `"up-to-date"` — the models have not changed since the last sync, and no entry has an error. */
   status: "up-to-date" | "changes-needed";
   schemaHash: string;
   entries: SyncEntry[];
@@ -2552,8 +2553,9 @@ export class SchemaSync {
     const withPending = (plan: TSyncPlan): TSyncPlan =>
       pending ? { ...plan, pendingDataSteps: pending } : plan;
 
-    // Quick check — skip if hash matches
-    if (!force) {
+    // Up to date: the hash matches and no entry has an error. The hash alone
+    // does not know of a leftover `@db.column.renamed` or a missing external view.
+    if (!force && !entries.some((e) => e.hasErrors)) {
       const storedHash = await this.store.readHash();
       if (
         isSynced(storedHash, hash, safe) &&

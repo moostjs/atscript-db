@@ -66,7 +66,7 @@ Only type changes and options that need a new table (size of a capped collection
 
 ### Renames
 
-`@db.column.renamed 'old'` (only the field name, also inside an object), `@db.table.renamed 'old'`, `@db.view.renamed`. Keep the annotation until EVERY database was synced. Refused: old and new table both exist, a new table under the old name in the same sync. Column with both names → error entry. Not in the same sync: another field under the old name. No database change needed? Rename in code only: `mail: string` with `@db.column 'email'`.
+`@db.column.renamed 'old'` (only the field name, also inside an object), `@db.table.renamed 'old'`, `@db.view.renamed`. Keep the annotation until EVERY database was synced. Refused: old and new table both exist, a new table under the old name in the same sync. Column with both names (after a safe sync without the annotation) → error entry: copy the values yourself, remove the annotation, sync without `safe`. Not in the same sync: another field under the old name. No database change needed? Rename in code only: `mail: string` with `@db.column 'email'`.
 
 ### Removing a required field while the app runs
 
@@ -118,7 +118,7 @@ Treat `failed` and `refused` as a failed start. Thrown with every `onError`: no 
 - `force` is for changes made by hand; with several instances each runs.
 - A list by hand: `Object.values(shop).filter(isDbEntityType)` (`@atscript/db`) has the tables of ONE `.as` file; the tables of the others are dropped. Prefer the manifest.
 
-`planSchema(space, models, { safe, force, dataSteps })` → `{ status: "up-to-date" | "changes-needed", entries, pendingDataSteps }`. `entries` / `result.entries` = `SyncEntry[]`: `name`, `status` (`create`, `alter`, `drop`, `in-sync`, `error`), `destructive`, `hasChanges`, `hasErrors`, `errors`, `refused`, `pending`, `skipped` (`drop-columns`, `nullable-defaults`, `recreate`, `retype`, `pk-rebuild`, `foreign-keys`, `derived`, `table-options`), `recreated`, `cascadeFrom`, `columnsToAdd` / `ToRename` / `ToDrop`, `typeChanges`, `nullableChanges`, `defaultChanges`, `collationChanges`, `pkChange`, `fkAdded` / `fkRemoved` / `fkChanged`, `indexChanges`, `optionChanges`, `jsonCopies`; `print("plan" | "result")`.
+`planSchema(space, models, { safe, force, dataSteps })` → `{ status: "up-to-date" | "changes-needed", entries, pendingDataSteps }`; never `up-to-date` while an entry has an error. `entries` / `result.entries` = `SyncEntry[]`: `name`, `status` (`create`, `alter`, `drop`, `in-sync`, `error`), `destructive`, `hasChanges`, `hasErrors`, `errors`, `refused`, `pending`, `skipped` (`drop-columns`, `nullable-defaults`, `recreate`, `retype`, `pk-rebuild`, `foreign-keys`, `derived`, `table-options`), `recreated`, `cascadeFrom`, `columnsToAdd` / `ToRename` / `ToDrop`, `typeChanges`, `nullableChanges`, `defaultChanges`, `collationChanges`, `pkChange`, `fkAdded` / `fkRemoved` / `fkChanged`, `indexChanges`, `optionChanges`, `jsonCopies`; `print("plan" | "result")`.
 
 ## Refused and failed
 
