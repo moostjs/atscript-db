@@ -23,6 +23,9 @@ export interface VeItem {
 
     qty?: number.int.int32
 
+    @db.mysql.type "INT"
+    visits?: number
+
     port?: number.int.uint16.port
 
     ratio?: decimal

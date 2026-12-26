@@ -138,7 +138,8 @@ function storedBound({ is, limit, int }: TLimit, { op, by }: TChange): [TCompare
   const compare = op === "mul" && by < 0 ? MIRRORED[is] : is;
   const bound = op === "inc" ? limit - by : limit / by;
   // Whole numbers: the next one inside, as an integer column compares only those
-  if (int) return [compare, compare === "$lte" || compare === "$gt" ? floor(bound) : ceil(bound)];
+  const whole = int || (op === "inc" && Number.isInteger(limit) && Number.isInteger(by));
+  if (whole) return [compare, compare === "$lte" || compare === "$gt" ? floor(bound) : ceil(bound)];
   // Fractions: a stored 0.1 may take 0.9 more up to 1, but 1 - 0.9 is
   // 0.09999999999999998. A result equal to the limit keeps an inclusive one,
   // so its bound gives way by that rounding error.

@@ -69,9 +69,13 @@ describe.skipIf(!reachable)("[mysql live] values the server judges", () => {
   });
 
   it("a number outside its column's range", async () => {
-    await expect(items().updateMany({ id: 1 }, { qty: { $inc: 9e15 } })).rejects.toMatchObject(
+    await expect(items().updateMany({ id: 1 }, { visits: { $inc: 9e15 } })).rejects.toMatchObject(
       invalid(/^Numeric value out of range$/),
     );
+    // a type with a range of its own is checked before the server judges
+    await expect(items().updateMany({ id: 1 }, { qty: { $inc: 9e15 } })).rejects.toMatchObject({
+      errors: [{ path: "qty", code: "MAX" }],
+    });
   });
 
   it("a time its column cannot hold", async () => {

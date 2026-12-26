@@ -64,6 +64,11 @@ describe("opLimitsOf — a limit of the result as a limit of the stored value", 
     }
   });
 
+  it("a field for fractions with whole numbers around it: a whole bound", () => {
+    expect(rangeOf({ "expect.max": 40 }, { $inc: 15 })!.range).toEqual({ $lte: 25 });
+    expect(rangeOf({ "expect.max": 1 }, { $inc: 0.9 })!.range.$lte).toBeCloseTo(0.1, 12);
+  });
+
   it("fractions: a result on the limit is never refused, one past it never stored", () => {
     for (let m = 1; m <= 120; m += 7) {
       const max = m / 100;
