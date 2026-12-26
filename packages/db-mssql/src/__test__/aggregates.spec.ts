@@ -4,7 +4,8 @@ import type { TDbFieldMeta } from "@atscript/db";
 import type { TDbAggregateFn } from "@atscript/db/agg";
 
 import { mssqlAggregateArg, mssqlAggregateResult, mssqlCountDistinctColumns } from "../aggregates";
-import { bindTable, prepareFixtures } from "./test-utils";
+import { MSSQL_MAX_PARAMS } from "../driver/params";
+import { bindTable, caught, prepareFixtures, serverError } from "./test-utils";
 
 // Grouped queries on SQL Server (aggregates.ts and the adapter's aggregate()):
 // rule 7's argument casts, exact results, field lists, exact group keys and
@@ -368,6 +369,35 @@ describe("aggregate()", () => {
       'SELECT "region", COUNT(*) AS "n" FROM "ag_orders" WHERE 1=1 GROUP BY "region" ORDER BY (SELECT NULL) OFFSET ? ROWS',
     );
     expect(last().params).toEqual([2]);
+  });
+
+  // WHY: aggregate() maps errors through the dialect alone: 8003 left as the driver's error (a 500)
+  it("a filter of more than 2,098 values: INVALID_QUERY, grouped and $count, as reads and writes answer", async () => {
+    const tooMany = serverError(
+      8003,
+      "The incoming request has too many parameters. The server supports a maximum of 2100 parameters.",
+    );
+    const { table } = bindTable(fx.AgOrder, {
+      // the server's answer: 8003 past 2,098 values
+      answer: (_sql, params = []) => {
+        if (params.length > MSSQL_MAX_PARAMS) throw tooMany;
+        return undefined;
+      },
+    });
+    // (operator branches: equalities on one field would fold into one $in)
+    const filter = { $or: Array.from({ length: 3000 }, (_, i) => ({ qty: { $gt: i } })) };
+    const controls = {
+      $groupBy: ["region"],
+      $select: ["region", { $fn: "count", $field: "*", $as: "n" }],
+    };
+    for (const query of [
+      { filter, controls },
+      { filter, controls: { ...controls, $count: true } },
+    ]) {
+      const error = await caught(table.aggregate(query as never));
+      expect(error.code).toBe("INVALID_QUERY");
+      expect(error.message).toContain("2,100 parameters");
+    }
   });
 
   it("reads a table in its own schema", async () => {

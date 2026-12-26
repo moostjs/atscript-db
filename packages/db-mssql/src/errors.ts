@@ -88,9 +88,9 @@ export function mssqlRuleViolation(error: unknown): DbError | undefined {
  *   columns from `ctx.fkByName`; a parent still referenced:
  *   `FK_VIOLATION` with the referencing table;
  * - 515 (NULL into NOT NULL) → `INVALID_QUERY` at the column;
- * - 8003 / 10738 (over 2,100 params / 1,000 rows), 1946 (a key over 900 /
- *   1,700 bytes) → `INVALID_QUERY`;
- * - a value the server refuses → {@link mapMssqlQueryError} (the dialect's `mapQueryError`);
+ * - 1946 (a key over 900 / 1,700 bytes) → `INVALID_QUERY`;
+ * - a value the server refuses, 8003 / 10738 (over 2,100 params / 1,000
+ *   rows) → {@link mapMssqlQueryError} (the dialect's `mapQueryError`);
  * - contention → {@link mssqlContention}.
  */
 export function mapWriteError(error: unknown, ctx: TMssqlWriteErrorContext): never {
@@ -129,14 +129,6 @@ export function mapWriteError(error: unknown, ctx: TMssqlWriteErrorContext): nev
     }
     case 515: {
       throw invalidQuery(quoted(message, "into column ") ?? "", message, message);
-    }
-    case 8003:
-    case 10738: {
-      throw invalidQuery(
-        "",
-        "Too many values in one statement: SQL Server takes at most 2,100 parameters",
-        message,
-      );
     }
     case 1946: {
       throw invalidQuery("", "Value too long for a key", message);
