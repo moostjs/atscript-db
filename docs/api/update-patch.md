@@ -76,18 +76,17 @@ The database calculates. So two calls at the same time never lose a change, whic
 - They work in `updateOne`, `bulkUpdate` and `updateMany`, at the top of the row and in an object with the [merge strategy](#merge-strategy).
 - On a [foreign key](/relations/foreign-keys), MongoDB and the memory adapter refuse them with the code `NOT_SUPPORTED`: there Atscript DB checks the key before the write, when the result is not known yet.
 
-::: warning The result is not checked
-`$dec` can go below 0, even if the model says `@expect.min 0`: the rules are checked on the values that you send, and the new number exists only in the database. Put the condition into the filter:
+### Limits {#field-op-limits}
+
+The result must keep the rules of the model, such as `@expect.min 0`, or the call is refused with the same `ValidatorError` as the plain value:
 
 ```ts
-const { matchedCount } = await products.updateMany(
-  { id: 1, stock: { $gte: 2 } },
-  { stock: $dec(2) },
-);
-if (matchedCount === 0) throw new Error("Not enough in stock");
+// stored: { stock: 1 }
+await products.updateOne({ id: 1, stock: $dec(2) });
+// ValidatorError: stock: Expected minimum 0, got -1
 ```
 
-:::
+The check is part of the write, so two calls at the same time cannot pass a limit together. More about it is in [Patch Rules](/api/patch-rules#limits).
 
 ## Nested objects {#embedded-object-patches}
 

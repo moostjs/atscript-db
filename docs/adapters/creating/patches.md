@@ -30,6 +30,8 @@ In step 2, the list is a real array, also if your adapter gets lists as JSON tex
 
 `updateMany` with a list operator reads the keys of all matching rows, then the lists, and calls your `updateMany` once per row, with the primary key as the filter.
 
+**`$inc`, `$dec` and `$mul` on a field with [limits](/api/patch-rules#limits)**, such as `@expect.max 40`, go to your `updateMany` for one row too. The filter then holds the key, the expected version, and the range that the stored value must be in. Your statement must apply this filter to each row in the moment it writes the row. If it matches nothing, the table reads the row with `findOne`, to tell a missing row from a refused one. With native patches, `nativePatch` gets such a filter.
+
 ## Native patches {#native-patch}
 
 If your database changes lists and objects inside a document, one statement is enough. Return `true` from `supportsNativePatch()` and write `nativePatch`:

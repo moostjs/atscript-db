@@ -13,7 +13,7 @@ Every write validates its rows with the `@expect.*` rules and the shape of the m
 - Unknown field → `nick: Unexpected property`. An error lists at most ten problems. Paths: `address.city`, `items.0.qty`, `[1].email` (second row).
 - Relations: a list must be an array in insert / replace (`TYPE_ARRAY`), operators in a patch (`NAV_PATCH_PLAIN_VALUE`). Foreign keys to missing rows are found by the write (`FK_VIOLATION`), not by the validator.
 - Vectors must have the declared length (`VECTOR_LENGTH`); operators on whole-number fields take whole numbers (`FIELD_OP_NOT_INTEGER`).
-- The result of `$inc` is not checked. A new rule does not check stored rows: they fail at the next write that carries the value ([schema-sync.md § One-time data steps](schema-sync.md#one-time-data-steps)).
+- The result of `$inc` / `$dec` / `$mul` is checked by the write, on the stored row ([patch.md](patch.md#field-ops)); `validateRows` cannot check it. A new rule does not check stored rows: they fail at the next write that carries the value ([schema-sync.md § One-time data steps](schema-sync.md#one-time-data-steps)).
 
 ## Version column
 

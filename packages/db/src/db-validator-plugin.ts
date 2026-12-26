@@ -510,7 +510,9 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
         if (def.metadata.has("expect.int") && !Number.isInteger(operand)) {
           return fail(ctx, "FIELD_OP_NOT_INTEGER", { operand });
         }
-        return true;
+        // `$mul: 0` stores 0 in every row; any other result is checked by the
+        // table, on the stored value (`opLimitsOf`).
+        return fieldOp.op === "mul" && operand === 0 ? ctx.validateAnnotatedType(def, 0) : true;
       }
 
       // Top-level array patch handling

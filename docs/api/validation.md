@@ -44,6 +44,8 @@ It does not find everything. Whether a unique value is taken only shows when you
 | `updateOne`, `bulkUpdate`, `updateMany` | nothing. The fields that are there must be right, and [nested objects complete](/api/patch-rules#objects) |
 | `replaceOne`, `bulkReplace`             | all required fields, except those with a default                                                          |
 
+The result of `$inc`, `$dec` and `$mul` is checked by the write itself, because it depends on the stored row: see [Limits of a number](/api/patch-rules#limits). `validateRows` cannot check it.
+
 A field that the model does not know is always refused: `nick: Unexpected property`. With several rows, the path begins with the position: `[1].email`. An error lists at most ten problems, `validateRows` lists them for each row.
 
 ## Answer a dry run over HTTP

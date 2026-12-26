@@ -1,5 +1,5 @@
 ---
-description: Reference for patches - where counters, list operators and the merge strategy work, what updateMany does with them, two patches at the same time, and the types.
+description: Reference for patches - where counters, list operators and the merge strategy work, the limits of a counter, what updateMany does with them, two patches at the same time, and the types.
 ---
 
 # Patch Rules
@@ -19,6 +19,24 @@ The rules behind [Change Parts of a Row](/api/update-patch) and [Change Items of
 | in the one related row, such as `customer`                    | by the rules of its own table | the same             | the same       |
 
 A refused operator is a `ValidatorError` at the path of the field. The codes are `FIELD_OP_CONTEXT` for `$inc` and the like, `ARRAY_OP_ON_JSON` for a list in or on a JSON or encrypted field, and `TYPE_ARRAY` for a list elsewhere. In a union the code is `UNION`, and the reason stands in `details`.
+
+## Limits of a number {#limits}
+
+`$inc`, `$dec` and `$mul` respect `@expect.min`, `@expect.max`, `@expect.exclusiveMin` and `@expect.exclusiveMax`, and the ranges of types such as `number.int.positive` or `number.int.uint8`. The new number exists only in the database, so the write reaches only the rows whose result is allowed.
+
+| Case                                          | What happens                                                                                   |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| the result is outside of a limit              | `ValidatorError` with the path, code and text of the plain value. The row stays as it was      |
+| there is no such row                          | `matchedCount` is 0                                                                            |
+| the version in `$cas` is old                  | `matchedCount` is 0, whatever the result would be                                              |
+| the field is empty                            | it counts as 0, and the result is checked too                                                  |
+| `updateMany`, and one row would leave a limit | the call is refused, and no row is changed                                                     |
+| `bulkUpdate`, and one row would leave a limit | the call is refused with the position of the row, as in `[1].stock`. The transaction is undone |
+
+- **The whole result counts**, not the direction. If a stored `-5` is below `@expect.min 0` already, `$inc(1)` is refused, and `$inc(5)` works.
+- **Without transactions**, in memory and on a MongoDB that is no replica set, a refused `bulkUpdate` keeps the rows that it changed before.
+- **A row that changes during an `updateMany`** and would leave a limit now makes the call fail with `CONFLICT`. Try it again.
+- **Speed:** `updateOne` stays one statement. `updateMany` reads twice before it writes, and MongoDB sends such rows of a `bulkUpdate` one by one. Fields without a limit cost nothing.
 
 ## Where a merge applies {#where-merge-applies}
 

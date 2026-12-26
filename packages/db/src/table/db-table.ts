@@ -39,6 +39,7 @@ import {
   decomposePatch,
   writesInsideObjects,
 } from "../patch/patch-decomposer";
+import { opLimitsOf, type TOpLimits } from "../patch/op-limits";
 import { isVersionExemptPatch } from "../patch/version-exempt";
 import type { OwnerKeyOf, OwnerOf } from "../owner-types";
 import { AtscriptDbReadable } from "./db-readable";
@@ -1981,6 +1982,16 @@ export class AtscriptDbTable<
               versionColumn !== undefined &&
               isVersionExemptPatch(data, this as AtscriptDbTable),
           );
+          // Before the server's own counters are added: those have no limits.
+          const limits = this._opLimits(data);
+          // The row as the statement names it, a `$cas` included.
+          const rowFilter: FilterExpr =
+            limits && expectedVersion !== undefined
+              ? this._fieldMapper.translateFilter(
+                  { ...filter, [versionColumn!]: expectedVersion } as FilterExpr,
+                  this._meta,
+                )
+              : translatedFilter;
           // A versioned touch (empty + `$cas`) writes the row too.
           this._stampTopLevel(data, now, expectedVersion !== undefined);
 
@@ -1988,7 +1999,9 @@ export class AtscriptDbTable<
           if (this.adapter.supportsNativePatch()) {
             // Native patch path: separate top-level ops; patcher handles nested ops internally
             const native = this._physicalPatch(data);
-            if (batch) {
+            // (a row with limits is told apart from a missing one: written alone, in order)
+            if (limits) await flushBatch();
+            else if (batch) {
               batch.push({
                 filter: translatedFilter,
                 patch: native.update,
@@ -1999,7 +2012,9 @@ export class AtscriptDbTable<
               continue;
             }
             result = await this.adapter.nativePatch(
-              translatedFilter,
+              limits
+                ? ({ $and: [translatedFilter, limits.within] } as FilterExpr)
+                : translatedFilter,
               native.update,
               native.ops,
               expectedVersion,
@@ -2009,6 +2024,24 @@ export class AtscriptDbTable<
             // Decompose flattens nested objects into dot-paths, preserving field ops verbatim.
             // A single separateFieldOps pass after flattening catches both top-level and nested ops.
             const { update: translatedUpdate, ops: translatedOps } = this._translatePatch(data);
+            // With limits through `updateMany`: its filter is the WHERE of the
+            // UPDATE itself. An `updateOne` may pick its row in a subquery
+            // first, and a concurrent write could then pass the limit.
+            const write = (update: Record<string, unknown>) =>
+              limits
+                ? this.adapter.updateMany(
+                    { $and: [rowFilter, limits.within] } as FilterExpr,
+                    update,
+                    translatedOps,
+                    ...updateOpts,
+                  )
+                : this.adapter.updateOne(
+                    translatedFilter,
+                    update,
+                    translatedOps,
+                    expectedVersion,
+                    ...updateOpts,
+                  );
 
             // Resolve array ops via read-modify-write if any __$ keys present
             const arrayOpsFields = getArrayOpsFields(translatedUpdate);
@@ -2026,23 +2059,14 @@ export class AtscriptDbTable<
                   current,
                   this as AtscriptDbTable,
                 );
-                return this.adapter.updateOne(
-                  translatedFilter,
-                  resolved,
-                  translatedOps,
-                  expectedVersion,
-                  ...updateOpts,
-                );
+                return write(resolved);
               });
             } else {
-              result = await this.adapter.updateOne(
-                translatedFilter,
-                translatedUpdate,
-                translatedOps,
-                expectedVersion,
-                ...updateOpts,
-              );
+              result = await write(translatedUpdate);
             }
+          }
+          if (limits && result.matchedCount === 0) {
+            await this._refuseBeyond(rowFilter, limits, i, cloned.length);
           }
           modifiedCount += result.modifiedCount;
           matched[i] = result.matchedCount > 0;
@@ -2366,6 +2390,7 @@ export class AtscriptDbTable<
     // before decomposition (keys only — encryption does not change them).
     const keepVersion =
       versionColumn !== undefined && isVersionExemptPatch(dataCopy, this as AtscriptDbTable);
+    const limits = this._opLimits(dataCopy);
     // An empty patch stays a no-op (below) — no update time without a write.
     if (!this._writesNothing(dataCopy)) this._stampTopLevel(dataCopy, now);
     const { update, ops } = this._translatePatch(dataCopy);
@@ -2386,6 +2411,7 @@ export class AtscriptDbTable<
           ops,
           arrayOps,
           keepVersion,
+          limits,
         }),
       );
     }
@@ -2399,6 +2425,19 @@ export class AtscriptDbTable<
         matchedCount: bound ? Math.min(matchedCount, bound.writeLimit.limit) : matchedCount,
         modifiedCount: 0,
       };
+    }
+    if (limits) {
+      const write = (f: FilterExpr) =>
+        this._updateWithin(f, limits, (within) =>
+          this.adapter.updateMany(within, update, ops, ...updateOptsArg(keepVersion)),
+        );
+      return this._normalizeWrite(() =>
+        this.adapter.withTransaction(() =>
+          bound
+            ? this._runBounded(this._lockedPick(bound), UPDATE_RESULT, write, false)
+            : write(translatedFilter),
+        ),
+      );
     }
     return this._normalizeWrite(() => {
       if (!bound) {
@@ -2435,17 +2474,25 @@ export class AtscriptDbTable<
     filter: FilterExpr,
     bound: TWriteBound | undefined,
     data: Record<string, unknown>,
-    patch: TPhysicalPatch & { arrayOps: Set<string>; keepVersion: boolean },
+    patch: TPhysicalPatch & {
+      arrayOps: Set<string>;
+      keepVersion: boolean;
+      limits: TOpLimits | undefined;
+    },
   ): Promise<TDbUpdateResult> {
     const adapter = this.adapter;
     const opts = updateOptsArg(patch.keepVersion);
     const native = adapter.supportsNativePatch() ? this._nativePatchArgs(data) : undefined;
     const many = adapter.nativePatchMany?.bind(adapter);
     if (native && many) {
-      const write = (f: FilterExpr) => many(f, native.update, native.ops, ...opts);
-      return bound
-        ? this._runBounded(bound, UPDATE_RESULT, write, false)
-        : write(this._fieldMapper.translateFilter(filter, this._meta));
+      const apply = (f: FilterExpr) => many(f, native.update, native.ops, ...opts);
+      const write = (f: FilterExpr) =>
+        patch.limits ? this._updateWithin(f, patch.limits, apply) : apply(f);
+      const run = () =>
+        bound
+          ? this._runBounded(bound, UPDATE_RESULT, write, false)
+          : write(this._fieldMapper.translateFilter(filter, this._meta));
+      return patch.limits ? adapter.withTransaction(run) : run();
     }
 
     const pk = this._meta.primaryKeys;
@@ -2481,7 +2528,7 @@ export class AtscriptDbTable<
               ...opts,
             );
     // The rows of one batch of picked keys, each written by its primary key
-    const writeBatch = async (keys: FilterExpr): Promise<TDbUpdateResult> => {
+    const writeRows = async (keys: FilterExpr): Promise<TDbUpdateResult> => {
       let out = UPDATE_RESULT.none();
       // A locking read too: under REPEATABLE READ (MySQL) a plain read
       // returns the caller's snapshot — arrays older than the picked rows'
@@ -2494,10 +2541,11 @@ export class AtscriptDbTable<
       }
       return out;
     };
+    const writeBatch = (keys: FilterExpr) =>
+      patch.limits ? this._updateWithin(keys, patch.limits, writeRows) : writeRows(keys);
     return adapter.withTransaction(async () => {
       if (bound) {
-        const picked = { ...bound, query: this._arrayOpsRead(bound.query) };
-        return this._runBounded(picked, UPDATE_RESULT, writeBatch, false);
+        return this._runBounded(this._lockedPick(bound), UPDATE_RESULT, writeBatch, false);
       }
       const pick = this._fieldMapper.translateQuery(
         {
@@ -2526,6 +2574,71 @@ export class AtscriptDbTable<
    */
   private _arrayOpsRead(query: DbQuery): DbQuery {
     return this.adapter.supportsReadLocks() ? { ...query, lock: ARRAY_OPS_LOCK } : query;
+  }
+
+  /** `bound` with its picked rows locked ({@link _arrayOpsRead}). */
+  private _lockedPick(bound: TWriteBound): TWriteBound {
+    return { ...bound, query: this._arrayOpsRead(bound.query) };
+  }
+
+  /** The limits of the field operators in the logical patch `data`, their filters in physical names. */
+  private _opLimits(data: Record<string, unknown>): TOpLimits | undefined {
+    const limits = opLimitsOf(data, this.flatMap, this._meta.mergePaths);
+    if (!limits) return undefined;
+    const physical = (filter: FilterExpr) => this._fieldMapper.translateFilter(filter, this._meta);
+    return { ...limits, within: physical(limits.within), beyond: physical(limits.beyond) };
+  }
+
+  /**
+   * Writes the rows of `filter` with field operators on fields that have
+   * limits, inside a transaction. A row that would leave them refuses the
+   * call before anything is written. `write` gets the filter of the rows that
+   * stay inside, so a row changed meanwhile never passes a limit: it is left
+   * out, and the call fails as a concurrent change.
+   */
+  private async _updateWithin(
+    filter: FilterExpr,
+    limits: TOpLimits,
+    write: (filter: FilterExpr) => Promise<TDbUpdateResult>,
+  ): Promise<TDbUpdateResult> {
+    const beyond = { $and: [filter, limits.beyond] } as FilterExpr;
+    const matching = await this.adapter.count({ filter, controls: {} });
+    await this._refuseBeyond(beyond, limits);
+    const result = await write({ $and: [filter, limits.within] } as FilterExpr);
+    if (result.matchedCount < matching && (await this._storedOperands(beyond, limits))) {
+      throw concurrentChange(this.adapter);
+    }
+    return result;
+  }
+
+  /**
+   * Refuses a write whose field operators leave their limits on the stored
+   * row that `filter` finds — with the error of the results sent as plain
+   * values, for item `i` of `of`. Nothing happens when no row is found. A row
+   * that is inside the limits by now changed since the write missed it.
+   */
+  private async _refuseBeyond(filter: FilterExpr, limits: TOpLimits, i = 0, of = 1): Promise<void> {
+    const row = await this._storedOperands(filter, limits);
+    if (!row) return;
+    const items: Array<Record<string, unknown>> = Array.from({ length: of }, () => ({}));
+    items[i] = limits.resultsFor(row);
+    validateBatch(this.getValidator("bulkUpdate"), items, this._validationCtx("patch"));
+    throw concurrentChange(this.adapter);
+  }
+
+  /** The fields of `limits` in the first stored row of `filter`, as it is now (not in an older snapshot). */
+  private async _storedOperands(
+    filter: FilterExpr,
+    limits: TOpLimits,
+  ): Promise<Record<string, unknown> | null> {
+    const { controls } = this._fieldMapper.translateQuery(
+      { filter: {}, controls: { $select: limits.paths } } as Uniquery,
+      this._meta,
+    );
+    const row = await this.adapter.withTransaction(() =>
+      this.adapter.findOne(this._arrayOpsRead({ filter, controls })),
+    );
+    return row && this._fieldMapper.reconstructFromRead(row, this._meta);
   }
 
   /**
