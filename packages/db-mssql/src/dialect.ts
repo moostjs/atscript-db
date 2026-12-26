@@ -149,6 +149,8 @@ export function invalidQuery(path: string, message: string, details: string): Db
  * - 8115 / 220 / 232: arithmetic overflow, a value out of its column's range;
  * - 245 / 8114 / 241: a value that does not convert to the column's type;
  * - 2628 / 8152: text longer than its column (refused, never cut);
+ * - 8003 / 10738: a statement of more than 2,100 parameters / 1,000 rows
+ *   in one VALUES list — a read's, an aggregate's or a write's;
  * - 195 naming `REGEXP_LIKE`: a `$regex` a LIKE cannot express, on a
  *   server without `REGEXP_LIKE`;
  * - 19300–19399: a pattern `REGEXP_LIKE` cannot compile;
@@ -177,6 +179,14 @@ export function mapMssqlQueryError(error: unknown, arithmetic: boolean): Error |
     case 2628:
     case 8152: {
       return invalidQuery("", `Value too long: ${message}`, message);
+    }
+    case 8003:
+    case 10738: {
+      return invalidQuery(
+        "",
+        "Too many values in one statement: SQL Server takes at most 2,100 parameters",
+        message,
+      );
     }
     case 9820: {
       return serverZoneError(message);
