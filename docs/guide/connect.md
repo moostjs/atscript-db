@@ -38,6 +38,16 @@ export const customers = db.getTable(Customer);
 export const orders = db.getTable(Order);
 ```
 
+```ts [SQL Server]
+// src/db.ts
+import { createAdapter } from "@atscript/db-mssql";
+import { Customer, Order } from "./shop.as.js";
+
+export const db = createAdapter("mssql://user:password@localhost:1433/shop");
+export const customers = db.getTable(Customer);
+export const orders = db.getTable(Order);
+```
+
 ```ts [MongoDB]
 // src/db.ts
 import { createAdapter } from "@atscript/db-mongo";
@@ -86,7 +96,7 @@ import { createAdapter } from "@atscript/db-postgres";
 const db = createAdapter("postgresql://user:password@localhost:5432/shop", { max: 5 });
 ```
 
-Which options there are depends on the database: see [SQLite](/adapters/sqlite), [PostgreSQL](/adapters/postgresql), [MySQL](/adapters/mysql) and [MongoDB](/adapters/mongodb).
+Which options there are depends on the database: see [SQLite](/adapters/sqlite), [PostgreSQL](/adapters/postgresql), [MySQL](/adapters/mysql), [SQL Server](/adapters/mssql) and [MongoDB](/adapters/mongodb).
 
 ## Use your own driver {#creating-a-dbspace}
 
@@ -127,6 +137,17 @@ export const db = new DbSpace(() => new MysqlAdapter(driver), {
 });
 ```
 
+```ts [SQL Server]
+import { DbSpace } from "@atscript/db";
+import { MssqlAdapter, MssqlDriver } from "@atscript/db-mssql";
+
+const driver = new MssqlDriver("mssql://user:password@localhost:1433/shop");
+
+export const db = new DbSpace(() => new MssqlAdapter(driver), {
+  onClose: () => driver.close(),
+});
+```
+
 ```ts [MongoDB]
 import { DbSpace } from "@atscript/db";
 import { MongoAdapter } from "@atscript/db-mongo";
@@ -141,7 +162,7 @@ export const db = new DbSpace(() => new MongoAdapter(client.db("shop"), client),
 
 :::
 
-Instead of an address, the drivers for SQLite, PostgreSQL and MySQL also take a database or pool that you opened yourself.
+Instead of an address, the drivers for SQLite, PostgreSQL, MySQL and SQL Server also take a database or pool that you opened yourself.
 
 ## Options of a `DbSpace` {#space-options}
 
