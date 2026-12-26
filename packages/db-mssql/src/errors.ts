@@ -1,8 +1,8 @@
-import { DbError, constraintViolation } from "@atscript/db";
+import { DbError, constraintViolation, ruleViolation } from "@atscript/db";
 import type { DbErrorCode } from "@atscript/db";
 
 import { invalidQuery, mapMssqlQueryError } from "./dialect";
-import { errorNumber } from "./driver/driver-error";
+import { endedInTrigger, errorNumber } from "./driver/driver-error";
 
 /**
  * 1205: deadlock victim (the server rolled the whole transaction back);
@@ -44,14 +44,49 @@ function quoted(message: string, before: string, quote = "'"): string | undefine
   return end < 0 ? undefined : message.slice(start + 1, end);
 }
 
+/** The first number of an error that T-SQL code raises (`THROW`, `RAISERROR`): SQL Server's own are below it. */
+const USER_ERROR = 50000;
+
+/**
+ * A rule of the database that refused a write, as `RULE_VIOLATION` with
+ * SQL Server's text, else `undefined`:
+ *
+ * - a trigger's error, a user error number: `THROW`, or `RAISERROR` at
+ *   severity 11 or more — its own text;
+ * - 3609, a trigger's `ROLLBACK TRANSACTION`, and 3616, an error that
+ *   doomed the transaction in a trigger (its CATCH's `RAISERROR`, or one
+ *   it swallowed): after an error of the trigger's own, the driver
+ *   reports that one (`toDriverError`);
+ * - 547 of a CHECK constraint, with the constraint's name.
+ *
+ * A `THROW` or `ROLLBACK` in a trigger undoes the write and ends the
+ * caller's transaction; a CHECK refuses its statement only. A `RAISERROR`
+ * alone undoes nothing: SQL Server keeps the row and reports the error.
+ */
+export function mssqlRuleViolation(error: unknown): DbError | undefined {
+  const n = errorNumber(error);
+  if (n === undefined) return undefined;
+  const message = (error as Error).message;
+  if (n >= USER_ERROR || endedInTrigger(n)) return ruleViolation(message, error);
+  const check = n === 547 ? quoted(message, "CHECK constraint ", '"') : undefined;
+  return check === undefined ? undefined : ruleViolation(message, error, check);
+}
+
 /**
  * Rethrows a failed write's error as the `DbError` it means, else as is:
  *
  * - 2627 (PRIMARY KEY / UNIQUE constraint), 2601 (unique index) → `CONFLICT`
  *   with the constraint or index name (the table layer resolves it);
+ * - a trigger's refusal (its `THROW` or `RAISERROR`, its `ROLLBACK`: 3609,
+ *   an error that doomed the transaction: 3616), a CHECK (547) →
+ *   `RULE_VIOLATION` ({@link mssqlRuleViolation}); in a transaction the
+ *   server ended, every later statement fails with the same error, so
+ *   answers the same. A trigger's `RAISERROR` without `ROLLBACK` answers
+ *   `RULE_VIOLATION` too, though the row stays written (SQL Server reports
+ *   the error and goes on);
  * - 547 → a child naming no parent: `FK_VIOLATION` with the constraint's
  *   columns from `ctx.fkByName`; a parent still referenced:
- *   `FK_VIOLATION` with the referencing table; a CHECK: `INVALID_QUERY`;
+ *   `FK_VIOLATION` with the referencing table;
  * - 515 (NULL into NOT NULL) → `INVALID_QUERY` at the column;
  * - 8003 / 10738 (over 2,100 params / 1,000 rows), 1946 (a key over 900 /
  *   1,700 bytes) → `INVALID_QUERY`;
@@ -61,6 +96,8 @@ function quoted(message: string, before: string, quote = "'"): string | undefine
 export function mapWriteError(error: unknown, ctx: TMssqlWriteErrorContext): never {
   const n = errorNumber(error);
   if (n === undefined) throw error;
+  const rule = mssqlRuleViolation(error);
+  if (rule) throw rule;
   const message = (error as Error).message;
   switch (n) {
     case 2627: {
@@ -87,10 +124,6 @@ export function mapWriteError(error: unknown, ctx: TMssqlWriteErrorContext): nev
         const table = quoted(message, "table ", '"');
         const referencedBy = table?.slice(table.indexOf(".") + 1);
         throw constraintViolation("FK_VIOLATION", { referencedBy }, message);
-      }
-      const check = quoted(message, "CHECK constraint ", '"');
-      if (check !== undefined) {
-        throw invalidQuery("", `Check constraint "${check}" failed`, message);
       }
       throw error;
     }

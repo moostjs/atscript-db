@@ -22,7 +22,8 @@ import {
 } from "./plan";
 import type { TFullTextPlan, TFullTextShape, TLiveFullText, TLiveFullTextRow } from "./plan";
 
-async function readLive(
+/** The table `quoted`'s full-text index as it is live, if it has one. */
+export async function readLiveFullText(
   ctx: TMssqlSyncContext,
   quoted: string,
 ): Promise<TLiveFullText | undefined> {
@@ -98,7 +99,7 @@ export async function syncFullText(
       return [];
     }
   }
-  const live = await readLive(ctx, table.quoted);
+  const live = await readLiveFullText(ctx, table.quoted);
   if (!dryRun) for (const warning of desired?.warnings ?? []) ctx.logger.warn(warning);
   if (live && live.catalog !== FULLTEXT_CATALOG) {
     if (!desired) return [];
@@ -149,7 +150,7 @@ export async function releaseFullText(
 ): Promise<void> {
   if (typeof columns !== "function" && columns.length === 0) return;
   const table = boundTable(ctx);
-  const live = await readLive(ctx, table.quoted);
+  const live = await readLiveFullText(ctx, table.quoted);
   if (live?.catalog !== FULLTEXT_CATALOG) return;
   const names = typeof columns === "function" ? await columns() : columns;
   if (names !== "key" && !names.some((c) => c === live.key || live.columns.includes(c))) {
@@ -172,7 +173,7 @@ export async function restoreFullText(
   released: TLiveFullText,
 ): Promise<void> {
   const table = boundTable(ctx);
-  if (await readLive(ctx, table.quoted)) return;
+  if (await readLiveFullText(ctx, table.quoted)) return;
   const pk = await readPrimaryKey(ctx.exec(), table.quoted);
   if (pk?.columns.length !== 1) return;
   const live = await readColumnsByName(ctx.exec(), table.quoted);

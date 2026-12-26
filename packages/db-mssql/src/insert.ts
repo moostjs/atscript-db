@@ -13,14 +13,20 @@ const MAX_VALUES_ROWS = 1000;
 const ROWS = "_v";
 const ORD = "__as_ord";
 
+/** The table variable a generated-identity insert OUTPUTs the inserted keys INTO. */
+const KEYS = "@keys";
+
 /** The table an insert writes, as the insert planner needs it. */
 export interface TMssqlInsertTarget {
   /** The table's name, `schema.table` when it has a schema. */
   table: string;
   /** The physical IDENTITY column (always part of the primary key), if the table has one. */
   identity?: string;
-  /** Physical primary-key columns: what a statement inserting generated identities OUTPUTs. */
-  keyColumns: readonly string[];
+  /**
+   * Physical primary-key columns and their SQL types: what a statement
+   * inserting generated identities OUTPUTs (into a table variable of them).
+   */
+  keys: ReadonlyArray<{ column: string; type: string }>;
   /**
    * The SQL of `column` in a row of a multi-row generated-identity insert
    * that leaves it out — its default cast to its type, or `NULL` (a derived
@@ -54,8 +60,9 @@ export interface TMssqlInsertStatement extends TSqlFragment {
   /** Positions of the rows it inserts, in the input. */
   at: number[];
   /**
-   * Whether it generates identities: its OUTPUT rows are the inserted rows'
-   * keys, which follow the rows' order once sorted by {@link sortByIdentity}.
+   * Whether it generates identities: its rows are the inserted rows' keys
+   * ({@link withKeys}), which follow the rows' order once sorted by
+   * {@link sortByIdentity}.
    */
   generated: boolean;
 }
@@ -72,9 +79,27 @@ export function without(row: Record<string, unknown>, column: string): Record<st
   return rest;
 }
 
-/** `OUTPUT INSERTED."k1", INSERTED."k2"` of a generated-identity insert. */
+/** `OUTPUT INSERTED."k1", INSERTED."k2" INTO @keys` of a generated-identity insert ({@link withKeys}). */
 function outputClause(target: TMssqlInsertTarget): string {
-  return `OUTPUT ${target.keyColumns.map((c) => `INSERTED.${qi(c)}`).join(", ")}`;
+  return `OUTPUT ${target.keys.map((k) => `INSERTED.${qi(k.column)}`).join(", ")} INTO ${KEYS}`;
+}
+
+/**
+ * A generated-identity `insert` (its {@link outputClause}) reading back the
+ * keys it inserted: `DECLARE @keys TABLE (<key columns>); <insert>; SELECT
+ * <key columns> FROM @keys`. An OUTPUT without INTO is refused on a table
+ * with an enabled trigger (334), so every one goes INTO. Under an INSTEAD OF
+ * INSERT trigger, OUTPUT reports the rows as the INSERT would have written
+ * them: their identity is 0 (`insertedId: 0`), and the rows the trigger
+ * stores, if it does, have other ids.
+ */
+function withKeys(target: TMssqlInsertTarget, insert: TSqlFragment): TSqlFragment {
+  const declared = target.keys.map((k) => `${qi(k.column)} ${k.type}`).join(", ");
+  const columns = target.keys.map((k) => qi(k.column)).join(", ");
+  return {
+    sql: `DECLARE ${KEYS} TABLE (${declared}); ${insert.sql}; SELECT ${columns} FROM ${KEYS}`,
+    params: insert.params,
+  };
 }
 
 /**
@@ -92,8 +117,9 @@ function withIdentityInsert(target: TMssqlInsertTarget, insert: TSqlFragment): T
 
 /**
  * The statement of a one-row insert:
- * - an identity left to the server: `INSERT … OUTPUT INSERTED.<key…> VALUES (…)`
- *   (or `DEFAULT VALUES` without columns);
+ * - an identity left to the server: `INSERT … OUTPUT INSERTED.<key…> INTO
+ *   @keys VALUES (…)` (or `DEFAULT VALUES` without columns), the keys read
+ *   back ({@link withKeys});
  * - an identity given: the INSERT between `SET IDENTITY_INSERT … ON` / `OFF`;
  * - no identity: a plain INSERT.
  */
@@ -105,7 +131,7 @@ export function planInsertOne(
   const { identity, table, inserts } = target;
   if (generates(row, identity)) {
     const insert = inserts.build(table, without(row, identity!), outputClause(target));
-    return { ...insert, at: [at], generated: true };
+    return { ...withKeys(target, insert), at: [at], generated: true };
   }
   return { ...withIdentityInsert(target, inserts.build(table, row)), at: [at], generated: false };
 }
@@ -118,10 +144,11 @@ export function planInsertOne(
  *
  * - a run that gives identities: one multi-row INSERT between
  *   `SET IDENTITY_INSERT … ON` / `OFF`;
- * - a run that generates them: `INSERT … OUTPUT INSERTED.<key…> SELECT …
- *   FROM (VALUES (…, 0), (…, 1)) … ORDER BY <ord>` — SQL Server assigns
- *   identities in the ORDER BY of an INSERT … SELECT, so the inserted keys
- *   sorted by identity follow the rows ({@link sortByIdentity});
+ * - a run that generates them: `INSERT … OUTPUT INSERTED.<key…> INTO @keys
+ *   SELECT … FROM (VALUES (…, 0), (…, 1)) … ORDER BY <ord>`, the keys read
+ *   back ({@link withKeys}) — SQL Server assigns identities in the ORDER BY
+ *   of an INSERT … SELECT, so the inserted keys sorted by identity follow
+ *   the rows ({@link sortByIdentity});
  * - a table without an identity: one multi-row INSERT per chunk.
  *
  * A row is one statement when it is alone in its run, and so is every row
@@ -167,6 +194,40 @@ export function insertRuns(
   return runs;
 }
 
+/**
+ * `run` with each of its rows that names no column a run of its own (one
+ * `DEFAULT VALUES` statement, {@link planRun}), the rows between them kept
+ * together: so every run, and every part of one, is one statement (a
+ * conflict-ignoring insert's group, which a conflict refuses whole).
+ */
+export function columnlessApart(run: TInsertRun, identity: string | undefined): TInsertRun[] {
+  const parts: TInsertRun[] = [];
+  /** The part the next row with columns joins. */
+  let open: TInsertRun | undefined;
+  run.rows.forEach((row, k) => {
+    const at = run.at[k]!;
+    if (namedColumns([row], run.generated, identity).length === 0) {
+      parts.push({ rows: [row], at: [at], generated: run.generated });
+      open = undefined;
+    } else if (open) {
+      open.rows.push(row);
+      open.at.push(at);
+    } else {
+      parts.push((open = { rows: [row], at: [at], generated: run.generated }));
+    }
+  });
+  return parts;
+}
+
+/** The columns an INSERT of `rows` names: theirs, but an identity they leave to the server. */
+function namedColumns(
+  rows: readonly Record<string, unknown>[],
+  generated: boolean,
+  identity: string | undefined,
+): string[] {
+  return insertManyColumns(rows).filter((c) => !generated || c !== identity);
+}
+
 /** Consecutive runs of `rows` that all generate the identity, or all give it. */
 function identityRuns(
   rows: readonly Record<string, unknown>[],
@@ -189,12 +250,12 @@ function planRun(
   target: TMssqlInsertTarget,
 ): TMssqlInsertStatement[] {
   const { identity, table } = target;
-  const columns = insertManyColumns(rows).filter((c) => !generated || c !== identity);
+  const columns = namedColumns(rows, generated, identity);
   if (rows.length === 1 || columns.length === 0) {
     return rows.map((row, i) => planInsertOne(row, target, at[i]));
   }
   if (generated) {
-    return [{ ...orderedInsert(rows, columns, target), at, generated: true }];
+    return [{ ...withKeys(target, orderedInsert(rows, columns, target)), at, generated: true }];
   }
   const insert = buildInsertMany(mssqlDialect, table, rows, columns);
   return [{ ...withIdentityInsert(target, insert), at, generated: false }];
@@ -228,7 +289,7 @@ function orderedInsert(
   };
 }
 
-/** The OUTPUT rows of a generated-identity insert, sorted by their `identity` value (as integers). */
+/** The key rows of a generated-identity insert, sorted by their `identity` value (as integers). */
 export function sortByIdentity(
   rows: readonly Record<string, unknown>[],
   identity: string,

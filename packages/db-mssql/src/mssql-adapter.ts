@@ -100,8 +100,7 @@ import {
 } from "./ddl";
 import { decimalReads, pickColumns, restoreDecimals, textReads } from "./decimal-read";
 import { ddlDialect, mssqlDialect, qi, quoteTableName } from "./dialect";
-import { withSavepoint } from "./driver/mssql-driver";
-import { mapWriteError, mssqlContention } from "./errors";
+import { mapWriteError, mssqlContention, mssqlRuleViolation } from "./errors";
 import { buildWhere, decimalOperandPlaceholder, plainDecimal } from "./filter-builder";
 import {
   DEFAULT_LCID,
@@ -123,6 +122,7 @@ import { releaseFullText, restoreFullText, syncFullText, waitForFullText } from 
 import type { TReleaseColumns } from "./fulltext/sync";
 import { geoDistanceSql, geoIndexVerdict, spatialIndexSql } from "./geo";
 import {
+  columnlessApart,
   defaultFill,
   insertRuns,
   planInsertMany,
@@ -296,9 +296,16 @@ export class MssqlAdapter extends BaseDbAdapter {
     return this.driver.begin(opts?.isolation);
   }
 
+  /**
+   * A transaction the server ended (a deadlock, a trigger's refusal) fails
+   * its COMMIT with the error that ended it: the retryable contention code,
+   * or `RULE_VIOLATION`, as the statement that met it answered.
+   */
   protected override async _commitTransaction(state: unknown): Promise<void> {
     this._log("COMMIT");
-    await (state as TMssqlTransaction).commit().catch(contention);
+    await (state as TMssqlTransaction).commit().catch((error: unknown) => {
+      throw mssqlRuleViolation(error) ?? mssqlContention(error);
+    });
   }
 
   /** Does nothing when the server has already ended the transaction (a deadlock victim). */
@@ -1171,8 +1178,10 @@ export class MssqlAdapter extends BaseDbAdapter {
 
   /**
    * Conflict-ignoring insert: `ignoreGroup` (`insert-ignore.ts`, MySQL's
-   * algorithm) per chunk and identity run. One row outside a transaction is
-   * one statement; anything else runs in one transaction.
+   * algorithm) per chunk and identity run, a row without columns a group of
+   * its own (`columnlessApart`: every group's INSERT is one statement). One
+   * row outside a transaction is one statement; anything else runs in one
+   * transaction.
    */
   override async insertManyIgnore(
     data: Array<Record<string, unknown>>,
@@ -1185,9 +1194,10 @@ export class MssqlAdapter extends BaseDbAdapter {
       lock: opts?.lockConflicts === true,
     };
     const ctx = this._ignoreContext();
+    const identity = this._identity?.column;
     const run = async () => {
       const slots: TDbInsertIgnoreSlot[] = Array.from({ length: data.length }, () => null);
-      for (const group of insertRuns(data, this._identity?.column)) {
+      for (const group of insertRuns(data, identity).flatMap((r) => columnlessApart(r, identity))) {
         const groupSlots = await ignoreGroup(group, mode, ctx);
         groupSlots.forEach((slot, k) => (slots[group.at[k]!] = slot));
       }
@@ -1205,13 +1215,7 @@ export class MssqlAdapter extends BaseDbAdapter {
       runner: {
         insert: async (group) => {
           const statements = planInsertMany(group.rows, this._insertTarget());
-          const run = () => this._runInserts(group.rows, statements);
-          const tx = this._transaction();
-          // several statements (rows without columns): all of them or none
-          const ids =
-            statements.length > 1 && tx
-              ? await withSavepoint(tx, "atscript_ignore", run)
-              : await run();
+          const ids = await this._runInserts(group.rows, statements);
           return ids.map((insertedId) => ({ insertedId }));
         },
         findStored: async (filters, columns) => {
@@ -1260,7 +1264,10 @@ export class MssqlAdapter extends BaseDbAdapter {
     return (this._insertTargetMemo ??= {
       table: this.resolveTableName(),
       identity: this._identity?.column,
-      keyColumns: this._pkCols,
+      keys: this._pkCols.map((column) => ({
+        column,
+        type: this.typeMapper(this._table.fieldDescriptors.find((f) => f.physicalName === column)!),
+      })),
       fill: defaultFill(this._table.fieldDescriptors, (field) => this.typeMapper(field)),
       inserts: new InsertSqlCache(mssqlDialect),
     });

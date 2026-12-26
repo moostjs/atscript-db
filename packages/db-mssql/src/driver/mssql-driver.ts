@@ -29,9 +29,9 @@ interface TMssqlModule extends TMssqlTypes {
 
 /** A node-mssql `Request`. */
 interface TMssqlRequest extends TMssqlParamTarget {
-  /** Rows as value arrays, the columns in order on `recordset.columns`. */
+  /** Rows as value arrays, the columns in order on each recordset's `columns`. */
   arrayRowMode?: boolean;
-  query(sql: string): Promise<{ recordset?: TMssqlRecordset; rowsAffected?: number[] }>;
+  query(sql: string): Promise<{ recordsets?: TMssqlRecordset[]; rowsAffected?: number[] }>;
 }
 
 /** A node-mssql `Transaction`. */
@@ -61,8 +61,11 @@ async function loadMssql(): Promise<TMssqlModule> {
  * Runs `sql` on `request` through `sp_executesql` (node-mssql's `query()`,
  * never a raw batch: a `SET` in a batch would stay on the pooled session).
  * With `params` its `?` placeholders are numbered and bound with their
- * types; without, it runs as written (DDL). The rows are read in array
- * row mode and made objects by {@link rowObjects}.
+ * types; without, it runs as written (DDL). The rows are the last result
+ * set's, read in array row mode and made objects by {@link rowObjects};
+ * `affectedRows` is the last row count: a trigger's statements (nested ones
+ * too) report theirs before the statement that fired them, its SELECT's
+ * rows too, and its counts unless it says `SET NOCOUNT ON`.
  */
 async function execute(
   request: TMssqlRequest,
@@ -82,9 +85,9 @@ async function execute(
   } catch (error) {
     throw toDriverError(error);
   }
-  let affectedRows = 0;
-  for (const n of result.rowsAffected ?? []) affectedRows += n;
-  return { affectedRows, rows: result.recordset ? rowObjects(result.recordset) : [] };
+  const affectedRows = result.rowsAffected?.at(-1) ?? 0;
+  const recordset = result.recordsets?.at(-1);
+  return { affectedRows, rows: recordset ? rowObjects(recordset) : [] };
 }
 
 // ── session facts ───────────────────────────────────────────────────────────
@@ -337,14 +340,26 @@ const ISOLATION_PREFIX: Record<TDbIsolationLevel, string> = {
 /**
  * A node-mssql transaction as a {@link TMssqlTransaction}: `run` / `all` /
  * `get` carry the isolation prefix of its level (`exec` does not: a
- * `CREATE VIEW` must open its batch). Once the server has ended the
- * transaction, every statement and `commit()` throw the error that ended it
- * (a deadlock stays error 1205), and `rollback()` does nothing.
+ * `CREATE VIEW` must open its batch).
+ *
+ * Its connection runs one request at a time (node-mssql refuses a second
+ * one, and a COMMIT or ROLLBACK, while one runs), so its statements queue,
+ * in the order they come, and no queued one runs once the transaction is
+ * over: after the server ended it, each throws the error that ended it (a
+ * deadlock stays error 1205), as `commit()` does, and `rollback()` does
+ * nothing; once `rollback()` is called, each throws "The transaction has
+ * already ended". `commit()` and `rollback()` wait for the statement that
+ * runs.
  */
 class MssqlTransaction implements TMssqlTransaction {
-  private _ended = false;
+  /** The server ended the transaction (a deadlock victim, a batch-aborting error). */
+  private _aborted = false;
+  /** `commit()` or `rollback()` was called. */
+  private _closed = false;
   /** The error of the statement during which the server ended the transaction. */
   private _abortReason?: unknown;
+  /** The last statement queued (settled: never rejects). */
+  private _queue: Promise<unknown> = Promise.resolve();
   private readonly _prefix: string;
 
   constructor(
@@ -354,22 +369,27 @@ class MssqlTransaction implements TMssqlTransaction {
   ) {
     this._prefix = ISOLATION_PREFIX[isolation];
     _tx.on("rollback", (aborted) => {
-      if (aborted) this._ended = true;
+      if (aborted) this._aborted = true;
     });
   }
 
   get ended(): boolean {
-    return this._ended;
+    return this._aborted || this._closed;
   }
 
-  private async _execute(sql: string, params?: readonly unknown[]): Promise<TMssqlRunResult> {
-    if (this._ended) throw this._endedError();
-    try {
-      return await execute(this._tx.request(), this._types, sql, params);
-    } catch (error) {
-      if (this._ended) this._abortReason ??= error;
-      throw error;
-    }
+  /** Runs `sql` after the statements queued before it, unless the transaction is over by then. */
+  private _execute(sql: string, params?: readonly unknown[]): Promise<TMssqlRunResult> {
+    const next = this._queue.then(async () => {
+      if (this.ended) throw this._endedError();
+      try {
+        return await execute(this._tx.request(), this._types, sql, params);
+      } catch (error) {
+        if (this._aborted) this._abortReason ??= error;
+        throw error;
+      }
+    });
+    this._queue = next.catch(() => undefined);
+    return next;
   }
 
   private _endedError(): unknown {
@@ -396,9 +416,10 @@ class MssqlTransaction implements TMssqlTransaction {
   }
 
   async commit(): Promise<void> {
-    if (this._ended) throw this._endedError();
+    await this._queue;
+    if (this.ended) throw this._endedError();
     // ended whatever happens: node-mssql discards the connection of a failed COMMIT
-    this._ended = true;
+    this._closed = true;
     try {
       await this._tx.commit();
     } catch (error) {
@@ -407,38 +428,16 @@ class MssqlTransaction implements TMssqlTransaction {
   }
 
   async rollback(): Promise<void> {
-    if (this._ended) return;
-    this._ended = true;
+    if (this._closed) return;
+    // what is still queued does not run
+    this._closed = true;
+    await this._queue;
+    // (the server may have ended it meanwhile)
+    if (this._aborted) return;
     try {
       await this._tx.rollback();
     } catch (error) {
       throw toDriverError(error);
     }
-  }
-}
-
-/** A savepoint name: what `SAVE TRANSACTION` takes unquoted (at most 32 characters). */
-const SAVEPOINT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
-
-/**
- * Runs `fn` after `SAVE TRANSACTION <name>` in `tx`; when it fails, rolls
- * back to the savepoint (unless the server has ended the transaction) and
- * rethrows. SQL Server has no RELEASE: a savepoint lives until the
- * transaction ends.
- */
-export async function withSavepoint<R>(
-  tx: TMssqlTransaction,
-  name: string,
-  fn: () => Promise<R>,
-): Promise<R> {
-  if (!SAVEPOINT_NAME.test(name)) {
-    throw new Error(`Invalid savepoint name "${name}"`);
-  }
-  await tx.exec(`SAVE TRANSACTION ${name}`);
-  try {
-    return await fn();
-  } catch (error) {
-    if (!tx.ended) await tx.exec(`ROLLBACK TRANSACTION ${name}`);
-    throw error;
   }
 }

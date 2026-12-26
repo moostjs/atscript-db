@@ -31,7 +31,7 @@ import { readLockHint } from "./read-lock";
  * thrown.
  */
 
-/** Rows one INSERT statement takes: one identity run of one chunk (`insertRuns`). */
+/** Rows one INSERT statement takes: one identity run of one chunk (`insertRuns`), a row without columns alone (`columnlessApart`). */
 export type TIgnoreGroup = Omit<TInsertRun, "at">;
 
 /** `precheck`: look the stored keys up before inserting; `lock`: lock the stored rows found. */
@@ -42,7 +42,7 @@ export interface TIgnoreMode {
 
 /** What {@link ignoreGroup} needs of the adapter. */
 export interface TIgnoreRunner {
-  /** Inserts the group's rows (one statement, or all of them or none); the inserted ids. */
+  /** Inserts the group's rows (one statement); the inserted ids. */
   insert(group: TIgnoreGroup): Promise<TDbInsertIgnoreSlot[]>;
   /**
    * The stored rows each of `filters` matches, `columns` read (decimals as

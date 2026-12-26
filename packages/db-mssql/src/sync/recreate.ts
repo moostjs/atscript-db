@@ -23,6 +23,7 @@ import type { TMssqlSyncContext } from "./context";
 import { conversionGuardSql, convertExpr } from "./conversion";
 import { liftInbound, restoreInbound } from "./dependants";
 import { renameConstraints } from "./objects";
+import { readOwnObjects, restoreOwnObjects } from "./own-objects";
 
 /** The last value the identity of the table `quoted` gave (NULL: none yet). */
 const lastIdentity = (quoted: string): string =>
@@ -47,6 +48,10 @@ function reseedSql(old: string, tmp: string): string {
 
 /**
  * Recreates the bound table losslessly:
+ * 0. reads what somebody added to it by hand (`readOwnObjects`: triggers,
+ *    CHECK constraints, the indexes and unique constraints that are not the
+ *    adapter's, change tracking), refusing first what a new table would not
+ *    have;
  * 1. drops the foreign keys of other tables referencing it;
  * 2. creates the model's table under a temporary name (its self-references
  *    left out: `syncForeignKeys` adds them after; a column whose field
@@ -61,7 +66,9 @@ function reseedSql(old: string, tmp: string): string {
  * 4. moves the new identity past the old one's last value (an id of a
  *    deleted row is never given again);
  * 5. drops the old table, renames the new one and its `PK_` / `DF_` / `FK_`
- *    constraints;
+ *    constraints, and makes the objects of step 0 again on it (after the
+ *    copy: its triggers never fire on it), one that does not fit failing
+ *    the rebuild;
  * 6. creates the unique indexes the inbound foreign keys need, and re-adds
  *    those that fit the new columns (the others are left dropped, warned).
  */
@@ -72,6 +79,9 @@ export async function recreateTable(ctx: TMssqlSyncContext): Promise<void> {
   const tmp = constraintName(`${table.name}__tmp_${Date.now().toString(36)}`);
   const tq = ctx.qualify(tmp);
   await ctx.transaction(async () => {
+    // 0. what was added by hand
+    const own = await readOwnObjects(ctx);
+
     // 1. inbound foreign keys of other tables
     const inbound = await liftInbound(
       ctx,
@@ -147,6 +157,7 @@ export async function recreateTable(ctx: TMssqlSyncContext): Promise<void> {
       moves.push([fkName(tmp, fields), fkName(table.name, fields)]);
     }
     await renameConstraints(ctx, moves);
+    await restoreOwnObjects(ctx, own);
 
     // 6. inbound foreign keys (and the unique indexes they need)
     for (const index of readable.indexes.values()) {

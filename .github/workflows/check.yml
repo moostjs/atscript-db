@@ -162,5 +162,76 @@ jobs:
       # No released server has all the vector functions that this spec needs.
       - run: node .github/scripts/live-specs-ran.mjs /tmp/report.json vector-score.live.spec.ts
 
-  # SQL Server: the job with a server for the live specs of `packages/db-mssql` goes here
-  # (`ATSCRIPT_MSSQL_TEST_URL`; `live-specs-ran.mjs` proves that they ran).
+  mssql:
+    name: SQL Server ${{ matrix.version }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "2025"
+            lane: ""
+            may-skip: ""
+          # No compatibility level 170 on 2022 for this spec.
+          - version: "2022"
+            lane: "2022"
+            may-skip: json-compat.live.spec.ts
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:${{ matrix.version }}-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: Atscript_test1
+          MSSQL_PID: Developer
+          MSSQL_COLLATION: SQL_Latin1_General_CP1_CI_AS
+        ports: ["1433:1433"]
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Atscript_test1 -Q 'SELECT 1' -b -o /dev/null"
+          --health-interval 5s --health-retries 40
+    # Each lane reads its own URL: `ATSCRIPT_MSSQL_LANE=2022` the second one.
+    env:
+      ATSCRIPT_MSSQL_LANE: ${{ matrix.lane }}
+      ATSCRIPT_MSSQL_TEST_URL: mssql://sa:Atscript_test1@127.0.0.1:1433?encrypt=true&trustServerCertificate=true
+      ATSCRIPT_MSSQL2022_TEST_URL: mssql://sa:Atscript_test1@127.0.0.1:1433?encrypt=true&trustServerCertificate=true
+    steps:
+      - uses: actions/checkout@v4
+      # The images have no Full-Text Search. Their server is no dpkg package: its version is the
+      # server's own, and the package of that version, from Microsoft's repository for that
+      # SQL Server and the image's Ubuntu, goes in without the dependency on `mssql-server`
+      # (apt would install a second server). Then a restart.
+      - name: add Full-Text Search
+        run: |
+          server=$(docker exec "$ID" $SQLCMD -h -1 -W -Q "SET NOCOUNT ON; SELECT SERVERPROPERTY('ProductVersion')" | tr -d '[:space:]')
+          curl -fsSL https://packages.microsoft.com/keys/microsoft.asc |
+            docker exec -i -u root "$ID" tee /usr/share/keyrings/microsoft.asc > /dev/null
+          docker exec -i -u root -e YEAR="${{ matrix.version }}" -e SERVER="$server" "$ID" bash -euo pipefail <<'EOF'
+            . /etc/os-release
+            echo "SQL Server $SERVER on Ubuntu $VERSION_ID"
+            echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft.asc] https://packages.microsoft.com/ubuntu/$VERSION_ID/mssql-server-$YEAR $VERSION_CODENAME main" \
+              > /etc/apt/sources.list.d/mssql-server.list
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            fts=$(apt-cache madison mssql-server-fts | awk -v v="$SERVER-" 'index($3, v) == 1 && !f { f = $3 } END { print f }')
+            if [ -z "$fts" ]; then echo "No mssql-server-fts $SERVER"; apt-cache madison mssql-server-fts | head -5; exit 1; fi
+            cd /tmp
+            apt-get download -qq "mssql-server-fts=$fts"
+            dpkg -i --ignore-depends=mssql-server mssql-server-fts_*.deb
+            rm mssql-server-fts_*.deb
+          EOF
+          docker restart "$ID"
+          timeout 180 sh -c 'until docker exec "$ID" $SQLCMD -Q "SELECT 1" -o /dev/null; do sleep 2; done' ||
+            { docker logs --tail 80 "$ID"; exit 1; }
+          installed=$(docker exec "$ID" $SQLCMD -h -1 -W -Q "SET NOCOUNT ON; SELECT SERVERPROPERTY('IsFullTextInstalled')" | tr -d '[:space:]')
+          echo "IsFullTextInstalled: $installed"
+          [ "$installed" = 1 ]
+        env:
+          ID: ${{ job.services.mssql.id }}
+          SQLCMD: /opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa -P Atscript_test1
+      - uses: ./.github/actions/install
+        with:
+          built: true
+      - run: pnpm exec vp test run --reporter=default --reporter=json --outputFile.json=/tmp/report.json
+        working-directory: packages/db-mssql
+      - run: node .github/scripts/live-specs-ran.mjs /tmp/report.json ${{ matrix.may-skip }}

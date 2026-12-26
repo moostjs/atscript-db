@@ -252,8 +252,10 @@ const action = (desc: string): string => desc.replace(/_/g, " ");
 /**
  * Re-adds the foreign keys {@link liftInbound} dropped, as they were, when
  * they fit — their referencing columns given the new collation first where
- * they follow; the others are left dropped with a warning (the referencing
- * table's own sync re-adds them once its column follows).
+ * they follow; an untrusted one `WITH NOCHECK` (the rows are not checked
+ * again), a disabled one disabled again; the others are left dropped with
+ * a warning (the referencing table's own sync re-adds them once its column
+ * follows).
  */
 export async function restoreInbound(
   ctx: TMssqlSyncContext,
@@ -261,15 +263,16 @@ export async function restoreInbound(
 ): Promise<void> {
   const table = boundTable(ctx);
   for (const { fk, fits, follow } of inbound) {
-    const sql = addSql(
-      ctx.qualify(fk.table, fk.schema),
+    const child = ctx.qualify(fk.table, fk.schema);
+    const sql =
+      `ALTER TABLE ${child}${fk.untrusted ? " WITH NOCHECK" : ""} ADD ` +
       `CONSTRAINT ${qi(fk.name)} FOREIGN KEY (${fk.columns.map((c) => qi(c)).join(", ")}) ` +
-        `REFERENCES ${table.quoted} (${fk.refColumns.map((c) => qi(c)).join(", ")}) ` +
-        `ON DELETE ${action(fk.onDelete)} ON UPDATE ${action(fk.onUpdate)}`,
-    );
+      `REFERENCES ${table.quoted} (${fk.refColumns.map((c) => qi(c)).join(", ")}) ` +
+      `ON DELETE ${action(fk.onDelete)} ON UPDATE ${action(fk.onUpdate)}`;
     if (fits) {
       for (const ddl of follow) await run(ctx, ddl);
       await run(ctx, sql);
+      if (fk.disabled) await run(ctx, `ALTER TABLE ${child} NOCHECK CONSTRAINT ${qi(fk.name)}`);
     } else {
       ctx.logger.warn(
         `[atscript/db-mssql] foreign key "${fk.name}" of "${fk.schema}.${fk.table}" is left dropped: its columns no longer match "${table.name}" (${fk.refColumns.join(", ")}). The sync of "${fk.table}" re-adds it once they match; else re-add it with: ${sql}`,

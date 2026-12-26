@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 
 import { describe, it, expect } from "vite-plus/test";
 
-import { MssqlDriver, withSavepoint } from "../driver/mssql-driver";
+import { MssqlDriver } from "../driver/mssql-driver";
 import { MssqlDriverError, toDriverError } from "../driver/driver-error";
 import type { TMssqlPoolLike } from "../types";
 
@@ -17,15 +17,18 @@ interface TSent {
   arrayRowMode: boolean;
 }
 
-type TResult = { recordset?: Record<string, unknown>[] | unknown[][]; rowsAffected?: number[] };
+type TRecordset = Record<string, unknown>[] | unknown[][];
+
+/** An answer: its result set, or its result sets in order (a trigger's before the statement's). */
+type TResult = { recordset?: TRecordset; recordsets?: TRecordset[]; rowsAffected?: number[] };
 
 /**
  * `recordset` as node-mssql answers a request in array row mode (the
  * driver's): an answer of value arrays as it is; one of row objects as value
  * arrays, with untyped `columns`.
  */
-function inArrayRowMode(recordset: TResult["recordset"]): TResult["recordset"] {
-  if (!recordset || recordset.every((row) => Array.isArray(row))) return recordset;
+function inArrayRowMode(recordset: TRecordset): TRecordset {
+  if (recordset.every((row) => Array.isArray(row))) return recordset;
   const rows = recordset as Record<string, unknown>[];
   const names = [...new Set(rows.flatMap((row) => Object.keys(row)))];
   return Object.defineProperty(
@@ -91,15 +94,15 @@ function poolDouble(
       arrayRowMode: false,
       async query(sql: string): Promise<TResult> {
         pool.sent.push({ via, sql, inputs, arrayRowMode: this.arrayRowMode });
-        if (sql.includes("SESSIONPROPERTY")) {
-          return {
-            recordset: inArrayRowMode([{ ...SESSION_ROW, ...opts.session }]),
-            rowsAffected: [1],
-          };
-        }
-        const answer = opts.respond?.(sql, via) ?? { recordset: [], rowsAffected: [] };
+        const answer = sql.includes("SESSIONPROPERTY")
+          ? { recordset: [{ ...SESSION_ROW, ...opts.session }], rowsAffected: [1] }
+          : (opts.respond?.(sql, via) ?? { recordset: [], rowsAffected: [] });
         if (answer instanceof Error) throw answer;
-        return { ...answer, recordset: inArrayRowMode(answer.recordset) };
+        // as node-mssql answers: every result set, the first as `recordset`
+        const sets = (answer.recordsets ?? (answer.recordset ? [answer.recordset] : [])).map(
+          inArrayRowMode,
+        );
+        return { recordsets: sets, recordset: sets[0], rowsAffected: answer.rowsAffected };
       },
     };
   };
@@ -266,16 +269,42 @@ describe("MssqlDriver: statements", () => {
     ]);
   });
 
-  it("run sums the row counts and returns the first result set; BIGINT values normalised", async () => {
+  it("run returns its result set, BIGINT values normalised, and the last row count", async () => {
     const recordset = Object.defineProperty([["7"], ["9007199254740993"]], "columns", {
       value: [{ name: "id", type: { declaration: "bigint" } }],
     });
-    const pool = poolDouble({ respond: () => ({ recordset, rowsAffected: [2, 0] }) });
+    const pool = poolDouble({ respond: () => ({ recordset, rowsAffected: [2, 2] }) });
     const driver = new MssqlDriver(pool);
     expect(await driver.run("INSERT …", [])).toEqual({
       affectedRows: 2,
       rows: [{ id: 7 }, { id: "9007199254740993" }],
     });
+  });
+
+  it("run returns the last result set: a trigger's SELECT comes before its statement's", async () => {
+    const pool = poolDouble({
+      respond: () => ({ recordsets: [[{ msg: "hello" }], [{ id: 7 }]], rowsAffected: [1, 1, 1] }),
+    });
+    const driver = new MssqlDriver(pool);
+    expect(await driver.run("DECLARE @keys …", [])).toEqual({ affectedRows: 1, rows: [{ id: 7 }] });
+    const tx = await driver.begin();
+    expect(await tx.all("DECLARE @keys …", [])).toEqual([{ id: 7 }]);
+    await tx.commit();
+  });
+
+  // a trigger without SET NOCOUNT ON (nested ones too) reports its counts before its statement's
+  it.each([
+    [[2, 0], 0],
+    [[2, 1], 1],
+    [[3, 0, 2, 3], 3],
+    [[], 0],
+  ])("the row counts %j are %i rows written", async (rowsAffected, rows) => {
+    const pool = poolDouble({ respond: () => ({ recordset: [], rowsAffected }) });
+    const driver = new MssqlDriver(pool);
+    expect((await driver.run("UPDATE …", [])).affectedRows).toBe(rows);
+    const tx = await driver.begin();
+    expect((await tx.run("UPDATE …", [])).affectedRows).toBe(rows);
+    await tx.commit();
   });
 
   it("every request reads its rows as value arrays; a repeated column name has one value", async () => {
@@ -385,6 +414,61 @@ describe("MssqlDriver: transactions", () => {
     expect(pool.transactions[0]).toMatchObject({ commits: 0, rollbacks: 0 });
   });
 
+  it("statements started together run one at a time, in order; none once rollback is called", async () => {
+    const pool = poolDouble();
+    const tx = await new MssqlDriver(pool).begin();
+    // node-mssql refuses a request while another one runs: count the overlap
+    const native = pool.transactions[0]! as any;
+    const plain = native.request;
+    let running = 0;
+    let most = 0;
+    native.request = () => {
+      const request = plain();
+      const query = request.query.bind(request);
+      request.query = async (sql: string) => {
+        most = Math.max(most, ++running);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        running--;
+        return query(sql);
+      };
+      return request;
+    };
+    const sent = () => pool.sent.filter((s) => s.via === "tx").map((s) => s.sql);
+    await Promise.all([tx.run("INSERT 1"), tx.run("INSERT 2"), tx.exec("INSERT 3")]);
+    expect([most, sent()]).toEqual([1, ["INSERT 1", "INSERT 2", "INSERT 3"]]);
+
+    const late = [tx.run("INSERT 4"), tx.run("INSERT 5"), tx.run("INSERT 6")];
+    // INSERT 4 runs
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    const rolledBack = tx.rollback();
+    const settled = await Promise.allSettled(late);
+    await rolledBack;
+    // the one that runs finishes first
+    expect(sent()).toEqual(["INSERT 1", "INSERT 2", "INSERT 3", "INSERT 4"]);
+    expect(settled.map((s) => s.status)).toEqual(["fulfilled", "rejected", "rejected"]);
+    expect((settled[1] as PromiseRejectedResult).reason).toMatchObject({
+      message: "The transaction has already ended",
+    });
+    expect(native.rollbacks).toBe(1);
+  });
+
+  it("commit waits for the statements queued before it", async () => {
+    const pool = poolDouble();
+    const tx = await new MssqlDriver(pool).begin();
+    const order: string[] = [];
+    const native = pool.transactions[0]! as any;
+    const commit = native.commit;
+    native.commit = async () => {
+      order.push("COMMIT");
+      await commit();
+    };
+    const write = tx.run("INSERT 1").then(() => order.push("INSERT 1"));
+    await tx.commit();
+    await write;
+    expect(order).toEqual(["INSERT 1", "COMMIT"]);
+    await expect(tx.run("INSERT 2")).rejects.toThrow("The transaction has already ended");
+  });
+
   it("an error that ends only its statement leaves the transaction open", async () => {
     const pool = poolDouble({
       respond: (sql) => (sql.includes("INSERT") ? requestError(2627, "Violation …") : undefined),
@@ -394,37 +478,6 @@ describe("MssqlDriver: transactions", () => {
     expect(tx.ended).toBe(false);
     await tx.commit();
     expect(pool.transactions[0]!.commits).toBe(1);
-  });
-
-  it("withSavepoint saves, and rolls back to the savepoint when fn fails", async () => {
-    const pool = poolDouble();
-    const tx = await new MssqlDriver(pool).begin();
-    await expect(withSavepoint(tx, "atscript_sp1", async () => 5)).resolves.toBe(5);
-    await expect(
-      withSavepoint(tx, "atscript_sp2", async () => {
-        throw new Error("boom");
-      }),
-    ).rejects.toThrow("boom");
-    expect(pool.sent.filter((s) => s.via === "tx").map((s) => s.sql)).toEqual([
-      "SAVE TRANSACTION atscript_sp1",
-      "SAVE TRANSACTION atscript_sp2",
-      "ROLLBACK TRANSACTION atscript_sp2",
-    ]);
-    await expect(withSavepoint(tx, "bad name", async () => 1)).rejects.toThrow("savepoint name");
-  });
-
-  it("withSavepoint does not roll back a transaction the server ended", async () => {
-    const pool = poolDouble();
-    const tx = await new MssqlDriver(pool).begin();
-    await expect(
-      withSavepoint(tx, "sp", async () => {
-        pool.transactions[0]!.emit("rollback", true);
-        throw new Error("deadlocked");
-      }),
-    ).rejects.toThrow("deadlocked");
-    expect(pool.sent.filter((s) => s.via === "tx").map((s) => s.sql)).toEqual([
-      "SAVE TRANSACTION sp",
-    ]);
   });
 });
 
@@ -453,6 +506,23 @@ describe("toDriverError", () => {
       "The index 'ATSCRIPT__hand' is dependent on column 'cid'. ALTER TABLE DROP COLUMN cid failed because one or more objects access this column.",
     );
   });
+
+  it.each([
+    [3609, "The transaction ended in the trigger. The batch has been aborted."],
+    [
+      3616,
+      "An error was raised during trigger execution. The batch has been aborted and the user transaction, if any, has been rolled back.",
+    ],
+  ])(
+    "%i (a trigger ended the transaction) reports the trigger's own error before it; alone it stays",
+    (n, ended) => {
+      const error = toDriverError(
+        requestError(n, ended, [requestError(50000, "rv:negative")]),
+      ) as MssqlDriverError;
+      expect(error).toMatchObject({ number: 50000, message: "rv:negative", code: "EREQUEST" });
+      expect(toDriverError(requestError(n, ended))).toMatchObject({ number: n, message: ended });
+    },
+  );
 
   it("an aborted transaction reports the error that ended it", () => {
     const reason = requestError(1205, "deadlocked");

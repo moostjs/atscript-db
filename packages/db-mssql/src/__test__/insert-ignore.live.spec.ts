@@ -57,10 +57,11 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
       { logger, onClose: () => driver.close() },
     );
     const result = await new SchemaSync(space).run(
-      [fx.IgItem, fx.IgAuto, fx.IgPrice, fx.IgRenamed, fx.IgPair],
+      [fx.IgItem, fx.IgAuto, fx.IgPrice, fx.IgRenamed, fx.IgPair, fx.IgWide],
       { force: true },
     );
     expect(result.status).toBe("synced");
+    await driver.exec(`CREATE UNIQUE INDEX "wide_code_any" ON "ig_wide" ("code")`);
   });
 
   afterAll(async () => {
@@ -69,7 +70,7 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
   });
 
   beforeEach(async () => {
-    for (const type of [fx.IgItem, fx.IgAuto, fx.IgPrice, fx.IgRenamed, fx.IgPair]) {
+    for (const type of [fx.IgItem, fx.IgAuto, fx.IgPrice, fx.IgRenamed, fx.IgPair, fx.IgWide]) {
       await t(type).deleteMany({});
     }
     statements.length = 0;
@@ -200,6 +201,23 @@ describe.skipIf(!reachable)("[mssql live] insert onConflict: ignore", () => {
       `INSERT INTO "ig_items" ("id", "sku", "qty") VALUES (?, ?, ?), (?, ?, ?)`,
     ]);
     expect(await ids()).toEqual([100, 102, 104]);
+  });
+
+  it("rows without columns started with other writes in a transaction: every write it reports is stored", async () => {
+    const wide = t(fx.IgWide);
+    const auto = t(fx.IgAuto);
+    let reported: any[] = [];
+    await auto.getAdapter().withTransaction(async () => {
+      reported = await Promise.all([
+        wide.insertMany([{}, {}, {}], ignore),
+        auto.insertOne({ sku: "x1", label: "x" }),
+        auto.insertOne({ sku: "x2", label: "x" }),
+      ]);
+    });
+    // the first NULL code goes in, the others collide with it
+    expect(reported[0]).toMatchObject({ insertedCount: 1, inserted: [0], conflicts: [1, 2] });
+    expect(await wide.count()).toBe(1);
+    expect(Object.keys(await idsBySku(auto)).toSorted()).toEqual(["x1", "x2"]);
   });
 
   it("an all-new batch is ONE statement", async () => {

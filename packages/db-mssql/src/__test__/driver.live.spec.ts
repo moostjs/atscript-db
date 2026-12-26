@@ -2,13 +2,14 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vite-plus/test";
 import { DbError } from "@atscript/db";
 
 import { MssqlDriverError } from "../driver/driver-error";
-import { MssqlDriver, withSavepoint } from "../driver/mssql-driver";
+import { MssqlDriver } from "../driver/mssql-driver";
 import { MSSQL_MAX_PARAMS } from "../driver/params";
 import type { TMssqlTransaction } from "../types";
 import {
   LEVEL_SQL,
   dropMssqlDatabase,
   mssqlReachable,
+  onAzure,
   quiet,
   recreateMssqlDatabase,
 } from "./live-server";
@@ -69,7 +70,10 @@ describe.skipIf(!reachable)("[mssql live] driver", () => {
 
   it("reads the server and session facts", async () => {
     const info = await driver.serverInfo();
-    expect(info.majorVersion).toBeGreaterThanOrEqual(16);
+    // Azure SQL Database reads major version 12 whatever its engine; the
+    // adapter decides features by compat level, never by the major version
+    if (onAzure) expect(info).toMatchObject({ engineEdition: 5, majorVersion: 12 });
+    else expect(info.majorVersion).toBeGreaterThanOrEqual(16);
     expect(info.compatibilityLevel).toBeGreaterThanOrEqual(130);
     expect(info).toMatchObject({
       readCommittedSnapshot: true,
@@ -254,24 +258,6 @@ describe.skipIf(!reachable)("[mssql live] driver", () => {
     await victim.rollback();
     expect(await failure(victim.commit())).toBe(reason);
     await survivor.commit();
-  });
-
-  it("withSavepoint undoes the failed part and keeps the transaction", async () => {
-    const tx = await driver.begin();
-    await tx.run(`INSERT INTO "k" VALUES (?, ?)`, [400, 1]);
-    const dup = await failure(
-      withSavepoint(tx, "atscript_sp1", async () => {
-        await tx.run(`INSERT INTO "k" VALUES (?, ?)`, [401, 1]);
-        await tx.run(`INSERT INTO "k" VALUES (?, ?)`, [400, 2]);
-      }),
-    );
-    expect(dup.number).toBe(2627);
-    expect(tx.ended).toBe(false);
-    expect(await tx.get(`SELECT @@TRANCOUNT AS "n"`)).toEqual({ n: 1 });
-    await tx.commit();
-    expect(await driver.all(`SELECT "id" FROM "k" WHERE "id" IN (400, 401) ORDER BY "id"`)).toEqual(
-      [{ id: 400 }],
-    );
   });
 
   it("a failed CREATE of a constraint reports the error before 'see previous errors'", async () => {

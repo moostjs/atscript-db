@@ -28,6 +28,9 @@ export interface TMockForeignKey {
   refTable: string;
   refColumns: string[];
   onDelete?: string;
+  /** `NOCHECK CONSTRAINT` (`untrusted` too), or only `WITH NOCHECK`. */
+  disabled?: boolean;
+  untrusted?: boolean;
 }
 
 /** A live index (`pk` for the primary key). */
@@ -124,6 +127,8 @@ function fkRows(fks: readonly TMockForeignKey[]) {
         refCol: fk.refColumns[i],
         onDelete: fk.onDelete ?? "NO_ACTION",
         onUpdate: "NO_ACTION",
+        disabled: fk.disabled ?? false,
+        untrusted: fk.untrusted ?? fk.disabled ?? false,
       };
     }),
   );
