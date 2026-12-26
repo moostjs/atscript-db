@@ -83,6 +83,10 @@ html:not(.dark) .shiki .support.type.primitive.extended.atscript {
 @media (min-width: 768px) and (max-width: 899px) {
   .VPNavBar .VPNavBarMenuLink,
   .VPNavBar .VPNavBarMenuGroup .button {
-    padding: 0 8px;
+    padding: 0 7px;
+  }
+  .VPNavBar .VPNavBarSearchButton .text,
+  .VPNavBar .VPNavBarSearchButton .keys {
+    display: none;
   }
 }
