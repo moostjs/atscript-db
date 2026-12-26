@@ -13,8 +13,8 @@ catalogs:
       specifier: ^0.2.61
       version: 0.2.61
     '@moostjs/event-http':
-      specifier: ^0.7.36
-      version: 0.7.36
+      specifier: ^0.7.37
+      version: 0.7.37
     '@types/node':
       specifier: ^24
       version: 24.12.0
@@ -34,8 +34,8 @@ catalogs:
       specifier: ^0.8.29
       version: 0.8.29
     moost:
-      specifier: ^0.7.36
-      version: 0.7.36
+      specifier: ^0.7.37
+      version: 0.7.37
     sqlite-vec:
       specifier: ^0.1.9
       version: 0.1.9
@@ -310,7 +310,7 @@ importers:
         version: 0.2.61(@atscript/core@0.2.61)(@atscript/db@packages+db)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29)
       '@moostjs/event-http':
         specifier: 'catalog:'
-        version: 0.7.36(@prostojs/infact@0.6.2)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(moost@0.7.36)(wooks@0.8.29)
+        version: 0.7.37(@prostojs/infact@0.6.2)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(moost@0.7.37)(wooks@0.8.29)
       '@uniqu/core':
         specifier: 'catalog:'
         version: 0.6.1
@@ -328,7 +328,7 @@ importers:
         version: 12.8.0
       moost:
         specifier: 'catalog:'
-        version: 0.7.36
+        version: 0.7.37
       unplugin-atscript:
         specifier: 'catalog:'
         version: 0.2.61(@atscript/core@0.2.61)(@atscript/typescript@0.2.61(@atscript/core@0.2.61)(@atscript/db@packages+db)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29))
@@ -653,19 +653,19 @@ packages:
   '@mongodb-js/saslprep@1.6.5':
     resolution: {integrity: sha512-MTNAZgvIvwTvtlrO2kvvdbI2NsGwBsEvBgTOSu8QelLlqbILl5xu7HyketKDgbvfsKFVkCTbAbZrWZKEuJlJsw==}
 
-  '@moostjs/event-cli@0.7.36':
-    resolution: {integrity: sha512-ov4tCaifR/PSyOwrjjiWb4VLYMRmW3+GXNcIfpr+9IJCnd6Yjxqxil9m3LywOM5+ITppea+nIWsmGLgZ7sV3pg==}
+  '@moostjs/event-cli@0.7.37':
+    resolution: {integrity: sha512-izIz9L0SKxSzcwUxxlSBW2iV57l6eQ7ZHklpAuzxfNxb1sHdMiADKYxXZxGbG/9zgRKwKct54i314swg4o+wLA==}
     peerDependencies:
       '@wooksjs/event-core': ^0.8.29
-      moost: ^0.7.36
+      moost: ^0.7.37
       wooks: ^0.8.29
 
-  '@moostjs/event-http@0.7.36':
-    resolution: {integrity: sha512-1GorOHQJg13nSGsXjdiexCCkgapQPpsAazIhL/8Ej3B12w7upZeqxk441PqncM1/ZryZnekBm5Wt/eosY1J4+A==}
+  '@moostjs/event-http@0.7.37':
+    resolution: {integrity: sha512-GzGDCyL8cXUTfCo4a07366N/QvGFHYMCnNLVrgvZZPv60cG+z6ZPufJfxbvDPLaO3tTnkv7lJp2LKqVyEVu7/A==}
     peerDependencies:
       '@prostojs/infact': ^0.6.2
       '@wooksjs/event-core': ^0.8.29
-      moost: ^0.7.36
+      moost: ^0.7.37
 
   '@napi-rs/wasm-runtime@1.1.1':
     resolution: {integrity: sha512-p64ah1M1ld8xjWv3qbvFwHiFVWrq1yFvV4f7w+mzaqiR4IlSgkqhcRdHwsGgomwzBH51sRY4NEowLxnaBjcW/A==}
@@ -2384,8 +2384,8 @@ packages:
       socks:
         optional: true
 
-  moost@0.7.36:
-    resolution: {integrity: sha512-m4dB/600Hcdl1uvfNLM8MP94p0QSqDZN1LkS8zdSq2puwA9nb+2kxdrDhMIwti1xycT8zW8xv4yGo9qW6/v0eA==}
+  moost@0.7.37:
+    resolution: {integrity: sha512-NDxjCdsqaVjb7Ctu1eBalVblm0BGmeh2gr0sXAfmcjPMJAW5gV2Monyk95Me+piLOFI7irq2ZPFQ/y8nqsJBtQ==}
 
   mrmime@2.0.1:
     resolution: {integrity: sha512-Y3wQdFg2Va6etvQ5I82yUhGdsKrcYox6p7FfL1LbK2J4V01F9TGlepTIhnK24t7koZibmg82KGglhA1XK5IsLQ==}
@@ -3066,8 +3066,8 @@ snapshots:
   '@atscript/typescript@0.2.61(@atscript/core@0.2.61)(@atscript/db@packages+db)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29)':
     dependencies:
       '@atscript/core': 0.2.61
-      '@moostjs/event-cli': 0.7.36(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(moost@0.7.36)(wooks@0.8.29)
-      moost: 0.7.36
+      '@moostjs/event-cli': 0.7.37(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(moost@0.7.37)(wooks@0.8.29)
+      moost: 0.7.37
     optionalDependencies:
       '@atscript/db': link:packages/db
     transitivePeerDependencies:
@@ -3372,23 +3372,23 @@ snapshots:
     dependencies:
       sparse-bitfield: 3.0.3
 
-  '@moostjs/event-cli@0.7.36(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(moost@0.7.36)(wooks@0.8.29)':
+  '@moostjs/event-cli@0.7.37(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(moost@0.7.37)(wooks@0.8.29)':
     dependencies:
       '@wooksjs/event-cli': 0.8.29(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29)
       '@wooksjs/event-core': 0.8.29
-      moost: 0.7.36
+      moost: 0.7.37
       wooks: 0.8.29
     transitivePeerDependencies:
       - '@prostojs/logger'
       - '@prostojs/router'
 
-  '@moostjs/event-http@0.7.36(@prostojs/infact@0.6.2)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(moost@0.7.36)(wooks@0.8.29)':
+  '@moostjs/event-http@0.7.37(@prostojs/infact@0.6.2)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(moost@0.7.37)(wooks@0.8.29)':
     dependencies:
       '@prostojs/infact': 0.6.2
       '@wooksjs/event-core': 0.8.29
       '@wooksjs/event-http': 0.8.29(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29)
       '@wooksjs/http-body': 0.8.29(@wooksjs/event-core@0.8.29)(@wooksjs/event-http@0.8.29(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29))
-      moost: 0.7.36
+      moost: 0.7.37
     transitivePeerDependencies:
       - '@prostojs/logger'
       - '@prostojs/router'
@@ -4677,7 +4677,7 @@ snapshots:
       bson: 7.3.4
       mongodb-connection-string-url: 7.0.3
 
-  moost@0.7.36:
+  moost@0.7.37:
     dependencies:
       '@prostojs/infact': 0.6.2
       '@prostojs/logger': 0.4.4

@@ -5,14 +5,14 @@ packages:
 catalog:
   "@atscript/core": ^0.2.61
   "@atscript/typescript": ^0.2.61
-  "@moostjs/event-http": ^0.7.36
+  "@moostjs/event-http": ^0.7.37
   "@types/node": ^24
   "@uniqu/core": ^0.6.1
   "@uniqu/url": ^0.6.1
   "@wooksjs/event-core": ^0.8.29
   "@wooksjs/event-http": ^0.8.29
   "@wooksjs/http-body": ^0.8.29
-  moost: ^0.7.36
+  moost: ^0.7.37
   sqlite-vec: ^0.1.9
   typescript: ^5
   unplugin-atscript: ^0.2.61
