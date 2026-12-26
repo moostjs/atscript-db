@@ -856,6 +856,15 @@ export function inheritedForeignRelations(token: Token, doc: AtscriptDoc): TMess
   return messages;
 }
 
+/** The first answer `ask` gives for one of `items`. */
+function first<I, R>(items: Iterable<I>, ask: (item: I) => R | undefined): R | undefined {
+  for (const item of items) {
+    const answer = ask(item);
+    if (answer !== undefined) return answer;
+  }
+  return undefined;
+}
+
 /**
  * The owner (`@db.table.ownedBy`) an interface's base has and the interface
  * itself does not repeat. Interface annotations are not inherited: without
@@ -867,23 +876,27 @@ export function droppedOwner(
 ): { base: string; fields: string[] } | undefined {
   if (owner.countAnnotations("db.table.ownedBy") > 0) return undefined;
   const seen = new Set<SemanticNode>();
+  // (a base may be a type of others: `type Both = Invoice & Stamped`)
   const visit = (
-    iface: SemanticInterfaceNode,
-    ifaceDoc: AtscriptDoc,
+    node: SemanticNode | undefined,
+    nodeDoc: AtscriptDoc,
   ): { base: string; fields: string[] } | undefined => {
-    for (const ext of iface.extendsTokens) {
-      const unwound = ifaceDoc.unwindType(ext.text);
-      const base = unwound?.def;
-      if (!base || !isInterface(base) || seen.has(base)) continue;
-      seen.add(base);
-      const fields = (base.annotations ?? [])
-        .filter((a) => a.name === "db.table.ownedBy")
-        .map((a) => a.args[0]?.text ?? "");
-      if (fields.length > 0) return { base: base.id ?? ext.text, fields };
-      const found = visit(base, unwound.doc);
-      if (found) return found;
+    if (!node || seen.has(node)) return undefined;
+    seen.add(node);
+    if (isRef(node)) {
+      const target = nodeDoc.unwindRef(node);
+      return target && visit(target.def, target.doc);
     }
-    return undefined;
+    if (isGroup(node)) return first(node.unwrap(), (member) => visit(member, nodeDoc));
+    if (!isInterface(node)) return undefined;
+    const fields = (node.annotations ?? [])
+      .filter((a) => a.name === "db.table.ownedBy")
+      .map((a) => a.args[0]?.text ?? "");
+    if (fields.length > 0) return { base: node.id ?? "", fields };
+    return first(node.extendsTokens, ({ text }) => {
+      const base = nodeDoc.unwindType(text);
+      return base && visit(base.def, base.doc);
+    });
   };
   return visit(owner, doc);
 }

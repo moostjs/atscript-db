@@ -145,6 +145,27 @@ export interface Special extends Invoice {
     expect((await compile(child("@db.table.ownedBy 'tenantId'"))).messages).toEqual([]);
   });
 
+  it.each([
+    ["an intersection", "type Both = Invoice & { at: number }"],
+    ["an intersection of names", "interface At { at: number }\ntype Both = At & Invoice"],
+    ["another name", "type Both = Invoice"],
+    ["another name of an intersection", "type One = Invoice & { at: number }\ntype Both = One"],
+  ])("must be repeated by a table that extends an owned one through %s", async (_what, both) => {
+    const child = (own: string) => `${table(["tenantId"], "tenantId: string")}
+${both}
+
+@db.table 'special'
+${own}
+export interface Special extends Both {
+    extra?: string
+}
+`;
+    expect((await compile(child(""))).messages.join()).toContain(
+      "repeat @db.table.ownedBy 'tenantId' here",
+    );
+    expect((await compile(child("@db.table.ownedBy 'tenantId'"))).messages).toEqual([]);
+  });
+
   it("stands on a table or a view only", async () => {
     const { messages } = await compile(`
 @db.table.ownedBy 'tenantId'
