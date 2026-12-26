@@ -106,7 +106,7 @@ describe("the guard around the adapter of a table with an owner", () => {
 
 /** Public methods of tables and views that touch no row — anything new is a row method until listed here. */
 const NO_ROWS =
-  /^(_|get|is|supports|set[A-Z]|of$|ofAll$|to|create|resolveIdFilter$|resolveRefSource$|recordFilter$|identificationsVisibleTo$|normalizePayload$|fillsDefaultOnInsert$|filterOps$|canSort|canFilter|ensureTable$|syncIndexes$|sources$|rowPreservingProblems$|readThroughProblems$|writableRefusal$|plan|readPlan$|refresh$|fieldCollate$|resolveFieldRef$|viewCapabilityProblems$|aggregateFns$|calendarBucketUnits$|foreignKeyOf$|physicalPath$|relatedTable$)/;
+  /^(_|get|is|supports|set[A-Z]|of$|ofAll$|to|create|resolveIdFilter$|resolveRefSource$|recordFilter$|identificationsVisibleTo$|normalizePayload$|limitedOperators$|fillsDefaultOnInsert$|filterOps$|canSort|canFilter|ensureTable$|syncIndexes$|sources$|rowPreservingProblems$|readThroughProblems$|writableRefusal$|plan|readPlan$|refresh$|fieldCollate$|resolveFieldRef$|viewCapabilityProblems$|aggregateFns$|calendarBucketUnits$|foreignKeyOf$|physicalPath$|relatedTable$)/;
 
 describe("a table or view with an owner that nobody named", () => {
   it("knows each method that needs rows", () => {
