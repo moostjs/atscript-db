@@ -2631,23 +2631,36 @@ export class SqliteAdapter extends BaseDbAdapter {
 
   /**
    * Splits the (already physical-name) filter into partition equality push-down
-   * vs. residual filter. Only top-level primitive equality is pushed down.
+   * vs. residual filter. Only primitive equality that always holds is pushed
+   * down: at the top level, or in a member of a top-level `$and`. A second
+   * condition on the same key stays in the residual filter.
    */
   private _splitVectorFilter(
     filter: FilterExpr,
     columns: ReadonlyMap<string, string>,
   ): { partition: Array<{ name: string; value: unknown }>; residual: FilterExpr } {
     const partition: Array<{ name: string; value: unknown }> = [];
-    const residual: Record<string, unknown> = {};
     if (!filter || typeof filter !== "object") {
       return { partition, residual: filter };
     }
-    for (const [key, value] of Object.entries(filter as Record<string, unknown>)) {
-      const bound = vecPartitionValue(columns.get(key), value);
-      if (bound === undefined) residual[key] = value;
-      else partition.push({ name: key, value: bound });
-    }
-    return { partition, residual: residual as FilterExpr };
+    const split = (part: FilterExpr): FilterExpr => {
+      const residual: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(part as Record<string, unknown>)) {
+        if (key === "$and") {
+          const members = (value as FilterExpr[])
+            .map(split)
+            .filter((m) => Object.keys(m).length > 0);
+          if (members.length > 0) residual.$and = members;
+          continue;
+        }
+        const bound = vecPartitionValue(columns.get(key), value);
+        if (bound === undefined || partition.some(({ name }) => name === key))
+          residual[key] = value;
+        else partition.push({ name: key, value: bound });
+      }
+      return residual as FilterExpr;
+    };
+    return { partition, residual: split(filter) };
   }
 
   /**
