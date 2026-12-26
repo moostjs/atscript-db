@@ -43,11 +43,11 @@ An hour is the hour on the clock in the time zone. In Berlin, summer time ends o
 | -------------------------------- | -------------------------------------------------------------------------------- |
 | `Europe/Berlin`, `europe/berlin` | accepted                                                                         |
 | `UTC`, `Etc/GMT+3`               | accepted                                                                         |
-| `US/Eastern`, `CET`, `Etc/UTC`   | refused: `Time zone "US/Eastern" is an alias — use "America/New_York"`           |
+| `Asia/Calcutta`, `US/Eastern`    | accepted: another name of `Asia/Kolkata`, `America/New_York`                     |
 | `+02:00`                         | refused: `Invalid time zone "+02:00" — use an IANA name such as "Europe/Berlin"` |
 | `CEST`                           | refused: `Unknown time zone "CEST"`                                              |
 
-Allowed names are those that Node.js knows: `Intl.supportedValuesOf("timeZone")`.
+Allowed names are those that Node.js knows. So you can send the zone of the browser as it is, `Intl.DateTimeFormat().resolvedOptions().timeZone`: some browsers still give an old name such as `Asia/Calcutta`.
 
 ## Fields {#fields}
 

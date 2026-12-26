@@ -23,13 +23,13 @@ const weekly = await orders.aggregate({
 
 URL: `$select=bucket(createdAt,week,'Europe/Berlin',sun):week,count(*):n&$groupBy=week` (quote the zone; empty slot = default: `bucket(createdAt,week,,sun)`; `$having=week>='2026-03-09'`).
 
-| Key          |                                                                                                                                                                                                  |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `$bucket`    | `hour`, `day`, `week`, `month`, `quarter`, `year`                                                                                                                                                |
-| `$field`     | a `number.timestamp` (`.created`, `.updated`), also in a nested object (then `$as` is required); not inside lists / `@db.json`, not encrypted / write-only; a dimension when the table has marks |
-| `$tz`        | IANA name, default `UTC`. Aliases (`US/Eastern`, `CET`, `Etc/UTC`), offsets and abbreviations are refused                                                                                        |
-| `$weekStart` | `mon` (default) … `sun`, only with `week`                                                                                                                                                        |
-| `$as`        | default `week_createdAt`; letters, digits, `_`; no field name                                                                                                                                    |
+| Key          |                                                                                                                                                                                                          |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `$bucket`    | `hour`, `day`, `week`, `month`, `quarter`, `year`                                                                                                                                                        |
+| `$field`     | a `number.timestamp` (`.created`, `.updated`), also in a nested object (then `$as` is required); not inside lists / `@db.json`, not encrypted / write-only; a dimension when the table has marks         |
+| `$tz`        | IANA name, default `UTC`; the browser's `Intl.DateTimeFormat().resolvedOptions().timeZone` as it is (old names such as `Asia/Calcutta` are translated). Offsets (`+02:00`) and unknown names are refused |
+| `$weekStart` | `mon` (default) … `sun`, only with `week`                                                                                                                                                                |
+| `$as`        | default `week_createdAt`; letters, digits, `_`; no field name                                                                                                                                            |
 
 - Value = text: local date of the period's FIRST day (`2026-03-01`, a week may start in the month or year before); an hour is `2026-03-29T14:00`. Sorts by time as text; compare as text.
 - An hour is the hour on the clock: the hour that comes twice in autumn is one group, the skipped one does not exist. Equal intervals → `UTC`.

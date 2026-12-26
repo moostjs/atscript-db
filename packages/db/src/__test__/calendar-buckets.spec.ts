@@ -105,8 +105,9 @@ describe("resolveCalendarBuckets — the shared normalizer", () => {
         $select: [
           { $bucket: "week", $field: "openedAt", $tz: "europe/berlin", $weekStart: "sun" },
           { $bucket: "day", $field: "closedAt", $as: "closed" },
+          { $bucket: "day", $field: "openedAt", $tz: "Asia/Calcutta", $as: "browser" },
         ],
-        $groupBy: ["week_openedAt", "closed"],
+        $groupBy: ["week_openedAt", "closed", "browser"],
       },
       meta,
     );
@@ -124,6 +125,14 @@ describe("resolveCalendarBuckets — the shared normalizer", () => {
         field: "closedAt",
         unit: "day",
         tz: "UTC",
+        weekStart: "mon",
+        weekStartIso: 1,
+      },
+      {
+        alias: "browser",
+        field: "openedAt",
+        unit: "day",
+        tz: "Asia/Kolkata", // the old name that Chrome reports, translated
         weekStart: "mon",
         weekStartIso: 1,
       },
@@ -176,17 +185,6 @@ describe("aggregate() — calendar-bucket validation (every metadata-free rule, 
         $groupBy: ["d"],
       },
       { path: "$select", message: 'Unknown time zone "Mars/Olympus"' },
-    ],
-    [
-      "zone alias",
-      {
-        $select: [{ $bucket: "day", $field: "openedAt", $tz: "US/Eastern", $as: "d" }],
-        $groupBy: ["d"],
-      },
-      {
-        path: "$select",
-        message: 'Time zone "US/Eastern" is an alias — use "America/New_York"',
-      },
     ],
     [
       "week start on a non-week unit",

@@ -19,11 +19,11 @@ catalogs:
       specifier: ^24
       version: 24.12.0
     '@uniqu/core':
-      specifier: ^0.6.1
-      version: 0.6.1
+      specifier: ^0.6.2
+      version: 0.6.2
     '@uniqu/url':
-      specifier: ^0.6.1
-      version: 0.6.1
+      specifier: ^0.6.2
+      version: 0.6.2
     '@wooksjs/event-core':
       specifier: ^0.8.29
       version: 0.8.29
@@ -93,7 +93,7 @@ importers:
         version: 0.2.61(@atscript/core@0.2.61)(@atscript/db@packages+db)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29)
       '@uniqu/core':
         specifier: 'catalog:'
-        version: 0.6.1
+        version: 0.6.2
       unplugin-atscript:
         specifier: 'catalog:'
         version: 0.2.61(@atscript/core@0.2.61)(@atscript/typescript@0.2.61(@atscript/core@0.2.61)(@atscript/db@packages+db)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29))
@@ -102,10 +102,10 @@ importers:
     dependencies:
       '@uniqu/core':
         specifier: 'catalog:'
-        version: 0.6.1
+        version: 0.6.2
       '@uniqu/url':
         specifier: 'catalog:'
-        version: 0.6.1
+        version: 0.6.2
     devDependencies:
       '@atscript/core':
         specifier: 'catalog:'
@@ -134,7 +134,7 @@ importers:
         version: 0.2.61(@atscript/core@0.2.61)(@atscript/db@packages+db)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29)
       '@uniqu/core':
         specifier: 'catalog:'
-        version: 0.6.1
+        version: 0.6.2
       unplugin-atscript:
         specifier: 'catalog:'
         version: 0.2.61(@atscript/core@0.2.61)(@atscript/typescript@0.2.61(@atscript/core@0.2.61)(@atscript/db@packages+db)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29))
@@ -153,7 +153,7 @@ importers:
         version: 0.2.61(@atscript/core@0.2.61)(@atscript/db@packages+db)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29)
       '@uniqu/core':
         specifier: 'catalog:'
-        version: 0.6.1
+        version: 0.6.2
       mongodb:
         specifier: ^7.10.0
         version: 7.10.0
@@ -181,7 +181,7 @@ importers:
         version: 0.2.61(@atscript/core@0.2.61)(@atscript/db@packages+db)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29)
       '@uniqu/core':
         specifier: 'catalog:'
-        version: 0.6.1
+        version: 0.6.2
       mssql:
         specifier: ^12.8.9
         version: 12.8.9
@@ -206,7 +206,7 @@ importers:
         version: 0.2.61(@atscript/core@0.2.61)(@atscript/db@packages+db)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29)
       '@uniqu/core':
         specifier: 'catalog:'
-        version: 0.6.1
+        version: 0.6.2
       mysql2:
         specifier: ^3.25.0
         version: 3.27.0(@types/node@25.5.0)
@@ -234,7 +234,7 @@ importers:
         version: 0.2.61(@atscript/core@0.2.61)(@atscript/db@packages+db)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29)
       '@uniqu/core':
         specifier: 'catalog:'
-        version: 0.6.1
+        version: 0.6.2
       pg:
         specifier: ^8.13.0
         version: 8.20.0
@@ -250,7 +250,7 @@ importers:
     devDependencies:
       '@uniqu/core':
         specifier: 'catalog:'
-        version: 0.6.1
+        version: 0.6.2
       unplugin-atscript:
         specifier: 'catalog:'
         version: 0.2.61(@atscript/core@0.2.61)(@atscript/typescript@0.2.61(@atscript/core@0.2.61)(@atscript/db@packages+db)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(wooks@0.8.29))
@@ -275,7 +275,7 @@ importers:
         version: 7.6.13
       '@uniqu/core':
         specifier: 'catalog:'
-        version: 0.6.1
+        version: 0.6.2
       better-sqlite3:
         specifier: ^12.6.2
         version: 12.8.0
@@ -297,7 +297,7 @@ importers:
         version: link:../db-memory
       '@uniqu/url':
         specifier: 'catalog:'
-        version: 0.6.1
+        version: 0.6.2
     devDependencies:
       '@atscript/core':
         specifier: 'catalog:'
@@ -313,7 +313,7 @@ importers:
         version: 0.7.37(@prostojs/infact@0.6.2)(@prostojs/logger@0.4.4)(@prostojs/router@0.3.9)(@wooksjs/event-core@0.8.29)(moost@0.7.37)(wooks@0.8.29)
       '@uniqu/core':
         specifier: 'catalog:'
-        version: 0.6.1
+        version: 0.6.2
       '@wooksjs/event-core':
         specifier: 'catalog:'
         version: 0.8.29
@@ -1481,11 +1481,11 @@ packages:
     resolution: {integrity: sha512-WmoN8qaIAo7WTYWbAZuG8PYEhn5fkz7dZrqTBZ7dtt//lL2Gwms1IcnQ5yHqjDfX8Ft5j4YzDM23f87zBfDe9g==}
     deprecated: Potential CWE-502 - Update to 1.3.1 or higher
 
-  '@uniqu/core@0.6.1':
-    resolution: {integrity: sha512-qzn7y25yIHkK1At9dy0hTBwvmKtzKaFjmevMSa4xRhmrmuWCSspiBOEK0WAkL9kEMw2NTTxyii8mW/S4tSH9ZQ==}
+  '@uniqu/core@0.6.2':
+    resolution: {integrity: sha512-vA9wokTAPKTKzXkFanYYfjrbLCSSpVx6hTzCN3FZmBFlkbCQg2Lxh1uWi52rik2Uuo/OvgGOu4qnYgQDlCucrw==}
 
-  '@uniqu/url@0.6.1':
-    resolution: {integrity: sha512-IqYA2TVharuNhOsTttROgOSLCbAR2iNscsjMx379r+Vh5FyW2B45glBQvi5CB9HV+ahrjRdo24px9NlQtZWQ7A==}
+  '@uniqu/url@0.6.2':
+    resolution: {integrity: sha512-Nf/ib6gFshhKH5LbwgzIYkz6DJtoAgvLdd6iPTDuvCvsUUW435FO4uJ+Yqm53STT7Jn11DeT4ZO2jO2v3pL5Wg==}
 
   '@vitejs/plugin-vue@6.0.5':
     resolution: {integrity: sha512-bL3AxKuQySfk1iGcBsQnoRVexTPJq0Z/ixFVM8OhVJAP6ZXXXLtM7NFKWhLl30Kg7uTBqIaPXbh+nuQCuBDedg==}
@@ -3890,11 +3890,11 @@ snapshots:
 
   '@ungap/structured-clone@1.3.0': {}
 
-  '@uniqu/core@0.6.1': {}
+  '@uniqu/core@0.6.2': {}
 
-  '@uniqu/url@0.6.1':
+  '@uniqu/url@0.6.2':
     dependencies:
-      '@uniqu/core': 0.6.1
+      '@uniqu/core': 0.6.2
 
   '@vitejs/plugin-vue@6.0.5(vite@7.3.8(@types/node@25.5.0)(lightningcss@1.33.0))(vue@3.5.30(typescript@5.9.3))':
     dependencies:
