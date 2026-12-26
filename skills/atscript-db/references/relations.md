@@ -29,7 +29,7 @@ export interface Post {
 
 ## Foreign keys
 
-- Type = a chain ref to a `@meta.id` or `@db.index.unique` field of a `@db.table`; optional with `?` or `| null`. Checked by the database (SQL) or by Atscript DB before the write (MongoDB, memory) → `FK_VIOLATION`.
+- Type = a chain ref to a `@meta.id` or `@db.index.unique` field of a `@db.table`; optional with `?` or `| null`. Checked by the database (SQL) or by Atscript DB before the write (MongoDB, memory) → `FK_VIOLATION`. SQL Server checks too, but Atscript DB runs `cascade` / `setNull` / `setDefault` there, and a change of a key that others refer to is refused (`FK_VIOLATION`) → [adapters-mssql.md](adapters-mssql.md).
 - Without `@db.rel.FK`, `ownerId: User.id` is an ordinary column. On an interface that is no table it is only a picker hint.
 - Two keys to one table → aliases on both sides: `@db.rel.FK 'reporter'` + `@db.rel.to 'reporter'` / `@db.rel.from 'reporter'`.
 - Composite key of the target: one `@db.rel.FK 'order'` per key field under one alias, covering the whole key.
@@ -83,7 +83,7 @@ await tasks.findMany({
 - `filter` stands next to `name`: a `$filter` inside `controls` is IGNORED (all rows). `$sort` / `$skip` / `$limit` count per parent row.
 - The filter narrows the loaded rows, never the parents. No match: list `[]`, single row `null`.
 - `$select` works on both levels; join keys are read for you, the related rows keep theirs (exclude it by name). The same relation twice: the first filter / controls win.
-- One query per relation, two for `via`. More than 32,766 parent rows on SQLite, 65,535 on PostgreSQL → raw driver error: read in pages. Paged relations need SQLite 3.25 / MySQL 8 / MariaDB 10.2.
+- One query per relation, two for `via`. More than 32,766 parent rows on SQLite, 65,535 on PostgreSQL → raw driver error: read in pages. SQL Server: a key of several fields over more than about 1,000 parent rows → 400. Paged relations need SQLite 3.25 / MySQL 8 / MariaDB 10.2.
 - Depth: unlimited in code, 4 levels over HTTP. Unknown name → `INVALID_QUERY`. Needs a table from a `DbSpace`.
 - Adapters that read relations themselves refuse `$skip` / `$limit` in `$with` and `via`.
 
@@ -120,7 +120,7 @@ Order: remove → update → upsert → insert. `modifiedCount` counts the row i
 | 7   | Nothing nested runs when the row did not match (missing, stale `$cas`).                                                                                                                                                                            |
 | 8   | Checked before the first write, all in one transaction. On memory / MongoDB without a replica set a missing foreign key into a table written by the same call can leave a part written.                                                            |
 | 9   | No `guard`, `check`, `isFieldVisible` and no controller hooks for the related tables; linking / replacing by key may name any row. A permission layer must refuse nested payloads.                                                                 |
-| 10  | Keys are compared as the database does (case-insensitive on MySQL).                                                                                                                                                                                |
+| 10  | Keys are compared as the database does (case-insensitive on MySQL and SQL Server).                                                                                                                                                                 |
 
 ## `/meta`
 

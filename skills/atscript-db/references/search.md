@@ -19,35 +19,36 @@ Annotations → [annotations.md](annotations.md). Places → [geo-search.md](geo
 | 4   | An empty text finds nothing (`search`); an empty `$search=` in a URL is no search.                                                                                                                                                                                                                                                                  |
 | 5   | Without `$sort`: relevance order, ties by primary key (Atlas: no fixed order); `$sort` replaces it. Rows carry no score field. Without `$limit`: all matches, on MongoDB `search()` / `geoSearch()` at most 1,000 (`searchWithCount` has no such limit).                                                                                            |
 | 6   | `$rank: false` = same rows, no relevance: order of `$sort`, else primary key. Faster for broad terms on PostgreSQL (ranking reads every match), can be slower on Atlas. Vector and geo search refuse it.                                                                                                                                            |
-| 7   | Weights (`@db.index.fulltext 'main', 3`): SQLite and MongoDB as given, PostgreSQL as four steps, MySQL and Atlas ignore them.                                                                                                                                                                                                                       |
+| 7   | Weights (`@db.index.fulltext 'main', 3`): SQLite and MongoDB as given, PostgreSQL as four steps, MySQL, SQL Server and Atlas ignore them.                                                                                                                                                                                                           |
 | 8   | `isSearchable()` = has a text index (a table with only a vector index → `false`). `getSearchIndexes()` lists vector indexes too.                                                                                                                                                                                                                    |
 | 9   | Encrypted and `@db.writeOnly` fields cannot be in an index.                                                                                                                                                                                                                                                                                         |
 | 10  | `$fuzzy` (0, 1, 2) works on MongoDB Atlas only, all others ignore it.                                                                                                                                                                                                                                                                               |
 
 ### Which words match {#terms}
 
-|                                          | SQLite      | PostgreSQL         | MySQL              | MongoDB `$text`                                   |
-| ---------------------------------------- | ----------- | ------------------ | ------------------ | ------------------------------------------------- |
-| Two words, default                       | both        | both               | any                | any                                               |
-| Word forms (`cup` finds `cups`), default | no          | English            | no                 | English                                           |
-| `"a phrase"`                             | yes         | only with `match`  | yes                | yes (required, other words only rank)             |
-| `a\|b` alternatives                      | yes         | yes                | yes                | yes, refused with `match 'all'` (`NOT_SUPPORTED`) |
-| `word*`                                  | yes         | `*` ignored        | with `match 'all'` | `*` ignored                                       |
-| `-word`                                  | `-` ignored | with `match 'all'` | `-` ignored        | yes, not with `match 'all'`                       |
-| `or`                                     | plain word  | with `match 'all'` | no                 | no                                                |
+|                                          | SQLite      | PostgreSQL         | MySQL              | SQL Server | MongoDB `$text`                                   |
+| ---------------------------------------- | ----------- | ------------------ | ------------------ | ---------- | ------------------------------------------------- |
+| Two words, default                       | both        | both               | any                | any        | any                                               |
+| Word forms (`cup` finds `cups`), default | no          | English            | no                 | no         | English                                           |
+| `"a phrase"`                             | yes         | only with `match`  | yes                | yes        | yes (required, other words only rank)             |
+| `a\|b` alternatives                      | yes         | yes                | yes                | yes        | yes, refused with `match 'all'` (`NOT_SUPPORTED`) |
+| `word*`                                  | yes         | `*` ignored        | with `match 'all'` | yes        | `*` ignored                                       |
+| `-word`                                  | `-` ignored | with `match 'all'` | `-` ignored        | plain text | yes, not with `match 'all'`                       |
+| `or`                                     | plain word  | with `match 'all'` | no                 | plain text | no                                                |
 
 - A sign that is ignored is dropped: `tea -green` then FINDS green tea. PostgreSQL without `@db.index.fulltext.match` ignores quotes too.
 - User input never causes a syntax error.
 - `|` = one group of alternatives (spaces around it do not matter): `cup|mug tea` = `tea` and one of the two. On MongoDB a phrase inside a group stays required; on PostgreSQL a phrase in a group needs `match`. In the search without an index `|` is a plain character.
-- Stop words (`the`) are not indexed on PostgreSQL, MySQL, MongoDB: a term of only such words finds nothing. MySQL also leaves out words of one or two letters.
+- Stop words (`the`) are not indexed on PostgreSQL, MySQL, SQL Server, MongoDB: a term of only such words finds nothing. MySQL also leaves out words of one or two letters.
+- SQL Server finds new and changed rows only a few seconds later: `waitForSearchIndex()` in tests and imports → [adapters-mssql.md](adapters-mssql.md).
 - Whole words only; parts of words → `@db.column.searchable`.
 
 ### `@db.index.fulltext.language` / `.match`
 
 On the interface: for all indexes, or with a 2nd argument for one index (wins).
 
-- **language** (`english`, `german`, … or `none`): PostgreSQL and MongoDB all; SQLite only English, others need `ftsTokenizers` (else words as written + sync warning); MySQL ignores it (warning); Atlas has its own settings. A change rebuilds the index at the next sync.
-- **match** `'all'` / `'any'`. Without it SQLite / PostgreSQL need all words, MySQL / MongoDB any. Set both annotations for the same behaviour on several databases. MongoDB with `'all'` compares each word as written (no word forms).
+- **language** (`english`, `german`, … or `none`): PostgreSQL and MongoDB all; SQLite only English, others need `ftsTokenizers` (else words as written + sync warning); MySQL ignores it (warning); SQL Server all (Finnish / Hungarian need 2025 or Azure SQL; words as written without the annotation); Atlas has its own settings. A change rebuilds the index at the next sync.
+- **match** `'all'` / `'any'`. Without it SQLite / PostgreSQL need all words, MySQL / SQL Server / MongoDB any. Set both annotations for the same behaviour on several databases. MongoDB with `'all'` compares each word as written (no word forms).
 - One language per index. Several languages → one field + index per language (PostgreSQL, SQLite with a tokenizer). MongoDB: a document field named `language` sets the language of that document and refuses unknown values. PostgreSQL: `textSearchConfigs` replaces a configuration.
 
 ### Numbers
@@ -64,7 +65,7 @@ On the interface: for all indexes, or with a 2nd argument for one index (wins).
 
 `search(text, { controls: { $snippet: "body:32" } })` or `?$search=cough&$snippet=body:32` (size in words 1–64, default 20) → every row has `$snippet: TDbSnippetPart[]` (`{ text: string; hit?: true }`, from `@atscript/db` and `@atscript/db-client`).
 
-- SQLite, PostgreSQL, MongoDB Atlas. MySQL, MongoDB `$text`, memory (HTTP) and the search without an index → `NOT_SUPPORTED`, path `$snippet`.
+- SQLite, PostgreSQL, MongoDB Atlas. MySQL, SQL Server, MongoDB `$text`, memory (HTTP) and the search without an index → `NOT_SUPPORTED`, path `$snippet`.
 - The field must be a TEXT member of the index that is searched, not inside a list of objects → else `INVALID_QUERY`. It need not be in `$select`.
 - `[]` when the field itself has no hit (found by another field or by number): show something else.
 - Parts are the stored text AS IS, HTML included: render with text interpolation, NEVER `v-html` / `innerHTML`.
@@ -84,7 +85,7 @@ categoryId: string
 
 | #   | Rule                                                                                                                                                                                                                                                                                                                                                     |
 | --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Needs pgvector (sync installs it if it may) / SQLite with `sqlite-vec` and `vector: true` / MongoDB Atlas. MySQL and memory store vectors, `vectorSearch()` → `NOT_SUPPORTED`.                                                                                                                                                                           |
+| 1   | Needs pgvector (sync installs it if it may) / SQLite with `sqlite-vec` and `vector: true` / MongoDB Atlas / SQL Server 2025 or Azure SQL (an exact scan, no index). MySQL, memory and SQL Server 2022 store vectors, `vectorSearch()` → `NOT_SUPPORTED`.                                                                                                 |
 | 2   | The index name is the 3rd argument of the annotation, else the field name. `vectorSearch("name", …)` and `$vector=name` take the INDEX name, not the field. Without a name: the first index.                                                                                                                                                             |
 | 3   | A vector of another length is refused on every adapter: stored → validation error of the field, code `VECTOR_LENGTH` (`Expected a vector of 3 numbers, got 2`); searched → `INVALID_QUERY`, path `$vector`.                                                                                                                                              |
 | 4   | Without `$limit` 20 rows. Nearest first; `$sort` works on MongoDB only, others ignore it. Rows without a vector are never found.                                                                                                                                                                                                                         |

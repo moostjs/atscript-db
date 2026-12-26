@@ -63,7 +63,7 @@ return used;
 | `updateOne({ id })`, `updateMany(filter, {})`  | writes nothing, raises nothing, locks nothing                                                                                      |
 | `touchMany([{ id, version }, …], { require })` | `"all"` (default): `CasMismatchError` (`CAS_MISMATCH`, 409, `matched` / `expected`) and nothing raised; `"any"`: raises the others |
 
-- `touchMany` keys = primary key + version, nothing else; a unique key, a duplicate or another field → `INVALID_QUERY`. No guard, no REST request. On memory / MongoDB without a replica set some versions can stay raised.
+- `touchMany` keys = primary key + version, nothing else; a unique key, a duplicate or another field → `INVALID_QUERY`. No guard, no REST request. SQL Server: at most 419 rows per call with a key of four fields, 349 with five. On memory / MongoDB without a replica set some versions can stay raised.
 - A touch sets `@db.onUpdate.*` fields too.
 - Every touch makes the version of all other readers old: never submit an unchanged form with its version.
 

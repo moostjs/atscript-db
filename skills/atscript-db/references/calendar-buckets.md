@@ -37,11 +37,11 @@ URL: `$select=bucket(createdAt,week,'Europe/Berlin',sun):week,count(*):n&$groupB
 - Limits of the filter are moments: give them the zone's offset.
 - `$having` on the label works, but only after reading everything: filter the timestamp instead.
 
-| Error                         |                                                                                                                                    |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `INVALID_QUERY`               | unknown unit, zone, wrong name, not in `$groupBy`, not in a grouped query, field not allowed                                       |
-| `BUCKET_NOT_SUPPORTED`        | adapter without buckets (SQLite with a driver without `registerFunction`)                                                          |
-| `BUCKET_TZ_UNAVAILABLE` (501) | the database does not know the zone: MySQL needs its time zone tables ([adapters-mysql.md](adapters-mysql.md)). Never a silent UTC |
+| Error                         |                                                                                                                                                                                                                                                 |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INVALID_QUERY`               | unknown unit, zone, wrong name, not in `$groupBy`, not in a grouped query, field not allowed                                                                                                                                                    |
+| `BUCKET_NOT_SUPPORTED`        | adapter without buckets (SQLite with a driver without `registerFunction`)                                                                                                                                                                       |
+| `BUCKET_TZ_UNAVAILABLE` (501) | the database does not know the zone: MySQL needs its time zone tables ([adapters-mysql.md](adapters-mysql.md)); SQL Server has no Windows zone for some names (`Antarctica/Troll`) ([adapters-mssql.md](adapters-mssql.md)). Never a silent UTC |
 
 `/meta`: `bucketUnits`, `fields[p].bucketable`.
 

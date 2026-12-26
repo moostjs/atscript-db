@@ -112,7 +112,7 @@ await db.getAdapter(User).withTransaction(async () => {
 });
 ```
 
-- `lockConflicts` locks the stored conflicting rows until the transaction ends (PostgreSQL, MySQL; no-op elsewhere and outside a transaction; without `onConflict: "ignore"` → `INVALID_QUERY`).
+- `lockConflicts` locks the stored conflicting rows until the transaction ends (PostgreSQL, MySQL, SQL Server; no-op elsewhere and outside a transaction; without `onConflict: "ignore"` → `INVALID_QUERY`).
 - A row that carries its own NEW primary key but collided on another unique field: leave the key out of the update, else it matches nothing.
 - Wrap it in a retry for `retryable` errors.
 
@@ -200,7 +200,7 @@ await db.getAdapter(User).withTransaction(async () => {
 ```
 
 - **`await` every call.** Work that is not awaited runs outside the transaction and is not undone.
-- **Do not catch a write error inside.** PostgreSQL then refuses every further statement (`current transaction is aborted`, a raw driver error), and `withTransaction` throws at the end; MySQL does so only after a deadlock (`DEADLOCK` again); MongoDB runs the whole function again for up to two minutes, then `SERIALIZATION_FAILURE`; SQLite / MySQL go on, so tests on SQLite do not show it. To skip rows that exist use `onConflict: "ignore"`. A `ValidatorError` is harmless.
+- **Do not catch a write error inside.** PostgreSQL then refuses every further statement (`current transaction is aborted`, a raw driver error), and `withTransaction` throws at the end; MySQL does so only after a deadlock (`DEADLOCK` again); SQL Server after a deadlock, a trigger that refuses or fails, or any error under `XACT_ABORT ON` (that error again) → [adapters-mssql.md](adapters-mssql.md); MongoDB runs the whole function again for up to two minutes, then `SERIALIZATION_FAILURE`; SQLite / MySQL go on, so tests on SQLite do not show it. To skip rows that exist use `onConflict: "ignore"`. A `ValidatorError` is harmless.
 - **Nested `withTransaction` joins the open one**; no savepoints: catching the error of an inner call undoes nothing.
 - **A transaction does not stop two readers** on PostgreSQL / MySQL (read 5, write 4, twice). Use `$dec`, a locking read, `$cas`, or a stricter isolation.
 - No external calls inside: on SQLite every query of the app waits (an HTTP call to your own app deadlocks) → [adapters-sqlite.md](adapters-sqlite.md).

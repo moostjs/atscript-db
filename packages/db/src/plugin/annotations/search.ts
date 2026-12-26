@@ -50,6 +50,7 @@ export const dbSearchAnnotations: TAnnotationsTree = {
             "  - **MongoDB** → Atlas `$vectorSearch` index\n" +
             "  - **MySQL** → `VECTOR(N)` column on MySQL 9+ and MariaDB (`JSON` on MySQL 8); vector search does not run on current MySQL or MariaDB servers\n" +
             "  - **PostgreSQL** → pgvector `vector(N)` column + distance operators\n" +
+            "  - **SQL Server** → `VECTOR(N)` column on SQL Server 2025 and Azure SQL, searched by an exact scan (no vector index; at most 1,998 dimensions); JSON `NVARCHAR(MAX)` on SQL Server 2022, where vector search is refused (`NOT_SUPPORTED`)\n" +
             "  - **SQLite** → `BLOB` column + `vec0` virtual index (requires the `sqlite-vec` extension; falls back to JSON `TEXT` when unavailable)\n" +
             "- Each search result carries `$score`: higher = closer, on the MongoDB Atlas `vectorSearchScore` scale on every database.",
           '@db.search.vector 1536, "cosine"',

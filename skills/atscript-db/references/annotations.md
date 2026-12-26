@@ -1,6 +1,6 @@
 # annotations
 
-`@db.*` annotations of `dbPlugin()`. Engine namespaces: `@db.pg.*` → [adapters-postgres.md](adapters-postgres.md), `@db.mysql.*` → [adapters-mysql.md](adapters-mysql.md), `@db.mongo.*` → [mongo-annotations.md](mongo-annotations.md). One annotation per line. (I) = above the interface, (F) = above the field.
+`@db.*` annotations of `dbPlugin()`. Engine namespaces: `@db.pg.*` → [adapters-postgres.md](adapters-postgres.md), `@db.mysql.*` → [adapters-mysql.md](adapters-mysql.md), `@db.mssql.*` → [adapters-mssql.md](adapters-mssql.md), `@db.mongo.*` → [mongo-annotations.md](mongo-annotations.md). One annotation per line. (I) = above the interface, (F) = above the field.
 
 ## Table & column
 
@@ -10,7 +10,7 @@
 | `@db.table.renamed 'old'` (I), `@db.column.renamed 'old'` (F), `@db.view.renamed 'old'` (I) | former name for sync. Without it a rename loses the values. Only the field name, also inside an object                                                                                   |
 | `@db.table.preferredId.uniqueIndex 'index'?` (I)                                            | a unique index as the id of the row (URLs, `/meta.preferredId`, actions) instead of the primary key; a plain value in `findById` / `/one/x` is then compared only with it. Not inherited |
 | `@db.table.appendOnly` (I)                                                                  | rows are inserted and read, never changed or deleted: everything else `INSERT_ONLY`, on every adapter → [crud.md](crud.md#append-only-tables)                                            |
-| `@db.schema 'x'` (I)                                                                        | PostgreSQL: created by sync. MySQL: another database that must EXIST. SQLite, MongoDB, memory ignore it. Table names must be unique across schemas (sync refuses)                        |
+| `@db.schema 'x'` (I)                                                                        | PostgreSQL, SQL Server: created by sync. MySQL: another database that must EXIST. SQLite, MongoDB, memory ignore it. Table names must be unique across schemas (sync refuses)            |
 | `@db.space 'x'` (I)                                                                         | database of the model in a multi-database app: `modelsBySpace`, `provideDbSpace(db, 'x')`; ignored by `asc db sync`. A view needs its own                                                |
 | `@db.sync.method 'recreate' \| 'drop'` (I)                                                  | what sync does when a change needs a new table: copy or DELETE the rows → [schema-sync.md](schema-sync.md#dbsyncmethod)                                                                  |
 | `@db.depth.limit n` (I)                                                                     | levels of related rows one write may contain, default 0 → [patch.md](patch.md#dbdepthlimit-n--security-guard-on-nested-writes)                                                           |
@@ -18,7 +18,7 @@
 | `@db.table.filterable 'manual'`, `@db.table.sortable 'manual'` (I)                          | HTTP clients filter / sort only by fields with `@db.column.filterable` / `.sortable`. Not for totals, `$with` settings or server code                                                    |
 | `@meta.id` (F)                                                                              | primary key, no argument; on several fields = composite. Only top-level fields of the table count                                                                                        |
 | `@db.column 'name'` (F)                                                                     | [§ below](#dbcolumn--when-to-use-it)                                                                                                                                                     |
-| `@db.column.precision p, s` (F)                                                             | digits of a `decimal` (or `number`); default 10, 2 on PostgreSQL / MySQL, where more digits are ROUNDED without an error; SQLite, MongoDB, memory ignore it                              |
+| `@db.column.precision p, s` (F)                                                             | digits of a `decimal` (or `number`); default 10, 2 on PostgreSQL / MySQL / SQL Server, where more digits are ROUNDED without an error; SQLite, MongoDB, memory ignore it                 |
 | `@db.column.collate 'binary' \| 'nocase' \| 'unicode'` (F)                                  | [§ Text comparison](#text-comparison)                                                                                                                                                    |
 | `@db.column.derived` (F)                                                                    | [§ Derived columns](#derived-columns)                                                                                                                                                    |
 | `@db.column.dimension`, `@db.column.measure` (F)                                            | strict totals: only dimensions may be grouped, only measures calculated → [aggregation.md](aggregation.md)                                                                               |
@@ -70,15 +70,16 @@ Index foreign keys yourself (PostgreSQL, SQLite, MongoDB do not).
 
 ### Text comparison
 
-Equality, `$in`, unique indexes and groups. Without an annotation MySQL ignores case and accents, all others are exact.
+Equality, `$in`, unique indexes and groups. Without an annotation MySQL ignores case and accents, SQL Server case (by its collation), all others are exact.
 
-|            | `'binary'` | `'nocase'`                        | `'unicode'`              |
-| ---------- | ---------- | --------------------------------- | ------------------------ |
-| SQLite     | exact      | ignores case of a–z               | exact                    |
-| PostgreSQL | exact      | ignores case (extension `citext`) | exact, sorts by language |
-| MySQL      | exact      | ignores case and accents          | ignores case and accents |
-| MongoDB    | exact      | ignores case                      | ignores case and accents |
-| memory     | exact      | **exact**                         | exact                    |
+|            | `'binary'`                      | `'nocase'`                        | `'unicode'`              |
+| ---------- | ------------------------------- | --------------------------------- | ------------------------ |
+| SQLite     | exact                           | ignores case of a–z               | exact                    |
+| PostgreSQL | exact                           | ignores case (extension `citext`) | exact, sorts by language |
+| MySQL      | exact                           | ignores case and accents          | ignores case and accents |
+| SQL Server | exact (trailing spaces ignored) | ignores case                      | ignores case             |
+| MongoDB    | exact                           | ignores case                      | ignores case and accents |
+| memory     | exact                           | **exact**                         | exact                    |
 
 Sync applies an added or changed annotation (a unique field with now equal values fails). Portable way for emails: `@normalize.lowercase`. MongoDB limits → [adapters-mongo.md](adapters-mongo.md).
 

@@ -12,6 +12,7 @@ pnpm add @atscript/db-sqlite better-sqlite3                  # one adapter with 
 | `@atscript/db-sqlite`   | `better-sqlite3` (Node.js 22+); `sqlite-vec` for vectors comes with the package                      |
 | `@atscript/db-postgres` | `pg` (`@types/pg` comes with the package); server extensions `vector`, `postgis`, `citext` as needed |
 | `@atscript/db-mysql`    | `mysql2`                                                                                             |
+| `@atscript/db-mssql`    | `mssql` 12+ (optional peer, install it); the server's Full-Text Search feature for `$search`         |
 | `@atscript/db-mongo`    | `mongodb` 7 or 8 (8 needs Node.js 22.24)                                                             |
 | `@atscript/db-memory`   | none, no plugin, no `asc db sync`                                                                    |
 
@@ -36,7 +37,7 @@ export default defineConfig({
 ```
 
 - `include` / `exclude` patterns count from `rootDir`: with `rootDir: "src"` write `schema/**/*.as`, not `src/schema/**/*.as`. A pattern that matches nothing exits 1: no models found.
-- Annotations of one database need its plugin: `PostgresPlugin()` from `@atscript/db-postgres/plugin` (`@db.pg.*`), `MysqlPlugin()` from `@atscript/db-mysql/plugin` (`@db.mysql.*`), `MongoPlugin()` from `@atscript/db-mongo/plugin` (`@db.mongo.*`, `mongo.objectId`).
+- Annotations of one database need its plugin: `PostgresPlugin()` from `@atscript/db-postgres/plugin` (`@db.pg.*`), `MysqlPlugin()` from `@atscript/db-mysql/plugin` (`@db.mysql.*`), `MssqlPlugin()` from `@atscript/db-mssql/plugin` (`@db.mssql.*`), `MongoPlugin()` from `@atscript/db-mongo/plugin` (`@db.mongo.*`, `mongo.objectId`).
 - The `…/plugin` entries and `@atscript/db/shared` load the compiler: import them in the config and build scripts only, never in server code.
 
 ## Compile
