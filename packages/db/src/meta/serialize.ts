@@ -55,6 +55,9 @@ const META_DB_KEYS: ReadonlySet<string> = new Set([
   // Clients need the write-only marker: forms render set-only inputs,
   // validators accept the field in writes and never expect it in reads.
   "db.writeOnly",
+  // Whose the rows are: the server fills these fields in, so the db-client
+  // validator accepts a row — a nested one too — without them.
+  "db.table.ownedBy",
   // Server-managed: the db-client validator lets insert/replace omit
   // them (and rejects $inc/$dec/$mul on a derived one) only when it
   // can see the annotation.

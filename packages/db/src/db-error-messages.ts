@@ -51,6 +51,8 @@ export const DB_ERROR_MESSAGES = /* @__PURE__ */ Object.freeze({
   VERSION_COLUMN_WRITE: "The version of a record cannot be written directly",
   /** A field this kind of write may not set. Its entries carry `{ field, write }`, the error does not. */
   FIELD_NOT_WRITABLE: "The field cannot be set by this write",
+  /** A write names another owner than the rows it may write have (`@db.table.ownedBy`). */
+  OWNER_MISMATCH: "The record belongs to another owner",
   /** `withOptimisticRetry` ran out of attempts. */
   CAS_EXHAUSTED: "The record kept changing during the write",
   /** `touchMany`: a row is stale or missing. */
@@ -73,6 +75,12 @@ export const DB_ERROR_MESSAGES = /* @__PURE__ */ Object.freeze({
   LOCK_NOT_SUPPORTED: "Locking reads are not supported by this adapter",
   /** The adapter cannot run the requested isolation level. */
   ISOLATION_NOT_SUPPORTED: "The isolation level is not supported by this adapter",
+
+  // ── The owner of a row (`@db.table.ownedBy`) ──
+  /** Nobody said whose rows are meant. */
+  OWNER_MISSING: "The owner of the data is not known",
+  /** What was given as the owner is none. */
+  OWNER_INVALID: "The owner of the data is not valid",
 
   // ── Encrypted fields ──
   /** The `DbSpace` of a table with `@db.encrypted` fields has no encryption options. */

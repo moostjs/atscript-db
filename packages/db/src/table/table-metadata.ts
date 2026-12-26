@@ -517,6 +517,24 @@ export class TableMetadata {
    */
   relationFilters?: TRelationFilterHost;
 
+  /**
+   * The table's own metadata, shared by the objects `of()` and `ofAll()`
+   * make: each of them layers its {@link relationFilters} over it
+   * ({@link layer}). What is computed once per table is keyed by it.
+   */
+  get shared(): TableMetadata {
+    return this._under ?? this;
+  }
+  private _under?: TableMetadata;
+
+  /** This metadata with a `relationFilters` of its own; everything else is read through. */
+  layer(): TableMetadata {
+    const layer = Object.create(this) as TableMetadata;
+    layer._under = this.shared;
+    layer.relationFilters = undefined;
+    return layer;
+  }
+
   // ── Build state ──────────────────────────────────────────────────────────
 
   private _built = false;

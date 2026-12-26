@@ -1,6 +1,7 @@
 import type {
   AtscriptDoc,
   SemanticNode,
+  SemanticPropNode,
   TAnnotationArgument,
   TAnnotationTokens,
   Token,
@@ -13,6 +14,8 @@ import {
   getAnnotationAlias,
   getDbTableOwner,
   getNavTargetTypeName,
+  getTypeFields,
+  isOwnerValued,
   siblingStringFields,
 } from "../shared/annotation-utils";
 import {
@@ -119,13 +122,16 @@ export function aggFieldScope(propToken: Token, doc: AtscriptDoc): TQueryScope |
  * classify. Go-to-definition jumps to the field in the file that declares it.
  */
 export function siblingFieldValues(annotationToken: Token, doc: AtscriptDoc): TValueCandidate[] {
-  return siblingStringFields(annotationToken, doc).map((prop) => {
-    const token = prop.token("identifier");
-    return {
-      value: prop.id ?? "",
-      definition: token && { doc: doc.declaringDoc(prop, doc), token },
-    };
-  });
+  return siblingStringFields(annotationToken, doc).map((prop) => fieldCandidate(prop, doc));
+}
+
+/** `prop` as an argument value, with the place it is declared at. */
+function fieldCandidate(prop: SemanticPropNode, doc: AtscriptDoc): TValueCandidate {
+  const token = prop.token("identifier");
+  return {
+    value: prop.id ?? "",
+    definition: token && { doc: doc.declaringDoc(prop, doc), token },
+  };
 }
 
 /**
@@ -136,6 +142,23 @@ export function siblingFieldValues(annotationToken: Token, doc: AtscriptDoc): TV
 export function siblingFieldScope(arg: Token, doc: AtscriptDoc): TQueryScope | undefined {
   const owner = getDbTableOwner(arg, doc)?.id;
   return owner ? { allowedTypes: [], unqualifiedTarget: owner } : undefined;
+}
+
+/**
+ * The `valueScope` of the `@db.table.ownedBy` argument: the fields of the
+ * annotated interface, declared or inherited, that its validator accepts by
+ * type.
+ */
+export function ownerFieldValues(annotationToken: Token, doc: AtscriptDoc): TValueCandidate[] {
+  const fields = getTypeFields(annotationTarget(annotationToken, doc), doc)?.values() ?? [];
+  return [...fields]
+    .filter((prop) => !prop.token("optional") && isOwnerValued(prop, doc))
+    .map((prop) => fieldCandidate(prop, doc));
+}
+
+/** The `fieldScope` of the same argument: a field of the annotated interface. */
+function ownerFieldScope(owner: SemanticNode): TQueryScope | undefined {
+  return owner.id ? { allowedTypes: [], unqualifiedTarget: owner.id } : undefined;
 }
 
 /**
@@ -188,6 +211,7 @@ export const fieldScopes = {
   aggCondition: aggConditionScope,
   aggField: aggFieldScope,
   siblingField: siblingFieldScope,
+  ownerField: onTarget(ownerFieldScope),
   relFilter: onTarget(relFilterScope),
 } satisfies Record<string, TFieldScopeHook>;
 

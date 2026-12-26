@@ -589,6 +589,7 @@ describe("AtscriptDbTable — Relations", () => {
       const host = {
         tableName: authors.tableName,
         relationTableName: authors.tableName,
+        _nativeRelations: () => false,
         _meta: authors._meta,
         _tableResolver: () => plain,
         adapter: authors.adapter,

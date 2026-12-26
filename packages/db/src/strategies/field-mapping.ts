@@ -1188,14 +1188,14 @@ export class DocumentFieldMapper extends FieldMappingStrategy {
         select === null ||
         (isObjectForm(select) && Object.keys(select).length === 0))
     ) {
-      let plan = fullPlans.get(meta);
+      let plan = fullPlans.get(meta.shared);
       if (!plan) {
         plan = {
           fill: [...meta.derivedFields].map(([name, d]) => [name, d.sourcePath.split(".")]),
           prune: [],
           unexclude: new Set(),
         };
-        fullPlans.set(meta, plan);
+        fullPlans.set(meta.shared, plan);
       }
       return plan;
     }

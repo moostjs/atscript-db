@@ -18,7 +18,7 @@ import { DB_VALIDATOR_MESSAGES, type TDbValidatorErrorCode } from "./db-validato
 import { getDbFieldOp } from "./ops";
 import { getKeyProps } from "./patch/patch-types";
 import { mergeStrategyPaths } from "./shared/merge-paths";
-import { isNavRelation, stopAtUnstored } from "./shared/nav-relation";
+import { isNavRelation, navTargetType, stopAtUnstored } from "./shared/nav-relation";
 import { findAncestorInSet, isPlainObject } from "./shared/object";
 import { isDefaultedOnInsert, writableIn } from "./shared/server-stamped";
 import { columnUnionBase, soleUnionMember } from "./shared/union-shape";
@@ -45,6 +45,12 @@ export interface DbValidationContext {
    * requires: the write keeps their stored values (`TWriteOptions.keep`).
    */
   kept?: ReadonlySet<string>;
+  /**
+   * The write fills the owner (`@db.table.ownedBy`) into the rows it stores:
+   * nested ones of a table bound to an owner, and — in `@atscript/db-client` —
+   * the rows of a controller, whose server does it. A missing one is accepted.
+   */
+  ownerFilled?: boolean;
   /** Precomputed nav field names — used to skip field-op validation inside TO/FROM/VIA/STORE relations. */
   navFields?: ReadonlySet<string>;
   /**
@@ -110,9 +116,14 @@ interface TPathTable {
 /** Each navigation target's {@link TPathTable}, built once per target object type. */
 const targetTables = new WeakMap<object, TPathTable>();
 
+/** The type of the rows of navigation field `def`: a to-many one's element. */
+function navElement(def: TAtscriptAnnotatedType): TAtscriptAnnotatedType {
+  return def.type.kind === "array" ? (def.type as TAtscriptTypeArray).of : def;
+}
+
 /** The {@link TPathTable} of the table navigation field `def` leads to (a to-many one: its element's). */
 function navTargetTable(def: TAtscriptAnnotatedType | undefined): TPathTable | undefined {
-  const element = def?.type.kind === "array" ? (def.type as TAtscriptTypeArray).of : def;
+  const element = def && navElement(def);
   if (element?.type.kind !== "object") return undefined;
   let table = targetTables.get(element.type);
   if (!table) {
@@ -226,6 +237,19 @@ function markComplexItems(def: TAtscriptAnnotatedType): void {
     for (const item of (def.type as { items: TAtscriptAnnotatedType[] }).items) {
       complexItems.add(item);
     }
+  }
+}
+
+/** Fields that hold the owner of a row (`@db.table.ownedBy`), of each table the plugin has visited. */
+const ownerProps = new WeakSet<TAtscriptAnnotatedType>();
+
+/** Notes the owner fields of table `table`, whose rows are of the object type `row`. */
+function markOwnerProps(table: TAtscriptAnnotatedType, row: TAtscriptAnnotatedType): void {
+  const names = table.metadata.get("db.table.ownedBy" as never) as string | string[] | undefined;
+  if (names === undefined || row.type.kind !== "object") return;
+  for (const name of Array.isArray(names) ? names : [names]) {
+    const prop = row.type.props.get(name);
+    if (prop) ownerProps.add(prop);
   }
 }
 
@@ -360,6 +384,12 @@ export function createDbValidatorPlugin(): TValidatorPlugin {
     }
 
     // ── Nav field handling ──────────────────────────────────────────────────
+    if (dbCtx.ownerFilled) {
+      if (value === undefined && ownerProps.has(def)) return true;
+      if (isNavRelation(def)) markOwnerProps(navTargetType(def), navElement(def));
+      else if (ctx.path === "") markOwnerProps(def, def);
+    }
+
     if (isNavRelation(def)) {
       // A store navigation is read by the store and never written: the one
       // refusal every write path, `validateRows`, db-client and forms share.

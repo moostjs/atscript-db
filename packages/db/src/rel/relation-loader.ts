@@ -31,6 +31,8 @@ export interface TRelationLoaderHost {
   readonly _tableResolver?: TTableResolver;
   readonly adapter: BaseDbAdapter;
   readonly logger: TGenericLogger;
+  /** Whether the adapter loads the relations itself (`AtscriptDbReadable._nativeRelations`). */
+  _nativeRelations(): boolean;
 }
 
 /** Minimal interface for a resolved related table. */
@@ -67,7 +69,7 @@ interface TRelationQuery {
 
 /**
  * Loads related data for `$with` relations and attaches them to result rows:
- * natively on an adapter whose `supportsNativeRelations()` is true, else
+ * natively where the host's `_nativeRelations()` is true, else
  * through the resolved plan ({@link planWith}, {@link loadPlannedRelations}).
  */
 export async function loadRelationsImpl(
@@ -77,7 +79,7 @@ export async function loadRelationsImpl(
 ): Promise<void> {
   if (withRelations.length === 0) return;
 
-  if (rows.length > 0 && host.adapter.supportsNativeRelations()) {
+  if (rows.length > 0 && host._nativeRelations()) {
     return host.adapter.loadRelations(
       rows,
       withRelations,

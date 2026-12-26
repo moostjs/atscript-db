@@ -152,7 +152,7 @@ export function readThroughRefusal(view: AtscriptDbView): string | undefined {
   if (!readsThrough(view)) return undefined;
   const [problem] = view.readThroughProblems();
   if (problem === undefined) return undefined;
-  const adapter = view.dbAdapter;
+  const adapter = view._store;
   const name = (adapter instanceof ViewReadThroughAdapter ? adapter.entryAdapter : adapter)
     .constructor.name;
   return `View "${view.tableName}": ${name} has no native views, so the view is read through its entry table — that works for projection views only (no joins, aggregates, computed columns or renamed fields): ${problem}`;

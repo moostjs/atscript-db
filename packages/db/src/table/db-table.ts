@@ -40,7 +40,10 @@ import {
   writesInsideObjects,
 } from "../patch/patch-decomposer";
 import { isVersionExemptPatch } from "../patch/version-exempt";
+import type { OwnerKeyOf, OwnerOf } from "../owner-types";
 import { AtscriptDbReadable } from "./db-readable";
+import { ownerMismatch } from "./owner-guard";
+import { ownerValue } from "./ownership";
 import { fkMissingEntries, normalizeWriteErrors, remapDeleteFkViolation } from "./error-utils";
 import {
   type TNestedWriterHost,
@@ -519,6 +522,9 @@ const TOUCH_MANY_CHUNK = 500;
 /** Distinct FK key tuples per `validateRows` lookup query (well under every bind limit). */
 const FK_LOOKUP_CHUNK = 500;
 
+/** Looks up the rows foreign keys name, for an adapter whose database does it over the rows of all owners. */
+const ownerLinks = new ApplicationIntegrity();
+
 /** A key tuple's identity for the in-memory diff — scalar-text, so `1` and `"1"` agree like the engine compares them. */
 function fkTupleKey(values: readonly unknown[]): string {
   return JSON.stringify(values.map((v) => (v instanceof Date ? v.getTime() : String(v))));
@@ -603,6 +609,46 @@ export class AtscriptDbTable<
     this._fkLookupResolver = resolver;
   }
 
+  /** {@link AtscriptDbReadable.of} */
+  override of(
+    owner: OwnerOf<T>,
+  ): AtscriptDbTable<T, DataType, FlatType, A, IdType, OwnProps, NavType> {
+    return super.of(owner) as this;
+  }
+
+  /** {@link AtscriptDbReadable.ofAll} */
+  override ofAll(): AtscriptDbTable<T, DataType, FlatType, A, IdType, OwnProps, NavType> {
+    return super.ofAll() as this;
+  }
+
+  /**
+   * On a table bound to an owner (`of()`): refuses a row that names another
+   * owner, and fills the owner into one that names none — not into a patch,
+   * which never changes it ({@link _patchSetData}). Rows are changed in
+   * place. The adapter's guard checks the stored form of each row again.
+   */
+  private _ownRows(rows: ReadonlyArray<Record<string, unknown>>, write: "row" | "patch"): void {
+    if (!this._owned) return;
+    rows.forEach((row, i) => {
+      for (const field of this._owned!) {
+        const { path, value } = field;
+        if (row[path] === undefined) {
+          if (write === "row") row[path] = value;
+        } else if (ownerValue(field, row[path]) !== value) {
+          throw ownerMismatch(rows.length > 1 ? `[${i}].${path}` : path);
+        }
+      }
+    });
+  }
+
+  /** Takes the owner out of a change of many rows; through `ofAll()` it is refused there. */
+  private _keepOwner(patch: Record<string, unknown>): void {
+    for (const { path } of this._ownership?.fields ?? []) {
+      if (patch[path] !== undefined && !this._owned) throw ownerMismatch(path);
+      delete patch[path];
+    }
+  }
+
   // ── Write lifecycle (`@db.writable.*`) ──────────────────────────────────
 
   /** What a write does with a field it may not set — see `TDbSpaceOptions.unwritable`. */
@@ -683,6 +729,7 @@ export class AtscriptDbTable<
   ): Array<Record<string, unknown>> {
     const rows = payloads.map((p) => clone(p));
     this._gateUnwritable(rows, "insert");
+    this._ownRows(rows, "row");
     const makers = this._defaultMakers(now);
     for (const row of rows) this._applyDefaults(row, now, makers);
     return rows;
@@ -724,10 +771,12 @@ export class AtscriptDbTable<
    * Adapters may define additional purposes.
    */
   public getValidator(purpose: string): Validator<T, DataType> {
-    let validator = this.validators.get(purpose);
+    // (shared with the objects of `of()`, whose default context differs)
+    const key = this._nestedOwner.ownerFilled ? `${purpose} of an owner` : purpose;
+    let validator = this.validators.get(key);
     if (!validator) {
       validator = this._withDefaultContext(this._buildValidator(purpose), purpose);
-      this.validators.set(purpose, validator);
+      this.validators.set(key, validator);
     }
     return validator;
   }
@@ -752,6 +801,14 @@ export class AtscriptDbTable<
     });
   }
 
+  /**
+   * The part of a validation context that lets nested rows leave their owner
+   * out: their own tables, bound like this one, fill it in.
+   */
+  private get _nestedOwner(): Pick<DbValidationContext, "ownerFilled"> {
+    return { ownerFilled: typeof this._rowsOf === "object" };
+  }
+
   /** A fresh validation context of a write `mode` — the one its write paths build. */
   private _validationCtx(mode: DbValidationContext["mode"]): DbValidationContext {
     this._ensureBuilt();
@@ -759,6 +816,7 @@ export class AtscriptDbTable<
       mode,
       navFields: this._meta.navFields,
       ...(mode === "patch" ? { flatMap: this.flatMap } : {}),
+      ...this._nestedOwner,
     };
   }
 
@@ -825,6 +883,7 @@ export class AtscriptDbTable<
           if (mode !== "insert") {
             // `@db.writable.*`: a patch or replace by row, like `bulkUpdate` / `bulkReplace`
             this._gateUnwritable([clone], "update", { keyed: {} });
+            this._ownRows([clone], mode === "replace" ? "row" : "patch");
             if (mode === "replace") {
               this._applyDefaults(clone, now, this._replaceDefaultMakers(now));
             }
@@ -936,9 +995,72 @@ export class AtscriptDbTable<
     return out;
   }
 
+  /**
+   * The check of the foreign keys a write names: the adapter's own way
+   * (`IntegrityStrategy`), and for the rows of an owner one more — the row a
+   * key names must belong to the same owner, else it is missing. A database
+   * checks its foreign keys over all rows, so this one is made here.
+   */
+  private async _validateForeignKeys(
+    items: Array<Record<string, unknown>>,
+    partial?: boolean,
+    excludeTargetTable?: string | ReadonlySet<string>,
+  ): Promise<void> {
+    const all = this._fkLookupResolver;
+    if (typeof this._rowsOf !== "object" || !all) {
+      await this._integrity.validateForeignKeys(
+        items,
+        this._meta,
+        all,
+        this._writeTableResolver,
+        partial,
+        excludeTargetTable,
+      );
+      return;
+    }
+    const { values } = this._rowsOf;
+    const { foreignKeys } = this._meta;
+    const checkedByDb = this._store.enforcesForeignKeyExistence();
+    await (checkedByDb ? ownerLinks : this._integrity).validateForeignKeys(
+      items,
+      checkedByDb
+        ? { foreignKeys: new Map([...foreignKeys].filter(([, fk]) => all(fk.targetTable, values))) }
+        : this._meta,
+      (tableName) => all(tableName, values) ?? all(tableName),
+      this._writeTableResolver,
+      partial,
+      excludeTargetTable,
+    );
+  }
+
+  /**
+   * @internal This table as the foreign keys of rows with `owner` see it: its
+   * rows with the same value in each owner field both have; `undefined` when
+   * it has none of these fields.
+   */
+  public _ownedFkTarget(
+    owner: Readonly<Record<string, string | number>>,
+  ): TFkLookupTarget | undefined {
+    const shared = this._ownership?.fields?.filter(({ name }) => Object.hasOwn(owner, name));
+    if (!shared || shared.length === 0) return undefined;
+    // (a value the field cannot hold is no row's owner: the filter then matches nothing)
+    const own = Object.fromEntries(
+      shared.map((f) => [f.path, ownerValue(f, owner[f.name]) ?? null]),
+    );
+    const target = fkLookupTargetOf(this._unowned());
+    const owned = (filter: Record<string, unknown>) => ({ $and: [own, filter] });
+    return {
+      count: (filter) => target.count(owned(filter)),
+      find: (filter, fields) => target.find!(owned(filter), fields),
+    };
+  }
+
   /** How {@link _missingForeignKeys} reads an FK's target table, if it can. */
   private _fkTargetReader(fk: TDbForeignKey): TFkLookupTarget | undefined {
-    const lookup = this._fkLookupResolver?.(fk.targetTable);
+    const lookup =
+      (typeof this._rowsOf === "object"
+        ? this._fkLookupResolver?.(fk.targetTable, this._rowsOf.values)
+        : undefined) ?? this._fkLookupResolver?.(fk.targetTable);
     if (lookup) return lookup;
     if (!fk.targetTypeRef || !this._writeTableResolver) return undefined;
     const table = this._writeTableResolver(fk.targetTypeRef());
@@ -1014,7 +1136,7 @@ export class AtscriptDbTable<
    * the type does not allow, nor the engine's own NOT NULL error. Runs on the
    * final rows (defaults and write guard applied). `filled`: the fields the
    * write itself sets later (a nested child's link to its parent), picks
-   * the rows by, or keeps as stored.
+   * the rows by, or keeps as stored; the owner of a bound table is filled too.
    */
   private _assertRequiredFks(
     rows: ReadonlyArray<Record<string, unknown>>,
@@ -1022,8 +1144,9 @@ export class AtscriptDbTable<
     filled?: Iterable<string>,
   ): void {
     let required = this._requiredFks(mode);
-    if (filled) {
+    if (filled || this._owned) {
       const names = new Set(filled);
+      for (const { path } of this._owned ?? []) names.add(path);
       required = required.filter(({ field }) => !names.has(field));
     }
     if (required.length === 0) return;
@@ -1242,7 +1365,7 @@ export class AtscriptDbTable<
         // Depth is only enforced at the root call — nested-writer re-entries
         // already had their full tree validated upstream.
         const validator = this.getValidator("insert");
-        const ctx: DbValidationContext = { mode: "insert", navFields: this._meta.navFields };
+        const ctx = this._validationCtx("insert");
         this._applyDepthCtx(ctx, depth, opts?.countToLevels);
         validateBatch(validator, items, ctx);
 
@@ -1260,6 +1383,7 @@ export class AtscriptDbTable<
           );
           // A guard's value the insert cannot set is server code's: dropped, never refused.
           this._gateUnwritable(items, "insert", { mode: "strip" });
+          this._ownRows(items, "row");
           validateBatch(validator, items, ctx);
         }
         this._assertRequiredFks(items, "insert");
@@ -1303,12 +1427,7 @@ export class AtscriptDbTable<
         }
 
         // Validate FK references (application-level, for adapters without native FK support)
-        await this._integrity.validateForeignKeys(
-          items,
-          this._meta,
-          this._fkLookupResolver,
-          this._writeTableResolver,
-        );
+        await this._validateForeignKeys(items);
 
         // Conflict-ignoring mode: core removes in-batch duplicates (earlier row
         // wins), the adapter reports one slot per remaining row. Rows skipped
@@ -1357,7 +1476,7 @@ export class AtscriptDbTable<
    * Delegates to {@link bulkReplace} for unified nested relation support.
    */
   public async replaceOne(
-    payload: DbRow<DataType, NavType, VersionKeyOf<T>>,
+    payload: DbRow<DataType, NavType, VersionKeyOf<T> | OwnerKeyOf<T>>,
     opts?: TWriteOptions<DataType>,
   ): Promise<TDbUpdateResult> {
     return this.bulkReplace([payload], {
@@ -1380,7 +1499,7 @@ export class AtscriptDbTable<
    * for the rows the main replace matched.
    */
   public async bulkReplace(
-    payloads: Array<DbRow<DataType, NavType, VersionKeyOf<T>>>,
+    payloads: Array<DbRow<DataType, NavType, VersionKeyOf<T> | OwnerKeyOf<T>>>,
     opts?: TWriteOptions<DataType>,
   ): Promise<TDbUpdateResult> {
     this._ensureBuilt();
@@ -1420,6 +1539,7 @@ export class AtscriptDbTable<
           return c;
         });
         this._gateUnwritable(items, "update", { keyed: opts ?? {} });
+        this._ownRows(items, "row");
         // (a kept field, or an object holding one, left out keeps its stored value, not its default)
         const makers = this._replaceDefaultMakers(now).filter(([f]) => !keep?.optional.has(f));
         for (const item of items) {
@@ -1433,8 +1553,7 @@ export class AtscriptDbTable<
 
         const validator = this.getValidator("bulkReplace");
         const ctx: DbValidationContext = {
-          mode: "replace",
-          navFields: this._meta.navFields,
+          ...this._validationCtx("replace"),
           kept: keep?.optional,
         };
         this._applyDepthCtx(ctx, depth, opts?.countToLevels);
@@ -1452,6 +1571,7 @@ export class AtscriptDbTable<
           );
           if (canNest) await this._gateCallerNestedTo(items, guardCtx, expectedVersions);
           await guard(guardCtx);
+          this._ownRows(items, "row");
           validateBatch(validator, this._withoutInjected(items), ctx);
         }
         this._assertRequiredFks(items, "replace", keep?.paths);
@@ -1508,12 +1628,7 @@ export class AtscriptDbTable<
         }
 
         // Validate FK references (application-level, for adapters without native FK support)
-        await this._integrity.validateForeignKeys(
-          items,
-          this._meta,
-          this._fkLookupResolver,
-          this._writeTableResolver,
-        );
+        await this._validateForeignKeys(items);
 
         // Phase 2: Main replace — strip nav fields, reject direct version writes,
         // prepare, replace each (with per-item expectedVersion when supplied).
@@ -1646,17 +1761,14 @@ export class AtscriptDbTable<
           return c;
         });
         if (!serverWrite) this._gateUnwritable(cloned, "update", { keyed: opts ?? {} });
+        this._ownRows(cloned, "patch");
         for (const c of cloned) this._stampOnUpdate(c, now, false, serverWrite);
         // before validation and the row lookups by key
         if (depth === 0) this._normalizeRows(cloned, "patch");
 
         // Phase 0: Setup — validate full payload (plugin checks nav field constraints)
         const validator = this.getValidator("bulkUpdate");
-        const ctx: DbValidationContext = {
-          mode: "patch",
-          flatMap: this.flatMap,
-          navFields: this._meta.navFields,
-        };
+        const ctx = this._validationCtx("patch");
         this._applyDepthCtx(ctx, depth, opts?.countToLevels);
         validateBatch(validator, this._withoutInjected(cloned), ctx);
 
@@ -1670,6 +1782,7 @@ export class AtscriptDbTable<
             opts,
           );
           await guard(guardCtx);
+          this._ownRows(cloned, "patch");
           validateBatch(validator, this._withoutInjected(cloned), ctx);
         }
 
@@ -1751,13 +1864,7 @@ export class AtscriptDbTable<
           : [];
 
         // Validate FK references (application-level, for adapters without native FK support)
-        await this._integrity.validateForeignKeys(
-          cloned,
-          this._meta,
-          this._fkLookupResolver,
-          this._writeTableResolver,
-          true,
-        );
+        await this._validateForeignKeys(cloned, true);
 
         // Phase 2: Main patch — strip nav fields, separate ops, decompose, update each.
         // $cas has already been stripped above; direct-write rejection still runs
@@ -1971,10 +2078,11 @@ export class AtscriptDbTable<
       const key = this._normalizeRow(raw, "patch");
       const pair: Record<string, unknown> = {};
       for (const pk of pkFields) {
-        if (key[pk] === undefined) {
+        const value = key[pk] ?? this._owned?.find(({ path }) => path === pk)?.value;
+        if (value === undefined) {
           throw invalidQuery(`[${i}].${pk}`, `touchMany: each key must carry its "${pk}"`);
         }
-        pair[pk] = key[pk];
+        pair[pk] = value;
       }
       const version = key[versionField];
       if (typeof version !== "number" || !Number.isFinite(version)) {
@@ -2178,6 +2286,8 @@ export class AtscriptDbTable<
     this._rejectNavWrite(dataCopy, "updateMany");
     const serverWrite = opts === SERVER_WRITE;
     if (!serverWrite) this._gateUnwritable([dataCopy], "update");
+    this._ownRows([dataCopy], "patch");
+    if (!serverWrite) this._keepOwner(dataCopy);
     const now = Date.now();
     this._stampOnUpdate(dataCopy, now, false, serverWrite);
     // A cascade names a foreign key inside an object by its path, as a
@@ -2188,13 +2298,7 @@ export class AtscriptDbTable<
       flatMap: this.flatMap,
       navFields: this._meta.navFields,
     });
-    await this._integrity.validateForeignKeys(
-      [dataCopy],
-      this._meta,
-      this._fkLookupResolver,
-      this._writeTableResolver,
-      true,
-    );
+    await this._validateForeignKeys([dataCopy], true);
     await this._assertSecretsStored(dataCopy, filter as FilterExpr);
     this._meta.stripDerived(dataCopy);
     const versionColumn = this.versionColumn;
@@ -2399,6 +2503,7 @@ export class AtscriptDbTable<
     const dataCopy = this._normalizeRow(_cloneWritePayload(data), "replace");
     this._rejectNavWrite(dataCopy, "replaceMany");
     this._gateUnwritable([dataCopy], "update");
+    if (!isEmptyObject(dataCopy)) this._ownRows([dataCopy], "row");
     // (an empty record writes nothing, below)
     if (!isEmptyObject(dataCopy)) this._stampOnUpdate(dataCopy, Date.now(), true);
     validateBatch(this.getValidator("bulkReplace"), [dataCopy], {
@@ -2407,18 +2512,17 @@ export class AtscriptDbTable<
       keyless: true,
     });
     this._assertRequiredFks([dataCopy], "replace", this.primaryKeys);
-    await this._integrity.validateForeignKeys(
-      [dataCopy],
-      this._meta,
-      this._fkLookupResolver,
-      this._writeTableResolver,
-    );
+    await this._validateForeignKeys([dataCopy]);
     const versionColumn = this.versionColumn;
     if (versionColumn !== undefined) {
       assertNoVersionWrites(dataCopy, versionColumn);
     }
     await this._toStored([dataCopy], "write");
-    const translated = this._fieldMapper.translateFilter(filter as FilterExpr, this._meta);
+    const named = this._withNamedOwner({}, dataCopy);
+    const translated = this._fieldMapper.translateFilter(
+      isEmptyObject(named) ? (filter as FilterExpr) : ({ $and: [named, filter] } as FilterExpr),
+      this._meta,
+    );
     const row = this._prepareReplaceMany(dataCopy);
     if (isEmptyObject(row)) {
       const matchedCount = await this.adapter.count({ filter: translated, controls: {} });
@@ -3268,6 +3372,7 @@ export class AtscriptDbTable<
     for (const navField of this._meta.navFields) delete data[navField];
     for (const key of Object.keys(filter)) delete data[key];
     for (const field of this._meta.injectedFields) delete data[field];
+    for (const { path } of this._ownership?.fields ?? []) delete data[path];
     this._meta.stripDerived(data);
     if (!serverWrite) for (const field of this._meta.insertOnly) delete data[field];
     return data;
@@ -3658,7 +3763,32 @@ export class AtscriptDbTable<
     payload: Record<string, unknown>,
     opts?: TIdResolveOptions,
   ): FilterExpr {
+    return this._withNamedOwner(this._identifyingFilter(payload, opts), payload);
+  }
+
+  /**
+   * `filter` of a write through `ofAll()`, with the owner `row` names: no
+   * write moves a row to another owner, so one that names the wrong owner
+   * finds no row.
+   */
+  private _withNamedOwner(filter: FilterExpr, row: Record<string, unknown>): FilterExpr {
+    if (this._rowsOf !== "all" || !this._ownership?.fields) return filter;
+    const named: Record<string, unknown> = {};
+    for (const { path } of this._ownership.fields) {
+      const value = row[path];
+      if (value === undefined) continue;
+      if (value === null || typeof value === "object") throw ownerMismatch(path);
+      named[path] = this._prepareFilterValue(path, value);
+    }
+    return isEmptyObject(named) ? filter : ({ ...named, ...filter } as FilterExpr);
+  }
+
+  private _identifyingFilter(
+    payload: Record<string, unknown>,
+    opts?: TIdResolveOptions,
+  ): FilterExpr {
     const pkFields = this.primaryKeys;
+    payload = this._withOwnerKeys(payload);
 
     const names = (field: string) => payload[field] != null && !getDbFieldOp(payload[field]);
     const missingKey = () => {
@@ -3758,20 +3888,13 @@ export class AtscriptDbTable<
     // the child's own limit here would reject children whose own table is
     // unannotated but whose parent's limit admits them.
     const validator = this.getValidator("insert");
-    const ctx: DbValidationContext = { mode: "insert", navFields: this._meta.navFields };
+    const ctx = this._validationCtx("insert");
     // Children arrive from an already deep-pruned root payload: own keys only.
     const prepared = this._insertRows(items, _shallowPrunedClone);
     validateBatch(validator, prepared, ctx);
 
     // FK validation — of the rows as they will be written
-    await this._integrity.validateForeignKeys(
-      prepared,
-      this._meta,
-      this._fkLookupResolver,
-      this._writeTableResolver,
-      false,
-      opts?.excludeFkTargetTable,
-    );
+    await this._validateForeignKeys(prepared, false, opts?.excludeFkTargetTable);
   }
 
   /**
@@ -3810,14 +3933,7 @@ export class AtscriptDbTable<
         await planNestedInsertLinks(host, rows, rows, opts.excludeFkTargetTables);
       } else {
         if (opts.checkFks) {
-          await this._integrity.validateForeignKeys(
-            rows,
-            this._meta,
-            this._fkLookupResolver,
-            this._writeTableResolver,
-            false,
-            opts.excludeFkTargetTables,
-          );
+          await this._validateForeignKeys(rows, false, opts.excludeFkTargetTables);
         }
         if (canNest && carriesNav) {
           await preValidateNestedFrom(host, rows, rows, opts.excludeFkTargetTables);

@@ -175,6 +175,18 @@ export { isColumnTypeChanged } from "./schema/column-diff";
 export { fkColumns, fkKey } from "./schema/fk-diff";
 export { ALL_AGGREGATE_FNS } from "./query/aggregate-fns";
 export { DbSpace } from "./table/db-space";
+// ── The owner of a row (`@db.table.ownedBy`) ─────────────────────────────────
+export { DbOwnerSpace } from "./table/owner-space";
+export { ownershipOf } from "./table/ownership";
+export type { TOwnerField, TOwnership } from "./table/ownership";
+export type {
+  OwnedDbTable,
+  OwnedDbView,
+  OwnerKeyOf,
+  OwnerOf,
+  TDbOwner,
+  TOwnedType,
+} from "./owner-types";
 export type { TAdapterFactory, TDbSpaceOptions } from "./table/db-space";
 export { UniquSelect, aggregateColumns } from "./query/uniqu-select";
 export type { TExprAggregate, TFirstLast, TRowOrderKey } from "./query/uniqu-select";

@@ -638,9 +638,10 @@ export class SchemaSync {
       // an object to sync (a namespace of models may list it).
       if (aliasTargetOf(type)) continue;
       // A view the space refuses to read through stays in: pre-flight reports it
-      const readable = isViewType(type)
-        ? this.space._getViewUnchecked(type)
-        : this.space.getTable(type);
+      // Sync works on the table, not on somebody's rows
+      const readable = (
+        isViewType(type) ? this.space._getViewUnchecked(type) : this.space.getTable(type)
+      )._unowned();
       if (readable.isView) {
         const view = readable as AtscriptDbView;
         if (view.isExternal) {

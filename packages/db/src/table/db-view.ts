@@ -13,6 +13,7 @@ import type {
 } from "@atscript/typescript/utils";
 
 import type { BaseDbAdapter } from "../base-adapter";
+import type { OwnerOf } from "../owner-types";
 import type { NullableOptional, TDbCollation, TIdentification, TIdResolveOptions } from "../types";
 import { AtscriptDbReadable } from "./db-readable";
 import {
@@ -319,6 +320,18 @@ export class AtscriptDbView<
     return true;
   }
 
+  /** {@link AtscriptDbReadable.of} */
+  override of(
+    owner: OwnerOf<T>,
+  ): AtscriptDbView<T, DataType, FlatType, A, IdType, OwnProps, NavType> {
+    return super.of(owner) as this;
+  }
+
+  /** {@link AtscriptDbReadable.ofAll} */
+  override ofAll(): AtscriptDbView<T, DataType, FlatType, A, IdType, OwnProps, NavType> {
+    return super.ofAll() as this;
+  }
+
   /**
    * Builds the view's metadata — first stamping its fields with their
    * sources' read seals (`inheritViewFieldSeals`, once per view type), so
@@ -572,7 +585,8 @@ export class AtscriptDbView<
     if (this.isExternal) return [];
     const { entryType, joins } = this.viewPlan;
     const types = [entryType(), ...joins.map((join) => join.targetType())];
-    return types.flatMap((type) => this._resolve(viewSourceOf(type).type) ?? []);
+    // (for the engine that reads them: their adapters, whoever owns the rows)
+    return types.flatMap((type) => this._resolve(viewSourceOf(type).type)?._unowned() ?? []);
   }
 
   /** A readable of this view's DbSpace for `type` (`undefined` without a resolver). */

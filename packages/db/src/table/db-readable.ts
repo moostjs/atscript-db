@@ -138,10 +138,22 @@ import { geoIndexNotFoundMessage, searchIndexNotFound } from "../shared/index-me
 import { canonicalLong } from "../shared/exact";
 import { deletePath, isEmptyObject, selfOrAncestor } from "../shared/object";
 import { rowMatchesKey } from "../shared/keys";
+import type { OwnerOf } from "../owner-types";
 import type { TDbTimeSeries } from "../shared/time-series";
 import { storedValuesFilter } from "../query/normalize-filter";
 import { unionValueMembers } from "../shared/union-shape";
 import { acceptsFilterValue } from "../query/filter-values";
+import { guardAdapter, type TStoredOwner } from "./owner-guard";
+import {
+  namedOwner,
+  ownedFields,
+  ownerError,
+  ownerFor,
+  ownershipOf,
+  type TOwnedField,
+  type TOwnership,
+  type TRowOwner,
+} from "./ownership";
 
 /** A read translated for the adapter, with what finishing its rows needs — see `_translateRead`. */
 interface TReadPlan {
@@ -486,6 +498,71 @@ function objectIdText(value: unknown): unknown {
 }
 
 /**
+ * What reads or writes rows of the table — refused, before anything else is
+ * looked at, on a table with an owner that nobody named. A spec checks that
+ * every public method of the table classes is here or known to touch no row.
+ * @internal
+ */
+export const ROW_METHODS = [
+  "findOne",
+  "findMany",
+  "findManyWithCount",
+  "findById",
+  "findOneByRow",
+  "resolveRowFilter",
+  "count",
+  "aggregate",
+  "search",
+  "searchWithCount",
+  "vectorSearch",
+  "vectorSearchWithCount",
+  "geoSearch",
+  "geoSearchWithCount",
+  "loadRelations",
+  "insertOne",
+  "insertMany",
+  "replaceOne",
+  "bulkReplace",
+  "replaceMany",
+  "updateOne",
+  "bulkUpdate",
+  "updateMany",
+  "touchMany",
+  "deleteOne",
+  "deleteMany",
+  "validateRows",
+  "preValidateItems",
+  "_preflightNested",
+  "_findManyForRelation",
+  "_checkForRelation",
+  "_loadRelationsByReads",
+] as const;
+
+/** {@link ROW_METHODS} other tables and their adapters read this one through, which answer at once. */
+const RELATED_ROW_METHODS = [
+  "_translateForAdapter",
+  "_planRelationRead",
+  "_resolveWithInRead",
+  "_guardRelationOperand",
+  "_resolveRelationOperand",
+] as const;
+
+function fieldList(names: readonly string[]): string {
+  return names.map((name) => `"${name}"`).join(", ");
+}
+
+/** A related table as the rows of `owner` lead to it. */
+function withOwner(table: unknown, owner: TRowOwner | "all"): unknown {
+  if (!table) return table;
+  const readable = table as Partial<Pick<AtscriptDbReadable, "_withOwner">>;
+  if (typeof readable._withOwner === "function") return readable._withOwner(owner);
+  throw ownerError(
+    "OWNER_MISSING",
+    "A related table does not come from a DbSpace: it cannot be bound to an owner",
+  );
+}
+
+/**
  * A typed read's query `Q` with each control a keyword of {@link DbReadControls}: a
  * misspelled one fails to compile, beside valid ones too.
  */
@@ -568,6 +645,272 @@ export class AtscriptDbReadable<
 
     // Establish bidirectional relationship
     adapter.registerReadable(this, logger);
+
+    this._ownership = ownershipOf(_type);
+    if (this._ownership) this._refuseRows(this._noOwnerMessage());
+  }
+
+  // ── The owner of a row (`@db.table.ownedBy`) ──────────────────────────────
+  //
+  // Three kinds of objects over one table:
+  //
+  // - the table itself (`DbSpace.getTable`, `new AtscriptDbTable`): it
+  //   describes the table; of one with an owner it refuses every row;
+  // - `of(owner)`: every row it reads or writes belongs to the owner;
+  // - `ofAll()`: the rows of every owner.
+  //
+  // The last two are made from the first ({@link _derive}) and differ in the
+  // adapter they hold (`guardAdapter`) and in what a related table is to them:
+  // bound to the same owner, or the rows of all.
+
+  /** Whose rows this type holds; `undefined`: it has nothing to do with owners. */
+  protected readonly _ownership: TOwnership | undefined;
+  /** The adapter behind the guard that {@link adapter} is on a table with an owner. */
+  private _guarded?: A;
+  /** The table itself, on an object `of()` / `ofAll()` made. */
+  protected _origin?: this;
+  /** Whose rows an object made by {@link _derive} — and every table it leads to — works on. */
+  protected _rowsOf?: TRowOwner | "all";
+  /** On a table bound to an owner: its fields, with the value each row holds. */
+  protected _owned?: readonly TOwnedField[];
+  private _allRows?: this;
+
+  /** @internal The adapter itself — for the core and for adapters, which address stores, not rows. */
+  public get _store(): A {
+    return this._guarded ?? this.adapter;
+  }
+
+  /**
+   * This table or view with the rows of one owner (`@db.table.ownedBy`):
+   * every read, count, search, change and delete gets the owner added, a new
+   * row gets it filled in, and it can never be changed. A row of somebody
+   * else is like a missing one. Related tables are bound to the same owner.
+   *
+   * ```typescript
+   * const mine = invoices.of(tenantId)
+   * await mine.findMany({ filter: { state: 'open' }, controls: {} })
+   * ```
+   *
+   * @param owner - the value of the owner field; of an owner of several
+   *   fields an object with all of them.
+   * @throws DbError `OWNER_INVALID` for anything that is no owner — empty,
+   *   an object or a list where a value is expected; `OWNER_MISSING` on a
+   *   table without an owner, or a view that cannot tell owners apart.
+   */
+  public of(
+    owner: OwnerOf<T>,
+  ): AtscriptDbReadable<T, DataType, _FlatType, A, IdType, OwnProps, NavType> {
+    const table = this._unbound("of");
+    const fields = table._ownership?.fields;
+    if (!fields) {
+      const why = table._ownership
+        ? `cannot be read for one owner: ${table._ownership.problem} — use ofAll(), or name its owner with @db.table.ownedBy`
+        : "has no owner (@db.table.ownedBy)";
+      throw ownerError("OWNER_MISSING", `"${this.tableName}" ${why}`);
+    }
+    return table._withOwner(ownerFor(fields, owner));
+  }
+
+  /**
+   * This table or view with the rows of every owner — on purpose: the one
+   * way past the owner. Its relations lead to the rows of every owner too.
+   */
+  public ofAll(): AtscriptDbReadable<T, DataType, _FlatType, A, IdType, OwnProps, NavType> {
+    return this._unbound("ofAll")._all();
+  }
+
+  /**
+   * Whose rows this table or view holds (`@db.table.ownedBy`): its owner
+   * `fields`, or — a view that mixes owners — the `problem` why only
+   * {@link ofAll} reads it. `undefined`: it has nothing to do with owners.
+   */
+  public get ownership(): TOwnership | undefined {
+    return this._ownership;
+  }
+
+  /**
+   * The owner this object is bound to by {@link of} (or `DbSpace.of`), a value
+   * per owner field; `undefined` on the table itself and on {@link ofAll}.
+   */
+  public get owner(): Readonly<Record<string, string | number>> | undefined {
+    return typeof this._rowsOf === "object" ? this._rowsOf.values : undefined;
+  }
+
+  /**
+   * @internal The rows a controller serves a request: of every owner, or of
+   * `owner` as {@link of} takes it — on a table without an owner an object
+   * that names its fields, for the related rows.
+   */
+  public _rowsOfOwner(rows: "all" | { owner: unknown }): this {
+    if (rows === "all") return this._all();
+    return this._ownership
+      ? (this.of(rows.owner as OwnerOf<T>) as this)
+      : this._withOwner(namedOwner(rows.owner));
+  }
+
+  /** The table itself, to choose rows from; refused on an object that is bound to an owner. */
+  private _unbound(method: string): this {
+    if (typeof this._rowsOf === "object") {
+      throw ownerError(
+        "OWNER_INVALID",
+        `"${this.tableName}" is bound to an owner already — ${method}() starts from the table itself`,
+      );
+    }
+    return this._origin ?? this;
+  }
+
+  private _all(): this {
+    return (this._allRows ??= this._derive("all"));
+  }
+
+  /**
+   * @internal The rows a caller inside the library works on: all of them, on
+   * a table with an owner; the table itself otherwise.
+   */
+  public _unowned(): this {
+    return this._ownership ? (this._origin ?? this)._all() : this;
+  }
+
+  /**
+   * @internal This table as related tables of `owner`'s rows see it: bound to
+   * it. A table with other owner fields refuses every row; one without an
+   * owner is as always, and leads to `owner`'s rows.
+   */
+  public _withOwner(owner: TRowOwner | "all"): this {
+    if (owner === "all") return this._all();
+    if (!this._ownership) return this._derive(owner);
+    const owned = this._ownership.fields && ownedFields(this._ownership.fields, owner);
+    if (owned) return this._derive(owner, owned);
+    const refused = this._derive(owner);
+    refused._refuseRows(
+      this._ownership.fields
+        ? `"${this.tableName}" belongs to ${fieldList(this._ownership.fields.map((f) => f.name))}, ` +
+            `the owner here is known by ${fieldList(owner.names)}`
+        : this._noOwnerMessage(),
+    );
+    return refused;
+  }
+
+  /** An object over this table with rows of its own choice; the metadata and all caches are shared. */
+  private _derive(rowsOf: TRowOwner | "all", owned?: readonly TOwnedField[]): this {
+    const related = new Map<unknown, unknown>();
+    const bind = <R>(resolver: ((type: never) => R) | undefined) =>
+      resolver &&
+      ((type: never): R => {
+        if (!related.has(type)) related.set(type, withOwner(resolver(type), rowsOf));
+        return related.get(type) as R;
+      });
+    // (the refusals of `_refuseRows` are not enumerable: they are not taken over)
+    const table = Object.assign(Object.create(Object.getPrototypeOf(this) as object), this, {
+      _meta: this._meta.layer(),
+      _tableResolver: bind(this._tableResolver),
+      _writeTableResolver: bind(this._writeTableResolver),
+      adapter: this._store,
+      _guarded: undefined,
+      _allRows: undefined,
+      _origin: this,
+      _rowsOf: rowsOf,
+      _owned: owned,
+    }) as this;
+    if (owned) {
+      let stored: TStoredOwner | undefined;
+      table._guard(() => (stored ??= table._storedOwner(owned)));
+    }
+    return table;
+  }
+
+  private _guard(owner: () => TStoredOwner): void {
+    const store = this._store;
+    const adapter = guardAdapter(store, this.tableName, owner);
+    Object.assign(this, { _guarded: store, adapter });
+  }
+
+  /**
+   * Makes this object refuse every row: at the adapter, and — before
+   * anything else is looked at — in each method that reads or writes rows.
+   */
+  private _refuseRows(message: string): void {
+    const refuse = (): never => {
+      throw ownerError("OWNER_MISSING", message);
+    };
+    this._guard(refuse);
+    for (const name of ROW_METHODS) {
+      if (name in this) Object.defineProperty(this, name, { value: async () => refuse() });
+    }
+    for (const name of RELATED_ROW_METHODS) {
+      if (name in this) Object.defineProperty(this, name, { value: refuse });
+    }
+  }
+
+  private _noOwnerMessage(): string {
+    const ownership = this._ownership!;
+    if (!ownership.fields) {
+      return `"${this.tableName}" cannot be read for one owner: ${ownership.problem} — ofAll() reads the rows of all owners`;
+    }
+    const names = ownership.fields.map((field) => field.name);
+    const call = names.length === 1 ? `of(${names[0]})` : `of({ ${names.join(", ")} })`;
+    return `The rows of "${this.tableName}" belong to an owner — say whose you mean with ${call}, or ofAll() for all of them`;
+  }
+
+  /** The owner as this table's adapter compares and stores it. */
+  protected _storedOwner(owned: readonly TOwnedField[]): TStoredOwner {
+    this._ensureBuilt();
+    const store = this._store;
+    const filter: Record<string, unknown> = {};
+    const row: Record<string, unknown> = {};
+    for (const { path, type, value } of owned) {
+      filter[path] = store.prepareId(value, type);
+      row[path] = value;
+    }
+    const stored = this._fieldMapper.prepareForWrite(row, this._meta, store);
+    return {
+      filter: this._fieldMapper.translateFilter(filter as FilterExpr, this._meta),
+      columns: new Map(
+        owned.map(({ path }) => {
+          const column = this._meta.physicalPath(path);
+          const keptByReplace = this._meta.insertOnly.has(path);
+          return [column, { value: stored[column], path, keptByReplace }];
+        }),
+      ),
+    };
+  }
+
+  /** `filter` on this table's rows, handed to the adapter of ANOTHER table: the owner added here. */
+  private _ownedFilter(filter: FilterExpr | undefined): FilterExpr {
+    const owned = this._owned;
+    if (!owned) return filter ?? {};
+    const own = Object.fromEntries(
+      owned.map(({ path, type, value }) => [path, this._store.prepareId(value, type)]),
+    ) as FilterExpr;
+    return filter && !isEmptyObject(filter as Record<string, unknown>)
+      ? ({ $and: [own, filter] } as FilterExpr)
+      : own;
+  }
+
+  private _ownedQuery(query: Uniquery): Uniquery {
+    return this._owned
+      ? ({ ...query, filter: this._ownedFilter(query.filter) } as Uniquery)
+      : query;
+  }
+
+  /** The host of this object's relational predicates, over the related tables as IT sees them. */
+  private _linkRelationFilters(): void {
+    if (this._meta.relationFilters || this._meta.navFields.size === 0) return;
+    const resolver = this._tableResolver;
+    if (!resolver) return;
+    this._meta.relationFilters = createRelationFilterHost(
+      this,
+      (type) => resolver(type) as unknown as TRelationFilterOwner | undefined,
+    );
+  }
+
+  /**
+   * Whether the adapter loads `$with` relations itself. It joins the tables of
+   * its store as they are, so an object that chose its rows never uses it:
+   * each related table is read by its own object, with its own owner.
+   */
+  private _nativeRelations(): boolean {
+    return this._origin === undefined && this.adapter.supportsNativeRelations();
   }
 
   /**
@@ -587,17 +930,16 @@ export class AtscriptDbReadable<
 
   /** Ensures metadata is built. Called before any metadata access. */
   protected _ensureBuilt(): void {
+    if (this._origin) {
+      this._origin._ensureBuilt();
+      this._linkRelationFilters();
+      return;
+    }
     if (this._spaceClosed) throw spaceClosedError();
     if (!this._meta.isBuilt) {
-      this._meta.build(this.type, this.adapter, this.logger);
-      if (this._meta.navFields.size > 0 && this._tableResolver) {
-        const resolver = this._tableResolver;
-        this._meta.relationFilters = createRelationFilterHost(
-          this,
-          (type) => resolver(type) as unknown as TRelationFilterOwner | undefined,
-        );
-      }
-      this._relationsProblem = relationCapabilityProblem(this._meta, this.adapter, this.tableName);
+      this._meta.build(this.type, this._store, this.logger);
+      this._linkRelationFilters();
+      this._relationsProblem = relationCapabilityProblem(this._meta, this._store, this.tableName);
     }
     // The adapter's `filterOps` refuse a key field the core's own reads need.
     if (this._meta.filterOpsProblem) {
@@ -686,7 +1028,7 @@ export class AtscriptDbReadable<
    */
   public _resolveRelationOperand(filter: FilterExpr, depth: number): FilterExpr {
     this._ensureBuilt();
-    return this._fieldMapper.translateFilter(filter, this._meta, depth);
+    return this._fieldMapper.translateFilter(this._ownedFilter(filter), this._meta, depth);
   }
 
   /**
@@ -701,7 +1043,7 @@ export class AtscriptDbReadable<
     this._ensureBuilt();
     this._guardQuery(query);
     return this._fieldMapper.translateQuery(
-      this._withStableSort(this._plannedSelect(query)),
+      this._withStableSort(this._plannedSelect(this._ownedQuery(query))),
       this._meta,
     );
   }
@@ -1371,7 +1713,7 @@ export class AtscriptDbReadable<
       withRelations,
       // One level: each relation read plans its own nested `$with`.
       withPlan:
-        withRelations?.length && !this.adapter.supportsNativeRelations()
+        withRelations?.length && !this._nativeRelations()
           ? planWith(this as unknown as TWithPlanHost, withRelations)
           : undefined,
       widened,
@@ -1571,7 +1913,7 @@ export class AtscriptDbReadable<
           );
         keys = fk?.targetFields ?? [];
       }
-      if (relation && this.adapter.supportsNativeRelations()) {
+      if (relation && this._nativeRelations()) {
         keys = [...new Set([...keys, ...this.primaryKeys])];
       }
       cache.set(relName, keys);
@@ -1870,7 +2212,7 @@ export class AtscriptDbReadable<
       void this._translateRead(asWritten).translated.controls.$select?.asArray;
     }
     const read = this._translateRead({
-      ...query,
+      ...this._ownedQuery(query),
       controls: ensureSelectIncludesFields(controls, joinFields),
     } as Uniquery);
     return excluded.length > 0 ? { ...read, widened: [...read.widened, ...excluded] } : read;
@@ -2914,7 +3256,7 @@ export class AtscriptDbReadable<
       return filter ? [filter] : [];
     }
 
-    const idObj = isScalar ? null : (id as Record<string, unknown>);
+    const idObj = isScalar ? null : this._withOwnerKeys(id as Record<string, unknown>);
     if (idObj && pkWins && pkFields.length > 0) {
       const pkFilter = this._tryCompoundFilter(pkFields, idObj);
       if (pkFilter) return [pkFilter];
@@ -2949,6 +3291,14 @@ export class AtscriptDbReadable<
     }
 
     return candidates;
+  }
+
+  /** `key` with the owner's fields it leaves out: a key they are a part of is whole without them. */
+  protected _withOwnerKeys(key: Record<string, unknown>): Record<string, unknown> {
+    if (!this._owned) return key;
+    const own = Object.fromEntries(this._owned.map(({ path, value }) => [path, value]));
+    for (const field in key) if (key[field] !== undefined) own[field] = key[field] as never;
+    return own;
   }
 
   /**

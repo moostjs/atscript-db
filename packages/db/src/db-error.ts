@@ -38,6 +38,25 @@ export type DbErrorCode =
    * gives one. moost-db: 409 with a neutral text, the message in the log only.
    */
   | "RULE_VIOLATION"
+  // ── The owner of a row (@db.table.ownedBy) ──
+  /**
+   * The table or view has an owner and nobody said whose rows are meant: a
+   * data method was called on the table itself instead of `of(owner)` or
+   * `ofAll()`, or a relation leads to such a table from one that has no owner
+   * to give. moost-db: 500 with a neutral text, the message in the log only.
+   */
+  | "OWNER_MISSING"
+  /**
+   * What `of()` was given is no owner: empty, not a value of the field, or
+   * with other fields than the table's owner has. moost-db: 500 with a
+   * neutral text.
+   */
+  | "OWNER_INVALID"
+  /**
+   * A write through a table bound to an owner names another owner, or would
+   * change the owner of a stored row — at the path of the field. moost-db: 400.
+   */
+  | "OWNER_MISMATCH"
   /**
    * Something else than the table is stored under its name: for a
    * `@db.mongo.timeseries` table an ordinary collection, or a time series over

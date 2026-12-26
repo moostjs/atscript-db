@@ -27,7 +27,7 @@ export type TCascadePin = FilterExpr[] | undefined;
 export abstract class IntegrityStrategy {
   abstract validateForeignKeys(
     items: Array<Record<string, unknown>>,
-    meta: TableMetadata,
+    meta: Pick<TableMetadata, "foreignKeys">,
     fkLookupResolver: TFkLookupResolver | undefined,
     writeTableResolver: TWriteTableResolver | undefined,
     partial?: boolean,

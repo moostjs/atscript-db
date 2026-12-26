@@ -3,6 +3,8 @@ import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 import { fkLookupTargetOf } from "./fk-lookup";
 import { AtscriptDbTable } from "./db-table";
 import { AtscriptDbView } from "./db-view";
+import { DbOwnerSpace } from "./owner-space";
+import type { OwnedDbTable, OwnedDbView, TKnown, TOwnedType } from "../owner-types";
 import { readThroughRefusal, ViewReadThroughAdapter } from "./view-read-through";
 import { isViewType } from "../rel/relation-helpers";
 import { viewEntryType } from "../shared/view-entry";
@@ -156,6 +158,24 @@ export class DbSpace implements AsyncDisposable {
   }
 
   /**
+   * This space for the rows of one owner: its tables and views are bound
+   * already (`@db.table.ownedBy`), and nothing in it leads to the rows of
+   * somebody else.
+   *
+   * ```typescript
+   * const books = db.of({ tenantId })
+   * await books.getTable(Invoice).findMany({ filter: { state: 'open' }, controls: {} })
+   * ```
+   *
+   * @param owner - an object with a value for each owner field, by name.
+   * @throws DbError `OWNER_INVALID` when a value is empty or no value.
+   */
+  of(owner: Readonly<Record<string, string | number>>): DbOwnerSpace {
+    this._assertOpen();
+    return new DbOwnerSpace(this, owner);
+  }
+
+  /**
    * Auto-detects whether the type is a table or view and returns the
    * appropriate instance. Uses `@db.view` or `@db.view.for` presence to distinguish.
    */
@@ -170,7 +190,11 @@ export class DbSpace implements AsyncDisposable {
   /**
    * Returns the table for the given annotated type.
    * Creates the table + adapter on first access, caches for subsequent calls.
+   * A table with an owner (`@db.table.ownedBy`) has no rows to give before
+   * `of(owner)` or `ofAll()` says whose are meant.
    */
+  getTable<T extends TOwnedType>(type: TKnown<T>, logger?: TGenericLogger): OwnedDbTable<T>;
+  getTable<T extends TAtscriptAnnotatedType>(type: T, logger?: TGenericLogger): AtscriptDbTable<T>;
   getTable<T extends TAtscriptAnnotatedType>(type: T, logger?: TGenericLogger): AtscriptDbTable<T> {
     this._assertOpen();
     let readable = this._readables.get(type) as AtscriptDbTable<T> | undefined;
@@ -192,7 +216,11 @@ export class DbSpace implements AsyncDisposable {
       this._fkLookupTargets.clear();
       this._referencedFields = undefined;
       readable.setCascadeResolver((tableName) => this._getCascadeTargets(tableName));
-      readable.setFkLookupResolver((tableName) => this._getFkLookupTarget(tableName));
+      readable.setFkLookupResolver((tableName, owner) =>
+        owner
+          ? this._findTable(tableName)?._ownedFkTarget(owner)
+          : this._getFkLookupTarget(tableName),
+      );
       readable.setEncryption(this._encryption);
       readable.setUnwritable(this._unwritable);
       this._readables.set(type, readable as AtscriptDbReadable);
@@ -210,6 +238,8 @@ export class DbSpace implements AsyncDisposable {
    * So does a `@db.view.writable` view whose rows are not 1:1 with its entry
    * table's (`AtscriptDbView.writableRefusal`).
    */
+  getView<T extends TOwnedType>(type: TKnown<T>, logger?: TGenericLogger): OwnedDbView<T>;
+  getView<T extends TAtscriptAnnotatedType>(type: T, logger?: TGenericLogger): AtscriptDbView<T>;
   getView<T extends TAtscriptAnnotatedType>(type: T, logger?: TGenericLogger): AtscriptDbView<T> {
     const view = this._getViewUnchecked(type, logger);
     const refusal = readThroughRefusal(view as AtscriptDbView) ?? view.writableRefusal();
@@ -256,12 +286,14 @@ export class DbSpace implements AsyncDisposable {
     if (adapter.supportsNativeViews()) return adapter;
     const entry = viewEntryType(type);
     if (!entry || isViewType(entry) || aliasTargetOf(entry)) return adapter;
-    return new ViewReadThroughAdapter(this.getTable(entry).dbAdapter);
+    return new ViewReadThroughAdapter(this.getTable(entry)._store);
   }
 
   /**
    * Returns the adapter for the given annotated type.
    * Creates the table/view + adapter on first access if needed.
+   * The one of a table with an owner answers questions and opens
+   * transactions; `getTable(type).ofAll().dbAdapter` also reaches rows.
    */
   getAdapter(type: TAtscriptAnnotatedType): BaseDbAdapter {
     this._assertOpen();
@@ -451,11 +483,12 @@ export class DbSpace implements AsyncDisposable {
             fk,
             childTable: table.tableName,
             defaults: () => table._literalDefaults(fk.fields),
-            deleteMany: (filter) => table.deleteMany(filter as any),
+            // (a cascade follows the key whoever owns the child, as a database's own does)
+            deleteMany: (filter) => table._unowned().deleteMany(filter as any),
             // the cascade's own write: a create-only foreign key is cleared too
             updateMany: (filter, data) =>
-              table.updateMany(filter as any, data as any, SERVER_WRITE),
-            count: (filter) => table.count({ filter: filter as any }),
+              table._unowned().updateMany(filter as any, data as any, SERVER_WRITE),
+            count: (filter) => table._unowned().count({ filter: filter as any }),
           });
         }
       }
@@ -477,10 +510,13 @@ export class DbSpace implements AsyncDisposable {
   }
 
   private _scanFkLookupTarget(tableName: string): TFkLookupTarget | undefined {
+    const table = this._findTable(tableName);
+    return table && fkLookupTargetOf(table._unowned());
+  }
+
+  private _findTable(tableName: string): AtscriptDbTable | undefined {
     for (const table of this._allTables) {
-      if (table.tableName === tableName) {
-        return fkLookupTargetOf(table);
-      }
+      if (table.tableName === tableName) return table;
     }
     return undefined;
   }

@@ -280,7 +280,8 @@ export interface TRelationFilterHost {
 export interface TRelationFilterOwner {
   /** The name other tables' foreign keys give this table's rows (`AtscriptDbReadable.relationTableName`). */
   readonly relationTableName: string;
-  getAdapter(): BaseDbAdapter;
+  /** The adapter itself: predicates join stores (`AtscriptDbReadable._store`). */
+  readonly _store: BaseDbAdapter;
   getMetadata(): TableMetadata;
   /** Guard an operand against THIS table (filter guard + path guard), `state` at its level. */
   _guardRelationOperand(filter: FilterExpr, state: TRelGuardState): void;
@@ -439,7 +440,7 @@ export function createRelationFilterHost(
   // databases of one class cannot be joined in one statement or pipeline.
   // Messages name the navigation path only — never a physical table name.
   const sameAdapter = (other: TRelationFilterOwner, path: string, what: string) => {
-    if (!owner.getAdapter().sharesStoreWith(other.getAdapter())) {
+    if (!owner._store.sharesStoreWith(other._store)) {
       throw notSupported(
         path,
         `Relational predicate on "${path}": the ${what} table lives in a different database or adapter`,
@@ -530,7 +531,7 @@ export function createRelationFilterHost(
   };
 
   const tableOf = (o: TRelationFilterOwner): TRelationFilterTable => {
-    const adapter = o.getAdapter();
+    const adapter = o._store;
     return { table: adapter.resolveTableName(), name: adapter.resolveTableName(false), adapter };
   };
 
@@ -586,10 +587,10 @@ export function createRelationFilterHost(
             junction: junctionMeta.physicalPath(p.junction),
             target: targetMeta.physicalPath(p.target),
           })),
-          ...(statics.junction
-            ? { filter: plan.junction.owner._resolveRelationOperand(statics.junction, depth) }
-            : {}),
         };
+        // (asked without a condition too: the junction's rows may have an owner)
+        const own = plan.junction.owner._resolveRelationOperand(statics.junction ?? {}, depth);
+        if (Object.keys(own).length > 0) junction = { ...junction, filter: own };
       }
       if (plan.kind === "store") {
         return new ResolvedRelationFilter({

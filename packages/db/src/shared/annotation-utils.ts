@@ -23,6 +23,7 @@ import {
   type TMessages,
 } from "@atscript/core";
 
+import { OWNER_TYPES } from "./owner-rules";
 import { SEARCH_PROBLEM, searchKindOf } from "./search-fields";
 
 // ── Where an annotation lands ───────────────────────────────
@@ -612,6 +613,16 @@ export function isStringValued(
 }
 
 /**
+ * Whether a field may say whose a row is (`@db.table.ownedBy`): a string or a
+ * number — a primitive, a literal, an alias or a reference of one, or a union
+ * of string literals.
+ */
+export function isOwnerValued(field: SemanticNode, doc: AtscriptDoc): boolean {
+  const base = getPrimitiveBaseType(field, doc);
+  return base === undefined ? isStringValued(field.getDefinition(), doc) : OWNER_TYPES.has(base);
+}
+
+/**
  * The interface whose top-level field the annotation's field is — else the
  * structure holding the field (a nested object, a type's structure) — in the
  * type it ends up in ({@link annotationTarget}):
@@ -843,6 +854,38 @@ export function inheritedForeignRelations(token: Token, doc: AtscriptDoc): TMess
   };
   visit(owner, doc);
   return messages;
+}
+
+/**
+ * The owner (`@db.table.ownedBy`) an interface's base has and the interface
+ * itself does not repeat. Interface annotations are not inherited: without
+ * its own the table would give everybody the rows of all owners.
+ */
+export function droppedOwner(
+  owner: SemanticInterfaceNode,
+  doc: AtscriptDoc,
+): { base: string; fields: string[] } | undefined {
+  if (owner.countAnnotations("db.table.ownedBy") > 0) return undefined;
+  const seen = new Set<SemanticNode>();
+  const visit = (
+    iface: SemanticInterfaceNode,
+    ifaceDoc: AtscriptDoc,
+  ): { base: string; fields: string[] } | undefined => {
+    for (const ext of iface.extendsTokens) {
+      const unwound = ifaceDoc.unwindType(ext.text);
+      const base = unwound?.def;
+      if (!base || !isInterface(base) || seen.has(base)) continue;
+      seen.add(base);
+      const fields = (base.annotations ?? [])
+        .filter((a) => a.name === "db.table.ownedBy")
+        .map((a) => a.args[0]?.text ?? "");
+      if (fields.length > 0) return { base: base.id ?? ext.text, fields };
+      const found = visit(base, unwound.doc);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  return visit(owner, doc);
 }
 
 /**

@@ -349,7 +349,7 @@ interface TNestedColumn {
 const nestedColumns = new WeakMap<TableMetadata, TNestedColumn[]>();
 
 function nestedColumnsFor(meta: TableMetadata): TNestedColumn[] {
-  let list = nestedColumns.get(meta);
+  let list = nestedColumns.get(meta.shared);
   if (list === undefined) {
     list = [];
     for (const [physical, fd] of meta.leafByPhysical) {
@@ -363,7 +363,7 @@ function nestedColumnsFor(meta: TableMetadata): TNestedColumn[] {
         partial: meta.presence(fd.path) === "partial",
       });
     }
-    nestedColumns.set(meta, list);
+    nestedColumns.set(meta.shared, list);
   }
   return list;
 }
@@ -443,10 +443,10 @@ interface TReadPlan {
 const readPlans = new WeakMap<TableMetadata, TReadPlan>();
 
 function readPlanFor(meta: TableMetadata): TReadPlan {
-  let plan = readPlans.get(meta);
+  let plan = readPlans.get(meta.shared);
   if (plan === undefined) {
     plan = compileReadPlan(meta);
-    readPlans.set(meta, plan);
+    readPlans.set(meta.shared, plan);
   }
   return plan;
 }
@@ -537,10 +537,10 @@ interface TWriteNode {
 const writePlans = new WeakMap<TableMetadata, Map<string, TWriteNode>>();
 
 function writePlanFor(meta: TableMetadata): Map<string, TWriteNode> {
-  let root = writePlans.get(meta);
+  let root = writePlans.get(meta.shared);
   if (root === undefined) {
     root = new Map();
-    writePlans.set(meta, root);
+    writePlans.set(meta.shared, root);
   }
   return root;
 }

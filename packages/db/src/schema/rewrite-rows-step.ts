@@ -121,7 +121,7 @@ async function rewriteRows(
   opts: TRewriteFieldOptions<any> | TRewriteRowOptions<any>,
   batchSize: number,
 ): Promise<TDataStepOutcome> {
-  const table = space.getTable(type) as any;
+  const table = space.getTable(type)._unowned() as any;
   const keys = table.primaryKeys as readonly string[];
   if (keys.length === 0) {
     throw new Error(`rewriteRowsStep: table "${table.tableName}" has no primary key`);

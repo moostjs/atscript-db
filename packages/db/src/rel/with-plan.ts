@@ -135,7 +135,8 @@ export function planWith(
 /** A related table of an in-read plan (an `AtscriptDbReadable`). */
 export interface TInReadTable {
   readonly tableName: string;
-  getAdapter(): BaseDbAdapter;
+  /** The adapter itself: the relation is read by the store (`AtscriptDbReadable._store`). */
+  readonly _store: BaseDbAdapter;
   _translateForAdapter(query: Uniquery): DbQuery;
   _resolveWithInRead(withRelations: WithRelation[], path: string): TInReadPlan;
   _rowsFromInRead(
@@ -190,7 +191,7 @@ export function resolveWithInRead(
         `Relation "${where}" of "${host.tableName}": the table resolver's table cannot be read in-read`,
       );
     }
-    const adapter = target.getAdapter();
+    const adapter = target._store;
     if (!host.adapter.sharesStoreWith(adapter)) {
       throw notSupported(
         `Relation "${where}": the related table lives in a different database or adapter — the ${adapterName} adapter reads relations inside the read`,

@@ -380,7 +380,9 @@ export interface TFieldMeta {
    * server marks every field not in the model's write model: a
    * `@db.column.derived` field, a `@db.compute` or `@db.compute.host` view
    * field, and a `@db.view.writable` view's own fields (join columns,
-   * computed fields); a permission overlay may mark more. A write payload
+   * computed fields) — and the owner fields (`@db.table.ownedBy`) of an
+   * endpoint that serves the rows of one owner, where another value is a
+   * 400; a permission overlay may mark more. A write payload
    * carrying it is accepted and the key is dropped (a field operator —
    * `$inc` / `$mul` — on a derived column is a 400). UIs render it read-only
    * and never send it. `derived` / `computed` / `hostComputed` say why.
@@ -1632,8 +1634,15 @@ export interface TFkLookupTarget {
 /**
  * Callback that resolves a table name to a queryable target for FK validation.
  * Returns undefined if the target table is not registered in the space.
+ *
+ * With `owner` — the values of the owner fields (`@db.table.ownedBy`) of the
+ * rows that hold the key: a target that finds only rows with the same value
+ * in each owner field it has too, and `undefined` when it has none of them.
  */
-export type TFkLookupResolver = (tableName: string) => TFkLookupTarget | undefined;
+export type TFkLookupResolver = (
+  tableName: string,
+  owner?: Readonly<Record<string, string | number>>,
+) => TFkLookupTarget | undefined;
 
 // ── Relation Types ───────────────────────────────────────────────────────
 

@@ -56,7 +56,7 @@ export class ApplicationIntegrity extends IntegrityStrategy {
    */
   async validateForeignKeys(
     items: Array<Record<string, unknown>>,
-    meta: TableMetadata,
+    meta: Pick<TableMetadata, "foreignKeys">,
     fkLookupResolver: TFkLookupResolver | undefined,
     writeTableResolver: TWriteTableResolver | undefined,
     _partial?: boolean,

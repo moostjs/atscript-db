@@ -1,13 +1,16 @@
 import { AnnotationSpec, annotationExample } from "@atscript/core";
 import type { TAnnotationsTree } from "@atscript/core";
 import type { TMessages } from "@atscript/core";
-import type { AtscriptDoc, SemanticNode } from "@atscript/core";
+import type { AtscriptDoc, SemanticNode, Token } from "@atscript/core";
 import { isInterface } from "@atscript/core";
 import {
   annotationTarget,
+  droppedOwner,
   effectiveAnnotations,
   getTypeFields,
   inheritedForeignRelations,
+  isNullableUnion,
+  isOwnerValued,
   overriddenInherited,
 } from "../../shared/annotation-utils";
 import {
@@ -16,7 +19,14 @@ import {
   appendOnlyActionProblem,
   WRITING_ACTIONS,
 } from "../../shared/insert-only";
+import {
+  OWNER_CHANGING_ACTIONS,
+  OWNER_INCOMPATIBLE,
+  OWNER_MOVES,
+  ownerFieldMessage,
+} from "../../shared/owner-rules";
 import { hasAnyViewAnnotation } from "../../shared/validation-utils";
+import { fieldScopes, ownerFieldValues } from "../lsp-scopes";
 import { inheritedVersionProblems } from "./column";
 import { inheritedForeignKeyProblems } from "./rel";
 
@@ -59,6 +69,16 @@ export const dbTableAnnotations: TAnnotationsTree = {
           errors.push(...inheritedForeignRelations(token, doc));
           errors.push(...inheritedVersionProblems(owner, doc, token.range));
           errors.push(...inheritedForeignKeyProblems(owner, doc, token.range));
+          const dropped = droppedOwner(token.parentNode, doc);
+          if (dropped) {
+            errors.push({
+              message:
+                `The rows of "${dropped.base}" belong to an owner, and an interface that extends it does not inherit that — ` +
+                `repeat ${dropped.fields.map((field) => `@db.table.ownedBy '${field}'`).join(" and ")} here`,
+              severity: 1,
+              range: token.range,
+            });
+          }
         }
         return errors;
       },
@@ -114,6 +134,38 @@ export const dbTableAnnotations: TAnnotationsTree = {
           message,
           range: token.range,
         })),
+    }),
+
+    ownedBy: new AnnotationSpec({
+      description: annotationExample(
+        "Names the field that says **whose a row is** — for a table that many customers (tenants) share." +
+          "\n\n" +
+          "- The table then answers nothing by itself: `table.of(tenantId)` works on the rows of one owner, " +
+          "`table.ofAll()` on the rows of all, on purpose. Forgetting it throws `OWNER_MISSING`.\n" +
+          "- `of()` adds the owner to every read, count, search, change and delete, fills it into new rows, and never changes it.\n" +
+          "- Repeat the annotation for an owner of several fields: `table.of({ tenantId, bookId })`.\n" +
+          "- The field is required, a string or a number of the interface itself.\n" +
+          "- An HTTP controller of the table must implement `rowOwner()`.",
+        '@db.table "invoices"',
+        '@db.table.ownedBy "tenantId"',
+        "export interface Invoice {",
+        "  @meta.id",
+        "  id: string",
+        "  tenantId: Tenant.id",
+        "}",
+      ),
+      nodeType: ["interface"],
+      passedWhenReferred: false,
+      multiple: true,
+      mergeStrategy: "append",
+      argument: {
+        name: "field",
+        type: "string",
+        description: "Name of the field that holds the owner of a row.",
+        valueScope: ownerFieldValues,
+        fieldScope: fieldScopes.ownerField,
+      },
+      validate: ownedByProblems,
     }),
 
     preferredId: {
@@ -380,6 +432,43 @@ function appendOnlyProblems(
     }
   }
   return out;
+}
+
+/** What is wrong with a `@db.table.ownedBy`: where it stands, and the field it names. */
+function ownedByProblems(token: Token, args: Token[], doc: AtscriptDoc): TMessages {
+  const owner = annotationTarget(token, doc);
+  if (!owner) return [];
+  if (owner.countAnnotations("db.table") === 0 && owner.countAnnotations("db.view") === 0) {
+    const message = "@db.table.ownedBy requires @db.table or @db.view on the same interface";
+    return [{ message, severity: 1, range: token.range }];
+  }
+  const arg = args[0];
+  const name = arg?.text;
+  if (!arg || name === undefined) return [];
+  const error = (message: string): TMessages => [{ message, severity: 1, range: arg.range }];
+  const named = owner.annotations?.filter(
+    (a) => a.name === "db.table.ownedBy" && a.args[0]?.text === name,
+  );
+  if (named && named.length > 1 && named[0]!.token !== token) {
+    return error(ownerFieldMessage.repeated(name));
+  }
+  const field = getTypeFields(owner, doc)?.get(name);
+  if (!field) return error(ownerFieldMessage.unknown(name, owner.id ?? ""));
+  const annotations =
+    overriddenInherited(owner, doc).get(name)?.annotations ?? effectiveAnnotations(field, doc);
+  for (const [annotation, why] of OWNER_INCOMPATIBLE) {
+    if (annotations.some((a) => a.name === annotation)) {
+      return error(ownerFieldMessage.incompatible(name, annotation, why));
+    }
+  }
+  const action = annotations.find((a) => a.name === "db.rel.onDelete")?.args[0]?.text;
+  if (action && OWNER_CHANGING_ACTIONS.has(action)) {
+    return error(ownerFieldMessage.incompatible(name, `db.rel.onDelete '${action}'`, OWNER_MOVES));
+  }
+  if (field.token("optional") || isNullableUnion(field.getDefinition(), doc)) {
+    return error(ownerFieldMessage.optional(name));
+  }
+  return isOwnerValued(field, doc) ? [] : error(ownerFieldMessage.type(name));
 }
 
 /** The `@db.index.unique` groups of an interface's fields, inherited ones included, in order. */
