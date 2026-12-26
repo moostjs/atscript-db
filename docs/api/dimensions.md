@@ -50,7 +50,7 @@ await payments.aggregate({
 // ]
 ```
 
-This is the text that SQLite gives. PostgreSQL and MySQL write `"49.50"`, which is the same value: see [Exact Numbers](/api/exact-numbers).
+This is the text that SQLite gives. PostgreSQL, MySQL and SQL Server write `"49.50"`, which is the same value: see [Exact Numbers](/api/exact-numbers).
 
 ## What the marks change
 

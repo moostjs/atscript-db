@@ -30,11 +30,11 @@ name: string
 description: string
 ```
 
-| Database             | Weights                                                                      |
-| -------------------- | ---------------------------------------------------------------------------- |
-| SQLite, MongoDB      | used as they are                                                             |
-| PostgreSQL           | only as steps: it knows four levels, the highest weight gets the highest one |
-| MySQL, MongoDB Atlas | ignored                                                                      |
+| Database                         | Weights                                                                      |
+| -------------------------------- | ---------------------------------------------------------------------------- |
+| SQLite, MongoDB                  | used as they are                                                             |
+| PostgreSQL                       | only as steps: it knows four levels, the highest weight gets the highest one |
+| MySQL, SQL Server, MongoDB Atlas | ignored                                                                      |
 
 ## Your own order
 

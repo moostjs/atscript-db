@@ -26,7 +26,7 @@ Over HTTP it is the same:
 curl "http://localhost:3000/products/query?\$search=tea&\$snippet=description:4&\$select=name"
 ```
 
-Snippets work on SQLite, PostgreSQL and MongoDB Atlas. MySQL, the text index of MongoDB, the memory database and the [search without an index](./fallback) refuse them with `NOT_SUPPORTED`.
+Snippets work on SQLite, PostgreSQL and MongoDB Atlas. MySQL, [SQL Server](/adapters/mssql-search#matching), the text index of MongoDB, the memory database and the [search without an index](./fallback) refuse them with `NOT_SUPPORTED`.
 
 ## The parts
 

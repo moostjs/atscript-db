@@ -58,21 +58,21 @@ These concern one table. It is not touched, the others are changed when you run 
 
 The database refused a change that looked possible. The message begins with the step:
 
-| Beginning                          | Frequent cause                                                                                                                                                       |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Column sync failed on x: …`       | a value that does not fit [the new type](./change-types#values). Something of your own that needs the column. Equal values in a unique field under another collation |
-| `Index/FK sync failed on x: …`     | equal values under a [unique index](./keys-and-indexes#unique). Rows without a partner under a [foreign key](./keys-and-indexes#foreign-keys)                        |
-| `FK sync failed on x: …`           | the same, for tables that refer to each other                                                                                                                        |
-| `JSON column copy failed on x: …`  | a value in the JSON that does not fit [its column](./change-fields#json)                                                                                             |
-| `Table option sync failed on x: …` | an option that the server does not accept                                                                                                                            |
-| `Rename failed on x: …`            | something else has the new name                                                                                                                                      |
-| `Drop of "x" failed: …`            | something of your own needs it                                                                                                                                       |
-| `View sync failed on x: …`         | on PostgreSQL, a [view of your own](./views#postgresql) that reads it                                                                                                |
+| Beginning                          | Frequent cause                                                                                                                                                                                                                                                         |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Column sync failed on x: …`       | a value that does not fit [the new type](./change-types#values). Something of your own that needs the column. Equal values in a unique field under another collation. On SQL Server, something of yours that a [rebuild](/adapters/mssql-rebuild#refused) cannot carry |
+| `Index/FK sync failed on x: …`     | equal values under a [unique index](./keys-and-indexes#unique). Rows without a partner under a [foreign key](./keys-and-indexes#foreign-keys)                                                                                                                          |
+| `FK sync failed on x: …`           | the same, for tables that refer to each other                                                                                                                                                                                                                          |
+| `JSON column copy failed on x: …`  | a value in the JSON that does not fit [its column](./change-fields#json)                                                                                                                                                                                               |
+| `Table option sync failed on x: …` | an option that the server does not accept                                                                                                                                                                                                                              |
+| `Rename failed on x: …`            | something else has the new name                                                                                                                                                                                                                                        |
+| `Drop of "x" failed: …`            | something of your own needs it                                                                                                                                                                                                                                         |
+| `View sync failed on x: …`         | on PostgreSQL, a [view of your own](./views#postgresql) that reads it. On SQL Server, [a view that it cannot build](/adapters/mssql-views#views)                                                                                                                       |
 
 What the database looks like then:
 
 - **All other tables have their changes.** A view can be missing until the next sync if it was to be created again.
-- **In the table with the error**, the steps before the error stay, for example new columns. On PostgreSQL and MySQL a foreign key can be missing until the next sync, and the message says so.
+- **In the table with the error**, the steps before the error stay, for example new columns. On PostgreSQL and MySQL a foreign key can be missing until the next sync, and the message says so. On SQL Server the column changes of a table are [one transaction](/adapters/mssql-schema#failed-run): when one of them fails, none of them stays.
 - **No [data step](./data-steps) has run**, except those before the constraints.
 - **What the plan listed as deleted may be gone.** Removed tables, and removed fields of the other tables, are deleted although one table failed. Use [`--safe`](./safe-mode) to keep them.
 - **The value that did not fit is still there.** The column with the error keeps its type and its values.

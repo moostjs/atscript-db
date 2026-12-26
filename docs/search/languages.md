@@ -32,13 +32,14 @@ With a language, the database knows the forms of a word: `cup` finds "cups", and
 
 The values are `danish`, `dutch`, `english`, `finnish`, `french`, `german`, `hungarian`, `italian`, `norwegian`, `portuguese`, `romanian`, `russian`, `spanish`, `swedish`, `turkish`, and `none` for exactly the words as written.
 
-| Database      | What it can do                                                                                                                                | Without annotation |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| PostgreSQL    | all languages. [`textSearchConfigs`](/adapters/postgresql-search#text-search-configs) replaces the rules of one                               | English            |
-| MongoDB       | all languages                                                                                                                                 | English            |
-| SQLite        | only English. For the others, words are indexed as written, and sync warns, unless you load a [tokenizer](/adapters/sqlite-search#tokenizers) | words as written   |
-| MySQL         | none: the annotation is ignored, and sync warns                                                                                               | words as written   |
-| MongoDB Atlas | not used: Atlas has [settings of its own](/adapters/mongodb-atlas-search)                                                                     |                    |
+| Database      | What it can do                                                                                                                                                         | Without annotation |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| PostgreSQL    | all languages. [`textSearchConfigs`](/adapters/postgresql-search#text-search-configs) replaces the rules of one                                                        | English            |
+| MongoDB       | all languages                                                                                                                                                          | English            |
+| SQLite        | only English. For the others, words are indexed as written, and sync warns, unless you load a [tokenizer](/adapters/sqlite-search#tokenizers)                          | words as written   |
+| MySQL         | none: the annotation is ignored, and sync warns                                                                                                                        | words as written   |
+| SQL Server    | all languages. Finnish and Hungarian need [SQL Server 2025 or Azure SQL](/adapters/mssql-search#matching): on 2022 they are indexed without a language, and sync warns | words as written   |
+| MongoDB Atlas | not used: Atlas has [settings of its own](/adapters/mongodb-atlas-search)                                                                                              |                    |
 
 When you change the language, the next [sync](/sync/) builds the index again.
 
@@ -49,12 +50,13 @@ When you change the language, the next [sync](/sync/) builds the index again.
 | `'all'` | texts with both words                                      |
 | `'any'` | texts with one of them. Those with both usually come first |
 
-Without the annotation, SQLite and PostgreSQL require all words, MySQL and MongoDB any.
+Without the annotation, SQLite and PostgreSQL require all words, MySQL, SQL Server and MongoDB any.
 
 The annotation also changes a few details:
 
 - **PostgreSQL** then understands a `"phrase"`. With `'all'` it also understands `-word` and `or`. With `'any'`, a `-` in front of a word is dropped.
 - **MySQL** with `'all'` understands `tea*`. Words that it does not index, such as `the` and words of one or two letters, are not required. If your server has [other rules](/adapters/mysql-search) for short words, a search for one can find nothing.
+- **SQL Server** with `'all'` leaves out a word that it does not index, such as `the`, instead of finding nothing: `the green tea` finds texts with "green" and "tea". More on [stop words](/adapters/mssql-search#stop-words).
 - **MongoDB** with `'all'` looks for each word as you wrote it: `steaming` does not find "steamed" any more, a `-` in front of a word is ignored, and [alternatives](./terms#alternatives) are refused.
 
 ## Several languages {#several-languages}
@@ -82,7 +84,8 @@ export interface Article {
 await articles.search("lieferung", {}, "de");
 ```
 
-- This works on PostgreSQL, and on SQLite with a tokenizer.
+- This works on PostgreSQL, SQL Server, and on SQLite with a tokenizer.
+- On SQL Server a field has [one language](/adapters/mssql-search#one-index). A field in two indexes of different languages is indexed in the language of the first one, and sync warns.
 - MongoDB has only one text index per collection. If a document has a field with the name `language`, MongoDB takes its value as the language of this document, and refuses values that it does not know.
 - If one field mixes languages, PostgreSQL can use a [configuration of your own](/adapters/postgresql-search#text-search-configs).
 

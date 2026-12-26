@@ -87,7 +87,7 @@ settings: { theme: string }
 | `@db.default.now`                     | the time as text, `"2026-12-25T00:52:06.717Z"`                 | `string`                             |
 | [`@db.default.store`](#default-store) | what the database or service behind your own adapter assigns   | any single value                     |
 
-Use `@db.default.increment` for the primary key. On another field the compiler warns, because a database counts up only its key.
+Use `@db.default.increment` for the primary key. On another field the compiler warns, because a database counts up only its key. On SQL Server, sync refuses such a table: see [Counted keys](/adapters/mssql-schema#increment).
 
 ### Time of creation {#semantic-types}
 

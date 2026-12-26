@@ -230,6 +230,16 @@ const databases: Item[] = [
     page("Schema Changes", "/adapters/mysql-schema"),
     page("Full-Text Search and Vectors", "/adapters/mysql-search"),
   ]),
+  closed("SQL Server", [
+    page("SQL Server", "/adapters/mssql"),
+    page("Connect", "/adapters/mssql-connect"),
+    page("Transactions and Locks", "/adapters/mssql-transactions"),
+    page("Dates and Time Zones", "/adapters/mssql-time"),
+    page("Schema Changes", "/adapters/mssql-schema"),
+    page("Rebuild a Table", "/adapters/mssql-rebuild"),
+    page("Views and Derived Fields", "/adapters/mssql-views"),
+    page("Full-Text and Vector Search", "/adapters/mssql-search"),
+  ]),
   closed("MongoDB", [
     page("MongoDB", "/adapters/mongodb"),
     page("Queries and Views", "/adapters/mongodb-queries"),

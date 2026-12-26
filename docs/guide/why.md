@@ -36,7 +36,7 @@ With Atscript DB you change one file. The table, the type, the rules and the API
 - **You like to write SQL, and to see it.** Drizzle is made for that.
 - **You need a history of schema changes with a way back.** Sync knows the model and the database, and no steps between them.
 - **You start from a large existing database.** No command makes `.as` files from it. You would write the models by hand.
-- **You need vector search on MySQL.** Take [another database](/adapters/) for it.
+- **You need vector search on MySQL or SQL Server 2022.** Take [another database](/adapters/) for it.
 - **You cannot have a build step.** Models are compiled before your code runs.
 - **Your runtime has no `node:async_hooks`.** Transactions need it. Node.js has it.
 - **You want a big community.** Atscript is a small project, and you will find few answers and courses.

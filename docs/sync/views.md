@@ -45,6 +45,8 @@ A view may [read another view](/views/define#views-over-views). Sync creates eac
 
 MySQL does not stop here. If a column is gone, your own view fails when somebody reads it. SQLite refuses to delete a column that a view of yours reads.
 
+On SQL Server a schema-bound view of your own blocks a change of a column that it reads, and the message [names it](/adapters/mssql-schema#dependants). A [materialized view](/adapters/mssql-views#views) is a normal view there, always up to date, so nothing is filled again. Which views fail at sync there is on [Views and Derived Fields on SQL Server](/adapters/mssql-views#views).
+
 ## Rename and remove {#rename}
 
 `@db.view.renamed 'old_name'` gives a view another name. Without it, sync creates the new view and deletes the old one, which comes to the same.

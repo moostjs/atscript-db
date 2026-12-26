@@ -57,7 +57,7 @@ A `DbSpace` is the connection to one database, together with the tables that use
 
 ## Adapter
 
-An adapter translates for one kind of database: SQLite, PostgreSQL, MySQL, MongoDB, or tables in memory. Your code for reading and writing stays the same. Some features depend on the database, search for example. See [Databases](/adapters/) for what each of them can do.
+An adapter translates for one kind of database: SQLite, PostgreSQL, MySQL, SQL Server, MongoDB, or tables in memory. Your code for reading and writing stays the same. Some features depend on the database, search for example. See [Databases](/adapters/) for what each of them can do.
 
 ## Filter and controls
 

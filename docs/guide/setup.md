@@ -27,6 +27,11 @@ npm install @atscript/core @atscript/typescript @atscript/db
 npm install @atscript/db-mysql mysql2
 ```
 
+```bash [SQL Server]
+npm install @atscript/core @atscript/typescript @atscript/db
+npm install @atscript/db-mssql mssql
+```
+
 ```bash [MongoDB]
 npm install @atscript/core @atscript/typescript @atscript/db
 npm install @atscript/db-mongo mongodb@7
@@ -71,6 +76,7 @@ export default defineConfig({
 | SQLite     | `"@atscript/db-sqlite"`   | `"./shop.db"`                                      |
 | PostgreSQL | `"@atscript/db-postgres"` | `"postgresql://user:password@localhost:5432/shop"` |
 | MySQL      | `"@atscript/db-mysql"`    | `"mysql://user:password@localhost:3306/shop"`      |
+| SQL Server | `"@atscript/db-mssql"`    | `"mssql://user:password@localhost:1433/shop"`      |
 | MongoDB    | `"@atscript/db-mongo"`    | `"mongodb://localhost:27017/shop"`                 |
 
 `connection` is the address, or a function that returns it, such as the one above. More settings, such as options of the driver, a choice of files or a [`DbSpace`](/guide/connect) of your own, are in [Connect the Command](/sync/configuration).
@@ -79,12 +85,13 @@ export default defineConfig({
 
 ### Annotations of one database
 
-PostgreSQL, MySQL and MongoDB have annotations of their own. Add the plugin when you use them:
+PostgreSQL, MySQL, SQL Server and MongoDB have annotations of their own. Add the plugin when you use them:
 
 | Annotations                     | Plugin                                                 |
 | ------------------------------- | ------------------------------------------------------ |
 | `@db.pg.*`                      | `PostgresPlugin()` from `@atscript/db-postgres/plugin` |
 | `@db.mysql.*`                   | `MysqlPlugin()` from `@atscript/db-mysql/plugin`       |
+| `@db.mssql.*`                   | `MssqlPlugin()` from `@atscript/db-mssql/plugin`       |
 | `@db.mongo.*`, `mongo.objectId` | `MongoPlugin()` from `@atscript/db-mongo/plugin`       |
 
 ```js
@@ -111,7 +118,7 @@ The `tsconfig.json` is the one that [Atscript needs](https://atscript.dev/packag
 
 These entries load the whole compiler. Import them only in `atscript.config.js` and in build scripts, never in the code of your server:
 
-- `@atscript/db/plugin`, and `/plugin` of `@atscript/db-postgres`, `@atscript/db-mysql` and `@atscript/db-mongo`
+- `@atscript/db/plugin`, and `/plugin` of `@atscript/db-postgres`, `@atscript/db-mysql`, `@atscript/db-mssql` and `@atscript/db-mongo`
 - `@atscript/db/shared`, which has helpers for authors of Atscript plugins
 
 All other entries are made for your server: `@atscript/db`, `@atscript/db/sync`, the packages of the databases, and `@atscript/moost-db`.

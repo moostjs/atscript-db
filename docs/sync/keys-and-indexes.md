@@ -134,9 +134,10 @@ Indexes and triggers that you created yourself belong to the old table. So do `C
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | PostgreSQL | They are created again. If one does not fit the new table, the sync fails and names it: delete it, and sync again. A table with row-level security is refused. **Rights given with `GRANT` are gone**: give them again                           |
 | MySQL      | A table with triggers or `CHECK` rules is not built again, and the sync fails: drop them, sync, and create them again. The user of the sync needs the `TRIGGER` right, or it does not see them. **Your own indexes are gone**: create them again |
+| SQL Server | They are created again, as on PostgreSQL. What is refused, and what is not carried, such as rights given with `GRANT`, is on [Rebuild a Table on SQL Server](/adapters/mssql-rebuild)                                                            |
 | SQLite     | Indexes and triggers are created again, as on PostgreSQL. **A `CHECK` rule is gone**: write it as a trigger                                                                                                                                      |
 
-On PostgreSQL and MySQL this happens only with [`'recreate'`](./change-types#recreate).
+On PostgreSQL, MySQL and SQL Server this happens only with [`'recreate'`](./change-types#recreate).
 
 **On SQLite** a table is built again when a field changes between optional and required, and when a default, a collation, a foreign key, the primary key or a type changes. An index can often be written in the [model](/api/indexes).
 

@@ -6,20 +6,21 @@ description: "Phrases, alternatives, prefixes and exclusion in the text of a sea
 
 You can pass on what the user types: no input causes a syntax error. But some characters have a meaning, and it depends on the database.
 
-| Term             | Meaning                  | SQLite             | PostgreSQL                              | MySQL                                   | MongoDB                                              |
-| ---------------- | ------------------------ | ------------------ | --------------------------------------- | --------------------------------------- | ---------------------------------------------------- |
-| `green tea`      | two words                | both               | both                                    | one is enough                           | one is enough                                        |
-| `"green tea"`    | the words side by side   | yes                | only with [`match`](./languages#match)  | yes                                     | yes                                                  |
-| `milk\|coffee`   | one of the two           | yes                | yes                                     | yes                                     | yes                                                  |
-| `tea*`           | words that begin with it | yes                | no, `*` is ignored                      | with [`match 'all'`](./languages#match) | no, `*` is ignored                                   |
-| `tea -green`     | not with this word       | no, `-` is ignored | with [`match 'all'`](./languages#match) | no, `-` is ignored                      | yes, but not with [`match 'all'`](./languages#match) |
-| `milk or coffee` | one of the two           | no, `or` is a word | with [`match 'all'`](./languages#match) | no                                      | no                                                   |
+| Term             | Meaning                  | SQLite             | PostgreSQL                              | MySQL                                   | SQL Server            | MongoDB                                              |
+| ---------------- | ------------------------ | ------------------ | --------------------------------------- | --------------------------------------- | --------------------- | ---------------------------------------------------- |
+| `green tea`      | two words                | both               | both                                    | one is enough                           | one is enough         | one is enough                                        |
+| `"green tea"`    | the words side by side   | yes                | only with [`match`](./languages#match)  | yes                                     | yes                   | yes                                                  |
+| `milk\|coffee`   | one of the two           | yes                | yes                                     | yes                                     | yes                   | yes                                                  |
+| `tea*`           | words that begin with it | yes                | no, `*` is ignored                      | with [`match 'all'`](./languages#match) | yes                   | no, `*` is ignored                                   |
+| `tea -green`     | not with this word       | no, `-` is ignored | with [`match 'all'`](./languages#match) | no, `-` is ignored                      | no, `-` is plain text | yes, but not with [`match 'all'`](./languages#match) |
+| `milk or coffee` | one of the two           | no, `or` is a word | with [`match 'all'`](./languages#match) | no                                      | no                    | no                                                   |
 
 - Whether two words must both be there is the default of the database. You can [set it in the model](./languages#match).
 - Where a sign is ignored, the words are searched as if it were not there. `tea -green` then finds **green tea**.
 - **PostgreSQL ignores the quotes too, unless the model has `@db.index.fulltext.match`**, with `'all'` or `'any'`. Without it, `"green tea"` finds every text that has both words, wherever they stand.
-- Very common words, such as `the`, are not in the index of PostgreSQL, MySQL and MongoDB. A search for only such words finds nothing. SQLite indexes them. MySQL also leaves out words of one or two letters.
+- Very common words, such as `the`, are not in the index of PostgreSQL, MySQL, [SQL Server](/adapters/mssql-search#stop-words) and MongoDB. A search for only such words finds nothing. SQLite indexes them. MySQL also leaves out words of one or two letters.
 - On MongoDB a phrase must be in the text, while other words next to it only help the ranking. A term that only excludes, `-green`, finds nothing there.
+- On SQL Server a very long text is refused with `INVALID_QUERY`. About 100 words fit with a [language](./languages#language), about 300 without: see [Limits](/adapters/mssql-search#limits).
 
 MongoDB Atlas has [its own rules](/adapters/mongodb-atlas-search).
 

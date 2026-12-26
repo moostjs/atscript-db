@@ -86,7 +86,7 @@ If an old and a new version of your app both sync at start, each one removes wha
 
 ## Rights of the database user {#rights}
 
-Every sync needs the right to **create tables**, also when nothing has changed, because it first makes sure that its own table `__atscript_control` exists. Without it, PostgreSQL answers `permission denied for schema public`, and MySQL `CREATE command denied to user`.
+Every sync needs the right to **create tables**, also when nothing has changed, because it first makes sure that its own table `__atscript_control` exists. Without it, PostgreSQL answers `permission denied for schema public`, and MySQL `CREATE command denied to user`. On SQL Server a [table rebuild](/adapters/mssql-rebuild#refused) also needs the right `VIEW DEFINITION` on the table: a login with only `db_ddladmin`, `db_datareader` and `db_datawriter` lacks it.
 
 If your app must not have this right, sync in the deployment as the owner of the tables, and start the app without `syncSchema()`: see [Deploy](./ci-cd). For reading and writing rows, the app needs no right on `__atscript_control`.
 

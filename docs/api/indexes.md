@@ -73,14 +73,16 @@ try {
 }
 ```
 
-- **Empty values do not collide.** Any number of rows can have no `invoiceNo`. In a unique index over several fields, a row is left out as soon as one of its fields is empty.
+- **Empty values do not collide.** Any number of rows can have no `invoiceNo`. In a unique index over several fields, a row is left out as soon as one of its fields is empty. On SQL Server a unique [derived field](/api/derived-columns), and a unique field that a foreign key refers to, allow only [one empty value](/adapters/mssql-schema#unique-optional).
 - A unique value can name a row, as in [`findById("A-1")`](/api/row-ids).
 - **Unique per tenant:** give both fields the same index name, `@db.index.unique 'tenant_email'` on `tenant` and on `email`. Then only the pair must be unique.
 - Whether `"A-1"` and `"a-1"` are the same value depends on the database: see [Compare Text](/api/collation).
 - To skip or update rows that exist instead of failing, see [Skip or Update Existing Rows](/api/upsert).
 
-::: warning MySQL: set a maximum length on unique text
+::: warning MySQL and SQL Server: set a maximum length on unique text
 Without `@expect.maxLength`, MySQL compares only the first 255 characters of a unique text. Two longer texts with the same beginning collide. With a maximum length up to 768 characters the whole value counts.
+
+On SQL Server a text field with an index, unique or not, holds at most 255 characters without `@expect.maxLength`. A longer value is refused with a `400`. See [Text length and long keys](/adapters/mssql-schema#text-length).
 :::
 
 ## Other indexes

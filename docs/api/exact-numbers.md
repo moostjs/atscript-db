@@ -44,7 +44,7 @@ A JavaScript number is refused: `amount: Expected string (decimal), got number`.
 
 ## Digits of a decimal {#precision}
 
-`@db.column.precision 18, 2` means 18 digits, two of them after the point. **Without it you get `10, 2`** on PostgreSQL and MySQL. There,
+`@db.column.precision 18, 2` means 18 digits, two of them after the point. **Without it you get `10, 2`** on PostgreSQL, MySQL and SQL Server. There,
 
 - more digits after the point are rounded without an error: `9.005` is stored as `9.01`,
 - a number that is too large is refused with `INVALID_QUERY`, `Numeric value out of range`.
@@ -64,12 +64,12 @@ await payments.count({ filter: { amount: { $gte: "9.5" } } }); // 2
 
 The **text** of the same value can differ. For `"9.5"` in a column with two digits you read:
 
-| Database          | Text     | Exact for                       |
-| ----------------- | -------- | ------------------------------- |
-| PostgreSQL, MySQL | `"9.50"` | all digits of the column        |
-| MongoDB           | `"9.5"`  | 34 digits                       |
-| memory            | `"9.5"`  | all digits                      |
-| SQLite            | `"9.5"`  | **15 digits**, more are rounded |
+| Database                      | Text     | Exact for                       |
+| ----------------------------- | -------- | ------------------------------- |
+| PostgreSQL, MySQL, SQL Server | `"9.50"` | all digits of the column        |
+| MongoDB                       | `"9.5"`  | 34 digits                       |
+| memory                        | `"9.5"`  | all digits                      |
+| SQLite                        | `"9.5"`  | **15 digits**, more are rounded |
 
 - So do not compare two decimals with `===` in your code: `"9.5"` and `"9.50"` are equal values.
 - SQLite has no decimal type and keeps a floating-point number. A `long` is exact on SQLite too.
@@ -89,17 +89,18 @@ await payments.aggregate({
     $sort: { orderId: 1 },
   },
 });
-// SQLite:            [{ orderId: 1, paid: "0.3" }, { orderId: 2, paid: "19.5" }]
-// PostgreSQL, MySQL: [{ orderId: 1, paid: "0.30" }, { orderId: 2, paid: "19.50" }]
+// SQLite:                        [{ orderId: 1, paid: "0.3" }, { orderId: 2, paid: "19.5" }]
+// PostgreSQL, MySQL, SQL Server: [{ orderId: 1, paid: "0.30" }, { orderId: 2, paid: "19.50" }]
 ```
 
-| Database   | Sum of a `decimal` | Average                                          | Sum of a `long` beyond 64 bits |
-| ---------- | ------------------ | ------------------------------------------------ | ------------------------------ |
-| PostgreSQL | exact              | at least 16 digits                               | exact                          |
-| MySQL      | exact              | four digits more after the point than the column | exact                          |
-| MongoDB    | exact to 34 digits | up to 34 digits                                  | exact                          |
-| memory     | exact              | 15 digits                                        | exact                          |
-| SQLite     | 15 digits          | 15 digits                                        | refused, `INVALID_QUERY`       |
+| Database   | Sum of a `decimal`                                | Average                                                        | Sum of a `long` beyond 64 bits |
+| ---------- | ------------------------------------------------- | -------------------------------------------------------------- | ------------------------------ |
+| PostgreSQL | exact                                             | at least 16 digits                                             | exact                          |
+| MySQL      | exact                                             | four digits more after the point than the column               | exact                          |
+| SQL Server | exact to [38 digits](/adapters/mssql#limitations) | four digits more after the point than the column, at least six | exact                          |
+| MongoDB    | exact to 34 digits                                | up to 34 digits                                                | exact                          |
+| memory     | exact                                             | 15 digits                                                      | exact                          |
+| SQLite     | 15 digits                                         | 15 digits                                                      | refused, `INVALID_QUERY`       |
 
 ::: warning On SQLite, filter a decimal total with a range
 SQLite adds up floating-point numbers and shortens only the text. The sum above reads `"0.3"`, but `$having: { paid: "0.3" }` does not find it. Write `$having: { paid: { $gte: "0.295", $lt: "0.305" } }`.

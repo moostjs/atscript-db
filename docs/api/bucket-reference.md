@@ -80,7 +80,7 @@ In code the message starts with `Cannot bucket "total" — …`, over HTTP with 
 | the adapter has no calendar buckets, or not this unit                                   | `BUCKET_NOT_SUPPORTED`  | 400    |
 | the database does not know the zone                                                     | `BUCKET_TZ_UNAVAILABLE` | 501    |
 
-The last one is a problem of the server and not of the request: usually the time zone tables of MySQL are empty. No database falls back to UTC without an error.
+The last one is a problem of the server and not of the request: usually the time zone tables of MySQL are empty, or SQL Server has no Windows name for the zone, as for `Antarctica/Troll`. No database falls back to UTC without an error.
 
 ## Databases
 
@@ -90,9 +90,10 @@ All six units work on every database that comes with Atscript DB.
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | SQLite                      | a driver with `registerFunction`. The driver that `createAdapter()` uses has it; see [other drivers](/adapters/sqlite-drivers) |
 | MySQL                       | [time zone tables](/adapters/mysql-time) for every zone but UTC; version 8.0.28 or later (64 bit), or MariaDB                  |
+| SQL Server                  | nothing. A zone without a Windows name, such as `Antarctica/Troll`, is [refused](/adapters/mssql-time#calendar-buckets)        |
 | PostgreSQL, MongoDB, memory | nothing                                                                                                                        |
 
-Each database has its own list of clock changes; SQLite and the memory adapter use the one of Node.js. When a country changes its rules and only one of them is updated, rows near midnight can fall on different days. Keep the time zone data up to date.
+Each database has its own list of clock changes; SQLite and the memory adapter use the one of Node.js. SQL Server uses the time zones of Windows: for a few zones its labels [differ from IANA](/adapters/mssql-time#zone-differences). When a country changes its rules and only one of them is updated, rows near midnight can fall on different days. Keep the time zone data up to date.
 
 ## In a user interface {#discovering-support-through-meta}
 

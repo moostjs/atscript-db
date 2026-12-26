@@ -42,7 +42,7 @@ Both limits apply. So a larger `@db.depth.limit` needs a larger `maxDepth` in yo
 - **On insert, keys between the rows are filled in.** A value in the payload for such a key is overwritten: the `orderId` of an item is always the key of its order.
 - **Insert works with all kinds of keys**: generated ones, unique fields, and keys of several fields.
 - **Replace and patch reach a list only through a foreign key of one field to the primary key.** Other keys are refused with `INVALID_QUERY`. A patch cannot change the one related row behind a key of several fields either.
-- **Keys are compared as the database does it.** If it ignores case, as MySQL does by default, `"ABC"` finds the row `"abc"`.
+- **Keys are compared as the database does it.** If it ignores case, as MySQL and SQL Server do by default, `"ABC"` finds the row `"abc"`.
 - **A related table without a primary key** takes no `$remove`. Send the rest of the list with `$replace`.
 
 ## New rows in a patch

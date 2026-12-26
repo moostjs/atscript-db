@@ -28,7 +28,7 @@ A second call for the same order waits at `findById` until the first [transactio
 | `wait: "nowait"`          | throws a `LOCK_TIMEOUT` at once if the row is locked                                                      |
 | `wait: "skipLocked"`      | leaves locked rows out of the result                                                                      |
 
-Reads without `lock` never wait for a locked row on PostgreSQL and MySQL. They see its last stored state.
+Reads without `lock` never wait for a locked row on PostgreSQL and MySQL. They see its last stored state. On SQL Server this needs [`READ_COMMITTED_SNAPSHOT`](/adapters/mssql-transactions#read-committed-snapshot) on: without it, such a read waits.
 
 ## A job queue: skip what others hold
 
@@ -56,19 +56,20 @@ await db.getAdapter(Order).withTransaction(async () => {
 ## Advice
 
 - **Keep the transaction short.** Everybody who wants to write the row waits for you.
-- **Lock by the primary key, or filter by a field with an index.** Otherwise MySQL locks every row that it looks at, in the worst case the whole table.
+- **Lock by the primary key, or filter by a field with an index.** Otherwise MySQL and SQL Server lock every row that they look at, in the worst case the whole table.
 - **Do not use `$skip`.** The skipped rows are locked as well.
 - **Lock several rows in the same order everywhere**, for example with `$sort: { id: 1 }`. Otherwise two transactions can wait for each other. If it happens, [try again](/api/transactions#retrying).
 
 ## What each database does {#adapter-behavior}
 
-| Database   | `lock`                                                                                                                                                      |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PostgreSQL | all options. At a stricter [isolation level](/api/isolation), a row that somebody changed since your transaction began ends it with `SERIALIZATION_FAILURE` |
-| MySQL      | all options. A read with a lock sees the latest state, a read without one may see the state from the start of the transaction                               |
-| SQLite     | accepted, but nothing more to do: a transaction already has the whole database for itself. So `nowait` and `skipLocked` have no effect                      |
-| MongoDB    | refused with `LOCK_NOT_SUPPORTED`. Use a [row version](/api/versioning)                                                                                     |
-| Memory     | `lock: "update"` makes other reads with this lock wait. Writes and other reads do not wait. `share`, `nowait` and `skipLocked` have no effect               |
+| Database   | `lock`                                                                                                                                                                  |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL | all options. At a stricter [isolation level](/api/isolation), a row that somebody changed since your transaction began ends it with `SERIALIZATION_FAILURE`             |
+| MySQL      | all options. A read with a lock sees the latest state, a read without one may see the state from the start of the transaction                                           |
+| SQL Server | all options. In a `serializable` transaction, `skipLocked` is refused with `LOCK_NOT_SUPPORTED`: see [Locks while you read](/adapters/mssql-transactions#locking-reads) |
+| SQLite     | accepted, but nothing more to do: a transaction already has the whole database for itself. So `nowait` and `skipLocked` have no effect                                  |
+| MongoDB    | refused with `LOCK_NOT_SUPPORTED`. Use a [row version](/api/versioning)                                                                                                 |
+| Memory     | `lock: "update"` makes other reads with this lock wait. Writes and other reads do not wait. `share`, `nowait` and `skipLocked` have no effect                           |
 
 ## Next steps
 

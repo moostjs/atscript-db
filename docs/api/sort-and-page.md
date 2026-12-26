@@ -29,10 +29,10 @@ await orders.findMany({ controls: { $sort: { status: 1, total: -1 } } });
 
 Where rows without a value go depends on the database:
 
-| `$sort`             | SQLite, MySQL, MongoDB, memory | PostgreSQL  |
-| ------------------- | ------------------------------ | ----------- |
-| `{ shippedAt: 1 }`  | empty first                    | empty last  |
-| `{ shippedAt: -1 }` | empty last                     | empty first |
+| `$sort`             | SQLite, MySQL, SQL Server, MongoDB, memory | PostgreSQL  |
+| ------------------- | ------------------------------------------ | ----------- |
+| `{ shippedAt: 1 }`  | empty first                                | empty last  |
+| `{ shippedAt: -1 }` | empty last                                 | empty first |
 
 `$nulls` puts them where you want, in both directions and on every database:
 
@@ -50,7 +50,7 @@ In the URL it stands behind the field: [`$sort=-shippedAt:last`](/http/query-syn
 If you ask for what the database does anyway (see the table), `$nulls` costs nothing. The other way round, a large table gets slower:
 
 - PostgreSQL sorts the rows itself, unless an index was made with the same `NULLS FIRST` or `NULLS LAST`.
-- MySQL and MongoDB always sort the rows themselves, without an index.
+- MySQL, SQL Server and MongoDB always sort the rows themselves, without an index.
 - SQLite still uses the index.
 
 On a required field, `$nulls` is ignored, and the index works as always.

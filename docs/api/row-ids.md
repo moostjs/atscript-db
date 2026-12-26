@@ -57,7 +57,7 @@ await prices.deleteOne({ productId: 1, currency: "EUR" });
 A unique index over several fields works in the same way: `findById({ tenant: "north", slug: "tea" })`. All fields of the key or of the index must be there. If one is missing, `findById` and `deleteOne` find nothing, and `updateOne` and `replaceOne` throw an error that names it.
 
 ::: warning Do not let the database count up one part of a key
-`@db.default.increment` on one of several key fields works on PostgreSQL, on MongoDB and in memory. **SQLite stores such rows without a number**, so their key is incomplete. MySQL needs the counted field to be the first one of the key, and `insertMany` does not know the new ids there: `insertedIds` contains `undefined`.
+`@db.default.increment` on one of several key fields works on PostgreSQL, on SQL Server, on MongoDB and in memory. **SQLite stores such rows without a number**, so their key is incomplete. MySQL needs the counted field to be the first one of the key, and `insertMany` does not know the new ids there: `insertedIds` contains `undefined`.
 :::
 
 ## When an id fits two rows {#id-resolution}

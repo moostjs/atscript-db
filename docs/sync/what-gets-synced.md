@@ -4,7 +4,7 @@ description: "Every change of a model in tables: what sync does to the database,
 
 # What Sync Changes
 
-What happens to the rows I have? Look up your change here. The tables describe SQLite, PostgreSQL and MySQL. [MongoDB](/adapters/mongodb-schema#documents) has no columns, so less happens there. The [memory database](/adapters/memory) starts empty.
+What happens to the rows I have? Look up your change here. The tables describe SQLite, PostgreSQL, MySQL and SQL Server. What is special on SQL Server is on [Schema Changes on SQL Server](/adapters/mssql-schema). [MongoDB](/adapters/mongodb-schema#documents) has no columns, so less happens there. The [memory database](/adapters/memory) starts empty.
 
 "Left out" means that a sync with [`--safe`](./safe-mode) does not make this change.
 

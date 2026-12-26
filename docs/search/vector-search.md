@@ -47,12 +47,13 @@ const near = await products.vectorSearch(await embed("something hot to drink"), 
 The nearest rows come first, 20 of them if you give no `$limit`. A row without a vector is never found.
 
 ::: warning It needs support in the database
-| Database      | Needs                                                                                                                                                |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PostgreSQL    | the extension `pgvector`. Sync installs it if it may. Vectors of more than 2,000 numbers get no index: a search reads every row, and sync warns      |
-| SQLite        | the package [`sqlite-vec`](https://github.com/asg017/sqlite-vec) and `createAdapter("./shop.db", { vector: true })`                                  |
-| MongoDB       | MongoDB Atlas. [The number of search indexes](https://www.mongodb.com/docs/vector-search/deployment/compatibility-limitations/) depends on your plan |
-| MySQL, memory | not possible: `vectorSearch()` throws `NOT_SUPPORTED`. The vectors can be stored                                                                     |
+| Database      | Needs                                                                                                                                                                                                        |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| PostgreSQL    | the extension `pgvector`. Sync installs it if it may. Vectors of more than 2,000 numbers get no index: a search reads every row, and sync warns                                                              |
+| SQLite        | the package [`sqlite-vec`](https://github.com/asg017/sqlite-vec) and `createAdapter("./shop.db", { vector: true })`                                                                                          |
+| SQL Server    | SQL Server 2025 or Azure SQL, vectors of up to 1,998 numbers. A search reads every row, [without an index](/adapters/mssql-search#vector-search). On SQL Server 2022 `vectorSearch()` throws `NOT_SUPPORTED` |
+| MongoDB       | MongoDB Atlas. [The number of search indexes](https://www.mongodb.com/docs/vector-search/deployment/compatibility-limitations/) depends on your plan                                                         |
+| MySQL, memory | not possible: `vectorSearch()` throws `NOT_SUPPORTED`. The vectors can be stored                                                                                                                             |
 :::
 
 ## The score {#result-fields}
@@ -96,6 +97,7 @@ A filter can apply at two moments. **Before** the search, you get the nearest ro
 | PostgreSQL | all conditions, with [pgvector](https://github.com/pgvector/pgvector#iterative-index-scans) 1.0 or newer |                                          |
 | MongoDB    | [simple conditions](/adapters/mongodb-atlas-search#vectors) on fields with `@db.search.filter`           | all others                               |
 | SQLite     | `=` on a text, `long` or `boolean` field with `@db.search.filter`, without `@db.column.collate 'nocase'` | all others, among the 4,096 nearest rows |
+| SQL Server | all conditions                                                                                           |                                          |
 
 With an older pgvector, a filter on a large table can also leave fewer rows, unless you switch on `hnsw.iterative_scan` there.
 
@@ -172,7 +174,7 @@ curl "http://localhost:3000/products/query?\$search=hot+drink&\$vector=embedding
 - **A vector of another length** than in the model is refused, when you write and when you search. An empty list is refused too: if you compute the vector after the row is stored, make the field optional. Keep one model for all rows. If you change the model, make all vectors again.
 - `Vector index "x" not found`: you used the name of the field instead of the index.
 - A vector is a normal field: a read without `$select` returns all its numbers. Leave it out with `$select: { embedding: 0 }`.
-- Vectors read from SQLite are slightly rounded, `0.8999999761581421` for `0.9`.
+- Vectors read from SQLite are slightly rounded, `0.8999999761581421` for `0.9`. SQL Server keeps [about 7 significant digits](/adapters/mssql-search#vector-search).
 
 `products.isVectorSearchable()` says whether the table can be searched, for example to hide a search box.
 

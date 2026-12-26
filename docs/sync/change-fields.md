@@ -49,11 +49,11 @@ The old customers have no country, but the column does not accept `null`. So syn
 | a list                                          | `[]`                         |
 | an object in one column, `@db.json`             | `{}`                         |
 
-On SQLite and PostgreSQL this value stays the default of the column, so an app that does not know the field yet can go on inserting. MySQL keeps no default, and [such an app cannot insert](./ci-cd#two-versions).
+On SQLite, PostgreSQL and SQL Server this value stays the default of the column, so an app that does not know the field yet can go on inserting. MySQL keeps no default, and [such an app cannot insert](./ci-cd#two-versions).
 
 **MongoDB fills in nothing** but a fixed `@db.default`: the field [stays missing](/adapters/mongodb-schema#documents) in the old documents.
 
-These values may be ones that your own model refuses: `""` is no email, and `{}` lacks its required fields. You can read such a row, but not write the value back. A `db.geoPoint` has no empty value at all: PostgreSQL and MySQL refuse a required one while the table has rows.
+These values may be ones that your own model refuses: `""` is no email, and `{}` lacks its required fields. You can read such a row, but not write the value back. A `db.geoPoint` has no empty value at all: PostgreSQL and MySQL refuse a required one while the table has rows. On SQL Server a [vector field](/adapters/mssql-search#vector-search) has none either, and sync tells you what to do.
 
 If an empty value is wrong, take one of these ways:
 
@@ -81,7 +81,7 @@ The other direction changes no row.
 
 A default is for new rows. The rows that exist keep their value, whatever you do to `@db.default`.
 
-On PostgreSQL and MySQL a text with a default is a `VARCHAR(255)`, and without one a `TEXT`. So the first default is also a type change. If a stored text is longer than 255 characters, the sync fails and nothing is lost: `value too long for type character varying(255)`. Set [`@expect.maxLength`](/api/field-types) to allow more.
+On PostgreSQL and MySQL a text with a default is a `VARCHAR(255)`, and without one a `TEXT`. On SQL Server it is an `NVARCHAR(255)`, and without one an `NVARCHAR(MAX)`. So the first default also changes the column. If a stored text is longer than 255 characters, the sync fails and nothing is lost: `value too long for type character varying(255)`. Set [`@expect.maxLength`](/api/field-types) to allow more.
 
 ## Remove a field {#remove}
 
@@ -97,8 +97,8 @@ On a database that is in use, take three steps, each with its own deployment:
 
 Without the first step every insert fails after the second one: `null value in column "product" … violates not-null constraint`.
 
-::: warning SQLite: your own index or view
-If you created an index or a view that uses the column yourself, SQLite refuses to delete it: `error in index my_index after drop column`. Drop it first.
+::: warning SQLite and SQL Server: your own index or view
+If you created an index or a view that uses the column yourself, SQLite refuses to delete it: `error in index my_index after drop column`. Drop it first. On SQL Server an index, a `CHECK` rule or a schema-bound view of your own blocks it in the same way, and the message [names it](/adapters/mssql-schema#dependants).
 :::
 
 ## Move an object to JSON and back {#json}
@@ -137,6 +137,14 @@ UPDATE customers
 -- 1. npx asc db sync --safe
 UPDATE customers
    SET address = json_object('city', address__city, 'zip', address__zip)
+ WHERE address__city IS NOT NULL;
+-- 2. npx asc db sync
+```
+
+```sql [SQL Server]
+-- 1. npx asc db sync --safe
+UPDATE customers
+   SET address = JSON_OBJECT('city': address__city, 'zip': address__zip)
  WHERE address__city IS NOT NULL;
 -- 2. npx asc db sync
 ```

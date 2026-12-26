@@ -5,7 +5,7 @@ import { annotationClass } from "./annotation-class";
 import { sidebar } from "./sidebar";
 
 const DESCRIPTION =
-  "Tables, typed queries, relations, views, schema sync and a REST API from one .as model, on PostgreSQL, MySQL, SQLite and MongoDB.";
+  "Tables, typed queries, relations, views, schema sync and a REST API from one .as model, on PostgreSQL, MySQL, SQL Server, SQLite and MongoDB.";
 
 const atscriptGrammar = {
   name: "atscript",

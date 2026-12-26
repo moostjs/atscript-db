@@ -34,7 +34,7 @@ const { matchedCount } = await tickets.updateOne({
 You use it like a [counted version](/api/versioning): `$cas` in `updateOne`, `replaceOne` and `bulkUpdate`, `withOptimisticRetry`, and the [409 over HTTP](/http/concurrency). `matchedCount: 0` means that the token is old or the row is gone.
 
 ::: warning Not for the databases of this documentation
-SQLite, PostgreSQL, MySQL, MongoDB and the memory adapter do not give out such versions. A table with a token refuses every call there. Your adapter must declare [`supportsVersionTokens()`](/adapters/creating/versions#version-tokens).
+SQLite, PostgreSQL, MySQL, SQL Server, MongoDB and the memory adapter do not give out such versions. A table with a token refuses every call there. Your adapter must declare [`supportsVersionTokens()`](/adapters/creating/versions#version-tokens).
 :::
 
 ## What is different from a counter

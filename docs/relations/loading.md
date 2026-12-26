@@ -30,7 +30,7 @@ The names are the [relation fields](/relations/navigation) of the model, here of
 const order = await orders.findById(1, { controls: { $with: ["customer"] } });
 ```
 
-Each relation costs one extra query for all rows together, or two for many-to-many. It does not matter how many rows there are, up to 32,766 on SQLite and 65,535 on PostgreSQL. Beyond that the read fails: read in [pages](/api/sort-and-page).
+Each relation costs one extra query for all rows together, or two for many-to-many. It does not matter how many rows there are, up to 32,766 on SQLite and 65,535 on PostgreSQL. On SQL Server a key of one field has no such limit. A [key of several fields](/adapters/mssql#limitations) takes at most 2,100 values there: about 1,000 rows with two fields. Beyond that the read fails: read in [pages](/api/sort-and-page).
 
 ## What you get
 

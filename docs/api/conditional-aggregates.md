@@ -50,7 +50,7 @@ await orders.aggregate({
 - A row is not counted if **one** of the fields has no value: here the order of the guest.
 - Only `countDistinct` takes a list. The fields must be different, and `"*"` is not possible.
 - Without `$as` the name is `countDistinct_customerId_status`.
-- PostgreSQL and MySQL compare text with the [collation](/api/collation) of the column, so on MySQL `A` and `a` are one value. The other databases compare a combination exactly.
+- PostgreSQL and MySQL compare text with the [collation](/api/collation) of the column, so on MySQL `A` and `a` are one value. SQL Server compares a combination with the collation of the database, also for a `'binary'` field, and numbers only to 16 digits ([limits](/adapters/mssql#limitations)). The other databases compare a combination exactly.
 
 ## Errors
 
