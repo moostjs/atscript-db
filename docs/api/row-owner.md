@@ -129,7 +129,11 @@ The other databases compare text exactly already. A number needs nothing. `'noca
 An interface that [`extends`](https://atscript.dev/packages/typescript/combine-types#extend-an-interface) a table with an owner must repeat the annotation. The compiler reports it when it is missing.
 
 ::: tip Index it
-Every query compares the owner. Put it first in your [indexes](/api/indexes), and in unique ones: with `tenant_number` above, two customers can have an invoice with the number 1.
+Every query compares the owner, so put it first in your [indexes](/api/indexes).
+:::
+
+::: warning Put the owner in every unique index
+A unique index counts for the whole table. Without the owner in it, a conflict tells a customer that another one has the value. With `tenant_number` above, two customers can both have an invoice with the number 1.
 :::
 
 ## Views {#views}
@@ -181,7 +185,7 @@ The owner decides whose rows there are. What a user may do with them is still th
 ## What it does not cover {#limits}
 
 - **SQL of your own.** The driver of the database knows nothing about owners. For this reason `getTable(Invoice).dbAdapter` refuses everything that reaches rows, except on `ofAll()`.
-- **Keys that are taken.** A primary key counts for the whole table. If a customer inserts a row with an id that another one has, the database answers with a conflict, and the customer learns that the id is taken. Use [generated ids](/api/defaults), and put the owner first in unique indexes.
+- **Values that are taken.** A unique index without the owner in it, and an id that the client chooses, tell by their conflict that another owner has the value. Put the owner in every unique index, and let the server [make the ids](/api/defaults).
 - **Deleting along foreign keys.** `@db.rel.onDelete` follows the key, whoever owns the rows. Rows of two owners can only be linked with `ofAll()` or with SQL of your own.
 - **Schema sync and data steps** work on all rows.
 - **[Vector search](/search/vector-search#pre-filtering)** on SQLite and MongoDB can find the nearest rows of all first and then drop those of others, so a page can be short or empty. Mark the owner field with `@db.search.filter`, and the search itself leaves them out.
