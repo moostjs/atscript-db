@@ -24,7 +24,43 @@ export class OrdersController extends AsDbController<typeof Order> {
 
 Throw to refuse. The error is the answer, and nothing else runs. What the method returns is ignored.
 
-To write one policy for all tables, put the method into a class of your own that extends `AsDbController`, and let your controllers extend that class.
+## One policy for all tables {#base-class}
+
+Put the method into a class of your own, and let your controllers extend it:
+
+```ts
+// src/policy.controller.ts
+import { AsDbController, type TDbRequestContext } from "@atscript/moost-db";
+import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
+import { HttpError } from "@moostjs/event-http";
+import { Inherit } from "moost";
+import { currentUser } from "./auth";
+
+@Inherit()
+export class PolicyController<T extends TAtscriptAnnotatedType> extends AsDbController<T> {
+  protected async prepareRequest(ctx: TDbRequestContext) {
+    const user = await currentUser();
+    if (!user) throw new HttpError(401, "Please sign in");
+    if (ctx.endpoint === "remove" && !user.staff) throw new HttpError(403, "Staff only");
+  }
+}
+```
+
+```ts
+// src/orders.controller.ts
+import { TableController } from "@atscript/moost-db";
+import { PolicyController } from "./policy.controller";
+import { Order } from "./shop.as";
+
+@TableController(Order)
+export class OrdersController extends PolicyController<typeof Order> {}
+```
+
+::: warning The class in the middle needs `@Inherit()`
+Without it the app stops at the start: `Cannot read properties of undefined (reading 'getLogger')`. If `OrdersController` has a constructor of its own, the app starts, but every request to `/orders` is a `404`. Put `@Inherit()` on every class between `AsDbController` and your table controllers. `@TableController` and `@ReadableController` include it. See [Subclassing](https://moost.org/moost/subclassing#controller-inheritance) of Moost.
+:::
+
+For views, write the same class with `AsDbReadableController`.
 
 ## Which request it is
 

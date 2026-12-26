@@ -138,7 +138,7 @@ More examples are in [Recipes for Write Rules](./write-rules).
 
 ### Time series {#usescheckwrite}
 
-A [time series](/adapters/mongodb-time-series#http) of MongoDB cannot read a written row back, so it refuses a write with `checkWrite` (`INSERT_ONLY`). If a base class of yours has the method for all tables, switch it off for these, and check the rows in `guardWrite`:
+A [time series](/adapters/mongodb-time-series#http) of MongoDB cannot read a written row back, so it refuses a write with `checkWrite` (`INSERT_ONLY`). If a [base class](./request-policy#base-class) of yours has the method for all tables, switch it off for these, and check the rows in `guardWrite`:
 
 ```ts
 protected override usesCheckWrite() {

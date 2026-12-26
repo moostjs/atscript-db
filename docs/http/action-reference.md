@@ -87,6 +87,7 @@ export class OrdersController extends OrdersBase {
 }
 ```
 
+- The base class needs `@Inherit()`: without it the app does not start. See [One policy for all tables](./request-policy#base-class).
 - What you leave out comes from the base: the route, the options, the decorators of the parameters with the form. Here the rule stays.
 - **One rule counts: the last one given.** With a `disabled` of your own, that of the base does not run. Repeat its conditions if they should stay.
 - Your `requiredFields` are added to those of the base, so the method of the base still gets its fields.
