@@ -1553,11 +1553,14 @@ export class AsDbReadableController<
    * object, or the store has no nested objects.
    */
   private _emptiedBySeal(withRels: unknown): TRowStrip | undefined {
+    // (optional: the partial-mock readables in *.spec.ts have no adapter)
+    if (!this._model.dbAdapter?.supportsNestedObjects?.()) return undefined;
     const { sealedFor, scoped } = this.fieldVisibility;
     const paths = new Set<string>();
     const removable = new Set<string>();
     const add = (readable: AtscriptDbReadable<any>, prefix: string): void => {
       const sealed = sealedFor(readable, prefix);
+      if (!scoped && sealed.size === 0) return;
       for (const [leaf, parents] of this._optionalObjectsOf(readable)) {
         if (removable.has(prefix + parents.at(-1)!)) continue;
         if (!sealed.has(leaf) && (!scoped || this.hasField(prefix + leaf))) continue;
@@ -1570,7 +1573,7 @@ export class AsDbReadableController<
       add(target, `${path}.`);
       return undefined;
     });
-    if (paths.size === 0 || !this._model.dbAdapter.supportsNestedObjects()) return undefined;
+    if (paths.size === 0) return undefined;
     return planStrip([...paths], undefined, {
       bareParent: (path) => (removable.has(path) ? "gone" : undefined),
     });
