@@ -37,6 +37,8 @@ beforeAll(async () => {
     fx.CrChained,
     fx.CrTotal,
     fx.CrTone,
+    fx.CrToneRange,
+    fx.CrToneSize,
   ]);
   await (space.getTable(fx.CrMaker) as any).insertMany([
     { id: 1, name: "Core" },
@@ -178,19 +180,28 @@ describe("[mongo] a grouped query compares collated fields like a list", () => {
     ]);
   });
 
+  it("a view condition by a range compares the shown text, as before", async () => {
+    const rows = await view("CrToneRange").findMany({ controls: { $sort: { tone: 1 } } });
+    expect(rows).toEqual([{ size: "L", tone: "blue", n: 1 }]);
+  });
+
+  it("a filter on another key of a grouped view uses an index", async () => {
+    const db = client.db("collated_reads");
+    await db.collection("cr_items").createIndex({ sz: 1 });
+    const plan = await db.collection("cr_tone_sizes").find({ size: "S" }).explain("queryPlanner");
+    await db.collection("cr_items").dropIndex("sz_1");
+    expect(JSON.stringify(plan)).toContain("IXSCAN");
+  });
+
+  it("the revision of a view names the columns that ignore case", () => {
+    const revision = (name: string) => view(name).dbAdapter.viewRenderRevision();
+    expect(revision("CrTone")).toBe("5:tone,codes");
+    expect(revision("CrToneSize")).toBe("5:tone");
+    expect([revision("CrTotal"), revision("CrRef")]).toEqual(["4", "4"]);
+  });
+
   it("letters beyond a to z: each group has as many rows as its own filter finds", async () => {
-    const colors = [
-      "Москва",
-      "МОСКВА",
-      "москва",
-      "Élan",
-      "élan",
-      "elan",
-      "ΑΘΗΝΑ",
-      "Αθηνα",
-      "$x",
-      "",
-    ];
+    const colors = ["Москва", "МОСКВА", "москва", "Élan", "élan", "elan", "ΟΔΟΣ", "οδος", "$x", ""];
     await items.insertMany(
       colors.map((color, i) => ({
         id: 200 + i,

@@ -160,7 +160,9 @@ export function buildMongoFilter(
   if (!filter || Object.keys(filter).length === 0) {
     return {};
   }
-  const visitor = collation ? collatedVisitor({ collation, operation }) : mongoVisitor;
+  // (a refused range of a view predicate would fail the sync, after the old view is dropped)
+  const exactRanges = fieldOperands !== undefined;
+  const visitor = collation ? collatedVisitor({ collation, operation, exactRanges }) : mongoVisitor;
   return (
     walkFilter(filter, fieldOperands ? fieldOperandVisitor(visitor, fieldOperands) : visitor) ?? {}
   );

@@ -35,11 +35,16 @@ function joinedAs(table: string): string {
 const ignoresCase = (col: TViewColumnMapping): boolean =>
   col.collate === "nocase" && (!col.aggFn || col.aggFn === "countDistinct");
 
-/** Whether `view` is a grouped one with such a column. */
-export function groupsIgnoringCase(view: AtscriptDbView): boolean {
-  if (view.isExternal) return false;
+/** Where the value of a dimension is after `$group`: one of its spellings, if it ignores case. */
+const dimensionPath = (col: TViewColumnMapping): string =>
+  ignoresCase(col) ? SPELLING_PREFIX + col.viewColumn : `_id.${col.viewColumn}`;
+
+/** The columns of a grouped `view` that do so. */
+export function columnsIgnoringCase(view: AtscriptDbView): string[] {
+  if (view.isExternal) return [];
   const columns = view.getViewColumnMappings();
-  return columns.some((col) => col.aggFn) && columns.some(ignoresCase);
+  if (!columns.some((col) => col.aggFn)) return [];
+  return columns.filter(ignoresCase).map((col) => col.viewColumn);
 }
 
 /**
@@ -166,8 +171,7 @@ export function buildViewPipeline(
     const project: Record<string, unknown> = { _id: 0 };
 
     // Before HAVING and the computed columns: countDistinct sets → their
-    // sizes, an unconditional sum over no value → null, a key without letter
-    // case → one of its stored spellings
+    // sizes, an unconditional sum over no value → null
     const settled: Record<string, unknown> = {};
     const computed: Record<string, unknown> = {};
     for (const col of columns) {
@@ -201,22 +205,20 @@ export function buildViewPipeline(
           settled[col.viewColumn] = nullWhenEmpty(group, col.viewColumn, operand);
         }
       } else {
+        // (`_id` stays as it is: a changed one keeps a filter on another key
+        // from moving before `$group`, where an index serves it)
         const loose = ignoresCase(col);
-        if (loose) {
-          const spelling = SPELLING_PREFIX + col.viewColumn;
-          group[spelling] = { $min: colValue(col) };
-          settled[`_id.${col.viewColumn}`] = `$${spelling}`;
-        }
+        if (loose) group[SPELLING_PREFIX + col.viewColumn] = { $min: colValue(col) };
         (group._id as Record<string, unknown>)[col.viewColumn] = loose
           ? smallLetters(colSourceField(col))
           : colValue(col);
-        project[col.viewColumn] = projected(col, `$_id.${col.viewColumn}`);
+        project[col.viewColumn] = projected(col, `$${dimensionPath(col)}`);
       }
     }
 
     pipeline.push({ $group: group });
-    // BEFORE the HAVING `$match` (which would otherwise compare a set, a sum of
-    // no value as 0, or a text that no row holds)
+    // BEFORE the HAVING `$match` (which would otherwise compare a set, or a
+    // sum of no value as 0)
     if (Object.keys(settled).length > 0) {
       pipeline.push({ $addFields: settled });
     }
@@ -423,26 +425,21 @@ function viewMatch(
  * aggregates are top-level, dimensions under `_id`. A literal compared with
  * a column over a decimal or long source (a `Decimal128` / `Long` there) is
  * a `Decimal128` (as a double, `high >= 19.99` would compare the double just
- * below 19.99). A dimension without letter case compares without it too.
+ * below 19.99). A dimension that ignores letter case is compared so too, except
+ * by a range.
  */
 function havingMatch(
   node: AtscriptQueryNode,
   colMap: ReadonlyMap<string, TViewColumnMapping>,
 ): Document {
   const colOf = (ref: AtscriptQueryFieldRef) => (ref.type ? undefined : colMap.get(ref.field));
-  const loose = new Map<string, string>();
-  for (const col of colMap.values()) {
-    if (!col.aggFn && ignoresCase(col)) loose.set(`_id.${col.viewColumn}`, col.viewPath);
-  }
-  const collation: TMongoFieldCollation = (path) => (loose.has(path) ? "nocase" : undefined);
-  collation.logicalPath = (path) => loose.get(path) ?? path;
   return viewMatch(
     node,
     (ref) => {
       const col = colOf(ref);
       if (!col) return ref.field;
       // Aggregates and computed columns are top-level after `$group`
-      return col.aggFn || col.expr !== undefined ? col.viewColumn : `_id.${col.viewColumn}`;
+      return col.aggFn || col.expr !== undefined ? col.viewColumn : dimensionPath(col);
     },
     (ref, value) => {
       const col = colOf(ref);
@@ -450,6 +447,6 @@ function havingMatch(
       return col?.exact ? exactLiteral(value, ref.field) : value;
     },
     (ref) => colOf(ref)?.timeSeriesTime === true,
-    loose.size > 0 ? collation : undefined,
+    (path) => (path.startsWith(SPELLING_PREFIX) ? "nocase" : undefined),
   );
 }

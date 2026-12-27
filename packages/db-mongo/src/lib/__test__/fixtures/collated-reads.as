@@ -121,3 +121,25 @@ export interface CrTone {
     @db.agg.countDistinct 'size'
     sizes: number
 }
+
+// (a range compares the exact text)
+@db.view 'cr_tone_ranges'
+@db.view.for CrItem
+@db.view.having `tone >= 'a'`
+export interface CrToneRange {
+    size: CrItem.size
+    tone: CrItem.color
+
+    @db.agg.count
+    n: number
+}
+
+@db.view 'cr_tone_sizes'
+@db.view.for CrItem
+export interface CrToneSize {
+    size: CrItem.size
+    tone: CrItem.color
+
+    @db.agg.count
+    n: number
+}

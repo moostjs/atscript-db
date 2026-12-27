@@ -18,26 +18,39 @@ export interface TMongoComparison {
   collation: TMongoFieldCollation;
   /** The collation the whole operation runs with; `undefined`: none. */
   operation?: TDbCollation;
+  /** Compares a range by the exact text where it would be refused (see {@link collatedValue}). */
+  exactRanges?: boolean;
 }
 
 /** Prefix of the hidden `$group` field with one spelling of a `'nocase'` key (see {@link smallLetters}). */
 export const SPELLING_PREFIX = "__as_v_";
 
-let capitals: { upper: string; lower: string } | undefined;
+interface TLetters {
+  upper: string;
+  lower: string;
+}
+let letters: TLetters[] | undefined;
 
-/** The capital letters beyond ASCII and, at the same places, their small letters. */
-function capitalLetters(): { upper: string; lower: string } {
-  if (capitals) return capitals;
-  let upper = "";
-  let lower = "";
-  for (let code = 0x80; code < 0x20000; code++) {
-    const letter = String.fromCodePoint(code);
-    const small = letter.toLowerCase();
-    if (small === letter || !/^\p{Lu}$/u.test(letter) || !/^.$/u.test(small)) continue;
-    upper += letter;
-    lower += small;
-  }
-  return (capitals = { upper, lower });
+/**
+ * The capital letters beyond ASCII and, at the same places, their small letters (the
+ * final `ς` of Greek counts as `σ`): Latin, Greek and Cyrillic first, which most
+ * texts need, as a short text is searched faster; then all of them.
+ */
+function capitalLetters(): TLetters[] {
+  if (letters) return letters;
+  const upTo = (end: number): TLetters => {
+    let upper = "ς";
+    let lower = "σ";
+    for (let code = 0x80; code < end; code++) {
+      const letter = String.fromCodePoint(code);
+      const small = letter.toLowerCase();
+      if (small === letter || !/^\p{Lu}$/u.test(letter) || !/^.$/u.test(small)) continue;
+      upper += letter;
+      lower += small;
+    }
+    return { upper, lower };
+  };
+  return (letters = [upTo(0x530), upTo(0x20000)]);
 }
 
 /**
@@ -45,30 +58,44 @@ function capitalLetters(): { upper: string; lower: string } {
  * `countDistinct` counts. Any other value is as it is, a missing one null.
  * An operation-wide collation would merge the exact keys beside it too, and
  * `$toLower` knows only the letters of ASCII: every other capital that a text
- * holds is replaced on its own.
+ * holds is replaced on its own, once.
  */
 export function smallLetters(path: string): Document {
-  const { upper, lower } = capitalLetters();
-  const replaced = {
-    $replaceAll: {
-      input: "$$value",
-      find: "$$this.match",
-      replacement: { $substrCP: [lower, "$$at", 1] },
-    },
-  };
-  const text = {
-    $reduce: {
-      input: { $regexFindAll: { input: path, regex: "(?=\\p{Lu})[^\\x00-\\x7F]" } },
-      initialValue: { $toLower: path },
+  const [common, all] = capitalLetters() as [TLetters, TLetters];
+  const replaced = ({ upper, lower }: TLetters, otherwise: unknown) => ({
+    $let: {
+      vars: { at: { $indexOfCP: [upper, "$$this"] } },
       in: {
-        $let: {
-          vars: { at: { $indexOfCP: [upper, "$$this.match"] } },
-          in: { $cond: [{ $gte: ["$$at", 0] }, replaced, "$$value"] },
-        },
+        $cond: [
+          { $gte: ["$$at", 0] },
+          {
+            $replaceAll: {
+              input: "$$value",
+              find: "$$this",
+              replacement: { $substrCP: [lower, "$$at", 1] },
+            },
+          },
+          otherwise,
+        ],
       },
     },
+  });
+  const found = { $regexFindAll: { input: path, regex: "(?=[\\p{Lu}ς])[^\\x00-\\x7F]" } };
+  const text = {
+    $reduce: {
+      input: { $setUnion: [{ $map: { input: found, in: "$$this.match" } }] },
+      initialValue: { $toLower: path },
+      in: replaced(common, replaced(all, "$$value")),
+    },
   };
-  return { $cond: [{ $eq: [{ $type: path }, "string"] }, text, { $ifNull: [path, null] }] };
+  const asciiOnly = { $eq: [{ $strLenBytes: path }, { $strLenCP: path }] };
+  return {
+    $cond: [
+      { $eq: [{ $type: path }, "string"] },
+      { $cond: [asciiOnly, { $toLower: path }, text] },
+      { $ifNull: [path, null] },
+    ],
+  };
 }
 
 /** Regex metacharacters (PCRE) escaped in an exact-match pattern. */
@@ -155,11 +182,12 @@ export interface TCollatedValue {
  * any string comparison on a `'unicode'` one, has no such rendering and is
  * refused (HTTP 400): `REL_FILTER_NOT_SUPPORTED` in a filter with `relational`
  * predicates, else `NOT_SUPPORTED`. A range on a field that ignores less than
- * the operation orders by the operation's collation.
+ * the operation orders by the operation's collation, and one with `exactRanges`
+ * by the text itself.
  */
 export function collatedValue(
   { field, op, value }: TFieldComparison,
-  { collation, operation = "binary" }: TMongoComparison,
+  { collation, operation = "binary", exactRanges = false }: TMongoComparison,
   relational = false,
 ): TCollatedValue | undefined {
   const isEquality = EQUALITY_OPS.has(op);
@@ -167,7 +195,7 @@ export function collatedValue(
   const collate = collation(field) ?? "binary";
   if (collate === operation) return undefined;
   const narrows = LOOSENESS[collate] < LOOSENESS[operation];
-  if (narrows && !isEquality) return undefined;
+  if ((narrows || exactRanges) && !isEquality) return undefined;
   if (!isEquality || collate === "unicode") {
     throw refusal(collation.logicalPath?.(field) ?? field, op, collate, relational);
   }
