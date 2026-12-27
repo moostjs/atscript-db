@@ -10,14 +10,6 @@ import { SERVER_STAMPED_ON_UPDATE_KEYS, WRITABLE_KEYS } from "./server-stamped";
 /** The annotations that make a declaration a DB entity: a table, or a managed / external view. */
 export const DB_ENTITY_ANNOTATIONS = ["db.table", "db.view", "db.view.for"] as const;
 
-/** Why `@expect.unknownProps 'ignore'` is refused on a table (`path` empty) or an object of its columns. */
-export function unknownPropsProblem(path: string): string {
-  return (
-    `@expect.unknownProps 'ignore' on ${path ? `"${path}"` : "a table"}: a table has only the columns of its model — ` +
-    "use 'strip', or store the object as one value with @db.json"
-  );
-}
-
 /** Primitive leaf types a JSON-stored path may end at (view JSON leaves, derived columns). */
 export const JSON_LEAF_TYPES: ReadonlySet<string> = new Set<TViewJsonType>([
   "string",

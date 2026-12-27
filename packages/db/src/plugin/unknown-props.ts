@@ -2,12 +2,10 @@ import { isInterface, isRef, isStructure } from "@atscript/core";
 import type { AtscriptDoc, SemanticNode, TMessages } from "@atscript/core";
 
 import { effectiveAnnotations, getTypeFields, unparenthesized } from "../shared/annotation-utils";
-import { DB_ENTITY_ANNOTATIONS, unknownPropsProblem } from "../shared/derived-rules";
+import { DB_ENTITY_ANNOTATIONS } from "../shared/derived-rules";
+import { NOT_COLUMNS, unknownPropsProblem } from "../shared/unknown-props";
 
 const KEY = "expect.unknownProps";
-
-/** Stored as one value, or not a column of this table at all. */
-const NO_COLUMNS = /^db\.(json|encrypted|ignore|compute\.host|rel\.(to|from|via))$/;
 
 /**
  * Errors for `@expect.unknownProps 'ignore'` on a table or on an object that is
@@ -34,7 +32,7 @@ function check(
   out: TMessages,
 ): void {
   const annotations = effectiveAnnotations(carrier, doc);
-  if (path && annotations.some((a) => NO_COLUMNS.test(a.name))) return;
+  if (path && annotations.some((a) => NOT_COLUMNS.test(a.name))) return;
   const range = carrier.token("identifier")?.range;
   if (range && annotations.some((a) => a.name === KEY && a.args[0]?.text === "ignore")) {
     out.push({ message: unknownPropsProblem(path), severity: 1, range });

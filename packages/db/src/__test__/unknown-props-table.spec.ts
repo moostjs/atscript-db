@@ -9,7 +9,7 @@ import { beforeAll, describe, expect, it } from "vite-plus/test";
 import dbPlugin from "../plugin";
 import { storedObjectType } from "../shared/union-shape";
 import { AtscriptDbTable } from "../table/db-table";
-import { MockAdapter, prepareFixtures } from "./test-utils";
+import { MockAdapter, NestedMockAdapter, prepareFixtures } from "./test-utils";
 
 // An unknown key of a write is taken as a column name. The validator refuses such keys, but
 // `@expect.unknownProps 'ignore'` in the model lets them pass: a client could write
@@ -25,24 +25,30 @@ describe("@expect.unknownProps 'ignore' in a table", () => {
     models = (await import("./fixtures/unknown-props-table.as")) as never;
   });
   /** Opens the table `name` with the annotation on the object at `path`. */
-  const open = (name: string, ...path: string[]) => {
+  const open = (adapter: MockAdapter, name: string, ...path: string[]) => {
     let node = models[name]!;
     for (const prop of path) node = storedObjectType((node.type as TProps).props.get(prop))!;
     node.metadata.set("expect.unknownProps" as never, "ignore" as never);
-    return new AtscriptDbTable(models[name] as never, new MockAdapter()).fieldDescriptors;
+    return new AtscriptDbTable(models[name] as never, adapter).fieldDescriptors;
   };
 
-  it.each([
-    ["UpTable"],
-    ["UpObject", "address"],
-    ["UpNullable", "address"],
-    ["UpDeep", "home", "address"],
-  ])("%s %s %s is refused", (name, ...path) => {
-    expect(() => open(name, ...path)).toThrow(REFUSED);
-  });
+  // (an adapter that stores nested objects as they are is set up by other code)
+  describe.each([
+    ["columns", () => new MockAdapter()],
+    ["nested objects", () => new NestedMockAdapter()],
+  ])("an adapter with %s", (_kind, adapter) => {
+    it.each([
+      ["UpTable"],
+      ["UpObject", "address"],
+      ["UpNullable", "address"],
+      ["UpDeep", "home", "address"],
+    ])("%s %s %s is refused", (name, ...path) => {
+      expect(() => open(adapter(), name, ...path)).toThrow(REFUSED);
+    });
 
-  it("is fine where the object is stored as one value, and so is 'strip' above the table", () => {
-    expect(open("UpFine", "details").length).toBeGreaterThan(0);
+    it("is fine where the object is stored as one value, and so is 'strip' above the table", () => {
+      expect(open(adapter(), "UpFine", "details").length).toBeGreaterThan(0);
+    });
   });
 });
 
