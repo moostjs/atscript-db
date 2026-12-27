@@ -12,6 +12,6 @@
     "oxc-minify": "*",
     "vitepress": "2.0.0-alpha.17",
     "vitepress-plugin-llmstxt": "^0.5.1",
-    "vue": "^3"
+    "vue": "catalog:"
   }
 }

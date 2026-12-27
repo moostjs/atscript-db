@@ -18,6 +18,7 @@ catalog:
   unplugin-atscript: ^0.2.67
   vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
   vite-plus: 1.11.1
+  vue: ^3.5.48
 
 catalogMode: prefer
 overrides:
