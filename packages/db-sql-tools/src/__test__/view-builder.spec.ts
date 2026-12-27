@@ -487,6 +487,27 @@ describe("buildCreateView — computed columns and first-row joins", () => {
       'LEFT JOIN "issues" ON "issues"."id" = (SELECT "issues"."id" FROM "issues" WHERE "issues"."ticket_id" = "tickets"."id" ORDER BY "issues"."id" ASC LIMIT 1)',
     );
   });
+
+  it("renders the key subquery of a first-row join with SqlDialect.firstRowKey", () => {
+    const calls: string[][] = [];
+    const hanaLike: SqlDialect = {
+      ...sqlite,
+      limitOne: " FETCH FIRST 1 ROW ONLY", // not used once firstRowKey is set
+      firstRowKey: (key, target, condition, orderBy) => {
+        calls.push([key, target, condition, orderBy]);
+        return `SELECT FIRST_VALUE(${key} ORDER BY ${orderBy}) FROM ${target} WHERE ${condition}`;
+      },
+    };
+    const condition = `"Oldest"."ticket_id" = "tickets"."id" AND "Oldest"."status" = 'open'`;
+    const orderBy = '"Oldest"."raised_at" ASC, "Oldest"."severity" DESC, "Oldest"."id" ASC';
+    expect(buildCreateView(hanaLike, "q", firstRow(), flat, resolverFor(hanaLike))).toBe(
+      'CREATE VIEW "q" AS SELECT "tickets"."id" AS "id", "Oldest"."title" AS "oldestTitle" FROM "tickets" ' +
+        'LEFT JOIN "issues" AS "Oldest" ON "Oldest"."id" = (SELECT FIRST_VALUE("Oldest"."id" ' +
+        `ORDER BY ${orderBy}) FROM "issues" AS "Oldest" WHERE ${condition}) ` +
+        'LEFT JOIN "reporters" AS "Reporter" ON "Reporter"."id" = "Oldest"."reporter_id"',
+    );
+    expect(calls).toEqual([['"Oldest"."id"', '"issues" AS "Oldest"', condition, orderBy]]);
+  });
 });
 
 // ── Sources in a @db.schema (since 0.1.205) ─────────────────────────────────

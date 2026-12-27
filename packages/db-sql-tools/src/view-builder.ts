@@ -146,7 +146,8 @@ export function viewComputeExpr(
  * the outer query. The ordering ends with the primary key, so the pick is
  * deterministic; NULL sorts first in `asc` (`nullsSortLargest` dialects
  * render `NULLS FIRST` / `NULLS LAST`). No window functions — SQLite, MySQL 8
- * and PostgreSQL render it alike; `SqlDialect.limitOne` replaces `LIMIT 1`.
+ * and PostgreSQL render it alike; `SqlDialect.limitOne` replaces `LIMIT 1`,
+ * and `SqlDialect.firstRowKey` the whole subquery inside the parentheses.
  */
 function firstRowOn(
   dialect: SqlDialect,
@@ -160,7 +161,10 @@ function firstRowOn(
   const orderBy = first.order
     .map(({ ref, desc }) => orderKeySql(dialect, resolveFieldRef(ref), desc))
     .join(", ");
-  return `${key} = (SELECT ${key} FROM ${target} WHERE ${condition} ORDER BY ${orderBy}${dialect.limitOne ?? " LIMIT 1"})`;
+  const pick = dialect.firstRowKey
+    ? dialect.firstRowKey(key, target, condition, orderBy)
+    : `SELECT ${key} FROM ${target} WHERE ${condition} ORDER BY ${orderBy}${dialect.limitOne ?? " LIMIT 1"}`;
+  return `${key} = (${pick})`;
 }
 
 /**

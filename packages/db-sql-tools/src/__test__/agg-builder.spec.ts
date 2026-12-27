@@ -283,6 +283,18 @@ describe("buildAggregateCount", () => {
     expect(result.params).toEqual([]);
   });
 
+  it("ends the table-less count with SqlDialect.dummyFrom", () => {
+    const hanaLike: SqlDialect = { ...mockDialect, dummyFrom: " FROM DUMMY" };
+    expect(buildAggregateCount(hanaLike, "orders", emptyWhere, {}).sql).toBe(
+      "SELECT 1 AS [count] FROM DUMMY",
+    );
+    // a count that reads the table is unchanged
+    const grouped = { $groupBy: ["currency"] };
+    expect(buildAggregateCount(hanaLike, "orders", emptyWhere, grouped).sql).toBe(
+      buildAggregateCount(mockDialect, "orders", emptyWhere, grouped).sql,
+    );
+  });
+
   // `$count` + `$having` = the number of groups that survive HAVING — the
   // same predicate the row query renders (alias → aggregate expression).
   it("$having on an alias renders the aggregate expression inside the subquery, params in order", () => {

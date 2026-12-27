@@ -69,9 +69,17 @@ describe("vector search SQL builders", () => {
     const source = vectorDistanceSource(numbered, "docs", WHERE, DIST, false);
     const { sql, params } = buildVectorSearchCount(numbered, source, { maxDistance: 0.5 });
     expect(sql).toBe(
-      `SELECT COUNT(*) AS cnt FROM (SELECT * FROM (SELECT dist("embedding", $1) AS "__atscript_distance" FROM "docs" AS "t" WHERE "status" = $2) AS "_d" WHERE "__atscript_distance" IS NOT NULL) AS "_v" WHERE "__atscript_distance" <= $3`,
+      `SELECT COUNT(*) AS "cnt" FROM (SELECT * FROM (SELECT dist("embedding", $1) AS "__atscript_distance" FROM "docs" AS "t" WHERE "status" = $2) AS "_d" WHERE "__atscript_distance" IS NOT NULL) AS "_v" WHERE "__atscript_distance" <= $3`,
     );
     expect(params).toEqual(["[1,0]", "on", 0.5]);
+  });
+
+  // The adapters read the count back as `cnt`: quoted, an engine that
+  // upper-cases unquoted names (SAP HANA) keeps it.
+  it("quotes the count alias with the dialect", () => {
+    const bracketed: SqlDialect = { ...dialect, quoteIdentifier: (n) => `[${n}]` };
+    const { sql } = buildVectorSearchCount(bracketed, { sql: "SELECT 1", params: [] }, {});
+    expect(sql).toMatch(/^SELECT COUNT\(\*\) AS \[cnt\] FROM \(SELECT 1\)/);
   });
 
   // since 0.1.183 — a row without a stored vector has no distance (PostgreSQL /

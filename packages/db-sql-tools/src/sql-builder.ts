@@ -243,7 +243,9 @@ export function buildSelect(
     params,
   );
 
-  if (lock && lockHint === undefined) sql += readLockSql(lock, dialect.shareLock);
+  if (lock && lockHint === undefined) {
+    sql += readLockSql(lock, dialect.shareLock, dialect.skipLocked);
+  }
 
   return finalizeParams(dialect, { sql, params });
 }
@@ -261,14 +263,19 @@ function selectList(
 /**
  * The row-locking clause of a locking read — `" FOR UPDATE"`,
  * `" FOR SHARE NOWAIT"`, `" FOR UPDATE SKIP LOCKED"`, … (PostgreSQL and
- * MySQL 8 share the syntax; `share` — a dialect's own words for `FOR SHARE`);
- * `""` without a lock. Goes after `LIMIT` / `OFFSET`.
+ * MySQL 8 share the syntax; `share` / `skipLocked` — a dialect's own words
+ * for `FOR SHARE` / `SKIP LOCKED`); `""` without a lock. Goes after
+ * `LIMIT` / `OFFSET`.
  */
-export function readLockSql(lock: TDbReadLock | undefined, share = "FOR SHARE"): string {
+export function readLockSql(
+  lock: TDbReadLock | undefined,
+  share = "FOR SHARE",
+  skipLocked = "SKIP LOCKED",
+): string {
   if (!lock) return "";
   const mode = lock.mode === "share" ? ` ${share}` : " FOR UPDATE";
   if (lock.wait === "nowait") return `${mode} NOWAIT`;
-  if (lock.wait === "skipLocked") return `${mode} SKIP LOCKED`;
+  if (lock.wait === "skipLocked") return `${mode} ${skipLocked}`;
   return mode;
 }
 
@@ -666,7 +673,8 @@ export function buildProjection(
  * One query counting the rows of `quotedTable` that `columns` cannot hold as
  * a primary key: rows with a NULL in one of them, plus every row of a group
  * sharing the same values. Schema sync asks it before rebuilding the key of
- * a populated table (result column `violations`).
+ * a populated table (result column `violations`). Reads no table itself:
+ * {@link SqlDialect.dummyFrom} ends it.
  */
 export function buildKeyViolationCount(
   dialect: SqlDialect,
@@ -681,7 +689,8 @@ export function buildKeyViolationCount(
     `(SELECT COALESCE(SUM(${dialect.quoteIdentifier("n")}), 0) FROM ` +
     `(SELECT COUNT(*) AS ${dialect.quoteIdentifier("n")} FROM ${quotedTable} WHERE ${noNull} ` +
     `GROUP BY ${cols.join(", ")} HAVING COUNT(*) > 1) ${dialect.quoteIdentifier("d")}) AS ` +
-    dialect.quoteIdentifier("violations")
+    dialect.quoteIdentifier("violations") +
+    (dialect.dummyFrom ?? "")
   );
 }
 
