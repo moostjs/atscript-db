@@ -88,7 +88,7 @@ await offline.setUser(user?.id ?? null); // at the start of the app, when the se
 - **At the start, call it with `null` too** when the server says that nobody is signed in. Without it the rows of the last user stay on the device.
 - Call `setUser()` before the first read. What is read earlier is not kept.
 - `setUser(null)` works without a network and for all open tabs. An answer that arrives later is not kept.
-- **Wait for `setUser(null)` before you leave the page.** Without `await` nothing is shown any more either, but the rows can lie on the device until the app starts again.
+- **Wait for `setUser(null)` before you leave the page.** Without `await` the rows are not shown any more (that is remembered in `localStorage`), but they can lie on the device until the app starts again.
 - Another user starts with an empty store.
 - If a user can switch between customers or tenants, put both into the id: `` `${tenant}:${user.id}` ``.
 - An app that starts without a network shows the data of the last user who did not sign out.

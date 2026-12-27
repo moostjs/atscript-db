@@ -194,9 +194,11 @@ class Store implements OfflineStore {
 
   async read(read: OfflineRead): Promise<OfflineAnswer> {
     const turn = this._turn;
+    // (as it is now: before `setUser` nobody knows whose answer it will be)
+    const keeps = this._keeps;
     try {
       const answer = await read.ask();
-      this._received(read, answer, turn);
+      this._received(read, answer, turn, keeps);
       return answer;
     } catch (error) {
       this._failed(read, error, turn);
@@ -207,8 +209,14 @@ class Store implements OfflineStore {
   }
 
   /** Keeps an answer of the server, if it may be kept, and checks whom it is for. */
-  private _received(read: OfflineRead, answer: OfflineAnswer, turn: Store["_turn"]): void {
-    const keep = this._keeps && (read.endpoint === "meta" || !!answer.rows);
+  // oxlint-disable-next-line max-params
+  private _received(
+    read: OfflineRead,
+    answer: OfflineAnswer,
+    turn: Store["_turn"],
+    keeps: boolean,
+  ): void {
+    const keep = keeps && this._keeps && (read.endpoint === "meta" || !!answer.rows);
     // As text now: the caller may change the object
     const text = keep && isObject(answer.value) ? JSON.stringify(answer.value) : undefined;
     if (text === undefined && !answer.owner) return;

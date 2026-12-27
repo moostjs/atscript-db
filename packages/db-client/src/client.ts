@@ -935,7 +935,10 @@ export class Client<
   ): Promise<unknown> {
     if (!this._offline) return send();
     const locale = this._currentLocale();
-    const fallback = opts?.offline !== false;
+    const signal = opts?.signal;
+    // (a cancelled read wants no answer; one that took too long does)
+    const cancelled = () => !!signal?.aborted && signal.reason?.name !== "TimeoutError";
+    const fallback = () => opts?.offline !== false && !cancelled();
     const { value } = await this._throughStore(endpoint, locale, fallback, send);
     return value;
   }
@@ -946,18 +949,23 @@ export class Client<
   ): Promise<{ body: MetaResponse; etag?: string }> {
     if (!this._offline) return this._loadMeta(locale);
     let etag: string | undefined;
-    const { value } = await this._throughStore("meta", locale, true, async ({ onResponse }) => {
-      const loaded = await this._loadMeta(locale, onResponse);
-      etag = loaded.etag;
-      return loaded.body;
-    });
+    const { value } = await this._throughStore(
+      "meta",
+      locale,
+      () => true,
+      async ({ onResponse }) => {
+        const loaded = await this._loadMeta(locale, onResponse);
+        etag = loaded.etag;
+        return loaded.body;
+      },
+    );
     return { body: value as MetaResponse, etag };
   }
 
   private async _throughStore(
     endpoint: string,
     locale: string | undefined,
-    fallback: boolean,
+    fallback: () => boolean,
     send: (more: TRequestOptions) => Promise<unknown>,
   ): Promise<OfflineAnswer> {
     const answer = await this._offline!.read({
@@ -965,7 +973,9 @@ export class Client<
       path: this._path,
       endpoint,
       locale,
-      fallback,
+      get fallback() {
+        return fallback();
+      },
       ask: async (other, path = this._path) => {
         const answered: OfflineAnswer = { value: undefined };
         const onResponse = (res: TFetchResponse) => {

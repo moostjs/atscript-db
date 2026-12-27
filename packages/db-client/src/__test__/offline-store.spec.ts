@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { Client, clearMetaStore, offlineInfo, TransportError } from "../index";
 import { createOfflineStore, type OfflineStore, type OfflineStoreOptions } from "../offline";
-import { dropDb, fakeLocalStorage, FakeServer, kept, written } from "./offline-server";
+import { dropDb, fakeLocalStorage, FakeServer, holdDb, kept, written } from "./offline-server";
 
 // What a user has seen is answered from the device while no answer comes from
 // the server. Two stores with one name are two tabs of a browser.
@@ -164,6 +164,28 @@ describe("answers from the device", () => {
     const read = slow.query({}, { signal });
     stop.abort();
     await expect(read).rejects.toMatchObject({ aborted: true });
+    // (with a reason of its own the error does not look like a cancelled read)
+    const leave = new AbortController();
+    const left = slow.query({}, { signal: leave.signal });
+    leave.abort("left the page");
+    await expect(left).rejects.toThrow(TransportError);
+  });
+
+  // Why: before `setUser` nobody knows whose answer it is. While the database is slow, the tab
+  // would take the session that another tab begins meanwhile for its own.
+  it("a read from before `setUser` is not kept, whoever signs in", async () => {
+    const first = tab();
+    await first.setUser("ada");
+    await written(name);
+    const busy = await holdDb(name, 150);
+    const answer = heldBack("/orders/query");
+    const second = tab();
+    const early = client(second).query();
+    const signIns = [first.setUser("bob"), second.setUser("bob")];
+    answer();
+    await early;
+    await Promise.all([...signIns, busy.over]);
+    expect(await kept(name)).toEqual([]);
   });
 
   it("`offline: false` takes no answer from the device", async () => {

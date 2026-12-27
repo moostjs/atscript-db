@@ -70,6 +70,19 @@ export async function written(name: string): Promise<void> {
   }
 }
 
+/** Another tab holds the database for `ms`. Resolves when it has begun; `over` when it is done. */
+export async function holdDb(name: string, ms: number): Promise<{ over: Promise<void> }> {
+  const db = await openDb(name);
+  const tx = db.transaction(["state", "entries"], "readwrite");
+  const entries = tx.objectStore("entries");
+  const end = Date.now() + ms;
+  const goOn = () => {
+    if (Date.now() < end) entries.get("").onsuccess = goOn;
+  };
+  goOn();
+  return { over: new Promise((done) => (tx.oncomplete = () => (db.close(), done()))) };
+}
+
 /** Deletes the database, as an app or `Clear-Site-Data` does. */
 export function dropDb(name: string): Promise<void> {
   return new Promise((done, fail) => {
