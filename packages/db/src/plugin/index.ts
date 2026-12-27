@@ -14,6 +14,7 @@ import { dbSortAnnotations } from "./annotations/sort";
 import { dbTableAnnotations } from "./annotations/table";
 import { dbUnitAnnotations } from "./annotations/unit";
 import { dbViewAnnotations } from "./annotations/view";
+import { unknownPropsErrors } from "./unknown-props";
 
 /** Options for {@link dbPlugin}. */
 export interface TDbPluginOptions {
@@ -38,7 +39,7 @@ export const dbPlugin: (options?: TDbPluginOptions) => TAtscriptPlugin = (option
     await generateModelManifest(manifestOptions, output, format, repo);
   },
 
-  diagnostics: byReferenceWarnings,
+  diagnostics: (doc) => [...byReferenceWarnings(doc), ...unknownPropsErrors(doc)],
 
   config() {
     return {

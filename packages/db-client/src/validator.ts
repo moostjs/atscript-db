@@ -1,4 +1,5 @@
 import {
+  CheckOnlyValidator,
   deserializeAnnotatedType,
   localizeErrors,
   messagesTranslator,
@@ -192,7 +193,8 @@ export class ClientValidator {
   private _getValidator(mode: ValidatorMode): Validator<any> {
     let v = this._validators.get(mode);
     if (!v) {
-      v = this._type.validator(this._getOptions(mode));
+      // (the row belongs to the caller: `@expect.unknownProps 'strip'` is done by the server)
+      v = new CheckOnlyValidator(this._type, this._getOptions(mode));
       this._validators.set(mode, v);
     }
     return v;

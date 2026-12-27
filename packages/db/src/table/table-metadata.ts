@@ -20,7 +20,7 @@ import { tableNameOf } from "../rel/relation-helpers";
 import { resolveDesignType, resolveDefaultFromMetadata } from "./db-readable";
 import { inexactOwnerProblem, ownerMoveProblem } from "./ownership";
 import { resolveViewSource, viewColumnSource } from "./view-source";
-import { DERIVED_INCOMPATIBLE, isJsonLeafType } from "../shared/derived-rules";
+import { DERIVED_INCOMPATIBLE, isJsonLeafType, unknownPropsProblem } from "../shared/derived-rules";
 import { mergeStrategyPaths } from "../shared/merge-paths";
 import { CREATE_ONLY_KEY, UPDATE_ONLY_KEY } from "../shared/server-stamped";
 import { isNavRelation, isUnstored, navTargetType, stopAtUnstored } from "../shared/nav-relation";
@@ -1711,6 +1711,15 @@ export class TableMetadata {
         throw new Error(
           `"${path}": its type contains itself, which has no end as columns — store it as one value with @db.json`,
         );
+      }
+    }
+
+    // An unknown key of a write is taken as the name of a column
+    for (const path of ["", ...this.flattenedParents]) {
+      if (this.navFields.has(path)) continue;
+      const object = storedObjectType(this.flatMap.get(path));
+      if (object?.metadata.get("expect.unknownProps") === "ignore") {
+        throw new Error(unknownPropsProblem(path));
       }
     }
 

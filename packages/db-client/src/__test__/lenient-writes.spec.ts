@@ -52,3 +52,28 @@ describe("ClientValidator lenientWrites", () => {
     expect(() => validator.validate({ status: "active" }, "insert")).toThrow(ClientValidationError);
   });
 });
+
+// The row belongs to the caller, often a form that is still open. What the model says about
+// unknown fields is the business of the server, which gets them.
+describe("@expect.unknownProps in the served model", () => {
+  const withRule = (rule: string) => {
+    const type = JSON.parse(JSON.stringify(meta.type)) as { metadata: Record<string, unknown> };
+    type.metadata["expect.unknownProps"] = rule;
+    return { ...meta, type } as unknown as MetaResponse;
+  };
+  const row = () => Object.freeze({ name: "Ada", note: "from the form" });
+
+  it("'strip' passes, and the row of the caller keeps the field", () => {
+    const mine = row();
+    createClientValidator(withRule("strip")).validate(mine, "patch");
+    expect(mine).toEqual({ name: "Ada", note: "from the form" });
+  });
+
+  it("'error' is an error, but not with lenientWrites", () => {
+    const strict = withRule("error");
+    expect(() => createClientValidator(strict).validate(row(), "patch")).toThrow(
+      ClientValidationError,
+    );
+    createClientValidator(strict, { lenientWrites: true }).validate(row(), "patch");
+  });
+});

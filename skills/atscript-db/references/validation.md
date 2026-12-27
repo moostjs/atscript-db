@@ -10,7 +10,7 @@ Every write validates its rows with the `@expect.*` rules and the shape of the m
 | `replaceOne`, `bulkReplace`, `PUT`               | `replace` | required fields without a default, the primary key                                                |
 | `updateOne`, `bulkUpdate`, `updateMany`, `PATCH` | `patch`   | nothing; sent fields must be right, nested objects complete unless `merge` ([patch.md](patch.md)) |
 
-- Unknown field → `nick: Unexpected property`. An error lists at most ten problems. Paths: `address.city`, `items.0.qty`, `[1].email` (second row).
+- Unknown field → `nick: Unexpected property`. `@expect.unknownProps 'strip'` above the table drops them; `'ignore'` only on a `@db.json` object (above a table, or on an object stored as columns: refused in the editor and when the table is opened). An error lists at most ten problems. Paths: `address.city`, `items.0.qty`, `[1].email` (second row).
 - Relations: a list must be an array in insert / replace (`TYPE_ARRAY`), operators in a patch (`NAV_PATCH_PLAIN_VALUE`). Foreign keys to missing rows are found by the write (`FK_VIOLATION`), not by the validator.
 - Vectors must have the declared length (`VECTOR_LENGTH`); operators on whole-number fields take whole numbers (`FIELD_OP_NOT_INTEGER`).
 - The result of `$inc` / `$dec` / `$mul` is checked by the write, on the stored row ([patch.md](patch.md#field-ops)); `validateRows` cannot check it. A new rule does not check stored rows: they fail at the next write that carries the value ([schema-sync.md § One-time data steps](schema-sync.md#one-time-data-steps)).

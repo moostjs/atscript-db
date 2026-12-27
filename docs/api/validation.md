@@ -46,7 +46,7 @@ It does not find everything. Whether a unique value is taken only shows when you
 
 The result of `$inc`, `$dec` and `$mul` is checked by the write itself, because it depends on the stored row: see [Limits of a number](/api/patch-rules#limits). `validateRows` cannot check it.
 
-A field that the model does not know is always refused: `nick: Unexpected property`. With several rows, the path begins with the position: `[1].email`. An error lists at most ten problems, `validateRows` lists them for each row.
+A field that the model does not know is refused: `nick: Unexpected property`. To drop such fields instead, write [`@expect.unknownProps 'strip'`](https://atscript.dev/packages/typescript/validation-rules#unknown-fields) above the table. `'ignore'` works only on an object with `@db.json`, which keeps the extra fields: a table has only the columns of its model. With several rows, the path begins with the position: `[1].email`. An error lists at most ten problems, `validateRows` lists them for each row.
 
 ## Answer a dry run over HTTP
 

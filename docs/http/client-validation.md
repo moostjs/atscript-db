@@ -93,6 +93,8 @@ const customers = new Client<typeof Customer>("/customers", { lenientWrites: tru
 
 You do not need this for [write-only fields](./write-only): `/meta` lists them.
 
+Fields that the server drops, because the model says [`@expect.unknownProps 'strip'`](/api/validation#purposes), pass the check too. The client sends them, and your object keeps them.
+
 ## Next steps
 
 - [Validate Rows](/api/validation): the same check on the server

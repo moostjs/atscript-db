@@ -34,7 +34,7 @@ Types: `TInsertOneOptions`, `TInsertOptions`, `TWriteOptions`, `TBulkWriteOption
 
 - `undefined` ≡ absent at every plain-object depth: pruned before defaults and validation. `null` = store empty (optional fields only; a `@meta.required` optional field refuses it). List elements are never dropped; class instances untouched. In a nested object that is written whole, a missing optional field becomes empty.
 - Order on every write: prune → defaults → `@normalize.*` → validate → guard → (re-validate) → encrypt → write. `null` in an insert stores empty, NOT the default.
-- Unknown fields → `ValidatorError` `Unexpected property`. Relation fields of `updateMany` / `replaceMany` → `INVALID_QUERY`.
+- Unknown fields → `ValidatorError` `Unexpected property` ([`'strip'`](validation.md)). Relation fields of `updateMany` / `replaceMany` → `INVALID_QUERY`.
 - Row types: `DbInsert<T>` (every key optional: a missing required field shows at run time only), `DbPatch<T>` (operators, `$cas`, [patch.md](patch.md#typing)), `DbRow<T>` (replace; relations and version may be left out). With relations: `DbInsert<Order, NavPropsOf<typeof Order>>`, `DbRow<Order, NavPropsOf<typeof Order>, VersionKeyOf<typeof Order>>`.
 - Rows of one `insertMany` may have different fields. An error names the position: `[1].email: …`; a `UNIQUE` error of the database does not.
 - Nested rows need `@db.depth.limit` → [patch.md](patch.md#dbdepthlimit-n--security-guard-on-nested-writes); what they may touch → [relations.md](relations.md#nested-write-integrity).
