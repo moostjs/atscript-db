@@ -206,6 +206,8 @@ try {
 - **`ClientValidationError`** is a `ClientError` too: the row was wrong and [was not sent](./client-validation). It has the status 400 and `preflight: true`.
 - <a id="transport-error"></a>**`TransportError`**: there is no answer, or none that can be read. The network failed, or you cancelled. **A write may have worked nevertheless.** Read the row before you send it again.
 
+When the server says how long to wait, with the header `Retry-After` of a 429 or 503, the seconds are in `error.errors[0]?.params?.retryAfter`. A browser hides this header of another domain, unless that server sends `Access-Control-Expose-Headers: Retry-After`.
+
 All error classes are in the [Client Reference](./client-api#errors).
 
 ## More

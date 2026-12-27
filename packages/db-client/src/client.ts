@@ -59,6 +59,7 @@ import type {
   TClientCallOptions,
   TDbQueryTarget,
   WriteOf,
+  ServerError,
 } from "./types";
 
 type Own<T> = OwnOf<T>;
@@ -1188,6 +1189,10 @@ export class Client<
         // `body.message` non-empty even without a statusText (HTTP/2 has none).
         errorBody = { message: res.statusText || `HTTP ${res.status}`, statusCode: res.status };
       }
+      if (res.status === 429 || res.status === 503) {
+        const wait = retryAfterOf(res);
+        if (wait !== undefined) addRetryAfter(errorBody as unknown as ServerError, wait);
+      }
       if (errorBody.name === "ActionDisabledError") {
         throw new ActionDisabledError(res.status, errorBody as unknown as ActionDisabledErrorBody);
       }
@@ -1246,6 +1251,23 @@ function readHeader(res: TWithHeaders, name: string): string | undefined {
 /** The response's `ETag`, when readable ({@link readHeader}). */
 function readEtag(res: TWithHeaders): string | undefined {
   return readHeader(res, "etag");
+}
+
+/** The seconds of the `Retry-After` header, a number or a date. */
+function retryAfterOf(res: TWithHeaders): number | undefined {
+  const value = readHeader(res, "retry-after")?.trim();
+  if (!value) return undefined;
+  if (/^\d+$/.test(value)) return Number(value);
+  const wait = Math.ceil((Date.parse(value) - Date.now()) / 1000);
+  return Number.isNaN(wait) ? undefined : Math.max(0, wait);
+}
+
+/** Puts the wait where the server's own limits have it: `errors[0].params.retryAfter`. */
+function addRetryAfter(body: ServerError, retryAfter: number): void {
+  const errors = Array.isArray(body.errors) ? body.errors : [];
+  if (errors.some((e) => e?.params?.retryAfter !== undefined)) return;
+  const [first = { path: "", message: body.message }, ...rest] = errors;
+  body.errors = [{ ...first, params: { ...first.params, retryAfter } }, ...rest];
 }
 
 /** One-line rendering of a thrown value for a `TransportError` message. */

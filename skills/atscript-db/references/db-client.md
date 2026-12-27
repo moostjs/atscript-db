@@ -61,6 +61,8 @@ Options: `baseUrl`, `headers`, `fetch` (cookies of another origin: `credentials:
 | `ActionNotFoundError`, `ActionUnsupportedError` | not in `/meta` / a UI-only action, a link without `navigate`, no `queryTarget`            |
 | `TransportError` (NOT a `ClientError`)          | no readable answer: network, abort (`aborted: true`), `cause`                             |
 
+`Retry-After` of a 429 / 503 → seconds in `error.errors[0]?.params?.retryAfter` (another domain must expose the header).
+
 ## Check before sending
 
 Writes apply `@normalize.*` and check the row with the rules of `/meta`; your object is not changed. Fields the server fills may be missing.

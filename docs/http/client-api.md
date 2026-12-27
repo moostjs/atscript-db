@@ -76,6 +76,8 @@ A list in `id` is never possible, except in `action()` for several rows.
 | `ActionUnsupportedError`                  | the client cannot run it                                                                                                         | `action`, `processor`                        |
 | `TransportError`                          | no answer that can be read                                                                                                       | `method`, `url`, `cause`, `aborted`          |
 
+The seconds of a `Retry-After` header are in [`errors[0].params.retryAfter`](./client#errors).
+
 `body` is typed as `ServerError`. For fields of your own, write `(error as ClientError<QuotaBody>).body.limit`, with `interface QuotaBody extends ServerError`.
 
 ## Helpers {#helpers}
