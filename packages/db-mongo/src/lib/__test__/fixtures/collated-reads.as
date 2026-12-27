@@ -105,3 +105,19 @@ export interface CrTotal {
     @db.agg.count
     n: number
 }
+
+@db.view 'cr_tones'
+@db.view.for CrItem
+@db.view.having `tone != 'BLUE'`
+export interface CrTone {
+    tone?: CrItem.color
+
+    @db.agg.count
+    n: number
+
+    @db.agg.countDistinct 'spec.code'
+    codes: number
+
+    @db.agg.countDistinct 'size'
+    sizes: number
+}

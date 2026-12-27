@@ -7,8 +7,8 @@ import { MongoAdapter } from "../mongo-adapter";
 import { prepareFixtures } from "./test-utils";
 
 // A grouped query and a read of a view take no operation-wide collation: they
-// compare a collated field on its own, so they agree with a list of the table,
-// and refuse what cannot be compared that way (mongodb-memory-server).
+// compare and group a collated field on its own, so they agree with a list of the
+// table, and refuse what cannot be compared that way (mongodb-memory-server).
 
 type Row = Record<string, any>;
 
@@ -36,6 +36,7 @@ beforeAll(async () => {
     fx.CrExtended,
     fx.CrChained,
     fx.CrTotal,
+    fx.CrTone,
   ]);
   await (space.getTable(fx.CrMaker) as any).insertMany([
     { id: 1, name: "Core" },
@@ -111,16 +112,109 @@ describe("[mongo] a grouped query compares collated fields like a list", () => {
     expect(counted[0].count).toBe(sizes.size);
   });
 
-  it("group keys stay byte-wise", async () => {
-    const rows = await items.aggregate({
-      filter: { color: "RED" },
-      controls: { $groupBy: ["color"], $select: ["color", COUNT], $sort: { color: 1 } },
-    });
-    expect(rows).toEqual([
-      { color: "RED", n: 1 },
-      { color: "Red", n: 1 },
-      { color: "red", n: 1 },
+  it("a 'nocase' key makes one group of its spellings, an exact one beside it does not", async () => {
+    const grouped = (keys: string[], more: Row = {}) =>
+      items.aggregate({
+        filter: {},
+        controls: { $groupBy: keys, $select: [...keys, COUNT], $sort: { n: -1 }, ...more },
+      });
+    expect(await grouped(["color"], { $sort: { n: -1, color: 1 } })).toEqual([
+      { color: "RED", n: 3 },
+      { color: null, n: 1 },
+      { color: "blue", n: 1 },
     ]);
+    expect(await grouped(["color"], { $sort: undefined, $count: true })).toEqual([{ count: 3 }]);
+    expect(await grouped(["color"], { $having: { color: "red" } })).toEqual([
+      { color: "RED", n: 3 },
+    ]);
+    expect(await grouped(["color", "size"], { $having: { color: "red" } })).toEqual([
+      { color: "RED", size: "S", n: 2 },
+      { color: "Red", size: "s", n: 1 },
+    ]);
+    expect(await grouped(["spec.code"], { $limit: 1, $sort: { "spec.code": 1 } })).toEqual([
+      { spec: { code: "X" }, n: 2 },
+    ]);
+  });
+
+  it("countDistinct counts what groups apart", async () => {
+    const distinct = ($field: string | string[], $as: string) => ({
+      $fn: "countDistinct",
+      $field,
+      $as,
+    });
+    const [row] = await items.aggregate({
+      filter: {},
+      controls: {
+        $groupBy: [],
+        $select: [
+          distinct("color", "colors"),
+          distinct("size", "sizes"),
+          distinct(["color", "size"], "both"),
+          { ...distinct("spec.code", "codes"), $where: { color: "red" } },
+        ],
+      },
+    });
+    expect(row).toEqual({ colors: 2, sizes: 3, both: 3, codes: 2 });
+  });
+
+  it("a group of a two-level aggregate, and of a view", async () => {
+    const rows = await items.aggregate({
+      filter: { color: "red" },
+      controls: {
+        $from: { $groupBy: ["color", "size"], $select: ["color", "size", COUNT] },
+        $groupBy: ["color"],
+        $select: [
+          "color",
+          { $fn: "sum", $field: "n", $as: "all" },
+          { $fn: "count", $field: "*", $as: "groups" },
+        ],
+      },
+    });
+    expect(rows).toEqual([{ color: "RED", all: 3, groups: 2 }]);
+    const tones = await view("CrTone").findMany({ controls: { $sort: { n: -1 } } });
+    expect(tones).toEqual([
+      { tone: "RED", n: 3, codes: 2, sizes: 2 },
+      { tone: null, n: 1, codes: 1, sizes: 1 },
+    ]);
+  });
+
+  it("letters beyond a to z: each group has as many rows as its own filter finds", async () => {
+    const colors = [
+      "Москва",
+      "МОСКВА",
+      "москва",
+      "Élan",
+      "élan",
+      "elan",
+      "ΑΘΗΝΑ",
+      "Αθηνα",
+      "$x",
+      "",
+    ];
+    await items.insertMany(
+      colors.map((color, i) => ({
+        id: 200 + i,
+        body: "far",
+        color,
+        city: "",
+        size: "",
+        spec: { code: "" },
+      })),
+    );
+    try {
+      const own = { id: { $gte: 200 } };
+      const rows = await items.aggregate({
+        filter: own,
+        controls: { $groupBy: ["color"], $select: ["color", COUNT], $sort: { color: 1 } },
+      });
+      expect(rows.map((r: Row) => r.n).toSorted()).toEqual([1, 1, 1, 2, 2, 3]);
+      for (const { color, n } of rows) {
+        expect(colors).toContain(color);
+        expect(await items.count({ filter: { ...own, color } }), color).toBe(n);
+      }
+    } finally {
+      await items.deleteMany({ id: { $gte: 200 } });
+    }
   });
 
   it("$where counts the rows the same filter lists", async () => {

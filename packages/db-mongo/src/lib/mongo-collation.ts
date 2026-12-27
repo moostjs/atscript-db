@@ -1,5 +1,5 @@
 import { DbError, isPlainObject, type TDbCollation } from "@atscript/db";
-import { BSONRegExp } from "mongodb";
+import { BSONRegExp, type Document } from "mongodb";
 
 /**
  * A table's or view's per-field collation (`@db.column.collate`), keyed by
@@ -18,6 +18,57 @@ export interface TMongoComparison {
   collation: TMongoFieldCollation;
   /** The collation the whole operation runs with; `undefined`: none. */
   operation?: TDbCollation;
+}
+
+/** Prefix of the hidden `$group` field with one spelling of a `'nocase'` key (see {@link smallLetters}). */
+export const SPELLING_PREFIX = "__as_v_";
+
+let capitals: { upper: string; lower: string } | undefined;
+
+/** The capital letters beyond ASCII and, at the same places, their small letters. */
+function capitalLetters(): { upper: string; lower: string } {
+  if (capitals) return capitals;
+  let upper = "";
+  let lower = "";
+  for (let code = 0x80; code < 0x20000; code++) {
+    const letter = String.fromCodePoint(code);
+    const small = letter.toLowerCase();
+    if (small === letter || !/^\p{Lu}$/u.test(letter) || !/^.$/u.test(small)) continue;
+    upper += letter;
+    lower += small;
+  }
+  return (capitals = { upper, lower });
+}
+
+/**
+ * The text at `path` in small letters: what a `'nocase'` field groups by, and what
+ * `countDistinct` counts. Any other value is as it is, a missing one null.
+ * An operation-wide collation would merge the exact keys beside it too, and
+ * `$toLower` knows only the letters of ASCII: every other capital that a text
+ * holds is replaced on its own.
+ */
+export function smallLetters(path: string): Document {
+  const { upper, lower } = capitalLetters();
+  const replaced = {
+    $replaceAll: {
+      input: "$$value",
+      find: "$$this.match",
+      replacement: { $substrCP: [lower, "$$at", 1] },
+    },
+  };
+  const text = {
+    $reduce: {
+      input: { $regexFindAll: { input: path, regex: "(?=\\p{Lu})[^\\x00-\\x7F]" } },
+      initialValue: { $toLower: path },
+      in: {
+        $let: {
+          vars: { at: { $indexOfCP: [upper, "$$this.match"] } },
+          in: { $cond: [{ $gte: ["$$at", 0] }, replaced, "$$value"] },
+        },
+      },
+    },
+  };
+  return { $cond: [{ $eq: [{ $type: path }, "string"] }, text, { $ifNull: [path, null] }] };
 }
 
 /** Regex metacharacters (PCRE) escaped in an exact-match pattern. */

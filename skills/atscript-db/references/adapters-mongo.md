@@ -50,6 +50,7 @@ const db2 = new DbSpace(() => new MongoAdapter(client.db("shop"), client), {
 | ----------------------------------------- | ----------------------------------------------------------- | ------------ |
 | simple reads                              | all comparisons ignore case                                 | also accents |
 | with `$some` / `$none`, totals, views     | only `=`, `$ne`, `$in`, `$nin` (no index); ranges are a 400 | 400          |
+| groups, `countDistinct` (totals, views)   | ignore case; a group shows one of its spellings             | **exact**    |
 | `updateMany`, `replaceMany`, `deleteMany` | **exact**                                                   | **exact**    |
 
 **When a query compares such a field, RANGES on all other text fields ignore case too**: never limit access by a range of texts. Best way around: `@normalize.lowercase`. A unique index over several fields ignores case for all as soon as one has `'nocase'`.

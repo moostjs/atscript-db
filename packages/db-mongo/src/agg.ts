@@ -38,7 +38,7 @@ import {
   type TMongoFilterOptions,
 } from "./lib/mongo-filter";
 import { rowOrderStages, sortStages } from "./lib/mongo-sort";
-import type { TMongoFieldCollation } from "./lib/mongo-collation";
+import { smallLetters, SPELLING_PREFIX, type TMongoFieldCollation } from "./lib/mongo-collation";
 import { exprToMongo, orNull, whereToExpr } from "./lib/mongo-view-expr";
 
 /**
@@ -88,15 +88,20 @@ function outputCollation(
 /**
  * Maps an AggregateExpr to its MongoDB `$group` accumulator (see
  * `buildAccumulator`), restricted to the rows `where` matches. A field list
- * is `countDistinct`'s only.
+ * is `countDistinct`'s only, which counts texts as they group (`collation`).
  */
 function toAccumulator(
   expr: AggregateExpr,
   where: Document | undefined,
   select: DbControls["$select"],
+  collation: TMongoFieldCollation | undefined,
 ): Document {
+  const distinct = (field: string) =>
+    collation?.(field) === "nocase" ? smallLetters(`$${field}`) : `$${field}`;
   if (typeof expr.$field === "string") {
-    return buildAccumulator(expr.$fn, sourceOperand(expr, select), where);
+    const source =
+      expr.$fn === "countDistinct" ? distinct(expr.$field) : sourceOperand(expr, select);
+    return buildAccumulator(expr.$fn, source, where);
   }
   assertAggregateFn(expr.$fn);
   if (expr.$fn !== "countDistinct") {
@@ -107,8 +112,7 @@ function toAccumulator(
       },
     ]);
   }
-  const fields = aggregateColumns(expr).map((field) => `$${field}`);
-  return buildAccumulator(expr.$fn, fields, where);
+  return buildAccumulator(expr.$fn, aggregateColumns(expr).map(distinct), where);
 }
 
 /** An operand of query-time arithmetic: the field as a double (IEEE, like the SQL adapters). */
@@ -267,24 +271,39 @@ function readsSeriesTime(controls: DbControls, column: string): boolean {
  * A field key is grouped as `{ $ifNull: ['$f', null] }` so a missing and a
  * null value form ONE null group (SQL semantics) that projects back as
  * `f: null` — a bare `'$f'` would split them into `_id: {}` and
- * `_id: { f: null }`. A bucket alias is grouped by {@link bucketExpression}.
+ * `_id: { f: null }`. A bucket alias is grouped by {@link bucketExpression},
+ * a `'nocase'` field by its {@link smallLetters}: `spellings` accumulates, by
+ * hidden field, the stored spelling that is shown for the group.
  */
-function groupIdOf(controls: DbControls): {
+function groupIdOf(
+  controls: DbControls,
+  collation: TMongoFieldCollation | undefined,
+): {
   groupId: Document;
-  groupKeys: Array<[path: string, idKey: string]>;
+  /** Each key and where its value is after `$group`. */
+  groupKeys: Array<[path: string, value: string]>;
+  spellings: Document;
 } {
   const groupBy = (controls.$groupBy ?? []) as string[];
   const groupId: Document = {};
   const groupKeys: Array<[string, string]> = [];
+  const spellings: Document = {};
   for (const [index, key] of groupBy.entries()) {
     const idKey = `k${index}`;
     const bucket = controls.$select?.bucketByAlias(key);
+    if (!bucket && collation?.(key) === "nocase") {
+      groupId[idKey] = smallLetters(`$${key}`);
+      // (the smallest: the same one for the same rows, in whatever order they are read)
+      spellings[SPELLING_PREFIX + idKey] = { $min: orNull(`$${key}`) };
+      groupKeys.push([key, `$${SPELLING_PREFIX}${idKey}`]);
+      continue;
+    }
     groupId[idKey] = bucket
       ? bucketExpression(bucket, readsSeriesTime(controls, bucket.field))
       : orNull(`$${key}`);
-    groupKeys.push([key, idKey]);
+    groupKeys.push([key, `$_id.${idKey}`]);
   }
-  return { groupId, groupKeys };
+  return { groupId, groupKeys, spellings };
 }
 
 /**
@@ -302,7 +321,7 @@ function groupIdOf(controls: DbControls): {
  * plain group count, where no alias has to be resolvable.
  *
  * `$where` and `$having` compare the source rows' collated fields
- * (`collation`) like the query filter.
+ * (`collation`) like the query filter, and the groups are made alike.
  */
 function buildGroupedStages(
   controls: DbControls,
@@ -310,13 +329,13 @@ function buildGroupedStages(
   accumulators: boolean,
   collation: TMongoFieldCollation | undefined,
 ): Document[] {
-  const { groupId, groupKeys } = groupIdOf(controls);
+  const { groupId, groupKeys, spellings } = groupIdOf(controls, collation);
 
-  const groupStage: Document = { _id: groupId };
   if (!accumulators) {
-    pipeline.push({ $group: groupStage });
+    pipeline.push({ $group: { _id: groupId } });
     return pipeline;
   }
+  const groupStage: Document = { _id: groupId, ...spellings };
 
   // `first` / `last`: order the rows BEFORE grouping (`$sort`, then
   // `$first` / `$last`); BSON order puts null / missing first,
@@ -335,15 +354,13 @@ function buildGroupedStages(
 
   // Build $group accumulators and $project in a single pass over groupBy + aggregates
   const project: Document = { _id: 0 };
-  for (const [field, idKey] of groupKeys) {
-    project[field] = `$_id.${idKey}`;
-  }
+  for (const [field, value] of groupKeys) project[field] = value;
   // A sum over no (non-null) value is null, as in SQL (`nullWhenEmpty`); a
   // conditional sum counts only the values of the rows its condition matches.
   for (const expr of controls.$select?.aggregates ?? []) {
     const alias = resolveAlias(expr);
     const where = conditionOf(expr.$where, collation);
-    groupStage[alias] = toAccumulator(expr, where, controls.$select);
+    groupStage[alias] = toAccumulator(expr, where, controls.$select, collation);
     // countDistinct accumulates a set — `$project` turns it into its size, so
     // `$having` and `$sort` (which run after it) compare a number.
     project[alias] =

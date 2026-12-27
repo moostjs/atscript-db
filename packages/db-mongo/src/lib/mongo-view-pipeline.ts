@@ -19,6 +19,7 @@ import {
   distinctCountExpr,
   nullWhenEmpty,
 } from "./mongo-accumulator";
+import { smallLetters, SPELLING_PREFIX, type TMongoFieldCollation } from "./mongo-collation";
 import { exactLiteral } from "./mongo-exact";
 import { buildMongoFilter } from "./mongo-filter";
 import { JOINED_PREFIX } from "./mongo-types";
@@ -28,6 +29,17 @@ import { seriesTimeDate } from "./timeseries";
 /** Where a joined table's document lands (`$lookup.as`, then unwound). */
 function joinedAs(table: string): string {
   return `${JOINED_PREFIX}${table}`;
+}
+
+/** Whether a column of a grouped view groups by, or counts, a text without letter case. */
+const ignoresCase = (col: TViewColumnMapping): boolean =>
+  col.collate === "nocase" && (!col.aggFn || col.aggFn === "countDistinct");
+
+/** Whether `view` is a grouped one with such a column. */
+export function groupsIgnoringCase(view: AtscriptDbView): boolean {
+  if (view.isExternal) return false;
+  const columns = view.getViewColumnMappings();
+  return columns.some((col) => col.aggFn) && columns.some(ignoresCase);
 }
 
 /**
@@ -154,7 +166,8 @@ export function buildViewPipeline(
     const project: Record<string, unknown> = { _id: 0 };
 
     // Before HAVING and the computed columns: countDistinct sets → their
-    // sizes, an unconditional sum over no value → null
+    // sizes, an unconditional sum over no value → null, a key without letter
+    // case → one of its stored spellings
     const settled: Record<string, unknown> = {};
     const computed: Record<string, unknown> = {};
     for (const col of columns) {
@@ -177,7 +190,9 @@ export function buildViewPipeline(
         // / average of a decimal or long is a `Decimal128` (exact).
         const source = col.aggField === "*" ? "*" : colSourceField(col);
         const exactMean = (col.aggFn === "sum" || col.aggFn === "avg") && col.exact !== undefined;
-        const operand = exactMean ? asDecimal(source) : source;
+        let operand: unknown = source;
+        if (exactMean) operand = asDecimal(source);
+        else if (ignoresCase(col)) operand = smallLetters(source);
         group[col.viewColumn] = buildAccumulator(col.aggFn, operand, predicate, col.viewColumn);
         project[col.viewColumn] = projected(col, `$${col.viewColumn}`);
         if (col.aggFn === "countDistinct") {
@@ -186,14 +201,22 @@ export function buildViewPipeline(
           settled[col.viewColumn] = nullWhenEmpty(group, col.viewColumn, operand);
         }
       } else {
-        (group._id as Record<string, unknown>)[col.viewColumn] = colValue(col);
+        const loose = ignoresCase(col);
+        if (loose) {
+          const spelling = SPELLING_PREFIX + col.viewColumn;
+          group[spelling] = { $min: colValue(col) };
+          settled[`_id.${col.viewColumn}`] = `$${spelling}`;
+        }
+        (group._id as Record<string, unknown>)[col.viewColumn] = loose
+          ? smallLetters(colSourceField(col))
+          : colValue(col);
         project[col.viewColumn] = projected(col, `$_id.${col.viewColumn}`);
       }
     }
 
     pipeline.push({ $group: group });
-    // BEFORE the HAVING `$match` (which would otherwise compare a set, or a
-    // sum of no value as 0)
+    // BEFORE the HAVING `$match` (which would otherwise compare a set, a sum of
+    // no value as 0, or a text that no row holds)
     if (Object.keys(settled).length > 0) {
       pipeline.push({ $addFields: settled });
     }
@@ -369,13 +392,15 @@ function simpleJoinFields(
  * = holds a value, `matches` takes `/re/flags`); a field-to-field comparison
  * becomes `$expr`. `literalOf` gives a literal compared with a `Decimal128` /
  * `Long` its `Decimal128` form; `isTime` tells the refs holding the time of a
- * time series.
+ * time series, `collation` how the paths of a grouped view compare.
  */
+// oxlint-disable-next-line max-params -- a predicate and what its refs mean
 function viewMatch(
   node: AtscriptQueryNode,
   pathOf: (ref: AtscriptQueryFieldRef) => string,
   literalOf: (ref: AtscriptQueryFieldRef, value: unknown) => unknown,
   isTime: (ref: AtscriptQueryFieldRef) => boolean,
+  collation?: TMongoFieldCollation,
 ) {
   const times = new Set<string>();
   const filter = translateQueryTree(
@@ -389,6 +414,7 @@ function viewMatch(
   );
   return buildMongoFilter(filter, {
     fieldOperands: (path) => fieldOperand(`$${path}`, times.has(path)),
+    ...(collation && { collation }),
   });
 }
 
@@ -397,13 +423,19 @@ function viewMatch(
  * aggregates are top-level, dimensions under `_id`. A literal compared with
  * a column over a decimal or long source (a `Decimal128` / `Long` there) is
  * a `Decimal128` (as a double, `high >= 19.99` would compare the double just
- * below 19.99).
+ * below 19.99). A dimension without letter case compares without it too.
  */
 function havingMatch(
   node: AtscriptQueryNode,
   colMap: ReadonlyMap<string, TViewColumnMapping>,
 ): Document {
   const colOf = (ref: AtscriptQueryFieldRef) => (ref.type ? undefined : colMap.get(ref.field));
+  const loose = new Map<string, string>();
+  for (const col of colMap.values()) {
+    if (!col.aggFn && ignoresCase(col)) loose.set(`_id.${col.viewColumn}`, col.viewPath);
+  }
+  const collation: TMongoFieldCollation = (path) => (loose.has(path) ? "nocase" : undefined);
+  collation.logicalPath = (path) => loose.get(path) ?? path;
   return viewMatch(
     node,
     (ref) => {
@@ -418,5 +450,6 @@ function havingMatch(
       return col?.exact ? exactLiteral(value, ref.field) : value;
     },
     (ref) => colOf(ref)?.timeSeriesTime === true,
+    loose.size > 0 ? collation : undefined,
   );
 }

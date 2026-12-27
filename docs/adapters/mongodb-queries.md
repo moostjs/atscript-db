@@ -92,6 +92,7 @@ await db
 | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------- |
 | simple reads, also searches                                           | all comparisons ignore case                                                               | all comparisons ignore case, accents  |
 | with `$some` or `$none`, [totals](/api/aggregation), [views](/views/) | `=`, `$ne`, `$in`, `$nin` ignore case, but use no index. `$gt`, `$lt` and so on are a 400 | every comparison with a text is a 400 |
+| groups and `countDistinct` of a total or a view                       | ignore case. A group shows one of its spellings                                           | **exact**                             |
 | `updateMany`, `replaceMany`, `deleteMany`                             | **exact**. With `$some` or `$none`: ignores case                                          | **exact**                             |
 
 The error is `REL_FILTER_NOT_SUPPORTED` with related rows and `NOT_SUPPORTED` in totals and views. `$regex` and `$exists` always work.

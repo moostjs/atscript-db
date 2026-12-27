@@ -117,17 +117,20 @@ function isFieldOperand(value: unknown): value is { $field: string } {
 }
 
 /**
- * {@link mongoVisitor} plus field-to-field comparisons (`{ $field }` operands →
+ * `visitor` plus field-to-field comparisons (`{ $field }` operands →
  * `$expr`), null-guarded like SQL ({@link fieldCompareExpr}). `operand` renders
  * a field of such a comparison.
  */
-function fieldOperandVisitor(operand: (path: string) => unknown): FilterVisitor<Filter<any>> {
+function fieldOperandVisitor(
+  visitor: FilterVisitor<Filter<any>>,
+  operand: (path: string) => unknown,
+): FilterVisitor<Filter<any>> {
   return {
-    ...mongoVisitor,
+    ...visitor,
     comparison(field, op, value) {
       return isFieldOperand(value)
         ? { $expr: fieldCompareExpr(op, operand(field), operand(value.$field)) }
-        : mongoVisitor.comparison(field, op, value);
+        : visitor.comparison(field, op, value);
     },
   };
 }
@@ -157,12 +160,10 @@ export function buildMongoFilter(
   if (!filter || Object.keys(filter).length === 0) {
     return {};
   }
-  const visitor = fieldOperands
-    ? fieldOperandVisitor(fieldOperands)
-    : collation
-      ? collatedVisitor({ collation, operation })
-      : mongoVisitor;
-  return walkFilter(filter, visitor) ?? {};
+  const visitor = collation ? collatedVisitor({ collation, operation }) : mongoVisitor;
+  return (
+    walkFilter(filter, fieldOperands ? fieldOperandVisitor(visitor, fieldOperands) : visitor) ?? {}
+  );
 }
 
 // ── Per-field collation, rendered explicitly ────────────────────────────────

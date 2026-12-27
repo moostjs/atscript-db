@@ -106,6 +106,11 @@ export interface TViewColumnMapping {
    */
   timeSeriesTime?: true;
   /**
+   * Nested-object adapters: the `@db.column.collate` of the source field, for
+   * an engine whose groups do not follow it by themselves.
+   */
+  collate?: TDbCollation;
+  /**
    * Row predicate of a conditional aggregate — the `@db.agg.*` 2nd argument:
    * only rows where it holds are aggregated. Refs resolve like
    * `@db.view.filter` (entry table + joins).
@@ -168,6 +173,14 @@ const COMPARE_FIELD_KEYS = [
 ] as const;
 /** Table annotations that set its columns' default charset / collation. */
 const COMPARE_TABLE_KEYS = ["db.mysql.charset", "db.mysql.collate"] as const;
+
+/** The `@db.column.collate` of `path`; on a view its own, else that of the field whose values it holds. */
+function collateOf(type: TAtscriptAnnotatedType, path: string): TDbCollation | undefined {
+  const collate =
+    sourceFieldMetadata(type, path)?.get("db.column.collate") ??
+    viewColumnSource(type, path)?.node.metadata.get("db.column.collate");
+  return collate as TDbCollation | undefined;
+}
 
 /** View types whose fields already carry their inherited seals. */
 const sealedViews = new WeakSet<TAtscriptAnnotatedType>();
@@ -548,10 +561,7 @@ export class AtscriptDbView<
    * themselves; for an adapter whose engine does not.
    */
   fieldCollate(path: string): TDbCollation | undefined {
-    const metadata =
-      sourceFieldMetadata(this._type, path)?.get("db.column.collate") ??
-      viewColumnSource(this._type, path)?.node.metadata.get("db.column.collate");
-    return metadata as TDbCollation | undefined;
+    return collateOf(this._type, path);
   }
 
   /**
@@ -896,6 +906,8 @@ export class AtscriptDbView<
         const pick = viewFieldPick(this._type, fieldName, src.type, sourcePath);
         if (pick) mapping.pick = pick;
       }
+      const collate = nested ? collateOf(src.type, sourcePath) : undefined;
+      if (collate) mapping.collate = collate;
       mappings.push(agg ? { ...mapping, ...agg } : mapping);
     }
 
