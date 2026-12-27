@@ -413,6 +413,8 @@ export class SqliteAdapter extends BaseDbAdapter {
     return true;
   }
 
+  override readonly emptyValues = "unknown";
+
   /**
    * Locking reads are accepted as a no-op: every transaction
    * starts with `BEGIN IMMEDIATE`, which holds the database write lock, so

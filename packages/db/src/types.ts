@@ -453,6 +453,13 @@ export interface TFieldMeta {
  */
 export type TDbOffline = "seen" | "all";
 
+/**
+ * Where an empty value is not just another value. `"unknown"`, as in SQL: a row
+ * without a value matches no `$ne`, `$nin` or `$not` on the field.
+ * `"unknown-last"`: and it stands last in an ascending `$sort` (PostgreSQL).
+ */
+export type TDbEmptyValues = "unknown" | "unknown-last";
+
 /** Built-in CRUD operation names; map 1:1 to public method names. */
 export type TCrudOp =
   | "query"
@@ -555,6 +562,8 @@ export interface TMetaResponse {
    * (`@db.http.offline`). Absent: no row of the table is ever kept.
    */
   offline?: TDbOffline;
+  /** Only with `offline: "all"`: how the database treats an empty value (`BaseDbAdapter.emptyValues`). */
+  emptyValues?: TDbEmptyValues;
 }
 
 // ── Actions ────────────────────────────────────────────────────────────────

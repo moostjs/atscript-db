@@ -13,6 +13,7 @@ import { prepareFixtures } from "./test-utils";
 
 let table: any;
 let model: RowsModel;
+let servedType: ConstructorParameters<typeof RowsModel>[0];
 let rows: Record<string, unknown>[];
 
 const DAY = 86_400_000;
@@ -43,7 +44,8 @@ beforeAll(async () => {
     });
   }
   const served = JSON.parse(JSON.stringify(serializeMetaType(RmProduct)));
-  model = new RowsModel(deserializeAnnotatedType(served), ["id"]);
+  servedType = deserializeAnnotatedType(served);
+  model = new RowsModel(servedType, ["id"]);
   rows = JSON.parse(JSON.stringify(await table.findMany({})));
 });
 
@@ -222,5 +224,59 @@ describe("RowsModel refuses what it cannot answer for sure", () => {
     const $select = [{ $fn: "sum", $field: "name", $as: "x" }];
     expect(() => model.aggregate(rows, { controls: { $select } })).toThrow(DbError);
     expect(() => model.aggregate(rows, { controls: { $from: {}, $select } })).toThrow(DbError);
+  });
+});
+
+// Why: SQL knows a third answer, and a copy of a table must leave out the rows that the database does.
+describe("the empty values of a SQL database", () => {
+  const few = [
+    { id: 1, status: "new", stock: 10 },
+    { id: 2, status: "new", stock: null },
+    { id: 3, status: "old", stock: 30 },
+  ];
+  const sqlModel = (emptyValues: "unknown" | "unknown-last") =>
+    new RowsModel(servedType, ["id"], emptyValues);
+  const idsOf = (found: Record<string, unknown>[]) => found.map((row) => row.id);
+
+  it.each<[object, number[]]>([
+    [{ stock: { $ne: 10 } }, [3]],
+    [{ stock: { $nin: [10] } }, [3]],
+    [{ stock: { $nin: [10, null] } }, []],
+    [{ stock: { $in: [10, null] } }, [1]],
+    [{ $not: { stock: { $in: [10, null] } } }, []],
+    [{ $not: { stock: { $nin: [10, null] } } }, [1]],
+    [{ $not: { stock: 10 } }, [3]],
+    [{ $not: { stock: { $gt: 10 } } }, [1]],
+    [{ $not: { stock: { $gte: 10, $lt: 30 } } }, [3]],
+    [{ $not: { $not: { stock: 10 } } }, [1]],
+    [{ $not: { stock: null } }, [1, 3]],
+    [{ $not: { stock: { $exists: true } } }, [2]],
+    // false for "old" whatever the stock is; unknown for 2, as its status fits
+    [{ $not: { status: "new", stock: 10 } }, [3]],
+    [{ $not: { $or: [{ status: "old" }, { stock: 10 }] } }, []],
+    [{ $or: [{ stock: { $ne: 10 } }, { status: "new" }] }, [1, 2, 3]],
+    [{ stock: { $gt: 5 } }, [1, 3]],
+    [{}, [1, 2, 3]],
+  ])("%j finds %j", (filter, ids) => {
+    expect(idsOf(sqlModel("unknown").find(few, { filter: filter as never }).data)).toEqual(ids);
+  });
+
+  it("a field of an object that is null brings the null", () => {
+    const read = sqlModel("unknown").projector(["id", "address.city"]);
+    expect(read({ id: 1, name: "a", address: null })).toEqual({ id: 1, address: null });
+    expect(read({ id: 1, address: { city: "Rome", zip: "1" } })).toEqual({
+      id: 1,
+      address: { city: "Rome" },
+    });
+    expect(read({ id: 1 })).toEqual({ id: 1 });
+  });
+
+  it("an empty value is sorted first, or last as in PostgreSQL", () => {
+    const sorted = (last: boolean, controls: Record<string, unknown>) =>
+      idsOf(sqlModel(last ? "unknown-last" : "unknown").find(few, { controls }).data);
+    expect(sorted(false, { $sort: { stock: 1 } })).toEqual([2, 1, 3]);
+    expect(sorted(true, { $sort: { stock: 1 } })).toEqual([1, 3, 2]);
+    expect(sorted(true, { $sort: { stock: -1 } })).toEqual([2, 3, 1]);
+    expect(sorted(true, { $sort: { stock: 1 }, $nulls: { stock: "first" } })).toEqual([2, 1, 3]);
   });
 });

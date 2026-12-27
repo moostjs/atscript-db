@@ -394,6 +394,8 @@ export class MssqlAdapter extends BaseDbAdapter {
     return true;
   }
 
+  override readonly emptyValues = "unknown";
+
   override supportsReplaceKeep(): boolean {
     return true;
   }

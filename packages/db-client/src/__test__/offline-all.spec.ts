@@ -49,7 +49,7 @@ beforeAll(async () => {
       JSON.stringify({
         primaryKeys: ["id"],
         preferredId: ["id"],
-        searchIndexes: [],
+        searchIndexes: [{ name: "text", type: "text", isDefault: true }],
         relations: [],
         actions: [],
         crud: {},
@@ -213,6 +213,29 @@ describe("a whole table on the device", () => {
     await store.setUser(null);
     await expect(products().query()).rejects.toThrow(TransportError);
     expect(await kept(name)).toEqual([]);
+  });
+});
+
+describe("a table without a text index", () => {
+  // Why: there the server looks for the whole text too, not for each word
+  it("is searched for the text as it was typed", async () => {
+    server.table("/products", { ...metas.products, searchIndexes: [] }, PRODUCTS);
+    await usedOnline();
+    const found = async ($search: string) => ids(await products().query({ controls: { $search } }));
+    expect(await found("REEN TEA")).toEqual([1]);
+    expect(await found("tea green")).toEqual([]);
+    expect(await found("00")).toEqual([1, 3]);
+  });
+});
+
+describe("a table of a SQL database", () => {
+  it("leaves rows without a value out of `$ne`, and sorts them last on PostgreSQL", async () => {
+    server.table("/products", { ...metas.products, emptyValues: "unknown-last" }, PRODUCTS);
+    await usedOnline();
+    const others = await products().query({ filter: { categoryId: { $ne: 1 } } });
+    expect(ids(others)).toEqual([1, 2]);
+    const sorted = await products().query({ controls: { $sort: { categoryId: 1 } } });
+    expect(ids(sorted)).toEqual([1, 2, 3]);
   });
 });
 

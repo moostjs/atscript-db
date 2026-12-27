@@ -5313,6 +5313,7 @@ export class AsDbReadableController<
         this._model.supportsAggregateSearch?.() === false && { aggregateSearch: false as const }),
       // NULL placement in `$sort` / `$rowOrder` (`$nulls`, `:first` / `:last`); omitted when unsupported.
       ...(this._readableSays("supportsNullsPlacement") && { nullsPlacement: true }),
+      ...(this._offline === "all" && { emptyValues: this._model.dbAdapter.emptyValues }),
     };
   }
 

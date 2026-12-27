@@ -884,6 +884,8 @@ export class MysqlAdapter extends BaseDbAdapter {
     return true;
   }
 
+  override readonly emptyValues = "unknown";
+
   /**
    * Locking reads: `SELECT … FOR UPDATE` / `FOR SHARE` [`NOWAIT` /
    * `SKIP LOCKED`] (MySQL 8). A locking read is a current read — it sees the

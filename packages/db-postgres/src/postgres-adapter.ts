@@ -904,6 +904,8 @@ export class PostgresAdapter extends BaseDbAdapter {
     return true;
   }
 
+  override readonly emptyValues = "unknown-last";
+
   /**
    * Locking reads: `SELECT … FOR UPDATE` / `FOR SHARE` [`NOWAIT` /
    * `SKIP LOCKED`]. Under REPEATABLE READ / SERIALIZABLE, locking a row that

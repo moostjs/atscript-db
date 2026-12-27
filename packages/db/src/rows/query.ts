@@ -20,10 +20,11 @@ import { exactKindOf } from "../shared/exact";
 import { isUnstored, stopAtUnstored } from "../shared/nav-relation";
 import { resolveDesignType } from "../shared/union-shape";
 import type { TableMetadata } from "../table/table-metadata";
-import type { DbControls, TDbFieldMeta } from "../types";
+import type { DbControls, TDbEmptyValues, TDbFieldMeta } from "../types";
 import { aggregateRows } from "./aggregate";
-import { compileProjection, paginate, sortRows } from "./engine";
-import { buildMemoryPredicate } from "./filter";
+import { withUnknown } from "./empty-values";
+import { compileProjection, paginate, setPath, sortRows } from "./engine";
+import { buildMemoryPredicate, getPath } from "./filter";
 
 type TRow = Record<string, unknown>;
 
@@ -52,7 +53,8 @@ const AGGREGATE_CONTROLS = new Set([
  *
  * It answers like the memory adapter, with the same functions: comparands take
  * the kind of their field, `decimal` and `long` compare by value, a pattern on
- * a whole number reads its digits. What it cannot answer for sure it refuses
+ * a whole number reads its digits. With `emptyValues` a row without a value is
+ * treated as in that database. What it cannot answer for sure it refuses
  * with a `DbError` (`INVALID_QUERY`): an unknown field or control, a relational
  * predicate, a path into a list or a JSON value.
  */
@@ -65,6 +67,7 @@ export class RowsModel {
   constructor(
     type: TAtscriptAnnotatedType,
     private readonly _primaryKeys: readonly string[],
+    private readonly _emptyValues?: TDbEmptyValues,
   ) {
     const flatMap = flattenAnnotatedType(type as TAtscriptAnnotatedType<TAtscriptTypeObject>, {
       excludePhantomTypes: true,
@@ -128,21 +131,39 @@ export class RowsModel {
     const { $sort, $nulls, $skip, $limit } = checked(query.controls, FIND_CONTROLS);
     const matching = this._matching(rows, query.filter);
     const sort = this._sort($sort, (key) => this._scalar(key, "$sort"));
-    const sorted = sortRows(
-      matching,
-      sort,
-      undefined,
-      undefined,
-      this._nulls.resolveSort(sort, $nulls),
-      this._exact,
-    );
+    let nulls = this._nulls.resolveSort(sort, $nulls);
+    if (this._emptyValues === "unknown-last") {
+      const own = Object.entries(sort ?? {}).map(([key, dir]) => [
+        key,
+        dir === 1 ? "last" : "first",
+      ]);
+      nulls = { ...Object.fromEntries(own), ...nulls };
+    }
+    const sorted = sortRows(matching, sort, undefined, undefined, nulls, this._exact);
     const data = paginate(sorted, $skip as number, $limit as number);
     return { data, count: matching.length };
   }
 
   /** Applies a `$select` to a row: a copy of it with the fields asked for. */
   projector(select: unknown): (row: TRow) => TRow {
-    return compileProjection(this._projection(select), { clone: true });
+    const projection = this._projection(select);
+    const project = compileProjection(projection, { clone: true });
+    const below = Object.keys(projection ?? {}).filter(
+      (key) => projection![key] && key.includes("."),
+    );
+    if (below.length === 0) return project;
+    // A field of an object that is `null`: the row has the object, as SQL databases answer it
+    return (row) => {
+      const out = project(row);
+      for (const key of below) {
+        const parts = key.split(".");
+        for (let i = 1; i < parts.length; i++) {
+          const parent = parts.slice(0, i).join(".");
+          if (getPath(row, parent) === null) setPath(out, parent, null);
+        }
+      }
+      return out;
+    };
   }
 
   /** The groups of a `$groupBy`, or the one row of totals without it. */
@@ -236,7 +257,8 @@ export class RowsModel {
       }
       return out as FilterExpr;
     };
-    return walk(rewriteObjectNullTests(rewritePatterns(filter, meta), meta));
+    const wanted = walk(rewriteObjectNullTests(rewritePatterns(filter, meta), meta));
+    return this._emptyValues ? withUnknown(wanted) : wanted;
   }
 
   private _sort(

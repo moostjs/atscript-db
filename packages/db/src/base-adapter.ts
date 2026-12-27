@@ -61,6 +61,7 @@ import type {
   TDbReplaceOptions,
   TDbUpdateOptions,
   TDbNativePatchItem,
+  TDbEmptyValues,
   TDbDeleteManyOptions,
   TDbDeleteResult,
 } from "./types";
@@ -1034,6 +1035,13 @@ export abstract class BaseDbAdapter {
   supportsNullsPlacement(): boolean {
     return false;
   }
+
+  /**
+   * How this database treats an empty value where databases differ
+   * ({@link TDbEmptyValues}); `undefined`: as MongoDB and the memory adapter.
+   * moost-db passes it on in `/meta` of a table that clients keep whole.
+   */
+  readonly emptyValues: TDbEmptyValues | undefined = undefined;
 
   /**
    * Members of its own that this adapter lets a table with an owner

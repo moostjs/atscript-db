@@ -92,6 +92,7 @@ const PASSED: ReadonlySet<string> = new Set([
   "calendarBucketUnits",
   "canFilterField",
   "canSortField",
+  "emptyValues",
   "enforcesForeignKeyExistence",
   "filterOps",
   "getSearchIndexes",

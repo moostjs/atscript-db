@@ -70,9 +70,9 @@ class OfflineTable {
     private readonly _copy: TableCopy,
     private readonly _copyAt: CopyAt,
   ) {
-    const { type, primaryKeys } = _copy.meta;
+    const { type, primaryKeys, emptyValues } = _copy.meta;
     this._type = deserializeAnnotatedType(type) as TAtscriptAnnotatedType<TAtscriptTypeObject>;
-    this._model = new RowsModel(this._type, primaryKeys);
+    this._model = new RowsModel(this._type, primaryKeys, emptyValues);
   }
 
   async query(text: string): Promise<unknown> {
@@ -176,15 +176,17 @@ class OfflineTable {
     return found.map((row) => (row ? shaped.shift()! : null));
   }
 
-  /** The rows with each word of the term in one of the fields that a search reads. */
+  /** The rows with the term in one of the fields that a search reads; with a text index, each word of it. */
   private _searched(term: unknown): TRow[] {
     const { meta, rows } = this._copy;
     if (!term) return rows;
     const fields = Object.keys(meta.fields).filter((path) => meta.fields[path]!.searchable);
     if (fields.length === 0) throw new Error("no field to search in");
-    const groups = searchTermGroups(String(term as string | number)).map((group) =>
-      group.map((token) => (searchTermPhrase(token) ?? token.replace(/\*$/, "")).toLowerCase()),
-    );
+    const typed = String(term as string | number);
+    // Without a text index the server looks for the text as it was typed
+    const groups = meta.searchIndexes.some(({ type = "text" }) => type === "text")
+      ? searchTermGroups(typed).map((group) => group.map(wordOf))
+      : [[typed.toLowerCase()]];
     return rows.filter((row) => {
       const text = fields.map((path) => textOf(row, path));
       return groups.every((words) => words.some((word) => text.some((t) => t.includes(word))));
@@ -224,6 +226,11 @@ function namesOf(select: unknown): string[] {
 function added(select: unknown, fields: readonly string[]): unknown {
   const names = namesOf(select);
   return names.length === 0 || isExclusion(select) ? select : [...new Set([...names, ...fields])];
+}
+
+/** The text to look for of one word or `"phrase"` of a search. */
+function wordOf(token: string): string {
+  return (searchTermPhrase(token) ?? token.replace(/\*$/, "")).toLowerCase();
 }
 
 /** What a search reads of a field, in lower case. */
