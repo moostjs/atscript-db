@@ -44,6 +44,7 @@ A reader MUST ignore a key it does not know, in the envelope and in a `fields` e
 | `nestedAggregates`      | boolean, optional             | Two-level aggregates are accepted                                                                                                                                                                            |
 | `nullsPlacement`        | `true`, optional              | The placement of `null` in a sort is honoured, the `db.sort.nulls` defaults in `type` included                                                                                                               |
 | `offline`               | `"seen"` or `"all"`, optional | Rows of this table [may be kept on the device](#offline)                                                                                                                                                     |
+| `emptyValues`           | string, optional              | Only with `offline: "all"`, see [below](#offline)                                                                                                                                                            |
 
 An optional key that is absent means "not supported". A reader MUST treat it so. The one exception is `aggregateSearch`.
 
@@ -242,6 +243,8 @@ In `/meta`, `type` serves `db.compute.host` as the list of inputs. A host field 
 ## Rows on the device {#offline}
 
 `offline` says what a client may keep for the time without a network ([Work Offline](./offline)): `"seen"` for `@db.http.offline`, answers that the user has seen; `"all"` for `@db.http.offline 'all'`, also the whole table. A table without a primary key serves `"seen"` at most, and one with `@db.encrypted` fields serves no `offline`.
+
+`emptyValues` tells a client that queries its copy how the database treats an empty value. `"unknown"`, as in SQL: a row without a value matches no `$ne`, `$nin` and `$not` on the field. `"unknown-last"`: and it stands last in an ascending sort, first in a descending one. Absent: it matches them, and stands first.
 
 The answers of `/query`, `/pages`, `/one` and `/geo` have two headers for it:
 

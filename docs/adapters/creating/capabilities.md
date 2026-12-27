@@ -30,6 +30,7 @@ For schema sync, also write the protected `_syncIndexes(dryRun, opts?)`: see [In
 | `canSortField(field)`                             | the same, and no places on the map                                                   | [Filters](./filters#can-filter-field)                 |
 | `filterOps(field)`                                | `undefined`: all operators                                                           | [Filters](./filters#filter-ops)                       |
 | `supportsNullsPlacement()`                        | `false`: `$nulls` is refused                                                         | [Filters](./filters#nulls-placement)                  |
+| `emptyValues`                                     | `undefined`: `$ne` finds empty values, and they are sorted first                     | [Filters](./filters#empty-values)                     |
 | `comparesTextExactly`, `declaresExactText(field)` | `true`, and what `@db.column.collate` says                                           | [Filters](./filters#exact-text)                       |
 | `supportsRelationFilters(mode)`                   | `false`: `$some` and `$none` are refused                                             | [Related Rows](./relations#supports-relation-filters) |
 | `sharesStoreWith(other)`                          | same class and same `_transactionOwner()`                                            | [Related Rows](./relations#same-store)                |

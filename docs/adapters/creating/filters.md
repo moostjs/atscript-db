@@ -127,6 +127,20 @@ With [`$nulls`](/api/sort-and-page#nulls), the user decides whether empty values
 
 `buildSelect` writes it for you. Two members of the [dialect](./sql-dialect#queries) say how your database sorts.
 
+### How empty values behave {#empty-values}
+
+Say how your database treats a field without a value:
+
+```ts
+override readonly emptyValues = "unknown";
+```
+
+- `"unknown"`, as in SQL: `{ note: { $ne: "x" } }`, `$nin` and `$not` do not find a row without a note.
+- `"unknown-last"`: the same, and empty values stand last in an ascending `$sort`, as on PostgreSQL.
+- Without it: they find the row, and empty values stand first, as on MongoDB.
+
+Your adapter does not change by it. A client that [works offline](/http/offline#all) with a copy of a table reads it in `/meta`, and gives the same rows as your database.
+
 ## Exact text {#exact-text}
 
 The owner of a [table with owners](/api/row-owner) must be compared exactly: if `acme` and `ACME` are equal for your database, one customer sees the rows of the other. If text ignores case or accents by default, set `comparesTextExactly` to `false`. The library then refuses such a table until the model names an exact collation:

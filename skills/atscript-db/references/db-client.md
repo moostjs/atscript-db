@@ -122,7 +122,7 @@ await orders.one(1, undefined, { offline: false }); // never from the device: a 
 - 401 deletes everything, 403 the rows of the table, 404 the answer: renew tokens inside `fetch`.
 - Second lock: `offlineOwner()` on the server, in the base class of ALL controllers ([moost-db.md](moost-db.md#hooks-override-on-subclass)).
 - The data is NOT encrypted: no annotation for tables that must not lie on a shared computer.
-- On a copy, text is compared exactly and sorted by character code, whatever the database does.
+- On a copy, filters, order and totals follow the database, except text: compared exactly and sorted by character code. `$search`: each word, or the whole text on a table without a text index.
 - Another domain: `Access-Control-Expose-Headers: ETag, Atscript-Offline, Atscript-Offline-Owner`, else no rows are kept.
 
 ## Types
