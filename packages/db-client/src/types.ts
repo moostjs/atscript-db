@@ -231,6 +231,12 @@ export interface OfflineRead {
  */
 export interface OfflineStoreLike {
   read(read: OfflineRead): Promise<OfflineAnswer>;
+  /**
+   * Called before each request of the client, a write or an action too. What it
+   * returns gets the status when the server refuses: a 401 ends the session that
+   * the request was sent in.
+   */
+  sent?(): (status: number) => void;
 }
 
 // ── Meta Response Types ─────────────────────────────────────────────────────

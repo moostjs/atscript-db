@@ -2,6 +2,20 @@ import type { MetaResponse } from "../types";
 
 type TAnswer = { body?: unknown; status?: number; rows?: string; owner?: string };
 
+/** The request that loads a whole table. */
+export const WHOLE = "pages?$page=1&$size=5000";
+
+/** `localStorage`, shared by the tabs of a test. */
+export function fakeLocalStorage(): Pick<Storage, "getItem" | "setItem" | "removeItem" | "clear"> {
+  const items = new Map<string, string>();
+  return {
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => void items.set(key, value),
+    removeItem: (key) => void items.delete(key),
+    clear: () => items.clear(),
+  };
+}
+
 /** A server in the test: answers by address, may be unreachable, may name the user. */
 export class FakeServer {
   online = true;
@@ -20,11 +34,10 @@ export class FakeServer {
     return this.on(url, { body, rows });
   }
 
-  /** A table that may be kept whole. */
-  table(path: string, meta: Partial<MetaResponse>, rows: unknown[]): this {
+  /** A table that may be kept whole. It answers at most 5,000 of its `count` rows. */
+  table(path: string, meta: Partial<MetaResponse>, rows: unknown[], count = rows.length): this {
     this.on(`${path}/meta`, { body: meta });
-    this.on(`${path}/query?$count`, { body: rows.length, rows: "all" });
-    return this.rows(`${path}/query?$limit=5001`, rows, "all");
+    return this.rows(`${path}/${WHOLE}`, { data: rows.slice(0, 5000), count }, "all");
   }
 
   readonly fetch = (async (url: string, init?: RequestInit) => {
@@ -55,6 +68,15 @@ export async function written(name: string): Promise<void> {
     });
     db.close();
   }
+}
+
+/** Deletes the database, as an app or `Clear-Site-Data` does. */
+export function dropDb(name: string): Promise<void> {
+  return new Promise((done, fail) => {
+    const request = indexedDB.deleteDatabase(name);
+    request.onsuccess = () => done();
+    request.onerror = () => fail(request.error!);
+  });
 }
 
 /** The kept entries, as they lie in the database. */

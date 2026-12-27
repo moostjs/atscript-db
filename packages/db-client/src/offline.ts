@@ -8,7 +8,10 @@ export type { OfflineAnswer, OfflineRead, OfflineStoreLike } from "./types";
 export interface OfflineStoreOptions {
   /** Data older than this is never shown, and is deleted. In milliseconds; default 7 days. */
   maxAge?: number;
-  /** How much is kept, in bytes: the oldest goes first. Default 20 MB. */
+  /**
+   * How much is kept, in bytes: the oldest goes first. Default 20 MB. One answer
+   * or whole table is kept only up to a quarter of it.
+   */
   maxSize?: number;
   /**
    * A whole table (`@db.http.offline 'all'`) is loaded again when it is used and
@@ -27,26 +30,38 @@ export interface OfflineStore extends OfflineStoreLike {
   /**
    * Says who is signed in: the user id, together with the tenant if the user can
    * change it. From now on answers are kept for this user. Call it after sign-in,
-   * and when the app starts with a user who is signed in already.
+   * and at each start of the app when the server has said who is signed in: `null`
+   * if nobody is.
    *
    * `null`, at sign-out, deletes everything, for all tabs. So does another user,
    * before anything of theirs is kept. An answer that was asked for before and
-   * arrives later is not kept. Works without a network, and never rejects.
+   * arrives later is not kept. Works without a network, and never rejects. Wait
+   * for it before you leave the page.
    *
-   * A 401 of the server deletes everything too: the session is over.
+   * A 401 of the server, to any request of a client, is a sign-out too: nothing
+   * is kept until the next `setUser`.
    */
   setUser(id: string | null): Promise<void>;
 }
 
 /** More rows than this are not kept as a whole table. */
 const MAX_ROWS = 5000;
+const MINUTE = 60_000;
 const DAY = 86_400_000;
 
-/** Whom the data belongs to: one record, shared by all tabs. */
-interface TState {
+/** One change of the user. */
+interface TSession {
   user: string | null;
-  /** Counts the changes of the user. Who began before the last one neither reads nor writes. */
+  /**
+   * Tells this change from every other one. Who began in another turn neither
+   * reads nor writes. By chance and not counted: a deleted database would begin
+   * to count again.
+   */
   turn: number;
+}
+
+/** Whom the data in the database belongs to: one record, shared by all tabs. */
+interface TState extends TSession {
   /** The hash of the user that the server names, from the first answer that has one. */
   owner?: string;
 }
@@ -58,8 +73,6 @@ interface TEntry {
   fetchedAt: number;
   size: number;
 }
-
-type TKept = Omit<TEntry, "size">;
 
 /**
  * Keeps what the server answers, for the time without a network. Give it to the
@@ -83,44 +96,100 @@ export function createOfflineStore(options?: OfflineStoreOptions): OfflineStore 
 
 class Store implements OfflineStore {
   private readonly _db: Database;
+  private readonly _session: Session;
   private readonly _maxAge: number;
   private readonly _maxSize: number;
   private readonly _refreshAfter: number;
-  /** The turn this tab takes part in: at first that of the user who was signed in last. */
+  /** The turn this tab takes part in: at first that of the user who was signed in last. `undefined`: in none. */
   private _turn: Promise<number | undefined>;
   /** Only after `setUser` in this tab: before, the server may answer to somebody else. */
   private _keeps = false;
   /** Bytes written since the last clean-up. */
   private _written = 0;
   /** When to look again whether the whole table under this key is there and new enough. */
-  private readonly _nextLook = new Map<string, number>();
+  private _nextLook = new Map<string, number>();
 
   constructor(options: OfflineStoreOptions = {}) {
     this._maxAge = options.maxAge ?? 7 * DAY;
     this._maxSize = options.maxSize ?? 20_000_000;
     this._refreshAfter = options.refreshAfter ?? 3_600_000;
-    this._db = new Database(options.name ?? "atscript-offline");
-    this._turn = this._db.run("readwrite", async (state, entries) => {
-      await this._cleanUp(entries);
-      return (await stateOf(state))?.turn;
-    });
+    const name = options.name ?? "atscript-offline";
+    this._db = new Database(name);
+    this._session = new Session(name);
+    this._turn = this._db
+      .run("readwrite", async (state, entries) => {
+        const last = await stateOf(state);
+        if (this._counts(last)) {
+          await this._cleanUp(entries);
+          return last.turn;
+        }
+        entries.clear();
+        return undefined;
+      })
+      // (without the database a 401 must still end this session)
+      .then((turn) => turn ?? this._session.last()?.turn);
   }
 
   async setUser(id: string | null): Promise<void> {
     const user = id || null;
     this._keeps = user !== null;
-    this._nextLook.clear();
-    this._turn = this._db.run("readwrite", async (state, entries) => {
-      const before = await stateOf(state);
-      if (user !== null && before?.user === user) return before.turn;
-      const turn = (before?.turn ?? 0) + 1;
-      entries.clear();
-      state.put({ user, turn } satisfies TState, STATE);
-      return turn;
-    });
-    if ((await this._turn) === undefined && (await this._db.exists())) {
-      console.warn("[atscript] The offline data on this device could not be deleted or changed.");
+    this._nextLook = new Map();
+    this._turn = this._change(user);
+    await this._turn;
+  }
+
+  sent(): (status: number) => void {
+    const turn = this._turn;
+    return (status) => {
+      if (status === 401) void this._close(turn);
+    };
+  }
+
+  /** The session of `turn` is over: nothing is read or kept until the next `setUser`. */
+  private async _close(turn: Store["_turn"]): Promise<void> {
+    if (this._turn === turn) this._turn = Promise.resolve(undefined);
+    const mine = await turn;
+    if (mine !== undefined) await this._change(null, mine);
+  }
+
+  /**
+   * Makes `user` the one of the store, with `from` only if that turn still
+   * counts. First in the session, at once and for all tabs: from here on the data
+   * of anybody else is not read, whatever becomes of the page or the database.
+   * Then the database follows the session. So the last call counts, whichever tab
+   * writes first.
+   */
+  private async _change(user: string | null, from?: number): Promise<number | undefined> {
+    const next: TSession = { user, turn: Math.random() };
+    const last = this._session.last();
+    const goesOn = last?.user === user;
+    if (last !== undefined) {
+      if (from !== undefined && last?.turn !== from) return undefined;
+      if (!goesOn) this._session.set(next);
     }
+    const written = await this._db.run("readwrite", async (state, entries) => {
+      const before = await stateOf(state);
+      let now: TSession | null | undefined = this._session.last();
+      if (now === undefined) {
+        // No localStorage: only the database knows
+        if (from !== undefined && before?.turn !== from) return undefined;
+        now = before?.user === user ? before : next;
+      }
+      now ??= { ...next, user: null };
+      if (before?.turn !== now.turn) {
+        entries.clear();
+        state.put(now, STATE);
+      }
+      return now.turn;
+    });
+    if (last === undefined) return written;
+    return goesOn ? last.turn : next.turn;
+  }
+
+  /** Whether `state` is that of a user who is signed in. */
+  private _counts(state: TState | undefined): state is TState {
+    const last = this._session.last();
+    return !!state?.user && (last === undefined || last?.turn === state.turn);
   }
 
   async read(read: OfflineRead): Promise<OfflineAnswer> {
@@ -130,12 +199,8 @@ class Store implements OfflineStore {
       this._received(read, answer, turn);
       return answer;
     } catch (error) {
-      const status = error instanceof ClientError ? error.status : 0;
-      if (status === 401 || status === 403 || status === 404)
-        void this._refused(read, status, turn);
-      const unanswered =
-        (error instanceof TransportError && !error.aborted) || (status >= 502 && status <= 504);
-      const found = unanswered && read.fallback ? await this._find(read, turn) : undefined;
+      this._failed(read, error, turn);
+      const found = read.fallback && isUnanswered(error) ? await this._find(read, turn) : undefined;
       if (!found) throw error;
       return found;
     }
@@ -147,57 +212,88 @@ class Store implements OfflineStore {
     // As text now: the caller may change the object
     const text = keep && isObject(answer.value) ? JSON.stringify(answer.value) : undefined;
     if (text === undefined && !answer.owner) return;
-    void this._put(text && { key: keyOf(read), text, fetchedAt: Date.now() }, answer.owner, turn);
+    void this._put(keyOf(read), text, Date.now(), answer.owner, turn);
     if (keep && answer.rows === "all") void this._keepTable(read, read.path, turn);
   }
 
-  /** Stores `kept` for the user of `turn`. An `owner` who is somebody else empties the store. */
+  /**
+   * Stores `text`, if there is one, for the user of `turn`. An `owner` who is
+   * somebody else closes the store.
+   */
   private _put(
-    kept: TKept | "" | undefined,
+    key: string,
+    text: string | undefined,
+    fetchedAt: number,
     owner: string | undefined,
     turn: Store["_turn"],
   ): Promise<unknown> {
     return this._during(turn, "readwrite", async (state, entries, now) => {
       if (owner !== undefined && now.owner !== undefined && owner !== now.owner) {
-        this._keeps = false;
-        entries.clear();
-        state.put({ user: null, turn: now.turn + 1 } satisfies TState, STATE);
+        void this._close(turn);
         return;
       }
       // (once the server names the user, an answer to nobody is not theirs)
-      if (!kept || !this._keeps || (now.owner !== undefined && owner === undefined)) return;
+      if (text === undefined || !this._keeps || (now.owner !== undefined && owner === undefined))
+        return;
       if (owner !== now.owner) {
         // The first answer with a name: what came without one may be anybody's
         entries.clear();
         state.put({ ...now, owner } satisfies TState, STATE);
       }
-      const size = new Blob([kept.text]).size;
-      entries.put({ ...kept, size } satisfies TEntry);
+      const size = sizeOf(key, text);
+      if (this._isTooLarge(size)) {
+        entries.delete(key); // what was kept before is not the answer any more
+        return;
+      }
+      entries.put({ key, text, fetchedAt, size } satisfies TEntry);
       this._written += size;
       if (this._written > this._maxSize / 10) await this._cleanUp(entries);
     });
   }
 
+  /** One entry of this size would push out too many others. */
+  private _isTooLarge(size: number): boolean {
+    return size > this._maxSize / 4;
+  }
+
+  /** What the server does not give any more, the device does not give either. */
+  private _failed(read: OfflineRead, error: unknown, turn: Store["_turn"]): void {
+    // (a 401 is seen in `sent`)
+    const status = error instanceof ClientError ? error.status : 0;
+    if (status === 403 || status === 404) void this._refused(read, status, turn);
+  }
+
   /**
-   * The server does not give this any more: neither does the device. A 401 says that
-   * the session is over: then nothing at all stays.
+   * A 403, and any refusal of `/meta`, is about the table: all its rows go, in
+   * every language. A 404 is about this answer, and about the whole table if that
+   * still has what was asked for.
    */
-  private _refused(read: OfflineRead, status: number, turn: Store["_turn"]): Promise<unknown> {
-    const table = keyOf(read, WHOLE_TABLE);
-    if (status === 401) this._nextLook.clear();
-    else this._nextLook.set(table, Date.now() + 60_000);
-    return this._during(turn, "readwrite", (_state, entries) => {
-      if (status === 401) {
-        entries.clear();
-        return;
-      }
+  private async _refused(read: OfflineRead, status: number, turn: Store["_turn"]): Promise<void> {
+    const everything = status === 403 || read.endpoint === "meta";
+    const table = everything || (await this._tableHas(read, turn));
+    if (table) this._nextLook.set(keyOf(read, WHOLE_TABLE), Date.now() + MINUTE);
+    await this._during(turn, "readwrite", (_state, entries) => {
       entries.delete(keyOf(read));
-      entries.delete(table);
-      if (status === 403 && read.endpoint !== "meta") {
-        const rows = keyOf(read, "").replace(/[^\n]*\n$/, ""); // in every language
+      if (table) entries.delete(keyOf(read, WHOLE_TABLE));
+      if (everything) {
+        const rows = keyOf(read, "").replace(/[^\n]*\n$/, "");
         entries.delete(IDBKeyRange.bound(rows, `${rows}\uffff`));
       }
     });
+  }
+
+  /** Whether the kept whole table has an answer to `read`, whatever fields it asks for. */
+  private async _tableHas(read: OfflineRead, turn: Store["_turn"]): Promise<boolean> {
+    const table = await this._get(keyOf(read, WHOLE_TABLE), turn);
+    if (!table) return false;
+    try {
+      const { answerFromCopy } = await import("./offline-rows");
+      const [what] = read.endpoint.split(/[?&]\$/);
+      const copy = JSON.parse(table.text) as TableCopy;
+      return (await answerFromCopy(copy, what!, async () => undefined)) !== undefined;
+    } catch {
+      return true; // cannot tell: it is loaded again
+    }
   }
 
   /** The kept answer to `read`, or one from the whole table: whichever is newer. */
@@ -227,40 +323,55 @@ class Store implements OfflineStore {
   /** Loads the whole table served at `path`, and those that its rows refer to, when it is time to. */
   private async _keepTable(read: OfflineRead, path: string, turn: Store["_turn"]): Promise<void> {
     const key = keyOf({ ...read, path }, WHOLE_TABLE);
+    const tooLarge = keyOf({ ...read, path }, TOO_LARGE);
     const now = Date.now();
-    if ((this._nextLook.get(key) ?? 0) > now) return;
-    this._nextLook.set(key, now + this._refreshAfter);
+    const nextLook = this._nextLook; // (another one after `setUser`)
+    if ((nextLook.get(key) ?? 0) > now) return;
+    nextLook.set(key, now + this._refreshAfter);
+    const ask = async (endpoint: string): Promise<OfflineAnswer> => {
+      try {
+        return await read.ask(endpoint, path);
+      } catch (error) {
+        this._failed({ ...read, path, endpoint }, error, turn);
+        throw error;
+      }
+    };
     try {
       // The code that reads the table: now, while there is a network
       const { relatedTables } = await import("./offline-rows");
+      if (!(await this._during(turn, "readonly", () => true))) return; // nobody to keep it for
       const before = await this._get(key, turn);
       if (before && before.fetchedAt + this._refreshAfter > now) {
-        this._nextLook.set(key, before.fetchedAt + this._refreshAfter);
+        nextLook.set(key, before.fetchedAt + this._refreshAfter);
         return;
       }
-      const meta = (await read.ask("meta", path)).value as MetaResponse;
-      const { value: count } = await read.ask("query?$count", path);
-      const {
-        value: rows,
-        rows: mark,
-        owner,
-      } = await read.ask(`query?$limit=${MAX_ROWS + 1}`, path);
-      if (mark !== "all" || !Array.isArray(rows)) return;
-      if (rows.length > MAX_ROWS) {
+      if (await this._get(tooLarge, turn)) return;
+      const meta = (await ask("meta")).value as MetaResponse;
+      const { value, rows: mark, owner } = await ask(`pages?$page=1&$size=${MAX_ROWS}`);
+      const { data, count } = value as { data?: unknown[]; count?: number };
+      if (mark !== "all" || !Array.isArray(data) || count === undefined) return;
+      const text = JSON.stringify({ meta, rows: data });
+      if (count > MAX_ROWS || this._isTooLarge(sizeOf(key, text))) {
+        const reason =
+          count > MAX_ROWS
+            ? `has ${count} rows, more than ${MAX_ROWS}`
+            : "is larger than a quarter of maxSize";
         console.warn(
-          `[atscript] ${path} has ${String(count)} rows. With @db.http.offline 'all' a table can have ${MAX_ROWS}: ` +
+          `[atscript] ${path} ${reason}: with @db.http.offline 'all' it cannot be kept as a whole, ` +
             "only what the user has seen is kept.",
         );
+        // Remembered, so that not every start of the app loads it in vain
+        await this._put(tooLarge, "", now, owner, turn);
         await this._during(turn, "readwrite", (_state, entries) => entries.delete(key));
         return;
       }
       // (a server with a limit of its own answered a part)
-      if (rows.length < (count as number)) return;
-      const text = JSON.stringify({ meta, rows } satisfies TableCopy);
-      await this._put({ key, text, fetchedAt: now }, owner, turn);
+      if (data.length !== count) return;
+      await this._put(key, text, now, owner, turn);
       await Promise.all(relatedTables(meta).map((other) => this._keepTable(read, other, turn)));
     } catch {
-      this._nextLook.delete(key); // tried again with the next read
+      // Not with each read again: the server may refuse the size, or count requests
+      nextLook.set(key, now + Math.max(this._refreshAfter, MINUTE));
     }
   }
 
@@ -268,7 +379,13 @@ class Store implements OfflineStore {
     const entry = await this._during(turn, "readonly", (_state, entries) =>
       result<TEntry | undefined>(entries.get(key)),
     );
-    return entry && entry.fetchedAt + this._maxAge > Date.now() ? entry : undefined;
+    return entry && this._isFresh(entry.fetchedAt) ? entry : undefined;
+  }
+
+  /** Not too old, and not from the future: then the clock was wrong, and nobody knows how old it is. */
+  private _isFresh(fetchedAt: number): boolean {
+    const age = Date.now() - fetchedAt;
+    return age < this._maxAge && age > -5 * MINUTE;
   }
 
   /** Runs `work` in one transaction, if the user of `turn` is still the one of the store. */
@@ -281,14 +398,13 @@ class Store implements OfflineStore {
     if (mine === undefined) return undefined;
     return this._db.run(mode, async (state, entries) => {
       const now = await stateOf(state);
-      return now?.user && now.turn === mine ? work(state, entries, now) : undefined;
+      return this._counts(now) && now.turn === mine ? work(state, entries, now) : undefined;
     });
   }
 
   /** Deletes what is too old, and the oldest beyond the size. */
   private _cleanUp(entries: IDBObjectStore): Promise<void> {
     this._written = 0;
-    const oldest = Date.now() - this._maxAge;
     // (some room is left, so that not every answer cleans up)
     const room = this._maxSize * 0.9;
     let sum = 0;
@@ -302,8 +418,8 @@ class Store implements OfflineStore {
           return;
         }
         const [fetchedAt, size] = cursor.key as [number, number];
-        sum += size;
-        if (sum > room || fetchedAt <= oldest) entries.delete(cursor.primaryKey);
+        if (sum + size > room || !this._isFresh(fetchedAt)) entries.delete(cursor.primaryKey);
+        else sum += size;
         cursor.continue();
       };
     });
@@ -313,6 +429,8 @@ class Store implements OfflineStore {
 const STATE = "state";
 /** Stands for an endpoint in the key of a whole table. */
 const WHOLE_TABLE = "*";
+/** The same for the note that the table is too large to be kept whole. */
+const TOO_LARGE = "!";
 
 /** `rows` or `meta`, the table, the language, the endpoint. */
 function keyOf(read: OfflineRead, endpoint = read.endpoint): string {
@@ -322,6 +440,20 @@ function keyOf(read: OfflineRead, endpoint = read.endpoint): string {
 
 function stateOf(state: IDBObjectStore): Promise<TState | undefined> {
   return result<TState | undefined>(state.get(STATE));
+}
+
+/** In bytes, as they lie in the database. */
+function sizeOf(key: string, text: string): number {
+  return new Blob([key, text]).size;
+}
+
+/** Whether no answer came from the server. One that took too long counts, a cancelled read does not. */
+function isUnanswered(error: unknown): boolean {
+  if (error instanceof ClientError) return error.status >= 502 && error.status <= 504;
+  return (
+    error instanceof TransportError &&
+    (error.cause as { name?: unknown } | undefined)?.name !== "AbortError"
+  );
 }
 
 function isObject(value: unknown): value is object {
@@ -335,15 +467,42 @@ function result<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
+/**
+ * Who is signed in, in `localStorage`: a change is there at once, for all tabs,
+ * also when the page goes away or the database fails.
+ */
+class Session {
+  constructor(private readonly _key: string) {}
+
+  /** `null`: nobody, or it was deleted. `undefined`: there is no `localStorage`. */
+  last(): TSession | null | undefined {
+    try {
+      // (on a server the look at `localStorage` alone can print a warning)
+      if (typeof indexedDB === "undefined") return undefined;
+      return JSON.parse(localStorage.getItem(this._key)!) as TSession | null;
+    } catch {
+      return undefined;
+    }
+  }
+
+  set(session: TSession): void {
+    try {
+      localStorage.removeItem(this._key); // (that works also when it is full)
+      localStorage.setItem(this._key, JSON.stringify(session));
+    } catch {
+      // full: as if nobody were signed in
+    }
+  }
+}
+
+/** How long the app waits for the database to open; without it, it goes on without the store. */
+const OPEN_LIMIT = 3000;
+
 /** The IndexedDB database with the two stores `state` and `entries`. */
 class Database {
   private _open?: Promise<IDBDatabase | undefined>;
 
   constructor(private readonly _name: string) {}
-
-  async exists(): Promise<boolean> {
-    return (await this._opened()) !== undefined;
-  }
 
   /**
    * Runs `work` in one transaction and waits until it is written. `undefined`
@@ -355,7 +514,8 @@ class Database {
   ): Promise<R | undefined> {
     // Browsers close a connection now and then (a tab in the background): once more with a new one
     for (let attempt = 0; attempt < 2; attempt++) {
-      const db = await this._opened();
+      const opened = this._opened();
+      const db = await opened;
       if (!db) return undefined;
       try {
         const tx = db.transaction(["state", "entries"], mode);
@@ -369,14 +529,30 @@ class Database {
         ]);
         return value;
       } catch {
-        this._open = undefined;
+        db.close();
+        this._forget(opened);
       }
     }
     return undefined;
   }
 
+  /** The next one opens the database again, if `opened` is still the current connection. */
+  private _forget(opened: Database["_open"]): void {
+    if (this._open === opened) this._open = undefined;
+  }
+
   private _opened(): Promise<IDBDatabase | undefined> {
-    return (this._open ??= new Promise((done) => {
+    if (this._open) return this._open;
+    const opened = new Promise<IDBDatabase | undefined>((done) => {
+      let late = false;
+      const limit = setTimeout(() => {
+        late = true;
+        done(undefined);
+      }, OPEN_LIMIT);
+      const finish = (db?: IDBDatabase) => {
+        clearTimeout(limit);
+        done(db);
+      };
       try {
         const request = indexedDB.open(this._name, 1);
         request.onupgradeneeded = () => {
@@ -386,17 +562,24 @@ class Database {
         };
         request.onsuccess = () => {
           const db = request.result;
-          db.onclose = () => (this._open = undefined);
-          db.onversionchange = () => {
+          const close = () => {
             db.close();
-            this._open = undefined;
+            this._forget(opened);
           };
-          done(db);
+          db.onclose = close;
+          db.onversionchange = close;
+          if (late) close(); // the next one opens it again
+          else finish(db);
         };
-        request.onerror = () => done(undefined);
+        request.onerror = () => {
+          finish();
+          this._forget(opened);
+        };
       } catch {
-        done(undefined); // no IndexedDB here
+        finish(); // no IndexedDB here
       }
-    }));
+    });
+    this._open = opened;
+    return opened;
   }
 }

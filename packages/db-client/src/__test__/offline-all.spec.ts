@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import { Client, clearMetaStore, offlineInfo, TransportError, type MetaResponse } from "../index";
 import { createOfflineStore, type OfflineStore } from "../offline";
-import { FakeServer, kept, written } from "./offline-server";
+import { fakeLocalStorage, FakeServer, kept, WHOLE, written } from "./offline-server";
 
 // `@db.http.offline 'all'`: a small table is loaded completely while there is a
 // network, and answers any query without one.
@@ -70,6 +70,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  vi.stubGlobal("localStorage", fakeLocalStorage());
   server = new FakeServer()
     .table("/products", metas.products, PRODUCTS)
     .table("/categories", metas.categories, CATEGORIES)
@@ -82,6 +83,7 @@ afterEach(() => {
   clearMetaStore();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const products = () => new Client("/products", { fetch: server.fetch, offline: store });
@@ -92,7 +94,12 @@ async function usedOnline() {
   await vi.waitFor(async () => expect(await copies()).toHaveLength(2), { timeout: 5000 });
   server.online = false;
 }
+/** Until a refresh that has begun is over. */
+const settled = async () => {
+  for (let i = 0; i < 5; i++) await written(name);
+};
 const copies = async () => (await kept(name)).filter((entry) => entry.key.endsWith("*"));
+const manyRows = (length: number) => Array.from({ length }, (_, id) => ({ id }));
 const ids = (rows: unknown) => (rows as { id: number }[]).map((row) => row.id);
 
 describe("a whole table on the device", () => {
@@ -199,6 +206,18 @@ describe("a whole table on the device", () => {
     expect((await copies()).map((entry) => entry.key)).toEqual(["rows\n/categories\n\n*"]);
   });
 
+  // Why: an app that checks whether an id exists would delete the table each time
+  it("a 404 deletes the copy only when it has that row", async () => {
+    server.online = true;
+    expect(await products().one(99, { controls: { $select: ["name"] } })).toBeNull();
+    await settled();
+    expect(await copies()).toHaveLength(2);
+    server.on("/products/one/1?$select=name", { status: 404 });
+    expect(await products().one(1, { controls: { $select: ["name"] } })).toBeNull();
+    await settled();
+    expect((await copies()).map((entry) => entry.key)).toEqual(["rows\n/categories\n\n*"]);
+  });
+
   it("an answer seen later than the copy was made wins", async () => {
     server.online = true;
     server.rows("/products/one/1", { id: 1, name: "Renamed" }, "all");
@@ -240,7 +259,7 @@ describe("a table of a SQL database", () => {
 });
 
 describe("loading it", () => {
-  const loads = () => server.requests.filter((r) => r === "GET /products/query?$limit=5001").length;
+  const loads = () => server.requests.filter((r) => r === `GET /products/${WHOLE}`).length;
 
   it("once, and again when it is used after refreshAfter", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -267,8 +286,7 @@ describe("loading it", () => {
 
   it("over 5,000 rows it says so once, and keeps what was seen", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const rows = Array.from({ length: 5001 }, (_, id) => ({ id }));
-    server.table("/products", metas.products, rows).on("/products/query?$count", { body: 8211 });
+    server.table("/products", metas.products, manyRows(5001), 8211);
     await products().pages({}, 1, 1);
     await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
     expect(warn.mock.calls[0]![0]).toContain("/products has 8211 rows");
@@ -282,19 +300,87 @@ describe("loading it", () => {
 
   // Why: half a table would answer "no such product"
   it("a server that answers only a part of the rows gives no copy", async () => {
-    server.on("/products/query?$count", { body: 4 });
+    server.table("/products", metas.products, PRODUCTS, 4);
     await products().pages({}, 1, 1);
     await written(name);
     await written(name);
     expect(await copies()).toEqual([]);
   });
 
+  // Why: each start of the app would load 5,000 rows and throw them away
+  it("a table that is too large is not loaded again by the next start of the app", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    server.table("/products", metas.products, manyRows(5001), 6000);
+    const start = async () => {
+      store = createOfflineStore({ name });
+      await store.setUser("ada");
+      await products().pages({}, 1, 1);
+      await settled();
+    };
+    for (let i = 0; i < 3; i++) await start();
+    expect(loads()).toBe(1);
+    vi.setSystemTime(Date.now() + 8 * 86_400_000); // it may be smaller now
+    await start();
+    expect(loads()).toBe(2);
+  });
+
+  it("nor is one with more than a quarter of maxSize kept, and the console says so", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    store = createOfflineStore({ name, maxSize: 4000 });
+    await store.setUser("ada");
+    await products().pages({}, 1, 1);
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+    expect(warn.mock.calls[0]![0]).toContain("/products is larger than a quarter of maxSize");
+    await settled();
+    expect(await copies()).toEqual([]);
+  });
+
+  it.each([400, 429, 500])("a %i is not asked for again with each read", async (status) => {
+    store = createOfflineStore({ name, refreshAfter: 1 });
+    await store.setUser("ada");
+    server.on(`/products/${WHOLE}`, { status });
+    for (let i = 0; i < 5; i++) {
+      await products().pages({}, 1, 1);
+      await settled();
+    }
+    expect(loads()).toBe(1);
+  });
+
+  it.each([401, 403, 404])("a %i of the refresh deletes the copy", async (status) => {
+    store = createOfflineStore({ name, refreshAfter: 1 });
+    await store.setUser("ada");
+    await usedOnline();
+    server.online = true;
+    server.on(`/categories/${WHOLE}`, { status });
+    await products().pages({}, 1, 1);
+    await vi.waitFor(async () => {
+      const left = (await copies()).map((entry) => entry.key);
+      expect(left).toEqual(status === 401 ? [] : ["rows\n/products\n\n*"]);
+    });
+    if (status === 401) expect(await kept(name)).toEqual([]);
+  });
+
+  // Why: with a clock that was ahead once, nothing would be refreshed until then
+  it("again when the copy is from the future", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const now = Date.now();
+    vi.setSystemTime(now + 365 * 86_400_000);
+    await usedOnline();
+    vi.setSystemTime(now);
+    server.online = true;
+    store = createOfflineStore({ name });
+    await store.setUser("ada");
+    await products().pages({}, 1, 1);
+    await vi.waitFor(() => expect(loads()).toBe(2));
+  });
+
   it("a late copy of the first user is dropped", async () => {
     let answer!: () => void;
     const waiting = new Promise<void>((done) => (answer = done));
-    server.on("/products/query?$limit=5001", async () => {
+    server.on(`/products/${WHOLE}`, async () => {
       await waiting;
-      return { body: PRODUCTS, rows: "all" };
+      return { body: { data: PRODUCTS, count: 3 }, rows: "all" };
     });
     await products().pages({}, 1, 1);
     await vi.waitFor(() => expect(loads()).toBe(1));

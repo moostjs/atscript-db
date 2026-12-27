@@ -1156,6 +1156,7 @@ export class Client<
     init: RequestInit,
     onResponse?: TRequestOptions["onResponse"],
   ): Promise<TFetchResponse> {
+    const refused = this._offline?.sent?.();
     let res: TFetchResponse;
     try {
       res = await this._fetch(url, init);
@@ -1163,6 +1164,7 @@ export class Client<
       // No verdict: the request may or may not have reached the server.
       throw new TransportError(init.method ?? "GET", url, describeCause(cause), cause);
     }
+    if (res.status >= 400) refused?.(res.status);
     onResponse?.(res);
     return res;
   }

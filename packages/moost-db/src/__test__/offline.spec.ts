@@ -105,6 +105,13 @@ describe("the mark on an answer", () => {
     expect((await headersOf("/orders/query?$with=tags"))[ROWS]).toBeUndefined();
   });
 
+  // Why: a client loads a whole table with it, and keeps it only if no row is missing
+  it.each(["products", "countries"])("%s: rows and their count in one answer", async (path) => {
+    const { body, headers } = await http("GET", `/${path}/pages?$page=1&$size=5000`);
+    expect(headers[ROWS]).toBe("all");
+    expect(body).toMatchObject({ count: 1, data: [expect.anything()] });
+  });
+
   it("a value help with the annotation has it", async () => {
     for (const path of ["query", "pages", "one/nl"]) {
       expect((await headersOf(`/countries/${path}`))[ROWS]).toBe("all");
