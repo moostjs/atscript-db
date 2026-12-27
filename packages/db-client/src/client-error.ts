@@ -69,7 +69,7 @@ export interface ActionDisabledErrorBody extends ServerError {
 }
 
 /**
- * Typed marker thrown by `Client._send` when the server response body's
+ * Typed marker thrown by `Client` when the server response body's
  * `name === 'ActionDisabledError'`. The transport / status / base body are
  * identical to a generic `ClientError`; this subclass adds typed accessors
  * so consumers can write `catch (e) { if (e instanceof ActionDisabledError) … }`
@@ -167,7 +167,7 @@ export interface VersionMismatchErrorBody extends ServerError {
 }
 
 /**
- * Typed marker thrown by `Client._send` when the server response body's
+ * Typed marker thrown by `Client` when the server response body's
  * `kind === 'version_mismatch'`. The transport / status / base body are
  * identical to a generic `ClientError`; this subclass adds a typed
  * `currentVersion` accessor so consumers can write
