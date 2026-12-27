@@ -138,10 +138,11 @@ With `'all'` these work offline on the copy, for questions that were never asked
 
 What only the server can do fails with a `TransportError`: filters by [related rows](/api/related-filters), [vector](/search/vector-search) and [geo search](/search/geo-search), [snippets](/search/snippets), [totals of totals](/api/two-level-aggregates). `one()` of a row that is not in the copy fails too, because the row may exist on the server.
 
-Filters, order and totals follow your database, also for [empty values](/adapters/differences#order). Text is the exception:
+Filters, order and totals follow your database, also for [empty values](/adapters/differences#order). The exceptions:
 
 - **Text is compared exactly**, letter case included, and sorted by character code. MySQL and SQL Server ignore the case, and PostgreSQL sorts as in a dictionary: see [What Differs Between Databases](/adapters/differences#text).
 - **`$search`** on a table with a text index finds the rows that have each word in one of the searched fields, also inside a longer word. There is no ranking, and other forms of a word are not found. Without a text index it finds [the same rows](/search/fallback) as the server.
+- **MongoDB** adds [its own `_id`](/adapters/mongodb#id) to every row. When a query selects fields with `$select`, the rows from the device come without it.
 
 ## Always from the server {#per-call}
 
