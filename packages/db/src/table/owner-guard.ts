@@ -153,7 +153,6 @@ export function guardAdapter<A extends BaseDbAdapter>(
   owner: () => TStoredOwner,
 ): A {
   const members = new Map<PropertyKey, unknown>();
-  const harmless = new Set(adapter.membersWithoutRows());
   const guard = (name: string, member: Function): unknown => {
     if (Object.hasOwn(READS, name)) {
       const at = READS[name]!;
@@ -175,7 +174,7 @@ export function guardAdapter<A extends BaseDbAdapter>(
       const member: unknown = Reflect.get(target, name, target);
       if (member === undefined) return undefined;
       const known = typeof member === "function" && guardedAs(name) !== "refused";
-      if (!known && !harmless.has(name)) {
+      if (!known && !adapter.membersWithoutRows().includes(name)) {
         if (name in Object.prototype) return member;
         throw new DbError("OWNER_MISSING", [
           {

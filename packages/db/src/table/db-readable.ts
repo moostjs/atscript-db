@@ -675,6 +675,18 @@ export class AtscriptDbReadable<
   protected _owned?: readonly TOwnedField[];
   private _allRows?: this;
 
+  /**
+   * What is computed once per table: one object, that the objects of `of()`
+   * — one per request — take over ({@link _derive}).
+   */
+  private readonly _once: {
+    encryptedPaths?: Array<{ path: string; segments: string[]; leaf: string }>;
+    /** `null`: the model names keys by a pattern. */
+    knownKeys?: ReadonlySet<string> | null;
+    nulls?: NullsSource;
+    totalOrderKeys?: ReadonlyArray<readonly string[]>;
+  } = {};
+
   /** @internal The adapter itself — for the core and for adapters, which address stores, not rows. */
   public get _store(): A {
     return this._guarded ?? this.adapter;
@@ -1160,11 +1172,9 @@ export class AtscriptDbReadable<
     return out;
   }
 
-  private _encryptedPathsCache?: Array<{ path: string; segments: string[]; leaf: string }>;
-
   /** Pre-split `encryptedFields` paths — computed once, reused on every read/write. */
   protected get _encryptedPaths(): Array<{ path: string; segments: string[]; leaf: string }> {
-    return (this._encryptedPathsCache ??= [...this._meta.encryptedFields].map((path) => {
+    return (this._once.encryptedPaths ??= [...this._meta.encryptedFields].map((path) => {
       const segments = path.split(".");
       return { path, segments, leaf: segments[segments.length - 1]! };
     }));
@@ -1638,8 +1648,6 @@ export class AtscriptDbReadable<
     return out;
   }
 
-  private _knownKeys?: ReadonlySet<string> | null;
-
   /**
    * Takes off what the table stores and the model does not name: a column
    * `--safe` kept, one that a newer version of the app added. It may have been
@@ -1648,9 +1656,9 @@ export class AtscriptDbReadable<
    */
   private _dropUnknown(rows: Record<string, unknown>[], select: unknown): void {
     if (rows.length === 0 || (select && !isExclusionProjection(select))) return;
-    if (this._knownKeys === undefined) {
+    if (this._once.knownKeys === undefined) {
       const { props, propsPatterns } = this.type.type;
-      this._knownKeys =
+      this._once.knownKeys =
         propsPatterns.length > 0
           ? null
           : new Set([
@@ -1659,7 +1667,7 @@ export class AtscriptDbReadable<
               ...(this._meta.nestedObjects ? ["_id"] : []),
             ]);
     }
-    const known = this._knownKeys;
+    const known = this._once.knownKeys;
     if (!known) return;
     const unknownOf = (row: Record<string, unknown>) =>
       Object.keys(row).filter((key) => !known.has(key) && !key.startsWith("$"));
@@ -1778,12 +1786,10 @@ export class AtscriptDbReadable<
     return { ...query, controls: next } as Uniquery;
   }
 
-  private _nullsCache?: NullsSource;
-
   /** NULL-placement resolution for this table (`$nulls`, `@db.sort.nulls`). */
   private get _nulls(): NullsSource {
-    return (this._nullsCache ??= new NullsSource({
-      meta: this._meta,
+    return (this._once.nulls ??= new NullsSource({
+      meta: this._meta.shared,
       tableName: this.tableName,
       isView: this.isView,
       supported: this.adapter.supportsNullsPlacement(),
@@ -1829,8 +1835,6 @@ export class AtscriptDbReadable<
     return next as UniqueryControls["$sort"];
   }
 
-  private _totalOrderKeysCache?: ReadonlyArray<readonly string[]>;
-
   /**
    * Physical column sets that order rows totally: the primary key, then
    * every unique index (and adapter-contributed unique field) whose fields
@@ -1838,7 +1842,7 @@ export class AtscriptDbReadable<
    * several NULLs, so it does not.
    */
   private _totalOrderKeys(): ReadonlyArray<readonly string[]> {
-    if (this._totalOrderKeysCache) return this._totalOrderKeysCache;
+    if (this._once.totalOrderKeys) return this._once.totalOrderKeys;
     const meta = this._meta;
     const sets: string[][] = [];
     if (meta.primaryKeys.length > 0) {
@@ -1855,8 +1859,7 @@ export class AtscriptDbReadable<
     for (const prop of meta.uniqueProps) {
       if (!meta.isNullable(prop)) sets.push([meta.physicalPath(prop)]);
     }
-    this._totalOrderKeysCache = sets;
-    return sets;
+    return (this._once.totalOrderKeys = sets);
   }
 
   /** `$select` plus the join keys of `withRelations` it leaves out — `undefined` when none is missing. */
@@ -1891,7 +1894,7 @@ export class AtscriptDbReadable<
     return { select: next as NonNullable<UniqueryControls["$select"]>, added };
   }
 
-  private _joinKeysCache?: Map<string, readonly string[]>;
+  private readonly _joinKeysCache = new Map<string, readonly string[]>();
 
   /**
    * The keys of THIS table a `$with` relation joins on: a TO relation's
@@ -1901,8 +1904,7 @@ export class AtscriptDbReadable<
    * always included there. Empty for an unknown or nested (`a.b`) name.
    */
   private _joinKeysOf(relName: string): readonly string[] {
-    const cache = (this._joinKeysCache ??= new Map());
-    let keys = cache.get(relName);
+    let keys = this._joinKeysCache.get(relName);
     if (keys === undefined) {
       keys = [];
       const relation = this._meta.relations.get(relName);
@@ -1922,12 +1924,12 @@ export class AtscriptDbReadable<
           );
         keys = fk?.targetFields ?? [];
       }
-      if (relation && this._nativeRelations()) {
-        keys = [...new Set([...keys, ...this.primaryKeys])];
-      }
-      cache.set(relName, keys);
+      this._joinKeysCache.set(relName, keys);
     }
-    return keys;
+    // (not in the cache: only the table itself reads relations natively, not its `of()` objects)
+    return this._nativeRelations() && this._meta.relations.has(relName)
+      ? [...new Set([...keys, ...this.primaryKeys])]
+      : keys;
   }
 
   /**

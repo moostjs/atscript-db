@@ -622,7 +622,8 @@ export class TableMetadata {
     }
   }
 
-  private _objectLeaves?: Map<string, readonly string[] | undefined>;
+  // (made here and not on first use, so that {@link layer}s share it)
+  private readonly _objectLeaves = new Map<string, readonly string[] | undefined>();
 
   /**
    * The stored fields under the object field `path` that a null test on the
@@ -633,7 +634,6 @@ export class TableMetadata {
    * a navigation relation, inside a JSON value, unknown).
    */
   objectLeaves(path: string): readonly string[] | undefined {
-    this._objectLeaves ??= new Map();
     if (this._objectLeaves.has(path)) return this._objectLeaves.get(path);
     let leaves: string[] | undefined;
     const fd = this.descriptorByPath.get(path);
@@ -710,7 +710,7 @@ export class TableMetadata {
     return out;
   }
 
-  private _leaves?: Map<string, readonly string[]>;
+  private readonly _leaves = new Map<string, readonly string[]>();
 
   /**
    * The stored fields below `path` with none below them; `[]` when the value
@@ -718,7 +718,6 @@ export class TableMetadata {
    * (an array, a union) or has pattern props.
    */
   private _leavesBelow(path: string): readonly string[] {
-    this._leaves ??= new Map();
     let leaves = this._leaves.get(path);
     if (!leaves) {
       const below = [...this.flatMap.keys()].filter(

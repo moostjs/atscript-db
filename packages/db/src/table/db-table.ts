@@ -1242,7 +1242,16 @@ export class AtscriptDbTable<
     }
   }
 
-  private _nullableSecretsCache?: Array<{ path: string; parent: string[]; key: string }>;
+  /** What is computed once per table for its writes — one object, as `_once` of the readable. */
+  private readonly _onceForWrites: {
+    nullableSecrets?: Array<{ path: string; parent: string[]; key: string }>;
+    /** {@link TDbFieldMeta.insertOnly} columns, physical (see {@link _prepareReplace}). */
+    insertOnlyColumns?: readonly string[];
+    unstoredPaths?: { ignored: readonly string[][]; merged: readonly string[][] };
+    /** The text primary key's own validator — see {@link _mayBeStoredPk}. */
+    pkTextValidator?: Validator;
+    toRelations?: TToRelation[];
+  } = {};
 
   /**
    * The required write-only paths ({@link writeOnlyPaths}) a stored row may
@@ -1252,7 +1261,7 @@ export class AtscriptDbTable<
    * ({@link _assertSecretsStored}).
    */
   private _nullableSecrets(): ReadonlyArray<{ path: string; parent: string[]; key: string }> {
-    let list = this._nullableSecretsCache;
+    let list = this._onceForWrites.nullableSecrets;
     if (!list) {
       const { flatMap, mergePaths } = this._meta;
       list = [];
@@ -1265,7 +1274,7 @@ export class AtscriptDbTable<
         if (pathPresence(this.type, path) === "required") continue;
         list.push({ path, parent: path.slice(0, dot).split("."), key: path.slice(dot + 1) });
       }
-      this._nullableSecretsCache = list;
+      this._onceForWrites.nullableSecrets = list;
     }
     return list;
   }
@@ -2764,9 +2773,6 @@ export class AtscriptDbTable<
     return keptFieldsOf(keep, row).filter((path) => !set.some(({ fks }) => fks.includes(path)));
   }
 
-  /** {@link TDbFieldMeta.insertOnly} columns, physical (see {@link _prepareReplace}). */
-  private _insertOnlyColumns?: readonly string[];
-
   /**
    * A replace row as the adapter gets it: without its insert-only columns
    * (every column of a `@db.writable.create` field — a default the replace
@@ -2776,10 +2782,10 @@ export class AtscriptDbTable<
    */
   private _prepareReplace(data: Record<string, unknown>): Record<string, unknown> {
     const prepared = this._fieldMapper.prepareForWrite(data, this._meta, this.adapter);
-    this._insertOnlyColumns ??= this._meta.storedDescriptors
+    const insertOnly = (this._onceForWrites.insertOnlyColumns ??= this._meta.storedDescriptors
       .filter((fd) => fd.insertOnly)
-      .map((fd) => fd.physicalName);
-    for (const column of this._insertOnlyColumns) delete prepared[column];
+      .map((fd) => fd.physicalName));
+    for (const column of insertOnly) delete prepared[column];
     return prepared;
   }
 
@@ -3024,18 +3030,13 @@ export class AtscriptDbTable<
     guardPaths(this._meta, this.adapter, { filter }, false, relGuardState(true));
   }
 
-  private _unstoredPathsCache?: {
-    ignored: readonly string[][];
-    merged: readonly string[][];
-  };
-
   /**
    * `ignored`: the `@db.ignore` (and host-computed) paths, navigation fields
    * aside. `merged`: the merge-strategy objects no replaced object is around,
    * inner ones first — one given empty in a patch writes nothing.
    */
   private _unstoredPaths(): { ignored: readonly string[][]; merged: readonly string[][] } {
-    let paths = this._unstoredPathsCache;
+    let paths = this._onceForWrites.unstoredPaths;
     if (!paths) {
       const { ignoredFields, navFields, mergePaths } = this._meta;
       const merged = [...mergePaths].filter((path) => {
@@ -3044,7 +3045,7 @@ export class AtscriptDbTable<
         }
         return true;
       });
-      this._unstoredPathsCache = paths = {
+      this._onceForWrites.unstoredPaths = paths = {
         ignored: [...ignoredFields]
           .filter((path) => !navFields.has(path))
           .map((path) => path.split(".")),
@@ -3227,9 +3228,6 @@ export class AtscriptDbTable<
     );
   }
 
-  /** The text primary key's own validator (lazy) — see {@link _mayBeStoredPk}. */
-  private _pkTextValidator?: Validator;
-
   /**
    * Whether the primary-key filter's value may be a key: a text value must
    * pass the key field's validator (an email is no `string.uuid`); other
@@ -3241,8 +3239,7 @@ export class AtscriptDbTable<
     const value = (filter as Record<string, unknown>)[field];
     const type = this.flatMap.get(field);
     if (typeof value !== "string" || !type || resolveDesignType(type) !== "string") return true;
-    this._pkTextValidator ??= type.validator();
-    return this._pkTextValidator.validate(value, true);
+    return (this._onceForWrites.pkTextValidator ??= type.validator()).validate(value, true);
   }
 
   /**
@@ -3250,24 +3247,23 @@ export class AtscriptDbTable<
    * fields they reference (lazily listed) — what a write pins per item for
    * its nested TO phase.
    */
-  private _toRelationsCache?: TToRelation[];
-
   private _toRelations(): TToRelation[] {
-    if (!this._toRelationsCache) {
-      const out: TToRelation[] = [];
+    let relations = this._onceForWrites.toRelations;
+    if (!relations) {
+      relations = [];
       for (const [navField, relation] of this._meta.relations) {
         if (relation.direction !== "to") continue;
         const fk = this._findFKForRelation(relation);
-        out.push({
+        relations.push({
           navField,
           relation,
           fks: fk?.localFields ?? [],
           targets: fk?.targetFields ?? [],
         });
       }
-      this._toRelationsCache = out;
+      this._onceForWrites.toRelations = relations;
     }
-    return this._toRelationsCache;
+    return relations;
   }
 
   /**
@@ -3871,7 +3867,7 @@ export class AtscriptDbTable<
   }
 
   /** {@link _nestedDefaultFillable} per nested default path. */
-  private _fillableDefaults?: Map<string, boolean>;
+  private readonly _fillableDefaults = new Map<string, boolean>();
 
   /**
    * Whether every parent of the nested default `field` is one object type —
@@ -3880,7 +3876,7 @@ export class AtscriptDbTable<
    * to is unknown), so it is not filled.
    */
   private _nestedDefaultFillable(field: string): boolean {
-    const cache = (this._fillableDefaults ??= new Map());
+    const cache = this._fillableDefaults;
     let fillable = cache.get(field);
     if (fillable === undefined) {
       fillable = true;
@@ -3904,7 +3900,7 @@ export class AtscriptDbTable<
    * every row (an object / array default is parsed per row: each row gets
    * its own instance).
    */
-  private _primitiveDefaults?: Map<string, unknown>;
+  private readonly _primitiveDefaults = new Map<string, unknown>();
 
   /**
    * The JS value for a `@db.default` literal — see {@link parseDefaultLiteral}:
@@ -3914,7 +3910,7 @@ export class AtscriptDbTable<
    * direct insert stores.
    */
   private _valueDefault(field: string, literal: string): unknown {
-    const cache = (this._primitiveDefaults ??= new Map());
+    const cache = this._primitiveDefaults;
     if (cache.has(field)) return cache.get(field);
     const fieldType = this._meta.flatMap?.get(field);
     const value = parseDefaultLiteral(fieldType ? resolveDesignType(fieldType) : "string", literal);

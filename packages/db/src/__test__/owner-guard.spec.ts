@@ -235,6 +235,64 @@ describe("of()", () => {
   });
 });
 
+// WHY: an app makes a new object with `of()` for every request, so whatever such an object keeps
+// for the next call is lost. What is computed once per table belongs to the table.
+describe("what is computed once per table", () => {
+  it("is kept for the next object of of(), of whichever owner", async () => {
+    const own = new DbSpace(() => new MockAdapter());
+    await own.getTable(fx.OwTenant).insertMany([
+      { id: "a", name: "A" },
+      { id: "b", name: "B" },
+    ]);
+    const invoices = own.getTable(fx.OwInvoice) as any;
+    const kept = () => ({ ...invoices._once, ...invoices._onceForWrites });
+    const use = async (table: any, id: string) => {
+      const row = { id, number: 9, state: "open", amount: 1 };
+      await table.insertOne(row);
+      await table.findMany({ filter: {}, controls: { $sort: { number: 1 } } });
+      await table.findMany({
+        filter: {},
+        controls: { $select: ["state"], $with: [{ name: "customer" }] },
+      });
+      await table.updateOne({ id, state: "paid" });
+      await table.replaceOne(row);
+      await table.deleteOne(id);
+    };
+    expect(kept()).toEqual({});
+    await use(invoices.of("a"), "i9");
+    const first = kept();
+    const names = ["knownKeys", "nulls", "totalOrderKeys", "toRelations", "unstoredPaths"];
+    expect(Object.keys(first)).toEqual(expect.arrayContaining(names));
+    await use(invoices.of("b"), "i10");
+    const second = kept();
+    for (const name of Object.keys(first)) expect(second[name], name).toBe(first[name]);
+  });
+
+  it("leaves the keys a table reads its own relations by to each object", async () => {
+    // Loads relations itself, by the primary key of the rows
+    class NativeAdapter extends MockAdapter {
+      override supportsNativeRelations() {
+        return true;
+      }
+      override async loadRelations() {}
+    }
+    const { OjVisit } = await import("./fixtures/owner-join-keys.as");
+    const selected = async (table: any, name: string) => {
+      const adapter = table._store as MockAdapter;
+      adapter.calls.length = 0;
+      await table.findMany({ filter: {}, controls: { $select: ["note"], $with: [{ name }] } });
+      return adapter.calls.find((c) => c.method === "findMany")!.args[0].controls.$select.asArray;
+    };
+    const visits = new DbSpace(() => new NativeAdapter()).getTable(OjVisit as any) as any;
+    expect(await selected(visits, "guest")).toEqual(["note", "guestId", "id"]);
+    const bound = visits._rowsOfOwner({ owner: { tenantId: "a" } });
+    expect(await selected(bound, "host")).toEqual(["note", "hostId"]);
+    // (asked for by the bound object first)
+    expect(await selected(visits, "host")).toEqual(["note", "hostId", "id"]);
+    expect(await selected(bound, "guest")).toEqual(["note", "guestId"]);
+  });
+});
+
 describe("whose rows a view holds", () => {
   const paths = (name: string) =>
     ownershipOf(fx[name])?.fields?.map(({ name, path }) => [name, path]);
