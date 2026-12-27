@@ -30,6 +30,7 @@ declare global {
     "expect.int": { message?: string } | true
     "expect.minKeys": { count: number, message?: string }
     "expect.maxKeys": { count: number, message?: string }
+    "expect.unknownProps": string
     "expect.message": string
     "expect.pattern": ({ pattern: string, flags?: string, message?: string })[]
     "expect.array.uniqueItems": { message?: string } | true
@@ -92,6 +93,7 @@ declare global {
     "db.encrypted": boolean
     "db.writeOnly": boolean
     "db.http.path": string
+    "db.http.offline": string | true
     "db.sync.method": string
     "db.depth.limit": number
     "db.rel.FK": string | true
