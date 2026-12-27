@@ -29,7 +29,7 @@ import { applyTerminalRefs } from "./terminal-ref";
  * keys the shared db validator plugin reads in db-client (`db.json`, `db.encrypted`,
  * `db.patch.strategy`, `db.default*`, `db.onUpdate.now` / `.inc`, `db.column.version`
  * and `.token`, `db.column.derived`, `db.writable.create` / `.update`) and the
- * client-facing `db.http.path` /
+ * client-facing `db.http.path` / `db.http.offline` /
  * `db.writeOnly` / `db.sort.nulls`, the marks `db.column.dimension` / `.measure`, and the quantity keys a UI formats a number with
  * (`db.amount.currency` / `.ref`, `db.amount.minor` / `.ref`, `db.unit` / `.ref`, `db.column.precision`), and
  * the computed-view-field markers (`db.compute` as `true`, `db.compute.host` as
@@ -52,6 +52,8 @@ const META_DB_KEYS: ReadonlySet<string> = new Set([
   "db.onUpdate.now",
   "db.onUpdate.inc",
   "db.http.path",
+  // What a client may keep of a related table's rows (the target of a reference).
+  "db.http.offline",
   // Clients need the write-only marker: forms render set-only inputs,
   // validators accept the field in writes and never expect it in reads.
   "db.writeOnly",

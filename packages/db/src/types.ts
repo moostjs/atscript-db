@@ -439,7 +439,19 @@ export interface TFieldMeta {
    * reads.
    */
   hostComputed?: true;
+  /**
+   * Only on a table with `@db.http.offline 'all'`: present (true) when
+   * `$search` reads this field — what a client searches in its copy of the rows.
+   */
+  searchable?: true;
 }
+
+/**
+ * What a client may keep of a table's rows for the time without a network
+ * (`@db.http.offline`): the answers the user has `"seen"`, or `"all"` rows the
+ * user may read.
+ */
+export type TDbOffline = "seen" | "all";
 
 /** Built-in CRUD operation names; map 1:1 to public method names. */
 export type TCrudOp =
@@ -538,6 +550,11 @@ export interface TMetaResponse {
    * `db.sort.nulls` annotation) — see `BaseDbAdapter.supportsNullsPlacement()`.
    */
   nullsPlacement?: true;
+  /**
+   * What a client may keep of the rows for the time without a network
+   * (`@db.http.offline`). Absent: no row of the table is ever kept.
+   */
+  offline?: TDbOffline;
 }
 
 // ── Actions ────────────────────────────────────────────────────────────────

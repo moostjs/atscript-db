@@ -278,6 +278,7 @@ export type {
   TDbReferentialAction,
   TDbRelation,
   TSearchIndexInfo,
+  TDbOffline,
   TMetaResponse,
   TRelationInfo,
   TFieldMeta,

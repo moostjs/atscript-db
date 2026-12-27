@@ -6,6 +6,7 @@ import { isInterface } from "@atscript/core";
 import {
   annotationTarget,
   droppedOwner,
+  effectiveAnnotationNames,
   effectiveAnnotations,
   fkGroup,
   getAnnotationAlias,
@@ -28,6 +29,7 @@ import {
   ownerFieldMessage,
 } from "../../shared/owner-rules";
 import { hasAnyViewAnnotation } from "../../shared/validation-utils";
+import { findStoredField, viewFieldSeals } from "../../shared/view-validation";
 import { fieldScopes, ownerFieldValues } from "../lsp-scopes";
 import { inheritedVersionProblems } from "./column";
 import { inheritedForeignKeyProblems } from "./rel";
@@ -309,6 +311,32 @@ export const dbTableAnnotations: TAnnotationsTree = {
         description: "Relative HTTP path (e.g., '/authors')",
       },
     }),
+
+    offline: new AnnotationSpec({
+      description: annotationExample(
+        "The rows of this table **may be kept on the device of a user**, to be read without a network. " +
+          "It has an effect in an app that gives its client a store (`createOfflineStore()`)." +
+          "\n\n" +
+          "- **Without argument**: what the user has seen, for 7 days.\n" +
+          "- **`'all'`**: the whole table, as far as the user may read it. For small tables, up to 5,000 rows: " +
+          "search, filters, sorting and totals then work without a network, also for rows never seen.\n" +
+          "- Rows on the device are not encrypted. Leave the annotation out for data that must not lie on a shared computer.\n" +
+          "- Rows of a table without the annotation are never kept, also not as related rows (`$with`).",
+        '@db.table "products"',
+        "@db.http.offline 'all'",
+        "export interface Product { ... }",
+      ),
+      nodeType: ["interface"],
+      passedWhenReferred: false,
+      argument: {
+        optional: true,
+        name: "rows",
+        type: "string",
+        description: "'all': keep the whole table, not only the rows that the user has seen.",
+        values: ["all"],
+      },
+      validate: offlineProblems,
+    }),
   },
 
   sync: {
@@ -483,6 +511,33 @@ function ownedByProblems(token: Token, args: Token[], doc: AtscriptDoc): TMessag
     return error(ownerFieldMessage.optional(name));
   }
   return isOwnerValued(field, doc) ? [] : error(ownerFieldMessage.type(name));
+}
+
+/** What a table with `@db.http.offline` lacks, or holds and must not. */
+function offlineProblems(token: Token, args: Token[], doc: AtscriptDoc): TMessages {
+  const owner = annotationTarget(token, doc);
+  const out = [] as TMessages;
+  if (!isInterface(owner)) return out;
+  if (args[0]?.text === "all") {
+    const fields = [...(getTypeFields(owner, doc)?.values() ?? [])];
+    if (!fields.some((field) => effectiveAnnotationNames(field, doc).has("meta.id"))) {
+      const message =
+        "@db.http.offline 'all' needs a primary key: put @meta.id on the field that identifies a row, or leave 'all' out";
+      out.push({ message, severity: 1, range: token.range });
+    }
+  }
+  const encrypted = findStoredField(owner, doc, (field, path) =>
+    effectiveAnnotationNames(field, doc).has("db.encrypted") || viewFieldSeals(field, doc).encrypted
+      ? path
+      : undefined,
+  );
+  if (encrypted) {
+    const message =
+      `@db.http.offline would keep "${encrypted}" on the device in plain text, and it is @db.encrypted — ` +
+      "leave the annotation out, or keep the field in a table of its own";
+    out.push({ message, severity: 1, range: token.range });
+  }
+  return out;
 }
 
 /** The `@db.index.unique` groups of an interface's fields, inherited ones included, in order. */
