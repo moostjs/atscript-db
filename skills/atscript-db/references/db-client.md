@@ -31,7 +31,7 @@ await orders.remove(1);
 
 Queries are those of the server: [queries.md](queries.md), [aggregation.md](aggregation.md), [search.md](search.md). Every method takes `{ signal }` last.
 
-Options: `baseUrl`, `headers`, `fetch` (cookies of another origin: `credentials: "include"`), `locale` ([i18n.md](i18n.md)), `navigate` (links of actions in an SPA), `metaStore`, `metaKey`, `lenientWrites`.
+Options: `baseUrl`, `headers`, `fetch` (cookies of another origin: `credentials: "include"`), `locale` ([i18n.md](i18n.md)), `navigate` (links of actions in an SPA), `metaStore`, `metaKey`, `lenientWrites`, `offline` ([below](#offline)).
 
 ## Rules
 
@@ -99,6 +99,32 @@ const report = await orders.actionOnQuery("cancel", { ...target, expectCount: ma
 - New clients revalidate with an `ETag` through a shared store. Path with a parameter: give the clients one `metaKey: "/shops/:shop/orders"`. Key for derived data: `client.metaEtag()`.
 - Another domain: the server must send `Access-Control-Expose-Headers: ETag` and allow `If-None-Match`.
 
+## Offline
+
+```ts
+import { Client, offlineInfo } from "@atscript/db-client";
+import { createOfflineStore } from "@atscript/db-client/offline";
+
+export const offline = createOfflineStore(); // one per app; { maxAge, maxSize, refreshAfter, name }
+const orders = new Client<typeof Order>("/orders", { offline });
+await offline.setUser(user.id); // after sign-in and at the start, before the first read
+await offline.setUser(null); // sign-out: deletes everything, in all tabs, also without a network
+
+const page = await orders.pages();
+offlineInfo(page)?.fetchedAt; // ms, only when the answer comes from the device
+await orders.one(1, undefined, { offline: false }); // never from the device: a form that will save
+```
+
+- Which rows may be kept is decided by the model: `@db.http.offline` = answers the user has seen (exactly the same request again), `'all'` = whole table up to 5,000 rows (any filter, sort, page, `$search`, totals, `$with` to one row of another `'all'` table). Without it only `/meta` is kept.
+- The network always comes first; the device answers after a `TransportError` (not aborted) or 502 / 503 / 504. No answer there → the same error as without a store. Writes and actions always need the network. `count()` offline only with `'all'`.
+- `$with` is kept only if every table in it, junction tables too, has the annotation.
+- **Nothing is kept or answered without `setUser(id)`.** Another id empties the store first. Put the tenant into the id if the user can switch it. At sign-out also `clearMetaStore()` / `invalidateMeta()`.
+- 401 deletes everything, 403 the rows of the table, 404 the answer: renew tokens inside `fetch`.
+- Second lock: `offlineOwner()` on the server, in the base class of ALL controllers ([moost-db.md](moost-db.md#hooks-override-on-subclass)).
+- The data is NOT encrypted: no annotation for tables that must not lie on a shared computer.
+- On a copy, text is compared exactly and sorted by character code, whatever the database does.
+- Another domain: `Access-Control-Expose-Headers: ETag, Atscript-Offline, Atscript-Offline-Owner`, else no rows are kept.
+
 ## Types
 
 - `Client<typeof OrderRow>` over a [writable view](writable-views.md) reads the view and writes the table. Other pairs: `Client<typeof OrderList, typeof Order>`.
@@ -106,4 +132,4 @@ const report = await orders.actionOnQuery("cancel", { ...target, expectCount: ma
 - A query built at run time: `orders.aggregate(query as never)`.
 - In your own functions take `ClientLike<T>`, not `Client`: also accepts other sources. To write one, implement every member; refuse with `new ClientError(400, { message, statusCode: 400, code: "NOT_SUPPORTED" })` and leave the operation out of `/meta`; `serializeMetaType(type)` from `@atscript/db/meta` makes its `type`. Own call options: third type parameter, never `declare module`.
 
-Docs: https://db.atscript.dev/http/client , https://db.atscript.dev/http/client-api , https://db.atscript.dev/http/client-actions
+Docs: https://db.atscript.dev/http/client , https://db.atscript.dev/http/client-api , https://db.atscript.dev/http/client-actions , https://db.atscript.dev/http/offline
