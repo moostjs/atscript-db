@@ -17,6 +17,7 @@ import { AsReadableController } from "./as-readable.controller";
 import { DbEndpoint, RunsHandler } from "./db-endpoint";
 import { badRequest, invalidQuery, notFoundError } from "./http-errors";
 import { OneIdQuery } from "./one-query";
+import { declaredOffline } from "./offline";
 import { answerAsGet, readsByPost } from "./read-by-post";
 import {
   AGGREGATE_ONLY_CONTROLS,
@@ -130,6 +131,7 @@ export abstract class AsValueHelpController<
     this.fieldMeta = fieldMeta;
     this.exactFields = exactFields;
     this.primaryKey = primaryKey;
+    this._offline = declaredOffline(boundType, primaryKey !== undefined);
     this.searchableFields =
       explicitlySearchable.length > 0
         ? explicitlySearchable
@@ -235,6 +237,7 @@ export abstract class AsValueHelpController<
    * so it is not re-expressed as a {@link query} filter.
    */
   private async _scopedOne(id: string | number): Promise<DataType | HttpError> {
+    if (this._offline) await this._offerOffline(this._offline);
     const [item, overlay, select] = await Promise.all([
       this.returnOne(this.getOne(id)),
       this.transformFilter({} as FilterExpr),
@@ -267,6 +270,7 @@ export abstract class AsValueHelpController<
     if (validateError) {
       return validateError;
     }
+    if (this._offline) await this._offerOffline(this._offline);
     const result = await this.query(
       await this._scopedQuery(parsed.filter, controls as ValueHelpQuery<DataType>["controls"]),
     );
@@ -315,6 +319,7 @@ export abstract class AsValueHelpController<
     const page = Math.max(Number(controls.$page || 1), 1);
     const size = Math.max(Number(controls.$size || 10), 1);
     const skip = (page - 1) * size;
+    if (this._offline) await this._offerOffline(this._offline);
     const result = await this.query(
       await this._scopedQuery(
         parsed.filter,
@@ -390,6 +395,8 @@ export abstract class AsValueHelpController<
       fields[path] = {
         sortable: meta.has("ui.dict.sortable"),
         filterable: meta.has("ui.dict.filterable"),
+        ...(this._offline === "all" &&
+          this.searchableFields.includes(path) && { searchable: true as const }),
       };
     }
     return {

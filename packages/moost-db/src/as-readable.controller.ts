@@ -9,6 +9,7 @@ import type {
   FilterExpr,
   TCrudPermissions,
   TDbActionInfo,
+  TDbOffline,
   TMetaResponse,
   Uniquery,
   WithRelation,
@@ -28,6 +29,7 @@ import {
 import { parseUrl } from "@uniqu/url";
 
 import { defaultCacheControl, readHttpResponse, type THttpResponse } from "./http-response";
+import { markOffline } from "./offline";
 import { splitOneQuery } from "./one-query";
 import { assertQuerySize } from "./query-size";
 import { yieldToOwnPosts } from "./read-by-post";
@@ -617,6 +619,34 @@ export abstract class AsReadableController<
     return item;
   }
 
+  // ── Offline ────────────────────────────────────────────────────────────
+
+  /**
+   * Who is signed in, for clients that keep rows for the time without a
+   * network (`@db.http.offline`). Return what tells two users apart: the user
+   * id, together with the tenant when the same address serves the rows of
+   * several. It goes out as a hash, with `/meta` and with every answer whose
+   * rows may be kept. A client whose rows belong to somebody else deletes them.
+   * Default: `undefined`, no name is sent. May be async.
+   *
+   * ```ts
+   * protected offlineOwner() {
+   *   return useSession().userId
+   * }
+   * ```
+   */
+  protected offlineOwner(): string | undefined | Promise<string | undefined> {
+    return undefined;
+  }
+
+  /** @internal What a client may keep of this controller's rows — set by the subclass that serves them. */
+  protected _offline?: TDbOffline;
+
+  /** @internal Names whom this answer is for, and with `rows` lets the client keep its rows. */
+  protected async _offerOffline(rows?: TDbOffline): Promise<void> {
+    markOffline(rows, await this.offlineOwner());
+  }
+
   // ── Meta endpoint ──────────────────────────────────────────────────────
 
   /**
@@ -635,6 +665,9 @@ export abstract class AsReadableController<
   @Get("meta")
   async meta(): Promise<TMetaResponse> {
     await this.parseRequest("meta");
+    if (this.offlineOwner !== AsReadableController.prototype.offlineOwner) {
+      await this._offerOffline();
+    }
     const meta = this._withOwnHttpPath(await this.resolveMeta());
     const translation = this._metaTranslationOf();
     // An overridden `meta()` post-processes this result: serve it without the
@@ -788,7 +821,10 @@ export abstract class AsReadableController<
       const key = this.metaCacheKey();
       if (!this._metaResponse || key !== this._metaResponseKey) {
         this._metaResponse = markStableMeta(
-          this.buildScoped(scope, () => this.buildMetaResponse()),
+          this.buildScoped(scope, () => {
+            const built = this.buildMetaResponse();
+            return this._offline ? { ...built, offline: this._offline } : built;
+          }),
         );
         this._metaResponseKey = key;
       }

@@ -138,6 +138,7 @@ import {
 } from "./row-owner";
 import { AsReadableController, type TDbControlsType } from "./as-readable.controller";
 import { DbEndpoint, RunsHandler } from "./db-endpoint";
+import { offlineOf, withOffline } from "./offline";
 import { answerAsGet, readsByPost } from "./read-by-post";
 import { planHostRead, serveHost, withoutHostFields, type THostRead } from "./host-fields";
 import { isMixedMap, mapShape, selectShape } from "./select-shape";
@@ -708,6 +709,7 @@ export class AsDbReadableController<
     const resolved = readable ?? (resolveBoundReadable(new.target) as AtscriptDbReadable<T>);
     super(resolved.type as T, resolved.tableName, app, resolved.isView ? "view" : "table");
     this._model = resolved;
+    this._offline = offlineOf(resolved);
     if (resolved.ownership && !this.rowOwner) {
       throw new Error(`[moost-db] ${new.target.name}: ${noRowOwner(resolved)}`);
     }
@@ -4230,6 +4232,11 @@ export class AsDbReadableController<
     return invalidQuery("", "Query params do not match any primary key or unique index");
   }
 
+  /** Lets the client keep the rows of this answer when every table that `$with` names allows it too. */
+  private async _offerRows(controls: Record<string, unknown>): Promise<void> {
+    if (withOffline(controls.$with, this._model)) await this._offerOffline(this._offline);
+  }
+
   // ── REST Endpoints (read-only) ──────────────────────────────────────────
 
   /**
@@ -4300,6 +4307,7 @@ export class AsDbReadableController<
       const nestedError = this._checkNested(controls);
       if (nestedError) return nestedError;
     }
+    if (this._offline) await this._offerRows(controls);
     const clientFilter = await this._relationOverlay(parsed);
 
     // ── Aggregate path ──────────────────────────────────────────────
@@ -4417,6 +4425,7 @@ export class AsDbReadableController<
     }
     const snippetError = await this._checkSnippet(controls);
     if (snippetError) return snippetError;
+    if (this._offline) await this._offerRows(controls);
     const clientFilter = await this._relationOverlay(parsed);
     const page = Math.max(Number(controls.$page || 1), 1);
     const size = Math.max(Number(controls.$size || 10), 1);
@@ -4520,6 +4529,7 @@ export class AsDbReadableController<
     if (gateError) {
       return gateError;
     }
+    if (this._offline) await this._offerRows(controls);
     const clientFilter = await this._relationOverlay(parsed);
 
     const [filter, { sealed, finish }] = await Promise.all([
@@ -4638,6 +4648,7 @@ export class AsDbReadableController<
     if (hasNonControl) {
       return invalidQuery("", 'Filtering is not allowed for "one" endpoint');
     }
+    if (this._offline) await this._offerRows(controls);
     return this._readOne(id, parsed, controls);
   }
 
@@ -4657,6 +4668,7 @@ export class AsDbReadableController<
     if (idObj instanceof HttpError) {
       return idObj;
     }
+    if (this._offline) await this._offerRows(controls);
     return this._readOne(idObj, parsed, controls);
   }
 
@@ -5251,6 +5263,9 @@ export class AsDbReadableController<
       }
       fields[path] = entry;
     }
+    if (this._offline === "all") {
+      for (const path of this._searchedFields()) if (fields[path]) fields[path].searchable = true;
+    }
     // A view's @db.compute.host fields: no column — selectable only
     for (const path of this._hostFields.keys()) {
       fields[path] = { sortable: false, filterable: false, hostComputed: true, readOnly: true };
@@ -5299,6 +5314,12 @@ export class AsDbReadableController<
       // NULL placement in `$sort` / `$rowOrder` (`$nulls`, `:first` / `:last`); omitted when unsupported.
       ...(this._readableSays("supportsNullsPlacement") && { nullsPlacement: true }),
     };
+  }
+
+  /** The fields a `$search` that names no index reads. */
+  private _searchedFields(): readonly string[] {
+    if (!this._model.isSearchable()) return this._searchFallbackFields.map((f) => f.path);
+    return this.indexFieldPaths().find((e) => e.type === "text" && e.isDefault)?.fields ?? [];
   }
 
   protected override buildCrud(): TCrudPermissions {

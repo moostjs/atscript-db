@@ -72,7 +72,7 @@ export interface TRelationGateState {
 }
 
 /** A parsed `$with` entry (nested `$with` under `controls`, or flat on the entry — legacy shape). */
-type TWithEntry = {
+export type TWithEntry = {
   name: string;
   filter?: FilterExpr;
   controls?: Record<string, unknown>;
