@@ -112,7 +112,7 @@ Single values and `$in` stay exact: `{ tenant: "acme" }` never finds `ACME`.
 More details:
 
 - `$sort` ignores case only if the filter uses a `'nocase'` field too. Otherwise capital letters come first.
-- The conditions inside a view compare the exact text: `@db.view.filter`, joins, and the condition of an `@db.agg.*`. `@db.view.having` ignores case for `=`, `!=` and `in` on a `'nocase'` field that the view groups by.
+- The conditions inside a view ignore case too, for `=`, `!=` and `in` with a text. `<`, `>` and so on compare the exact text there, and so does a join of two fields.
 - Groups of a `'nocase'` field take longer than exact ones, most of all with capital letters beyond A to Z, such as `Ö` or `Б`. In a test, 200,000 rows took 0.5 seconds instead of 0.02.
 - When you load related rows with a `$skip` or `$limit` and a filter on a `'nocase'` field, the app reads all matching rows and cuts the page in memory.
 - `é` can be stored as one character or as two. Only simple reads take them as equal. Store one form: `value.normalize("NFC")`.

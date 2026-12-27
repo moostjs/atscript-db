@@ -19,7 +19,7 @@ import {
   distinctCountExpr,
   nullWhenEmpty,
 } from "./mongo-accumulator";
-import { smallLetters, SPELLING_PREFIX, type TMongoFieldCollation } from "./mongo-collation";
+import { anyCase, EQUALITY_OPS, smallLetters, SPELLING_PREFIX } from "./mongo-collation";
 import { exactLiteral } from "./mongo-exact";
 import { buildMongoFilter } from "./mongo-filter";
 import { JOINED_PREFIX } from "./mongo-types";
@@ -39,12 +39,45 @@ const ignoresCase = (col: TViewColumnMapping): boolean =>
 const dimensionPath = (col: TViewColumnMapping): string =>
   ignoresCase(col) ? SPELLING_PREFIX + col.viewColumn : `_id.${col.viewColumn}`;
 
-/** The columns of a grouped `view` that do so. */
-export function columnsIgnoringCase(view: AtscriptDbView): string[] {
+/** Whether `@db.view.having` compares a column without letter case: it holds a text of its source. */
+const comparesIgnoringCase = (col: TViewColumnMapping): boolean =>
+  col.collate === "nocase" && (!col.aggFn || col.aggFn === "min" || col.aggFn === "max");
+
+/** Whether a predicate of `view` compares a source field without letter case. */
+const refIgnoresCase = (view: AtscriptDbView, ref: AtscriptQueryFieldRef): boolean =>
+  view.resolveRefSource(ref).source.collate === "nocase";
+
+/**
+ * What a managed `view` groups by, counts or compares without letter case: the
+ * view's columns, then the fields that its conditions name.
+ */
+export function ignoredCaseOf(view: AtscriptDbView): string[] {
   if (view.isExternal) return [];
   const columns = view.getViewColumnMappings();
-  if (!columns.some((col) => col.aggFn)) return [];
-  return columns.filter(ignoresCase).map((col) => col.viewColumn);
+  const { filter, having, joins } = view.viewPlan;
+  const grouped = columns.some((col) => col.aggFn);
+  const names = new Set(grouped ? columns.filter(ignoresCase).map((col) => col.viewColumn) : []);
+  /** Calls `visit` with every field ref of a predicate. */
+  const refsOf = (node: AtscriptQueryNode, visit: (ref: AtscriptQueryFieldRef) => void) =>
+    translateQueryTree(node, (ref) => {
+      visit(ref);
+      return ref.field;
+    });
+  const conditions = [filter, ...joins.map((j) => j.condition), ...columns.map((c) => c.aggFilter)];
+  for (const node of conditions) {
+    if (!node) continue;
+    refsOf(node, (ref) => {
+      if (refIgnoresCase(view, ref)) names.add(`${view.resolveRefSource(ref).table}.${ref.field}`);
+    });
+  }
+  if (having) {
+    const byPath = new Map(columns.map((col) => [col.viewPath, col]));
+    refsOf(having, (ref) => {
+      const col = ref.type ? undefined : byPath.get(ref.field);
+      if (col && comparesIgnoringCase(col)) names.add(col.viewColumn);
+    });
+  }
+  return [...names];
 }
 
 /**
@@ -89,9 +122,13 @@ export function buildViewPipeline(
   const columns = variant?.columns ?? view.getViewColumnMappings();
   const pipeline: Document[] = [];
   // A literal compared with a decimal / long source is a `Decimal128` (never
-  // one inside a JSON value: stored as written)
-  const literalOf = (ref: AtscriptQueryFieldRef, value: unknown): unknown => {
+  // one inside a JSON value: stored as written). `op`: of a predicate rendered
+  // as an expression, where a pattern stands for a text without letter case
+  const literalOf = (ref: AtscriptQueryFieldRef, value: unknown, op?: string): unknown => {
     const { source } = view.resolveRefSource(ref);
+    if (typeof value === "string" && op && EQUALITY_OPS.has(op) && source.collate === "nocase") {
+      return anyCase(value);
+    }
     if (source.timeSeriesTime) return seriesTimeLiteral(value, ref.field);
     return !source.inJsonValue && exactKindOf(source.designType)
       ? exactLiteral(value, ref.field)
@@ -125,7 +162,12 @@ export function buildViewPipeline(
 
   // $match for view filter (query-operator semantics: `!=` also matches null / missing)
   if (plan.filter) {
-    pipeline.push({ $match: viewMatch(plan.filter, pathOf, literalOf, isTime) });
+    pipeline.push({
+      $match: viewMatch(plan.filter, pathOf, literalOf, {
+        isTime,
+        ignoresCase: (ref) => refIgnoresCase(view, ref),
+      }),
+    });
   }
 
   /** A column's source field as an aggregation operand. */
@@ -288,7 +330,7 @@ function buildLookup(
   view: AtscriptDbView,
   join: TViewJoin,
   outer: ReadonlyMap<string, string>,
-  literalOf: (ref: AtscriptQueryFieldRef, value: unknown) => unknown,
+  literalOf: (ref: AtscriptQueryFieldRef, value: unknown, op: string) => unknown,
   isTime: (ref: AtscriptQueryFieldRef) => boolean,
 ): Document {
   const scope = join.scope;
@@ -394,29 +436,35 @@ function simpleJoinFields(
  * = holds a value, `matches` takes `/re/flags`); a field-to-field comparison
  * becomes `$expr`. `literalOf` gives a literal compared with a `Decimal128` /
  * `Long` its `Decimal128` form; `isTime` tells the refs holding the time of a
- * time series, `collation` how the paths of a grouped view compare.
+ * time series, `ignoresCase` those that compare without letter case, except by
+ * a range.
  */
-// oxlint-disable-next-line max-params -- a predicate and what its refs mean
 function viewMatch(
   node: AtscriptQueryNode,
   pathOf: (ref: AtscriptQueryFieldRef) => string,
   literalOf: (ref: AtscriptQueryFieldRef, value: unknown) => unknown,
-  isTime: (ref: AtscriptQueryFieldRef) => boolean,
-  collation?: TMongoFieldCollation,
+  {
+    isTime,
+    ignoresCase,
+  }: Record<"isTime" | "ignoresCase", (ref: AtscriptQueryFieldRef) => boolean>,
 ) {
   const times = new Set<string>();
+  const caseless = new Set<string>();
   const filter = translateQueryTree(
     node,
     (ref) => {
       const path = pathOf(ref);
       if (isTime(ref)) times.add(path);
+      if (ignoresCase(ref)) caseless.add(path);
       return path;
     },
     literalOf,
   );
   return buildMongoFilter(filter, {
     fieldOperands: (path) => fieldOperand(`$${path}`, times.has(path)),
-    ...(collation && { collation }),
+    ...(caseless.size > 0 && {
+      collation: (path: string) => (caseless.has(path) ? "nocase" : undefined),
+    }),
   });
 }
 
@@ -425,8 +473,7 @@ function viewMatch(
  * aggregates are top-level, dimensions under `_id`. A literal compared with
  * a column over a decimal or long source (a `Decimal128` / `Long` there) is
  * a `Decimal128` (as a double, `high >= 19.99` would compare the double just
- * below 19.99). A dimension that ignores letter case is compared so too, except
- * by a range.
+ * below 19.99).
  */
 function havingMatch(
   node: AtscriptQueryNode,
@@ -446,7 +493,12 @@ function havingMatch(
       if (col?.timeSeriesTime) return seriesTimeLiteral(value, ref.field);
       return col?.exact ? exactLiteral(value, ref.field) : value;
     },
-    (ref) => colOf(ref)?.timeSeriesTime === true,
-    (path) => (path.startsWith(SPELLING_PREFIX) ? "nocase" : undefined),
+    {
+      isTime: (ref) => colOf(ref)?.timeSeriesTime === true,
+      ignoresCase: (ref) => {
+        const col = colOf(ref);
+        return col !== undefined && comparesIgnoringCase(col);
+      },
+    },
   );
 }

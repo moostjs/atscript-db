@@ -91,15 +91,16 @@ export function fieldCompareExpr(op: string, x: unknown, y: unknown): Document {
  *   `x` here while SQL yields UNKNOWN (documented divergence);
  * - `matches` is rejected.
  *
- * `literalOf` gives a literal compared with `ref` its
+ * `literalOf` gives a literal compared with `ref` by `op` its
  * storage form — a `Decimal128` against a decimal or long source, a date
- * against the time of a time series; `operandOf` renders a field compared with
+ * against the time of a time series — or, for an equality, a pattern that
+ * matches it; `operandOf` renders a field compared with
  * another field (default: its path).
  */
 export function queryNodeToExpr(
   node: AtscriptQueryNode,
   pathOf: TViewExprPathOf,
-  literalOf?: (ref: AtscriptQueryFieldRef, value: unknown) => unknown,
+  literalOf?: (ref: AtscriptQueryFieldRef, value: unknown, op: string) => unknown,
   operandOf: (ref: AtscriptQueryFieldRef) => unknown = pathOf,
 ): Document {
   if ("$and" in node) {
@@ -126,7 +127,19 @@ export function queryNodeToExpr(
 
   const comp = node as { left: AtscriptQueryFieldRef; op: string; right?: unknown };
   const x = pathOf(comp.left);
-  const stored = (value: unknown) => literal(literalOf ? literalOf(comp.left, value) : value);
+  const stored = (value: unknown) =>
+    literal(literalOf ? literalOf(comp.left, value, comp.op) : value);
+  /** `x = value`, or `x in values`. */
+  const equals = (values: unknown[]): Document => {
+    const items = values.map((v) => stored(v));
+    const plain = items.filter((v) => !(v instanceof BSONRegExp));
+    if (plain.length === items.length) return { $in: [x, items] };
+    const patterns = items.filter((v) => v instanceof BSONRegExp);
+    return anyOf([
+      ...patterns.map((pattern) => regexCond(x, pattern)),
+      ...(plain.length > 0 ? [{ $in: [x, plain] }] : []),
+    ]);
+  };
 
   switch (comp.op) {
     case "$exists": {
@@ -134,14 +147,14 @@ export function queryNodeToExpr(
     }
     case "$in": {
       const values = Array.isArray(comp.right) ? comp.right : [comp.right];
-      return { $in: [x, values.map((v) => stored(v))] };
+      return equals(values);
     }
     case "$nin": {
       const values = Array.isArray(comp.right) ? comp.right : [comp.right];
       if (values.length === 0) {
         return { $literal: true } as Document;
       }
-      return guarded([x], { $not: [{ $in: [x, values.map((v) => stored(v))] }] });
+      return guarded([x], { $not: [equals(values)] });
     }
     case "$regex": {
       throw new Error("matches is not supported in view predicates");
@@ -166,6 +179,10 @@ export function queryNodeToExpr(
   }
 
   const value = stored(comp.right);
+  if (value instanceof BSONRegExp) {
+    const matches = regexCond(x, value);
+    return op === "$eq" ? matches : guarded([x], not(matches));
+  }
   if (op === "$eq") {
     return { $eq: [x, value] };
   }

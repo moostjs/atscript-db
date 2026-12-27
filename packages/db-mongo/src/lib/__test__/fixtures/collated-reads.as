@@ -143,3 +143,47 @@ export interface CrToneSize {
     @db.agg.count
     n: number
 }
+
+// Conditions inside a view compare like a query of the table.
+@db.view 'cr_reds'
+@db.view.for CrItem
+@db.view.filter `color = 'rEd' and size != 's'`
+export interface CrRed {
+    id: CrItem.id
+}
+
+@db.view 'cr_core_items'
+@db.view.for CrItem
+@db.view.joins CrMaker, `CrMaker.id = CrItem.makerId and CrMaker.name = 'CORE'`, 'left'
+export interface CrCoreItem {
+    id: CrItem.id
+    makerName?: CrMaker.name
+}
+
+@db.view 'cr_size_counts'
+@db.view.for CrItem
+export interface CrSizeCount {
+    size: CrItem.size
+
+    @db.agg.count '*', `color = 'Red'`
+    reds: number
+
+    @db.agg.count '*', `color != 'RED'`
+    others: number
+
+    @db.agg.count '*', `color in ('red', 'BLUE')`
+    listed: number
+
+    @db.agg.countDistinct 'spec.code', `color = 'red'`
+    codes: number
+}
+
+@db.view 'cr_top_reds'
+@db.view.for CrItem
+@db.view.having `top = 'RED'`
+export interface CrTopRed {
+    size: CrItem.size
+
+    @db.agg.max 'color'
+    top?: string
+}

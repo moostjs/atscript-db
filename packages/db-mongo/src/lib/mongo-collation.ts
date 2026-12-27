@@ -132,8 +132,13 @@ function exactPatterns(values: readonly string[], ignoreCase: boolean): BSONRegE
   return patterns;
 }
 
+/** A pattern that matches `value` in any letter case, and nothing else. */
+export function anyCase(value: string): BSONRegExp {
+  return exactPatterns([value], true)[0]!;
+}
+
 /** Operators comparing for equality — the ones a pattern can stand for. */
-const EQUALITY_OPS = new Set(["$eq", "$ne", "$in", "$nin"]);
+export const EQUALITY_OPS: ReadonlySet<string> = new Set(["$eq", "$ne", "$in", "$nin"]);
 
 /** Operators ordering a string. */
 const RANGE_OPS = new Set(["$gt", "$gte", "$lt", "$lte"]);

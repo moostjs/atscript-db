@@ -38,7 +38,7 @@ import {
   viewSourceOf,
   type TViewPick,
   type TViewSource,
-  viewColumnSource,
+  collateOf,
 } from "./view-source";
 import type { AtscriptDbTable } from "./db-table";
 import {
@@ -106,8 +106,8 @@ export interface TViewColumnMapping {
    */
   timeSeriesTime?: true;
   /**
-   * Nested-object adapters: the `@db.column.collate` of the source field, for
-   * an engine whose groups do not follow it by themselves.
+   * The `@db.column.collate` of the source field, for an engine whose groups
+   * and conditions do not follow it by themselves.
    */
   collate?: TDbCollation;
   /**
@@ -173,14 +173,6 @@ const COMPARE_FIELD_KEYS = [
 ] as const;
 /** Table annotations that set its columns' default charset / collation. */
 const COMPARE_TABLE_KEYS = ["db.mysql.charset", "db.mysql.collate"] as const;
-
-/** The `@db.column.collate` of `path`; on a view its own, else that of the field whose values it holds. */
-function collateOf(type: TAtscriptAnnotatedType, path: string): TDbCollation | undefined {
-  const collate =
-    sourceFieldMetadata(type, path)?.get("db.column.collate") ??
-    viewColumnSource(type, path)?.node.metadata.get("db.column.collate");
-  return collate as TDbCollation | undefined;
-}
 
 /** View types whose fields already carry their inherited seals. */
 const sealedViews = new WeakSet<TAtscriptAnnotatedType>();
@@ -906,8 +898,6 @@ export class AtscriptDbView<
         const pick = viewFieldPick(this._type, fieldName, src.type, sourcePath);
         if (pick) mapping.pick = pick;
       }
-      const collate = nested ? collateOf(src.type, sourcePath) : undefined;
-      if (collate) mapping.collate = collate;
       mappings.push(agg ? { ...mapping, ...agg } : mapping);
     }
 
@@ -976,6 +966,7 @@ export class AtscriptDbView<
     const exact = source.inJsonValue ? undefined : exactKindOf(source.designType);
     if (exact) mapping.exact = exact;
     if (source.timeSeriesTime) mapping.timeSeriesTime = true;
+    if (source.collate) mapping.collate = source.collate;
     if (source.jsonPath) {
       if (!isJsonLeafType(source.designType)) {
         throw new Error(

@@ -39,6 +39,10 @@ beforeAll(async () => {
     fx.CrTone,
     fx.CrToneRange,
     fx.CrToneSize,
+    fx.CrRed,
+    fx.CrCoreItem,
+    fx.CrSizeCount,
+    fx.CrTopRed,
   ]);
   await (space.getTable(fx.CrMaker) as any).insertMany([
     { id: 1, name: "Core" },
@@ -180,6 +184,21 @@ describe("[mongo] a grouped query compares collated fields like a list", () => {
     ]);
   });
 
+  it("conditions inside a view: filter, join, aggregates, having", async () => {
+    expect(ids(await view("CrRed").findMany({}))).toEqual([1, 3]);
+    const joined = await view("CrCoreItem").findMany({ controls: { $sort: { id: 1 } } });
+    expect(joined.map((r: Row) => r.makerName)).toEqual(["Core", null, "Core", null, "Core"]);
+    // (as in SQL, a row without a color is not "other")
+    const counts = await view("CrSizeCount").findMany({ controls: { $sort: { size: 1 } } });
+    expect(counts).toEqual([
+      { size: "L", reds: 0, others: 1, listed: 1, codes: 0 },
+      { size: "S", reds: 2, others: 0, listed: 2, codes: 2 },
+      { size: "s", reds: 1, others: 0, listed: 1, codes: 1 },
+    ]);
+    const tops = await view("CrTopRed").findMany({ controls: { $sort: { size: 1 } } });
+    expect(tops.map((r: Row) => r.size)).toEqual(["S", "s"]);
+  });
+
   it("a view condition by a range compares the shown text, as before", async () => {
     const rows = await view("CrToneRange").findMany({ controls: { $sort: { tone: 1 } } });
     expect(rows).toEqual([{ size: "L", tone: "blue", n: 1 }]);
@@ -197,6 +216,10 @@ describe("[mongo] a grouped query compares collated fields like a list", () => {
     const revision = (name: string) => view(name).dbAdapter.viewRenderRevision();
     expect(revision("CrTone")).toBe("5:tone,codes");
     expect(revision("CrToneSize")).toBe("5:tone");
+    expect(revision("CrRed")).toBe("5:cr_items.color");
+    expect(revision("CrCoreItem")).toBe("5:cr_makers.name");
+    expect(revision("CrSizeCount")).toBe("5:codes,cr_items.color");
+    expect(revision("CrTopRed")).toBe("5:top");
     expect([revision("CrTotal"), revision("CrRef")]).toEqual(["4", "4"]);
   });
 

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from "vite-plus/test";
-import { AtscriptDbTable } from "@atscript/db";
+import { AtscriptDbTable, DbSpace } from "@atscript/db";
+import { SchemaSync } from "@atscript/db/sync";
 import { SqliteAdapter } from "../sqlite-adapter";
 import { BetterSqlite3Driver } from "../better-sqlite3-driver";
 import { prepareFixtures } from "./test-utils";
@@ -72,5 +73,37 @@ describe("@db.column.collate", () => {
 
     expect(nicknameField?.collate).toBe("nocase");
     expect(emailField?.collate).toBeUndefined();
+  });
+});
+
+describe("countDistinct of a 'nocase' field in a view", () => {
+  // Why: `COUNT(DISTINCT CASE WHEN … THEN col END)` compares by the CASE, which has no collation.
+  it("counts one text once, with a condition too; an earlier view is created again", async () => {
+    await prepareFixtures();
+    const { AccountTable: Account, AccountCount } = await import("./fixtures/collate.as");
+    const db = new BetterSqlite3Driver(":memory:");
+    const space = new DbSpace(() => new SqliteAdapter(db));
+    const types = [Account, AccountCount];
+    const sync = new SchemaSync(space);
+    await sync.run(types);
+    await space.getTable(Account).insertMany([
+      { nickname: "Ann", email: "a" },
+      { nickname: "ann", email: "A" },
+      { nickname: "Bob", email: "x" },
+    ] as never);
+    const counts = () => space.getView(AccountCount).findMany({} as never);
+    expect(await counts()).toEqual([{ names: 2, known: 1, emails: 2 }]);
+
+    // As an earlier version left it: the old text, a snapshot without the revision
+    const store = (sync as unknown as { store: any }).store;
+    const { renderRevision, ...earlier } = await store.readTableSnapshot("account_counts", true);
+    expect(renderRevision).toBe("1:known");
+    await store.writeTableSnapshot("account_counts", earlier);
+    await store.writeHash("earlier");
+    db.exec("DROP VIEW account_counts");
+    db.exec("CREATE VIEW account_counts AS SELECT 0 AS names, 0 AS known, 0 AS emails");
+    await new SchemaSync(space).run(types);
+    expect(await counts()).toEqual([{ names: 2, known: 1, emails: 2 }]);
+    db.close();
   });
 });

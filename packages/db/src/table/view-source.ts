@@ -16,6 +16,7 @@ import { inheritedFields, viewEntryType } from "../shared/view-entry";
 import { mapItems } from "../shared/object";
 import { timeSeriesOf } from "../shared/time-series";
 import { pathPresence } from "../shared/union-shape";
+import type { TDbCollation } from "../types";
 import { resolveDesignType } from "./db-readable";
 import {
   columnOverrideApplies,
@@ -71,6 +72,8 @@ export interface TViewSource {
    * MongoDB stores as a date (see `TDbFieldMeta.timeSeriesTime`).
    */
   timeSeriesTime?: true;
+  /** The `@db.column.collate` the path compares with ({@link collateOf}). */
+  collate?: TDbCollation;
 }
 
 /**
@@ -499,6 +502,14 @@ function readsSeriesTime(type: TAtscriptAnnotatedType, path: string): boolean {
   return source !== undefined && timeSeriesOf(source.table)?.time === source.path;
 }
 
+/** The `@db.column.collate` of `path`; on a view its own, else that of the field whose values it holds. */
+export function collateOf(type: TAtscriptAnnotatedType, path: string): TDbCollation | undefined {
+  const collate =
+    sourceFieldMetadata(type, path)?.get("db.column.collate") ??
+    viewColumnSource(type, path)?.node.metadata.get("db.column.collate");
+  return collate as TDbCollation | undefined;
+}
+
 /**
  * Resolves a LOGICAL path of a source table (a view field's chain ref, an
  * aggregate's field, a predicate operand) to where it is physically stored.
@@ -564,6 +575,8 @@ export function resolveViewSource(
   const seriesTime = readsSeriesTime(sourceType, logicalPath)
     ? { timeSeriesTime: true as const }
     : {};
+  const collate = collateOf(sourceType, logicalPath);
+  const collated = collate === undefined ? {} : { collate };
   if (nestedObjects) {
     return {
       column: documentPath(idx.documentColumnMap, logicalPath),
@@ -571,6 +584,7 @@ export function resolveViewSource(
       optional,
       ...inJsonValue,
       ...seriesTime,
+      ...collated,
     };
   }
 
@@ -608,5 +622,6 @@ export function resolveViewSource(
     designType,
     optional,
     ...seriesTime,
+    ...collated,
   };
 }

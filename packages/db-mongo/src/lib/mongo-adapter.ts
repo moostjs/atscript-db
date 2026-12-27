@@ -115,7 +115,7 @@ import {
   type TMongoSearchIndexDefinition,
   type TSearchFieldMapping,
 } from "./mongo-types";
-import { columnsIgnoringCase } from "./mongo-view-pipeline";
+import { ignoredCaseOf } from "./mongo-view-pipeline";
 import { mongoViewRead, stagesReadAny } from "./mongo-view-read";
 import type { TMongoRelationHost } from "./mongo-relations";
 import { loadRelationsImpl } from "./mongo-relations";
@@ -663,13 +663,13 @@ export class MongoAdapter extends BaseDbAdapter {
    * 3: decimal aggregate views only; 4, every view: decimals and longs stay
    * `Decimal128` / `Long` in the view, an unconditional `sum` over no value is null, a `number` column over
    * a decimal or long source is a double, predicate literals compared with one are `Decimal128`s;
-   * 5: only a view that groups by, or counts, a `'nocase'` field, without letter case. It names
-   * these columns: a field that gets or loses the annotation changes no other part of the snapshot.
+   * 5: only a view that groups by, counts or compares a `'nocase'` field, without letter case. It names
+   * these columns and fields: a field that gets or loses the annotation changes no other part of the snapshot.
    * BUMP whenever `buildViewPipeline` output changes for an unchanged view definition.
    */
   override viewRenderRevision(): string {
     const view = this._table.isView ? (this._table as unknown as AtscriptDbView) : undefined;
-    const loose = view ? columnsIgnoringCase(view) : [];
+    const loose = view ? ignoredCaseOf(view) : [];
     return loose.length > 0 ? "5:" + loose.join(",") : "4";
   }
 

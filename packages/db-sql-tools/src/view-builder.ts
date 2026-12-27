@@ -54,7 +54,8 @@ export function viewSourceExpr(dialect: SqlDialect, mapping: TViewColumnMapping)
  * resolver) aggregates `CASE WHEN <predicate> THEN <src> END` — NULL for the
  * rows the predicate rejects, which every aggregate skips:
  * - `COUNT(*)` → `COUNT(CASE WHEN p THEN 1 END)`;
- * - `countDistinct` → `COUNT(DISTINCT CASE WHEN p THEN src END)`;
+ * - `countDistinct` → `COUNT(DISTINCT CASE WHEN p THEN src END)`, or with `FILTER (WHERE p)`
+ *   where the dialect has it: SQLite's `CASE` loses the collation of the column;
  * - `sum` → `COALESCE(SUM(CASE WHEN p THEN src END), 0)` — a group with no
  *   matching row sums to 0, not NULL (MongoDB's `$sum` answer too);
  * - `avg` / `min` / `max` stay NULL when no row matches.
@@ -76,6 +77,9 @@ export function viewAggExpr(
     return renderAggCall(c.aggFn, src, c.viewColumn);
   }
   const predicate = predicateSql(dialect, c.aggFilter, resolveFieldRef);
+  if (c.aggFn === "countDistinct" && dialect.conditionalAggregate === "filter") {
+    return `${renderAggCall(c.aggFn, src, c.viewColumn)} FILTER (WHERE ${predicate})`;
+  }
   const call = renderAggCall(
     c.aggFn,
     `CASE WHEN ${predicate} THEN ${star ? "1" : src} END`,

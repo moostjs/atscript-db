@@ -53,7 +53,7 @@ const db2 = new DbSpace(() => new MongoAdapter(client.db("shop"), client), {
 | groups, `countDistinct` (totals, views)   | ignore case; a group shows one of its spellings             | **exact**    |
 | `updateMany`, `replaceMany`, `deleteMany` | **exact**                                                   | **exact**    |
 
-Conditions INSIDE a view (`@db.view.filter`, joins, the condition of an `@db.agg.*`) compare the exact text. `@db.view.having` ignores case only for `=`, `!=`, `in` on a `'nocase'` field that the view groups by; a range there compares the exact text.
+Conditions INSIDE a view (`@db.view.filter`, `@db.view.having`, joins, the condition of an `@db.agg.*`) ignore case for `=`, `!=`, `in` with a text; a range, and a join of two fields, compare the exact text there.
 
 **When a query compares such a field, RANGES on all other text fields ignore case too**: never limit access by a range of texts. Best way around: `@normalize.lowercase`. A unique index over several fields ignores case for all as soon as one has `'nocase'`.
 

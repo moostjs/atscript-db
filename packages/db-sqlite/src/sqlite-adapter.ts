@@ -438,6 +438,19 @@ export class SqliteAdapter extends BaseDbAdapter {
     return ALL_VIEW_CAPABILITIES;
   }
 
+  /**
+   * See BaseDbAdapter.viewRenderRevision. "1", and the columns: a view that counts the
+   * different texts of a `'nocase'` field with a condition. Any other view has none.
+   */
+  override viewRenderRevision(): string | undefined {
+    const view = this._table.isView ? (this._table as unknown as AtscriptDbView) : undefined;
+    if (!view || view.isExternal) return undefined;
+    const loose = view
+      .getViewColumnMappings()
+      .filter((c) => c.aggFn === "countDistinct" && c.aggFilter && c.collate === "nocase");
+    return loose.length > 0 ? "1:" + loose.map((c) => c.viewColumn).join(",") : undefined;
+  }
+
   /** INSERT text per column signature (rows of one table share a handful of shapes). */
   private readonly _insertSql = new InsertSqlCache(sqliteDialect);
   private _pkColumnsMemo?: { src: readonly string[]; cols: string[] };
