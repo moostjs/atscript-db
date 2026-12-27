@@ -188,6 +188,49 @@ export interface ClientOptions {
    * stay as they are: re-read them (in a UI, remount on a locale change).
    */
   locale?: string | (() => string | undefined);
+
+  /**
+   * The store that answers reads when no answer comes from the server:
+   * `createOfflineStore()` of `@atscript/db-client/offline`. The network always
+   * comes first. Without it, or with `false`, nothing is kept.
+   * {@link offlineInfo} tells an answer of the store from one of the server.
+   */
+  offline?: OfflineStoreLike | false;
+}
+
+// ── Offline ─────────────────────────────────────────────────────────────────
+
+/** An answer with what a store needs to know of it. */
+export interface OfflineAnswer {
+  value: unknown;
+  /** Its rows may be kept: what the user has `"seen"`, or `"all"` rows of the table. */
+  rows?: string;
+  /** A hash of the user that the server answered to, if it names one. */
+  owner?: string;
+  /** Only on an answer from the device: when the server gave it (epoch ms). */
+  fetchedAt?: number;
+}
+
+/** A read that a `Client` hands to its store. */
+export interface OfflineRead {
+  /** The client's `baseUrl` and path: the address of the table. */
+  baseUrl: string;
+  path: string;
+  /** What is read there: `meta`, or an endpoint with its query, `pages?status=new`. */
+  endpoint: string;
+  locale?: string;
+  /** Whether the caller takes an answer from the device. */
+  fallback: boolean;
+  /** Asks the server: for this read, or for another `endpoint` of the table served at `path`. */
+  ask(endpoint?: string, path?: string): Promise<OfflineAnswer>;
+}
+
+/**
+ * What a `Client` needs of a store: it runs the read, and may answer it when the
+ * server does not. Rejects with the error of the server or of the transport.
+ */
+export interface OfflineStoreLike {
+  read(read: OfflineRead): Promise<OfflineAnswer>;
 }
 
 // ── Meta Response Types ─────────────────────────────────────────────────────
@@ -228,6 +271,12 @@ export interface TClientCallOptions {
    * whose `aborted` is `true` (the `AbortError` is its `cause`).
    */
   signal?: AbortSignal;
+  /**
+   * `false`: this call is never answered from the device, also when the client
+   * has a store ({@link ClientOptions.offline}): without a network it fails. For
+   * a form that must save what it has read from the server.
+   */
+  offline?: false;
 }
 
 /** One entry of a server error's `errors` list. */

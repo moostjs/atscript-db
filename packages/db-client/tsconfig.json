@@ -1,4 +1,8 @@
 {
   "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // IndexedDB of the offline store
+    "lib": ["es2023", "dom"]
+  },
   "include": ["src"]
 }

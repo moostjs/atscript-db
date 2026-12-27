@@ -38,6 +38,7 @@ import {
   type VersionMismatchErrorBody,
 } from "./client-error";
 import { defaultMetaStore, type MetaStore } from "./meta-store";
+import { markFromDevice, offlineInfo } from "./offline-info";
 import type { ClientValidator, ValidatorMode } from "./validator";
 import type {
   AtscriptClientShape,
@@ -47,6 +48,8 @@ import type {
   InsertOf,
   MetaResponse,
   NavOf,
+  OfflineAnswer,
+  OfflineStoreLike,
   OwnOf,
   PageResult,
   PatchOf,
@@ -95,7 +98,10 @@ type TRequestOptions = {
   signal?: AbortSignal;
   /** Extra headers of this request only. */
   headers?: Record<string, string>;
+  /** Sees the response before its body is read. */
+  onResponse?: (res: TFetchResponse) => void;
 };
+type TFetchResponse = Awaited<ReturnType<typeof globalThis.fetch>>;
 /**
  * One insert row for `returning`: an untyped client's row is any `object`,
  * which an array would match too — there it is any non-array object.
@@ -167,6 +173,7 @@ export class Client<
   private readonly _metaStore: MetaStore | undefined;
   private readonly _metaKey?: string;
   private readonly _locale?: ClientOptions["locale"];
+  private readonly _offline?: OfflineStoreLike;
   /** The locale {@link _metaPromise} (and the validator, forms) were loaded in. */
   private _metaLocale?: string;
   private _metaPromise?: Promise<MetaResponse>;
@@ -186,6 +193,7 @@ export class Client<
     this._metaStore = opts?.metaStore === false ? undefined : (opts?.metaStore ?? defaultMetaStore);
     this._metaKey = opts?.metaKey;
     this._locale = opts?.locale;
+    this._offline = opts?.offline || undefined;
   }
 
   // ── GET /query ─────────────────────────────────────────────────────────────
@@ -201,7 +209,7 @@ export class Client<
     query?: ReadArg<T, Q>,
     opts?: O,
   ): Promise<ReadRow<T, Q>[]> {
-    return this._get("query", query as Uniquery, opts?.signal) as Promise<ReadRow<T, Q>[]>;
+    return this._get("query", query as Uniquery, opts) as Promise<ReadRow<T, Q>[]>;
   }
 
   // ── GET /query ($count) ────────────────────────────────────────────────────
@@ -213,7 +221,7 @@ export class Client<
     return this._get(
       "query",
       { ...query, controls: { $count: true } } as Uniquery,
-      opts?.signal,
+      opts,
     ) as Promise<number>;
   }
 
@@ -265,7 +273,7 @@ export class Client<
     },
     opts?: O,
   ): Promise<AggregateRows<Own<T>, { controls: C }>> {
-    return this._get("query", query as unknown as Uniquery, opts?.signal) as Promise<any>;
+    return this._get("query", query as unknown as Uniquery, opts) as Promise<any>;
   }
 
   // ── GET /pages ─────────────────────────────────────────────────────────────
@@ -285,7 +293,7 @@ export class Client<
     return this._get(
       "pages",
       { ...query, controls: { ...query?.controls, $page: page, $size: size } } as Uniquery,
-      opts?.signal,
+      opts,
     ) as Promise<PageResult<ReadRow<T, Q>>>;
   }
 
@@ -308,7 +316,7 @@ export class Client<
     return this._get(
       "geo",
       { ...query, controls: { ...query?.controls, $center: point.join(",") } } as Uniquery,
-      opts?.signal,
+      opts,
     ) as Promise<Array<Response<T, Q> & { $distance: number }>>;
   }
 
@@ -328,7 +336,7 @@ export class Client<
         ...query,
         controls: { ...query?.controls, $center: point.join(","), $page: page, $size: size },
       } as Uniquery,
-      opts?.signal,
+      opts,
     ) as Promise<PageResult<Response<T, Q> & { $distance: number }>>;
   }
 
@@ -349,7 +357,7 @@ export class Client<
     const controlStr = query?.controls
       ? buildUrl({ controls: query.controls as UniqueryControls })
       : "";
-    return this._getOrNull<Q>(this._idUrl("one", id, controlStr), opts?.signal);
+    return this._getOrNull<Q>(this._idUrl("one", id, controlStr), opts);
   }
 
   // ── POST / ─────────────────────────────────────────────────────────────────
@@ -464,9 +472,13 @@ export class Client<
   async meta(): Promise<MetaResponse> {
     const locale = this._syncLocale();
     if (!this._metaPromise) {
-      const p: Promise<MetaResponse> = this._loadMeta(locale).then(
+      const p: Promise<MetaResponse> = this._readMeta(locale).then(
         ({ body, etag }) => {
-          if (this._metaPromise === p) this._metaEtag = etag;
+          if (this._metaPromise === p) {
+            this._metaEtag = etag;
+            // From the device: the next call asks the server again
+            if (offlineInfo(body)) this._metaPromise = undefined;
+          }
           return body;
         },
         (err) => {
@@ -772,9 +784,10 @@ export class Client<
     this._syncLocale();
     if (!this._validatorPromise) {
       const p: Promise<ClientValidator> = Promise.all([this.meta(), import("./validator")])
-        .then(([m, { createClientValidator }]) =>
-          createClientValidator(m, { lenientWrites: this._lenientWrites }),
-        )
+        .then(([m, { createClientValidator }]) => {
+          if (offlineInfo(m) && this._validatorPromise === p) this._validatorPromise = undefined;
+          return createClientValidator(m, { lenientWrites: this._lenientWrites });
+        })
         .catch((err) => {
           if (this._validatorPromise === p) this._validatorPromise = undefined;
           throw err;
@@ -884,23 +897,88 @@ export class Client<
 
   private async _getOrNull<Q>(
     endpoint: string,
-    signal?: AbortSignal,
+    opts?: TClientCallOptions,
   ): Promise<Response<T, Q> | null> {
+    const send = (more?: TRequestOptions) =>
+      this._request("GET", endpoint, undefined, { signal: opts?.signal, ...more });
     try {
-      return (await this._request("GET", endpoint, undefined, { signal })) as Response<T, Q>;
+      return (await this._read(endpoint, send, opts)) as Response<T, Q>;
     } catch (e) {
       if (e instanceof ClientError && e.status === 404) return null;
       throw e;
     }
   }
 
-  private async _get(endpoint: string, query?: Uniquery, signal?: AbortSignal): Promise<unknown> {
+  private async _get(
+    endpoint: string,
+    query?: Uniquery,
+    opts?: TClientCallOptions,
+  ): Promise<unknown> {
+    const signal = opts?.signal;
     const qs = query ? buildUrl(query) : "";
     const target = `${endpoint}${qs ? `?${qs}` : ""}`;
-    if (isTooLong(this._endpointUrl(target)) && (await this._readsByPost(signal))) {
-      return this._request("POST", endpoint, { q: qs }, { signal });
-    }
-    return this._request("GET", target, undefined, { signal });
+    const send = async (more?: TRequestOptions) => {
+      if (isTooLong(this._endpointUrl(target)) && (await this._readsByPost(signal))) {
+        return this._request("POST", endpoint, { q: qs }, { signal, ...more });
+      }
+      return this._request("GET", target, undefined, { signal, ...more });
+    };
+    return this._read(target, send, opts);
+  }
+
+  /** Runs a read of rows, through the store for the time without a network if there is one. */
+  private async _read(
+    endpoint: string,
+    send: (more?: TRequestOptions) => Promise<unknown>,
+    opts?: TClientCallOptions,
+  ): Promise<unknown> {
+    if (!this._offline) return send();
+    const locale = this._currentLocale();
+    const fallback = opts?.offline !== false;
+    const { value } = await this._throughStore(endpoint, locale, fallback, send);
+    return value;
+  }
+
+  /** `/meta` as {@link _loadMeta} loads it, through the store for the time without a network. */
+  private async _readMeta(
+    locale: string | undefined,
+  ): Promise<{ body: MetaResponse; etag?: string }> {
+    if (!this._offline) return this._loadMeta(locale);
+    let etag: string | undefined;
+    const { value } = await this._throughStore("meta", locale, true, async ({ onResponse }) => {
+      const loaded = await this._loadMeta(locale, onResponse);
+      etag = loaded.etag;
+      return loaded.body;
+    });
+    return { body: value as MetaResponse, etag };
+  }
+
+  private async _throughStore(
+    endpoint: string,
+    locale: string | undefined,
+    fallback: boolean,
+    send: (more: TRequestOptions) => Promise<unknown>,
+  ): Promise<OfflineAnswer> {
+    const answer = await this._offline!.read({
+      baseUrl: this._baseUrl,
+      path: this._path,
+      endpoint,
+      locale,
+      fallback,
+      ask: async (other, path = this._path) => {
+        const answered: OfflineAnswer = { value: undefined };
+        const onResponse = (res: TFetchResponse) => {
+          answered.rows = readHeader(res, "atscript-offline");
+          answered.owner = readHeader(res, "atscript-offline-owner");
+        };
+        answered.value = await (other === undefined
+          ? send({ onResponse })
+          : this._requestUrl("GET", `${this._baseUrl}${path}/${other}`, undefined, { onResponse }));
+        return answered;
+      },
+    });
+    if (answer.fetchedAt !== undefined) markFromDevice(answer.value, answer.fetchedAt);
+    return answer;
   }
 
   /** Whether the server also takes a query in the body of a `POST`; an older one does not say so. */
@@ -956,14 +1034,13 @@ export class Client<
    */
   private async _loadMeta(
     locale: string | undefined,
+    onResponse?: TRequestOptions["onResponse"],
   ): Promise<{ body: MetaResponse; etag?: string }> {
     const url = this._endpointUrl("meta");
     const store = this._metaStore;
     if (!store) {
-      const res = await this._fetchUrl(url, {
-        method: "GET",
-        headers: await this._resolveHeaders(locale),
-      });
+      const init = { method: "GET", headers: await this._resolveHeaders(locale) };
+      const res = await this._fetchUrl(url, init, onResponse);
       const body = (await this._readResponse(res, url, "GET", false)) as MetaResponse;
       return { body, etag: res.ok ? readEtag(res) : undefined };
     }
@@ -979,7 +1056,7 @@ export class Client<
       };
       let res: Awaited<ReturnType<typeof globalThis.fetch>> | undefined;
       try {
-        res = await this._fetchUrl(url, init);
+        res = await this._fetchUrl(url, init, onResponse);
       } catch {
         // Retried below without the header. If that one succeeds, the
         // conditional request itself is what fails (typically a cross-origin
@@ -993,12 +1070,17 @@ export class Client<
       } else if (res) {
         return this._storeMeta(store, key, url, res);
       } else {
-        const fallback = await this._fetchUrl(url, { method: "GET", headers: { ...headers } });
+        const fallback = await this._fetchUrl(
+          url,
+          { method: "GET", headers: { ...headers } },
+          onResponse,
+        );
         store._markUnconditional(key);
         return this._storeMeta(store, key, url, fallback);
       }
     }
-    const res = await this._fetchUrl(url, { method: "GET", headers: { ...headers } });
+    const init = { method: "GET", headers: { ...headers } };
+    const res = await this._fetchUrl(url, init, onResponse);
     return this._storeMeta(store, key, url, res);
   }
 
@@ -1063,25 +1145,25 @@ export class Client<
       headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
     }
-    return this._send(url, init, opts?.allowEmpty === true);
-  }
-
-  private async _send(url: string, init: RequestInit, allowEmpty: boolean): Promise<unknown> {
-    const res = await this._fetchUrl(url, init);
-    return this._readResponse(res, url, init.method ?? "GET", allowEmpty);
+    const res = await this._fetchUrl(url, init, opts?.onResponse);
+    return this._readResponse(res, url, method, opts?.allowEmpty === true);
   }
 
   /** `fetch` with a network failure surfaced as {@link TransportError}. */
   private async _fetchUrl(
     url: string,
     init: RequestInit,
-  ): Promise<Awaited<ReturnType<typeof globalThis.fetch>>> {
+    onResponse?: TRequestOptions["onResponse"],
+  ): Promise<TFetchResponse> {
+    let res: TFetchResponse;
     try {
-      return await this._fetch(url, init);
+      res = await this._fetch(url, init);
     } catch (cause) {
       // No verdict: the request may or may not have reached the server.
       throw new TransportError(init.method ?? "GET", url, describeCause(cause), cause);
     }
+    onResponse?.(res);
+    return res;
   }
 
   /** A response's JSON body, or the matching error for a non-2xx status. */
@@ -1151,12 +1233,19 @@ function hasHeader(headers: Record<string, string>, name: string): boolean {
   return false;
 }
 
+type TWithHeaders = { headers?: { get?(name: string): string | null } };
+
 /**
- * The response's `ETag`, when readable — a cross-origin response hides it
- * unless the server sends `Access-Control-Expose-Headers: ETag`.
+ * A header of the response, when readable — a cross-origin response hides it
+ * unless the server names it in `Access-Control-Expose-Headers`.
  */
-function readEtag(res: { headers?: { get?(name: string): string | null } }): string | undefined {
-  return res.headers?.get?.("etag") || undefined;
+function readHeader(res: TWithHeaders, name: string): string | undefined {
+  return res.headers?.get?.(name) || undefined;
+}
+
+/** The response's `ETag`, when readable ({@link readHeader}). */
+function readEtag(res: TWithHeaders): string | undefined {
+  return readHeader(res, "etag");
 }
 
 /** One-line rendering of a thrown value for a `TransportError` message. */

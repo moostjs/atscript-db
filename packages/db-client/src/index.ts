@@ -14,6 +14,8 @@ export type {
   AggregateRows,
   DbAggregateControls,
 } from "@atscript/db";
+export { offlineInfo } from "./offline-info";
+export type { OfflineInfo } from "./offline-info";
 export { MetaStore, clearMetaStore, defaultMetaStore } from "./meta-store";
 export type { MetaStoreOptions } from "./meta-store";
 export {
@@ -50,6 +52,9 @@ export type {
 export type {
   ClientLike,
   ClientOptions,
+  OfflineAnswer,
+  OfflineRead,
+  OfflineStoreLike,
   MetaResponse,
   PageResult,
   SearchIndexInfo,

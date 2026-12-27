@@ -47,6 +47,16 @@
         "default": "./dist/validator.cjs"
       }
     },
+    "./offline": {
+      "import": {
+        "types": "./dist/offline.d.mts",
+        "default": "./dist/offline.mjs"
+      },
+      "require": {
+        "types": "./dist/offline.d.cts",
+        "default": "./dist/offline.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -67,6 +77,7 @@
     "@atscript/core": "catalog:",
     "@atscript/db": "workspace:*",
     "@atscript/typescript": "catalog:",
+    "fake-indexeddb": "^6.2.9",
     "unplugin-atscript": "catalog:"
   },
   "peerDependencies": {

@@ -6,7 +6,7 @@ export default defineConfig({
   // (specs compile their fixtures: the 5 s default fails on a busy machine)
   test: { testTimeout: 30_000, hookTimeout: 60_000 },
   pack: {
-    entry: ["src/index.ts", "src/validator.ts"],
+    entry: ["src/index.ts", "src/validator.ts", "src/offline.ts"],
     dts: true,
     format: ["esm", "cjs"],
     deps: {

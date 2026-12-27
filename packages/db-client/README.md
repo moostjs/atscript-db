@@ -67,6 +67,7 @@ const meta = await users.meta();
 - **Search** — full-text and vector search via query controls
 - **Client-side validation** — validates writes against the Atscript schema before sending
 - **Error handling** — `ClientError` with structured validation errors
+- **Offline reads** — rows of the tables that the model allows, answered from the device without a network
 - **Configurable** — custom `fetch`, static or async headers, base URL
 
 ## Documentation
