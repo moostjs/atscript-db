@@ -763,7 +763,7 @@ export function buildAggregateCount(
     // Ungrouped aggregates are ONE result row whatever the input (even none): that is
     // what the row query returns, so that is what is counted.
     return finalizeParams(dialect, {
-      sql: `SELECT 1 AS ${dialect.quoteIdentifier("count")}`,
+      sql: `SELECT 1 AS ${dialect.quoteIdentifier("count")}${dialect.dummyFrom ?? ""}`,
       params: [],
     });
   }

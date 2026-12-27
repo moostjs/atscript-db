@@ -136,6 +136,24 @@ describe("buildSelect", () => {
     );
   });
 
+  it("renders a dialect's own words for SKIP LOCKED (SqlDialect.skipLocked)", () => {
+    const skip = { mode: "update", wait: "skipLocked" } as const;
+    expect(readLockSql(skip, undefined, "IGNORE LOCKED")).toBe(" FOR UPDATE IGNORE LOCKED");
+    const hanaLike = { ...mockDialect, skipLocked: "IGNORE LOCKED" };
+    expect(buildSelect(hanaLike, "users", emptyWhere, { $limit: 1 }, skip).sql).toBe(
+      "SELECT * FROM [users] WHERE 1=1 LIMIT ? FOR UPDATE IGNORE LOCKED",
+    );
+    // only the skip-locked wait changes
+    const nowait = { mode: "update", wait: "nowait" } as const;
+    expect(buildSelect(hanaLike, "users", emptyWhere, undefined, nowait).sql).toBe(
+      "SELECT * FROM [users] WHERE 1=1 FOR UPDATE NOWAIT",
+    );
+    // the default keeps SKIP LOCKED
+    expect(buildSelect(mockDialect, "users", emptyWhere, { $limit: 1 }, skip).sql).toBe(
+      "SELECT * FROM [users] WHERE 1=1 LIMIT ? FOR UPDATE SKIP LOCKED",
+    );
+  });
+
   it("includes limit", () => {
     const result = buildSelect(mockDialect, "users", emptyWhere, { $limit: 10 });
     expect(result.sql).toBe("SELECT * FROM [users] WHERE 1=1 LIMIT ?");

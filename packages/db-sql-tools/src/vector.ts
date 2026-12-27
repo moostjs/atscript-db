@@ -177,7 +177,7 @@ export function buildVectorSearchCount(
 ): TSqlFragment {
   const where = outerWhere(dialect, opts.maxDistance, opts.residual);
   return finalizeParams(dialect, {
-    sql: `SELECT COUNT(*) AS cnt FROM (${source.sql}) AS ${dialect.quoteTable(SOURCE_ALIAS)}${where.sql}`,
+    sql: `SELECT COUNT(*) AS ${dialect.quoteIdentifier("cnt")} FROM (${source.sql}) AS ${dialect.quoteTable(SOURCE_ALIAS)}${where.sql}`,
     params: [...source.params, ...where.params],
   });
 }

@@ -37,11 +37,12 @@ Seven members are required. If you leave out another one, you get the SQL in the
 
 ### Pages {#paging}
 
-| Member                         | Purpose                                                                                                             | Default            | Example                                   |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------- | ------------------ | ----------------------------------------- |
-| `paging(limit, skip, ordered)` | the text after `ORDER BY` with its parameters, as `{ sql, params }`. `ordered` tells whether there is an `ORDER BY` | `LIMIT ? OFFSET ?` | `OFFSET ? ROWS FETCH NEXT ? ROWS ONLY`    |
-| `limitOne`                     | keeps the first row of a subquery in a view                                                                         | `" LIMIT 1"`       | `" OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"` |
-| `emptyOrderBy`                 | the order in `ROW_NUMBER() OVER (…)` when the query has none                                                        | nothing            | `" ORDER BY (SELECT NULL)"`               |
+| Member                                         | Purpose                                                                                                                          | Default                                                           | Example                                                                |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `paging(limit, skip, ordered)`                 | the text after `ORDER BY` with its parameters, as `{ sql, params }`. `ordered` tells whether there is an `ORDER BY`              | `LIMIT ? OFFSET ?`                                                | `OFFSET ? ROWS FETCH NEXT ? ROWS ONLY`                                 |
+| `limitOne`                                     | keeps the first row of a subquery in a view                                                                                      | `" LIMIT 1"`                                                      | `" OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"`                              |
+| `firstRowKey(key, target, condition, orderBy)` | the `SELECT` of the key of the first row in a view, if your database refuses `ORDER BY` in a subquery that reads the outer query | `SELECT key FROM target WHERE condition ORDER BY orderBy LIMIT 1` | `SELECT FIRST_VALUE(key ORDER BY orderBy) FROM target WHERE condition` |
+| `emptyOrderBy`                                 | the order in `ROW_NUMBER() OVER (…)` when the query has none                                                                     | nothing                                                           | `" ORDER BY (SELECT NULL)"`                                            |
 
 `paging` is called only if there is a limit or a skip. `$limit: 0` reaches it: if your database refuses this, answer such a query [without SQL](./sql-engines#what-goes-wrong). Geo and vector searches and grouped queries use `paging` as well.
 
@@ -52,6 +53,8 @@ Seven members are required. If you leave out another one, you get the SQL in the
 | `nullsSortLargest`                      | `true` if your database sorts `NULL` as the largest value, as PostgreSQL does                                  | `false`                                     |
 | `nullsPlacementSyntax`                  | `true` if it knows `NULLS FIRST` and `NULLS LAST`                                                              | `false`: `("note" IS NULL) ASC, "note" ASC` |
 | `readLockHint(lock)`                    | the text after the table name for a [locking read](./transactions#locking-reads), with a space in front        | `FOR UPDATE` or `FOR SHARE` at the end      |
+| `skipLocked`                            | the words after `FOR UPDATE` for a locking read that skips locked rows                                         | `SKIP LOCKED`                               |
+| `dummyFrom`                             | the end of a `SELECT` that reads no table, if your database needs a `FROM`, such as `" FROM DUMMY"`            | nothing: `SELECT 1 AS "count"`              |
 | `integerText(column)`                   | an integer as text, for `$regex` on a number                                                                   | `CAST("no" AS TEXT)`                        |
 | `geoWithin(column, { center, radius })` | the condition for [`$geoWithin`](/search/geo-search#geo-within), as `{ sql, params }`. The radius is in metres | an error, `GEO_NOT_SUPPORTED`               |
 | `predicateValue(sql)`                   | a condition as a value, if your database has no booleans. `sql` can contain `?`: keep them in their order      | `("status" = ?)`                            |

@@ -127,10 +127,18 @@ describe("geo SQL builders", () => {
       { maxDistance: 500 },
     );
     expect(sql).toBe(
-      `SELECT COUNT(*) AS cnt FROM (SELECT dist("geo", ?, ?) AS "__atscript_distance" FROM "places" AS "t" WHERE 1=1) AS "_g" ` +
+      `SELECT COUNT(*) AS "cnt" FROM (SELECT dist("geo", ?, ?) AS "__atscript_distance" FROM "places" AS "t" WHERE 1=1) AS "_g" ` +
         `WHERE "__atscript_distance" IS NOT NULL AND "__atscript_distance" <= ?`,
     );
     expect(params).toEqual([1, 2, 500]);
+  });
+
+  // The adapters read the count back as `cnt`: quoted, an engine that
+  // upper-cases unquoted names (SAP HANA) keeps it.
+  it("quotes the count alias with the dialect", () => {
+    const bracketed: SqlDialect = { ...dialect, quoteIdentifier: (n) => `[${n}]` };
+    const { sql } = buildGeoSearchCount(bracketed, "places", { sql: "1=1", params: [] }, DIST, {});
+    expect(sql).toMatch(/^SELECT COUNT\(\*\) AS \[cnt\] FROM \(/);
   });
 
   it("extracts the distance window from query controls", () => {

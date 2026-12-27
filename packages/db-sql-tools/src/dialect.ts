@@ -73,6 +73,25 @@ export interface SqlDialect {
    */
   limitOne?: string;
   /**
+   * The SELECT of a view's first-row join that reads the key of the first
+   * matching target row — inside the parentheses of `<key> = (…)` in the
+   * join's `ON` — for an engine that refuses `ORDER BY` / `LIMIT` in a
+   * correlated subquery (`SELECT FIRST_VALUE(<key> ORDER BY <orderBy>) FROM
+   * <target> WHERE <condition>`). `key` is the target's quoted key column,
+   * `target` the join's own `FROM` text (`"issues" AS "Oldest"`), `condition`
+   * the join condition and `orderBy` the rendered ORDER BY list (ending with
+   * the key); all parameter-free. Omitted: `SELECT <key> FROM <target> WHERE
+   * <condition> ORDER BY <orderBy>` + {@link limitOne}.
+   */
+  firstRowKey?(key: string, target: string, condition: string, orderBy: string): string;
+  /**
+   * What a SELECT that reads no table ends with, for an engine whose SELECT
+   * needs a FROM (`" FROM DUMMY"`): the count of an ungrouped aggregate
+   * ({@link buildAggregateCount}) and {@link buildKeyViolationCount}.
+   * Omitted: none.
+   */
+  dummyFrom?: string;
+  /**
    * The ORDER BY of a window whose rows nothing orders, for an engine that
    * requires one (T-SQL `ROW_NUMBER()`: `" ORDER BY (SELECT NULL)"`).
    * Omitted: none.
@@ -95,6 +114,11 @@ export interface SqlDialect {
   readLockHint?(lock: TDbReadLock): string;
   /** The words of a shared row lock in {@link readLockSql}. Omitted: `FOR SHARE`. */
   shareLock?: string;
+  /**
+   * The words after the row lock of a read that skips locked rows, in
+   * {@link readLockSql} (`IGNORE LOCKED`). Omitted: `SKIP LOCKED`.
+   */
+  skipLocked?: string;
   /**
    * Renders a string as an SQL string literal inlined into SQL text (view
    * predicates, JSON paths, defaults): `sqlStringLiteral` (quotes doubled),

@@ -114,7 +114,7 @@ export function buildGeoSearchCount(
 ): TSqlFragment {
   const alias = dialect.quoteIdentifier(GEO_DISTANCE_ALIAS);
   const inner = `SELECT ${distExpr.sql} AS ${alias} FROM ${dialect.quoteTable(table)} AS ${dialect.quoteTable(SEARCH_SOURCE_ALIAS)} WHERE ${where.sql}`;
-  let sql = `SELECT COUNT(*) AS cnt FROM (${inner}) AS ${dialect.quoteTable("_g")} WHERE ${alias} IS NOT NULL`;
+  let sql = `SELECT COUNT(*) AS ${dialect.quoteIdentifier("cnt")} FROM (${inner}) AS ${dialect.quoteTable("_g")} WHERE ${alias} IS NOT NULL`;
   const params: unknown[] = [...distExpr.params, ...where.params];
 
   if (window.maxDistance !== undefined) {

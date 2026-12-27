@@ -15,4 +15,11 @@ describe("buildKeyViolationCount", () => {
         'WHERE "id" IS NOT NULL AND "code" IS NOT NULL GROUP BY "id", "code" HAVING COUNT(*) > 1) "d") AS "violations"',
     );
   });
+
+  it("ends the outer SELECT, which reads no table, with SqlDialect.dummyFrom", () => {
+    const hanaLike = { ...plain, dummyFrom: " FROM DUMMY" } as SqlDialect;
+    const sql = buildKeyViolationCount(hanaLike, '"orders"', ["id"]);
+    expect(sql).toBe(`${buildKeyViolationCount(plain, '"orders"', ["id"])} FROM DUMMY`);
+    expect(sql).toMatch(/\) AS "violations" FROM DUMMY$/);
+  });
 });
