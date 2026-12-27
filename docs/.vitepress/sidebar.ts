@@ -197,6 +197,7 @@ const http: Item[] = [
     page("Types of the Client", "/http/client-types"),
     page("Check Before Sending", "/http/client-validation"),
     page("Cache /meta in the Client", "/http/client-meta"),
+    page("Work Offline", "/http/offline"),
     page("Run Actions from the Client", "/http/client-actions"),
     page("Write Your Own Client", "/http/client-like"),
   ]),

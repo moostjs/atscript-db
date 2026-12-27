@@ -25,6 +25,8 @@ clearMetaStore(); // the store that all clients share
 orders.invalidateMeta(); // each client that you keep using
 ```
 
+With a [store for the time without a network](./offline#user), tell it too: `offline.setUser(null)`.
+
 `invalidateMeta()` drops the `/meta` of this client, its rules for checking rows, and the forms of its actions. The next call loads them again. If you show columns or buttons built from the old `/meta`, build them again too.
 
 ## Ask instead of download {#meta-store}

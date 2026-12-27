@@ -81,6 +81,7 @@ To give users a button like "Ship" or "Cancel", write an [action](./actions) ins
 | <a id="authorizeform"></a>`authorizeForm(name, actions)`                                                                            | both | refuse the [form of an action](./meta-hooks#authorizeform)                                                                                      |
 | <a id="meta"></a><a id="getserializeoptions"></a><a id="metahttpcaching"></a>`meta()`, `getSerializeOptions()`, `metaHttpCaching()` | both | [add to `/meta`](./meta-hooks#meta), change its [annotations](./meta-hooks#getserializeoptions) and its [caching](./meta-hooks#metahttpcaching) |
 | `metaTranslation()`                                                                                                                 | both | switch off the [translation of `/meta`](./i18n#meta-translation)                                                                                |
+| `offlineOwner()`                                                                                                                    | both | name the user of an answer, as a second lock for [rows on the device](./offline#owner)                                                          |
 
 ## Add your own routes
 

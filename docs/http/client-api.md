@@ -25,12 +25,13 @@ new Client<T, W, O>(path: string, options?: ClientOptions)
 | `lenientWrites` | `boolean`                                                                  | `false`                                                |
 | `metaStore`     | `MetaStore \| false`                                                       | the shared store                                       |
 | `metaKey`       | `string`                                                                   | the address of `/meta`                                 |
+| `offline`       | `OfflineStoreLike \| false`                                                | none                                                   |
 
 What they do is listed on [HTTP Client](./client#options).
 
 ## Methods {#methods}
 
-Every method returns a promise, except the last three. `options` is `{ signal?: AbortSignal }`.
+Every method returns a promise, except the last three. `options` is `{ signal?: AbortSignal }`, for a read also with [`offline: false`](./offline#per-call).
 
 | Method                                                        | Request                                     | Result                                                                                                 |
 | ------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -95,13 +96,14 @@ const action = (await orders.meta()).actions[0];
 actionIdentifier(action, { id: 1, product: "Cup" }, ["id"]); // { id: 1 }
 ```
 
-| Function                                                | Gives                                                                                            |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `formatIdentifier(row, preferredId)`                    | the key as text, in the order of `preferredId`                                                   |
-| `encodeNavigateId(row, preferredId)`                    | the same for a URL                                                                               |
-| `formatIdentifierField(value)`                          | one value as text; `""` for `null` and `undefined`                                               |
-| `actionIdentifier(action, row, preferredId)`            | the key that an action takes, also for an [action of a view](./client-actions#delegated-actions) |
-| `bucketSeries`, `nextBucketLabel`, `bucketStartInstant` | labels of [calendar periods](/api/calendar-buckets#filling-gaps)                                 |
+| Function                                                | Gives                                                                                                         |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `formatIdentifier(row, preferredId)`                    | the key as text, in the order of `preferredId`                                                                |
+| `encodeNavigateId(row, preferredId)`                    | the same for a URL                                                                                            |
+| `formatIdentifierField(value)`                          | one value as text; `""` for `null` and `undefined`                                                            |
+| `actionIdentifier(action, row, preferredId)`            | the key that an action takes, also for an [action of a view](./client-actions#delegated-actions)              |
+| `offlineInfo(result)`                                   | `{ fetchedAt }` for a result [from the device](./offline), in milliseconds; `undefined` for one of the server |
+| `bucketSeries`, `nextBucketLabel`, `bucketStartInstant` | labels of [calendar periods](/api/calendar-buckets#filling-gaps)                                              |
 
 ## Store for `/meta` {#meta-store}
 
@@ -124,12 +126,17 @@ actionIdentifier(action, { id: 1, product: "Cup" }, ["id"]); // { id: 1 }
 
 Options: `lenientWrites`, `versionColumn`, `metaFields` (the `fields` of `/meta`) and `messages` (texts for errors). `createClientValidator()` takes the last three from `/meta`.
 
+## `@atscript/db-client/offline` {#offline}
+
+`createOfflineStore(options?)` makes the store for `ClientOptions.offline`, with one method of its own: `setUser(id | null)`. See [Work Offline](./offline). `OfflineStoreLike` is what a client needs of a store, if you write your own: `read(read)` runs the request with `read.ask()`, and may give an answer when the server gives none.
+
 ## Types {#types}
 
 | Type                                                                                                                                 | What it is                                                                          |
 | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
 | `ClientLike<T, W, O>`                                                                                                                | the methods without the class, see [Write Your Own Client](./client-like)           |
 | `ClientOptions`, `TClientCallOptions`                                                                                                | options of the client and of a call                                                 |
+| `OfflineStoreLike`, `OfflineRead`, `OfflineAnswer`, `OfflineInfo`                                                                    | a [store for the time without a network](#offline)                                  |
 | `ReadQuery<T>`, `ReadControls<T>`, `ReadRow<T, Q>`                                                                                   | the query of a read, its controls, and a row of its result                          |
 | `InsertOf<T>`, `PatchOf<T>`, `RowOf<T>`, `InsertedRow<T>`, `SingleInsertOf<T>`                                                       | what the [writes take](./client-types#rows-to-write), and the `row` of `returning`  |
 | `WriteOf<T>`, `IdOf<T>`, `OwnOf<T>`, `NavOf<T>`, `DataOf<T>`                                                                         | the model for writes, the type of the key, the fields by path, the relations, a row |

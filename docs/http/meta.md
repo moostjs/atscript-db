@@ -72,6 +72,7 @@ A field of a nested object is named with a dot in `fields`, such as `address.cit
 | `aggregateFns`, `bucketUnits`, `aggregateExpressions`, `conditionalAggregates`, `distinctFieldLists`, `nestedAggregates` | know which [totals](./aggregates) the database can compute                                                                            |
 | `aggregateSearch: false`                                                                                                 | hide totals and charts while a text is searched: this source cannot do both in one request                                            |
 | `readsByPost`                                                                                                            | send a long query [in the body of a `POST`](./query-syntax#long)                                                                      |
+| `offline`                                                                                                                | know whether rows may lie on the device, [to work offline](./offline): `"seen"` or `"all"`                                            |
 
 A key that is missing means "not supported", except `aggregateSearch`: it is there only when the two do not work together.
 
@@ -86,6 +87,7 @@ A key that is missing means "not supported", except `aggregateSearch`: it is the
 | `readOnly`                           | cannot be written, see [below](#read-only-fields)                                      |
 | `writeOnly`                          | can be written, never read: show an empty input, see [Write-Only Fields](./write-only) |
 | `encrypted`                          | is stored encrypted: no filter and no sort                                             |
+| `searchable`                         | is read by `$search`. Only on a table with [`@db.http.offline 'all'`](./offline#all)   |
 
 A name that is not in `fields`, such as the parent of a nested object, cannot be used in a filter or a sort.
 

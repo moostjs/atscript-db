@@ -39,6 +39,7 @@ The examples use the tables of the [Quick Start](/guide/quick-start).
 | `navigate`             | `window.location.assign()` | open the page of an [action](./client-actions#navigate)                                                  |
 | `metaStore`, `metaKey` | one store for all clients  | how [`/meta` is kept](./client-meta)                                                                     |
 | `lenientWrites`        | `false`                    | accept fields that `/meta` does not know, see [Check Before Sending](./client-validation#lenient-writes) |
+| `offline`              | none                       | a store that answers reads [without a network](./offline)                                                |
 
 ::: warning In Node.js, set `baseUrl`
 Write `new Client("/orders", { baseUrl: "http://localhost:3000" })`, not the whole address as the path. The addresses of [actions](./client-actions) come from the server and begin with `/`, so without `baseUrl` they fail with `Failed to parse URL`.
@@ -217,6 +218,7 @@ All error classes are in the [Client Reference](./client-api#errors).
 | <a id="write-model"></a>[Types of the Client](./client-types)                                                                           | rows, views that are written as a table, own functions |
 | <a id="validation"></a><a id="preflight"></a>[Check Before Sending](./client-validation)                                                | what is checked, `preflight()`, forms                  |
 | <a id="meta"></a>[Keep `/meta` in the Client](./client-meta)                                                                            | when it is loaded, and what to do at sign-out          |
+| [Work Offline](./offline)                                                                                                               | rows on the device for the time without a network      |
 | <a id="actions"></a><a id="get-action-form"></a><a id="available-actions"></a><a id="query-targets"></a>[Run Actions](./client-actions) | buttons, forms, all matching rows                      |
 | <a id="client-like"></a>[Write Your Own Client](./client-like)                                                                          | another server behind the same methods                 |
 | [Client Reference](./client-api)                                                                                                        | all methods, errors, helpers and types                 |

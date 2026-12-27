@@ -144,9 +144,10 @@ Each `@db.agg.*` takes a condition as its second value, for [only some rows](/vi
 
 ## HTTP {#http}
 
-| Annotation                | At        | Meaning                                                                     |
-| ------------------------- | --------- | --------------------------------------------------------------------------- |
-| `@db.http.path '/orders'` | interface | The [path of the controller](/http/routes), if you give it none in the code |
+| Annotation                | At        | Meaning                                                                                                                                                         |
+| ------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@db.http.path '/orders'` | interface | The [path of the controller](/http/routes), if you give it none in the code                                                                                     |
+| `@db.http.offline 'all'?` | interface | Rows that a user has seen may [lie on the device](/http/offline) for the time without a network. With `'all'`: the whole table, for one with at most 5,000 rows |
 
 <a id="normalization-contract"></a>A client reads the path in [`/meta`](/http/routes#value-help). There it is always complete, `/api/orders` for example: with all prefixes, a `/` at the start and none at the end, whatever you write in the model.
 
