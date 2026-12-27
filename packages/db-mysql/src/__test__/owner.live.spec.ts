@@ -3,6 +3,7 @@ import { SchemaSync } from "@atscript/db/sync";
 import { afterAll, beforeAll, describe, expect, vi } from "vite-plus/test";
 
 import { ownerSuite, ownerTables, ownerViews } from "../../../db/test-kit/owner-cases";
+import { ownerWaitCases } from "../../../db/test-kit/owner-wait-cases";
 import { MysqlAdapter } from "../mysql-adapter";
 import { Mysql2Driver } from "../mysql2-driver";
 import { dropMysqlDatabase, mysqlReachable, recreateMysqlDatabase } from "./live-server";
@@ -40,4 +41,6 @@ describe.skipIf(!reachable)("[mysql live] the owner of a row", () => {
     rounds: 6,
     reopen: () => reopen(),
   });
+
+  ownerWaitCases(() => ({ space, fx, other: reopen() }));
 });

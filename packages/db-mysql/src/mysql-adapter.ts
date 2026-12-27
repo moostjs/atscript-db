@@ -563,6 +563,13 @@ interface TIdGroup {
   generated: boolean;
 }
 
+/** The conditions of `filter` that all have to hold, one by one. */
+function conjuncts(filter: FilterExpr): FilterExpr[] {
+  return Object.entries(filter).flatMap(([key, value]) =>
+    key === "$and" ? (value as FilterExpr[]).flatMap(conjuncts) : [{ [key]: value } as FilterExpr],
+  );
+}
+
 /**
  * MySQL adapter for {@link AtscriptDbTable}.
  *
@@ -1949,7 +1956,10 @@ export class MysqlAdapter extends BaseDbAdapter {
    * ```
    *
    * `DISTINCT` keeps the optimizer from merging the derived table back into
-   * the statement. Every other filter renders as-is.
+   * the statement. The parts of the filter that do not read the table stand
+   * outside of it too: at READ COMMITTED the subquery reads without waiting, so
+   * a row that gets another owner meanwhile has to be checked again when it is
+   * locked. Every other filter renders as-is.
    */
   private _mutationWhere(filter: FilterExpr): TSqlFragment {
     const where = buildWhere(filter);
@@ -1969,9 +1979,11 @@ export class MysqlAdapter extends BaseDbAdapter {
     }
     const cols = keys.map((key) => qi(key)).join(", ");
     const keyExpr = keys.length === 1 ? cols : `(${cols})`;
+    const parts = conjuncts(filter).filter((part) => !this._filterReadsOwnTable(part));
+    const own = parts.length > 0 ? buildWhere({ $and: parts } as FilterExpr) : undefined;
     return {
-      sql: `${keyExpr} IN (SELECT * FROM (SELECT DISTINCT ${cols} FROM ${quoteTableName(tableName)} WHERE ${where.sql}) AS ${qi("_rfm")})`,
-      params: where.params,
+      sql: `${own ? `${own.sql} AND ` : ""}${keyExpr} IN (SELECT * FROM (SELECT DISTINCT ${cols} FROM ${quoteTableName(tableName)} WHERE ${where.sql}) AS ${qi("_rfm")})`,
+      params: own ? [...own.params, ...where.params] : where.params,
     };
   }
 

@@ -3,6 +3,7 @@ import { SchemaSync } from "@atscript/db/sync";
 import { afterAll, beforeAll, describe, expect, vi } from "vite-plus/test";
 
 import { ownerSuite, ownerTables, ownerViews } from "../../../db/test-kit/owner-cases";
+import { ownerWaitCases } from "../../../db/test-kit/owner-wait-cases";
 import { MssqlAdapter } from "../mssql-adapter";
 import { dropMssqlDatabase, mssqlReachable, openMssqlSpace } from "./live-server";
 import { prepareFixtures } from "./test-utils";
@@ -39,4 +40,6 @@ describe.skipIf(!reachable)("[mssql live] the owner of a row", () => {
     rounds: 4,
     reopen: () => reopen(),
   });
+
+  ownerWaitCases(() => ({ space, fx, other: reopen() }));
 });
