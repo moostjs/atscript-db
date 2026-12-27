@@ -107,19 +107,21 @@ import { createOfflineStore } from "@atscript/db-client/offline";
 
 export const offline = createOfflineStore(); // one per app; { maxAge, maxSize, refreshAfter, name }
 const orders = new Client<typeof Order>("/orders", { offline });
-await offline.setUser(user.id); // after sign-in and at the start, before the first read
+await offline.setUser(user.id); // after sign-in, before the first read
 await offline.setUser(null); // sign-out: deletes everything, in all tabs, also without a network
+await offline.setUser(user?.id ?? null); // at the start, when the server has said who is signed in
 
 const page = await orders.pages();
-offlineInfo(page)?.fetchedAt; // ms, only when the answer comes from the device
+offlineInfo(page)?.fetchedAt; // ms, only when the answer comes from the device; ask right after the call
 await orders.one(1, undefined, { offline: false }); // never from the device: a form that will save
 ```
 
-- Which rows may be kept is decided by the model: `@db.http.offline` = answers the user has seen (exactly the same request again), `'all'` = whole table up to 5,000 rows (any filter, sort, page, `$search`, totals, `$with` to one row of another `'all'` table). Without it only `/meta` is kept.
-- The network always comes first; the device answers after a `TransportError` (not aborted) or 502 / 503 / 504. No answer there → the same error as without a store. Writes and actions always need the network. `count()` offline only with `'all'`.
+- Which rows may be kept is decided by the model: `@db.http.offline` = answers the user has seen (exactly the same request again), `'all'` = whole table up to 5,000 rows (any filter, sort, page, `$search`, totals, `$with` to one row of another `'all'` table). Without it only `/meta` is kept. One answer or table: up to a quarter of `maxSize` (5 MB). The annotation of a view covers all its fields.
+- The network always comes first; the device answers after a network failure, an `AbortSignal.timeout()` or 502 / 503 / 504, not after your own abort. No answer there → the same error as without a store. Writes and actions always need the network. `count()` offline only with `'all'`; `offlineInfo()` cannot tell it for a number, nor for a copy (`[...rows]`).
 - `$with` is kept only if every table in it, junction tables too, has the annotation.
-- **Nothing is kept or answered without `setUser(id)`.** Another id empties the store first. Put the tenant into the id if the user can switch it. At sign-out also `clearMetaStore()` / `invalidateMeta()`.
-- 401 deletes everything, 403 the rows of the table, 404 the answer: renew tokens inside `fetch`.
+- **Nothing is kept or answered without `setUser(id)`.** Another id empties the store first. Put the tenant into the id if the user can switch it. `await` it before you leave the page. At the start call it with `null` when nobody is signed in, else the rows of the last user stay. At sign-out also `clearMetaStore()` / `invalidateMeta()`. `localStorage.clear()` ends it too.
+- A 401 to any request (writes and actions too) deletes everything and closes the store until the next `setUser(id)`: renew tokens inside `fetch`. A 403 to a read or `/meta` deletes the rows of the table, a 404 the answer.
+- Rows that a user may no longer see can stay for up to 7 days in answers to other filters: a version of the rights in `offlineOwner()` empties the store.
 - Second lock: `offlineOwner()` on the server, in the base class of ALL controllers ([moost-db.md](moost-db.md#hooks-override-on-subclass)).
 - The data is NOT encrypted: no annotation for tables that must not lie on a shared computer.
 - On a copy, filters, order and totals follow the database, except text: compared exactly and sorted by character code. `$search`: each word, or the whole text on a table without a text index.

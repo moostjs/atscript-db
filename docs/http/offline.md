@@ -6,7 +6,7 @@ description: How the HTTP client answers reads without a network - what a model 
 
 Without a network, the [client](./client) can answer reads from the device: with the rows that the user has seen, or with a whole small table. The model says which tables may be kept. Writes always need the network.
 
-This is about data. How your app itself opens without a network is another topic: an [installable app](https://moost.org/webapp/).
+This is about data. How your app itself opens without a network is another topic: an [installable app](https://moost.org/webapp/pwa).
 
 ## Set it up
 
@@ -49,7 +49,9 @@ if (info) {
 }
 ```
 
-The client always asks the server first. The device answers only when no answer comes: the network failed, or a proxy says 502, 503 or 504. Then `offlineInfo()` tells when the server gave the data. For an answer of the server it is `undefined`.
+The client always asks the server first. The device answers only when no answer comes: the network failed, a proxy says 502, 503 or 504, or an `AbortSignal.timeout()` that you gave the call has ended. A read that you cancel yourself gets no answer.
+
+`offlineInfo()` tells when the server gave the data. For an answer of the server it is `undefined`. It takes the rows of `query()`, the page of `pages()` and its `data`, and the row of `one()`. Ask right after the call, because a copy like `[...rows]` does not tell it any more, and some libraries for queries make copies. A `count()` is a number and cannot be marked: when it comes from the device, it looks like a new one.
 
 If the device has no answer either, you get the [`TransportError`](./client#transport-error) as without a store.
 
@@ -61,8 +63,10 @@ If the device has no answer either, you get the [`TransportError`](./client#tran
 | `@db.http.offline`       | each answer with rows that the user has seen                                                                | exactly the same request again: the same filter and page |
 | `@db.http.offline 'all'` | the whole table, at most 5,000 rows. It is loaded when the table is used, and again when older than an hour | [other queries](#all) too: search, filter, sort, pages   |
 
-- Data older than 7 days is never shown. Over 20 MB, the oldest goes first.
-- `'all'` contains the rows and fields that **this user** may read. A table with more rows than that is kept like `@db.http.offline`, and the console says so once.
+- Data older than 7 days is never shown. It is deleted when the app starts the next time, so it stays on a device where nobody opens the app again. Over 20 MB, the oldest goes first.
+- One answer or whole table can take a quarter of the size, 5 MB. A larger answer is not kept.
+- `'all'` contains the rows and fields that **this user** may read. A table with more than 5,000 rows or 5 MB is kept like `@db.http.offline`, and the console says so.
+- The annotation of a [view](/views/) covers all its fields, also those that it takes from tables without the annotation. The same is true for fields that your controller adds to the rows.
 - Rows with `$with` are kept only if every table in them has the annotation, also the junction table of a many-to-many relation.
 - `count()`, actions and writes are never kept. `count()` works offline only with `'all'`.
 - A table with [`@db.encrypted`](/api/encryption) fields cannot have the annotation: this is an error of the compiler.
@@ -76,18 +80,35 @@ Everybody who can use the browser profile can read it. Leave the annotation out 
 The data belongs to one user. Without a user nothing is kept and nothing is answered.
 
 ```ts
-await offline.setUser(user.id); // after sign-in, and at the start of the app if somebody is signed in
+await offline.setUser(user.id); // after sign-in
 await offline.setUser(null); // at sign-out: deletes everything
+await offline.setUser(user?.id ?? null); // at the start of the app, when the server has said who is signed in
 ```
 
+- **At the start, call it with `null` too** when the server says that nobody is signed in. Without it the rows of the last user stay on the device.
 - Call `setUser()` before the first read. What is read earlier is not kept.
 - `setUser(null)` works without a network and for all open tabs. An answer that arrives later is not kept.
+- **Wait for `setUser(null)` before you leave the page.** Without `await` nothing is shown any more either, but the rows can lie on the device until the app starts again.
 - Another user starts with an empty store.
 - If a user can switch between customers or tenants, put both into the id: `` `${tenant}:${user.id}` ``.
 - An app that starts without a network shows the data of the last user who did not sign out.
 - When the user changes, also [forget the loaded `/meta`](./client-meta#identity).
 
-The server deletes too. After a `401` the session is over, and everything is deleted. A `403` deletes the rows of that table, and a `404` the answer. If your access tokens are renewed after a `401`, do that inside the `fetch` of the client, so that the store does not see it.
+The browser remembers in `localStorage` who is signed in. If your app empties it, the rows are gone too, and when it is full, nothing is kept.
+
+### What the server can delete {#server}
+
+| Answer                                       | What happens on the device                                                                                            |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `401` to any request, also a write or action | The session is over: everything is deleted, and nothing is kept until the next `setUser()`                            |
+| `403` to a read or to `/meta`                | All rows of this table are deleted. A write or action that is not allowed deletes nothing                             |
+| `404` to a read                              | This answer is deleted, and the copy of a whole table that still has the row. It is loaded again when it is used next |
+
+After a `401`, call `setUser()` when the user has signed in again. If your access tokens are renewed after a `401`, do that inside the `fetch` of the client, so that the store does not see it.
+
+::: tip When a user loses a right
+Often the server then answers `200` with fewer rows. The same request is right at once. But answers to other filters can show the old rows until they are 7 days old, and a whole table until it is loaded again. The same is true when you take the annotation away from a table. If that is too long for you, put a version of the rights into [`offlineOwner()`](#owner): when it changes, the store empties itself and stays off until the next `setUser()`.
+:::
 
 ### Let the server name the user {#owner}
 
@@ -139,11 +160,11 @@ Without a network this fails, whatever is on the device.
 | Option         | Default              | Meaning                                                          |
 | -------------- | -------------------- | ---------------------------------------------------------------- |
 | `maxAge`       | 7 days               | older data is not shown and is deleted, in milliseconds          |
-| `maxSize`      | `20_000_000`         | how much is kept, in bytes                                       |
+| `maxSize`      | `20_000_000`         | how much is kept, in bytes; one answer can take a quarter of it  |
 | `refreshAfter` | one hour             | when a whole table is loaded again, in milliseconds              |
 | `name`         | `"atscript-offline"` | name of the IndexedDB database, for two apps on the same address |
 
-Where there is no IndexedDB, for example on a server that renders pages, the store does nothing, and reads work as without it.
+Where there is no IndexedDB, for example on a server that renders pages, the store does nothing, and reads work as without it. It also does nothing when the database of the browser does not open within 3 seconds.
 
 ## An API on another domain {#cors}
 

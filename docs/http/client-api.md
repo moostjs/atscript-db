@@ -128,7 +128,7 @@ Options: `lenientWrites`, `versionColumn`, `metaFields` (the `fields` of `/meta`
 
 ## `@atscript/db-client/offline` {#offline}
 
-`createOfflineStore(options?)` makes the store for `ClientOptions.offline`, with one method of its own: `setUser(id | null)`. See [Work Offline](./offline). `OfflineStoreLike` is what a client needs of a store, if you write your own: `read(read)` runs the request with `read.ask()`, and may give an answer when the server gives none.
+`createOfflineStore(options?)` makes the store for `ClientOptions.offline`, with one method of its own: `setUser(id | null)`. See [Work Offline](./offline). `OfflineStoreLike` is what a client needs of a store, if you write your own: `read(read)` runs the request with `read.ask()`, and may give an answer when the server gives none. The optional `sent()` is called before every request, and the function that it returns gets the status of an answer from 400 up.
 
 ## Types {#types}
 

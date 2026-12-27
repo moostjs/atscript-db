@@ -321,7 +321,8 @@ export const dbTableAnnotations: TAnnotationsTree = {
           "- **`'all'`**: the whole table, as far as the user may read it. For small tables, up to 5,000 rows: " +
           "search, filters, sorting and totals then work without a network, also for rows never seen.\n" +
           "- Rows on the device are not encrypted. Leave the annotation out for data that must not lie on a shared computer.\n" +
-          "- Rows of a table without the annotation are never kept, also not as related rows (`$with`).",
+          "- Rows of a table without the annotation are never kept, also not as related rows (`$with`). " +
+          "The annotation of a view covers all its fields, also those from tables without it.",
         '@db.table "products"',
         "@db.http.offline 'all'",
         "export interface Product { ... }",

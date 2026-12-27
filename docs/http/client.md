@@ -183,7 +183,7 @@ const found = orders.query({ filter: { product: { $regex: "te" } } }, { signal: 
 search.abort(); // found fails with a TransportError, and error.aborted is true
 ```
 
-`AbortSignal.timeout(5000)` works too. `aborted` is then also `true`.
+`AbortSignal.timeout(5000)` works too. `aborted` is then also `true`. With a [store for the time without a network](./offline), a read that took too long is answered from the device if it can be.
 
 ## Handle errors {#errors}
 
