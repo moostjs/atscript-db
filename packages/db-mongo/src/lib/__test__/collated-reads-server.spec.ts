@@ -4,6 +4,7 @@ import type { MongoClient } from "mongodb";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { MongoAdapter } from "../mongo-adapter";
+import { buildViewPipeline } from "../mongo-view-pipeline";
 import { prepareFixtures } from "./test-utils";
 
 // A grouped query and a read of a view take no operation-wide collation: they
@@ -197,6 +198,12 @@ describe("[mongo] a grouped query compares collated fields like a list", () => {
     ]);
     const tops = await view("CrTopRed").findMany({ controls: { $sort: { size: 1 } } });
     expect(tops.map((r: Row) => r.size)).toEqual(["S", "s"]);
+  });
+
+  // Why: a pattern per text made a list of 200 texts 20 times slower.
+  it("the texts of a list are one pattern", () => {
+    const pipeline = JSON.stringify(buildViewPipeline(view("CrSizeCount")));
+    expect(pipeline).toContain("(?:red|BLUE)");
   });
 
   it("a view condition by a range compares the shown text, as before", async () => {

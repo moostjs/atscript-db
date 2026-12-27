@@ -53,7 +53,7 @@ The client always asks the server first. The device answers only when no answer 
 
 `offlineInfo()` tells when the server gave the data. For an answer of the server it is `undefined`. It takes the rows of `query()`, the page of `pages()` and its `data`, and the row of `one()`. Ask right after the call, because a copy like `[...rows]` does not tell it any more, and some libraries for queries make copies. A `count()` is a number and cannot be marked: when it comes from the device, it looks like a new one.
 
-If the device has no answer either, you get the [`TransportError`](./client#transport-error) as without a store.
+If the device has no answer either, you get the error as without a store: the [`TransportError`](./client#transport-error), or the `ClientError` with the status 502, 503 or 504. So such a `ClientError` does not mean that the server is back. If your app loads everything again after a failure, wait for an answer for which `offlineInfo()` is `undefined`.
 
 ## What is kept {#kept}
 

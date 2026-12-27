@@ -132,9 +132,12 @@ function exactPatterns(values: readonly string[], ignoreCase: boolean): BSONRegE
   return patterns;
 }
 
-/** A pattern that matches `value` in any letter case, and nothing else. */
-export function anyCase(value: string): BSONRegExp {
-  return exactPatterns([value], true)[0]!;
+/** A comparand of an equality, its texts as patterns that match them in any letter case, and nothing else. */
+export function anyCase(value: unknown): unknown {
+  if (typeof value === "string") return exactPatterns([value], true)[0];
+  if (!Array.isArray(value)) return value;
+  const texts = value.filter((v) => typeof v === "string");
+  return [...exactPatterns(texts, true), ...value.filter((v) => typeof v !== "string")];
 }
 
 /** Operators comparing for equality — the ones a pattern can stand for. */

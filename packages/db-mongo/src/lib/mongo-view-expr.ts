@@ -127,11 +127,10 @@ export function queryNodeToExpr(
 
   const comp = node as { left: AtscriptQueryFieldRef; op: string; right?: unknown };
   const x = pathOf(comp.left);
-  const stored = (value: unknown) =>
-    literal(literalOf ? literalOf(comp.left, value, comp.op) : value);
+  const stored = (value: unknown) => (literalOf ? literalOf(comp.left, value, comp.op) : value);
   /** `x = value`, or `x in values`. */
   const equals = (values: unknown[]): Document => {
-    const items = values.map((v) => stored(v));
+    const items = (stored(values) as unknown[]).map((v) => literal(v));
     const plain = items.filter((v) => !(v instanceof BSONRegExp));
     if (plain.length === items.length) return { $in: [x, items] };
     const patterns = items.filter((v) => v instanceof BSONRegExp);
@@ -178,7 +177,7 @@ export function queryNodeToExpr(
     return { $literal: false } as Document;
   }
 
-  const value = stored(comp.right);
+  const value = literal(stored(comp.right));
   if (value instanceof BSONRegExp) {
     const matches = regexCond(x, value);
     return op === "$eq" ? matches : guarded([x], not(matches));

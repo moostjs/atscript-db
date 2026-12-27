@@ -126,9 +126,7 @@ export function buildViewPipeline(
   // as an expression, where a pattern stands for a text without letter case
   const literalOf = (ref: AtscriptQueryFieldRef, value: unknown, op?: string): unknown => {
     const { source } = view.resolveRefSource(ref);
-    if (typeof value === "string" && op && EQUALITY_OPS.has(op) && source.collate === "nocase") {
-      return anyCase(value);
-    }
+    if (op && EQUALITY_OPS.has(op) && source.collate === "nocase") return anyCase(value);
     if (source.timeSeriesTime) return seriesTimeLiteral(value, ref.field);
     return !source.inJsonValue && exactKindOf(source.designType)
       ? exactLiteral(value, ref.field)
