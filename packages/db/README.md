@@ -57,6 +57,7 @@ const all = await users.findMany({ filter: { name: { $eq: "John" } } });
 | `@atscript/db/rel`    | Relation loading and nested writes                       |
 | `@atscript/db/agg`    | Aggregation query validation                             |
 | `@atscript/db/sync`   | Schema sync with drift detection and distributed locking |
+| `@atscript/db/rows`   | Queries over plain rows in memory, also in a browser     |
 | `@atscript/db/shared` | Annotation helpers for adapter plugins                   |
 
 ## Features

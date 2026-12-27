@@ -1,22 +1,18 @@
+import { bucketer, resolveAlias } from "@uniqu/core";
+import type { AggregateExpr, FilterExpr, NullsPlacement } from "@uniqu/core";
+
+import { evaluateExpr } from "../query/query-tree";
+import { assertAggregateFn } from "../query/aggregate-fns";
 import {
   aggregateColumns,
-  compareExact,
-  evaluateExpr,
-  exactKey,
-  stableJson,
-  toDecimalString,
-  type DbControls,
-  type FilterExpr,
   type TExprAggregate,
   type TFirstLast,
   type TRowOrderKey,
-} from "@atscript/db";
-import { type AggregateExpr, assertAggregateFn, resolveAlias } from "@atscript/db/agg";
-import { bucketer } from "@uniqu/core";
-import type { NullsPlacement } from "@uniqu/core";
-
-import { buildMemoryPredicate, exactIdentity, exactPathReader, pathReader } from "./memory-filter";
-import { cloneValue } from "./memory-clone";
+} from "../query/uniqu-select";
+import { compareExact, exactKey, toDecimalString } from "../shared/exact";
+import { stableJson } from "../shared/object";
+import type { DbControls } from "../types";
+import { cloneValue } from "./clone";
 import {
   compareExactLeaves,
   compareLeaves,
@@ -24,12 +20,13 @@ import {
   paginate,
   setPath,
   sortRows,
-} from "./memory-engine";
+} from "./engine";
+import { buildMemoryPredicate, exactIdentity, exactPathReader, pathReader } from "./filter";
 
 type TRow = Record<string, unknown>;
 
 /**
- * The in-memory grouping engine behind {@link MemoryAdapter.aggregate}: a pure
+ * The in-memory grouping engine behind `MemoryAdapter.aggregate`: a pure
  * function over already-filtered rows (nested PHYSICAL documents), so stored
  * and provider (read-through) mode share it unchanged. Pipeline: group →
  * accumulate → `$having` → `$sort` → `$skip`/`$limit`, or → `$count` (the

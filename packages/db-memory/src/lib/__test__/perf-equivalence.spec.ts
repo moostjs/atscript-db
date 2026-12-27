@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { DbError, UniquSelect, type BaseDbAdapter, type DbSpace } from "@atscript/db";
 import { describe, it, expect, beforeAll, beforeEach } from "vite-plus/test";
 
-import { cloneValue } from "../memory-clone";
+import { cloneValue } from "@atscript/db/rows";
 import { sortRows, projectRow, buildMemoryPredicate } from "../index";
 import { bootstrapStoredTables, createTestSpace, prepareFixtures } from "./test-utils";
 

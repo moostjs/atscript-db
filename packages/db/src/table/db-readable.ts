@@ -141,7 +141,7 @@ import { rowMatchesKey } from "../shared/keys";
 import type { OwnerOf } from "../owner-types";
 import type { TDbTimeSeries } from "../shared/time-series";
 import { storedValuesFilter } from "../query/normalize-filter";
-import { unionValueMembers } from "../shared/union-shape";
+import { resolveDesignType } from "../shared/union-shape";
 import { acceptsFilterValue } from "../query/filter-values";
 import { guardAdapter, type TStoredOwner } from "./owner-guard";
 import {
@@ -181,6 +181,8 @@ type ExtractWith<Q> = Q extends { controls: { $with: ReadonlyArray<infer E> } }
       ? TopName<E>
       : never
   : never;
+
+export { resolveDesignType };
 
 /** The top-level name of a `$select` / `$with` path: `"address.city"` → `"address"`. */
 type TopName<S extends string> = S extends `${infer H}.${string}` ? H : S;
@@ -233,40 +235,6 @@ export type DbResponse<Data, Nav, Q> = BySelect<
       : Omit<Data, keyof Nav & string> & Pick<Data, ExtractWith<Q> & keyof Data & string>,
   Q
 >;
-
-/**
- * Resolves the design type from an annotated type.
- * Encapsulates the `kind === ''` check and fallback logic that
- * otherwise trips up every adapter author.
- *
- * For union types (e.g., from flattened `{...} | {...}` objects):
- * - `null` / `undefined` members are left out: `T | null`
- *   resolves to the design type of `T`
- * - If all other members resolve to the same type → returns that type (strong type)
- * - If members disagree → returns `'union'` (out of scope for type management)
- */
-export function resolveDesignType(fieldType: TAtscriptAnnotatedType): string {
-  if (fieldType.type.kind === "") {
-    return (fieldType.type as any).designType ?? "string";
-  }
-  if (fieldType.type.kind === "object") {
-    return "object";
-  }
-  if (fieldType.type.kind === "array") {
-    return "array";
-  }
-  if (fieldType.type.kind === "union") {
-    const { members } = unionValueMembers(fieldType);
-    if (members.length > 0) {
-      const resolved = members.map((item) => resolveDesignType(item));
-      if (resolved.every((type) => type === resolved[0])) {
-        return resolved[0];
-      }
-    }
-    return "union";
-  }
-  return "string";
-}
 
 /**
  * The JS value of a `@db.default` literal (the `value` of a

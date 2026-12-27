@@ -3,7 +3,7 @@ import type { AtscriptDbTable, DbSpace, FilterExpr } from "@atscript/db";
 import { describe, it, expect, beforeAll, beforeEach } from "vite-plus/test";
 
 import { MemoryAdapter, setMemoryProvider } from "../memory-adapter";
-import { buildMemoryPredicate, prepareRelationSets } from "../memory-filter";
+import { buildMemoryPredicate, prepareRelationSets } from "@atscript/db/rows";
 import { bootstrapStoredTables, createTestSpace, prepareFixtures } from "./test-utils";
 
 // Relational filter predicates ($some / $none), since 0.1.147: the memory

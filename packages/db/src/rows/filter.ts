@@ -1,16 +1,17 @@
-import type { BaseDbAdapter, FilterExpr, FilterVisitor, RelationOp } from "@atscript/db";
+import { walkFilter } from "@uniqu/core";
+import type { FilterExpr, FilterVisitor, RelationOp } from "@uniqu/core";
+
+import type { BaseDbAdapter } from "../base-adapter";
+import { DbError } from "../db-error";
 import {
-  walkFilter,
-  DbError,
-  getPath,
-  compareExact,
   containsRelationFilter,
-  exactKey,
   forEachResolvedRelation,
   isResolvedRelationFilter,
-  INTEGER_REGEX_OP,
   type ResolvedRelationFilter,
-} from "@atscript/db";
+} from "../query/relation-filter";
+import { compareExact, exactKey } from "../shared/exact";
+import { getPath } from "../shared/object";
+import { INTEGER_REGEX_OP } from "../shared/search-term";
 
 /**
  * In-memory row predicate: given a document, decide whether it matches a

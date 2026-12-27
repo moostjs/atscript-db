@@ -1,7 +1,7 @@
 import type { DbSpace } from "@atscript/db";
 import { describe, it, expect, beforeAll } from "vite-plus/test";
 
-import { sortRows } from "../memory-engine";
+import { sortRows } from "@atscript/db/rows";
 import { bootstrapStoredTables, createTestSpace, prepareFixtures } from "./test-utils";
 
 // NULL placement in sorts (since 0.1.153): `$nulls` puts null / missing values

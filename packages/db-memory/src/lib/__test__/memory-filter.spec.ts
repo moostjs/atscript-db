@@ -3,7 +3,7 @@ import { describe, it, expect } from "vite-plus/test";
 import { DbError } from "@atscript/db";
 import type { FilterExpr } from "@atscript/db";
 
-import { buildMemoryPredicate, getPath } from "../memory-filter";
+import { buildMemoryPredicate, getPath } from "@atscript/db/rows";
 
 /** Build the predicate and immediately apply it to `row`. */
 function match(filter: FilterExpr, row: Record<string, unknown>): boolean {

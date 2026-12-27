@@ -9,7 +9,7 @@ import type {
   Uniquery,
   UniqueryControls,
 } from "@uniqu/core";
-import { isAggregateExpr, isAggregateOfExpr, isBucketExpr } from "@uniqu/core";
+import { isAggregateExpr, isBucketExpr } from "@uniqu/core";
 
 import { resolveAlias } from "../agg";
 import type { BaseDbAdapter } from "../base-adapter";
@@ -18,7 +18,7 @@ import type { TResolvedBucket } from "../query/buckets";
 import { rewritePatterns } from "../query/integer-regex";
 import { rewriteObjectNullTests } from "../query/object-null";
 import { normalizeFilterEquality } from "../query/normalize-filter";
-import { arithToExprNode, computedAliases } from "../query/aggregate-expr";
+import { computedAliases, computedParts } from "../query/aggregate-expr";
 import {
   aliasKinds,
   fieldKind,
@@ -44,15 +44,7 @@ import {
   toDecimalString,
   type TExactKind,
 } from "../shared/exact";
-import {
-  isExclusionProjection,
-  isObjectForm,
-  UniquSelect,
-  type TExprAggregate,
-  type TRowOrderKey,
-  type TSelectExpr,
-  type TUniquComputed,
-} from "../query/uniqu-select";
+import { isExclusionProjection, isObjectForm, UniquSelect } from "../query/uniqu-select";
 import {
   containsRelationFilter,
   noteRelationFilter,
@@ -88,20 +80,6 @@ export interface TReadControls {
  * translation computes it again for an exclusion projection; no state
  * travels through the adapter).
  */
-/**
- * How one grouped level names its operands physically (see
- * `physicalComputed`): the column of a name, its descriptor, a condition
- * translated like that level's filter, the level's computed aliases, and the
- * physical columns that identify a row (the `$rowOrder` tie-break).
- */
-interface TComputedNames {
-  column(name: string): string;
-  fdOf(name: string): TDbFieldMeta | undefined;
-  condition(where: FilterExpr): FilterExpr;
-  aliases: ReadonlySet<string>;
-  tieBreak: readonly string[];
-}
-
 interface TDerivedReadPlan {
   /** Derived fields to fill from their source after the read: name → source path segments. */
   fill: Array<[name: string, source: readonly string[]]>;
@@ -433,7 +411,7 @@ export abstract class FieldMappingStrategy {
       fd: meta.descriptorByPath.get(b.field)!,
     }));
     const select = controls.$select && this.physicalSelect(controls.$select, meta);
-    const computed = this.physicalComputed(
+    const computed = computedParts(
       {
         column: (name) => this.physicalPath(name, meta),
         fdOf: (name) => meta.descriptorByPath.get(name),
@@ -556,7 +534,7 @@ export abstract class FieldMappingStrategy {
       return item;
     });
 
-    const computed = this.physicalComputed(
+    const computed = computedParts(
       {
         column: col,
         fdOf: (name) => columns.get(name)?.fd,
@@ -640,72 +618,6 @@ export abstract class FieldMappingStrategy {
     return Object.keys(fields).length > 0
       ? { ...out, ...(this.translateCondition(fields as FilterExpr, meta) as object) }
       : (out as FilterExpr);
-  }
-
-  /**
-   * The arithmetic and `$rowOrder` parts of a grouped level with PHYSICAL
-   * names (`names` maps them — the table, or the inner columns of a
-   * two-level aggregate): a row-level operand is a column; a group-level
-   * operand stays an alias, or becomes the physical name of a `$groupBy`
-   * field. `names.tieBreak` is appended to the order as the final ascending
-   * tie-break.
-   */
-  private physicalComputed(
-    names: TComputedNames,
-    exprs: readonly ResolvedSelectExpr[],
-    rowOrder: readonly ResolvedRowOrderKey[] | undefined,
-    select: AggregateControls["$select"],
-  ): TUniquComputed {
-    // The columns a single-field aggregate or a calendar bucket reads, with their
-    // descriptors (an adapter whose engine cannot aggregate a type directly
-    // needs the type).
-    const sources = new Map<string, TDbFieldMeta>();
-    // The conditions of row-level expression aggregates, by alias (translated like the filter).
-    const exprWheres = new Map<string, FilterExpr>();
-    for (const item of select ?? []) {
-      if (isAggregateOfExpr(item) && item.$where !== undefined) {
-        exprWheres.set(item.$as, names.condition(item.$where as FilterExpr));
-      }
-      // (a field list is `countDistinct`'s only)
-      if (!isAggregateExpr(item) && !isBucketExpr(item)) continue;
-      if (typeof item.$field !== "string") continue;
-      const fd = names.fdOf(item.$field);
-      if (fd) sources.set(names.column(item.$field), fd);
-    }
-    const exprAggregates: TExprAggregate[] = [];
-    const groupExprs: TSelectExpr[] = [];
-    for (const e of exprs) {
-      const operands = new Set<string>();
-      const node = arithToExprNode(e.expr, (name) => {
-        const resolved = e.level === "group" && names.aliases.has(name) ? name : names.column(name);
-        operands.add(resolved);
-        return resolved;
-      });
-      if (e.level === "row") {
-        const where = exprWheres.get(e.alias);
-        exprAggregates.push({
-          fn: e.fn!,
-          alias: e.alias,
-          expr: node,
-          names: [...operands],
-          ...(where !== undefined && { where }),
-        });
-      } else {
-        groupExprs.push({ alias: e.alias, expr: node, names: [...operands] });
-      }
-    }
-    let order: TRowOrderKey[] | undefined;
-    if (rowOrder?.length) {
-      order = rowOrder.map((k) => ({
-        column: names.column(k.field),
-        desc: k.desc,
-        ...(k.nulls && { nulls: k.nulls }),
-      }));
-      for (const column of names.tieBreak) {
-        if (!order.some((k) => k.column === column)) order.push({ column, desc: false });
-      }
-    }
-    return { exprAggregates, exprs: groupExprs, rowOrder: order, sources };
   }
 
   /**

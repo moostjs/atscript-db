@@ -129,9 +129,10 @@ describe("runtime entries never load the Atscript compiler", () => {
 
 /**
  * Entries a browser client loads (`@atscript/db/meta`: the served `/meta`
- * type and `planHostSelect`, since 0.1.205) — no Node built-in either.
+ * type and `planHostSelect`; `@atscript/db/rows`: queries over rows it keeps)
+ * — no Node built-in either.
  */
-const BROWSER = ["@atscript/db/meta"];
+const BROWSER = ["@atscript/db/meta", "@atscript/db/rows"];
 const loadsNode = (spec: string) =>
   spec.startsWith("node:") || builtinModules.includes(spec.split("/")[0]!);
 

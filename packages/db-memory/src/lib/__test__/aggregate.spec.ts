@@ -4,7 +4,7 @@ import { BUCKET_UNITS, bucketLabel } from "@uniqu/core";
 import { describe, it, expect, beforeAll, beforeEach } from "vite-plus/test";
 
 import { MemoryAdapter, setMemoryProvider } from "../memory-adapter";
-import { aggregateRows } from "../memory-aggregate";
+import { aggregateRows } from "@atscript/db/rows";
 import { createTestSpace, prepareFixtures } from "./test-utils";
 
 // Populated after fixtures compile.

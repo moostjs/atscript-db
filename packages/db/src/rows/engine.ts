@@ -1,12 +1,13 @@
-import { compareExact, deletePath, isPlainObject } from "@atscript/db";
 import type { NullsPlacement } from "@uniqu/core";
 
-import { cloneValue } from "./memory-clone";
-import { exactPathReader, pathReader } from "./memory-filter";
+import { compareExact } from "../shared/exact";
+import { deletePath, isPlainObject } from "../shared/object";
+import { cloneValue } from "./clone";
+import { exactPathReader, pathReader } from "./filter";
 
 /**
  * Pure, store-agnostic core of the in-memory query engine: the `$sort`
- * comparator and `$select` projection, factored out of {@link MemoryAdapter} so
+ * comparator and `$select` projection, factored out of `MemoryAdapter` so
  * there is exactly ONE implementation. Everything here is a pure function over
  * plain `Record<string, unknown>` rows — no adapter/table state — so other
  * consumers (e.g. moost-db's value-help controller) can reuse the SAME engine

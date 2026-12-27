@@ -105,6 +105,16 @@
         "default": "./dist/validator.cjs"
       }
     },
+    "./rows": {
+      "import": {
+        "types": "./dist/rows.d.mts",
+        "default": "./dist/rows.mjs"
+      },
+      "require": {
+        "types": "./dist/rows.d.cts",
+        "default": "./dist/rows.cjs"
+      }
+    },
     "./meta": {
       "import": {
         "types": "./dist/meta.d.mts",

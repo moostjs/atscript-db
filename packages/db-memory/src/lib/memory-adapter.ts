@@ -37,16 +37,20 @@ import type {
 // atscript compiler's utils entry (same import `db-space.ts` uses).
 import type { TAtscriptAnnotatedType } from "@atscript/typescript/utils";
 
-import { cloneValue } from "./memory-clone";
 import {
+  aggregateRows,
   buildMemoryPredicate,
+  cloneValue,
+  compileProjection,
   exactIdentity,
   exactPathReader,
   getPath,
+  paginate,
   prepareRelationSets,
-} from "./memory-filter";
-import type { MemoryRowLoader, RelationSets } from "./memory-filter";
-import { compileProjection, paginate, setPath, sortRows } from "./memory-engine";
+  setPath,
+  sortRows,
+} from "@atscript/db/rows";
+import type { MemoryRowLoader, RelationSets } from "@atscript/db/rows";
 import {
   indexRow,
   recordUniqueIndex,
@@ -55,7 +59,6 @@ import {
   uniqueTupleKey,
   type RecordedUniqueIndex,
 } from "./memory-unique";
-import { aggregateRows } from "./memory-aggregate";
 import type { AggregateFn, BucketUnit, NullsPlacement, UniquSelect } from "@atscript/db";
 
 /**

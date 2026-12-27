@@ -1,7 +1,7 @@
 import type { DbSpace } from "@atscript/db";
 import { beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { buildMemoryPredicate } from "../memory-filter";
+import { buildMemoryPredicate } from "@atscript/db/rows";
 import { caught, createTestSpace, prepareFixtures } from "./test-utils";
 
 // An accepted comparand is made a value of its field's kind before the engine

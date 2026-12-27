@@ -19,6 +19,7 @@ export default defineConfig({
       "src/ops.ts",
       "src/validator.ts",
       "src/meta.ts",
+      "src/rows.ts",
     ],
     dts: true,
     // `DbSpace` is an `AsyncDisposable`: a project whose `lib` lacks it (a browser app) gets it here.

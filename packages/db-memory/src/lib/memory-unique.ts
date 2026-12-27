@@ -1,4 +1,4 @@
-import { exactPathReader } from "./memory-filter";
+import { exactPathReader } from "@atscript/db/rows";
 
 type TRow = Record<string, unknown>;
 

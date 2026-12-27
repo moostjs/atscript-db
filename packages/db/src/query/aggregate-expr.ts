@@ -5,8 +5,10 @@ import {
   isBucketExpr,
   isSelectArithExpr,
   resolveAlias,
+  type AggregateControls,
   type AggregateQuery,
   type ArithExpr,
+  type FilterExpr,
   type ResolvedRowOrderKey,
   type ResolvedSelectExpr,
 } from "@uniqu/core";
@@ -19,7 +21,13 @@ import { numericTypeProblem } from "../shared/numeric-operand";
 import type { TableMetadata } from "../table/table-metadata";
 import type { TDbFieldMeta } from "../types";
 import { isJsonValueField } from "./buckets";
-import { aggregateColumns } from "./uniqu-select";
+import {
+  aggregateColumns,
+  type TExprAggregate,
+  type TRowOrderKey,
+  type TSelectExpr,
+  type TUniquComputed,
+} from "./uniqu-select";
 
 /**
  * Output aliases of the computed `$select` entries of a grouped query —
@@ -299,4 +307,84 @@ export function checkAggregateExprs(
   }
 
   if (issues.length) throw new DbError("INVALID_QUERY", issues);
+}
+
+/**
+ * How one grouped level names its operands physically (see
+ * {@link computedParts}): the column of a name, its descriptor, a condition
+ * translated like that level's filter, the level's computed aliases, and the
+ * physical columns that identify a row (the `$rowOrder` tie-break).
+ */
+export interface TComputedNames {
+  column(name: string): string;
+  fdOf(name: string): TDbFieldMeta | undefined;
+  condition(where: FilterExpr): FilterExpr;
+  aliases: ReadonlySet<string>;
+  tieBreak: readonly string[];
+}
+
+/**
+ * The arithmetic and `$rowOrder` parts of a grouped level with PHYSICAL
+ * names (`names` maps them — the table, or the inner columns of a
+ * two-level aggregate): a row-level operand is a column; a group-level
+ * operand stays an alias, or becomes the physical name of a `$groupBy`
+ * field. `names.tieBreak` is appended to the order as the final ascending
+ * tie-break.
+ */
+export function computedParts(
+  names: TComputedNames,
+  exprs: readonly ResolvedSelectExpr[],
+  rowOrder: readonly ResolvedRowOrderKey[] | undefined,
+  select: AggregateControls["$select"],
+): TUniquComputed {
+  // The columns a single-field aggregate or a calendar bucket reads, with their
+  // descriptors (an adapter whose engine cannot aggregate a type directly
+  // needs the type).
+  const sources = new Map<string, TDbFieldMeta>();
+  // The conditions of row-level expression aggregates, by alias (translated like the filter).
+  const exprWheres = new Map<string, FilterExpr>();
+  for (const item of select ?? []) {
+    if (isAggregateOfExpr(item) && item.$where !== undefined) {
+      exprWheres.set(item.$as, names.condition(item.$where as FilterExpr));
+    }
+    // (a field list is `countDistinct`'s only)
+    if (!isAggregateExpr(item) && !isBucketExpr(item)) continue;
+    if (typeof item.$field !== "string") continue;
+    const fd = names.fdOf(item.$field);
+    if (fd) sources.set(names.column(item.$field), fd);
+  }
+  const exprAggregates: TExprAggregate[] = [];
+  const groupExprs: TSelectExpr[] = [];
+  for (const e of exprs) {
+    const operands = new Set<string>();
+    const node = arithToExprNode(e.expr, (name) => {
+      const resolved = e.level === "group" && names.aliases.has(name) ? name : names.column(name);
+      operands.add(resolved);
+      return resolved;
+    });
+    if (e.level === "row") {
+      const where = exprWheres.get(e.alias);
+      exprAggregates.push({
+        fn: e.fn!,
+        alias: e.alias,
+        expr: node,
+        names: [...operands],
+        ...(where !== undefined && { where }),
+      });
+    } else {
+      groupExprs.push({ alias: e.alias, expr: node, names: [...operands] });
+    }
+  }
+  let order: TRowOrderKey[] | undefined;
+  if (rowOrder?.length) {
+    order = rowOrder.map((k) => ({
+      column: names.column(k.field),
+      desc: k.desc,
+      ...(k.nulls && { nulls: k.nulls }),
+    }));
+    for (const column of names.tieBreak) {
+      if (!order.some((k) => k.column === column)) order.push({ column, desc: false });
+    }
+  }
+  return { exprAggregates, exprs: groupExprs, rowOrder: order, sources };
 }

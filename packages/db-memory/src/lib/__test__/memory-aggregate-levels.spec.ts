@@ -2,7 +2,7 @@ import { UniquSelect, type DbControls, type DbSpace } from "@atscript/db";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { AL_ROWS } from "../../../../db/test-kit/aggregate-levels-cases";
-import { aggregateRows } from "../memory-aggregate";
+import { aggregateRows } from "@atscript/db/rows";
 import { createTestSpace, prepareFixtures } from "./test-utils";
 
 // Edge cases of the in-memory engine for countDistinct over a field list,
