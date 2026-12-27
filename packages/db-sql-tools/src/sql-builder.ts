@@ -546,11 +546,13 @@ export function buildDelete(
 }
 
 /**
- * Whether `filter` pins at most one row by itself: a plain object holding
- * exactly the key columns `keyColumns` (a primary key, physical names), each
- * equal to a scalar (`{ id: 5 }` or `{ id: { $eq: 5 } }`) — what the core
- * sends for a by-id write. Such a filter needs no `LIMIT 1` re-keying
- * subquery: the outer predicate is the key equality either way.
+ * Whether `filter` pins at most one row by itself: it holds all key columns
+ * `keyColumns` (a primary key, physical names), each equal to a scalar
+ * (`{ id: 5 }` or `{ id: { $eq: 5 } }`), beside any other condition, such as
+ * the owner of a bound table (`{ $and: [owner, { id: 5 }] }`). Such a filter
+ * runs without the `LIMIT 1` subquery. It has to: a database that waited for
+ * the lock of the row looks at the plain conditions again, not at those in a
+ * subquery, so the row could have another owner by then.
  */
 export function isExactKeyFilter(filter: unknown, keyColumns: readonly string[]): boolean {
   if (
@@ -562,8 +564,8 @@ export function isExactKeyFilter(filter: unknown, keyColumns: readonly string[])
     return false;
   }
   const f = filter as Record<string, unknown>;
-  if (Object.keys(f).length !== keyColumns.length) {
-    return false;
+  if (Array.isArray(f.$and) && f.$and.some((part) => isExactKeyFilter(part, keyColumns))) {
+    return true;
   }
   for (const col of keyColumns) {
     if (!Object.hasOwn(f, col)) {

@@ -6,11 +6,12 @@ import { BetterSqlite3Driver } from "../better-sqlite3-driver";
 import { prepareFixtures, RecordingDriver } from "./test-utils";
 
 // WHY: a single-row write (updateOne / replaceOne / deleteOne) whose filter is
-// exactly the primary key runs with that filter as its WHERE; any other filter
+// exactly the primary key — alone or beside other conditions, as the owner of
+// a bound table — runs with that filter as its WHERE; any other filter
 // is narrowed to its first row through `rowid = (SELECT rowid … LIMIT 1)`. The
 // key is unique, so both must touch the same row: each case runs on two
 // identical databases, once by the exact key and once by the same key wrapped
-// in `$and` (the subquery), and compares results and the stored rows.
+// in `$or` (the subquery), and compares results and the stored rows.
 
 let fx: Record<string, any>;
 
@@ -84,11 +85,33 @@ describe("single-row writes by an exact primary key", () => {
     const exact = await seeded();
     const wrapped = await seeded();
     const exactResult = await write(exact.adapter(fx[type]), filter);
-    const wrappedResult = await write(wrapped.adapter(fx[type]), { $and: [filter] });
+    const wrappedResult = await write(wrapped.adapter(fx[type]), { $or: [filter] });
     expect(exactResult).toEqual(wrappedResult);
     expect(await exact.rows()).toEqual(await wrapped.rows());
     // the exact key took the plain WHERE, the wrapped one the subquery
     expect(exact.driver.statements[0]).not.toContain("SELECT rowid");
     expect(wrapped.driver.statements[0]).toContain("SELECT rowid");
+  });
+
+  // The condition beside the key holds for some rows only
+  it.each([
+    { id: { $gte: 2 } },
+    { id: { $lt: 2 } },
+    { name: "a" },
+    { $or: [{ name: "b" }, { name: "x" }] },
+  ])("beside %j: same result and rows as through the rowid subquery", async (other) => {
+    for (const [, type, filter, write] of cases.filter(([, name]) => name === "OwSingle")) {
+      const exact = await seeded();
+      const wrapped = await seeded();
+      const beside = { ...other, $and: [filter] };
+      const exactResult = await write(exact.adapter(fx[type]), beside);
+      const wrappedResult = await write(wrapped.adapter(fx[type]), {
+        $and: [other, { $or: [filter] }],
+      });
+      expect(exactResult).toEqual(wrappedResult);
+      expect(await exact.rows()).toEqual(await wrapped.rows());
+      expect(exact.driver.statements[0]).not.toContain("SELECT rowid");
+      expect(wrapped.driver.statements[0]).toContain("SELECT rowid");
+    }
   });
 });

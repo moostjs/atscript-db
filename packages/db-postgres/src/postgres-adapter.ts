@@ -1441,19 +1441,29 @@ export class PostgresAdapter extends BaseDbAdapter {
   }
 
   /**
-   * The predicate that narrows a single-row UPDATE/DELETE to the first row
-   * matching `whereSql`: `<key> <op> (SELECT <cols> … LIMIT 1)`. Single-col
+   * `filter`, narrowed to the first row that matches it:
+   * `<filter> AND <key> <op> (SELECT <cols> … WHERE <filter> LIMIT 1)`. The filter
+   * is repeated outside of the subquery: after a wait for the lock of a row
+   * PostgreSQL looks at the changed row again, but not at the subquery, so a row
+   * that got another owner meanwhile is left alone, as by a plain
+   * `… WHERE <filter>`. An exact primary key pins one row by itself. Single-col
    * PKs use `<col> = (SELECT <col> …)`; composite PKs the row-constructor form
    * `(c1, c2) IN (SELECT c1, c2 …)`. Tables with no declared PK fall back to
    * ctid — concurrency on PK-less tables is already ill-defined; preserve
    * existing behavior rather than guess.
    */
-  private _limitOnePredicate(quotedTable: string, whereSql: string): string {
+  private _oneRow(filter: FilterExpr): TSqlFragment {
+    const where = this._where(filter);
+    if (isExactKeyFilter(filter, this._pk().cols)) return where;
+    const quotedTable = quoteTableName(this.resolveTableName());
     const pkCols = this._pk().cols;
     const quotedKeys = pkCols.length > 0 ? pkCols.map((c) => qi(c)) : ["ctid"];
     const colList = quotedKeys.join(", ");
     const keyMatch = quotedKeys.length === 1 ? `${colList} =` : `(${colList}) IN`;
-    return `${keyMatch} (SELECT ${colList} FROM ${quotedTable} WHERE ${whereSql} LIMIT 1)`;
+    return {
+      sql: `${where.sql} AND ${keyMatch} (SELECT ${colList} FROM ${quotedTable} WHERE ${where.sql} LIMIT 1)`,
+      params: [...where.params, ...where.params],
+    };
   }
 
   // oxlint-disable-next-line max-params
@@ -1472,20 +1482,11 @@ export class PostgresAdapter extends BaseDbAdapter {
     // it, then T2 matches zero rows and silently drops the update. A PK predicate
     // lets Postgres' EvalPlanQual recovery follow the updated tuple under READ
     // COMMITTED, so both UPDATEs serialize on the row lock and both take effect.
-    // An exact primary-key filter already pins one row: no subquery.
-    const where = this._where(filter);
-    const tableName = this.resolveTableName();
-    const limitedWhere = isExactKeyFilter(filter, this._pk().cols)
-      ? where
-      : {
-          sql: this._limitOnePredicate(quoteTableName(tableName), where.sql),
-          params: where.params,
-        };
     const versionColumn = this._versionColumnFor(opts, expectedVersion);
     const { sql, params } = buildUpdate(
-      tableName,
+      this.resolveTableName(),
       data,
-      limitedWhere,
+      this._oneRow(filter),
       undefined,
       ops,
       versionColumn,
@@ -1596,24 +1597,8 @@ export class PostgresAdapter extends BaseDbAdapter {
     // on the primary key via a subquery, for the same reason as updateOne:
     // a ctid key silently deletes NOTHING when a concurrent UPDATE of the row
     // commits first (the new tuple has a new ctid, so the EvalPlanQual recheck
-    // fails), while a PK predicate follows the updated tuple. The filter is
-    // repeated on the outer DELETE so that recheck also re-applies it — a row
-    // updated out of the filter meanwhile is left alone, as a plain
-    // `DELETE … WHERE <filter>` would. An exact primary-key filter already
-    // pins one row: a plain `DELETE … WHERE <pk> = ?`.
-    const where = this._where(filter);
-    if (isExactKeyFilter(filter, this._pk().cols)) {
-      return this._deleteWhere(where);
-    }
-    const quotedTable = quoteTableName(this.resolveTableName());
-    const raw = {
-      sql: `DELETE FROM ${quotedTable} WHERE ${where.sql} AND ${this._limitOnePredicate(quotedTable, where.sql)}`,
-      params: [...where.params, ...where.params],
-    };
-    const { sql, params } = finalizeParams(pgDialect, raw);
-    this._log(sql, params);
-    const result = await this._wrapConstraintError(() => this._exec().run(sql, params));
-    return { deletedCount: result.affectedRows };
+    // fails), while a PK predicate follows the updated tuple.
+    return this._deleteWhere(this._oneRow(filter));
   }
 
   async deleteMany(filter: FilterExpr, opts?: TDbDeleteManyOptions): Promise<TDbDeleteResult> {

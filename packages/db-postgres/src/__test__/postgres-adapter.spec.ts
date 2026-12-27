@@ -225,7 +225,7 @@ describe("PostgresAdapter", () => {
   });
 
   describe("composite key operations", () => {
-    it("updateOne generates correct SQL for composite-key filter", async () => {
+    it("updateOne generates correct SQL for the key beside another field", async () => {
       const { Task } = await import("./fixtures/fk-tables.as");
       const driver = createMockDriver();
       const space = new DbSpace(() => new PostgresAdapter(driver));
@@ -245,8 +245,8 @@ describe("PostgresAdapter", () => {
       // WHERE uses $2 and $3 (offset by 1 SET param)
       expect(sql).toMatch(/\$2/);
       expect(sql).toMatch(/\$3/);
-      // PK subquery (stable identifier, not ctid)
-      expect(sql).toContain(`"id" = (SELECT "id" FROM`);
+      // The key is among them: no subquery
+      expect(sql).not.toContain("SELECT");
       expect(sql).not.toContain("ctid");
       // No ? placeholders
       expect(sql).not.toContain("?");
@@ -254,7 +254,7 @@ describe("PostgresAdapter", () => {
       expect(updateCall!.params).toEqual(["Updated", 1, 2]);
     });
 
-    it("deleteOne generates correct SQL for composite-key filter", async () => {
+    it("deleteOne generates correct SQL for the key beside another field", async () => {
       const { Task } = await import("./fixtures/fk-tables.as");
       const driver = createMockDriver();
       const space = new DbSpace(() => new PostgresAdapter(driver));
@@ -269,10 +269,9 @@ describe("PostgresAdapter", () => {
       expect(deleteCall).toBeDefined();
       expect(deleteCall!.sql).not.toContain("ctid");
       expect(deleteCall!.sql).toMatch(/\$1/);
-      expect(deleteCall!.sql).toMatch(/\$4/);
-      expect(deleteCall!.sql).not.toContain("?");
-      // The filter is bound twice: outer recheck + the LIMIT 1 subquery.
-      expect(deleteCall!.params).toEqual([1, 2, 1, 2]);
+      expect(deleteCall!.sql).toMatch(/\$2/);
+      expect(deleteCall!.sql).not.toMatch(/\?|SELECT/);
+      expect(deleteCall!.params).toEqual([1, 2]);
     });
   });
 
@@ -446,11 +445,27 @@ describe("PostgresAdapter", () => {
 
     it.each([
       ["PK plus another field", { id: 1, name: "Alice" }],
+      ["PK in a logical wrapper", { $and: [{ name: "Alice" }, { id: 1 }] }],
+    ])("runs without a subquery for %s", async (_label, filter) => {
+      const { UsersTable } = await import("./fixtures/test-table.as");
+      const driver = createMockDriver();
+      const space = new DbSpace(() => new PostgresAdapter(driver));
+      const table = space.getTable(UsersTable as any);
+      await table.ensureTable();
+      const adapter = (table as any).adapter as PostgresAdapter;
+      driver.calls.length = 0;
+      await adapter.updateOne(filter as any, { name: "Bob" });
+      await adapter.deleteOne(filter as any);
+      expect(driver.calls).toHaveLength(2);
+      for (const call of driver.calls) expect(call.sql).not.toContain("SELECT");
+    });
+
+    it.each([
       ["a PK operator other than $eq", { id: { $gt: 1 } }],
       ["$eq with a second operator", { id: { $eq: 1, $ne: 2 } }],
       ["a non-scalar PK value", { id: new Date(0) }],
       ["a null PK value", { id: null }],
-      ["a logical wrapper", { $and: [{ id: 1 }] }],
+      ["an $or", { $or: [{ id: 1 }] }],
       ["a non-PK unique field", { email: "a@b.c" }],
     ])("keeps the LIMIT 1 subquery for %s", async (_label, filter) => {
       const { UsersTable } = await import("./fixtures/test-table.as");

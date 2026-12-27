@@ -15,6 +15,7 @@ import {
   buildProjection,
   buildCreateView,
   fillReplacePayload,
+  isExactKeyFilter,
   replaceColumnsFor,
 } from "../sql-builder";
 import { viewAggExpr } from "../view-builder";
@@ -1031,5 +1032,36 @@ describe("replaceColumnsFor / fillReplacePayload", () => {
       "UPDATE [items] SET [name] = ?, [note] = ?, [createdAt] = DEFAULT, [version] = [version] + 1 WHERE [id] = ? AND [version] = ?",
     );
     expect(params).toEqual(["n", null, 1, 3]);
+  });
+});
+
+// WHY: a write by such a filter runs without the subquery that narrows it to one row, so a
+// filter that can match two rows must never count as one.
+describe("isExactKeyFilter", () => {
+  it.each([
+    [{ id: 5 }, ["id"]],
+    [{ id: { $eq: "a" } }, ["id"]],
+    [{ $and: [{ tenant: "a" }, { id: 5 }] }, ["id"]],
+    [{ $and: [{ tenant: "a" }, { $and: [{ a: 1, b: 2 }, { c: { $gt: 1 } }] }] }, ["a", "b"]],
+    [{ $and: [{ id: 5 }], name: "x" }, ["id"]],
+    [{ $and: [{ name: "x" }], id: 5 }, ["id"]],
+    [{ id: 5, name: "x", $or: [{ a: 1 }, { a: 2 }] }, ["id"]],
+  ])("%j is the key %j", (filter, key) => {
+    expect(isExactKeyFilter(filter, key)).toBe(true);
+  });
+
+  it.each([
+    [{ $and: [] }, ["id"]],
+    [{ $and: [{ tenant: "a" }] }, ["id"]],
+    [{ $and: [{ a: 1 }, { b: 2 }] }, ["a", "b", "c"]],
+    [{ $and: [{ tenant: "a" }, { id: { $in: [5, 6] } }] }, ["id"]],
+    [{ $and: [{ tenant: "a" }, { id: null }] }, ["id"]],
+    [{ $or: [{ id: 5 }, { id: 6 }] }, ["id"]],
+    [{ $and: [{ tenant: "a" }, { $or: [{ id: 5 }, { id: 6 }] }] }, ["id"]],
+    [{ $not: { id: 5 } }, ["id"]],
+    [{ $and: [{ tenant: "a" }, { $not: { id: 5 } }] }, ["id"]],
+    [{ $and: [{ id: 5 }] }, []],
+  ])("%j is not the key %j", (filter, key) => {
+    expect(isExactKeyFilter(filter, key)).toBe(false);
   });
 });

@@ -194,7 +194,7 @@ describe("[postgres] @db.column-renamed FK / PK columns (since 0.1.147)", () => 
     driver.calls.length = 0;
     await t(fx.RfTag).getAdapter().updateOne({ label: "A" }, { label: "B" });
     expect(stmt('UPDATE "rf_tags"')).toBe(
-      'UPDATE "rf_tags" SET "label" = $1 WHERE "tag_code" = (SELECT "tag_code" FROM "rf_tags" WHERE "label" = $2 LIMIT 1)',
+      'UPDATE "rf_tags" SET "label" = $1 WHERE "label" = $2 AND "tag_code" = (SELECT "tag_code" FROM "rf_tags" WHERE "label" = $3 LIMIT 1)',
     );
     await t(fx.RfTag).getAdapter().deleteOne({ label: "A" });
     expect(stmt('DELETE FROM "rf_tags"')).toBe(
