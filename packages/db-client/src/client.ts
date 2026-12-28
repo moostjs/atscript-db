@@ -933,13 +933,25 @@ export class Client<
     send: (more?: TRequestOptions) => Promise<unknown>,
     opts?: TClientCallOptions,
   ): Promise<unknown> {
-    if (!this._offline) return send();
+    const ask =
+      opts?.offline === "only"
+        ? () =>
+            Promise.reject(
+              new TransportError(
+                "GET",
+                this._endpointUrl(endpoint),
+                "not on the device",
+                opts.signal?.reason,
+              ),
+            )
+        : send;
+    if (!this._offline) return ask();
     const locale = this._currentLocale();
     const signal = opts?.signal;
     // (a cancelled read wants no answer; one that took too long does)
     const cancelled = () => !!signal?.aborted && signal.reason?.name !== "TimeoutError";
     const fallback = () => opts?.offline !== false && !cancelled();
-    const { value } = await this._throughStore(endpoint, locale, fallback, send);
+    const { value } = await this._throughStore(endpoint, locale, fallback, ask);
     return value;
   }
 

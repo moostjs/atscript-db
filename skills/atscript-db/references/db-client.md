@@ -114,10 +114,13 @@ await offline.setUser(user?.id ?? null); // at the start, when the server has sa
 const page = await orders.pages();
 offlineInfo(page)?.fetchedAt; // ms, only when the answer comes from the device; ask right after the call
 await orders.one(1, undefined, { offline: false }); // never from the device: a form that will save
+await orders.query(q, { offline: "only" }); // the device alone, server not asked: the app knows it is away; nothing there → TransportError
 ```
 
 - Which rows may be kept is decided by the model: `@db.http.offline` = answers the user has seen (exactly the same request again), `'all'` = whole table up to 5,000 rows (any filter, sort, page, `$search`, totals, `$with` to one row of another `'all'` table). Without it only `/meta` is kept. One answer or table: up to a quarter of `maxSize` (5 MB). The annotation of a view covers all its fields.
-- The network always comes first; the device answers after a network failure, an `AbortSignal.timeout()` or 502 / 503 / 504, not after your own abort. No answer there → the same error as without a store. Writes and actions always need the network. `count()` offline only with `'all'`; `offlineInfo()` cannot tell it for a number, nor for a copy (`[...rows]`).
+- The network comes first (unless `offline: "only"`); the device answers after a network failure, an `AbortSignal.timeout()` or 502 / 503 / 504, not after your own abort. No answer there → the same error as without a store. Writes and actions always need the network. `count()` offline only with `'all'`; `offlineInfo()` cannot tell it for a number, nor for a copy (`[...rows]`).
+- Kept per language of the client; none in the current one → the newest in another language (labels and texts translated by the server are then in that one). `offline: "only"` is for rows; `meta()` always asks the server first.
+- Kept rows are not compared with the models. A release whose code cannot read old rows empties the store once at its start, BEFORE `setUser(user.id)`: `if (localStorage.getItem("model") !== "2") { localStorage.setItem("model", "2"); await offline.setUser(null); }`.
 - `$with` is kept only if every table in it, junction tables too, has the annotation.
 - **Nothing is kept or answered without `setUser(id)`.** Another id empties the store first. Put the tenant into the id if the user can switch it. `await` it before you leave the page. At the start call it with `null` when nobody is signed in, else the rows of the last user stay. At sign-out also `clearMetaStore()` / `invalidateMeta()`. `localStorage.clear()` ends it too.
 - A 401 to any request (writes and actions too) deletes everything and closes the store until the next `setUser(id)`: renew tokens inside `fetch`. A 403 to a read or `/meta` deletes the rows of the table, a 404 the answer.

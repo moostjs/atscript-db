@@ -86,7 +86,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const products = () => new Client("/products", { fetch: server.fetch, offline: store });
+const products = (locale?: string) =>
+  new Client("/products", { fetch: server.fetch, offline: store, locale });
 
 /** Uses the table once with a network, waits for the copies, and takes the network away. */
 async function usedOnline() {
@@ -260,6 +261,37 @@ describe("a table of a SQL database", () => {
 
 describe("loading it", () => {
   const loads = () => server.requests.filter((r) => r === `GET /products/${WHOLE}`).length;
+
+  it("not again for an hour when the server refuses all rows, but not a page", async () => {
+    server.on(`/products/${WHOLE}`, { status: 403 });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.now();
+    for (let use = 0; use < 4; use++) {
+      vi.setSystemTime(start + use * 90_000);
+      await products().pages({}, 1, 1);
+      await settled();
+    }
+    expect(server.requests.filter((request) => request.endsWith(WHOLE))).toHaveLength(1);
+    expect(await kept(name)).toContainEqual(
+      expect.objectContaining({ key: expect.stringContaining("$size=1") }),
+    );
+  });
+
+  it("a row that is missing in the copy of this language is not taken from an older one", async () => {
+    const loaded = (count: number) =>
+      vi.waitFor(async () => expect(await copies()).toHaveLength(count), { timeout: 5000 });
+    await products("de").pages({}, 1, 1);
+    await loaded(2);
+    server.table("/products", metas.products, PRODUCTS.slice(0, 2));
+    await products("en").pages({}, 1, 1);
+    await loaded(4);
+    server.online = false;
+    expect(ids(await products("en").query())).toEqual([1, 2]);
+    await expect(products("en").one(3)).rejects.toThrow(TransportError);
+    // Nothing in this language: the newest copy
+    expect(ids(await products("fr").query())).toEqual([1, 2]);
+    expect(await products("de").one(3)).toEqual(PRODUCTS[2]);
+  });
 
   it("once, and again when it is used after refreshAfter", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });

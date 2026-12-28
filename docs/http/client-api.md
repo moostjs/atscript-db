@@ -31,7 +31,7 @@ What they do is listed on [HTTP Client](./client#options).
 
 ## Methods {#methods}
 
-Every method returns a promise, except the last three. `options` is `{ signal?: AbortSignal }`, for a read also with [`offline: false`](./offline#per-call).
+Every method returns a promise, except the last three. `options` is `{ signal?: AbortSignal }`, for a read also with [`offline: false` or `offline: "only"`](./offline#per-call).
 
 | Method                                                        | Request                                     | Result                                                                                                 |
 | ------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |

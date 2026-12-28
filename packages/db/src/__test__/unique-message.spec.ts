@@ -219,6 +219,8 @@ describe("the metadata", () => {
       withUnique(fx.UmPlace, field, value, () => [...tableOf(fx.UmPlace).indexes.values()]);
     expect(read("code", ["um_code"])).toStrictEqual(current);
     expect(read("slug", [true])).toStrictEqual(current);
+    // one field of an index over two
+    expect(read("city", ["um_city_street"])).toStrictEqual(current);
   });
 
   it("two messages at run time: the first wins", () => {

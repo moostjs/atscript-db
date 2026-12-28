@@ -194,14 +194,57 @@ describe("answers from the device", () => {
     await expect(client(store).query({}, { offline: false })).rejects.toThrow(TransportError);
   });
 
-  it("each language has its own answers", async () => {
+  it("`offline: 'only'` asks the device alone, also when the server would answer", async () => {
+    const store = await seenOnline();
+    server.online = true;
+    const asked = server.requests.length;
+    const orders = client(store);
+    const rows = await orders.query({}, { offline: "only" });
+    expect(rows).toEqual(ORDERS);
+    expect(offlineInfo(rows)).toBeDefined();
+    expect(await orders.one(1, {}, { offline: "only" })).toEqual(ORDERS[0]);
+    await expect(orders.one(2, {}, { offline: "only" })).rejects.toThrow(
+      new TransportError("GET", "/orders/one/2", "not on the device"),
+    );
+    expect(server.requests.slice(asked)).toEqual([]);
+    const stopped = orders.query({}, { offline: "only", signal: AbortSignal.abort() });
+    await expect(stopped).rejects.toMatchObject({ aborted: true });
+  });
+
+  it("`offline: 'only'` without a store finds nothing", async () => {
+    const orders = new Client("/orders", { fetch: server.fetch });
+    await expect(orders.query({}, { offline: "only" })).rejects.toThrow(TransportError);
+    expect(server.requests).toEqual([]);
+  });
+
+  it("each language has its own answers, and else the newest of another one", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     const store = tab();
     await store.setUser("ada");
-    await client(store, "/orders", "de").query();
+    const at = (locale?: string) => client(store, "/orders", locale);
+    const start = Date.now();
+    for (const [locale, seconds] of [
+      ["de", 0],
+      ["fr", 2],
+      ["it", 1],
+    ] as const) {
+      vi.setSystemTime(start + seconds * 1000);
+      server.rows("/orders/query", [{ id: 1, status: locale }]);
+      await at(locale).query();
+      await written(name);
+    }
+    await at("de").meta();
     await written(name);
+    vi.setSystemTime(start + 3000);
     server.online = false;
-    expect(await client(store, "/orders", "de").query()).toEqual(ORDERS);
-    await expect(client(store, "/orders", "en").query()).rejects.toThrow(TransportError);
+    const status = async (locale?: string) => ((await at(locale).query()) as any[])[0].status;
+    expect(await status("de")).toBe("de");
+    expect(await status("it")).toBe("it");
+    expect(await status("en")).toBe("fr");
+    expect(await status()).toBe("fr");
+    expect(await at("en").meta()).toEqual({ marker: "meta" });
+    // Another filter is another question, whatever the language
+    await expect(at("en").query({ filter: { id: 1 } })).rejects.toThrow(TransportError);
   });
 
   it("a query that went out as POST is found again", async () => {
@@ -419,6 +462,35 @@ describe("what is kept", () => {
     await written(name);
     server.online = false;
     await expect(client(store).one(1)).rejects.toThrow(TransportError);
+  });
+
+  // Why: an app adds the texts to those of the language on the page, and they would stay there
+  it("`/meta` of another language comes without its texts for errors", async () => {
+    const type = { type: { kind: "object" }, $i18n: { MIN: "Mindestens {min}" } };
+    server.on("/orders/meta", { body: { type } });
+    const store = tab();
+    await store.setUser("ada");
+    await client(store, "/orders", "de").meta();
+    await written(name);
+    server.online = false;
+    expect(await client(store, "/orders", "de").meta()).toEqual({ type });
+    expect(await client(store, "/orders", "en").meta()).toEqual({
+      type: { type: { kind: "object" } },
+    });
+  });
+
+  it("a 404 deletes the answer in every language", async () => {
+    const store = tab();
+    await store.setUser("ada");
+    await client(store, "/orders", "de").one(1);
+    await written(name);
+    server.on("/orders/one/1", { status: 404 });
+    await client(store, "/orders", "en").one(1);
+    await written(name);
+    server.online = false;
+    for (const locale of ["de", "en"]) {
+      await expect(client(store, "/orders", locale).one(1)).rejects.toThrow(TransportError);
+    }
   });
 
   // Why: "not allowed" is about the table, whichever filter was asked for

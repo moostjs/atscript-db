@@ -272,22 +272,38 @@ class Store implements OfflineStore {
   }
 
   /**
-   * A 403, and any refusal of `/meta`, is about the table: all its rows go, in
-   * every language. A 404 is about this answer, and about the whole table if that
-   * still has what was asked for.
+   * A 403, and any refusal of `/meta`, is about the table: all its rows go. A 404
+   * is about this answer, and about the whole table if that still has what was
+   * asked for. In every language: the others answer for this one.
    */
   private async _refused(read: OfflineRead, status: number, turn: Store["_turn"]): Promise<void> {
-    const everything = status === 403 || read.endpoint === "meta";
-    const table = everything || (await this._tableHas(read, turn));
-    if (table) this._nextLook.set(keyOf(read, WHOLE_TABLE), Date.now() + MINUTE);
-    await this._during(turn, "readwrite", (_state, entries) => {
-      entries.delete(keyOf(read));
-      if (table) entries.delete(keyOf(read, WHOLE_TABLE));
-      if (everything) {
-        const rows = keyOf(read, "").replace(/[^\n]*\n$/, "");
-        entries.delete(IDBKeyRange.bound(rows, `${rows}\uffff`));
-      }
-    });
+    if (status === 403 || read.endpoint === "meta") {
+      this._nextLook.set(keyOf(read, WHOLE_TABLE), Date.now() + MINUTE);
+      await this._during(turn, "readwrite", (_state, entries) => {
+        entries.delete(allLanguages(read));
+        entries.delete(allLanguages(read, ""));
+      });
+      return;
+    }
+    for (const one of [read, ...(await this._inOtherLanguages(read, turn))]) {
+      const wholeTable = keyOf(one, WHOLE_TABLE);
+      const table = await this._tableHas(one, turn);
+      if (table) this._nextLook.set(wholeTable, Date.now() + MINUTE);
+      await this._during(turn, "readwrite", (_state, entries) => {
+        entries.delete(keyOf(one));
+        if (table) entries.delete(wholeTable);
+      });
+    }
+  }
+
+  /** `read` in each other language in which something of the table is kept. */
+  private async _inOtherLanguages(read: OfflineRead, turn: Store["_turn"]): Promise<OfflineRead[]> {
+    const keys = await this._during(turn, "readonly", (_state, entries) =>
+      result(entries.getAllKeys(allLanguages(read))),
+    );
+    const locales = new Set((keys as string[] | undefined)?.map((key) => key.split("\n")[2]!));
+    locales.delete(read.locale ?? "");
+    return [...locales].map((locale) => ({ ...read, locale }));
   }
 
   /** Whether the kept whole table has an answer to `read`, whatever fields it asks for. */
@@ -304,8 +320,28 @@ class Store implements OfflineStore {
     }
   }
 
-  /** The kept answer to `read`, or one from the whole table: whichever is newer. */
+  /** The kept answer to `read`, else the newest one that is kept in another language. */
   private async _find(read: OfflineRead, turn: Store["_turn"]): Promise<OfflineAnswer | undefined> {
+    const found = await this._findIn(read, turn);
+    if (found) return found;
+    const isMeta = read.endpoint === "meta";
+    // What the copy in this language does not have may be deleted: only something newer counts
+    const copy = isMeta ? undefined : await this._get(keyOf(read, WHOLE_TABLE), turn);
+    const others = await this._inOtherLanguages(read, turn);
+    const answers = await Promise.all(others.map((other) => this._findIn(other, turn)));
+    const [newest] = answers
+      .filter((answer) => !!answer && answer.fetchedAt! > (copy?.fetchedAt ?? 0))
+      .sort((a, b) => b!.fetchedAt! - a!.fetchedAt!);
+    // The texts for errors would be added to those of the language on the page, and stay
+    if (isMeta && newest) delete (newest.value as { type?: { $i18n?: unknown } }).type?.$i18n;
+    return newest;
+  }
+
+  /** The kept answer to `read` in its language, or one from the whole table: whichever is newer. */
+  private async _findIn(
+    read: OfflineRead,
+    turn: Store["_turn"],
+  ): Promise<OfflineAnswer | undefined> {
     const seen = await this._get(keyOf(read), turn);
     const table =
       read.endpoint === "meta" ? undefined : await this._get(keyOf(read, WHOLE_TABLE), turn);
@@ -444,6 +480,14 @@ const TOO_LARGE = "!";
 function keyOf(read: OfflineRead, endpoint = read.endpoint): string {
   const kind = endpoint === "meta" ? "meta" : "rows";
   return [kind, read.baseUrl + read.path, read.locale ?? "", endpoint].join("\n");
+}
+
+/** The keys of all that is kept for the table of `read`, as `meta` or as rows. */
+function allLanguages(read: OfflineRead, endpoint = read.endpoint): IDBKeyRange {
+  const table = keyOf({ ...read, locale: "" }, endpoint)
+    .split("\n", 2)
+    .join("\n");
+  return IDBKeyRange.bound(`${table}\n`, `${table}\n\uffff`);
 }
 
 function stateOf(state: IDBObjectStore): Promise<TState | undefined> {

@@ -278,11 +278,15 @@ export interface TClientCallOptions {
    */
   signal?: AbortSignal;
   /**
-   * `false`: this call is never answered from the device, also when the client
-   * has a store ({@link ClientOptions.offline}): without a network it fails. For
-   * a form that must save what it has read from the server.
+   * For a read of a client with a store ({@link ClientOptions.offline}).
+   *
+   * - `false`: never answered from the device: without a network it fails. For a
+   *   form that must save what it has read from the server.
+   * - `"only"`: answered from the device alone, and the server is not asked. For an
+   *   app that knows that the server does not answer, and will not wait for it once
+   *   more. Fails with a `TransportError` when the device has no answer.
    */
-  offline?: false;
+  offline?: false | "only";
 }
 
 /** One entry of a server error's `errors` list. */

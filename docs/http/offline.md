@@ -49,7 +49,7 @@ if (info) {
 }
 ```
 
-The client always asks the server first. The device answers only when no answer comes: the network failed, a proxy says 502, 503 or 504, or an `AbortSignal.timeout()` that you gave the call has ended. A read that you cancel yourself gets no answer.
+The client asks the server first, unless [a call says otherwise](#per-call). The device answers only when no answer comes: the network failed, a proxy says 502, 503 or 504, or an `AbortSignal.timeout()` that you gave the call has ended. A read that you cancel yourself gets no answer.
 
 `offlineInfo()` tells when the server gave the data. For an answer of the server it is `undefined`. It takes the rows of `query()`, the page of `pages()` and its `data`, and the row of `one()`. Ask right after the call, because a copy like `[...rows]` does not tell it any more, and some libraries for queries make copies. A `count()` is a number and cannot be marked: when it comes from the device, it looks like a new one.
 
@@ -69,6 +69,7 @@ If the device has no answer either, you get the error as without a store: the [`
 - The annotation of a [view](/views/) covers all its fields, also those that it takes from tables without the annotation. The same is true for fields that your controller adds to the rows.
 - Rows with `$with` are kept only if every table in them has the annotation, also the junction table of a many-to-many relation.
 - `count()`, actions and writes are never kept. `count()` works offline only with `'all'`.
+- Answers are kept for each [language](./i18n#client-locale) of the client. If there is none in the current language, you get the newest one in another language. Labels, and texts that your server translates, are then in that other language until the network is back.
 - A table with [`@db.encrypted`](/api/encryption) fields cannot have the annotation: this is an error of the compiler.
 
 ::: warning The data is not encrypted
@@ -98,11 +99,11 @@ The browser remembers in `localStorage` who is signed in. If your app empties it
 
 ### What the server can delete {#server}
 
-| Answer                                       | What happens on the device                                                                                            |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `401` to any request, also a write or action | The session is over: everything is deleted, and nothing is kept until the next `setUser()`                            |
-| `403` to a read or to `/meta`                | All rows of this table are deleted. A write or action that is not allowed deletes nothing                             |
-| `404` to a read                              | This answer is deleted, and the copy of a whole table that still has the row. It is loaded again when it is used next |
+| Answer                                       | What happens on the device                                                                                                                   |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401` to any request, also a write or action | The session is over: everything is deleted, and nothing is kept until the next `setUser()`                                                   |
+| `403` to a read or to `/meta`                | All rows of this table are deleted. A write or action that is not allowed deletes nothing                                                    |
+| `404` to a read                              | This answer is deleted in every language, and each copy of a whole table that still has the row. A copy is loaded again when it is used next |
 
 After a `401`, call `setUser()` when the user has signed in again. If your access tokens are renewed after a `401`, do that inside the `fetch` of the client, so that the store does not see it.
 
@@ -144,15 +145,39 @@ Filters, order and totals follow your database, also for [empty values](/adapter
 - **`$search`** on a table with a text index finds the rows that have each word in one of the searched fields, also inside a longer word. There is no ranking, and other forms of a word are not found. Without a text index it finds [the same rows](/search/fallback) as the server.
 - **MongoDB** adds [its own `_id`](/adapters/mongodb#id) to every row. When a query selects fields with `$select`, the rows from the device come without it.
 
-## Always from the server {#per-call}
+## Decide for one call {#per-call}
 
-A form that saves what it has read should not begin with old data:
+**Only from the server.** A form that saves what it has read should not begin with old data. Without a network this fails, whatever is on the device:
 
 ```ts
 const order = await orders.one(1, undefined, { offline: false });
 ```
 
-Without a network this fails, whatever is on the device.
+**Only from the device.** When your app already knows that the server does not answer, the next screen need not wait for it again:
+
+```ts
+const known = await orders.query({ filter: { status: "open" } }, { offline: "only" });
+```
+
+The server is not asked, also when it is there. If the device has no answer, you get a `TransportError`. This is for rows: `meta()` always asks the server first.
+
+## A new version of your app {#new-model}
+
+Rows on the device are not compared with your models. When a new version starts without a network, it can find rows that an older version has kept. If your new code cannot work with them, for example because a field is new and required, empty the store once, at the start of the app and before you tell it who is signed in:
+
+```ts
+const MODEL = "2"; // raise it when old rows do not fit any more
+
+if (localStorage.getItem("model") !== MODEL) {
+  localStorage.setItem("model", MODEL);
+  await offline.setUser(null);
+}
+
+// later, when the server has said who is signed in
+await offline.setUser(user?.id ?? null);
+```
+
+If this first start has no network, the app shows no rows until the server answers again.
 
 ## Options {#options}
 
