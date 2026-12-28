@@ -359,14 +359,14 @@ describe("error bodies in the request's language", () => {
     });
   });
 
-  it("a unique violation: entries by their code, the top message by the error's code", async () => {
+  it("a unique violation: entries by their code, the top message like the first one", async () => {
     setTranslator({ en: {}, de: DE });
     const send = await boot();
     expect((await send("", de, { method: "POST", body: { id: 1, name: "abc" } })).status).toBe(201);
     const dup = await send("", de, { method: "POST", body: { id: 2, name: "abc" } });
     expect(dup.status).toBe(409);
     expect(dup.body.code).toBe("CONFLICT");
-    expect(dup.body.message).toBe("Konflikt");
+    expect(dup.body.message).toBe("name ist bereits vergeben");
     expect(dup.body.errors[0]).toMatchObject({
       code: "UNIQUE",
       message: "name ist bereits vergeben",
