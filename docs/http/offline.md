@@ -51,6 +51,8 @@ if (info) {
 
 The client asks the server first, unless [a call says otherwise](#per-call). The device answers only when no answer comes: the network failed, a proxy says 502, 503 or 504, or an `AbortSignal.timeout()` that you gave the call has ended. A read that you cancel yourself gets no answer.
 
+Does your own `fetch` give up after some time? Then let it reject with a `TimeoutError`, as `AbortSignal.timeout()` does, or with a `TypeError`. An `AbortError` means that the user has cancelled, and the device does not answer.
+
 `offlineInfo()` tells when the server gave the data. For an answer of the server it is `undefined`. It takes the rows of `query()`, the page of `pages()` and its `data`, and the row of `one()`. Ask right after the call, because a copy like `[...rows]` does not tell it any more, and some libraries for queries make copies. A `count()` is a number and cannot be marked: when it comes from the device, it looks like a new one.
 
 If the device has no answer either, you get the error as without a store: the [`TransportError`](./client#transport-error), or the `ClientError` with the status 502, 503 or 504. So such a `ClientError` does not mean that the server is back. If your app loads everything again after a failure, wait for an answer for which `offlineInfo()` is `undefined`.
