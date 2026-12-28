@@ -20,3 +20,15 @@ export interface I18nReason {
     @meta.required
     reason: string
 }
+
+@db.table 'i18n_places'
+export interface I18nPlace {
+    @meta.id
+    id: number
+
+    @db.index.unique 'place_name', 'There is a place with this name already'
+    name: string
+
+    @db.index.unique 'place_code'
+    code: string
+}

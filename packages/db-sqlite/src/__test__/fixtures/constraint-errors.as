@@ -99,3 +99,32 @@ export interface CeTokenUse {
     @db.rel.to
     token?: CeToken
 }
+
+@db.table 'ce_owners'
+@db.depth.limit 1
+export interface CeOwner {
+    @meta.id
+    id: number.int
+
+    @db.rel.from
+    pets: CePet[]
+}
+
+@db.table 'ce_pets'
+export interface CePet {
+    @meta.id
+    id: number.int
+
+    @db.index.unique 'ce_pet_tag', 'This tag is taken'
+    tag: string
+
+    @db.index.unique 'ce_owner_pet_name', 'You have a pet with this name already'
+    @db.rel.FK
+    ownerId: CeOwner.id
+
+    @db.index.unique 'ce_owner_pet_name'
+    name: string
+
+    @db.rel.to
+    owner?: CeOwner
+}

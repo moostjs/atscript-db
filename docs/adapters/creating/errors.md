@@ -58,6 +58,8 @@ DbError {
 }
 ```
 
+If the index has [a text of its own](/api/indexes#unique-message) in the model, the table uses that as the message.
+
 | `code`         | Use it for                                                                                                           |
 | -------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `CONFLICT`     | a duplicate key or unique value                                                                                      |

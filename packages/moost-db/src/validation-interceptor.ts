@@ -97,11 +97,12 @@ export function dbErrorToHttp(error: DbError): HttpError {
 function dbErrorEnvelope(error: DbError): HttpError {
   // The engine text an entry keeps in `details` stays server-side.
   const fallback = ENTRY_CODE_FALLBACK.has(error.code) ? error.code : undefined;
-  const errors = error.errors.map(({ path, message, code = fallback, params }) => ({
+  const errors = error.errors.map(({ path, message, code = fallback, params, custom }) => ({
     path,
     message,
     ...(code === undefined ? {} : { code }),
     ...(params === undefined ? {} : { params }),
+    ...(custom ? { custom } : {}),
   }));
   // A nested `withTransaction` that fails its `join` check is a fault of the
   // server's code (the outermost call opened the transaction at another level,

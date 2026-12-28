@@ -970,6 +970,8 @@ export interface TDbIndex {
   type: TDbIndexType;
   /** Ordered list of fields in the index. */
   fields: TDbIndexField[];
+  /** Unique only: the error text of a write that breaks the index (`@db.index.unique`'s message). */
+  message?: string;
   /**
    * Fulltext only: the text language of `@db.index.fulltext.language`.
    * Unset — the adapter's default.

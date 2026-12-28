@@ -26,7 +26,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   driver = new BetterSqlite3Driver(":memory:");
   space = new DbSpace(() => new SqliteAdapter(driver));
-  for (const type of [fx.CeHousehold, fx.CePerson, fx.CeItem]) {
+  for (const type of [fx.CeHousehold, fx.CePerson, fx.CeItem, fx.CeOwner, fx.CePet]) {
     await t(type).ensureTable();
     await t(type).syncIndexes();
   }
@@ -38,6 +38,9 @@ beforeEach(async () => {
 afterEach(() => {
   driver.close();
 });
+
+const refused = async (write: Promise<unknown>) =>
+  (await caught(write)).errors.map((e) => [e.path, e.message, e.code, e.custom]);
 
 describe("[sqlite] constraint errors", () => {
   it("a compound unique key: one UNIQUE entry per field, raw text in details", async () => {
@@ -117,5 +120,22 @@ describe("[sqlite] constraint errors", () => {
         params: { table: "ce_households" },
       }),
     ]);
+  });
+
+  it("the message of an @db.index.unique: one field, several fields, a nested insert", async () => {
+    await t(fx.CeOwner).insertOne({ id: 1, pets: [{ id: 1, tag: "A", name: "Rex" }] });
+    const tag = ["This tag is taken", "UNIQUE", true];
+    const name = ["You have a pet with this name already", "UNIQUE", true];
+
+    const pets = t(fx.CePet);
+    expect(await refused(pets.insertOne({ id: 2, tag: "A", name: "Tom", ownerId: 1 }))).toEqual([
+      ["tag", ...tag],
+    ]);
+    expect(await refused(pets.insertOne({ id: 2, tag: "B", name: "Rex", ownerId: 1 }))).toEqual([
+      ["ownerId", ...name],
+      ["name", ...name],
+    ]);
+    const owner = { id: 2, pets: [{ id: 2, tag: "A", name: "Tom" }] };
+    expect(await refused(t(fx.CeOwner).insertOne(owner))).toEqual([["pets.tag", ...tag]]);
   });
 });

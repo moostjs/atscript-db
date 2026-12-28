@@ -2,7 +2,7 @@ import { ValidatorError } from "@atscript/typescript/utils";
 
 import { DbError, type TDbConstraintHint, type TDbErrorEntry } from "../db-error";
 import { DB_ERROR_MESSAGES } from "../db-error-messages";
-import type { TDbForeignKey } from "../types";
+import type { TDbForeignKey, TDbIndex } from "../types";
 import { tableIndexName } from "../shared/index-name";
 import type { TableMetadata } from "./table-metadata";
 
@@ -208,12 +208,21 @@ function uniqueEntries(
     const params = hint.name ? { index: hint.name } : {};
     return [{ path: "", message: DB_ERROR_MESSAGES.UNIQUE, code: "UNIQUE", params, details: raw }];
   }
+  const own = resolved?.message;
   const message =
-    fields.length === 1
+    own ??
+    (fields.length === 1
       ? DB_ERROR_MESSAGES.UNIQUE
-      : `The combination of "${fields.join('", "')}" must be unique`;
+      : `The combination of "${fields.join('", "')}" must be unique`);
   const params = { ...(resolved?.index ? { index: resolved.index } : {}), fields: [...fields] };
-  return fields.map((path) => ({ path, message, code: "UNIQUE", params, details: raw }));
+  return fields.map((path) => ({
+    path,
+    message,
+    code: "UNIQUE",
+    params,
+    ...(own === undefined ? {} : { custom: true as const }),
+    details: raw,
+  }));
 }
 
 /** The unique key a hint names — by name, then by its exact column set. */
@@ -221,8 +230,13 @@ function resolveUnique(
   meta: TableMetadata,
   tableName: string,
   hint: TDbConstraintHint,
-): { index?: string; fields: string[] } | undefined {
+): { index?: string; fields: string[]; message?: string } | undefined {
   const logical = (column: string) => logicalPath(meta, column);
+  const declared = ({ name, fields, message }: TDbIndex) => ({
+    index: name,
+    fields: fields.map((f) => logical(f.name)),
+    message,
+  });
   if (hint.primaryKey) return { index: "primaryKey", fields: [...meta.primaryKeys] };
   const uniques = [...meta.indexes.values()].filter((i) => i.type === "unique");
   if (hint.name) {
@@ -230,15 +244,13 @@ function resolveUnique(
       ({ key, name }) =>
         key === hint.name || name === hint.name || tableIndexName(tableName, key) === hint.name,
     );
-    if (named) return { index: named.name, fields: named.fields.map((f) => logical(f.name)) };
+    if (named) return declared(named);
   }
   if (!hint.columns?.length) return undefined;
   const columns = new Set(hint.columns);
   const sameSet = (names: readonly string[]) => sameColumns(names, columns);
   const byColumns = uniques.find((i) => sameSet(i.fields.map((f) => f.name)));
-  if (byColumns) {
-    return { index: byColumns.name, fields: byColumns.fields.map((f) => logical(f.name)) };
-  }
+  if (byColumns) return declared(byColumns);
   if (meta.primaryKeys.length > 0 && sameSet(meta.primaryKeys.map((k) => meta.physicalPath(k)))) {
     return { index: "primaryKey", fields: [...meta.primaryKeys] };
   }

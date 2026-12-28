@@ -74,19 +74,19 @@ This page lists every annotation of Atscript DB, with a link to the page that ex
 
 ## Indexes and search {#indexes}
 
-| Annotation                                                         | At        | Meaning                                                                                                                   |
-| ------------------------------------------------------------------ | --------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `@db.index.plain name?, 'asc'` or `'desc'`                         | field     | An [index](/api/indexes). The same name at several fields makes one index                                                 |
-| `@db.index.unique name?`                                           | field     | [No two rows](/api/indexes#unique-index) with the same value                                                              |
-| `@db.index.fulltext name?, weight?`                                | field     | [Text search](/search/), with a [weight](/search/ranking#weights). At a whole number: [search by number](/search/numbers) |
-| `@db.index.fulltext.language 'english', index?`                    | interface | The [language](/search/languages#language) of the text                                                                    |
-| `@db.index.fulltext.match 'all'` or `'any', index?`                | interface | Must [all words](/search/languages#match) be there, or one                                                                |
-| `@db.index.geo name?`                                              | field     | [Search nearby](/search/geo-search). For `db.geoPoint`                                                                    |
-| <a id="search"></a>`@db.search.vector dimensions, metric?, index?` | field     | [Search by meaning](/search/vector-search). The metric is `'cosine'` (default), `'euclidean'` or `'dotProduct'`           |
-| `@db.search.vector.threshold value`                                | field     | The [lowest score](/search/vector-search#threshold), 0 to 1                                                               |
-| `@db.search.filter index`                                          | field     | Vector searches [filter by it](/search/vector-search#pre-filtering) before they search                                    |
-| `@db.column.searchable`                                            | field     | `$search` [without an index](/search/fallback), for clients                                                               |
-| `@db.column.searchable 'prefix'`                                   | field     | Find a whole number by [its first digits](/search/numbers#integer-prefix)                                                 |
+| Annotation                                                         | At        | Meaning                                                                                                                     |
+| ------------------------------------------------------------------ | --------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `@db.index.plain name?, 'asc'` or `'desc'`                         | field     | An [index](/api/indexes). The same name at several fields makes one index                                                   |
+| `@db.index.unique name?, message?`                                 | field     | [No two rows](/api/indexes#unique-index) with the same value. The message is [your error text](/api/indexes#unique-message) |
+| `@db.index.fulltext name?, weight?`                                | field     | [Text search](/search/), with a [weight](/search/ranking#weights). At a whole number: [search by number](/search/numbers)   |
+| `@db.index.fulltext.language 'english', index?`                    | interface | The [language](/search/languages#language) of the text                                                                      |
+| `@db.index.fulltext.match 'all'` or `'any', index?`                | interface | Must [all words](/search/languages#match) be there, or one                                                                  |
+| `@db.index.geo name?`                                              | field     | [Search nearby](/search/geo-search). For `db.geoPoint`                                                                      |
+| <a id="search"></a>`@db.search.vector dimensions, metric?, index?` | field     | [Search by meaning](/search/vector-search). The metric is `'cosine'` (default), `'euclidean'` or `'dotProduct'`             |
+| `@db.search.vector.threshold value`                                | field     | The [lowest score](/search/vector-search#threshold), 0 to 1                                                                 |
+| `@db.search.filter index`                                          | field     | Vector searches [filter by it](/search/vector-search#pre-filtering) before they search                                      |
+| `@db.column.searchable`                                            | field     | `$search` [without an index](/search/fallback), for clients                                                                 |
+| `@db.column.searchable 'prefix'`                                   | field     | Find a whole number by [its first digits](/search/numbers#integer-prefix)                                                   |
 
 ## Relations {#relations}
 

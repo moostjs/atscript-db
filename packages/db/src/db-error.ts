@@ -257,6 +257,11 @@ export interface TDbErrorEntry {
   /** The values {@link message} names, for rendering it in another language. */
   params?: Record<string, unknown>;
   /**
+   * The message is the app's own text (the one of an `@db.index.unique`): a
+   * translator looks it up by its text, never by {@link code}.
+   */
+  custom?: true;
+  /**
    * The engine's raw text, kept for logs when the message was normalized.
    * Never sent to HTTP clients.
    */

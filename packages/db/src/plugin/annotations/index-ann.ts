@@ -5,6 +5,7 @@ import { DB_FULLTEXT_LANGUAGES, DB_FULLTEXT_MATCH_MODES } from "../../shared/ful
 
 import {
   annotationTarget,
+  getParentStruct,
   getTypeFields,
   integerMemberIndexProblem,
   searchFieldVerdict,
@@ -44,20 +45,32 @@ export const dbIndexAnnotations: TAnnotationsTree = {
     unique: new AnnotationSpec({
       description: annotationExample(
         "Unique index — ensures no two rows/documents have the same value(s). " +
-          "Fields sharing the same index name form a composite unique constraint.",
-        '@db.index.unique "tenant_email"',
+          "Fields sharing the same index name form a composite unique constraint.\n\n" +
+          "The `message` is the error text of a write that breaks the index. A composite " +
+          "index has one: write it on any of its fields.",
+        '@db.index.unique "tenant_email", "This email is already taken"',
         "email: string.email",
       ),
       nodeType: ["prop"],
       passedWhenReferred: false,
       multiple: true,
       mergeStrategy: "append",
-      argument: {
-        optional: true,
-        name: "name",
-        type: "string",
-        description: "Index name / composite group name.",
-      },
+      argument: [
+        {
+          optional: true,
+          name: "name",
+          type: "string",
+          description: "Index name / composite group name.",
+        },
+        {
+          optional: true,
+          name: "message",
+          type: "string",
+          description: "Optional error message to display if the value is already taken.",
+          userText: true,
+        },
+      ],
+      validate: validateUniqueMessage,
     }),
 
     fulltext: {
@@ -260,6 +273,33 @@ export const dbIndexAnnotations: TAnnotationsTree = {
     }),
   },
 };
+
+/** `@db.index.unique` with a message: the index has no other one, on this or another field. */
+function validateUniqueMessage(token: Token, args: Token[], doc: AtscriptDoc): TMessages {
+  const message = args[1];
+  const field = annotationTarget(token, doc);
+  if (!message || !field) return [];
+  const name = args[0]!.text || field.id;
+  for (const [propName, prop] of getTypeFields(getParentStruct(token, doc), doc) ?? []) {
+    const other = prop.annotations?.find(
+      (ann) =>
+        ann.name === "db.index.unique" &&
+        (ann.args[0]?.text || propName) === name &&
+        ann.args[1] !== undefined &&
+        ann.args[1].text !== message.text,
+    );
+    if (other) {
+      return [
+        {
+          message: `@db.index.unique "${name}" has two different messages: "${message.text}" on "${field.id}" and "${other.args[1]!.text}" on "${propName}"`,
+          severity: 1,
+          range: message.range,
+        },
+      ];
+    }
+  }
+  return [];
+}
 
 /**
  * Every `@db.index.fulltext` index name on the props of `owner` — its

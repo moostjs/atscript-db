@@ -30,10 +30,11 @@ import { bootHttp, prepareFixtures, type THttpSend } from "./test-utils";
  */
 
 let I18nItem: any;
+let I18nPlace: any;
 
 beforeAll(async () => {
   await prepareFixtures();
-  ({ I18nItem } = await import("./fixtures/i18n.as"));
+  ({ I18nItem, I18nPlace } = await import("./fixtures/i18n.as"));
 });
 
 beforeEach(() => {
@@ -100,6 +101,58 @@ describe("an override's refusal text is translated by its text", () => {
     expect(res.body.code).toBe("UNKNOWN_FIELD");
     expect(res.body.message).toBe('Unbekanntes Feld "nope"');
     expect(res.body.errors[0].custom).toBeUndefined();
+  });
+});
+
+describe("the message of an @db.index.unique is translated by its text", () => {
+  const taken = "There is a place with this name already";
+
+  async function conflict(body: Record<string, unknown>, headers?: Record<string, string>) {
+    const db = createAdapter();
+    const table = db.getTable(I18nPlace) as any;
+    await table.ensureTable();
+    await table.syncIndexes();
+    class Places extends AsDbController {}
+    TableController(table, "places")(Places);
+    const send = await bootHttp(Places);
+    await send("POST", "/places", { id: 1, name: "Park", code: "P" });
+    const res = await send("POST", "/places", { id: 2, name: "Park", code: "Q", ...body }, headers);
+    expect(res.status).toBe(409);
+    return res.body;
+  }
+
+  const entry = (field: string) => ({
+    path: field,
+    code: "UNIQUE",
+    params: { index: `place_${field}`, fields: [field] },
+  });
+
+  it("without a translator: the text, marked as the app's own", async () => {
+    const body = await conflict({});
+    expect(body).toMatchObject({ message: taken, code: "CONFLICT" });
+    expect(body.errors).toEqual([{ ...entry("name"), message: taken, custom: true }]);
+  });
+
+  it("with one: by the text; the entry of the other index by its code", async () => {
+    setTranslator({
+      en: {},
+      de: { [taken]: "Diesen Ort gibt es schon", UNIQUE: "Schon vergeben" },
+    });
+    const own = await conflict({}, de);
+    expect(own.errors).toEqual([
+      { ...entry("name"), message: "Diesen Ort gibt es schon", custom: true },
+    ]);
+    clearGlobalWooks();
+    getMoostInfact()._cleanup();
+    const coded = await conflict({ name: "Lake", code: "P" }, de);
+    expect(coded.errors).toEqual([{ ...entry("code"), message: "Schon vergeben" }]);
+  });
+
+  it("a text without a translation stays, not the one of the code", async () => {
+    setTranslator({ en: {}, de: { UNIQUE: "Schon vergeben" } });
+    const body = await conflict({}, de);
+    expect(body.message).toBe(taken);
+    expect(body.errors[0].message).toBe(taken);
   });
 });
 

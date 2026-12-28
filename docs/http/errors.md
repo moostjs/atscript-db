@@ -101,6 +101,8 @@ The database checks unique fields and foreign keys. Such an answer has the code 
 | delete a customer who still has orders                                   | 409    | `CONFLICT`     | `FK_RESTRICT`     |
 | an order for a customer who does not exist                               | 400    | `FK_VIOLATION` | `FK_MISSING`      |
 
+To tell the user more than `Value must be unique`, write [your own text](/api/indexes#unique-message) in the model. It is then the `message` of the entry and of the body, and the entry has `custom: true`.
+
 The `params` are what the database reports, so some may be missing. How to handle these errors in your own code is in [Handle Errors](/api/db-errors).
 
 ## A trigger or `CHECK` refuses the write {#rule-violation}

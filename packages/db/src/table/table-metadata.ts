@@ -1262,11 +1262,10 @@ export class TableMetadata {
       this._addIndexField("plain", name, fieldName, { sort: sort as "asc" | "desc" });
     }
 
-    // @db.index.unique (single arg → raw string or { name })
+    // @db.index.unique ({ name?, message? }; an older compiled model: the name or `true`)
     for (const index of (metadata.get("db.index.unique") as any[]) || []) {
-      const name =
-        index === true ? fieldName : typeof index === "string" ? index : index?.name || fieldName;
-      this._addIndexField("unique", name, fieldName);
+      const name = typeof index === "string" ? index : index?.name;
+      this._addIndexField("unique", name || fieldName, fieldName, { message: index?.message });
     }
 
     // @db.column.searchable / @db.index.fulltext — string or integer members only
@@ -1630,10 +1629,10 @@ export class TableMetadata {
     type: TDbIndex["type"],
     name: string,
     field: string,
-    opts?: { sort?: "asc" | "desc"; weight?: number },
+    opts?: { sort?: "asc" | "desc"; weight?: number; message?: string },
   ): void {
     const key = indexKey(type, name);
-    const index = this.indexes.get(key);
+    let index = this.indexes.get(key);
     const indexField: TDbIndexField = { name: field, sort: opts?.sort ?? "asc" };
     if (opts?.weight !== undefined) {
       indexField.weight = opts.weight;
@@ -1641,13 +1640,10 @@ export class TableMetadata {
     if (index) {
       index.fields.push(indexField);
     } else {
-      this.indexes.set(key, {
-        key,
-        name,
-        type,
-        fields: [indexField],
-      });
+      index = { key, name, type, fields: [indexField] };
+      this.indexes.set(key, index);
     }
+    if (opts?.message) index.message ??= opts.message;
   }
 
   // ── Private: field classification ────────────────────────────────────────

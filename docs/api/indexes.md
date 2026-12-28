@@ -73,6 +73,35 @@ try {
 }
 ```
 
+### Your own error text {#unique-message}
+
+`Value must be unique` tells a user little. Write your own text as the second argument, after the name of the index:
+
+```atscript
+@db.index.unique 'invoice_no', 'There is an invoice with this number already'
+invoiceNo?: string
+```
+
+The error has this text, and `custom: true` marks it as yours. The code and the `params` stay the same:
+
+```ts
+error.errors[0];
+// {
+//   path: "invoiceNo",
+//   message: "There is an invoice with this number already",
+//   code: "UNIQUE",
+//   params: { index: "invoice_no", fields: ["invoiceNo"] },
+//   custom: true,
+//   …
+// }
+```
+
+- An index over several fields has one text. Write it at any one of its fields. Two different texts are a compile error.
+- The text can be [translated](/http/i18n#message-ids).
+- The text is not part of the database. You can change it without a sync.
+
+### Good to know {#unique-rules}
+
 - **Empty values do not collide.** Any number of rows can have no `invoiceNo`. In a unique index over several fields, a row is left out as soon as one of its fields is empty. On SQL Server a unique [derived field](/api/derived-columns), and a unique field that a foreign key refers to, allow only [one empty value](/adapters/mssql-schema#unique-optional).
 - A unique value can name a row, as in [`findById("A-1")`](/api/row-ids).
 - **Unique per tenant:** give both fields the same index name, `@db.index.unique 'tenant_email'` on `tenant` and on `email`. Then only the pair must be unique.

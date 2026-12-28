@@ -76,6 +76,7 @@ export function takenFields(error: unknown): string[] {
 }
 ```
 
+- The `message` of a `UNIQUE` entry is your own if the model [has one](/api/indexes#unique-message). Such an entry has `custom: true`.
 - The text of the database is in `details` of the entry. Keep it for your logs: it can contain stored values.
 - `FK_MISSING` has `params.ambiguous: true` if the database did not say which of several keys failed.
 - `isConflict` is also `true` for `FK_RESTRICT`, so look at the code of the entry when both can happen.

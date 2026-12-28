@@ -99,7 +99,7 @@ describe("ref-inherited annotation scoping", () => {
     expect(twoHopField.metadata.get("meta.label")).toBe("Code");
     // And the structural annotation is absent from the compiled metadata itself
     expect(oneHopField.metadata.has("db.index.unique")).toBe(false);
-    expect(twoHopField.metadata.get("db.index.unique")).toEqual(["by_local"]);
+    expect(twoHopField.metadata.get("db.index.unique")).toEqual([{ name: "by_local" }]);
   });
 });
 

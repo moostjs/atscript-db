@@ -258,11 +258,11 @@ Values that break the model → `ValidatorError` (`errors: [{ path, message, cod
 import { DbError, isConflict, isRetryableDbError } from "@atscript/db";
 ```
 
-| Entry `code`  | `error.code`                                     | `params`                                                                   |
-| ------------- | ------------------------------------------------ | -------------------------------------------------------------------------- |
-| `UNIQUE`      | `CONFLICT`                                       | `index` (declared name or `"primaryKey"`), `fields`; one entry per field   |
-| `FK_MISSING`  | `FK_VIOLATION`                                   | `target`, `fields`; `ambiguous: true` if the database did not name the key |
-| `FK_RESTRICT` | `CONFLICT` (delete), `FK_VIOLATION` (key change) | `table`, `referencedBy?`, `fields?`                                        |
+| Entry `code`  | `error.code`                                     | `params`                                                                                                                                                      |
+| ------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UNIQUE`      | `CONFLICT`                                       | `index` (declared name or `"primaryKey"`), `fields`; one entry per field; with the text of `@db.index.unique 'name', 'text'`: that `message` + `custom: true` |
+| `FK_MISSING`  | `FK_VIOLATION`                                   | `target`, `fields`; `ambiguous: true` if the database did not name the key                                                                                    |
+| `FK_RESTRICT` | `CONFLICT` (delete), `FK_VIOLATION` (key change) | `table`, `referencedBy?`, `fields?`                                                                                                                           |
 
 `isConflict(e)` is true for `FK_RESTRICT` too. The engine's text is in `details` (may hold stored values; never sent over HTTP).
 
