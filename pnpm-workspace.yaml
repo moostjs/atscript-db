@@ -3,8 +3,8 @@ packages:
   - docs
 
 catalog:
-  "@atscript/core": ^0.2.68
-  "@atscript/typescript": ^0.2.68
+  "@atscript/core": ^0.2.69
+  "@atscript/typescript": ^0.2.69
   "@moostjs/event-http": ^0.7.47
   "@types/node": ^24
   "@uniqu/core": ^0.6.3
@@ -15,9 +15,9 @@ catalog:
   moost: ^0.7.47
   sqlite-vec: ^0.1.9
   typescript: ^5
-  unplugin-atscript: ^0.2.68
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
-  vite-plus: 1.11.1
+  unplugin-atscript: ^0.2.69
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
+  vite-plus: 1.12.0
   vue: ^3.5.48
 
 catalogMode: prefer
